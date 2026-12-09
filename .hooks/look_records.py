@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from challenge import RESETS, git_text, store
+from challenge import branch_reflog, git_text, store
 from decision_lines import DECISION_ROUTE
 from look_answer import (
     KIND_TAG,
@@ -22,19 +22,12 @@ from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from look_pictures import Pictures, best_match, matched_name
 from plans import split_rule_line, usability_rules
+from project_files import json_record, keep
 
 STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
 CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
-
-
-def _read_record(path: Path) -> dict[str, object] | None:
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    return record if isinstance(record, dict) else None
 
 
 def _newest_paths(root: Path) -> list[Path]:
@@ -52,7 +45,7 @@ def record_heads(root: Path, digests: set[str]) -> set[str]:
     """The commits that hold a look record of an image with one of these digests."""
     heads: set[str] = set()
     for path in _record_paths(root):
-        record = _read_record(path)
+        record = json_record(path)
         images = (
             cast(list[dict[str, object]], record.get("images", [])) if record else []
         )
@@ -149,10 +142,11 @@ def carried_record(
     evidence: Path | None = None,
     design_rev: str = "",
 ) -> dict[str, object] | None:
-    """A clean record of another head, set to this head, when each image has the same key now; the browser records come from `evidence`, the design documents from `design_rev` or the disk."""
+    """A clean or findings record of another head, with its disputes, set to this head, when each image has the same key now; a findings record also needs each image's captures to count at this head, since a dispute does not check them. The browser records come from `evidence`, the design documents from `design_rev` or the disk."""
     images = record.get("images")
+    outcome = record.get("outcome")
     if (
-        record.get("outcome") != "clean"
+        outcome not in ("clean", "findings")
         or not isinstance(images, list)
         or not all(isinstance(item, dict) and "inputs" in item for item in images)
     ):
@@ -162,6 +156,14 @@ def carried_record(
 
     if not look_dispute.cites_hold(root, head, record):
         return None
+    entries = look.listed_images(record)
+    digests = [str(item["sha256"]) for item in entries]
+    if outcome == "findings":
+        from ui_proof import browser_record_files
+
+        captures = [item for _, item in browser_record_files(evidence or root)]
+        if _stale_digests(root, captures, head, digests):
+            return None
     plan = record.get("plan")
     try:
         rel, scope, digest = (
@@ -172,7 +174,6 @@ def carried_record(
         decisions = look.plan_decisions(root, Path(rel), head) if rel else []
     except ValueError:
         return None
-    entries = look.listed_images(record)
     try:
         design = look.design_text(root, design_rev)
     except look.DesignTooLarge:
@@ -182,8 +183,8 @@ def carried_record(
         scope,
         design,
         look.design_hash(root, design_rev),
-        [str(item["sha256"]) for item in entries],
-        lacks_record(evidence or root, [str(item["sha256"]) for item in entries]),
+        digests,
+        lacks_record(evidence or root, digests),
         decisions,
     )
     if keys != [item["inputs"] for item in entries]:
@@ -198,19 +199,7 @@ def carried_record(
 
 def branch_heads(root: Path, head: str, ref: str = "") -> set[str]:
     """The commits that the branch `ref` (default: the checked-out branch) has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
-    try:
-        ref = ref or "refs/heads/" + git_text(
-            root, "symbolic-ref", "--short", "-q", "HEAD"
-        )
-        entries = git_text(root, "reflog", "--format=%H%x00%gs", ref).splitlines()
-    except subprocess.CalledProcessError:
-        return set()
-    heads: set[str] = set()
-    for entry in entries:
-        commit, _, subject = entry.partition("\0")
-        heads.add(commit)
-        if subject.startswith(RESETS):
-            break
+    heads = {commit for commit, _ in branch_reflog(root, ref)}
     return heads if head in heads else set()
 
 
@@ -225,7 +214,7 @@ def branch_records(
     """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
     heads = branch_heads(root, head)
     for path in _newest_paths(root):
-        record = _read_record(path)
+        record = json_record(path)
         owner = record.get("head") if record else None
         if (
             record is not None
@@ -290,28 +279,39 @@ def _newest_earlier(
 
 
 def record_files(
-    root: Path, head: str, evidence: Path | None = None, design_rev: str = ""
+    root: Path,
+    head: str,
+    evidence: Path | None = None,
+    design_rev: str = "",
+    outcomes: tuple[str, ...] = ("clean",),
 ) -> list[tuple[Path, dict[str, object]]]:
-    """The records that back this head: its own, and for each image set without one, the newest clean record of an earlier head whose images all have the same key."""
-    paths = _record_paths(evidence or root)
-    found: list[tuple[Path, dict[str, object]]] = []
-    for path in paths:
-        if path.stem.rpartition("-")[0] == head and (
-            (record := _read_record(path)) is not None
-        ):
-            found.append((path, record))
-    own_sets = {path.stem.rpartition("-")[2] for path, _ in found}
-    for path in _newest_earlier(root, paths, head, own_sets, evidence or root):
-        record = _read_record(path)
-        owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
-        carried = (
-            carried_record(root, head, record, evidence, design_rev)
-            if record and owned
-            else None
-        )
-        if carried:
-            found.append((path, carried))
-    return found
+    """The records that back this head: its own, and for each image set without one, the newest record of an earlier head whose images all have the same key, when it ended in one of these outcomes: clean for every check, findings only for `look --dispute`. Found once for each capture folder while a check keeps `records` open."""
+    from ui_proof import KEPT_CAPTURES
+
+    def find() -> list[tuple[Path, dict[str, object]]]:
+        paths = _record_paths(evidence or root)
+        found: list[tuple[Path, dict[str, object]]] = []
+        for path in paths:
+            if path.stem.rpartition("-")[0] == head and (
+                (record := json_record(path)) is not None
+            ):
+                found.append((path, record))
+        own_sets = {path.stem.rpartition("-")[2] for path, _ in found}
+        for path in _newest_earlier(root, paths, head, own_sets, evidence or root):
+            record = json_record(path)
+            owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
+            carried = (
+                carried_record(root, head, record, evidence, design_rev)
+                if record and owned and record.get("outcome") in outcomes
+                else None
+            )
+            if carried:
+                found.append((path, carried))
+        return found
+
+    key = (str(root), head, str(evidence), design_rev, ",".join(outcomes))
+    kept = keep("records", ("backing", *key, str(KEPT_CAPTURES.get())), find)
+    return [(path, {**record}) for path, record in kept]
 
 
 def records_for(root: Path, head: str) -> list[dict[str, object]]:
@@ -413,7 +413,7 @@ class _LegacyIndex:
             self.records[origin] = [
                 record
                 for path in self.by_head.get(origin, ())
-                if (record := _read_record(path)) is not None
+                if (record := json_record(path)) is not None
                 and record.get("head") == origin
             ]
         return self.records[origin]
@@ -692,6 +692,23 @@ def lacks_record(root: Path | None, digests: list[str]) -> bool:
     return any(digest not in recorded for digest in digests)
 
 
+def _stale_digests(
+    root: Path, records: list[dict[str, object]], head: str, digests: list[str]
+) -> set[str]:
+    """The digests that have capture records and none that counts at the head (see `capture_fresh.capture_current`); a digest with no record is a mockup or a native screen."""
+    from capture_fresh import capture_current
+
+    own: dict[str, list[dict[str, object]]] = {}
+    for record in records:
+        if record["sha256"] in digests:
+            own.setdefault(record["sha256"], []).append(record)
+    return {
+        digest
+        for digest, held in own.items()
+        if not any(capture_current(root, item, head, allow_dirty=True) for item in held)
+    }
+
+
 def stale_problem(
     root: Path, images: list[Path], digests: list[str], head: str
 ) -> str | None:
@@ -700,14 +717,12 @@ def stale_problem(
     from ui_proof import browser_record_files
 
     records = [record for _, record in browser_record_files(root)]
+    gone = _stale_digests(root, records, head, digests)
     stale = []
     for image, digest in zip(images, digests, strict=True):
-        own = [record for record in records if record["sha256"] == digest]
-        if not own or any(
-            capture_current(root, record, head, allow_dirty=True) for record in own
-        ):
+        if digest not in gone:
             continue
-        old = own[0]
+        old = next(record for record in records if record["sha256"] == digest)
         newer = sorted(
             str(record["image"])
             for record in records

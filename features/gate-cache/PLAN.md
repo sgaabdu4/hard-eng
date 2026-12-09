@@ -13,7 +13,7 @@ Deliverables: None
 Reviewer: N/A — one small source, the builder brief.
 
 - Content key over the command, config, tool bytes, input files and environment: In scope — A changed rule pack or rules file forces a full scan
-- Only a pass is cached: In scope — A failed earlier run records nothing, so the next run scans every file
+- Only a pass is cached (since `features/semgrep-reuse`, also the clean files of a Semgrep run that failed only on named time-outs): In scope — A failed earlier run records nothing, so the next run scans every file; since `features/semgrep-reuse` this holds for a run with a finding, an error or a time-out that names no file
 - Per-file cache where results and rules are per file, proven on real runs: In scope — A real cached merge gives the same findings as a fresh scan, including a file that changes a finding
 - Local store under the git common dir, atomic writes, corrupt or foreign entries ignored: In scope — A corrupt or foreign entry is ignored
 - CI platform cache keyed so a PR reuses its base branch's results: In scope — Only the CI job that runs the cached gates keeps their record; shard jobs do not
@@ -52,11 +52,11 @@ Decisions:
 - [x] A changed input file is scanned; each unchanged file but the smallest is left out → `tests/test_gate_cache.py::test_a_changed_file_is_scanned_and_each_unchanged_file_but_the_smallest_is_left_out`
 - [x] A scan that leaves files out keeps the time and memory record of full scans → `tests/test_gate_cache.py::test_a_scan_that_leaves_files_out_keeps_the_time_and_memory_record_of_full_scans`
 - [x] A file that changes a finding fails after a cached pass → `tests/test_gate_cache.py::test_a_file_that_changes_a_finding_fails_after_a_cached_pass`
-- [x] A changed hook module, not only the Semgrep report module, forces a full scan → `tests/test_gate_cache.py::test_a_changed_hook_module_scans_every_file`
+- [x] A changed hook module, not only the Semgrep report module, runs the gate again; since `features/semgrep-reuse`, files that passed with the same rules, tool and bytes stay out of that scan → `tests/test_gate_cache.py::test_a_changed_hook_module_runs_the_gate_but_leaves_out_files_that_passed`
 - [x] Changed tool bytes force a full scan → `tests/test_gate_cache.py::test_changed_tool_bytes_scan_every_file` and `tests/test_gate_cache.py::test_the_tool_identity_changes_with_any_package_record`
 - [x] A changed rule pack or rules file forces a full scan → `tests/test_gate_cache.py::test_a_changed_rule_set_scans_every_file`
 - [x] A changed environment forces a full scan → `tests/test_gate_cache.py::test_a_changed_semgrep_variable_scans_every_file`
-- [x] A failed earlier run records nothing, so the next run scans every file → `tests/test_gate_cache.py::test_a_failed_run_records_nothing_so_the_next_run_scans_every_file`
+- [x] A failed earlier run records nothing, so the next run scans every file; since `features/semgrep-reuse` this holds for a run with a finding, an error or a time-out that names no file → `tests/test_gate_cache.py::test_a_failed_run_records_nothing_so_the_next_run_scans_every_file`
 - [x] A corrupt or foreign entry is ignored → `tests/test_gate_cache.py::test_a_corrupt_or_foreign_entry_is_ignored`
 - [x] Rules that change during the scan record nothing → `tests/test_gate_cache.py::test_rules_that_change_during_the_scan_record_nothing`
 - [x] A partly parsed file is never left out and never skips the gate → `tests/test_gate_cache.py::test_a_partly_parsed_file_is_never_left_out_and_never_skips_the_gate`
@@ -69,7 +69,7 @@ Decisions:
 - [x] A hook that runs no cached gate never loads the cache → `tests/test_gate_cache.py::test_a_hook_that_runs_no_cached_gate_never_loads_the_cache`
 - [x] A change behind a listed link runs the gate → `tests/test_gate_cache.py::test_a_change_behind_a_listed_link_runs_the_gate`
 - [x] A docs-only change keeps a file with content in the scan, so the report still holds source → `tests/test_gate_cache.py::test_a_docs_change_keeps_a_file_with_content_in_the_scan`
-- [x] Only the CI job that runs the cached gates keeps their record; shard jobs do not → `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record`
+- [x] Only the CI job that runs the cached gates keeps their record; shard jobs do not; since `features/semgrep-reuse` it saves the record after a failure too → `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record_and_saves_it_after_a_failure`
 - [x] An installed workflow without the record gains it once on update → `tests/test_shard_workflow.py::test_an_installed_workflow_without_the_record_gains_it_once`
 - [x] The GitLab job that runs the cached gates keeps their record → `tests/test_gitlab_ci.py::test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record`
 - [x] A real cached merge gives the same findings as a fresh scan, including a file that changes a finding → N/A — a real-tool comparison outside the suite, recorded in Verification (tests never call the registry)

@@ -250,9 +250,10 @@ def recorded_tells(
     """The tells of each target from its measure record; None for a target whose record holds no tells."""
     from ui_tells import tells_of
 
+    captures = look.capture_records(root)
     return {
         image.name: tells_of(
-            look.recorded_measured(root, look.sha256(image.read_bytes()))
+            look.measured_of(captures, look.sha256(image.read_bytes()))
         )
         for image in images
     }

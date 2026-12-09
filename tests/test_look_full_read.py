@@ -593,3 +593,93 @@ def test_ship_ready_names_look_all_when_only_one_of_the_short_images_is_held_bac
     install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "claude", images)
     look_all_until_ready_passes(tmp_path, project, images, point)
+
+
+def branch_with_policy(project: Path) -> str:
+    """Branch `work` off `main`, with a shipping policy whose base is `main`; returns the branch point."""
+    base = head_of(project)
+    git(project, "update-ref", "refs/remotes/origin/main", base)
+    git(project, "checkout", "-q", "-b", "work")
+    write_policy(project)
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "inputs")
+    return base
+
+
+def fold(project: Path, how: str, base: str) -> None:
+    """Fold the fix commit into the commit of the earlier look run, as agents do to stay under the commit limit, so that commit is no longer on the branch; a branch reset (`checkout -B`) writes `branch: Reset to` in the branch's reflog."""
+    if how == "amend":
+        git(project, "add", "-A")
+        git(project, "commit", "-q", "--amend", "--no-edit")
+        return
+    if how == "autosquash":
+        git(project, "add", "-A")
+        git(project, "commit", "-q", "--fixup=HEAD")
+        git(
+            project,
+            "-c",
+            "sequence.editor=true",
+            "rebase",
+            "-q",
+            "-i",
+            "--autosquash",
+            base,
+        )
+        return
+    commit(project, "a screen changes")
+    if how == "branch reset":
+        git(project, "checkout", "-q", "--detach")
+    git(project, "reset", "-q", "--soft", base)
+    git(project, "commit", "-q", "-m", "one folded commit")
+    if how == "branch reset":
+        git(project, "checkout", "-q", "-B", "work")
+
+
+def retake(project: Path, images: list[Path]) -> None:
+    """Capture every page again at the head, as an agent does after a fix: each image gets a new measure record of this commit."""
+    import ui_measure
+
+    for number, image in enumerate(images, 1):
+        ui_measure.write_record(
+            project,
+            image,
+            1280,
+            [],
+            f"/page-{number}",
+            measured={"radii": [{"at": "Go", "px": 6}]},
+            image_height=900,
+            viewport_height=800,
+        )
+
+
+def sent_flags(record: dict[str, object]) -> list[bool]:
+    return [item.get("carried_from") is None for item in listed(record, "images")]
+
+
+@pytest.mark.parametrize("how", ["amend", "autosquash", "soft reset", "branch reset"])
+def test_a_fold_keeps_the_reads_of_unchanged_pictures_and_a_branch_reset_does_not(
+    tmp_path: Path, project: Path, how: str
+) -> None:
+    import look_records
+
+    base = branch_with_policy(project)
+    images = make_images(project, 3)
+    retake(project, images)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    run_look(project, "claude", images)
+    read_at = head_of(project)
+    images[2].write_bytes(PNG + b"changed" * 4)
+    (project / "notes.txt").write_text("the third screen changes\n")
+    fold(project, how, base)
+    retake(project, images)
+    assert not look_records.on_branch(project, read_at, head_of(project))
+    reset = how == "branch reset"
+    log = unsent_log(tmp_path, 3 if reset else 1, good_answer(3 if reset else 1))
+    record = run_look(project, "claude", images)
+    sent = json.loads(log.read_text())["files"]
+    if reset:
+        assert sent == ["image-1.png", "image-2.png", "image-3.png"]
+        return
+    assert sent == ["image-1.png"]
+    assert sent_flags(record) == [False, False, True]
+    assert passes_of(record)[:2] == [[read_at], [read_at]]

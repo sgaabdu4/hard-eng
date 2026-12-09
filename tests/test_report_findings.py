@@ -394,30 +394,32 @@ def test_a_missing_or_unreadable_report_prints_nothing_new(
     "timeout,named,step",
     [
         (
-            {"location": {"path": "tests/tables.py"}},
-            "ran out of time on tests/tables.py.",
-            "move them to a data module, then run the same check again",
+            {"location": {"path": "src/a.py"}},
+            "ran out of time on src/a.py (12.3 s in the first scan).",
+            "move them to a data module",
         ),
         (
             {"error_type": "Fixpoint timeout"},
-            "ran out of time and named no file;",
+            "ran out of time and named no file.",
             "run the same check again",
         ),
     ],
 )
-def test_a_semgrep_timeout_names_each_file_and_the_step(
+def test_a_semgrep_timeout_names_each_file_its_scan_time_machine_load_and_the_step(
     timeout: dict[str, object], named: str, step: str, tmp_path: Path
 ) -> None:
     report = json.loads(REPORTS["semgrep"])
     report["time"]["fixpoint_timeouts"] = [timeout]
+    report["time"]["targets"][0]["run_time"] = 12.34
     path = tmp_path / "semgrep.json"
     path.write_text(json.dumps(report))
     with pytest.raises(ValueError, match="ran out of time") as error:
         reports.validate_semgrep(path)
     assert named in str(error.value)
+    assert "machine load" in str(error.value)
     assert str(error.value).endswith(step)
     assert "None" not in str(error.value)
-    assert ("data module" in str(error.value)) == ("tables" in named)
+    assert ("data module" in str(error.value)) == ("src/a.py" in named)
 
 
 def fallow_repository(tmp_path: Path) -> Path:

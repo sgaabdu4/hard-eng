@@ -2,15 +2,17 @@
 
 import json
 import re
+import subprocess
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import cast
 
 import pytest
 import ui_drift
+from conftest import git
 from measure_pages import measure_html, measure_page_text
 from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
-from test_ui_quality import REAL_UX
+from test_ui_quality import REAL_UX, full_ship, ready
 from ui_proof import on_route
 
 ROWS = (
@@ -232,6 +234,64 @@ UNRELATED = {
         (
             "<div><dl class=facts><div><dt>Status</dt><dd>Open</dd></div><div><dt>Area</dt><dd>North</dd></div>"
             "<div><dt>Created</dt><dd>2 May</dd></div></dl></div>"
+        ),
+    ),
+    "stats-strip-and-boxed-fact-cells": (
+        1280,
+        (
+            ".strip{display:flex}.strip dl{margin:0;padding:0 24px 0 0;border-right:1px solid #ccc}"
+            ".strip dl+dl{padding-left:24px}dt{font-size:13.5px;line-height:20px}dd{margin:0}"
+            ".strip dd{font-size:26px;line-height:32px;font-weight:600}"
+        ),
+        (
+            "<div class=strip><dl><dt>Due</dt><dd>4</dd></dl><dl><dt>Done</dt><dd>0</dd></dl>"
+            "<dl><dt>Left</dt><dd>4</dd></dl></div>"
+        ),
+        (
+            ".facts{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #ccc}"
+            ".facts dl{margin:0;padding:12px 16px;border-right:1px solid #ccc}"
+            "dt{font-size:13.5px;line-height:20px}dd{margin:0}.facts dd{font-size:15px;line-height:22px}"
+        ),
+        (
+            "<div class=facts><dl><dt>Seats</dt><dd>4 of 10 in use</dd></dl><dl><dt>Plan</dt><dd>Team</dd></dl>"
+            "<dl><dt>Region</dt><dd>Not<br>set</dd></dl></div>"
+        ),
+    ),
+    "icon-link-and-text-link-rows": (
+        1280,
+        (
+            ".nav>div{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid #ccc}"
+            ".nav a{display:inline-flex;align-items:center;gap:12px}"
+        ),
+        (
+            "<div class=nav><div><a href=#><svg width=20 height=20><rect width=20 height=20 /></svg>Home</a></div>"
+            "<div><a href=#><svg width=20 height=20><rect width=20 height=20 /></svg>Orders</a></div></div>"
+        ),
+        (
+            ".nav>div{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid #ccc}"
+            ".nav a{display:inline-flex;align-items:center;gap:12px}"
+        ),
+        "<div class=nav><div><a href=#>Home</a></div><div><a href=#>Orders</a></div></div>",
+    ),
+    "logo-bar-and-back-link-bar": (
+        768,
+        (
+            ".bar{border-bottom:1px solid #ccc;background:#f6f6f8}"
+            ".row{display:flex;align-items:center;justify-content:space-between;min-height:64px;padding:0 20px}"
+            ".row p{margin:0;display:flex;align-items:center}.row a{display:inline-flex;align-items:center;gap:8px;height:44px}"
+        ),
+        (
+            "<div><div class=bar><div class=row><p><svg width=120 height=40><rect width=120 height=40 /></svg></p>"
+            "<a href=#>Open the shop</a></div></div><div><p>Shop settings</p><p>Two changes</p></div></div>"
+        ),
+        (
+            ".bar{border-bottom:1px solid #ccc;background:#f6f6f8}"
+            ".row{display:flex;align-items:center;justify-content:space-between;min-height:64px;padding:0 20px}"
+            ".row p{margin:0;display:flex;align-items:center}.row a{display:inline-flex;align-items:center;gap:8px;height:44px}"
+        ),
+        (
+            "<div><div class=bar><div class=row><p><a href=#><svg width=16 height=16><rect width=16 height=16 /></svg>"
+            "Orders</a></p></div></div><div><p>Order 12</p><p>Placed today</p></div></div>"
         ),
     ),
 }
@@ -583,7 +643,7 @@ def part(
     pad: int, route: str, *, gap: int = 8, lines: int = 1, at: str = "Name"
 ) -> dict[str, object]:
     return {
-        "key": ["main", "li", "ul", 0, lines, 0, "SPAN", True],
+        "key": ["main", "li", "ul", 0, lines, 0, "SPAN", True, 16],
         "at": at,
         "padding": [pad, pad, pad, pad],
         "gap": gap,
@@ -644,3 +704,112 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
     assert re.search(BOTH + r"\(Name\) with padding 12 against 16", text)
     assert re.search(BOTH + r"\(Total\) with gap 4 against 12", text)
     assert "\n" not in text
+
+
+def change_asks(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Write captures of 3 known commits that are not on the branch, and record each git command that capture_fresh runs from now on."""
+    folder = root / ".hard-eng/browser"
+    tree = git(root, "rev-parse", "HEAD~1^{tree}").strip()
+    model = json.loads(next(folder.glob("*.json")).read_text())
+    for index in range(3):
+        made = git(root, "commit-tree", tree, "-m", f"side {index}").strip()
+        record = model | {"image": f"side{index}.png", "sha256": f"{index:064x}"}
+        (folder / f"side{index}.json").write_text(json.dumps(record | {"commit": made}))
+    return git_asks(monkeypatch)
+
+
+def git_asks(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Record the first two words of each git command that capture_fresh runs from now on."""
+    import capture_fresh
+
+    asked: list[list[str]] = []
+    real_run = subprocess.run
+
+    def spy(
+        command: list[str],
+        *,
+        cwd: Path,
+        capture_output: bool,
+        text: bool,
+        check: bool,
+        input: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        asked.append(command[:2])
+        return real_run(
+            command,
+            cwd=cwd,
+            capture_output=capture_output,
+            text=text,
+            check=check,
+            input=input,
+        )
+
+    monkeypatch.setattr(
+        capture_fresh,
+        "subprocess",
+        SimpleNamespace(run=spy, CalledProcessError=subprocess.CalledProcessError),
+    )
+    return asked
+
+
+def test_a_ready_check_asks_git_once_for_the_changes_of_its_known_capture_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = full_ship(tmp_path, monkeypatch)
+    asked = change_asks(fixture.root, monkeypatch)
+    ready(fixture.root, fixture)
+    assert asked.count(["git", "diff"]) + asked.count(["git", "diff-tree"]) == 1
+
+
+def test_the_pre_push_check_asks_git_once_for_the_changes_of_its_known_capture_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+    from test_capture_freshness import looked_branch
+    from test_push_text_checks import push_check
+
+    root = looked_branch(tmp_path, monkeypatch)
+    asked = change_asks(root, monkeypatch)
+    assert push_check(gate_runner, root, monkeypatch) == 0
+    assert asked.count(["git", "diff"]) + asked.count(["git", "diff-tree"]) == 1
+
+
+@pytest.mark.parametrize("changed", ["src/App.tsx", "widgets", "features/c/shot.png"])
+def test_a_batched_change_query_counts_only_the_captures_whose_screen_files_did_not_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    import capture_fresh
+    from test_capture_freshness import ui_repo, write_capture
+    from ui_proof import browser_record_files
+
+    root = ui_repo(tmp_path)
+    (root / ".gitmodules").write_text(
+        '[submodule "widgets"]\n\tpath = widgets\n\turl = ./w\n\tignore = all\n'
+    )
+    (root / "features/c").mkdir(parents=True)
+    (root / "features/c/PLAN.md").symlink_to("../a/PLAN.md")
+    git(root, "add", ".gitmodules", "features/c/PLAN.md")
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},widgets")
+    git(root, "commit", "-qm", "pin")
+    first = git(root, "rev-parse", "HEAD").strip()
+    write_capture(root, "first")
+    if changed == "widgets":
+        git(root, "update-index", "--cacheinfo", f"160000,{'2' * 40},widgets")
+    else:
+        (root / changed).write_text("changed\n")
+        git(root, "add", changed)
+    git(root, "commit", "-qm", "a screen change")
+    second = git(root, "rev-parse", "HEAD").strip()
+    write_capture(root, "second", image=lambda width: f"second-{width}".encode())
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests/test_app.py").write_text("def test_n() -> None: ...\n")
+    git(root, "add", "tests/test_app.py")
+    git(root, "commit", "-qm", "a test")
+    head = git(root, "rev-parse", "HEAD").strip()
+    asked = git_asks(monkeypatch)
+    current = ui_drift.current_records(root, head, root)
+    stale = next(r for _, r in browser_record_files(root) if r["commit"] == first)
+    assert [record["commit"] for record in current] == [second] * 3
+    assert changed in capture_fresh.not_current_reason(root, stale, head)
+    assert asked.count(["git", "diff"]) == 0
+    assert asked.count(["git", "diff-tree"]) == 1

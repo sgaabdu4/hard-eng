@@ -65,29 +65,188 @@ def test_a_clean_look_record_carries_to_a_new_head_with_the_same_reviewer_inputs
     assert found[0]["plan_sha256"] == digest
 
 
-@pytest.mark.parametrize("change", ["design", "plan scope", "ring boxes", "findings"])
+GONE = "image-1.png: the Email label lacks the required asterisk [judgement]"
+KEPT = "image-1.png: the page has two primary buttons [judgement]"
+
+
+def capture_reads(
+    monkeypatch: pytest.MonkeyPatch, folders: list[Path]
+) -> dict[str, int]:
+    """Count each read of a file in these capture folders, by its path."""
+    reads: dict[str, int] = {}
+    real = Path.read_text
+
+    def counted(
+        path: Path, encoding: str | None = None, errors: str | None = None
+    ) -> str:
+        if path.parent in folders:
+            reads[str(path)] = reads.get(str(path), 0) + 1
+        return real(path, encoding, errors)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    return reads
+
+
+def disputed_then_readme(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    item: str = GONE,
+    answer: str = "",
+    changed: str = "README.md",
+) -> tuple[list[Path], dict[str, object], str]:
+    """A findings record with two Fail items and a settled dispute of one of them (disproved by default), then a commit that changes only README.md (or `changed`); returns the images, the record and the new head."""
+    from test_look_dispute import DISPROVED, dispute, found, stored
+
+    images = found(tmp_path, project, monkeypatch, [GONE, KEPT])
+    install_agent(tmp_path, "claude", 1, answer or DISPROVED)
+    assert dispute(project, images, item, ["src/form.ts:2-2"]) == 1
+    record = stored(project, images)
+    (project / changed).parent.mkdir(parents=True, exist_ok=True)
+    (project / changed).write_text("project, with a usage line\n")
+    return images, record, commit(project, f"{changed} only")
+
+
+def test_a_findings_record_and_its_settled_dispute_carry_across_a_readme_commit(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    import look_records
+    import ui_proof
+
+    images, record, new = disputed_then_readme(tmp_path, project, monkeypatch)
+    assert [entry["verdict"] for entry in listed(record, "disputes")] == ["disproved"]
+    [(_, carried)] = look_records.record_files(
+        project, new, design_rev=new, outcomes=("findings",)
+    )
+    assert carried["outcome"] == "findings"
+    assert carried["carried_from"] == record["head"]
+    assert carried["disputes"] == record["disputes"]
+    assert carried["rules"] == record["rules"]
+    after = [image.read_bytes() for image in images]
+    problem = ui_proof.look_problem(project, new, "", after)
+    assert problem is not None and "no record" in problem
+    opened = [{hashlib.sha256(data).hexdigest() for data in after}]
+    problem = local_ui_proof._local_look_problem(
+        project, project, new, opened, False, 0, lambda _: None
+    )
+    assert problem is not None and "no record" in problem
+
+
+@pytest.mark.parametrize("changed", ["README.md", "tests/test_form.py"])
+def test_a_dispute_at_the_new_head_reads_the_carried_findings_record(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    from test_look_dispute import DISPROVED, dispute, stored
+
+    images, _, new = disputed_then_readme(
+        tmp_path, project, monkeypatch, changed=changed
+    )
+    install_agent(tmp_path, "claude", 1, DISPROVED)
+    assert dispute(project, images, KEPT, ["src/form.ts:2-2"]) == 0
+    record = stored(project, images)
+    assert record["head"] == new
+    assert record["outcome"] == "clean"
+    assert [entry["item"] for entry in listed(record, "disputes")] == [GONE, KEPT]
+
+
+def test_an_item_whose_dispute_stood_is_not_disputed_again_after_a_readme_commit(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_look_dispute import DISPROVED, STANDS, design_line, dispute, record_file
+
+    images, record, _ = disputed_then_readme(
+        tmp_path, project, monkeypatch, KEPT, STANDS
+    )
+    assert KEPT in design_line(record)
+    install_agent(tmp_path, "claude", 1, DISPROVED)
+    with pytest.raises(ValueError, match="already decided"):
+        dispute(project, images, KEPT, ["src/form.ts:2-2"])
+    assert not record_file(project, images).exists()
+
+
+def measured_findings_then(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> tuple[list[Path], str]:
+    """A findings record of one measured capture under `ui_paths`, then a commit that changes only `name`; returns the images and the new head."""
+    import ui_measure
+    from test_look_dispute import FORM, full_answer, write_files
+
+    monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
+    gates = {"version": 1, "shipping": {"ui_paths": ["src/**"]}}
+    write_files(
+        project,
+        {
+            ".gitignore": ".hard-eng/\n",
+            "hard-eng.gates.json": json.dumps(gates),
+            "src/form.ts": FORM,
+        },
+    )
+    commit(project, "sources")
+    images = make_images(project, 1)
+    ui_measure.write_record(project, images[0], 1280, [], "/form")
+    install_agent(tmp_path, "claude", 1, full_answer(f"{KEPT} Fix: change it."))
+    assert run_look(project, "codex", images)["outcome"] == "findings"
+    (project / name).parent.mkdir(parents=True, exist_ok=True)
+    (project / name).write_text("changed\n")
+    return images, commit(project, f"{name} only")
+
+
+def test_the_pre_push_look_check_opens_no_capture_file_for_a_findings_record(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+
+    images, new = measured_findings_then(
+        tmp_path, project, monkeypatch, "tests/test_form.py"
+    )
+    reads = capture_reads(monkeypatch, [project / ".hard-eng/browser"])
+    digests = {hashlib.sha256(image.read_bytes()).hexdigest() for image in images}
+    problem = local_ui_proof._local_look_problem(
+        project, project, new, [digests], False, 0, lambda _: None
+    )
+    assert reads == {}
+    assert problem is not None and "no record" in problem
+
+
+@pytest.mark.parametrize(
+    ("name", "carries"), [("README.md", True), ("src/form.ts", False)]
+)
+def test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    carries: bool,
+) -> None:
+    import look_records
+
+    _, new = measured_findings_then(tmp_path, project, monkeypatch, name)
+    found = [
+        record
+        for _, record in look_records.record_files(
+            project, new, design_rev=new, outcomes=("findings",)
+        )
+    ]
+    assert [record["outcome"] for record in found] == (["findings"] if carries else [])
+
+
+@pytest.mark.parametrize("change", ["design", "plan scope", "ring boxes"])
 def test_a_look_record_does_not_carry_when_one_reviewer_input_changed(
     tmp_path: Path, project: Path, change: str
 ) -> None:
-    import look
     import look_records
     import ui_measure
 
-    images, old, _ = clean_look_then_new_head(tmp_path, project, plan=True)
+    images, _, _ = clean_look_then_new_head(tmp_path, project, plan=True)
     if change == "design":
         (project / "DESIGN.md").write_text("# Design\n\n## Overview\nBrand navy.\n")
     elif change == "plan scope":
         plan_file = project / "features/kpi-board/PLAN.md"
         plan_file.write_text(full_plan("A KPI board with two cards."))
-    elif change == "ring boxes":
+    else:
         box = {"x": 1, "y": 2, "w": 30, "h": 40}
         ui_measure.write_record(project, images[0], 1280, [], "/kpi", ring_boxes=[box])
-    else:
-        hashes = [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
-        path = look.record_path(project, old, hashes)
-        record = json.loads(path.read_text())
-        record["outcome"] = "findings"
-        path.write_text(json.dumps(record))
     (project / "notes.txt").write_text(f"{change}\n")
     commit(project, f"change: {change}")
     new = git(project, "rev-parse", "HEAD").strip()
@@ -165,6 +324,21 @@ def test_a_carried_record_reads_the_browser_records_of_the_evidence_checkout(
         r["head"] for _, r in look_records.record_files(snapshot, new, project)
     ] == [new]
     assert look_records.record_files(snapshot, new, snapshot) == []
+
+
+def test_a_check_that_keeps_its_records_carries_by_the_capture_folder_it_reads(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+    from project_files import keeping
+    from ui_proof import captures_from
+
+    _, _, new = clean_look_then_new_head(tmp_path, project, plan=True, measured=True)
+    (tmp_path / "kept").mkdir()
+    with keeping("records"):
+        assert [r["head"] for _, r in look_records.record_files(project, new)] == [new]
+        with captures_from(tmp_path / "kept"):
+            assert look_records.record_files(project, new) == []
 
 
 def findings_answer(images: int, rule: str, text: str) -> str:
@@ -654,3 +828,63 @@ def test_the_frame_list_of_an_earlier_fail_names_only_the_frames_of_its_items(
         project, [TABLET, DESKTOP], "image-1.png: a tablet flaw Fix: change it."
     )
     assert text.endswith("(frames: image-2.png)")
+
+
+def test_the_reviewer_inputs_read_each_capture_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look
+
+    folder = tmp_path / ".hard-eng/browser"
+    folder.mkdir(parents=True)
+    measured: dict[str, object] = {
+        "texts": [{"at": "Title", "px": 20, "weight": 400}],
+        "gaps": list[object](),
+        "sizes": {"controls": list[object]()},
+        "radii": list[object](),
+        "root_px": 16,
+    }
+    box = {"x": 1, "y": 2, "w": 3, "h": 4}
+    digests = [f"{number:064x}" for number in range(3)]
+    for number, digest in enumerate(digests):
+        (folder / f"shot-{number}.json").write_text(
+            json.dumps(
+                {
+                    "sha256": digest,
+                    "image": f"shot-{number}.png",
+                    "ring_boxes": [box],
+                    "measured": measured,
+                    "image_height": 900,
+                    "viewport_height": 800,
+                }
+            )
+        )
+    reads = capture_reads(monkeypatch, [folder])
+    names = [f"image-{number}.png" for number in range(1, 4)]
+    ringed, shown, notes = look.image_inputs(tmp_path, names, digests)
+    assert reads == {str(folder / f"shot-{number}.json"): 1 for number in range(3)}
+    assert ringed == {name: [box] for name in names}
+    assert shown == dict.fromkeys(names, look.measured_text(measured))
+    assert notes == dict.fromkeys(names, "900 px tall, screen 800 px")
+
+
+def test_a_look_run_reads_each_capture_file_as_often_for_three_pictures_as_for_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_measure
+
+    counts: list[set[int]] = []
+    for size in (1, 3):
+        place = tmp_path / f"run-{size}"
+        place.mkdir()
+        project = look_project(place, monkeypatch)
+        images = make_images(project, size)
+        for image in images:
+            ui_measure.write_record(project, image, 1280, [], "/form")
+        install_agent(place, "claude", size, good_answer(size))
+        reads = capture_reads(monkeypatch, [project / ".hard-eng/browser"])
+        assert run_look(project, "claude", images)["outcome"] == "clean"
+        counts.append(set(reads.values()))
+        monkeypatch.undo()
+    assert len(counts[0]) == 1
+    assert counts[1] == counts[0]

@@ -183,7 +183,7 @@ def locate(
 
 def measured_lines(root: Path, digest: str, key: str) -> list[str]:
     """The decided facts of the measured element, one line for each kind, as the facts list shows them."""
-    values = look.recorded_measured(root, digest)
+    values = look.measured_of(look.capture_records(root), digest)
     return [
         f"- {kind}: {fact.why}"
         for kind, build in FACTS.items()
@@ -607,7 +607,18 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     try:
         record = json.loads(path.read_text())
     except (OSError, ValueError):
-        record = None
+        from look_records import record_files
+
+        record = next(
+            (
+                carried
+                for found, carried in record_files(
+                    root, head, design_rev=head, outcomes=("findings",)
+                )
+                if found.stem.rpartition("-")[2] == path.stem.rpartition("-")[2]
+            ),
+            None,
+        )
     if not isinstance(record, dict) or record.get("outcome") != "findings":
         raise problem("no findings record at this head for these images; run `look`")
     item = " ".join(args.dispute.split())
@@ -638,7 +649,10 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
             verdict="decision",
             relied=", ".join(p for p, _ in decisions),
         )
-        record["disputes"] = [*record.get("disputes", []), entry]
+        record["disputes"] = [
+            *cast(list[dict[str, object]], record.get("disputes", [])),
+            entry,
+        ]
         return settled(root, head, path, record, f"Look dispute at {head}: {said}")
     frames = list(dict.fromkeys(frame_of(each) for each in items))
     shown: list[tuple[Path, str, str]] = []
@@ -662,7 +676,10 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         reviewer=reviewer,
         session=session,
     )
-    record["disputes"] = [*record.get("disputes", []), entry]
+    record["disputes"] = [
+        *cast(list[dict[str, object]], record.get("disputes", [])),
+        entry,
+    ]
     return settled(
         root, head, path, record, f"Look dispute by {reviewer} at {head}: {verdict}"
     )

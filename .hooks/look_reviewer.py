@@ -17,6 +17,7 @@ from challenge import (
 )
 from models import cli_flags, too_long, trusted_base_ref
 from process_group import run_in_group
+from project_files import stop_keeping
 
 TIMEOUT_SECONDS = 1800
 LOOK_REVIEWERS = ("claude", "codex", "agy")
@@ -255,7 +256,8 @@ def reviewer_attempts(
 def run_first_reviewer(
     host: str | None, folder: Path, prompt: str, root: Path | None
 ) -> tuple[str, bool, subprocess.CompletedProcess[str] | None, str, list[str]]:
-    """Move to the next reviewer only when one could not run its review: it exited non-zero, timed out or is missing; a review that ran is never retried."""
+    """Move to the next reviewer only when one could not run its review: it exited non-zero, timed out or is missing; a review that ran is never retried. The records scope ends before the first reviewer starts, so a read after the wait sees the files as they are then."""
+    stop_keeping("records")
     skipped: list[str] = []
     common = None if root is None else common_dir(root)
     attempts = reviewer_attempts(host, root, common)

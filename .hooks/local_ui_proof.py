@@ -195,17 +195,12 @@ def _local_browser_proof(
     min_mtime_ns: int,
     name: str,
 ) -> tuple[dict[str, set[str]], str | None]:
-    from capture_fresh import capture_current
+    from ui_drift import current_records
 
     items = browser_record_files(evidence)
     by_image = {str(rec["image"]): (path, rec) for path, rec in items}
-    stems = list(
-        dict.fromkeys(
-            _stem(rec)
-            for _, rec in items
-            if capture_current(root, rec, head, allow_dirty=True)
-        )
-    )
+    current = current_records(root, head, evidence, allow_dirty=True)
+    stems = list(dict.fromkeys(_stem(rec) for rec in current))
     if not stems:
         return (
             {},

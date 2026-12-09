@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
+from project_files import keep
 
 TAKING_FILES = frozenset(
     (
@@ -39,6 +40,7 @@ TOOL_FILES = frozenset(
 )
 TOOL_FILE_NAMES = frozenset((".semgrepignore", "analysis_options.yaml"))
 CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
+SCREEN_CHANGES: dict[tuple[str, str, str, tuple[str, ...]], tuple[str, ...]] = {}
 PLAN_FOLDERS: dict[tuple[str, str], set[Path]] = {}
 
 
@@ -52,10 +54,11 @@ def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
 
 
 def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
-    """Whether a changed file cannot change what a capture shows: a test-named file, a plan file or capture, a file that a Hard Eng update writes and the tools' own settings; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
+    """Whether a changed file cannot change what a capture shows: a test-named file, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
     from update import maybe_installed
 
-    if is_test_name(PurePosixPath(name)):
+    path = PurePosixPath(name)
+    if is_test_name(path):
         return True
     if name in TAKING_FILES or any(
         fnmatch.fnmatchcase(name, item) for item in patterns
@@ -66,28 +69,84 @@ def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bo
         or is_plan_capture(name, folders)
         or maybe_installed(name)
         or name in TOOL_FILES
-        or PurePosixPath(name).name in TOOL_FILE_NAMES
+        or path.name in TOOL_FILE_NAMES
         or name.startswith((".github/workflows/", ".gitlab/"))
         or name == ".gitlab-ci.yml"
+        or (
+            path.suffix.lower() == ".md"
+            and path.name not in {"DESIGN.md", "UI-LIBRARY.md"}
+            and not any(name.startswith(ui_root(item)) for item in patterns)
+        )
     )
 
 
+def ui_root(pattern: str) -> str:
+    """The folder of a `ui_paths` pattern before its first wildcard, with a closing slash; an empty text for the top folder of the repository."""
+    folders = pattern.split("/")[:-1]
+    fixed = next(
+        (index for index, part in enumerate(folders) if set(part) & set("*?[")),
+        len(folders),
+    )
+    return "".join(f"{part}/" for part in folders[:fixed])
+
+
 def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
-    """The files that differ between two commits, or None when git does not know one of them; the pair is asked once."""
+    """The files that differ between two commits, or None when git does not know one of them; the pair is asked once, and a pair git does not know once while a check keeps `records` open, since a fetch can make it known."""
     key = (str(root), commit, head)
     if key not in CHANGES:
-        done = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", "--ignore-submodules=none"]
-            + ["-z", commit, head, "--"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
+        done = keep(
+            "records",
+            ("diff", *key),
+            lambda: subprocess.run(
+                ["git", "diff", "--name-only", "--no-renames"]
+                + ["--ignore-submodules=none", "-z", commit, head, "--"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            ),
         )
         if done.returncode:
             return None
         CHANGES[key] = tuple(sorted(name for name in done.stdout.split("\0") if name))
     return CHANGES[key]
+
+
+def ask_changes(root: Path, commits: set[str], head: str) -> None:
+    """Ask git once for the files that differ between each of these commits and the head, and keep each answer for `tree_changes`; a pair with no answer, as for a commit that git does not know or one with no change, is left to `tree_changes`."""
+    from update import COMMIT_ID
+
+    wanted = {
+        commit
+        for commit in commits
+        if commit != head
+        and COMMIT_ID.fullmatch(commit)
+        and (str(root), commit, head) not in CHANGES
+    }
+    if len(wanted) < 2 or not COMMIT_ID.fullmatch(head):
+        return
+    pairs = "".join(f"{commit} {head}\n" for commit in sorted(wanted))
+    done = subprocess.run(
+        ["git", "diff-tree", "--stdin", "-r", "--name-status", "-z", "--no-renames"]
+        + ["--ignore-submodules=none"],
+        cwd=root,
+        input=pairs,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    found: dict[str, list[str]] = {}
+    names: list[str] = []
+    tokens = iter(done.stdout.split("\0") if done.returncode == 0 else [])
+    for token in tokens:
+        if token in wanted:
+            names = found.setdefault(token, [])
+        elif token and found:
+            names.append(next(tokens, ""))
+    for commit, names in found.items():
+        CHANGES[(str(root), commit, head)] = tuple(
+            sorted(name for name in names if name)
+        )
 
 
 def committed_plan_folders(root: Path, head: str) -> set[Path]:
@@ -153,7 +212,7 @@ def screen_dirty(root: Path, head: str) -> bool:
 def carry_changes(
     root: Path, record: Mapping[str, object], head: str
 ) -> list[str] | None:
-    """The files that can change the screen and changed between the record's commit and the head; None when the record cannot carry: a dirty tree, a commit that is not a full id or that git does not know."""
+    """The files that can change the screen and changed between the record's commit and the head, judged once for each pair of commits and `ui_paths`; None when the record cannot carry: a dirty tree, a commit that is not a full id or that git does not know."""
     from update import COMMIT_ID
 
     taken = record.get("commit")
@@ -167,13 +226,18 @@ def carry_changes(
     names = tree_changes(root, taken, head)
     if names is None:
         return None
-    folders = (
-        committed_plan_folders(root, head)
-        if any(Path(name).suffix.lower() in CAPTURES for name in names)
-        else set()
-    )
     patterns = ui_patterns(root)
-    return [name for name in names if not screen_neutral(name, patterns, folders)]
+    key = (str(root), taken, head, tuple(patterns))
+    if key not in SCREEN_CHANGES:
+        folders = (
+            committed_plan_folders(root, head)
+            if any(Path(name).suffix.lower() in CAPTURES for name in names)
+            else set()
+        )
+        SCREEN_CHANGES[key] = tuple(
+            name for name in names if not screen_neutral(name, patterns, folders)
+        )
+    return list(SCREEN_CHANGES[key])
 
 
 def capture_current(

@@ -26,6 +26,7 @@ from challenge import (
 )
 from challenge_carry import carried, carry_note
 from plans import default_branch_point
+from project_files import keeping
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -163,11 +164,21 @@ def not_ready(
         decided_in(changed_plan_texts(root, start, "HEAD"))
     except ValueError as error:
         return str(error)
-    return look_first(root, base)
+    return ""
 
 
+def look_notice(root: Path, base: str | None) -> None:
+    """Say, as the review starts, that `look` still has to pass for HEAD and that look fixes wait for the review's end: a commit voids a local review, and any change voids a host-session review. A look fix gets a review of its own commits."""
+    if problem := look_first(root, base):
+        print(
+            "Look still has to pass, at the same time as this review; make and commit "
+            f"fixes for `look` findings only after this review ends: {problem}."
+        )
+
+
+@keeping("records")
 def look_first(root: Path, base: str | None) -> str:
-    """Why a new review waits on `look`: the branch changes what a screen shows and no clean look record backs HEAD. Look runs first, so a fix for a look item cannot make the review out of date."""
+    """Why `look` still has to pass: the branch changes what a screen shows and no clean look record backs HEAD. `ship` and the push need that record."""
     from local_ui_proof import local_visible_context
 
     context = local_visible_context(root, base)
@@ -194,8 +205,8 @@ def look_first(root: Path, base: str | None) -> str:
         "capture`, run `python3 "
         ".hooks/hard-eng.py look <those screenshot files>`, and for each item that it reports, do what `look` says. "
         "Commit the fixes, capture all of those screens again, "
-        "and run `look` on the new screenshots. Repeat until `look` is clean for the newest commit. Then run "
-        f"`{COMMAND}` again"
+        "and run `look` on the new screenshots. Repeat until `look` is clean for the newest commit; "
+        "`ship` and the push need that clean record"
     )
 
 
@@ -326,6 +337,7 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
             f"{not_accepted(root)}Independent review at {revision}: not started: {problem}"
         )
         return 1
+    look_notice(root, base)
     token, agent, note = request_for(root, revision, point, current, base is not None)
     said = {
         "revision": revision,
@@ -456,8 +468,6 @@ def host_review(
             path.unlink()
         if at_branch_point(root, base) and shown(root, revision):
             return 0
-        if problem := look_first(root, base):
-            print(f"Independent review at {revision}: not started: {problem}")
-            return 1
+        look_notice(root, base)
         return challenge(root, base, host)
     return ask(root, base, host)

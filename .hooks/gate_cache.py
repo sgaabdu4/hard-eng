@@ -1,4 +1,4 @@
-"""A gate whose exact inputs already passed does not run again. The key names the command, the rules, the tool bytes, the environment and every input file; an input it cannot name means the gate runs, and only a pass is recorded."""
+"""A gate whose exact inputs already passed does not run again. The key names the command, the rules, the tool bytes, the environment and every input file; an input it cannot name means the gate runs. A pass is recorded; so are the clean files of a Semgrep run that failed only on time-outs."""
 
 import hashlib
 import json
@@ -50,12 +50,15 @@ UNNAMED = (
 
 @dataclass
 class Cached:
-    """What the cache decided for one gate run: skip it, or run `command` and record a pass."""
+    """What the cache decided for one gate run: skip it, or run `command`, record its result and name the timed-out files it may pass on a stored result."""
 
     key: str
     command: list[str]
     hit: bool
-    record: Callable[[Path | None], None] = field(default=lambda _report: None)
+    record: Callable[[Path | None, bool], None] = field(
+        default=lambda _report, _failed: None
+    )
+    reuse: Callable[[set[str]], set[str]] = field(default=lambda _names: set())
 
 
 def digest(*parts: object) -> str:
@@ -170,14 +173,15 @@ def cached_command(
     """The command to run, or None when a pass with these exact inputs is recorded; a miss leaves the record of its pass to the gate's final verdict. A related-only run, a shard or a recording is never cached."""
     group, gate = check
     directory, report = paths
-    DECISION.hit, DECISION.record = False, None
+    DECISION.hit, DECISION.record, DECISION.reuse = False, None, None
+    DECISION.late = False
     if unshared or gate.get("part") or not cached_role(gate):
         return command
     cache = plan(root, group, gate, command, directory)
     if cache is None or not cache.hit:
         if cache is None:
             return command
-        DECISION.record = partial(cache.record, report)
+        DECISION.record, DECISION.reuse = partial(cache.record, report), cache.reuse
         if len(cache.command) != len(command):
             PART_RUNS.add(gate_key(group, gate, None))
         return cache.command
@@ -198,11 +202,23 @@ def skipped() -> bool:
 
 
 def settle(failed: bool) -> None:
-    """Record the pass of this thread's gate run when its final verdict passed."""
+    """Record the result of this thread's gate run when it passed, or failed only on named time-outs."""
     record = getattr(DECISION, "record", None)
-    DECISION.record = None
-    if record is not None and not failed:
-        record()
+    late = getattr(DECISION, "late", False)
+    DECISION.record, DECISION.reuse, DECISION.late = None, None, False
+    if record is not None and (not failed or late):
+        record(failed)
+
+
+def failed_on_time_outs() -> None:
+    """Mark this thread's gate run as failed only on named time-outs, which the report check finds after the exit code and the log passed."""
+    DECISION.late = True
+
+
+def reused(names: set[str]) -> set[str]:
+    """The timed-out files of this thread's gate run that have a stored clean result for their bytes under its rules."""
+    reuse = getattr(DECISION, "reuse", None)
+    return reuse(names) if reuse is not None else set()
 
 
 def registry_pack(name: str, version: str) -> bytes:
@@ -334,8 +350,8 @@ class SemgrepRun:
     before: tuple[list[str], dict[str, str]]
     directory: Path
 
-    def record(self, report: Path | None) -> None:
-        """Record each file that the passing scan read in full with the bytes it had before; the whole gate when every scanned file is listed and none was partly read."""
+    def record(self, report: Path | None, failed: bool = False) -> None:
+        """Record each file that the scan read in full with the bytes it had before, also when the gate failed only on time-outs; the whole gate when it passed, every scanned file is listed and none was partly read."""
         if report is None:
             return
         from semgrep_report import named
@@ -349,12 +365,10 @@ class SemgrepRun:
                 if isinstance(kind := error.get("type"), list)
                 for span in kind[1]
             }
-            late = {
-                os.path.normpath(name)
-                for name in named(data["time"].get("fixpoint_timeouts", []))
-            }
-            if self.redo() != self.before:
+            unread = set(named(data["time"].get("fixpoint_timeouts", [])))
+            if "" in unread or self.redo() != self.before:
                 return
+            late = {os.path.normpath(name) for name in unread}
         except UNNAMED:
             return
         passed = scanned - gaps - late
@@ -369,7 +383,7 @@ class SemgrepRun:
         write_entry(
             self.store / f"files-{self.rules}.json", {"key": self.rules, "files": known}
         )
-        whole = not gaps and not late and scanned <= self.files.keys()
+        whole = not failed and not gaps and not late and scanned <= self.files.keys()
         if whole and all(
             known.get(name, [""])[0] == self.files[name][0] for name in scanned
         ):
@@ -378,6 +392,21 @@ class SemgrepRun:
     def current(self, name: str) -> str | None:
         entry = file_entry(self.directory / name)
         return entry[0] if entry else None
+
+    def reuse(self, names: set[str]) -> set[str]:
+        """The named files whose bytes, before the scan and now, have a stored clean result under these rules; none when the rules changed during the scan."""
+        try:
+            if self.redo() != self.before:
+                return set()
+        except UNNAMED:
+            return set()
+        return {
+            name
+            for name in names
+            if (path := os.path.normpath(name)) in self.files
+            and (sha := self.files[path][0]) in self.known.get(path, [])
+            and self.current(path) == sha
+        }
 
 
 def semgrep_plan(
@@ -421,11 +450,10 @@ def semgrep_plan(
         before[0],
         command[stop:],
         tool,
-        verdict_code(),
         environment,
     )
     files = listed_files(directory)
-    whole = digest(rules, sorted(files.items()))
+    whole = digest(rules, verdict_code(), sorted(files.items()))
     folder = store(root)
     if read_entry(folder / f"{whole}.json", whole) is not None:
         return Cached(whole, command, True)
@@ -434,7 +462,11 @@ def semgrep_plan(
     known = known if isinstance(known, dict) else {}
     run = SemgrepRun(folder, rules, whole, files, known, redo, before, directory)
     return Cached(
-        whole, left_out(command, start, run, git_prefix(directory)), False, run.record
+        whole,
+        left_out(command, start, run, git_prefix(directory)),
+        False,
+        run.record,
+        run.reuse,
     )
 
 
@@ -514,7 +546,7 @@ def freshness_plan(
     )
     path = store(root) / f"{key}.json"
 
-    def record(_report: Path | None) -> None:
+    def record(_report: Path | None, _failed: bool) -> None:
         write_entry(path, {"key": key})
 
     return Cached(key, command, read_entry(path, key) is not None, record)

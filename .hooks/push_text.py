@@ -364,7 +364,7 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
 
     worker = Thread(target=write_note)
     worker.start()
-    with keeping("references", "listings"):
+    with keeping("references", "listings", "records"):
         judged = push_text_checks(root, base)
         scanned = commit_secret_scan(root, base, gate_budget(root))
     worker.join()

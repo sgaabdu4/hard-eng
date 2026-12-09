@@ -331,7 +331,9 @@ def migrate_workflow_tools(content: str) -> str:
 
 def migrate_docs_path(source: Path, content: str) -> str:
     """Add the template's docs-only steps to a generated workflow without them."""
-    template = template_text(source)
+    from shards import without_record
+
+    template = without_record(template_text(source))
     setup = "      - uses: oven-sh/setup-bun@"
     checks = "      - name: Run required checks\n"
     if "id: impact" in content:
@@ -510,7 +512,9 @@ def migrate_affected_tools(
         return content
     if "        env:\n" not in content.split(marker, 1)[1].split("\n      - ", 1)[0]:
         return content
-    template = template_text(source)
+    from shards import without_record
+
+    template = without_record(template_text(source))
     required = workflow_tools(root, config)
     known = {tool.split("@", 1)[0] for tool in required}
     if any(
@@ -555,15 +559,27 @@ def migrate_tool_cache(source: Path, content: str) -> str:
 
 
 def migrate_gate_record(source: Path, content: str) -> str:
-    """Add the template's record of passed gates before the first check run of a generated workflow."""
-    from shards import RECORD_STEP
+    """Give the first check run of a generated workflow the template's record of passed gates: restored before it and saved after it, also after a failure. This is the only place that adds the two steps; a workflow with one of them, or with the old one-step record that saved only after a pass, gets both again."""
+    from shards import RECORD_STEP, SAVE_STEP, step_end, without_record
 
     template = template_text(source)
     checks = "      - name: Run required checks\n"
-    if RECORD_STEP in content or RECORD_STEP not in template or checks not in content:
+    if (
+        (RECORD_STEP in content and SAVE_STEP in content)
+        or RECORD_STEP not in template
+        or checks not in content
+    ):
         return content
-    step = template[template.index(RECORD_STEP) : template.index(checks)]
-    return content.replace(checks, step + checks, 1)
+    old = "      - name: Keep the record of passed gates\n"
+    if (found := content.find(old)) >= 0:
+        content = content[:found] + content[step_end(content, found + len(old)) :]
+    content = without_record(content)
+    restore = template[template.index(RECORD_STEP) : template.index(checks)]
+    save = template.index(SAVE_STEP)
+    save_step = template[save : step_end(template, save + len(SAVE_STEP))]
+    start = content.index(checks)
+    end = step_end(content, start + len(checks))
+    return content[:start] + restore + content[start:end] + save_step + content[end:]
 
 
 def drop_tool_cache(content: str) -> str:
@@ -787,11 +803,11 @@ def adapt_ci(
         )
         migrated = migrate_affected_tools(root, source, config, migrated)
         migrated = migrate_docs_token(migrate_impact_token(migrated))
-        migrated = migrate_gate_record(source, migrated)
         template = source / TEMPLATE
         migrated = add_fallow_report(
             template.read_text() if template.is_file() else "", migrated
         )
+        migrated = migrate_gate_record(source, migrated)
         migrated = migrate_swift_runner(
             config, migrate_runner_variable(migrate_launcher(source, migrated))
         )

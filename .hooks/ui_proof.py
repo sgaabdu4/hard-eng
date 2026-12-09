@@ -2,7 +2,6 @@
 
 import fnmatch
 import hashlib
-import json
 import re
 import subprocess
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -26,7 +25,7 @@ from native_ui import (
     swift_change_is_visible,
 )
 from plans import _is_test as is_test_path
-from project_files import parallel_map
+from project_files import json_record, keep, keeping, parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
 
 HTTP_STATUS_LINE = re.compile(r"(?im)^HTTP/\S+\s+(\d{3})\b")
@@ -52,7 +51,7 @@ UNCHANGED_LINE = re.compile(
     r"N/A — unchanged: !\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — \S"
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
-_KEPT_CAPTURES: ContextVar[Path | None] = ContextVar("_KEPT_CAPTURES", default=None)
+KEPT_CAPTURES: ContextVar[Path | None] = ContextVar("KEPT_CAPTURES", default=None)
 MERGE_ROUTE = (
     "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
@@ -186,22 +185,23 @@ def reference_problem(
 @contextmanager
 def captures_from(folder: Path | None) -> Generator[None]:
     """Read the capture records from `folder` (see ship_evidence.kept_captures) instead of a checkout's `.hard-eng/browser`, when it is set."""
-    token = _KEPT_CAPTURES.set(folder)
+    token = KEPT_CAPTURES.set(folder)
     try:
         yield
     finally:
-        _KEPT_CAPTURES.reset(token)
+        KEPT_CAPTURES.reset(token)
 
 
 def browser_record_files(root: Path) -> list[tuple[Path, dict[str, object]]]:
-    folder = _KEPT_CAPTURES.get() or root / ".hard-eng/browser"
+    folder = KEPT_CAPTURES.get() or root / ".hard-eng/browser"
+    return keep("records", ("captures", str(folder)), lambda: _capture_files(folder))
+
+
+def _capture_files(folder: Path) -> list[tuple[Path, dict[str, object]]]:
     found: list[tuple[Path, dict[str, object]]] = []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-        try:
-            record = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(record, dict) and "sha256" in record and "image" in record:
+        record = json_record(path)
+        if record is not None and "sha256" in record and "image" in record:
             found.append((path, record))
     return found
 
@@ -404,7 +404,7 @@ def off_surface(captured: str, routes: Sequence[str]) -> bool:
     return bool(routes) and not any(on_route(captured, route) for route in routes)
 
 
-def _stem(record: dict[str, object]) -> str:
+def _stem(record: Mapping[str, object]) -> str:
     name = CAPTURE_NAME.fullmatch(str(record["image"]))
     return name[1] if name else str(record["image"])
 
@@ -909,6 +909,7 @@ class Described(Protocol):
     def base_ref(self) -> str: ...
 
 
+@keeping("records")
 def ui_evidence(
     root: Path,
     pull: Described,

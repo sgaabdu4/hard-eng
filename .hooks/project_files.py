@@ -51,14 +51,14 @@ def keeping(*scopes: str) -> Generator[None]:
     try:
         yield
     finally:
-        for name in opened:
-            stop_keeping(name)
+        stop_keeping(*opened)
 
 
-def stop_keeping(scope: str) -> None:
-    """End a scope before its block ends."""
-    KEPT.pop(scope, None)
-    MAKING.pop(scope, None)
+def stop_keeping(*scopes: str) -> None:
+    """End these scopes before their block ends."""
+    for scope in scopes:
+        KEPT.pop(scope, None)
+        MAKING.pop(scope, None)
 
 
 def keep[T](scope: str, key: tuple[str, ...], make: Callable[[], T]) -> T:
@@ -73,6 +73,19 @@ def keep[T](scope: str, key: tuple[str, ...], make: Callable[[], T]) -> T:
             if key not in store:
                 store[key] = make()
     return cast(T, store[key])
+
+
+def json_record(path: Path) -> dict[str, object] | None:
+    """The JSON object of a record file, or None when the file cannot be read or holds no object; read one time while a check keeps `records` open."""
+
+    def read() -> dict[str, object] | None:
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        return record if isinstance(record, dict) else None
+
+    return keep("records", (str(path),), read)
 
 
 def tell_once(text: str) -> None:

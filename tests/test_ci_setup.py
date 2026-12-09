@@ -21,6 +21,7 @@ from ci_setup import (
 )
 from conftest import WORKFLOW_TEMPLATE, commit, load_module, use_installed_mise
 from gate_config import GateConfig, Group, parse_config
+from shards import without_record
 from shipping import ShippingError, ShippingPolicy
 from tool_setup import TOOL_VERSIONS
 
@@ -167,7 +168,10 @@ def test_generated_ci_timeout(tmp_path: Path, seconds: int, minutes: int) -> Non
     assert yaml.safe_load(workflow)["jobs"]["hard-eng"]["timeout-minutes"] == minutes
     assert '--base "$BASE_SHA"' in workflow
     steps = yaml.safe_load(workflow)["jobs"]["hard-eng"]["steps"]
-    assert workflow.count("actions/cache@") == 1 == workflow.count("gate-cache\n")
+    assert workflow.count("actions/cache/restore@") == 1
+    assert workflow.count("actions/cache/save@") == 1
+    assert workflow.count("actions/cache@") == 0
+    assert workflow.count("gate-cache\n") == 2
     checks = next(step for step in steps if step.get("name") == "Run required checks")
     environment = yaml.safe_load(workflow)["jobs"]["hard-eng"]["env"]
     impact = next(step for step in steps if step.get("id") == "impact")
@@ -760,7 +764,7 @@ def flutter_app_config(root: Path) -> GateConfig:
 def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> None:
     path = tmp_path / ".github/workflows/hard-eng.yml"
     path.parent.mkdir(parents=True)
-    old = WORKFLOW_TEMPLATE.read_text()
+    old = without_record(WORKFLOW_TEMPLATE.read_text())
     start, end = old.index("    env:\n"), old.index("    steps:\n")
     old = old[:start] + old[end:]
     old = old.replace(
@@ -798,6 +802,8 @@ def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> 
     ]
     assert installed == executed == tools
     assert "Cache native tool downloads" not in workflow
+    for step in ("Restore", "Save"):
+        assert workflow.count(f"      - name: {step} the record of passed gates\n") == 1
     path.write_text(workflow)
     changes: dict[str, str] = {}
     configure_ci(tmp_path, SOURCE, config, changes)

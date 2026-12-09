@@ -33,6 +33,7 @@ from process_group import (
     policy_at,
     report_gate_edits,
 )
+from project_files import keeping
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
@@ -591,7 +592,7 @@ def with_look_problem(
         return str(error)
     from local_ui_proof import local_ui_proof_problem
 
-    with suppress(ShippingError, ValueError, OSError):
+    with suppress(ShippingError, ValueError, OSError), keeping("records"):
         if (
             git(root, "rev-parse", "HEAD").strip() == revision
             and not git(root, "status", "--porcelain").strip()
@@ -956,6 +957,7 @@ def pass_review(shipment: Shipment) -> None:
     )
 
 
+@keeping("records")
 def run(
     coordinator: Path,
     plan: str | None,
