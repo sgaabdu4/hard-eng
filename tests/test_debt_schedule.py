@@ -14,6 +14,7 @@ from whole_project import validate_whole_project
 OLD = "a" * 40
 NEW = "b" * 40
 MARKER = "HE-COMMENT-LINES"
+WAITING = "marked hard-eng.debt.json as waiting; run `python3 .hooks/hard-eng.py adopt`"
 
 
 def install(root: Path, revision: str = OLD) -> None:
@@ -96,18 +97,20 @@ def test_an_update_marks_the_record_pending_and_scans_nothing(
     assert (record.pending, record.schedules) == (False, [(2, 0)])
 
 
-def test_the_first_pr_after_an_update_records_the_old_findings(
+def test_the_pr_that_records_a_waiting_mark_owes_nothing(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     updated(project)
     update = commit(project, "Update Hard Eng")
+    debt.require_shrink(project, update)
     git(project, "switch", "-qc", "work")
     (project / "notes.txt").write_text("one line\n")
     commit(project, "one line")
-    debt.require_shrink(project, update, full=False)
-    validate_suppressions(project, update, full=True)
+    for full in (False, True):
+        with pytest.raises(ValueError, match=WAITING):
+            debt.require_shrink(project, update, full=full)
     monkeypatch.setenv("CI", "true")
-    assert "2 old rule findings wait for their record" in refusal(project, update)
+    validate_suppressions(project, update, full=True)
     page = project / "app/blog/[slug]/page2.py"
     page.write_text(page.read_text() + "value9 = 9  # TODO fix\n")
     assert "page2.py:3 holds a TODO marker" in refusal(project, update)
@@ -115,10 +118,68 @@ def test_the_first_pr_after_an_update_records_the_old_findings(
     assert debt.record(project, [], set(), {}) == 0
     assert schedules(project) == [(2, 0)]
     commit(project, "record the old findings")
-    debt.require_shrink(project, update)
+    for full in (False, True):
+        debt.require_shrink(project, update, full=full)
     validate_suppressions(project, update, full=True)
     page.write_text(page.read_text() + "value9 = 9  # TODO fix\n")
     assert "page2.py:3 holds a TODO marker" in refusal(project, update)
+
+
+def test_after_the_recording_pr_each_pr_owes_a_tenth(project: Path) -> None:
+    updated(project)
+    update = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "late")
+    (project / "late.txt").write_text("late work\n")
+    commit(project, "late work")
+    git(project, "switch", "-qc", "first", update)
+    (project / "notes.txt").write_text("one line\n")
+    assert debt.record(project, [], set(), {}) == 0
+    commit(project, "record the old findings")
+    git(project, "switch", "-q", "main")
+    git(project, "merge", "-q", "--ff-only", "first")
+    for branch in ("next", "late"):
+        if branch == "next":
+            git(project, "switch", "-qc", "next", "main")
+            (project / "next.txt").write_text("next work\n")
+            commit(project, "next work")
+        else:
+            git(project, "switch", "-q", "late")
+            git(project, "rebase", "-q", "main")
+        with pytest.raises(ValueError, match="at most 1 lines"):
+            debt.require_shrink(project, "main")
+        assert debt.record(project, [], set(), {}) == 0
+        assert schedules(project) == [(2, 1)]
+        with pytest.raises(ValueError, match="at most 1 lines.* Fix 1 more"):
+            debt.require_shrink(project, "main")
+        marked(project, "app/blog/[slug]/page2.py", 1)
+        assert debt.record(project, [], set(), {}) == 0
+        debt.require_shrink(project, "main")
+        commit(project, f"fix one in {branch}")
+
+
+def test_an_update_with_no_new_findings_starts_no_schedule_and_counts_no_pr(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adopted(project)
+    main = commit(project, "Update Hard Eng")
+    changes = {SOURCE_FILE: json.dumps({"revision": "c" * 40})}
+    debt.updated_debt(project, changes)
+    (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
+    install(project, "c" * 40)
+    update = commit(project, "Update Hard Eng again")
+    debt.require_shrink(project, main)
+    monkeypatch.setenv("CI", "true")
+    validate_suppressions(project, main, full=True)
+    git(project, "switch", "-qc", "work")
+    (project / "notes.txt").write_text("one line\n")
+    commit(project, "one line")
+    with pytest.raises(ValueError, match=WAITING):
+        debt.require_shrink(project, update, full=False)
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 0)]
+    commit(project, "record the old findings")
+    debt.require_shrink(project, update)
+    validate_suppressions(project, update, full=True)
 
 
 def test_only_packages_whose_gate_lines_changed_are_affected(project: Path) -> None:

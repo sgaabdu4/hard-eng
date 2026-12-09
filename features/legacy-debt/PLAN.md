@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-A change that installs Hard Eng, or a Hard Eng update change, records the old findings of the project in `hard-eng.debt.json`: gate findings and whole-project rule findings, by `adopt`. The update itself only marks the file as waiting (`"pending": true`, no scan, so its plan step stays inside the old updater's 60-second limit); while the mark holds, old rule hits outside added lines pass, and `adopt` in the update change or the first PR after it scans with no time limit, records them and starts their schedule. Each install or update starts its own schedule for the lines it adds, and each later ordinary PR must remove at least 10% of each schedule's lines, so each batch is gone 10 PRs after it started and the file is then deleted; after that no ordinary change can add it again. The full check also runs the gates when rule findings exist and fails at the end with both lists (#1074). Non-goals: the update cannot run gates; gate findings that a new release adds still need `adopt` in the update branch. Gate debt keeps its form-only match (no line numbers).
+A change that installs Hard Eng, or a Hard Eng update change, records the old findings of the project in `hard-eng.debt.json`: gate findings and whole-project rule findings, by `adopt`. The update itself only marks the file as waiting (`"pending": true`, no scan, so its plan step stays inside the old updater's 60-second limit); while the mark holds, old rule hits outside added lines pass, and the first ordinary PR fails in the quick check, pre-push and the full check alike with one line naming `adopt`; `adopt` in that PR scans with no time limit, records the findings, keeps each running schedule and starts one only for the lines it adds, so that PR owes nothing and counts no PR. Each install or update starts its own schedule for the lines it adds, and each later ordinary PR must remove at least 10% of each schedule's lines, so each batch is gone 10 PRs after it started and the file is then deleted; after that no ordinary change can add it again. The full check also runs the gates when rule findings exist and fails at the end with both lists (#1074). Non-goals: the update cannot run gates; gate findings that a new release adds still need `adopt` in the update branch. Gate debt keeps its form-only match (no line numbers).
 Journeys: N/A — check and update messages only; no user-facing journey.
 
 ## Sources + coverage
@@ -13,9 +13,12 @@ Sources: the task owner's brief `/Users/abid/hard-eng-wt/legacy-debt-BRIEF.md`, 
 Reviewer: N/A — the brief is one short source; the second reader is the `challenge` review of the final head.
 Deliverables: None
 
-- Record at install or update: In scope — "an update marks the record as waiting and scans nothing", "the first PR after an update records the old findings"
+- Record at install or update: In scope — "an update marks the record as waiting and scans nothing", "the PR that records a waiting mark owes nothing"
 - The update writes only a waiting mark, and `adopt` scans: In scope — "an update marks the record as waiting and scans nothing"; yes — coordinator, p9 ruling 1 of 9 Dec ("move that work out of the plan step or make it fit"): head's plan step on the largest sealed project took 88 to 204 s against develop's 23 to 48 s, nearly all in the rule scan
-- The PR that records a waiting mark starts its schedule at prs 0, so a one-line PR passes after `adopt`: In scope — "the first PR after an update records the old findings"; yes — coordinator, p9 proof ruling of 9 Dec ("make a one-line UI change on top and run the PR check. It must pass")
+- The PR that records a waiting mark owes nothing and counts no PR; the next PR owes a tenth; a branch from before the record counts like any later PR: In scope — "the PR that records a waiting mark owes nothing", "after the recording PR each PR owes a tenth"; yes — coordinator, pending-mark ruling 1 of 9 Dec ("It must owe nothing; it only records")
+- Local and CI agree: the quick check, pre-push and the full check fail with the same one line naming `adopt`, and the check never writes the file: In scope — "the PR that records a waiting mark owes nothing"; yes — coordinator, pending-mark ruling 2 of 9 Dec
+- An update that adds no new old findings starts no schedule and counts no PR: In scope — "an update with no new findings starts no schedule and counts no PR"; yes — coordinator, pending-mark ruling 3 of 9 Dec; the first PR after each update still runs `adopt` once, locally, before its push
+- A debt file change selects only the packages whose recorded gate lines changed: In scope — "only packages whose gate lines changed are affected", "update mixed with feature work checks only affected packages"; yes — coordinator, pending-mark ruling 4 of 9 Dec (keep it only with a red row and a near-miss row): every update now writes the file, and the mixed-update row failed with "no package owns hard-eng.debt.json"; the near-miss row is an unchanged gate table that selects no package
 - A waiting mark outside an update is refused: In scope — "a pending mark outside an update is refused"
 - The debt file in an update needs no second setup plan to prove it, since `debt.py` judges its content: In scope — "the plan rule starts no more processes than before for an installed path"
 - Rule findings recorded per header, digits as N, paths with digits or brackets: In scope — "recorded rule hits do not raise; a path with digits or brackets matches"
@@ -57,7 +60,9 @@ Authority: Autonomous — the user's order of 9 Dec 2026 in the brief ("Let hard
 ## Acceptance + steps
 
 - [ ] Logic: an update plan writes the waiting mark with no scan and keeps lines and schedules; `adopt` then records the rule findings → `tests/test_debt_schedule.py::test_an_update_marks_the_record_pending_and_scans_nothing`.
-- [ ] Logic: while the mark waits, old hits pass locally, CI asks for `adopt`, and a hit on an added line or a switch-off fails; after `adopt` the PR passes at prs 0 → `tests/test_debt_schedule.py::test_the_first_pr_after_an_update_records_the_old_findings`, `tests/test_debt_schedule.py::test_secret_and_switch_off_rules_are_never_recorded`.
+- [ ] Logic: while the mark waits, an ordinary PR fails the quick and full checks with one line naming `adopt`, old hits pass the rule pass, and a hit on an added line or a switch-off fails; after `adopt` the PR owes nothing → `tests/test_debt_schedule.py::test_the_pr_that_records_a_waiting_mark_owes_nothing`, `tests/test_debt_schedule.py::test_secret_and_switch_off_rules_are_never_recorded`.
+- [ ] Logic: the PR after the recording PR, and a branch made before it and rebased after, each owe a tenth → `tests/test_debt_schedule.py::test_after_the_recording_pr_each_pr_owes_a_tenth`.
+- [ ] Logic: an update that adds no new old findings passes CI, and its recording PR keeps the schedules as they are → `tests/test_debt_schedule.py::test_an_update_with_no_new_findings_starts_no_schedule_and_counts_no_pr`.
 - [ ] Logic: a waiting mark outside an update fails the quick and the full check → `tests/test_debt_schedule.py::test_a_pending_mark_outside_an_update_is_refused`.
 - [ ] Logic: a plan step past 60 seconds refuses the update and commits nothing → `tests/test_update_proof.py::test_a_plan_step_past_its_time_limit_refuses_the_update_and_commits_nothing`.
 - [ ] Logic: a debt file change selects only the packages whose recorded gate lines changed, so an update mixed with feature work still checks only the affected package → `tests/test_debt_schedule.py::test_only_packages_whose_gate_lines_changed_are_affected`, `tests/test_updates.py::test_update_mixed_with_feature_work_checks_only_affected_packages`.
@@ -86,7 +91,7 @@ Execution: One builder, this session. Order: schedule and record, rule debt and 
 
 ## Risks + recovery
 
-The update plan must stay inside the old caller's 60-second limit; it now does no scan, and its work is counted against develop's on the largest sealed project before release. A project whose first PR after an update holds old rule hits fails in CI until that PR runs `adopt`; the message names the command. Recovery: revert the commits.
+The update plan must stay inside the old caller's 60-second limit; it now does no scan, and its work is counted against develop's on the largest sealed project before release. The first ordinary PR after each update fails locally and in CI until it runs `adopt`; the one line names the command, and pre-push stops it before CI. Recovery: revert the commits.
 
 ## ux_reference
 
