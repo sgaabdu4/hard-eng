@@ -70,11 +70,11 @@ Every `role: "performance"` gate must be scheduled serially (`parallel: false`).
 
 Count I/O across `N=10` vs `N=100` inputs and assert an O(1) query or request ceiling to catch sync, async, and lazy-load N+1 queries before they ship:
 
-| Stack          | Capture mechanism                                                                                                             | Assertion                                                                                   |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Python         | SQLAlchemy `before_cursor_execute`, Django `assertNumQueries`, `sqlite3.set_trace_callback`, or `httpx.MockTransport` counter | Exact query/request count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` |
-| JS / TS / Deno | Prisma `$on('query')`, Drizzle custom logger, `bun:sqlite` query wrapper, or `fetch` spy                                      | Exact query/request count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` |
-| Dart / Flutter | Drift `QueryInterceptor` or HTTP mock client counter                                                                          | Exact query/request count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` |
+| Stack          | Capture mechanism                                                                                                             | Assertion                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Python         | SQLAlchemy `before_cursor_execute`, Django `assertNumQueries`, `sqlite3.set_trace_callback`, or `httpx.MockTransport` counter | Exact count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` |
+| JS / TS / Deno | Prisma `$on('query')`, Drizzle custom logger, `bun:sqlite` query wrapper, or `fetch` spy                                      | Exact count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` |
+| Dart / Flutter | Drift `QueryInterceptor` or HTTP mock client counter                                                                          | Exact count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` |
 
 ## Optimisation
 
@@ -86,7 +86,7 @@ When the requested outcome is a measured improvement (time, memory, size, cost) 
 4. One hypothesis per change: fix the underlying cause (algorithm, query, index, I/O, data layout, allocations, or size) without adding a cache (see Caches above). Measure before and after, prove identical output on real inputs (byte-for-byte or exact contract parity), and run the existing gates. Keep only demonstrated improvements or equally fast simplifications, and revert rejected task-owned changes only.
 5. Lock in the improvement with a regression test in `tests/performance/` (or the package's performance suite). Choose the highest-ranked proof under Deterministic performance budgets that fits the requirement: counts, scaling ratios, byte or bundle limits, CPU time, or warmed-up wall latency when wall latency is the contract. Record baseline, samples, and decisions in the plan's Baseline/Verification. Stop at the authorised target or budget, or when further work is unjustified; never weaken a check or shrink the workload to meet a target.
 
-Diagnose surprises and dragging workflows ([HE-SLOWNESS-BUG](requirements.md#he-slowness-bug)) with [troubleshooting](../../research/references/troubleshooting.md); prove affected journeys per [testing](testing.md).
+Diagnose surprises and dragging workflows ([HE-SLOWNESS-BUG](requirements.md#he-slowness-bug)) with [troubleshooting](../../research/references/troubleshooting.md); measure any speedup per Optimisation above; prove affected journeys per [testing](testing.md).
 
 ## CI + test speed
 
