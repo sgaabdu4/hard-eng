@@ -454,8 +454,9 @@ def earlier_reviews(
     root: Path, revision: str, common: Path | None = None
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
-    from challenge_label import counts_once
+    from challenge_label import counts_once_in
 
+    counts_once = counts_once_in(root)
     common = common or common_dir(root)
     found: dict[str, tuple[str, str]] = {}
     seen: set[str] = set()
@@ -475,7 +476,7 @@ def earlier_reviews(
                 not record["outcome"].startswith("not done")
                 and text.is_file()
                 and record["output"] not in seen
-                and not counts_once(root, record)
+                and not counts_once(record)
             ):
                 seen.add(record["output"])
                 found[commit] = (record["reviewer"], text.read_text(errors="replace"))
