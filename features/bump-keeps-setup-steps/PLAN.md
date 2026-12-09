@@ -46,7 +46,7 @@ N/A — a workflow writer change; no screen changes.
 
 Result: Passed
 Evidence: `tests/test_dependency_bump.py`, `tests/test_dependency_versions.py` and `tests/test_source_pins.py` pass on Python 3.15 and 3.12; the new test fails on develop, and its runner row fails on the first fix; static gates and Semgrep performance rules pass.
-Review: round 1 found 2 (steps copied from every job; an unused default); both fixed; round 2 clean at 47f936aab.
+Review: round 1 found 2 (steps copied from every job; an unused default); both fixed; round 2 clean at 47f936aab; round 3 found an unused fallback for a missing main workflow, removed.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 Retro: an update rewrote a file the project had edited, with no notice; the project's own contract test caught it only in its deploy job. No repeat of this cause before, so no new rule.
