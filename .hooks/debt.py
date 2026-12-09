@@ -838,6 +838,20 @@ def waiting_problems(
     ]
 
 
+def update_problems(
+    root: Path, base: str, current: Record, before: Record, full: bool
+) -> list[str]:
+    """A change that carries a Hard Eng update keeps each schedule and starts one for its lines; with counted PRs in it, the full check holds those."""
+    if current.schedules == added_schedule(current, before):
+        return []
+    added = sum(growth(current, before).values())
+    if not sole_update(root, base):
+        return schedule_problems(current, before, True, added) if full else []
+    return [
+        f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps each schedule and starts one for the {added} lines it adds to {DEBT_FILE}; run {ADOPT}"
+    ]
+
+
 def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
     current = load_record(root)
@@ -861,14 +875,7 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     if not grown and no_change(root, base):
         return []
     if updating:
-        if current.schedules == added_schedule(current, before):
-            return []
-        added = sum(grown.values())
-        if not sole_update(root, base):
-            return schedule_problems(current, before, True, added) if full else []
-        return [
-            f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps each schedule and starts one for the {added} lines it adds to {DEBT_FILE}; run {ADOPT}"
-        ]
+        return update_problems(root, base, current, before, full)
     if grown:
         return [
             f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
