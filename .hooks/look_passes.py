@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import cast
 
 from look_records import _same, branch_records, failing_images
-from project_files import keeping
 
 NEEDED = 1
 VERDICTS = ("clean", "findings")
@@ -126,7 +125,6 @@ def with_cleared(record: dict[str, object], head: str, frames: set[str]) -> None
             item["passes"] = [*passes, head]
 
 
-@keeping("run")
 def held_back(
     root: Path, head: str, point: str, base: dict[str, object], covered: set[str]
 ) -> set[str]:
@@ -143,7 +141,6 @@ def held_back(
     }
 
 
-@keeping("run")
 def short_images(root: Path, head: str, point: str, record: dict[str, object]) -> int:
     """How many images of a record have no counted pass."""
     return sum(
@@ -162,7 +159,6 @@ def read_notice(root: Path, head: str, point: str, record: dict[str, object]) ->
         )
 
 
-@keeping("run")
 def clean_read_problem(
     root: Path,
     head: str,
