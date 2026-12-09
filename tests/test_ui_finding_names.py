@@ -4,6 +4,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
+import pytest
+
 from measure_pages import (
     REPRO_SCALE,
     found,
@@ -11,6 +13,7 @@ from measure_pages import (
     measure_page_text,
     repro_page,
 )
+from test_browser import Site
 from test_ui_accent_block import badge, screen, tile
 from test_ui_quality import pair
 from test_ui_row_buttons_browser import FILTER
@@ -62,3 +65,56 @@ def test_a_same_style_finding_names_the_two_lines(
     [item] = found(measure_html(tmp_path, site, browser, body, css), "same-style-facts")
     assert item["lines"] == ["Fix the build", "Due Monday"]
     assert item["selectors"] == ["div", "div"]
+
+
+COUNT_NAME_READS = (
+    "<script>const real = Element.prototype.getAttribute;"
+    "Element.prototype.getAttribute = function (attr) {"
+    " if (attr === 'name') new Image().src = '/read-name?' + Math.random();"
+    " return real.call(this, attr); };</script>"
+)
+
+
+def name_reads(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+) -> int:
+    seen: list[str] = []
+
+    def record(_site: object, _format: str, *args: object) -> None:
+        seen.append(str(args[0]))
+
+    monkeypatch.setattr(Site, "log_message", record)
+    measure_html(tmp_path, site, browser, COUNT_NAME_READS + body)
+    return sum("/read-name" in line for line in seen)
+
+
+def test_a_block_under_the_accent_limit_computes_no_selector(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = screen(f"<div><p style='margin:0'>Rent due</p>{pair('#00b', '#00b')}</div>")
+    assert name_reads(tmp_path, site, browser, monkeypatch, body) == 0
+
+
+def test_a_block_over_the_accent_limit_computes_a_selector_for_each_named_colour(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = screen(
+        f"<div><p style='margin:0'>Rent due</p>{badge('#b00')}{tile(22, '#060')}"
+        f"{pair('#00b', 'transparent')}</div>"
+    )
+    assert name_reads(tmp_path, site, browser, monkeypatch, body) >= 3
+
+
+def test_an_accent_colours_finding_names_at_most_eight_of_its_colours(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    fills = [f"hsl({hue}, 80%, 40%)" for hue in range(0, 360, 36)]
+    tiles = "".join(tile(22, fill) for fill in fills)
+    body = screen(f"<div>{tiles}{pair('#00b', 'transparent')}</div>")
+    [finding] = found(measure_html(tmp_path, site, browser, body), "accent-colours")
+    assert finding["colours"] == 11
+    assert len(cast(list[object], finding["which"])) == 8
