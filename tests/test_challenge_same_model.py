@@ -3,11 +3,13 @@
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import challenge
 import challenge_carry
 import challenge_host
 import challenge_label
+import change_size
 import models
 import pytest
 from conftest import SOURCE, commit, fake_cli, git
@@ -143,6 +145,25 @@ def test_the_size_of_the_change_is_measured_once_however_many_same_model_reviews
 
     monkeypatch.setattr(challenge_label, "size_verdict", counted)
     assert challenge.earlier_reviews(branch, head) == []
+    assert len(measured) == 1
+
+
+def test_a_whole_run_measures_the_size_of_the_change_once_beside_an_earlier_same_model_review(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    same_model_review(branch, tmp_path, monkeypatch)
+    (branch / "extra.py").write_text("value = 7\n")
+    commit(branch, "fix")
+    measured: list[Path] = []
+    real = change_size._resolve_change
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        measured.append(branch)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(change_size, "_resolve_change", counted)
+    same_model_review(branch, tmp_path, monkeypatch)
     assert len(measured) == 1
 
 

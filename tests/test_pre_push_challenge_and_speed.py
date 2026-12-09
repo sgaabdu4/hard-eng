@@ -1,6 +1,7 @@
 """Prove pre-push enforces challenge on big Complete-plan changes and eliminates O(N)/redundant push work."""
 
 import json
+import sys
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
@@ -130,6 +131,30 @@ def test_pre_push_allows_valid_challenge_outcomes(
     push_input(monkeypatch, update_line("feature", revision, base))
     assert ship_actions.pre_push(root) == 0
     hard_eng.assert_called_once()
+
+
+def test_pre_push_of_a_big_change_with_answered_findings_loads_no_label_module(
+    tmp_path: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan_text = (
+        completed_plan + "\n- Review declined: app.py:1 leak :: closed by caller\n"
+    )
+    root, base, revision = _complete_branch(
+        tmp_path, completed_plan, plan_text=plan_text
+    )
+    record_challenge(
+        root,
+        revision,
+        base,
+        outcome="findings",
+        output_text="app.py:1 leak\nVERDICT: findings\n",
+    )
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    monkeypatch.delitem(sys.modules, "challenge_label", raising=False)
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+    assert "challenge_label" not in sys.modules
 
 
 @pytest.mark.parametrize(
