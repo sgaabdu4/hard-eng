@@ -859,6 +859,10 @@ def look_command(root: Path, argv: list[str]) -> int:
     sent = [
         i for i, d in zip(images, digests, strict=True) if d not in covered | skipped
     ]
+    print(
+        f"Hard Eng: look: sent {len(sent)} of {len(images)} pictures to the reviewer; "
+        f"held back {len(covered)}"
+    )
     rules = plan_rules(root, Path(args.plan), head) if args.plan else None
     fresh = (
         review(
