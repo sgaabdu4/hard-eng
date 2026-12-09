@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from gate_config import SOURCE_FILE, Gate, Group, JsonObject
+from gate_config import DEBT_FILE, SOURCE_FILE, Gate, Group, JsonObject
 from project_files import GIT_LISTING, read_project_file
 from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
 
@@ -26,7 +26,6 @@ SUMMARY = re.compile(r"\W*Some (?:errors|warnings) were emitted while running ch
 RUFF_HINT = re.compile(
     r"help: |note: |- |N \+ |N (?:\w+ )?fix |\[\*\] N fixabl|No fixes available"
 )
-DEBT_FILE = "hard-eng.debt.json"
 GATE_OUTPUT_LIMIT = 8000
 DEBT_LINE = re.compile(r"(?m)^DEBT (\S+) @ (\S+):.*$")
 # Failing tests, broken installs and leaked secrets are never old findings to keep.
@@ -258,8 +257,9 @@ class Record:
         gates: dict[str, Counter[str]],
         rules: dict[str, Counter[str]],
         schedules: list[tuple[int, int]] | None = None,
+        pending: bool = False,
     ) -> None:
-        self.gates, self.rules = gates, rules
+        self.gates, self.rules, self.pending = gates, rules, pending
         self.schedules = [(self.lines(), 0)] if schedules is None else schedules
 
     def lines(self) -> int:
@@ -281,7 +281,8 @@ class Record:
             for name, table in (("gates", self.gates), ("rules", self.rules))
         }
         schedules = [{"total": total, "prs": prs} for total, prs in self.schedules]
-        recorded = {"version": 1, "schedules": schedules, **tables}
+        pending = {"pending": True} if self.pending else {}
+        recorded = {"version": 1, **pending, "schedules": schedules, **tables}
         return json.dumps(recorded, indent=2) + "\n"
 
 
@@ -312,10 +313,15 @@ def schedule_list(value: object) -> list[tuple[int, int]] | None:
 def parse(debt: object) -> Record:
     if isinstance(debt, dict) and debt.get("version") == 1:
         gates, rules = counts(debt.get("gates")), counts(debt.get("rules", {}))
-        given = debt.get("schedules")
+        given, pending = debt.get("schedules"), debt.get("pending", False)
         schedules = None if given is None else schedule_list(given)
-        if gates is not None and rules is not None and (given is None or schedules):
-            return Record(gates, rules, schedules)
+        if (
+            gates is not None
+            and rules is not None
+            and (given is None or schedules or (pending is True and schedules == []))
+            and type(pending) is bool
+        ):
+            return Record(gates, rules, schedules, pending)
     raise ValueError(
         f"{DEBT_FILE} must hold version 1, positive counts per gate and rule, "
         f"and schedules of a whole total and prs from 0 to {PRS}"
@@ -347,6 +353,20 @@ def load_record(root: Path) -> Record | None:
 def base_record(root: Path, base: str) -> Record | None:
     text = git_file(root, base, DEBT_FILE)
     return None if text is None else parse(json.loads(text))
+
+
+def changed_gate_paths(root: Path, base: str) -> set[str] | None:
+    """The packages whose recorded gate lines differ from the base; rule lines belong to no package."""
+    try:
+        before, current = base_record(root, base), load_record(root)
+    except ValueError:
+        return None
+    old, new = (({} if r is None else r.gates) for r in (before, current))
+    return {
+        key.rpartition("/")[0]
+        for key in old.keys() | new.keys()
+        if old.get(key) != new.get(key)
+    }
 
 
 def load(root: Path) -> dict[str, Counter[str]]:
@@ -416,9 +436,9 @@ def recorded_rules(
     base: str | None,
     whole: bool,
 ) -> list[tuple[str, list[str]]]:
-    """The rule findings beyond the record: a hit on an added line is new even when its form is recorded."""
+    """The rule findings beyond the record: a hit on an added line is new even when its form is recorded. While an update's record waits for `adopt`, every other old hit passes."""
     record = load_record(root)
-    if record is None or not record.rules:
+    if record is None or not (record.rules or record.pending):
         return kinds
     places = {name: {number for number, _ in lines} for name, lines in added.items()}
     available = {
@@ -426,17 +446,29 @@ def recorded_rules(
         for key, found in record.rules.items()
     }
     left: list[tuple[str, list[str]]] = []
+    waiting: list[str] = []
     for header, hits in kinds:
-        free = available.get(rule_key(header), Counter())
-        if rule_key(header) in NEVER_RULES:
-            free = Counter()
+        free = available.get(key := rule_key(header), Counter())
         new = []
         for hit in hits:
-            if free[form := rule_form(hit)] and not on_added(hit, places):
+            if key in NEVER_RULES or on_added(hit, places):
+                new.append(hit)
+            elif record.pending:
+                waiting.append(hit)
+            elif free[form := rule_form(hit)]:
                 free[form] -= 1
             else:
                 new.append(hit)
         left.append((header, new))
+    if record.pending:
+        if waiting and whole and base is not None and not update_change(root, base):
+            left.append(
+                (
+                    f"HE-DEBT-SHRINK-ONLY: {len(waiting)} old rule findings wait for their record after the Hard Eng update; run {ADOPT} to record them and start their schedule",
+                    waiting[:20],
+                )
+            )
+        return left
     gone = [line for found in available.values() for line in found.elements()]
     if gone and whole and not (base is not None and update_change(root, base)):
         left.append(
@@ -608,7 +640,7 @@ def recorded_gates(
 def record(
     root: Path, groups: list[Group], failed: set[str], outputs: dict[str, str]
 ) -> int:
-    """An install or update records what it finds; an ordinary PR only drops lines that are gone and counts itself."""
+    """An install, an update or the first PR after an update records what it finds; another PR only drops lines that are gone and counts itself."""
     from plans import default_branch_point
 
     base = default_branch_point(root)
@@ -628,25 +660,28 @@ def record(
         )
         return 1
     rules = rule_lines(root, base)
-    if limit is not None:
+    if limit is not None and not limit.pending:
         for key, found in rules.items():
             kept = still_found(limit.rules.get(key, Counter()), found)
             left_out[f"rule {key}"] = (found - kept).total()
             rules[key] = kept
     new = Record(gates, {key: found for key, found in rules.items() if found})
-    if before is not None and base is not None and updating:
+    if before is not None and base is not None and (updating or before.pending):
         added = sum(growth(new, before).values())
         new.schedules = (
             added_schedule(new, before)
-            if sole_update(root, base)
+            if no_change(root, base) or updating and sole_update(root, base)
             else counted_schedules(head or new, before, True, added)[0]
         )
     elif before is not None and base is not None and no_change(root, base):
         new.schedules = before.schedules
     elif before is not None:
         new.schedules = before.counted()
+    elif head is not None and head.pending:
+        new.schedules = added_schedule(new, head)
     elif base is None and head is not None:
         new.schedules = head.schedules
+    if base is None and head is not None:
         print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
     return written(root, new, +left_out)
 
@@ -678,36 +713,19 @@ def written(root: Path, new: Record, left_out: Counter[str]) -> int:
     return 0
 
 
-def planned_rules(root: Path) -> dict[str, Counter[str]]:
-    """The update's rule findings; a rule that fails stops the update with one line that names it."""
-    try:
-        return rule_lines(root, None)
-    except Exception as error:
-        from traceback import extract_tb
-
-        names = [frame.name for frame in extract_tb(error.__traceback__)]
-        rule = names[names.index("whole_kinds") + 1 :][:1] or names[-1:]
-        raise ValueError(
-            f"Hard Eng could not record this project's old findings: the rule {rule[0]} raised {type(error).__name__}: {error}"
-        ) from error
-
-
-def updated_debt(root: Path, changes: dict[str, str]) -> list[str]:
-    """A Hard Eng update records the rule findings of the code it updates, with no agent step; returns the debt file when it must go."""
+def updated_debt(root: Path, changes: dict[str, str]) -> None:
+    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`, which has no time limit."""
     try:
         old = json.loads((root / SOURCE_FILE).read_text()).get("revision")
         new = json.loads(changes[SOURCE_FILE]).get("revision")
     except (OSError, ValueError, KeyError, AttributeError):
-        return []
+        return
     if not isinstance(old, str) or not isinstance(new, str) or old == new:
-        return []
-    before = load_record(root)
-    record = Record({} if before is None else before.gates, planned_rules(root))
-    if before is not None:
-        record.schedules = added_schedule(record, before)
-    if record.lines():
-        changes[DEBT_FILE] = record.text()
-    return [DEBT_FILE] if before is not None and not record.lines() else []
+        return
+    before = load_record(root) or Record({}, {}, [])
+    changes[DEBT_FILE] = Record(
+        before.gates, before.rules, before.schedules, True
+    ).text()
 
 
 def git_file(root: Path, base: str, name: str) -> str | None:
@@ -805,7 +823,7 @@ def counted_schedules(
         total == want and prs >= least
         for (total, prs), (want, least) in zip(old, expected, strict=True)
     )
-    started = not new or (updating and sum(total for total, _ in new) >= added)
+    started = sum(total for total, _ in new) >= added if updating else not new
     if not kept or not started:
         return (old if kept else expected) + (
             [(added, 0)] if updating and added else []
@@ -868,7 +886,7 @@ def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
 
 def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
     """A new file holds one schedule of all its lines; a release PR that carries the update and counted PRs only keeps its share."""
-    if base is None or current.schedules == [(current.lines(), 0)]:
+    if base is None or current.pending or current.schedules == [(current.lines(), 0)]:
         return []
     if not sole_update(root, base):
         if (count := current.lines()) <= (allowed := current.allowed()):
@@ -891,8 +909,23 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     except ValueError as error:
         return [str(error)]
     before = None if base is None else base_record(root, base)
+    if current.pending and base is not None and not update_change(root, base):
+        if before is None or not before.pending:
+            return [
+                f"HE-DEBT-SHRINK-ONLY: only a Hard Eng update marks {DEBT_FILE} as waiting; run {ADOPT}"
+            ]
+        if full and before.lines() and not no_change(root, base):
+            return [
+                f"HE-DEBT-SHRINK-ONLY: the old findings of the Hard Eng update wait for their record; run {ADOPT} to record them and count this PR"
+            ]
+        return []
     if before is None or base is None:
         return new_file_problems(root, base, current)
+    if before.pending and not update_change(root, base):
+        if not full or no_change(root, base):
+            return []
+        added = sum(growth(current, before).values())
+        return schedule_problems(current, before, True, added)
     grown = growth(current, before)
     if not grown and not (full and schedule_problems(current, before)):
         return []

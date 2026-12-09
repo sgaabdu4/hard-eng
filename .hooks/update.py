@@ -14,7 +14,7 @@ from pathlib import Path
 import agent_hooks
 import hook_chain
 import source_trees
-from gate_config import SOURCE_FILE, load_groups, repository_files
+from gate_config import DEBT_FILE, SOURCE_FILE, load_groups, repository_files
 from local_edits import OLD_GENERATION, refusal_reason
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
@@ -972,7 +972,7 @@ def update_wrote(
     from local_edits import setup_may_write
 
     installed = {name for name in names if maybe_installed(name)}
-    rest = names - installed
+    rest = names - installed - {DEBT_FILE}
     if not installed or (whole and not all(map(setup_may_write, rest))):
         return set()
 
@@ -992,7 +992,7 @@ def update_wrote(
             return set()
         if not release_installed(root, base, installed, *found):
             return set()
-        return names if whole or not rest else installed | setup_wrote()
+        return names if whole or not rest else names - rest | setup_wrote()
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         if whole and not isinstance(error, UNPROVEN):
             raise
