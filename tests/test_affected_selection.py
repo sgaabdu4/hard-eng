@@ -532,3 +532,102 @@ def test_a_file_of_another_language_also_selects_the_group_that_reads_it(
     groups: list[Group] = [*packages, {"path": ".", "checks": []}]
     selected = affected_groups(repository, groups, "HEAD")
     assert {group["path"] for group in selected[:-1]} == expected
+
+
+DEBT_SECRETS: Gate = {"name": "secrets", "role": "secrets-files", "command": ["x"]}
+DEBT_LEGACY: Gate = {"name": "legacy", "role": "types", "command": ["x"]}
+DEBT_SHARED: Group = {"path": ".", "checks": [DEBT_SECRETS, DEBT_LEGACY]}
+SECRET_SCAN: Group = {"path": ".", "checks": [DEBT_SECRETS]}
+
+
+def debt_groups(root: str) -> list[Group]:
+    return [
+        {"path": root, "checks": [], "depends_on": []},
+        {"path": "b", "checks": [], "depends_on": []},
+        DEBT_SHARED,
+    ]
+
+
+def debt_record(gates: dict[str, dict[str, int]], rules: dict[str, int]) -> str:
+    lines = sum(n for found in gates.values() for n in found.values()) + sum(
+        rules.values()
+    )
+    return json.dumps(
+        {
+            "version": 1,
+            "schedules": [{"total": lines, "prs": 0}],
+            "gates": gates,
+            "rules": {"HE-COMMENT-LINES": rules},
+        }
+    )
+
+
+def debt_change(
+    repository: Path,
+    after: dict[str, dict[str, int]],
+    rules: dict[str, int] | None = None,
+) -> None:
+    before = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
+    (repository / "hard-eng.debt.json").write_text(
+        debt_record(before, {"x.py:N holds a TODO marker": 1})
+    )
+    commit(repository, "record")
+    (repository / "hard-eng.debt.json").write_text(
+        debt_record(after, rules or {"x.py:N holds a TODO marker": 1})
+    )
+
+
+@pytest.mark.parametrize("root", ["a", "."])
+def test_a_debt_only_change_with_no_gate_line_change_runs_only_the_secret_scan(
+    repository: Path, root: str
+) -> None:
+    same = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
+    debt_change(repository, same, {"y.py:N holds a TODO marker": 1})
+    assert affected_groups(repository, debt_groups(root), "HEAD") == [SECRET_SCAN]
+
+
+@pytest.mark.parametrize("root", ["a", "."])
+def test_a_debt_change_to_a_package_gate_line_selects_that_package_and_the_shared_group(
+    repository: Path, root: str
+) -> None:
+    debt_change(repository, {"./legacy": {"a.py:N bad": 1}})
+    selected = affected_groups(repository, debt_groups(root), "HEAD")
+    assert [group["path"] for group in selected] == ["b", "."]
+    assert selected[-1] == DEBT_SHARED
+
+
+@pytest.mark.parametrize("root", ["a", "."])
+def test_a_debt_change_to_a_shared_gate_line_runs_the_shared_group(
+    repository: Path, root: str
+) -> None:
+    debt_change(repository, {"b/lint": {"b.py:N bad": 1}})
+    selected = affected_groups(repository, debt_groups(root), "HEAD")
+    assert selected[-1] == DEBT_SHARED
+    assert [group["path"] for group in selected[:-1]] == ([] if root == "a" else ["."])
+
+
+@pytest.mark.parametrize(
+    "other,expected",
+    [("b/x.py", ["b", "."]), ("README.md", ["."]), ("a/x.py", ["a", "."])],
+)
+def test_the_debt_file_beside_an_ordinary_file_selects_what_that_file_selects(
+    repository: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    other: str,
+    expected: list[str],
+) -> None:
+    alone = tmp_path_factory.mktemp("alone")
+    git(alone, "init", "-q")
+    git(alone, "config", "user.name", "Fixture")
+    git(alone, "config", "user.email", "fixture@example.invalid")
+    for root in (repository, alone):
+        (root / other).parent.mkdir(parents=True, exist_ok=True)
+        (root / other).write_text("before\n")
+        commit(root, "base")
+    same = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
+    debt_change(repository, same, {"y.py:N holds a TODO marker": 1})
+    for root in (repository, alone):
+        (root / other).write_text("after\n")
+    with_debt = affected_groups(repository, debt_groups("a"), "HEAD")
+    assert with_debt == affected_groups(alone, debt_groups("a"), "HEAD")
+    assert [group["path"] for group in with_debt] == expected
