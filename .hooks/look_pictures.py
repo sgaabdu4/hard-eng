@@ -1,10 +1,9 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
 from pathlib import Path
-from typing import cast
 
 Picture = tuple[str, str]
-type Captures = list[dict[str, object]]
+Captures = list[dict[str, object]]
 
 
 class Pictures:
@@ -94,10 +93,9 @@ def matched_name(stored: Picture, current: dict[str, Picture]) -> str:
 def _valid_ring_box(box: object) -> dict[str, int] | None:
     if not isinstance(box, dict):
         return None
-    values = [box.get(key) for key in ("x", "y", "w", "h")]
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+    x, y, w, h = (box.get(key) for key in ("x", "y", "w", "h"))
+    if not (type(x) is int and type(y) is int and type(w) is int and type(h) is int):
         return None
-    x, y, w, h = cast(list[int], values)
     return {"x": x, "y": y, "w": w, "h": h} if w > 0 and h > 0 else None
 
 
@@ -127,7 +125,7 @@ def measured_of(captures: Captures, digest: str) -> dict[str, object] | None:
     for item in captures:
         values = item.get("measured")
         if item.get("sha256") == digest and isinstance(values, dict):
-            return cast(dict[str, object], values)
+            return values
     return None
 
 
