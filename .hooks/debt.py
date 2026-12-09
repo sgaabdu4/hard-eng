@@ -5,7 +5,6 @@ import re
 import subprocess
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 from gate_config import SOURCE_FILE, Gate, Group, JsonObject
@@ -249,14 +248,17 @@ def still_found(old: Counter[str], current: Counter[str]) -> Counter[str]:
     return kept
 
 
-@dataclass
 class Record:
     """Recorded lines per gate and per rule; `total` lines when the schedule started; `prs` counted since."""
 
-    gates: dict[str, Counter[str]]
-    rules: dict[str, Counter[str]]
-    total: int = 0
-    prs: int = 0
+    def __init__(
+        self,
+        gates: dict[str, Counter[str]],
+        rules: dict[str, Counter[str]],
+        total: int = 0,
+        prs: int = 0,
+    ) -> None:
+        self.gates, self.rules, self.total, self.prs = gates, rules, total, prs
 
     def lines(self) -> int:
         return sum(
@@ -567,7 +569,7 @@ def record(
 
     base = default_branch_point(root)
     before = None if base is None else base_record(root, base)
-    updating = before is not None and base is not None and update_change(root, base)
+    updating = base is not None and update_change(root, base)
     head = load_record(root)
     limit = None if head is None or updating else head
     gates, refused, left_out = recorded_gates(
@@ -748,7 +750,11 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         return [str(error)]
     before = None if base is None else base_record(root, base)
     if before is None or base is None:
-        return []
+        if base is None or (current.total, current.prs) == (current.lines(), 0):
+            return []
+        return [
+            f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with total equal to its {current.lines()} lines and prs 0; run {ADOPT}"
+        ]
     grown = growth(current, before)
     if not grown and not (full and schedule_problems(current, before)):
         return []
