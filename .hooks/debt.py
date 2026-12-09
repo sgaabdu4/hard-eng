@@ -369,6 +369,12 @@ def changed_gate_paths(root: Path, base: str) -> set[str] | None:
     }
 
 
+def shared_names(root: Path, base: str, names: set[str]) -> set[str]:
+    """The names that choose the shared checks: the debt record adds no gate unless a shared gate's lines changed."""
+    paths = changed_gate_paths(root, base) if DEBT_FILE in names else None
+    return names if paths is None or "." in paths else names - {DEBT_FILE}
+
+
 def load(root: Path) -> dict[str, Counter[str]]:
     record = load_record(root)
     return {} if record is None else record.gates
