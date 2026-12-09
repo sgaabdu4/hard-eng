@@ -7,8 +7,24 @@ from collections.abc import Callable
 from pathlib import Path
 
 from command_words import tool_name
-from debt import ADOPT, Record, added_schedule, base_record, git_file, load_record
-from gate_config import DEBT_FILE, Gate, Group, config_groups, parse_config
+from debt import (
+    ADOPT,
+    Record,
+    added_schedule,
+    base_record,
+    git_file,
+    growth,
+    load_record,
+)
+from gate_config import (
+    DEBT_FILE,
+    SOURCE_FILE,
+    WAITING_HEAD,
+    Gate,
+    Group,
+    config_groups,
+    parse_config,
+)
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
 UPDATE_SCAN_SECONDS = 1800
@@ -75,6 +91,19 @@ def changed_gate_keys(root: Path, base: str) -> set[str]:
     }
 
 
+def marked_update(root: Path, base: str) -> str | None:
+    """The first update commit of the change when it left the waiting mark: the one-time hop, whose `adopt` records rule lines only."""
+    first = subprocess.run(
+        ["git", "log", "--reverse", "--format=%H", f"{base}..HEAD", "--", SOURCE_FILE],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()[:1]
+    record = git_file(root, first[0], DEBT_FILE) if first else None
+    return first[0] if record and record.startswith(WAITING_HEAD) else None
+
+
 def update_run(
     root: Path, groups: list[Group], judged: str | None = None
 ) -> list[Group]:
@@ -88,7 +117,7 @@ def update_run(
     base = judged or default_branch_point(root)
     if base is None or (current is not None and current.pending):
         return []
-    changed = changed_gate_keys(root, base)
+    changed = changed_gate_keys(root, marked_update(root, base) or base)
     if not changed:
         return []
     groups = without_freshness_for_update(root, base, groups)
@@ -178,6 +207,21 @@ def flat(record: Record) -> Counter[tuple[str, str, str]]:
     )
 
 
+def kept_and_started(
+    current: Record, fresh: Record, start: Record, hop: str | None
+) -> bool:
+    """An update keeps each schedule and starts one for the lines it adds; in a hop range the hop's `adopt` and each later update start their own."""
+    if hop is None:
+        return current.schedules == fresh.schedules
+    n = len(start.schedules)
+    new = current.schedules[n:]
+    return (
+        current.schedules[:n] == start.schedules
+        and all(total and not prs for total, prs in new)
+        and sum(total for total, _ in new) == sum(growth(fresh, start).values())
+    )
+
+
 def judge_update(
     root: Path,
     base: str,
@@ -185,10 +229,12 @@ def judge_update(
     found: tuple[set[str], dict[str, str]],
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree."""
-    from debt import RAN, derived
+    from debt import RAN, derived, gate_keys
 
-    if AFTER_RUN:
-        found = found[0] | {key for key, failed in RAN.items() if failed}, found[1]
+    failed = found[0] | (
+        {key for key, bad in RAN.items() if bad} if AFTER_RUN else set()
+    )
+    found = failed & gate_keys(run[1]), found[1]
     start = base_record(root, base) or Record({}, {}, [])
     current = load_record(root) or Record({}, {}, [])
     problems = []
@@ -214,7 +260,7 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
             )
-        elif current.schedules != fresh.schedules:
+        elif not kept_and_started(current, fresh, start, marked_update(root, base)):
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; run {UPDATE_ADOPT} on this branch"
             )
