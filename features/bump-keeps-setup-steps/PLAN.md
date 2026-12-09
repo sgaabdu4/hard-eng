@@ -4,7 +4,7 @@ Status: Draft
 
 ## Outcome + scope
 
-An update no longer drops a setup step that a project added to the dependency bump job (#1083). The bump job gets each setup step (`uses: <owner>/setup-<name>@…`) that the project added to its Hard Eng workflow and that the release template does not have, right after the Bun setup. A project with no added step gets the same bump workflow as before. Non-goals: other project edits to the bump workflow; steps that read another step's output (`steps.`), because the bump job has no such step.
+An update no longer drops a setup step that a project added to the dependency bump job (#1083). The bump job gets each setup step (`uses: <owner>/setup-<name>@…`) that the project added to a Hard Eng job on the bump job's runner and that the release template does not have, right after the Bun setup. A project with no added step gets the same bump workflow as before. Non-goals: other project edits to the bump workflow; steps that read another step's output (`steps.`), because the bump job has no such step.
 
 ## Sources + coverage
 
@@ -24,6 +24,7 @@ Authority: Autonomous. The dropped step stops an installed project's main deploy
 ## Acceptance + steps
 
 - [ ] A setup step the project added to its Hard Eng job is in the bump job after an update, once, right after the Bun setup, and a second update changes nothing → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
+- [ ] A setup step in a job on another runner is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
 - [ ] A setup step that reads another step's output is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
 - [ ] A project with no added step gets the same bump workflow → `tests/test_dependency_bump.py::test_ci_setup_writes_the_bump_workflow_only_beside_a_freshness_gate`
 
