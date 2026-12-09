@@ -33,7 +33,7 @@ from dart_boundaries import (
     validate_dart_boundaries,
     validate_dart_typing,
 )
-from debt import OUTPUTS, remember, without_fixes
+from debt import OUTPUTS, remember, sole_update, update_change, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
@@ -628,8 +628,8 @@ def check_lock(root: Path) -> Generator[IO[str]]:
         yield lock
 
 
-def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
-    """A merged PR or verified upstream release already proved this change."""
+def proven_elsewhere(base: str | None, quick: bool = False, judge: bool = True) -> bool:
+    """A merged PR or verified upstream release already proved this change; CI's impact step leaves an update's debt record to the check step's judge."""
     from update import check_scaffold_update
 
     if base is None:
@@ -645,9 +645,9 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
             )
             return True
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
-    if proven and not quick:
-        adopt(judged=base)
-    return proven
+    if quick or not (update_change(ROOT, base) and sole_update(ROOT, base)):
+        return proven
+    return judge and not adopt(judged=base) and proven
 
 
 @keeping("freshness")
