@@ -1,4 +1,4 @@
-"""Page script text for the chosen-row check: a list row that the page marks as chosen is filled whole, and no divider line touches its fill."""
+"""Page script text for the list-row checks: a row that the page marks as chosen is filled whole with no divider line touching its fill, and repeated rows that open other content show a cue that they do."""
 
 import json
 
@@ -68,7 +68,41 @@ for (const [row, mark] of chosen) {
 """
 
 
-def chosen_row_script() -> str:
-    return CHOSEN_ROW_JS.replace("ROWS_JSON", json.dumps(ROWS)).replace(
-        "MARKED_JSON", json.dumps(MARKED)
+ROW_CUE_JS = r"""const cueGlyph = /[›»>→⟩❯▸▶]\s*$/;
+const opensOf = (action, row) => {
+  const to = (action.getAttribute("aria-controls") || "").split(/\s+/).map((id) => document.getElementById(id)).find((t) => t && !row.contains(t));
+  if (to) return "#" + to.id;
+  const pop = action.getAttribute("aria-haspopup");
+  if (pop && pop !== "false") return pop === "true" ? "menu" : pop;
+  const href = action.tagName === "A" ? action.getAttribute("href") : null;
+  return href && !/^(#|javascript:)/.test(href) ? href : null;
+};
+const showsCue = (action, row) => {
+  if (action.tagName === "A" && getComputedStyle(action).textDecorationLine.includes("underline")) return true;
+  if (cueGlyph.test(row.innerText || "")) return true;
+  const box = row.getBoundingClientRect(), middle = box.left + box.width / 2, rtl = getComputedStyle(row).direction === "rtl";
+  return [...row.querySelectorAll("svg,img,[aria-hidden=true],[role=img]")].some((d) => {
+    if (!shown(d)) return false;
+    const b = d.getBoundingClientRect(), x = b.left + b.width / 2;
+    return rtl ? x < middle : x > middle;
+  });
+};
+const bareRows = new Map();
+for (const row of ownControls.keys()) {
+  const action = actionOf(row);
+  const opens = action && row.parentElement ? opensOf(action, row) : null;
+  if (!opens || showsCue(action, row)) continue;
+  if (!bareRows.has(row.parentElement)) bareRows.set(row.parentElement, []);
+  bareRows.get(row.parentElement).push({ row, opens });
+}
+for (const list of bareRows.values()) if (list.length > 1) found.push({ rule: "row-cue", at: name(list[0].row), opens: list[0].opens });
+"""
+
+
+def row_script() -> str:
+    return (
+        CHOSEN_ROW_JS.replace("ROWS_JSON", json.dumps(ROWS)).replace(
+            "MARKED_JSON", json.dumps(MARKED)
+        )
+        + ROW_CUE_JS
     )
