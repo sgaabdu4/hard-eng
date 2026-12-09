@@ -556,6 +556,19 @@ def test_an_alias_import_follows_the_package_tsconfig_mapping_and_falls_back_to_
     assert _test_only(_alias_package(None), tmp_path / "package-only") == []
 
 
+def test_an_alias_import_resolves_from_the_package_root_when_the_package_has_no_src_folder(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "packages/app/package.json": '{"name": "app"}\n',
+        "packages/app/a.ts": 'import { value } from "@/b";\nexport const a = value;\n',
+        "packages/app/b.test.ts": 'import { value } from "./b";\nconsole.log(value);\n',
+        "packages/app/b.ts": "export const value = 1;\n",
+        "web/page.ts": 'import { a } from "../packages/app/a";\nexport const p = a;\n',
+    }
+    assert _test_only(files, tmp_path) == []
+
+
 def test_an_alias_import_never_resolves_into_another_package(tmp_path: Path) -> None:
     files = _alias_package('{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}\n')
     files["packages/app/src/a.ts"] = files["packages/app/src/a.ts"].replace(
