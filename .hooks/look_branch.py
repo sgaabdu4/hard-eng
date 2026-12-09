@@ -1,4 +1,4 @@
-"""Which commits a look run counts as held by its branch: the commits that `head` holds and the heads that the branch pointed at before a rebase. Git answers once for each run while `look` keeps the `branch` scope open, however many records and passes ask."""
+"""Which commits a look run counts as held by its branch: the commits that `head` holds and the heads that the branch pointed at before a rebase. Git answers once for each run while `look` keeps the `run` scope open, however many records and passes ask."""
 
 import subprocess
 from collections.abc import Iterable
@@ -27,7 +27,7 @@ def branch_heads(root: Path, head: str, ref: str = "") -> frozenset[str]:
         heads = frozenset(commit for commit, _ in branch_reflog(root, ref))
         return heads if head in heads else frozenset()
 
-    return keep("branch", ("heads", str(root), head, ref), read)
+    return keep("run", ("heads", str(root), head, ref), read)
 
 
 def _asked(root: Path, owners: list[str], head: str) -> dict[str, bool]:
@@ -68,9 +68,9 @@ def _asked(root: Path, owners: list[str], head: str) -> dict[str, bool]:
 
 
 def held_by(root: Path, owners: Iterable[str], head: str) -> set[str]:
-    """The owners that `head` holds. Each owner is asked of git one time for each run while the `branch` scope is open."""
+    """The owners that `head` holds. Each owner is asked of git one time for each run while the `run` scope is open."""
     wanted = set(owners)
-    known: dict[str, bool] = keep("branch", ("held", str(root), head), dict)
+    known: dict[str, bool] = keep("run", ("held", str(root), head), dict)
     if asking := sorted(wanted - known.keys()):
         known.update(_asked(root, asking, head))
     return {owner for owner in wanted if known[owner]}
