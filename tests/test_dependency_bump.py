@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -99,6 +100,44 @@ def test_ci_setup_writes_the_bump_workflow_only_beside_a_freshness_gate(
     configure_github_ci(plain, SOURCE, project(plain, []), none)
     assert ".github/workflows/hard-eng.yml" in none
     assert BUMP_WORKFLOW not in none
+
+
+NODE_STEP = (
+    "      - name: Set up Node\n"
+    "        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0\n"
+    "        with:\n"
+    "          node-version-file: .nvmrc\n"
+)
+
+
+def test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job(
+    tmp_path: Path,
+) -> None:
+    config = project(tmp_path, [FRESHNESS])
+    first: dict[str, str] = {}
+    configure_github_ci(tmp_path, SOURCE, config, first)
+    main = tmp_path / ".github/workflows/hard-eng.yml"
+    main.parent.mkdir(parents=True)
+    after_bun = re.compile(r"( {10}bun-version: .+\n)")
+    impact_only = (
+        "      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0\n"
+        "        if: steps.impact.outputs.proven != 'true'\n"
+    )
+    added = NODE_STEP + impact_only + NODE_STEP
+    main.write_text(
+        after_bun.sub(r"\1" + added, first[".github/workflows/hard-eng.yml"])
+    )
+    hand_edited = after_bun.sub(r"\1" + NODE_STEP, first[BUMP_WORKFLOW])
+    (tmp_path / BUMP_WORKFLOW).write_text(first[BUMP_WORKFLOW])
+
+    update: dict[str, str] = {}
+    configure_github_ci(tmp_path, SOURCE, config, update)
+    assert update[BUMP_WORKFLOW] == hand_edited
+
+    (tmp_path / BUMP_WORKFLOW).write_text(hand_edited)
+    again: dict[str, str] = {}
+    configure_github_ci(tmp_path, SOURCE, config, again)
+    assert BUMP_WORKFLOW not in again
 
 
 def stub_bun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str) -> Path:
