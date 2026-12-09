@@ -298,3 +298,33 @@ def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
     monkeypatch.setenv("CI", "true")
     assert debt_rules.rule_lines(repository, base) == local
     assert any("guide.md" in line for found in local.values() for line in found)
+
+
+def test_an_update_that_also_changes_a_rule_file_is_still_judged(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    base = judged_project(tmp_path, json.dumps(RECORDED))
+    monkeypatch.setattr(update, "check_scaffold_update", lambda *_a, **_k: False)
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        runner.proven_elsewhere(base)
+
+
+def test_ci_impact_leaves_the_judge_to_the_check_step(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def no_judge(*_: object, **__: object) -> int:
+        raise AssertionError("the impact step ran the judge before any tool")
+
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    base = judged_project(tmp_path, json.dumps(RECORDED))
+    monkeypatch.setattr(update, "check_scaffold_update", lambda *_a, **_k: True)
+    monkeypatch.setattr(runner, "adopt", no_judge)
+    runner.impact(base)
+    assert "proven=true" not in capsys.readouterr().out
