@@ -474,18 +474,22 @@ class _AtAliases:
         if key in self.tsconfigs:
             from untrusted_input import jsonc_config
 
+            name = f"{key}/tsconfig.json".removeprefix("/")
             try:
-                name = f"{key}/tsconfig.json".removeprefix("/")
                 options = jsonc_config(
                     name, (self.root / name).read_text(errors="replace")
-                )["compilerOptions"]
+                ).get("compilerOptions")
+            except (OSError, ValueError, TypeError):
+                options = None
+            if isinstance(options, dict):
                 base = options.get("baseUrl", ".")
-                for target in options["paths"][f"{head}*"]:
-                    stem = target.removesuffix("*")
-                    joined = posixpath.normpath(posixpath.join(key, base, stem))
-                    mapped.append("" if joined == "." else f"{joined}/")
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                mapped = []
+                paths = options.get("paths")
+                targets = paths.get(f"{head}*") if isinstance(paths, dict) else None
+                for target in targets if isinstance(targets, list) else []:
+                    if isinstance(base, str) and isinstance(target, str):
+                        stem = target.removesuffix("*")
+                        joined = posixpath.normpath(posixpath.join(key, base, stem))
+                        mapped.append("" if joined == "." else f"{joined}/")
         own = (f"{key}/src/", f"{key}/") if key else REPO_PREFIXES
         return tuple(dict.fromkeys((*mapped, *own, *REPO_PREFIXES)))
 
