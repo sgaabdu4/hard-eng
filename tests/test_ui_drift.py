@@ -142,6 +142,33 @@ def test_paddings_that_each_screen_alone_holds_fail() -> None:
     assert "padding 16 against 24" in problem
 
 
+def sided(*padding: int) -> dict[str, object]:
+    return {**part(0, "/"), "padding": list(padding)}
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "named"),
+    [
+        ((0, 24, 0, 0), (0, 24, 0, 24), "padding left 0 against 24"),
+        ((0, 8, 0, 8), (8, 8, 8, 8), "padding top and bottom 0 against 8"),
+        (
+            (0, 8, 8, 0),
+            (8, 8, 0, 8),
+            "padding top and left 0 against 8 and padding bottom 8 against 0",
+        ),
+        ((0, 0, 0, 24), (24, 24, 24, 24), "padding top, right and bottom 0 against 24"),
+    ],
+    ids=["one side", "two sides", "two pairs", "three sides"],
+)
+def test_a_same_part_finding_names_the_side_of_each_length(
+    first: tuple[int, ...], second: tuple[int, ...], named: str
+) -> None:
+    [problem] = ui_drift.drift_problem(
+        [screen("one", [sided(*first)]), screen("two", [sided(*second)])]
+    )
+    assert named in problem
+
+
 SAME = "one-1280.png and two-1280.png draw the same part"
 FIX = "use one part on both screens, or give one of them a different region, structure, border or background"
 
