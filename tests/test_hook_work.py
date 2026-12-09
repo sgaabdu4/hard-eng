@@ -689,12 +689,20 @@ def test_no_shipped_hook_file_is_the_hook_work_command() -> None:
     assert (SOURCE / "hook_work.py").is_file()
 
 
-def test_the_command_runs_from_the_repository_root() -> None:
+def test_the_command_runs_from_the_repository_root(tmp_path: Path) -> None:
+    source, base, head = hooks_repository(tmp_path)
     result = subprocess.run(
-        [sys.executable, "hook_work.py", "--help"],
+        [
+            sys.executable,
+            "hook_work.py",
+            *command_line(
+                source, case_repository(tmp_path), base, head, "--entry", "session"
+            ),
+        ],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
         cwd=SOURCE,
     )
-    assert "--entry" in result.stdout
+    assert result.returncode == 0, result.stderr
+    assert verdicts(result.stdout.splitlines())["session"][0] == "yes"
