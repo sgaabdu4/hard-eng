@@ -2,6 +2,7 @@
 
 import json
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -190,6 +191,76 @@ def test_a_large_look_keeps_agy_input_under_its_limit_with_the_measured_values_i
     assert "measured.txt" in message
     assert "Settings row 599 for account 5" not in message
     assert "measured.txt" in json.loads(log.read_text())["files"]
+
+
+def text_rows(project: Path, count: int, rows: int) -> list[Path]:
+    """`count` images that each have `rows` measured text elements with their own names."""
+    import ui_measure
+
+    images = make_images(project, count)
+    for number, image in enumerate(images):
+        texts = [
+            {
+                "at": f"Settings row {row} for account {number}",
+                "px": 14,
+                "weight": 400,
+                "under": False,
+            }
+            for row in range(rows)
+        ]
+        ui_measure.write_record(
+            project, image, 1280, [], "/kpi", measured={"texts": texts}
+        )
+    return images
+
+
+def file_seen(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The text of `measured.txt` at each reviewer start, or an empty text when the folder has none."""
+    import look
+
+    seen: list[str] = []
+    real: Callable[..., object] = look.run_first_reviewer
+
+    def spy(host: str, folder: Path, *rest: object, **keywords: object) -> object:
+        file = folder / "measured.txt"
+        seen.append(file.read_text() if file.exists() else "")
+        return real(host, folder, *rest, **keywords)
+
+    monkeypatch.setattr(look, "run_first_reviewer", spy)
+    return seen
+
+
+def test_a_63_image_look_keeps_the_key_list_in_the_prompt_and_the_values_in_the_file(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = text_rows(project, 63, 40)
+    seen = file_seen(monkeypatch)
+    log = install_agy(tmp_path, 63, good_answer(63))
+    record = run_look(project, "agy", images)
+    assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
+    message = kept(log)
+    assert len(message.encode()) < models.INPUT_BYTES["agy"]
+    assert "measured.txt" in json.loads(log.read_text())["files"]
+    for number in range(63):
+        for row in (0, 39):
+            assert f"Settings row {row} for account {number}" in message
+    assert "14 px" not in message
+    assert "14 px" in seen[0]
+
+
+def test_a_look_prompt_that_fits_writes_no_measured_file(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = text_rows(project, 2, 5)
+    seen = file_seen(monkeypatch)
+    log = install_agy(tmp_path, 2, good_answer(2))
+    record = run_look(project, "agy", images)
+    assert record["outcome"] == "clean"
+    assert seen == [""]
+    assert "measured.txt" not in json.loads(log.read_text())["files"]
+    message = kept(log)
+    assert "measured.txt" not in message
+    assert "Settings row 4 for account 1: 14 px" in message
 
 
 @pytest.mark.parametrize("other", [False, True])
