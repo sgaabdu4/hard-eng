@@ -835,7 +835,7 @@ def test_the_reviewer_inputs_read_each_capture_file_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from look_facts import measured_text
-    from look_measured import image_inputs
+    from look_pictures import image_inputs
 
     folder = tmp_path / ".hard-eng/browser"
     folder.mkdir(parents=True)

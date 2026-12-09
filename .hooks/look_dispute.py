@@ -16,9 +16,8 @@ from decision_lines import DECISION_ROUTE, folded, quoted_names, read_line
 from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
-from look_measured import capture_records, measured_of
 from look_passes import branch_point, read_notice
-from look_pictures import Pictures
+from look_pictures import Pictures, capture_records, measured_of
 from look_records import CODE_STAMP, owner_prefixes
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line

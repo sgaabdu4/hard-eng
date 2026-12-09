@@ -3,7 +3,6 @@
 from pathlib import Path
 from typing import cast
 
-from look_branch import branch_commits, held_by
 from look_records import _same, branch_records, failing_images
 from project_files import keeping
 
@@ -26,6 +25,8 @@ def branch_point(root: Path, head: str) -> str:
 
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
     """How many of these passes are reads on this branch: a commit of the branch of `head` (see `of_branch`) that is not `point` or before it."""
+    from look_branch import branch_commits, held_by
+
     wanted = set(passes)
     held = branch_commits(root, wanted, head)
     before = held_by(root, held, point) if point else set()
