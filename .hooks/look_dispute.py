@@ -114,6 +114,29 @@ def code_part(part: str, placed: bool = False) -> bool:
     return CODE_STAMP in part and (shown is None or decided_by_code(shown.kind))
 
 
+def fail_items(record: dict[str, object]) -> list[str]:
+    """The Fail items of the record that a dispute can name, each as `--dispute` takes it; an owner check line and an item that code decided are left out."""
+    prefixes = owner_prefixes()
+    found: list[str] = []
+    for line in cast(list[str], record.get("rules", [])):
+        _, verdict, text, _ = split_rule_line(line)
+        if verdict != "Fail" or text.startswith(prefixes):
+            continue
+        found += [
+            held(part)
+            for part in fail_parts(line)[0]
+            if part_item(part)[1] and not code_part(part)
+        ]
+    return list(dict.fromkeys(found))
+
+
+def findings_lines(record: dict[str, object]) -> list[str]:
+    """The lines that give each counted Fail item in the form `--dispute` takes."""
+    items = fail_items(record)
+    head = "Hard Eng: look: the counted Fail items, each as `--dispute` takes it:"
+    return [head, *(f"  {text}" for text in items)] if items else []
+
+
 def named_labels(
     record: dict[str, object], item: str, placed: bool = False
 ) -> tuple[set[str], str]:
@@ -137,7 +160,10 @@ def named_labels(
     for line in cast(list[str], record.get("reviewer_fails", [])):
         if any(held(part) == item for part in fail_parts(line)[0]):
             raise problem("an owner check decides this rule, not a reviewer")
-    raise problem("the item is no Fail item of this head's record for these images")
+    raise problem(
+        "the item is no Fail item of this head's record for these images; its Fail items are:\n"
+        + "\n".join(f"  {text}" for text in fail_items(record))
+    )
 
 
 def in_group(part: str, item: str, element: str, placed: bool = False) -> bool:
@@ -421,7 +447,20 @@ def decision_cites(
         shown = subprocess.run(
             ["git", "show", spec], cwd=root, capture_output=True, check=True
         )
-        for entry in decisions_of(cite.path, shown.stdout):
+        entries = decisions_of(cite.path, shown.stdout)
+        inside = {int(entry.partition(" ")[0].rpartition(":")[2]) for entry in entries}
+        text = shown.stdout.decode("utf-8", errors="replace").splitlines()
+        for number in range(cite.start, min(cite.end, len(text)) + 1):
+            if (
+                text[number - 1].strip().startswith("Decision:")
+                and number not in inside
+            ):
+                raise problem(
+                    f"the Decision line {cite.path}:{number} is outside the ux_reference "
+                    "section of the plan, so it counts for nothing; move it into the "
+                    f"ux_reference, commit, and run `look --plan {cite.path}` again"
+                )
+        for entry in entries:
             place = entry.partition(" ")[0]
             if not cite.start <= int(place.rpartition(":")[2]) <= cite.end:
                 continue

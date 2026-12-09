@@ -172,7 +172,7 @@ FINDINGS_NOTE = (
     "measured value, the markup, a quoted DESIGN.md line or a Decision line of the plan; "
     "then dispute that item: "
     "`look <images> --dispute '<item>' --cite <path>:<from>-<to> [--measured <key>]`. "
-    "A cite of a Decision line that the reviewer got clears a [judgement] item. "
+    "A cite of a Decision line in the plan's ux_reference that the reviewer got clears a [judgement] item. "
     "One dispute covers each item of that element, in every image. "
     "No declined, answered or skip line clears a Fail; only the dispute command does."
 )
@@ -816,6 +816,7 @@ def with_plan(
 
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
+    from look_dispute import findings_lines
     from look_passes import branch_point, read_notice, with_passes
     from look_records import (
         combined,
@@ -908,7 +909,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         print(f"Paste this into the PR body:\n{block_text(record)}")
         read_notice(root, head, point, record)
     elif record["outcome"] == "findings":
-        print("\n".join([FINDINGS_NOTE, *block_lines(record)]))
+        print("\n".join([FINDINGS_NOTE, *block_lines(record), *findings_lines(record)]))
     if sent and not str(record["outcome"]).startswith("not done"):
         from ship_status import record_step
 
