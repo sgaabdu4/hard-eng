@@ -100,3 +100,17 @@ def test_no_capture_commits_are_judged_without_asking_git(
     assert result == ([], [])
     assert set(starts) <= {RECORD_FOLDER}
     assert not loaded
+
+
+def test_no_clean_capture_is_asked_about_without_asking_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_ends
+
+    project, _, point = project_with_head_record(tmp_path, monkeypatch)
+    result, starts, loaded = without_branch_module(
+        monkeypatch, lambda: look_ends.clean_commits(project, point, [])
+    )
+    assert result == set()
+    assert not starts
+    assert not loaded
