@@ -121,10 +121,8 @@ def script_fallow(
     text = project_scripts(directory).get(command[2])
     if command[1] != "run" or not isinstance(text, str):
         return None
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
     try:
-        words = list(lexer)
+        words = shlex.split(text)
     except ValueError:
         return None
     found: list[list[str]] = []
