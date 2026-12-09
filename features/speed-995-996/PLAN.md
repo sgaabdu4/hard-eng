@@ -148,10 +148,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: At `df1ead76e`, on develop `56d49ad07`: the 121 test files that reach a changed module, with the coverage plugin, 3,990 passed; `check --quick` passed; `check --static` passed; Semgrep 1.187.0 (performance and python rules) on the 17 changed hook files found nothing. Limits: the full check leaves the performance, tests and security gates to CI on the PR; the timing limits are in the Logic rows.
 E2E: N/A — agent tool commands and check rules with no user journey; the tests drive the real commands and refusal paths.
 Real service: N/A — the change calls no outside service.
+AI calls: N/A — the change adds no AI or paid-media call; `look` and `challenge` start the same agent programs as before.
+Retro: the second reader's round 1 → HE-SOURCE-COVERAGE (missing rows, statuses and Proposal rows) and the publication privacy step of AGENTS.md (the scratch file name); the Hotfix size refused by `check --plan-stage Draft` → None — the plan was a Hotfix plan from its first commit, when the change was small, and the check caught it before any push; commit ids off the branch after a rebase → None — no check reads a plan's commit ids; reported to the task owner, since a Hard Eng issue needs the user's yes; review round 1, the notice said to commit look fixes while the review runs → `tests/test_challenge_look_order.py::test_a_branch_that_changes_screens_starts_its_review_and_says_look_must_still_pass`; review round 4, no test of the answers of the batch → `tests/test_ui_drift.py::test_a_batched_change_query_counts_only_the_captures_whose_screen_files_did_not_change`; the quick check's type faults (a test spy, test stubs, a read-only record passed to `ui_proof._stem`) and the static check's copied test setups → None — the `types` and `duplicates` gates caught them before any push; `look_records.py` over and `look.py` at the size limit → HE-FILE-LENGTH, met with real cuts; the ready path that read every record again for each picture and look record (messages 6 to 8, a client project on develop) → `tests/test_capture_freshness.py::test_a_ready_check_reads_each_record_file_once` and the other read-count tests of Acceptance; a tidy test that failed when process ids wrapped → `tests/test_tidy.py::test_an_unreadable_process_counts_as_unknown_only_for_another_person`; the shard tests in one of my runs → None — my own command left out the coverage plugin, which the gate's runner installs; the Stop hook times that swung by up to 1.3 s → None — load on the Mac; the work was counted.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
