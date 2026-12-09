@@ -281,6 +281,21 @@ def test_the_verdict_allows_no_extra_of_a_strict_counter(counter: str) -> None:
         assert hook_work.verdict("x", counted, bests).split(";")[0].endswith(answer)
 
 
+def test_a_git_start_in_place_of_another_start_is_no_more_work() -> None:
+    counts = dict.fromkeys(hook_work.COUNTS, 10)
+    held = {
+        "base": [dict(counts)] * 2,
+        "head": [{**counts, "git starts": 11}] * 2,
+        "control": [dict(counts)] * 2,
+    }
+    counted = {
+        side: [{**run, "exit": 0, "outcome": "0"} for run in runs]
+        for side, runs in held.items()
+    }
+    bests = [{"base": 10.0, "head": 10.0, "control": 10.0}]
+    assert hook_work.verdict("x", counted, bests).split(";")[0].endswith("yes")
+
+
 def test_calls_may_differ_inside_the_spread_of_two_copies_of_the_base() -> None:
     def runs(*numbers: int) -> list[dict[str, int | str]]:
         return [
