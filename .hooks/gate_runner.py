@@ -860,18 +860,19 @@ def adopt(
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
         groups = load_groups(ROOT)
-        run = update_run(ROOT, groups, judged, chosen) if update or judged else groups
+        update = update or judged is not None
+        run = update_run(ROOT, groups, judged, chosen) if update else groups
         timeout = gate_times.gate_budget(ROOT)
         provision_tools(ROOT, run, timeout)
         RECORDING.set()
         try:
-            settled_run(ROOT, lambda: run_gates(unrun(run), timeout, None))
+            settled_run(ROOT, lambda: run_gates(unrun(run), timeout, None), update)
         finally:
             RECORDING.clear()
         found = set(FAILED_GATES), OUTPUTS
         if judged:
             return judge_update(ROOT, judged, (groups, run), found, chosen)
-        return record(ROOT, groups, *found, run)
+        return record(ROOT, groups, *found, run, update)
 
 
 def check_command(args: "Namespace") -> int:

@@ -1,10 +1,53 @@
-"""Which change may add the debt record: the change that installs or updates Hard Eng."""
+"""Which change may add the debt record: the change that installs or updates Hard Eng, or a merge that brings the record from a branch that holds it."""
 
+import json
 import subprocess
 from pathlib import Path
 
-from debt import git_file, update_change
+from debt import ADOPT, Record, base_record, git_file, parse, update_change
 from gate_config import DEBT_FILE, SOURCE_FILE
+
+RECEIVED_MARK = f"HE-DEBT-SHRINK-ONLY: this merge brings a {DEBT_FILE} that still waits for {ADOPT} on the branch it came from; record it there first, then merge again"
+
+
+def received_record(root: Path, base: str) -> Record | None:
+    """The record a merge brings into a change whose base holds none: from the first merge on the change's own line that brought the file, else from the merge in progress. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
+    from plans import _git_output
+
+    line = _git_output(root, "rev-list", "--first-parent", "--reverse", f"{base}..HEAD")
+    text = None
+    for commit in line.split():
+        if git_file(root, commit, DEBT_FILE) is not None:
+            if git_file(root, f"{commit}^1", DEBT_FILE) is None:
+                text = git_file(root, f"{commit}^2", DEBT_FILE)
+            break
+    else:
+        merging = subprocess.run(
+            ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        text = git_file(root, merging, DEBT_FILE) if merging else None
+    return None if text is None else parse(json.loads(text))
+
+
+def recording_base(
+    root: Path, base: str | None, update: bool
+) -> tuple[Record | None, bool]:
+    """The record `adopt` counts against, and whether it records a Hard Eng update: the base's record, else one a merge brought from another branch, which the change counts against once as an ordinary PR."""
+    if base is None:
+        return None, False
+    before = base_record(root, base)
+    received = None
+    if before is None and not update and git_file(root, base, SOURCE_FILE):
+        received = received_record(root, base)
+    if received is not None and received.pending:
+        raise ValueError(RECEIVED_MARK)
+    if received is not None:
+        return received, False
+    return before, update_change(root, base)
 
 
 def local_base_branch(root: Path) -> str:
