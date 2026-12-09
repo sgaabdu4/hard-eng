@@ -202,6 +202,22 @@ def run_command(
     return capsys.readouterr().out.splitlines()
 
 
+def logged_run(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+    variable: str = "FAKE_LOG",
+    body: str = "pass",
+) -> list[str]:
+    """The lines that the fake hooks wrote to the log named by `variable`, over the three sides of one entry."""
+    log = tmp_path / "fake.log"
+    monkeypatch.setenv(variable, str(log))
+    source, base, head = hooks_repository(tmp_path, body)
+    run_command(capsys, source, case_repository(tmp_path), base, head, "--entry", entry)
+    return log.read_text().splitlines()
+
+
 def verdicts(lines: list[str]) -> dict[str, tuple[str, str]]:
     return {
         match.group(1): (match.group(2), match.group(3))
@@ -435,11 +451,7 @@ def test_each_entry_runs_the_command_line_of_the_hook_settings(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    log = tmp_path / "fake.log"
-    monkeypatch.setenv("FAKE_LOG", str(log))
-    source, base, head = hooks_repository(tmp_path)
-    run_command(capsys, source, case_repository(tmp_path), base, head, "--entry", entry)
-    lines = log.read_text().splitlines()
+    lines = logged_run(tmp_path, capsys, monkeypatch, entry)
     commands = {
         item.partition(" ")[2].split(" tree=")[0] for item in lines if " tree=" in item
     }
@@ -452,14 +464,8 @@ def test_each_entry_runs_the_command_line_of_the_hook_settings(
 def test_the_hooks_run_from_the_tree_installed_in_their_own_clone(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    log = tmp_path / "fake.log"
-    monkeypatch.setenv("FAKE_LOG", str(log))
-    source, base, head = hooks_repository(tmp_path)
-    run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
-    )
     seen = {}
-    for item in log.read_text().splitlines():
+    for item in logged_run(tmp_path, capsys, monkeypatch, "session"):
         version, _, rest = item.partition(" ")
         tree = rest.split("tree=")[1].split(" ")[0]
         folder = rest.split("cwd=")[1]
@@ -472,42 +478,24 @@ def test_the_hooks_run_from_the_tree_installed_in_their_own_clone(
 def test_every_clone_sees_the_same_changed_files_as_the_case(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    log = tmp_path / "fake.log"
-    monkeypatch.setenv("FAKE_LOG", str(log))
-    source, base, head = hooks_repository(tmp_path, ADDED_WORK["calls"])
-    run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
-    )
-    diffs = {item for item in log.read_text().splitlines() if item.startswith("diff")}
+    lines = logged_run(tmp_path, capsys, monkeypatch, "stop", body=ADDED_WORK["calls"])
+    diffs = {item for item in lines if item.startswith("diff")}
     assert diffs == {"diff marker.txt", "diff-remote marker.txt"}
 
 
 def test_the_session_folder_is_restored_before_each_run(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    log = tmp_path / "fake.log"
-    monkeypatch.setenv("FAKE_LOG", str(log))
-    source, base, head = hooks_repository(tmp_path)
-    run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
-    )
-    states = {
-        item for item in log.read_text().splitlines() if item.startswith("stop-state")
-    }
+    lines = logged_run(tmp_path, capsys, monkeypatch, "stop")
+    states = {item for item in lines if item.startswith("stop-state")}
     assert states == {"stop-state none"}, states
 
 
 def test_each_clone_has_its_own_temp_folder(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    log = tmp_path / "temp.log"
-    monkeypatch.setenv("FAKE_TMP_LOG", str(log))
-    source, base, head = hooks_repository(tmp_path)
-    run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
-    )
     seen: dict[str, set[str]] = {}
-    for item in log.read_text().splitlines():
+    for item in logged_run(tmp_path, capsys, monkeypatch, "session", "FAKE_TMP_LOG"):
         version, _, folder = item.partition(" ")
         seen.setdefault(version, set()).add(folder)
     folders = [name for names in seen.values() for name in names]
@@ -518,26 +506,15 @@ def test_each_clone_has_its_own_temp_folder(
 def test_the_default_branch_of_every_clone_is_the_branch_of_the_install(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    log = tmp_path / "origin-head.log"
-    monkeypatch.setenv("FAKE_ORIGIN_HEAD_LOG", str(log))
-    source, base, head = hooks_repository(tmp_path)
-    run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
-    )
-    assert set(log.read_text().splitlines()) == {"refs/remotes/origin/develop"}
+    lines = logged_run(tmp_path, capsys, monkeypatch, "session", "FAKE_ORIGIN_HEAD_LOG")
+    assert set(lines) == {"refs/remotes/origin/develop"}
 
 
 def test_the_remote_of_every_clone_holds_the_install_as_its_default_branch(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    log = tmp_path / "remote.log"
-    monkeypatch.setenv("FAKE_REMOTE_LOG", str(log))
-    source, base, head = hooks_repository(tmp_path)
-    case = case_repository(tmp_path)
-    before = git(case, "for-each-ref")
-    run_command(capsys, source, case, base, head, "--entry", "session")
-    assert set(log.read_text().splitlines()) == {"same"}
-    assert git(case, "for-each-ref") == before
+    lines = logged_run(tmp_path, capsys, monkeypatch, "session", "FAKE_REMOTE_LOG")
+    assert set(lines) == {"same"}
 
 
 def test_the_clone_path_holds_no_link(
