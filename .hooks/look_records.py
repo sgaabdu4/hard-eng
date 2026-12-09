@@ -190,6 +190,7 @@ def carried_record(
     if keys != [item["inputs"] for item in entries]:
         return None
     carried = {**record, "carried_from": record.get("head"), "head": head}
+    carried.pop("tree", None)
     if rel:
         carried["plan_sha256"] = digest
     if decisions:
@@ -238,7 +239,7 @@ def _newest_earlier(
     ]
     if not candidates:
         return []
-    from look_branch import branch_heads, held_by
+    from look_branch import branch_heads, equal_tree, held_by
 
     owners = {owner for _, owner, _ in candidates}
     held = held_by(root, owners, head)
@@ -246,6 +247,8 @@ def _newest_earlier(
         from push_text import PUSH_REF
 
         held |= owners & branch_heads(reader, head, os.environ.get(PUSH_REF, ""))
+    if held != owners:
+        held |= equal_tree(root, owners - held, head)
     newest: dict[str, tuple[int, Path]] = {}
     for path, owner, image_set in candidates:
         if owner not in held:

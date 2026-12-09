@@ -159,3 +159,40 @@ def test_a_look_record_of_a_commit_that_git_lost_carries_only_with_its_stored_tr
     log = unsent_log(tmp_path, 2, good_answer(2))
     run_look(project, "claude", images)
     assert log.exists() is not stored
+
+
+def captured_on_feature(tmp_path: Path) -> tuple[Path, str]:
+    """A capture taken at the head of `feature`, which holds one UI change beyond the base; the base commit."""
+    from test_capture_freshness import change, ui_repo, write_capture
+
+    root = ui_repo(tmp_path)
+    base = git(root, "rev-parse", "HEAD")
+    git(root, "switch", "-q", "-c", "feature")
+    change(root, {"src/App.tsx": "export const App = () => <p>New</p>;\n"})
+    write_capture(root)
+    return root, base
+
+
+def squashed_capture_problem(root: Path, base: str, edit: bool) -> str | None:
+    import ui_proof
+
+    git(root, "switch", "-q", "-c", "joined", base)
+    git(root, "merge", "--squash", "-q", "feature")
+    if edit:
+        (root / "src/App.tsx").write_text("export const App = () => <p>Newer</p>;\n")
+        git(root, "add", "src/App.tsx")
+    head = commit(root, "joined")
+    return ui_proof.measured_problem(root, head, [b"after-390"], ["/account"])
+
+
+def test_a_capture_carries_to_a_squash_with_an_equal_tree(tmp_path: Path) -> None:
+    root, base = captured_on_feature(tmp_path)
+    assert squashed_capture_problem(root, base, edit=False) is None
+
+
+def test_a_capture_does_not_carry_to_a_squash_that_changes_one_byte(
+    tmp_path: Path,
+) -> None:
+    root, base = captured_on_feature(tmp_path)
+    problem = squashed_capture_problem(root, base, edit=True)
+    assert problem is not None and "src/App.tsx" in problem
