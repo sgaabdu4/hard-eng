@@ -382,10 +382,10 @@ for (const [parent, members] of groups) {
     if (!visible(el)) continue;
     const [text, ...fills] = colourOf(el, getComputedStyle(el));
     for (const c of [text && pageInk.has(rgbKey(text)) ? "" : text, ...fills]) {
-      if (c && opaque(c) && hue(rgb(c)) !== null && !colours.has(rgbKey(c))) colours.set(rgbKey(c), { at: name(el), selector: selectorOf(el) });
+      if (c && opaque(c) && hue(rgb(c)) !== null && !colours.has(rgbKey(c))) colours.set(rgbKey(c), el);
     }
   }
-  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size, which: [...colours].slice(0, 8).map(([key, shown]) => ({ colour: "rgb(" + key.replaceAll(",", ", ") + ")", ...shown })) });
+  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size, which: [...colours].slice(0, 8).map(([key, el]) => ({ colour: "rgb(" + key.replaceAll(",", ", ") + ")", at: name(el), selector: selectorOf(el) })) });
   }
   if ([...parent.children].some((c) => !members.includes(c) && visible(c) && textOf(c))) continue;
   if (parent.querySelector("input:not([type=hidden]),select,textarea")) continue;
