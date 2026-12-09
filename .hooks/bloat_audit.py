@@ -3,6 +3,7 @@
 import ast
 import json
 import os
+import posixpath
 import re
 import subprocess
 from collections.abc import Iterator
@@ -33,6 +34,7 @@ SOURCE_SUFFIXES = frozenset(
 JS_EXTS = (".ts", ".tsx", ".js", ".jsx")
 JS_SUFFIXES = frozenset(JS_EXTS)
 JS_RESOLVE_EXTS = (*JS_EXTS, *(f"/index{ext}" for ext in JS_EXTS))
+REPO_PREFIXES = ("src/", "")
 SKIP_TOP_FOLDERS = frozenset({".agents", ".claude"})
 ENTRY_STEMS = frozenset(
     {
@@ -428,13 +430,64 @@ def _add_py_target(
         targets.update(resolve_py_targets(rel, head, py_layout))
 
 
-def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
+class _AtAliases:
+    """Where an `@/` or `~/` import points: the importing file's own package first, by its tsconfig paths entry and then its `src` and its root, then the repo root."""
+
+    def __init__(self, root: Path, tracked: list[str]) -> None:
+        self.root = root
+        names = [PurePosixPath(name) for name in tracked]
+        self.tsconfigs = {
+            "" if (folder := name.parent.as_posix()) == "." else folder
+            for name in names
+            if name.name == "tsconfig.json"
+        }
+        self.packages = self.tsconfigs | {
+            "" if (folder := name.parent.as_posix()) == "." else folder
+            for name in names
+            if name.name == "package.json"
+        }
+        self.cache: dict[tuple[str, str], tuple[str, ...]] = {}
+
+    def prefixes(self, rel: str, head: str) -> tuple[str, ...]:
+        parent = PurePosixPath(rel).parent
+        for folder in (parent, *parent.parents):
+            key = "" if (name := folder.as_posix()) == "." else name
+            if key in self.packages:
+                found = self.cache.get((key, head))
+                if found is None:
+                    found = self.cache[(key, head)] = self._prefixes(key, head)
+                return found
+        return REPO_PREFIXES
+
+    def _prefixes(self, key: str, head: str) -> tuple[str, ...]:
+        mapped: list[str] = []
+        if key in self.tsconfigs:
+            try:
+                options = json.loads(
+                    (self.root / key / "tsconfig.json").read_text(errors="replace")
+                )["compilerOptions"]
+                base = options.get("baseUrl", ".")
+                for target in options["paths"][f"{head}*"]:
+                    stem = target.removesuffix("*")
+                    joined = posixpath.normpath(posixpath.join(key, base, stem))
+                    mapped.append("" if joined == "." else f"{joined}/")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                mapped = []
+        own = (f"{key}/src/", f"{key}/") if key else REPO_PREFIXES
+        return tuple(dict.fromkeys((*mapped, *own, *REPO_PREFIXES)))
+
+
+def _resolve_js_spec(
+    rel: str, spec: str, all_files: set[str], aliases: _AtAliases | None = None
+) -> str | None:
     if spec.startswith((".", "/")):
         parent = PurePosixPath(rel).parent
         joined = PurePosixPath(os.path.normpath((parent / spec).as_posix())).as_posix()
     elif spec.startswith(("@/", "~/")):
         bare = spec[2:]
-        for prefix in ("src/", ""):
+        for prefix in (
+            REPO_PREFIXES if aliases is None else aliases.prefixes(rel, spec[:2])
+        ):
             if hit := _match_js_candidate(f"{prefix}{bare}", all_files):
                 return hit
         return None
@@ -453,11 +506,13 @@ def _match_js_candidate(candidate: str, all_files: set[str]) -> str | None:
     return None
 
 
-def _js_imports(rel: str, text: str, all_files: set[str]) -> set[str]:
+def _js_imports(
+    rel: str, text: str, all_files: set[str], aliases: _AtAliases
+) -> set[str]:
     targets: set[str] = set()
     for match in JS_IMPORT_RE.finditer(text):
         spec = match[1] or match[2]
-        if spec and (hit := _resolve_js_spec(rel, spec, all_files)):
+        if spec and (hit := _resolve_js_spec(rel, spec, all_files, aliases)):
             targets.add(hit)
     targets.discard(rel)
     return targets
@@ -614,6 +669,7 @@ class _RepoIndex:
     manifest_entries: set[str]
     entry_points: set[tuple[str, str]]
     dart_index: DartIndex
+    aliases: _AtAliases
 
 
 def _analyze_python_file(
@@ -651,7 +707,7 @@ def _analyze_file(
             rel, text, is_test, index
         )
     elif suffix in JS_SUFFIXES:
-        imports = _js_imports(rel, text, index.all_files)
+        imports = _js_imports(rel, text, index.all_files, index.aliases)
         reexport_only = _is_reexport_js(text)
         if not is_test:
             passthroughs = _js_passthroughs(rel, text)
@@ -703,6 +759,7 @@ def audit_repository(
         manifest_entries=manifest_entries,
         entry_points=entry_points,
         dart_index=_dart_packages(root, pubspecs),
+        aliases=_AtAliases(root, non_hook),
     )
     prefixes = _scope_filter(root, paths)
     infos: dict[str, ModuleInfo] = {}
