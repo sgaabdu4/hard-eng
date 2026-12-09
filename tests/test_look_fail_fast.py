@@ -236,6 +236,14 @@ def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
     assert entries(record)["home-768.png"]["read"] is True
 
 
+def assert_none_read(tmp_path: Path, project: Path, images: list[Path]) -> None:
+    """A look of these images ends in findings and the reviewer reads none of them."""
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "findings"
+    assert all(item["read"] is False for item in entries(record).values())
+
+
 def test_a_base_capture_from_a_dirty_checkout_does_not_count(
     tmp_path: Path, project: Path
 ) -> None:
@@ -243,20 +251,14 @@ def test_a_base_capture_from_a_dirty_checkout_does_not_count(
     for path in images[0].parent.glob("before-*.json"):
         saved = json.loads(path.read_text())
         path.write_text(json.dumps({**saved, "dirty": True}))
-    install_agent(tmp_path, "claude", 3, good_answer(3))
-    record = run_look(project, "codex", images)
-    assert record["outcome"] == "findings"
-    assert all(item["read"] is False for item in entries(record).values())
+    assert_none_read(tmp_path, project, images)
 
 
 def test_a_picture_with_no_base_capture_still_fails_on_its_findings(
     tmp_path: Path, project: Path
 ) -> None:
     images = old_pages(project, TOO_SMALL, base=False)
-    install_agent(tmp_path, "claude", 3, good_answer(3))
-    record = run_look(project, "codex", images)
-    assert record["outcome"] == "findings"
-    assert all(item["read"] is False for item in entries(record).values())
+    assert_none_read(tmp_path, project, images)
 
 
 def test_a_head_with_no_branch_point_keeps_the_rule_for_old_findings(
@@ -269,10 +271,7 @@ def test_a_head_with_no_branch_point_keeps_the_rule_for_old_findings(
         ui_measure.write_record(project, before, width, TOO_SMALL, "/home")
     next_head(project)
     capture_all(project, images, TOO_SMALL)
-    install_agent(tmp_path, "claude", 3, good_answer(3))
-    record = run_look(project, "codex", images)
-    assert record["outcome"] == "findings"
-    assert all(item["read"] is False for item in entries(record).values())
+    assert_none_read(tmp_path, project, images)
 
 
 def test_a_findings_record_of_an_earlier_head_does_not_block_the_read_of_old_findings(

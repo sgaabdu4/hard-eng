@@ -21,6 +21,11 @@ def tree_of(root: Path, commit: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def tree_field(root: Path, commit: str) -> dict[str, str]:
+    """The `tree` entry of a review record of this commit; empty when git does not know the commit."""
+    return {"tree": tree} if (tree := tree_of(root, commit)) else {}
+
+
 def equal_tree_review(
     root: Path, revision: str, point: str
 ) -> tuple[str, dict[str, str]]:

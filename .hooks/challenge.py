@@ -832,6 +832,8 @@ def save(
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
+    from challenge_tree import tree_field
+
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
         record = json.loads(path.with_suffix(".json").read_text())
         earlier = record["outcome"]
@@ -852,11 +854,8 @@ def save(
         "outcome": outcome,
         "covers": covers,
         "output": str(path.with_suffix(".txt")),
+        **tree_field(root, revision),
     }
-    from challenge_tree import tree_of
-
-    if tree := tree_of(root, revision):
-        record["tree"] = tree
     model = ""
     if fresh:
         record["fresh"] = fresh
