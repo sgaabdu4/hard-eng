@@ -209,7 +209,10 @@ def branch_records(
         owner = record.get("head") if record else None
         if (
             record is not None
-            and record.get("outcome") in outcomes
+            and (
+                record.get("outcome") in outcomes
+                or ("partial" in outcomes and record.get("kept"))
+            )
             and isinstance(owner, str)
         ):
             found.append((path, record, owner))
@@ -338,8 +341,9 @@ def covering_record(
     decided: set[str] = set()
     wanted_keys = set(wanted)
     found: list[tuple[int, dict[str, object], set[str]]] = []
-    for path, record in branch_records(root, head):
+    for path, record in branch_records(root, head, ("clean", "findings", "partial")):
         outcome = record.get("outcome")
+        partial = bool(record.get("kept"))
         entries = [
             item
             for item in cast(list[dict[str, object]], record.get("images", []))
@@ -348,10 +352,10 @@ def covering_record(
         ]
         if not entries:
             continue
-        if record.get("head") == head:
+        if record.get("head") == head and not partial:
             decided.update(str(item["sha256"]) for item in entries)
             continue
-        failing = set() if outcome == "clean" else failing_images(record)
+        failing = set() if outcome == "clean" or partial else failing_images(record)
         covered = {
             str(item["sha256"])
             for item in entries

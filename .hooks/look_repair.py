@@ -4,10 +4,12 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from look_answer import FRAME, answer_lines
 from look_reviewer import folder_proof, run_reviewer
 
 type Judged = tuple[str, list[str], dict[str, str]]
 
+ITEM_REFUSAL = "not done: `"
 PROMPT = (
     "Your answer to a design review was refused by a code check, and no image is "
     "available now. Do not open any file. The refusal was:\n{refusal}\n\nYour answer was:\n"
@@ -36,3 +38,21 @@ def repaired(
             else folder_proof(reviewer, result.stdout, folder)[2]
         )
     return (text, judged(text)) if text.strip() else (answer, first)
+
+
+def kept_frames(
+    refusal: str, answer: str, names: list[str], earlier: list[tuple[str, str]]
+) -> list[str]:
+    """The frames that a refused answer leaves unnamed: none unless the refusal is about one item, and then each frame that no Fail line of the answer and no earlier Fail names. A refusal of the whole answer, such as a skipped rule, keeps none."""
+    if not refusal.startswith(ITEM_REFUSAL):
+        return []
+    named = {
+        frame
+        for line in (
+            *answer_lines(answer.strip().splitlines()),
+            *(t for _, t in earlier),
+        )
+        if "Fail" in line
+        for frame in FRAME.findall(line)
+    }
+    return [name for name in names if name not in named]

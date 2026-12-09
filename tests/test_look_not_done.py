@@ -18,7 +18,9 @@ def test_a_look_run_prints_how_many_pictures_it_held_back_and_sent(
     assert "Hard Eng: look: sent 1 of 2 pictures to the reviewer; held back 1" in lines
 
 
-def two_answer_reviewer(tmp_path: Path, first: str, second: str) -> Path:
+def two_answer_reviewer(
+    tmp_path: Path, first: str, second: str, reads: int = 1
+) -> Path:
     """A fake claude whose first call gets `first` and each later call `second`; it logs the kind and the files of each call."""
     import re
     import stat
@@ -32,7 +34,7 @@ def two_answer_reviewer(tmp_path: Path, first: str, second: str) -> Path:
         log=str(log),
         template=str(FIXTURES / "claude-stream.jsonl"),
         answer=str(tmp_path / "claude.first"),
-        reads=1,
+        reads=reads,
         names=None,
     )
     pick = (
@@ -130,7 +132,7 @@ def two_runs(tmp_path: Path, project: Path, first: str) -> tuple[list[str], list
     images = make_images(project, 3)
     for image in images:
         ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
-    log = two_answer_reviewer(tmp_path, first, first)
+    log = two_answer_reviewer(tmp_path, first, first, 3)
     look.look_command(project, ["--host", "codex", *map(str, images)])
     log.unlink()
     for name in ("first", "second"):
@@ -153,7 +155,5 @@ def test_a_not_done_run_keeps_the_pictures_that_no_problem_names(
 def test_a_not_done_run_with_a_problem_for_the_whole_run_keeps_no_picture(
     tmp_path: Path, project: Path
 ) -> None:
-    sent, _ = two_runs(
-        tmp_path, project, three_image_answer(UNCITED, skip="Accessibility")
-    )
+    sent, _ = two_runs(tmp_path, project, three_image_answer(UNCITED, skip="Hierarchy"))
     assert sent == ["image-1.png", "image-2.png", "image-3.png"]
