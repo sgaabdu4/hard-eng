@@ -849,9 +849,10 @@ def deliver(args: "Namespace") -> int:
     return run_command(ROOT, args, adopt)
 
 
-def adopt() -> int:
+def adopt(update: bool = False) -> int:
     """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR."""
     from debt import record, settled_run
+    from debt_update import update_run
     from gate_config import load_groups
     from gate_times import gate_budget
     from tool_setup import ensure_python_runtime
@@ -859,14 +860,15 @@ def adopt() -> int:
     ensure_python_runtime()
     with check_lock(ROOT):
         groups = load_groups(ROOT)
+        run = update_run(ROOT, groups) if update else groups
         timeout = gate_budget(ROOT)
-        provision_tools(ROOT, groups, timeout)
+        provision_tools(ROOT, run, timeout)
         RECORDING.set()
         try:
-            settled_run(ROOT, lambda: run_gates(groups, timeout, None))
+            settled_run(ROOT, lambda: run_gates(run, timeout, None))
         finally:
             RECORDING.clear()
-        return record(ROOT, groups, set(FAILED_GATES), OUTPUTS)
+        return record(ROOT, groups, set(FAILED_GATES), OUTPUTS, run)
 
 
 def check_command(args: "Namespace") -> int:

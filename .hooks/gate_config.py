@@ -38,6 +38,7 @@ type JsonObject = dict[str, JsonValue]
 ALL_ZERO_OBJECT_ID = re.compile(r"0{40}|0{64}")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 DEBT_FILE = "hard-eng.debt.json"
+WAITING_HEAD = '{\n  "version": 1,\n  "pending": true,'
 
 
 def json_layout(root: Path) -> tuple[str, int, int]:
@@ -954,6 +955,10 @@ def load_groups(
         del LISTED[root]
 
 
+def config_groups(config: GateConfig) -> list[Group]:
+    return [*config["packages"], {"path": ".", "checks": config["shared"]}]
+
+
 def checked_groups(
     root: Path,
     config: GateConfig,
@@ -964,10 +969,7 @@ def checked_groups(
     names: list[str],
 ) -> list[Group]:
     validate_file_sizes(root, config.get("file_size_exceptions", {}), (listed, names))
-    groups: list[Group] = [
-        *config["packages"],
-        {"path": ".", "checks": config["shared"]},
-    ]
+    groups = config_groups(config)
     report_paths: set[Path] = set()
     count = sum(validate_group(root, group, report_paths) for group in groups)
     refuse_ignored_locks(
