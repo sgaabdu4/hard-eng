@@ -192,6 +192,7 @@ def build_clone(
     install(clone, tree)
     git(clone, "branch", "-f", branch, "HEAD")
     git(clone, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    git(clone, "remote", "set-head", "origin", branch)
     git(clone, "switch", "-q", "-c", "hook-work")
     if before_change:
         before_change()
