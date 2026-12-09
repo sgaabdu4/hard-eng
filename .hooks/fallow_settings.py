@@ -10,7 +10,6 @@ from fallow_report import HEALTH_LIMITS, named_config, native_fallow_command, op
 from project_files import GIT_LISTING
 
 SETTINGS_FILES = {".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml"}
-MANAGERS = {"bun", "npm", "pnpm", "yarn"}
 OPERATORS = {"&&", "||", ";", "|", "&"}
 LIMIT_KEYS = {
     "maxCyclomatic": "max_cyclomatic_threshold",
@@ -105,7 +104,7 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
     """A Fallow gate that may read a named coverage file, or whose Fallow command cannot be read here."""
     found = native_fallow_command(command)
     invocations = [found] if found else script_fallow(command, directory, 1)
-    if invocations is None:
+    if not invocations:
         return True
     return any(invocation_coverage(item, root, directory) for item in invocations)
 
@@ -114,6 +113,7 @@ def script_fallow(
     command: list[str], directory: Path, steps: int
 ) -> list[list[str]] | None:
     """The Fallow commands of a package script and of the `run <script>` steps it calls, up to `steps` deep; None when one cannot be read."""
+    from command_words import MANAGERS
     from project_setup import project_scripts
 
     if steps < 0 or len(command) != 3 or command[0] not in MANAGERS:
@@ -141,7 +141,7 @@ def script_fallow(
                 return None
             found += nested
         part = []
-    return found or None
+    return found
 
 
 def invocation_coverage(invocation: list[str], root: Path, directory: Path) -> bool:
