@@ -539,7 +539,7 @@ def turn(turns: int) -> tuple[str, ...]:
 
 
 def inside_band(bases: list[float], heads: list[float], controls: list[float]) -> bool:
-    """Head's CPU difference in each run is no more than what two copies of the base show: their gap in each run, or the spread of either across runs."""
+    """Head's CPU difference in each run is no more than what two copies of the base show: their largest gap in any run, or the spread of either across runs."""
     band = max(
         max(bases) - min(bases),
         max(controls) - min(controls),
