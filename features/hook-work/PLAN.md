@@ -44,8 +44,8 @@ Facts found while reading the code: `check` re-runs itself under `uv` when `yaml
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: Reviewer: Pending — the task owner starts the second reader and the review for this batch (common builder rules, step 5); a builder starts none.
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
