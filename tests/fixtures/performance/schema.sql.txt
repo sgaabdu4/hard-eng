@@ -63,3 +63,12 @@ CREATE FUNCTION public.custom_access_token_hook(event jsonb) RETURNS jsonb LANGU
 SELECT NEW.raw_user_meta_data ->> 'name', NEW.raw_app_meta_data -> 'roles' ->> 0;
 -- ruleid: json-column
 SELECT NEW.raw_user_meta_data ->> 'name', settings ->> 'theme' FROM users;
+SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e WHERE e ->> 'method' = 'mfa';
+SELECT 1 FROM jsonb_array_elements((SELECT auth.jwt()) -> 'amr') AS e WHERE e ->> 'method' = 'mfa';
+-- ruleid: json-column
+SELECT 1 FROM jsonb_array_elements(settings -> 'amr') e WHERE e ->> 'method' = 'mfa';
+-- ruleid: json-column
+SELECT jsonb_path_exists(settings, '$.theme') FROM users;
+-- ruleid: json-column
+SELECT 1 FROM users u, jsonb_array_elements(u.settings) e;
+SELECT 1 FROM jsonb_array_elements('[]') e;
