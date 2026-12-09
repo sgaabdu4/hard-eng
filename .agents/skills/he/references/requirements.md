@@ -30,7 +30,7 @@ Proof: check
 
 ## HE-DEBT-SHRINK-ONLY
 
-The install change runs `python3 .hooks/hard-eng.py adopt` to record existing findings in `hard-eng.debt.json`. Before an update's push, `update-pr` runs `adopt --update`: it records rule findings and new lines of gates whose entry, tool pin or named config changed, in a new schedule. CI rescans the update PR and fails any difference. A waiting mark on the base (older `update-pr`) fails the next PR before any gate until it runs `adopt`, owing nothing. Each later PR runs `adopt` and keeps at most each schedule's lines less a tenth per PR since it started, so each batch is gone after 10 PRs; the empty file is deleted until a later install or update. A finding beyond the record, on a line the change adds or edits, or a listed line that is gone fails. Tests, lockfiles, secrets and switched-off checks never carry debt.
+The install change runs `python3 .hooks/hard-eng.py adopt` to record old findings in `hard-eng.debt.json`. `update-pr` runs `adopt --update` to start a new schedule of rule findings and new lines of gates whose entry, pin or config changed. CI rescans the update PR; a difference fails. An `update-pr` too old to scan leaves a waiting mark on the base; the next PR fails before any gate until it runs `adopt`; it owes no tenth. Each later PR runs `adopt` and keeps at most each schedule's first count less a tenth per PR since its start, so each ends after 10 PRs; an empty file stays gone until an install or update. These fail: a rule hit not in the record or on a changed line, more gate lines of a form (digits as N) than recorded, a listed line now gone. Tests, lockfiles, secrets and switched-off checks carry no debt.
 
 Proof: check
 
