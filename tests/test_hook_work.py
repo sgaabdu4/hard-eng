@@ -10,7 +10,7 @@ import hook_work
 import pytest
 from conftest import SOURCE, commit, git, init
 
-FAKE_WORK = '''
+FAKE_WORK = """
 import os
 import re
 import subprocess
@@ -36,19 +36,27 @@ def check(root):
     work()
     Path(root, "wrote.txt").write_text("x")
     return {exit_code} if Path(root, "marker.txt").is_file() else 2
+"""
+FAKE_EVENTS = """import json
+import sys
 
 
-def session(root):
-    work()
+def handle_event(root, event, agent):
+    json.load(sys.stdin)
+    import fakework
+
+    fakework.work()
     return 0
-'''
+"""
 FAKE_DISPATCHER = """import sys
 from pathlib import Path
 
-if sys.argv[1:2] == ["session"]:
-    import fakework
+if sys.argv[1:2] in (["session"], ["stop"]):
+    from agent_hooks import handle_event
 
-    raise SystemExit(fakework.session(Path(__file__).resolve().parents[1]))
+    raise SystemExit(
+        handle_event(Path(__file__).resolve().parents[1], sys.argv[1], sys.argv[2])
+    )
 from gate_runner import run
 
 run()
@@ -84,14 +92,18 @@ ADDED_WORK = {
     "process": "subprocess.run(['git', '--version'], capture_output=True)",
     "regex": "re.compile('unique[0-9]+')",
 }
-COUNT_ROW = re.compile(r"^\s+(\w[\w ]*?)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$", re.M)
+COUNT_ROW = re.compile(
+    r"^\s+(\w[\w ]*?)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$", re.MULTILINE
+)
 VERDICT = re.compile(
     r"^(\w[\w-]*): counts head <= base: (yes|no); CPU difference inside the control band: (yes|no)$"
 )
 OPTIONS = ("--samples", "2", "--runs", "1", "--count-runs", "2")
 
 
-def write_hooks(root: Path, version: str, body: str = "pass", exit_code: int = 0) -> str:
+def write_hooks(
+    root: Path, version: str, body: str = "pass", exit_code: int = 0
+) -> str:
     hooks = root / ".hooks"
     hooks.mkdir(exist_ok=True)
     (hooks / "fakework.py").write_text(
@@ -99,6 +111,7 @@ def write_hooks(root: Path, version: str, body: str = "pass", exit_code: int = 0
     )
     (hooks / "hard-eng.py").write_text(FAKE_DISPATCHER)
     (hooks / "gate_runner.py").write_text(FAKE_RUNNER)
+    (hooks / "agent_hooks.py").write_text(FAKE_EVENTS)
     (hooks / "polling.py").write_text(FAKE_GUARD)
     return commit(root, version)
 
@@ -235,9 +248,7 @@ def test_the_case_repository_is_left_as_it_was(
     case = case_repository(tmp_path)
 
     def snapshot() -> list[tuple[str, int]]:
-        return sorted(
-            (str(path), path.stat().st_mtime_ns) for path in case.rglob("*")
-        )
+        return sorted((str(path), path.stat().st_mtime_ns) for path in case.rglob("*"))
 
     before = snapshot()
     run_command(capsys, source, case, base, head, "--entry", "stop")
@@ -276,7 +287,7 @@ def test_uncommitted_hook_edits_are_not_measured(
     assert verdicts(lines)["session"][0] == "yes", lines
 
 
-@pytest.mark.parametrize("entry", ["stop", "pre-push", "session", "guard"])
+@pytest.mark.parametrize("entry", ["stop", "pre-push", "session", "guard", "dispatch"])
 def test_every_entry_runs_on_both_sides_with_the_same_exit_code(
     entry: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -313,7 +324,9 @@ def test_the_output_is_counts_then_cpu_then_one_verdict_line_per_entry(
         "--entry",
         "stop",
     )
-    first_count = next(i for i, line in enumerate(lines) if line.strip().startswith("calls"))
+    first_count = next(
+        i for i, line in enumerate(lines) if line.strip().startswith("calls")
+    )
     first_cpu = next(i for i, line in enumerate(lines) if line.startswith("CPU"))
     first_verdict = next(i for i, line in enumerate(lines) if VERDICT.match(line))
     assert first_count < first_cpu < first_verdict
