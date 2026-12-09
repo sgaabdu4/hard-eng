@@ -414,7 +414,11 @@ def test_secret_env_config_findings_are_never_recorded(
     plain = found({"emptyStr": ""})
     assert len(secret) == 3 and len(plain) == 1
     kinds = [(ENV_CONFIG_HEADER, secret + plain)]
-    monkeypatch.setattr(whole_project, "whole_kinds", lambda *_: kinds)
+
+    def found_kinds(*_: object) -> list[tuple[str, list[str]]]:
+        return kinds
+
+    monkeypatch.setattr(whole_project, "whole_kinds", found_kinds)
     assert debt_rules.rule_lines(project, None) == {
         "HE-ENV-CONFIG": Counter([debt.DIGIT_RUN.sub("N", plain[0])])
     }
@@ -703,8 +707,9 @@ def test_pre_push_passes_the_update_that_writes_the_mark_and_names_adopt_after_i
     import push_text
     import update
     from gate_config import WAITING_ASK
+    from test_debt_update import answers
 
-    monkeypatch.setattr(update, "verified_revision", lambda _revision: False)
+    monkeypatch.setattr(update, "verified_revision", answers(False))
     base = git(project, "rev-parse", "HEAD")
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
