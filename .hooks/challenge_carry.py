@@ -18,7 +18,6 @@ from challenge import (
     store,
     unanswered_findings,
 )
-from challenge_label import counts_once
 from change_size import _is_dependency_file, _is_protected, configured_packages
 from dependency_graph import impact_inputs, owner_language
 from plans import default_branch_point, is_documentation, is_plan_path
@@ -175,7 +174,7 @@ def last_completed_review(root: Path, revision: str) -> tuple[str, dict[str, str
         done = store(root, commit).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
         if record and not record["outcome"].startswith("not done"):
-            if commit == revision or counts_once(root, record):
+            if commit == revision or record.get("once"):
                 return "", {}
             return commit, record
     return "", {}
@@ -902,6 +901,8 @@ def _settled_in_code(
         settled["via"] = via
     if model := record.get("model"):
         settled["model"] = model
+    if once := record.get("once"):
+        settled["once"] = once
     dest.with_suffix(".json").write_text(json.dumps(settled))
     return settled
 

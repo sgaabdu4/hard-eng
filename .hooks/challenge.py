@@ -454,9 +454,6 @@ def earlier_reviews(
     root: Path, revision: str, common: Path | None = None
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
-    from challenge_label import counts_once_in
-
-    counts_once = counts_once_in(root)
     common = common or common_dir(root)
     found: dict[str, tuple[str, str]] = {}
     seen: set[str] = set()
@@ -476,7 +473,7 @@ def earlier_reviews(
                 not record["outcome"].startswith("not done")
                 and text.is_file()
                 and record["output"] not in seen
-                and not counts_once(record)
+                and not record.get("once")
             ):
                 seen.add(record["output"])
                 found[commit] = (record["reviewer"], text.read_text(errors="replace"))
@@ -741,8 +738,6 @@ def covered_point(
         start = git_text(root, "rev-parse", "--verify", f"{base}^{{commit}}")
     except subprocess.CalledProcessError:
         return None, None
-    from challenge_label import counts_once
-
     if point is None or start == point:
         return start, start
     path = store(root, start).with_suffix(".json")
@@ -751,7 +746,7 @@ def covered_point(
     earlier = json.loads(path.read_text())
     complete = not earlier["outcome"].startswith("not done")
     covers = complete and earlier.get("covers") == point
-    return start, (point if covers and not counts_once(root, earlier) else None)
+    return start, (point if covers and not earlier.get("once") else None)
 
 
 def unavailable(outcome: str, reviewer: str) -> bool:
@@ -849,6 +844,8 @@ def save(
     model = ""
     if fresh:
         record["fresh"] = fresh
+        if not size_verdict(root)[0]:
+            record["once"] = "yes"
         if not via:
             model = role_config(
                 reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
@@ -860,36 +857,14 @@ def save(
     if closing:
         record["closing"] = "yes"
     path.with_suffix(".json").write_text(json.dumps(record))
+    from challenge_label import announce
+
     announce(
         reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via, model
     )
     if not via:
         say_fix(root, revision, outcome)
     return 1 if outcome.startswith("not done") else 0
-
-
-def announce(
-    reviewer: str,
-    revision: str,
-    result: tuple[str, str],
-    fresh: str,
-    via: str = "",
-    model: str = "",
-) -> None:
-    """Say who reviewed a revision, with what result and where the review is."""
-    from challenge_label import fresh_review, same_model_text
-
-    outcome, output = result
-    label = (
-        fresh_review(reviewer).capitalize()
-        if fresh
-        else f"Independent review by {reviewer}" + (f" in a {via}" if via else "")
-    )
-    print(f"{label} at {revision}: {outcome}")
-    if fresh:
-        print(f"Fresh {reviewer} session reviewed, because: {fresh}")
-        print(f"Result label: {same_model_text({'model': model})}")
-    print(f"Reviewer output: {output}")
 
 
 def say_fix(root: Path, revision: str, outcome: str) -> None:
@@ -947,14 +922,14 @@ def unanswered_findings(
     return [item for item in found if item not in answered]
 
 
-def shipping_note(
+def checked_review(
     root: Path,
     revision: str,
     *,
     point: str | None = None,
     verdict: tuple[bool, str] | None = None,
-) -> str | None:
-    """The line shipping prints for a big change; raises when its review is missing."""
+) -> str | dict[str, str] | None:
+    """The stored review of a big change, or the line for one that was not done; raises when its review is missing."""
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
@@ -964,8 +939,6 @@ def shipping_note(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
-    from challenge_label import reviewed_by
-
     record = json.loads(path.read_text())
     branch_start = default_branch_point(root) if point is None else point
     if branch_start is not None and record.get("covers") != branch_start:
@@ -987,5 +960,21 @@ def shipping_note(
             "choice, add a `Decision: <choice> — <the owner's words and a date>` line to the "
             "plan's ux_reference section; a finding that cites that line is answered."
         )
+    return record
+
+
+def shipping_note(
+    root: Path,
+    revision: str,
+    *,
+    point: str | None = None,
+    verdict: tuple[bool, str] | None = None,
+) -> str | None:
+    """The line shipping prints for a big change; raises when its review is missing."""
+    record = checked_review(root, revision, point=point, verdict=verdict)
+    if not isinstance(record, dict):
+        return record
+    from challenge_label import reviewed_by
+
     kind = ", closing round" if record.get("closing") else ""
     return f"{reviewed_by(record)}: {record['outcome']}{kind}"
