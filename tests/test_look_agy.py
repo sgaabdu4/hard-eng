@@ -175,24 +175,6 @@ def heavy_images(project: Path, count: int) -> list[Path]:
     return images
 
 
-def test_a_large_look_keeps_agy_input_under_its_limit_with_the_measured_values_in_a_file(
-    tmp_path: Path, project: Path
-) -> None:
-    images = heavy_images(project, 6)
-    log = install_agy(tmp_path, 6, good_answer(6))
-    record = run_look(project, "agy", images)
-    assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
-    message = kept(log)
-    assert len(message.encode()) < models.INPUT_BYTES["agy"]
-    assert (
-        message
-        == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
-    )
-    assert "measured.txt" in message
-    assert "Settings row 599 for account 5" not in message
-    assert "measured.txt" in json.loads(log.read_text())["files"]
-
-
 def text_rows(project: Path, count: int, rows: int) -> list[Path]:
     """`count` images that each have `rows` measured text elements with their own names."""
     import ui_measure
@@ -240,6 +222,11 @@ def test_a_63_image_look_keeps_the_key_list_in_the_prompt_and_the_values_in_the_
     assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
     message = kept(log)
     assert len(message.encode()) < models.INPUT_BYTES["agy"]
+    assert (
+        message
+        == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
+    )
+    assert "measured.txt" in message
     assert "measured.txt" in json.loads(log.read_text())["files"]
     for number in range(63):
         for row in (0, 39):
