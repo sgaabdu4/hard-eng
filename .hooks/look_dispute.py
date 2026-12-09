@@ -16,6 +16,7 @@ from decision_lines import DECISION_ROUTE, folded, quoted_names, read_line
 from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
+from look_measured import capture_records, measured_of
 from look_passes import branch_point, read_notice
 from look_pictures import Pictures
 from look_records import CODE_STAMP, owner_prefixes
@@ -209,7 +210,7 @@ def locate(
 
 def measured_lines(root: Path, digest: str, key: str) -> list[str]:
     """The decided facts of the measured element, one line for each kind, as the facts list shows them."""
-    values = look.measured_of(look.capture_records(root), digest)
+    values = measured_of(capture_records(root), digest)
     return [
         f"- {kind}: {fact.why}"
         for kind, build in FACTS.items()

@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import look
+from look_measured import capture_records, measured_of
 from look_reviewer import folder_proof, run_first_reviewer
 from ui_tells import banned_tells, tell_lines
 
@@ -250,11 +251,9 @@ def recorded_tells(
     """The tells of each target from its measure record; None for a target whose record holds no tells."""
     from ui_tells import tells_of
 
-    captures = look.capture_records(root)
+    captures = capture_records(root)
     return {
-        image.name: tells_of(
-            look.measured_of(captures, look.sha256(image.read_bytes()))
-        )
+        image.name: tells_of(measured_of(captures, look.sha256(image.read_bytes())))
         for image in images
     }
 
