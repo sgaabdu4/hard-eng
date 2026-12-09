@@ -357,7 +357,7 @@ def parser() -> argparse.ArgumentParser:
     )
     command.add_argument("--runs", type=int, default=2, help="Passes of timed runs")
     command.add_argument(
-        "--count-runs", type=int, default=3, help="Counted runs for each side"
+        "--count-runs", type=int, default=5, help="Counted runs for each side"
     )
     return command
 
