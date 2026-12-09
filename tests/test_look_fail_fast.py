@@ -1,9 +1,11 @@
 """An image whose measure record at the head holds findings is not sent to the reviewer: code writes its Fails, and it gets no read."""
 
+import json
 from pathlib import Path
 
 import pytest
 import ui_measure
+from conftest import git
 from test_look import good_answer, install_agent, look_project, next_head, run_look
 from test_look_proof_kinds import captures, prompt_of, stored
 
@@ -216,6 +218,9 @@ def test_a_picture_with_old_findings_and_the_bytes_of_a_base_capture_gets_a_read
     shown = capsys.readouterr().out
     assert "home-390.png has measure findings that are old" in shown
     assert "reviewer did not get it" not in shown
+    from test_look_full_read import look_problem_at
+
+    assert look_problem_at(project, images, str(record["head"])) is None
 
 
 def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
@@ -234,8 +239,6 @@ def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
 def test_a_base_capture_from_a_dirty_checkout_does_not_count(
     tmp_path: Path, project: Path
 ) -> None:
-    import json
-
     images = old_pages(project, TOO_SMALL)
     for path in images[0].parent.glob("before-*.json"):
         saved = json.loads(path.read_text())
@@ -270,3 +273,21 @@ def test_a_head_with_no_branch_point_keeps_the_rule_for_old_findings(
     record = run_look(project, "codex", images)
     assert record["outcome"] == "findings"
     assert all(item["read"] is False for item in entries(record).values())
+
+
+def test_a_findings_record_of_an_earlier_head_does_not_block_the_read_of_old_findings(
+    tmp_path: Path, project: Path
+) -> None:
+    images = old_pages(project, TOO_SMALL, base=False)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    assert run_look(project, "codex", images)["outcome"] == "findings"
+    base = git(project, "rev-parse", "origin/main").strip()
+    for image, width in zip(images, (390, 768, 1280), strict=True):
+        before = image.with_name(f"before-{width}.png")
+        before.write_bytes(image.read_bytes())
+        record = ui_measure.write_record(project, before, width, TOO_SMALL, "/home")
+        record.write_text(json.dumps({**json.loads(record.read_text()), "commit": base}))
+    next_head(project)
+    capture_all(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    assert run_look(project, "codex", images)["outcome"] == "clean"

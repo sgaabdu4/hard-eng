@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 import ui_proof
 from conftest import git
 from test_capture_freshness import change, ui_repo, write_capture
@@ -58,3 +59,18 @@ def test_an_unchanged_pair_whose_bytes_differ_is_refused_whatever_its_findings(
     problem = ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
     assert problem is not None and "differs" in problem
 
+
+
+def test_ship_ready_accepts_the_unchanged_line_when_the_pair_has_old_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from test_ui_quality import ready, unchanged_ship, write_pair
+
+    fixture, base = unchanged_ship(tmp_path, monkeypatch)
+    write_pair(fixture.root, base, fixture.head)
+    for path in (fixture.root / ".hard-eng/browser").glob("*.json"):
+        saved = json.loads(path.read_text())
+        path.write_text(json.dumps({**saved, "findings": TOO_SMALL}))
+    ready(fixture.root, fixture)
