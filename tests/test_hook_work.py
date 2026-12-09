@@ -187,6 +187,21 @@ def test_each_kind_of_added_work_flips_the_verdict(
     assert verdicts(lines)["session"][0] == "no", lines
 
 
+def test_a_module_file_added_to_the_hooks_folder_adds_no_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, base, _ = hooks_repository(tmp_path)
+    (source / ".hooks/spare_one.py").write_text("")
+    (source / ".hooks/spare_two.py").write_text("")
+    head = commit(source, "two more modules")
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    base_calls, head_calls = count_table(lines)["calls"][:2]
+    assert head_calls == base_calls, lines
+    assert verdicts(lines)["session"][0] == "yes", lines
+
+
 def test_work_in_a_worker_thread_is_counted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
