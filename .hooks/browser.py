@@ -639,7 +639,7 @@ def forget(images: list[Path]) -> None:
 
 
 def refuse_dead_local_server(url: str) -> None:
-    """Stop with one line when the page is on this machine and nothing answers at its address, since the local server ends with the command that started it."""
+    """After a failed capture, name the cause with one line when the page is on this machine and nothing answers at its address, since the local server ends with the command that started it."""
     from ipaddress import ip_address
     from socket import create_connection
     from urllib.parse import urlsplit
@@ -698,11 +698,13 @@ def capture(root: Path, argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.state:
         args.state = str(Path(args.state).resolve())
-    refuse_dead_local_server(args.url)
     tool, folder = ensure_tool(), output_folder(root)
     limit_sessions(tool, folder, args.session)
     try:
         images = capture_widths(tool, root, folder, args)
+    except ValueError:
+        refuse_dead_local_server(args.url)
+        raise
     finally:
         run_tool(tool, folder, args.session, "close")
     print("\n".join(str(image) for image in images))
