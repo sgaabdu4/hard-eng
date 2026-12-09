@@ -814,7 +814,7 @@ def with_plan(
         record["decisions"] = decisions
 
 
-@keeping("records")
+@keeping("records", "branch")
 def look_command(root: Path, argv: list[str]) -> int:
     from look_passes import branch_point, read_notice, with_passes
     from look_records import (

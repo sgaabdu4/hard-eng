@@ -13,8 +13,9 @@ from look_answer import (
     reviewer_measured_names,
     with_opening,
 )
+from look_branch import held_by
 from look_pictures import Picture, Pictures, same_picture, shown_picture
-from look_records import branch_records, on_branch
+from look_records import branch_records
 from plans import split_rule_line
 
 NEW = "new in a closing read"
@@ -106,8 +107,14 @@ class Ends:
 def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Picture]:
     """The pictures that a run on this branch already read: an entry that its own run read, in a clean or findings record of a head after the branch point."""
     found: set[Picture] = set()
-    for _, record in branch_records(root, head):
-        if point and on_branch(root, str(record["head"]), point):
+    records = [record for _, record in branch_records(root, head)]
+    before = (
+        held_by(root, {str(record["head"]) for record in records}, point)
+        if point
+        else set()
+    )
+    for record in records:
+        if str(record["head"]) in before:
             continue
         found.update(
             known.entry(item)
@@ -117,16 +124,29 @@ def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Pic
     return found
 
 
-def untouched(
-    root: Path, point: str, digest: str, captures: list[dict[str, object]]
-) -> bool:
-    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture."""
-    return bool(point) and any(
+def clean_commits(
+    root: Path, point: str, captures: list[dict[str, object]]
+) -> set[str]:
+    """The commits at the branch point or before it that a clean capture was taken from."""
+    return held_by(
+        root,
+        {
+            commit
+            for record in captures
+            if record.get("dirty") is False
+            and isinstance(commit := record.get("commit"), str)
+            and commit
+        },
+        point,
+    )
+
+
+def untouched(digest: str, captures: list[dict[str, object]], base: set[str]) -> bool:
+    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture; `base` holds the commits of `clean_commits`."""
+    return any(
         record.get("sha256") == digest
         and record.get("dirty") is False
-        and isinstance(commit := record.get("commit"), str)
-        and bool(commit)
-        and on_branch(root, commit, point)
+        and record.get("commit") in base
         for record in captures
     )
 
@@ -144,6 +164,7 @@ def ends_of(
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
     done = read_pictures(root, head, point, known)
+    base = clean_commits(root, point, known.captures) if point else set()
     return Ends(
         closing=frozenset(
             name
@@ -153,7 +174,7 @@ def ends_of(
         untouched=frozenset(
             name
             for name, _, digest in pictures
-            if untouched(root, point, digest, known.captures)
+            if untouched(digest, known.captures, base)
         ),
         ids={name: shown_picture(picture) for name, picture in ids.items()},
         points=frozenset(

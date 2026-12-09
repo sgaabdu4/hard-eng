@@ -68,9 +68,11 @@ def git_starts(
 def test_a_look_run_starts_git_a_fixed_number_of_times_however_many_records_there_are(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    few = git_starts(*project_with_records(tmp_path / "few", monkeypatch, 6), monkeypatch)
+    few = git_starts(
+        *project_with_records(tmp_path / "few", monkeypatch, 6), monkeypatch
+    )
     many = git_starts(
         *project_with_records(tmp_path / "many", monkeypatch, 40), monkeypatch
     )
-    assert many["merge-base --is-ancestor"] == 0
+    assert many["merge-base --is-ancestor"] == few["merge-base --is-ancestor"]
     assert sum(many.values()) == sum(few.values())
