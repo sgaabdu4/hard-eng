@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 from pathlib import Path
+from types import ModuleType
 
 import change_size
 import debt_update
@@ -11,7 +12,9 @@ import update
 import update_pr
 from conftest import commit, git
 from debt import Record
-from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, WAITING_HEAD, Group
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Group
+from test_basic_mode import no_provisioning
+from test_debt import adoptable
 from test_updates import select_release
 from update_runner import UPDATE_BRANCH
 
@@ -218,16 +221,71 @@ def test_ci_accepts_an_update_record_equal_to_a_fresh_scan_and_a_mark_equal_to_t
     assert debt_update.judge_update(target, base, NO_GATES, (set(), {})) == 0
 
 
-def test_pre_push_names_adopt_from_the_head_of_a_waiting_file_without_parsing_it(
-    repository: Path, capsys: pytest.CaptureFixture[str]
+def test_pre_push_finds_the_mark_from_the_file_head_without_parsing_the_record(
+    repository: Path,
 ) -> None:
     import push_text
 
+    assert not push_text.waiting(repository)
     (repository / DEBT_FILE).write_text(WAITING_HEAD + " not json past the head")
-    commit(repository, "the one-time hop brought the mark")
-    assert push_text.push_text_checks(repository, None) == 1
-    assert WAITING_ASK in capsys.readouterr().out
+    assert push_text.waiting(repository)
     (repository / DEBT_FILE).write_text(json.dumps(RECORDED))
-    commit(repository, "adopt recorded the old findings")
-    push_text.push_text_checks(repository, None)
-    assert WAITING_ASK not in capsys.readouterr().out
+    assert not push_text.waiting(repository)
+
+
+def judged_project(root: Path, record: str, command: str = "print('clean')") -> str:
+    adoptable(root, command, installed=True)
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    (root / ".hooks/tool_setup.py").write_text("TOOL_VERSIONS: dict[str, str] = {}\n")
+    base = commit(root, "pins")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "switch", "-qc", UPDATE_BRANCH)
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
+    (root / DEBT_FILE).write_text(record)
+    commit(root, "Update Hard Eng")
+    return base
+
+
+def test_the_scaffold_only_check_judges_the_update_record_through_adopt(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    base = judged_project(tmp_path, json.dumps(RECORDED))
+    monkeypatch.setattr(update, "check_scaffold_update", lambda *_a, **_k: True)
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        runner.proven_elsewhere(base)
+    assert runner.proven_elsewhere(base, quick=True) is True
+    (tmp_path / DEBT_FILE).unlink()
+    commit(tmp_path, "a fresh scan found nothing")
+    assert runner.proven_elsewhere(base) is True
+
+
+def test_adopt_update_runs_no_gate_the_release_left_alone(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran = tmp_path / "ran.txt"
+    gate = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
+    judged_project(tmp_path, Record({}, {}, [], True).text(), gate)
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.adopt(update=True) == 0
+    assert not ran.exists()
+    assert not (tmp_path / DEBT_FILE).exists()
+
+
+def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import debt_rules
+
+    (repository / "README.md").write_text("See [the guide](guide.md).\n")
+    base = commit(repository, "a doc with a dead link")
+    (repository / "notes.txt").write_text("one line\n")
+    commit(repository, "an unrelated change")
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    local = debt_rules.rule_lines(repository, base)
+    monkeypatch.setenv("CI", "true")
+    assert debt_rules.rule_lines(repository, base) == local
+    assert any("guide.md" in line for found in local.values() for line in found)
