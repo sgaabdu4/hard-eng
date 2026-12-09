@@ -490,7 +490,7 @@ def test_each_clone_has_its_own_temp_folder(
         seen.setdefault(version, set()).add(folder)
     folders = [name for names in seen.values() for name in names]
     assert tempfile.gettempdir() not in folders, seen
-    assert len(folders) == len(set(folders)) == 2, seen
+    assert len(folders) == len(set(folders)) == 3, seen
 
 
 def test_the_clone_path_holds_no_link(

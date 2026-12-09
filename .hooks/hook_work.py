@@ -384,6 +384,9 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     }
     env["PYTHONHASHSEED"] = "0"
     env["CLAUDE_PROJECT_DIR"] = str(clone)
+    temporary = clone.parent / f"{clone.name}-temp"
+    temporary.mkdir(exist_ok=True)
+    env["TMPDIR"] = str(temporary)
     if counter is not None:
         path = [str(counter), *filter(None, [env.get("PYTHONPATH")])]
         env["PYTHONPATH"] = os.pathsep.join(path)
