@@ -27,6 +27,7 @@ from ci_jobs import (
     add_text_commands,
     language_filter,
     language_groups,
+    merging_in_workflow,
 )
 from dart_boundaries import (
     leave_out_copies,
@@ -628,8 +629,10 @@ def check_lock(root: Path) -> Generator[IO[str]]:
         yield lock
 
 
-def proven_elsewhere(base: str | None, quick: bool = False, judge: bool = True) -> bool:
-    """A merged PR or verified upstream release already proved this change; with `judge` off, CI's impact step leaves an update's debt record to a later judge."""
+def proven_elsewhere(
+    base: str | None, quick: bool = False, judge: LanguageFilter | None = NO_LANGUAGES
+) -> bool:
+    """A merged PR or verified upstream release already proved this change; with `judge` None, CI's impact step leaves an update's debt record to a later judge; else the judge takes the gates of those languages."""
     from update import check_scaffold_update
 
     if base is None:
@@ -640,9 +643,9 @@ def proven_elsewhere(base: str | None, quick: bool = False, judge: bool = True) 
         if reused_check(ROOT, base):
             return True
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
-    if quick or not judge or not judged_update(ROOT, base):
+    if quick or judge is None or not judged_update(ROOT, base):
         return proven
-    return not adopt(judged=base) if proven else judge_later(ROOT, base)
+    return not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
 
 
 @keeping("freshness")
@@ -674,10 +677,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     )
     gate_memory.report_peaks(ROOT, related)
     return result
-
-
-def merging_in_workflow(shard: str | None) -> bool:
-    return shard == "merge" and is_ci_env()
 
 
 @keeping("references", "listings", "records")
@@ -719,7 +718,7 @@ def check(
 
         if proven_shard(ROOT):
             return 0
-    elif proven_elsewhere(base, quick, judging_job(shard)):
+    elif proven_elsewhere(base, quick, languages if judging_job(shard) else None):
         if shard:
             from shards import mark_shard
 
@@ -728,7 +727,7 @@ def check(
 
     with check_lock(ROOT) as lock:
         installed = read_installed(lock, ROOT)
-        partial = (
+        narrowed = (
             (ci_owned := leaves_full_check_to_ci(ROOT, quick, full, shard))
             or quick
             or languages != NO_LANGUAGES
@@ -736,7 +735,7 @@ def check(
             or related_tests
             or shard is not None
         )
-        start = clean_start(lock, ROOT, base, plan_stage, partial)
+        start = clean_start(lock, ROOT, base, plan_stage, narrowed)
         every = load_groups(
             ROOT,
             plans.plan_base(ROOT, base, plan_stage),
@@ -767,7 +766,7 @@ def check(
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
         failed |= refused_at_end(rules[1]) | judged_late(
-            adopt, FAILED_GATES, shard, ROOT, base
+            partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
         )
         save_installed(lock, installed, ROOT)
         failed |= verify_plan and change_size.plan_skips(
@@ -804,12 +803,9 @@ def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> N
     from gitleaks_entries import validate_entries
     from resolved_settings import validate_resolved
 
-    all_groups: list[Group] = [
-        *config["packages"],
-        {"path": ".", "checks": config["shared"]},
-    ]
+    every = gate_config.config_groups(config)
     validate_entries(ROOT, timeout)
-    validate_resolved(ROOT, groups, timeout, all_groups, defer_gate_judges=True)
+    validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True)
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
@@ -850,7 +846,11 @@ def deliver(args: "Namespace") -> int:
     return run_command(ROOT, args, adopt)
 
 
-def adopt(update: bool = False, judged: str | None = None) -> int:
+def adopt(
+    update: bool = False,
+    judged: str | None = None,
+    chosen: LanguageFilter = NO_LANGUAGES,
+) -> int:
     """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR. `judged`: CI derives an update PR's record again from that base."""
     from debt import record, settled_run
     from debt_update import judge_update, unrun, update_run
@@ -860,7 +860,7 @@ def adopt(update: bool = False, judged: str | None = None) -> int:
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
         groups = load_groups(ROOT)
-        run = update_run(ROOT, groups, judged) if update or judged else groups
+        run = update_run(ROOT, groups, judged, chosen) if update or judged else groups
         timeout = gate_times.gate_budget(ROOT)
         provision_tools(ROOT, run, timeout)
         RECORDING.set()
@@ -870,7 +870,7 @@ def adopt(update: bool = False, judged: str | None = None) -> int:
             RECORDING.clear()
         found = set(FAILED_GATES), OUTPUTS
         if judged:
-            return judge_update(ROOT, judged, (groups, run), found)
+            return judge_update(ROOT, judged, (groups, run), found, chosen)
         return record(ROOT, groups, *found, run)
 
 

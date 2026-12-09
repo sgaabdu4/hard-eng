@@ -4,6 +4,7 @@ import ast
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from command_words import tool_name
 from debt import (
@@ -25,6 +26,9 @@ from gate_config import (
     config_groups,
     parse_config,
 )
+
+if TYPE_CHECKING:
+    from ci_jobs import LanguageFilter
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
 UPDATE_SCAN_SECONDS = 1800
@@ -123,7 +127,10 @@ def marked_update(root: Path, base: str) -> str | None:
 
 
 def update_run(
-    root: Path, groups: list[Group], judged: str | None = None
+    root: Path,
+    groups: list[Group],
+    judged: str | None = None,
+    languages: "LanguageFilter | None" = None,
 ) -> list[Group]:
     """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
     from dependency_graph import reachable
@@ -172,8 +179,12 @@ def update_run(
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
-        return shard_groups(kept, "rest")
-    return kept
+        kept = shard_groups(kept, "rest")
+    if languages is None:
+        return kept
+    from ci_jobs import language_groups
+
+    return language_groups(kept, languages)
 
 
 def unrun(run: list[Group]) -> list[Group]:
@@ -223,8 +234,9 @@ def judge_update(
     base: str,
     run: tuple[list[Group], list[Group]],
     found: tuple[set[str], dict[str, str]],
+    languages: "LanguageFilter | None" = None,
 ) -> int:
-    """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree."""
+    """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, derived, gate_keys
 
     failed = found[0] | (
@@ -252,7 +264,20 @@ def judge_update(
                 for key, lines in start.gates.items()
             }
             held = Record(gates, start.rules, start.schedules)
-        fresh, refused, _ = derived(root, base, run, found, held, None)
+        only = languages is not None and bool(languages.only)
+        fresh, refused, _ = derived(root, base, run, found, held, None, not only)
+        if languages is not None:
+            from ci_jobs import language_groups
+
+            mine = gate_keys(language_groups(run[0], languages))
+            trusted = changed_gate_keys(root, hop or base) - mine
+            kept = {
+                key: lines for key, lines in fresh.gates.items() if key not in trusted
+            }
+            fresh.gates = kept | {
+                k: current.gates[k] for k in trusted & current.gates.keys()
+            }
+            fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
         problems = [
             f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"

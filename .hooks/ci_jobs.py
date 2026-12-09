@@ -225,7 +225,7 @@ def impact_outputs(
     base = push_base(root, base) or base
     done = False
     with redirect_stdout(sys.stderr), suppress(OSError, subprocess.SubprocessError):
-        done = proven(base, judge=False)
+        done = proven(base, judge=None)
         if done and not str(shard).isdecimal():
             from debt import judged_update
 
@@ -590,6 +590,12 @@ def check_scope(command: str) -> str:
 
 def shard_scope(shard: str | None) -> str:
     return "" if shard is None else shard if shard in {"rest", "merge"} else "part"
+
+
+def merging_in_workflow(shard: str | None) -> bool:
+    from forge import is_ci_env
+
+    return shard == "merge" and is_ci_env()
 
 
 def job_always_runs(name: object, jobs: dict[object, object]) -> bool:
