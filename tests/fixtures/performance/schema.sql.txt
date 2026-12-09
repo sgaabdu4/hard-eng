@@ -76,7 +76,7 @@ SELECT 1 FROM jsonb_array_elements(NEW.raw_app_meta_data -> 'roles') r WHERE r -
 -- ruleid: json-column
 SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE e ->> 'method' = 'mfa' AND u.settings ->> 'x' = '1';
 -- ruleid: json-column
-SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE e ->> 'method' = 'mfa' AND jsonb_typeof(u.settings) = 'object';
+SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE jsonb_typeof(e) = 'object' AND jsonb_typeof(u.settings) = 'object';
 -- ruleid: json-column
 SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE e ->> 'method' = 'mfa' AND u.settings -> 'prefs' ->> 'theme' = 'x';
 -- ruleid: json-column
