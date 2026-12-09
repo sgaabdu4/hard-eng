@@ -201,8 +201,6 @@ def branch_records(
     root: Path, head: str, outcomes: tuple[str, ...] = ("clean", "findings")
 ) -> Iterator[tuple[Path, dict[str, object]]]:
     """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
-    from look_branch import branch_commits
-
     found = []
     for path in _newest_paths(root):
         record = json_record(path)
@@ -216,7 +214,13 @@ def branch_records(
             and isinstance(owner, str)
         ):
             found.append((path, record, owner))
-    held = branch_commits(root, {owner for _, _, owner in found}, head)
+    owners = {owner for _, _, owner in found}
+    if owners <= {head}:
+        held = owners
+    else:
+        from look_branch import branch_commits
+
+        held = branch_commits(root, owners, head)
     for path, record, owner in found:
         if owner in held:
             yield path, record
