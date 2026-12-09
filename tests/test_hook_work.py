@@ -53,6 +53,18 @@ def run(root, words, data):
         ).stdout.strip()
         with open(head, "a") as out:
             out.write(named + "\\n")
+    remote = os.environ.get("FAKE_REMOTE_LOG")
+    if remote:
+        def sha(*words):
+            return subprocess.run(
+                ["git", *words], cwd=root, capture_output=True, text=True
+            ).stdout.split()[:1]
+
+        with open(remote, "a") as out:
+            out.write(
+                ("same" if sha("ls-remote", "origin", "develop") == sha("rev-parse", "develop") else "differs")
+                + "\\n"
+            )
     log(f"{{VERSION}} {{' '.join(words)}} tree={{Path(__file__).resolve().parents[1].name}} cwd={{Path.cwd().name}}")
     if words[:1] == ["stop"]:
         state = Path(root) / ".hard-eng" / "tick"
@@ -513,6 +525,19 @@ def test_the_default_branch_of_every_clone_is_the_branch_of_the_install(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
     assert set(log.read_text().splitlines()) == {"refs/remotes/origin/develop"}
+
+
+def test_the_remote_of_every_clone_holds_the_install_as_its_default_branch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "remote.log"
+    monkeypatch.setenv("FAKE_REMOTE_LOG", str(log))
+    source, base, head = hooks_repository(tmp_path)
+    case = case_repository(tmp_path)
+    before = git(case, "for-each-ref")
+    run_command(capsys, source, case, base, head, "--entry", "session")
+    assert set(log.read_text().splitlines()) == {"same"}
+    assert git(case, "for-each-ref") == before
 
 
 def test_the_clone_path_holds_no_link(
