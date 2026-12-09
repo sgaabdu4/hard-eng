@@ -5,10 +5,17 @@ from pathlib import Path
 
 import challenge
 import challenge_host
+import look
+import look_records
 import push_text
 import pytest
 from conftest import commit, git
 from test_challenge_carry import asked, reviewed
+from test_look import good_answer, install_agent, look_project, make_images, next_head, run_look
+from test_look_ends import branch_off
+from test_look_full_read import look_problem_at, unsent_log
+
+project = pytest.fixture(look_project)
 
 
 def squash(branch: Path, name: str = "joined", edit: str = "") -> str:
@@ -87,3 +94,68 @@ def test_a_review_of_a_commit_that_git_lost_carries_only_with_its_stored_tree(
     point = git(branch, "merge-base", "HEAD", "main")
     assert push_text._has_clean_challenge(branch, head, point) is stored
     assert (f"Carried across an equal tree from {gone}" in shown) is stored
+
+
+def joined(project: Path, edit: bool = False) -> str:
+    """The branch `feature` joined into one commit on a fresh branch made from the base, so that no reflog of that branch holds the old head."""
+    git(project, "switch", "-q", "-c", "joined", "origin/main")
+    git(project, "merge", "--squash", "-q", "feature")
+    if edit:
+        (project / "edit.txt").write_text("one byte more\n")
+        git(project, "add", "edit.txt")
+    return commit(project, "joined")
+
+
+def read_on_feature(tmp_path: Path, project: Path) -> tuple[list[Path], str]:
+    """Two images read clean at the head of a branch `feature` that has one commit beyond the base."""
+    branch_off(project)
+    git(project, "switch", "-q", "-c", "feature")
+    images = make_images(project, 2)
+    next_head(project)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images)
+    return images, git(project, "rev-parse", "HEAD")
+
+
+def test_a_clean_look_carries_to_a_squash_with_an_equal_tree(
+    tmp_path: Path, project: Path
+) -> None:
+    images, old = read_on_feature(tmp_path, project)
+    new = joined(project)
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    record = run_look(project, "claude", images)
+    assert not log.exists()
+    assert record["outcome"] == "clean"
+    assert [item["read"] for item in look.listed_images(record)] == [True, True]
+    assert look_problem_at(project, images, new) is None
+    assert old != new
+
+
+def test_a_squash_that_changes_one_byte_reads_the_pictures_again(
+    tmp_path: Path, project: Path
+) -> None:
+    images, _ = read_on_feature(tmp_path, project)
+    new = joined(project, edit=True)
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    run_look(project, "claude", images)
+    assert log.exists()
+    assert look_problem_at(project, images, new) is None
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_look_record_of_a_commit_that_git_lost_carries_only_with_its_stored_tree(
+    tmp_path: Path, project: Path, stored: bool
+) -> None:
+    images, old = read_on_feature(tmp_path, project)
+    gone = "cd" * 20
+    folder = look_records.store(project, "records", look_records.STORE).parent
+    for path in folder.glob(f"{old}-*.json"):
+        saved = json.loads(path.read_text().replace(old, gone))
+        if not stored:
+            saved.pop("tree")
+        path.unlink()
+        (folder / path.name.replace(old, gone)).write_text(json.dumps(saved))
+    joined(project)
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    run_look(project, "claude", images)
+    assert log.exists() is not stored
