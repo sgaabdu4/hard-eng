@@ -30,6 +30,7 @@ TAKING_FILES = frozenset(
 )
 REPORT_FOLDER = "docs/client-report/"
 ENGINE_MOVED = "the browser engine pins"
+TOOL_SETUP = ".hooks/tool_setup.py"
 TOOL_FILES = frozenset(
     (
         "hard-eng.gates.json",
@@ -235,12 +236,13 @@ def carry_changes(
         or not COMMIT_ID.fullmatch(head)
     ):
         return None
-    pins = record.get("engine")
-    if pins is not None and pins != engine_pins():
-        return [ENGINE_MOVED]
     names = tree_changes(root, taken, head)
     if names is None:
         return None
+    if TOOL_SETUP in names:
+        pins = record.get("engine")
+        if pins is None or pins != engine_pins():
+            return [ENGINE_MOVED]
     patterns = ui_patterns(root)
     key = (str(root), taken, head, tuple(patterns))
     if key not in SCREEN_CHANGES:

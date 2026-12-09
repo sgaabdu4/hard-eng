@@ -34,9 +34,8 @@ def test_a_scratch_pin_bump_keeps_the_capture_current(tmp_path: Path) -> None:
     setup.write_text('TOOL_VERSIONS = {"skylos": "5.10.1"}\n')
     second = commit(root, "bump")
     assert capture_fresh.screen_neutral(".hooks/tool_setup.py", [], set())
-    assert capture_fresh.capture_current(
-        root, {"commit": first, "dirty": False}, second
-    )
+    record = {"commit": first, "dirty": False, "engine": capture_fresh.engine_pins()}
+    assert capture_fresh.capture_current(root, record, second)
 
 
 def test_a_change_to_the_tool_setup_keeps_the_capture_current(tmp_path: Path) -> None:
