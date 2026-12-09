@@ -374,9 +374,23 @@ def test_recorded_rule_hits_pass_and_new_or_edited_ones_fail(
     assert "page2.py:1 holds a TODO marker" in found
     assert "page2.py:2" not in found
     marked(project, "app/blog/[slug]/page2.py", 1)
-    validate_suppressions(project, base, full=True)
+    assert "1 recorded rule lines are fixed" in refusal(project, base)
     monkeypatch.setenv("CI", "true")
     assert "1 recorded rule lines are fixed" in refusal(project, base)
+
+
+def test_a_local_check_names_no_fixed_line_in_a_file_it_did_not_change(
+    project: Path,
+) -> None:
+    marked(project, "app/blog/[slug]/page1.py", 2)
+    commit(project, "a look-alike file")
+    adopted(project)
+    base = commit(project, "Update Hard Eng")
+    (project / "app/blog/[slug]/page1.py").write_text("value0 = 0\n")
+    git(project, "update-index", "--assume-unchanged", "app/blog/[slug]/page1.py")
+    page = project / "app/blog/[slug]/page2.py"
+    page.write_text(page.read_text() + "value3 = 3\n")
+    validate_suppressions(project, base, full=True)
 
 
 def test_secret_env_config_findings_are_never_recorded(
