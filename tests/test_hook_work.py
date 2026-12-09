@@ -1,16 +1,16 @@
 """`hook-work` runs the real hook command lines of a base tree, a head tree and a control, counts what they do and times them."""
 
-import os
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-import hook_work
 import pytest
 import update
 from conftest import SOURCE, commit, git, init
+
+import hook_work
 
 FAKE_WORK = """
 import json
@@ -625,37 +625,6 @@ def test_a_module_file_added_to_the_hooks_folder_adds_no_call(
     base_calls, head_calls = count_table(lines, "session")["calls"][:2]
     assert head_calls == base_calls, lines
     assert verdicts(lines)["session"][0] == "yes", lines
-
-
-@pytest.mark.parametrize("event", ["session", "stop"])
-def test_session_and_stop_load_no_hook_work_module(event: str) -> None:
-    script = SOURCE / ".hooks/hard-eng.py"
-    code = (
-        "import runpy, sys\n"
-        f"sys.argv = [{str(script)!r}, {event!r}, 'claude']\n"
-        f"try:\n    runpy.run_path({str(script)!r}, run_name='__main__')\n"
-        "except SystemExit:\n    pass\n"
-        "print('hook_work' in sys.modules)\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        input="[]",
-        capture_output=True,
-        text=True,
-        check=True,
-        env={**os.environ, "PYTHONPATH": str(SOURCE / ".hooks")},
-    )
-    assert result.stdout.splitlines()[-1] == "False", result.stdout
-
-
-def test_the_dispatcher_runs_the_command() -> None:
-    result = subprocess.run(
-        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), "hook-work", "--help"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "--entry" in result.stdout
 
 
 def test_no_shipped_hook_file_is_the_hook_work_command() -> None:

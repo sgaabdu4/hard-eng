@@ -521,7 +521,7 @@ class Clone(NamedTuple):
 
 SIDES = ("base", "head", "control")
 STRICT = ("imports", "file opens", "process starts", "regex compiles")
-SOURCE = Path(__file__).resolve().parents[1]
+SOURCE = Path(__file__).resolve().parent
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
 Bests = list[dict[str, float]]
@@ -666,7 +666,7 @@ def cpu_lines(name: str, bests: Bests) -> list[str]:
 
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(
-        prog="hook-work",
+        prog="hook_work.py",
         description="Run the real command line of a hook entry with the hook code of a base ref and a head ref, each installed in its own clone of the case. Count calls, imports, file opens, process starts and regex compiles in every Python process, then time both beside a control copy of the base.",
     )
     command.add_argument(
@@ -771,3 +771,7 @@ def main(argv: list[str]) -> int:
     for name in names:
         print(verdict(name, measured[name].counted, measured[name].bests))
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
