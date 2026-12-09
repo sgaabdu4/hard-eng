@@ -19,8 +19,8 @@ Deliverables: None
 - #940 maintainer item 1, reviewer order and quota handling stay: In scope — a test shows the reviewer order is unchanged
 - #940 maintainer items 2 and 3, the label names the model in challenge, push and ship output; a big change's same-model result counts for its run only, and the next run tries the other agents first: In scope — label in `reviewed_by` and `announce`; no carry in `carry_to`, `clean_start` and `_settled_in_code`; a rerun at the same head ignores such a record
 - #940 maintainer item 4, a small change keeps today's behaviour with the label: In scope — near-miss row
-- #940 "Ship puts the same words in the PR body": Proposal — `ship` prints `shipping_note` and the PR text names the review through the skill text; the label sits in `shipping_note`, so no `ship_*` file changes (they are owned by branches in flight)
-- #955 carry only on the same patch IDs and no changed PR file: In scope — develop already carries a blob-identical rebase over a disjoint base (`challenge_carry._base_carry_reason`) and plan-only commits; the work is the proven gap, if any (Execution)
+- #940 "Ship puts the same words in the PR body": Later — wave 3 ship batch, which owns the `ship_*` files; the label sits in `shipping_note` through `challenge.same_model_text`, which that batch reuses; authority: task owner, message 4
+- #955 carry only on the same patch IDs and no changed PR file: In scope — already built on develop: a blob-identical rebase over a disjoint base (`challenge_carry._base_carry_reason`) and plan-only commits carry; two new tests prove it with no code change
 - #955 near misses: a base commit touches a PR file, a patch changes in the rebase, a conflict was resolved: In scope — one red row each way
 - #1004 hung reviewer out of quota counts as a quota failure and moves on, within a time limit: In scope — `challenge.review` and `failure_kind`
 - #1004 never count a hung reviewer as clean: In scope — outcome stays `not done`
@@ -28,6 +28,21 @@ Deliverables: None
 - #1014 `@/` resolves from the importing file's package root before the repo root: In scope — `bloat_audit._resolve_js_spec`
 - Task owner's brief, work counts head against base inside the real `check` scopes: In scope — Verification
 - Task owner's brief, size check before code: In scope — reported to the task owner with this plan
+- Task owner message 3, "#955: red test first. If no case fails on develop, record the issue as already built, with the test that proves it, and change no code.": In scope — two tests in `tests/test_challenge_carry.py` pass on develop with no code change
+- Task owner message 3, "#940: the label in `shipping_note` is enough if ship prints that note in the PR body today. Prove it with a test on the printed text, without changing ship_* files. If ship does not print it there, stop and tell me.": Proposal — ship prints the note to the terminal only (`ship_actions.pass_review`), not into the PR body; reported to the task owner, who answered in message 4; yes — task owner, message 4
+- Task owner message 3, "#1004: measure first with a fake reviewer that prints a quota line and then hangs.": In scope — measured on develop: the round is held for the whole limit and recorded as a timeout, not a quota failure (`tests/test_challenge_quiet.py` red run)
+- Task owner message 3, "If reading output as it grows costs more work in the normal path (process starts, threads, calls), count it head against base and report it before you commit.": In scope — counts in the Proposal row below, sent to the task owner before the commit
+- Task owner message 3, "The baseline run can go now, focused on the challenge, carry, Semgrep and bloat-audit tests.": In scope — Baseline + execution
+- Task owner message 4, "Keep the fail-closed behaviour for languages with no import reader; it is the safe side. Record it as a limit row.": In scope — limit row below
+- Task owner message 4, "Leave the PR-body words out of this branch, and record that part as moved to the wave 3 ship batch, which owns the ship_* files.": Later — wave 3 ship batch; the PR body words are not in this branch. Authority: task owner, message 4
+- Task owner message 4, "Make the label text one exported constant or function, so the ship batch can reuse it without copying the words.": In scope — `challenge.same_model_text`
+- Task owner message 5, "Record it in a Proposal row with your counts. Answer: yes, under \"common rules, 9 Dec\".": In scope — Proposal row below
+- Task owner message 5, "do not match a bare quota word. Reuse the exact forms the existing classifier uses for a finished reviewer's quota failure, one shared source, not a copy.": In scope — `QUOTA_WORDS` is `FAILURE_WORDS[0][1]`, the list `failure_kind` reads
+- Task owner message 6, "Stop only when the last error-output line starts with \"error\" and holds a word from the shared FAILURE_WORDS, followed by 60 s of quiet.": In scope — `challenge.QuietQuota`
+- #1004 stop on a quota word with 60 s of quiet, counts of the watch: Proposal — `run_in_group` reads output in 5 s slices only for a challenge reviewer. Develop against head, one stand-in reviewer printing 1 KB twice a second for 30 s, two runs each: process starts 1 and 1; threads 0 and 0; new imports, file opens and regex compiles 0; calls 1016 and 1351 (+335 for 6 ticks); CPU 0.0051 and 0.0053 s against 0.0058 and 0.0057 s; yes — task owner, message 5, "under \"common rules, 9 Dec\""
+- Limit, #1004: an echoed last line that starts with "error" and holds a quota word, followed by 60 s of quiet, stops a reviewer: Later — accepted gap, task owner, message 6
+- Limit, #1004: the out-of-quota forms of Claude and agy are not measured; those reviewers keep the 1800 s limit as their backstop, as before: Later — task owner, message 6
+- Limit, #955: a PR or base change in a language with no import reader (for example Go, Swift, SQL, YAML) does not carry: Later — fail-closed on purpose, task owner, message 4
 
 ## Repository context
 
@@ -43,27 +58,28 @@ Authority: Autonomous — the task owner's brief, "Hand back at about 60 commits
 
 ## Acceptance + steps
 
-- [ ] #940 a big change with a same-agent fallback is labelled with its model and not carried → test in `tests/test_challenge_host.py` or `tests/test_challenge.py`, red first
-- [ ] #940 a small change keeps and carries its same-model result, labelled → near-miss test
-- [ ] #940 a rerun at the same head tries the other agents first; the reviewer order is unchanged → test
-- [ ] #955 the proven gap carries; each near miss opens a review → tests in `tests/test_challenge_carry.py`
-- [ ] #1004 a reviewer with no output past the limit is a quota failure, the next reviewer runs, and the result is never clean; a reviewer that prints and is slow is not cut → tests with fake reviewer binaries
-- [ ] #1012 `->>` on a claim list taken from `auth.jwt()` passes; a stored column read through a `jsonb_*` function is flagged → one `ok` and one `ruleid` row
-- [ ] #1014 `@/b` in `packages/app/src/a.ts` resolves to `packages/app/src/b.ts` through the nearest `tsconfig.json` paths entry, else the nearest `package.json` → test, red first
-- [ ] Limits: the batch stays under 60 commits; hand back the rest at about 60
-- [ ] No file in `capture_fresh.TAKING_FILES` changes → `git diff --name-only origin/develop` checked against that set; none of the owners above is in it
+- [x] #940 a big change with a same-agent fallback is labelled with its model and not carried → `tests/test_challenge_same_model.py::test_a_same_model_result_names_its_model_in_the_challenge_and_ship_lines` and `::test_a_same_model_result_on_a_big_change_does_not_carry_over_a_rebase`: red on develop (no `same_model_text`; the carried record was returned), green after commit `6a7b43a4e`
+- [x] #940 a small change keeps and carries its same-model result, labelled → `::test_a_same_model_result_on_a_small_change_still_carries_with_its_label`
+- [x] #940 a rerun at the same head tries the other agents first, their result replaces the same-model one, and the reviewer order is unchanged → `::test_a_same_model_result_on_a_big_change_is_not_shown_again_for_the_same_head`, `::test_a_later_run_tries_the_other_agents_first_and_their_result_replaces_the_same_model_one` and `::test_a_same_model_result_on_a_small_change_is_shown_again_for_the_same_head`; `tests/test_challenge_host.py::test_a_host_session_of_the_same_agent_is_marked_as_a_fresh_session` changed to say that a big change's same-model result asks again
+- [x] #955 already built, no code change → `tests/test_challenge_carry.py::test_a_clean_review_of_a_long_branch_carries_across_many_unrelated_base_commits` (3 commits over 10 unrelated base commits carry) and `::test_a_review_does_not_carry_when_the_base_changed_another_part_of_a_file_of_the_change` (same patch, a changed PR file, opens a review); both pass on develop `386705e35`; the existing rows for a changed patch and a changed message stay
+- [x] #1004 a reviewer whose last error line is a quota error and which prints nothing for 60 s is a quota failure, the next reviewer runs, and the result is never clean → `tests/test_challenge_quiet.py` (3 tests plus 1 parameter): red on develop (`QUIET_SECONDS` absent; with it set, the measured run was recorded as "timed out"), green after commit `f4ff9c1b4`; near misses: a quota word in echoed prompt or file text, and a quota line that more output followed
+- [x] #1012 `->>` on an element of a claim list taken from `auth.jwt()` or meta data passes; a stored column read through a `jsonb_*` function is flagged → rows in `tests/fixtures/performance/schema.sql.txt`: red on develop (2 flagged that must pass, 2 not flagged that must be), green after commit `cde3fee18`; `tests/test_hot_paths.py` and `tests/test_semgrep_rule_check.py` pass
+- [x] #1014 `@/b` in `packages/app/src/a.ts` resolves to `packages/app/src/b.ts` through the nearest `tsconfig.json` paths entry, else the nearest package's `src` and root → `tests/test_bloat_audit.py` (4 tests): 2 red on develop, the cross-package and repo-root rows pass on both; green after commit `fe1f1cf2c`
+- [x] File length: `.hooks/challenge.py` grew to 1,053 lines, over the 1,000 limit (HE-FILE-LENGTH), so the review labels (`same_model_text`, `counts_once`, `fresh_review`, `reviewed_by`) moved to `.hooks/challenge_label.py` and the quiet quota stop (`QuietQuota`, `FAILURE_WORDS`) to `.hooks/challenge_quiet.py`; `challenge.py` is 974 lines; both modules join `known_first_party`; the nine challenge test files pass (274) and the static gates and Semgrep pass
+- [ ] Limits: the batch stays under 60 commits; hand back the rest at about 60 → 12 commits over `origin/develop` at this point
+- [x] No file in `capture_fresh.TAKING_FILES` changes → `git diff --name-only origin/develop` against that set: none touched
 - [ ] Complete check: `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Complete`, run once at the end
 - [ ] Work counts, head against base, inside the real `check` scopes → Verification
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base `origin/develop` at `386705e35`. No test has run yet; the task owner holds the run until other builders finish timing.
+Result: Passed
+Evidence: Base `origin/develop` at `386705e35`, the focused files `tests/test_challenge.py`, `test_challenge_carry.py`, `test_challenge_delta.py`, `test_challenge_host.py`, `test_challenge_look_order.py`, `test_challenge_rules.py`, `test_bloat_audit.py`, `test_semgrep_rule_check.py` and `test_supabase_setup.py`: 271 passed in 247 s, exit 0, before any hook edit (the test workers imported the hooks at their start).
 Execution: one builder; for each fix a failing test commit, then the fix commit. Estimate: #940 5 commits, #955 2 (or 0 if no gap shows), #1004 3, #1012 3, #1014 2, plus plan and record commits.
 
 ## Risks + recovery
 
-#955: develop already carries most of this case, so the first step is a red test that fails on develop. If no case fails, the issue is reported as already built and no code changes. #1004: the runner reads the reviewer's output only when it ends, so a silence limit needs reading as it grows; which reviewer prints while it works is not measured yet. Recovery: revert the commits; there is no non-Git step.
+#1004: only the codex error form is measured (a real `codex exec` over its quota exits with `ERROR: You've hit your usage limit ...` after an echoed prompt); the Claude and agy forms are not, and they keep the 1800 s limit. #1012: the exempt statement must hold only claim-element reads up to its `;`, so a statement that also reads a stored column keeps its finding; one line that has both a function read of a stored column and a `->>` read gives two findings. Recovery: revert the commits; there is no non-Git step.
 
 ## ux_reference
 
