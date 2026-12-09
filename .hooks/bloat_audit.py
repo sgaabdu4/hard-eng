@@ -35,6 +35,7 @@ JS_EXTS = (".ts", ".tsx", ".js", ".jsx")
 JS_SUFFIXES = frozenset(JS_EXTS)
 JS_RESOLVE_EXTS = (*JS_EXTS, *(f"/index{ext}" for ext in JS_EXTS))
 REPO_PREFIXES = ("src/", "")
+AT_HEADS = frozenset({"@/", "~/"})
 SKIP_TOP_FOLDERS = frozenset({".agents", ".claude"})
 ENTRY_STEMS = frozenset(
     {
@@ -435,7 +436,15 @@ class _AtAliases:
 
     def __init__(self, root: Path, tracked: list[str]) -> None:
         self.root = root
-        names = [PurePosixPath(name) for name in tracked]
+        self.tracked = tracked
+        self.tsconfigs: set[str] = set()
+        self.packages: set[str] = set()
+        self.cache: dict[tuple[str, str], tuple[str, ...]] = {}
+        self.listed = False
+
+    def _list(self) -> None:
+        self.listed = True
+        names = [PurePosixPath(name) for name in self.tracked]
         self.tsconfigs = {
             "" if (folder := name.parent.as_posix()) == "." else folder
             for name in names
@@ -446,9 +455,10 @@ class _AtAliases:
             for name in names
             if name.name == "package.json"
         }
-        self.cache: dict[tuple[str, str], tuple[str, ...]] = {}
 
     def prefixes(self, rel: str, head: str) -> tuple[str, ...]:
+        if not self.listed:
+            self._list()
         parent = PurePosixPath(rel).parent
         for folder in (parent, *parent.parents):
             key = "" if (name := folder.as_posix()) == "." else name
@@ -517,7 +527,7 @@ def _js_imports(
             continue
         hit = (
             _resolve_at_alias(rel, spec, all_files, aliases)
-            if spec.startswith(("@/", "~/"))
+            if spec[:2] in AT_HEADS
             else _resolve_js_spec(rel, spec, all_files)
         )
         if hit:
