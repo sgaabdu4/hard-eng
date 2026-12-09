@@ -228,6 +228,33 @@ def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
         debt.require_shrink(project, "main")
 
 
+def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
+    project: Path,
+) -> None:
+    updated(project)
+    commit(project, "Update Hard Eng")
+    marked(project, "src/later.py", 5)
+    commit(project, "code a later release judges")
+    git(project, "switch", "-qc", "work")
+    marked(project, "app/blog/[slug]/page2.py", 1)
+    commit(project, "fix one")
+    assert debt.record(project, [], set(), {}) == 0
+    commit(project, "count the PR")
+    changes = {SOURCE_FILE: json.dumps({"revision": "c" * 40})}
+    assert debt.updated_debt(project, changes) == []
+    (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
+    install(project, "c" * 40)
+    commit(project, "Update Hard Eng again")
+    assert schedules(project) == [(2, 1), (5, 0)]
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
+    output = {"./lint": "a.py:1:1: F1 bad\n"}
+    group: Group = {"path": ".", "checks": [lint]}
+    assert debt.record(project, [group], {"./lint"}, output) == 0
+    assert schedules(project) == [(2, 1), (6, 0)]
+    commit(project, "record the gate")
+    debt.require_shrink(project, "main")
+
+
 def test_a_ci_scan_with_an_unrelated_change_keeps_the_record(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -60,6 +60,8 @@ Authority: Autonomous — the user's order of 9 Dec 2026 in the brief ("Let hard
 - [ ] Logic: recorded rule hits do not raise; a hit on an added line and an edited recorded line fail; a path with digits or brackets matches; a gone recorded line names `adopt` → `tests/test_debt_schedule.py`.
 - [ ] Logic: failing tests and secret headers are never recorded → `tests/test_debt_schedule.py`.
 - [ ] Logic: the full check runs the gates when rule findings exist and fails at the end with both (#1074) → `tests/test_rules_then_gates.py::test_the_full_check_runs_the_gates_when_rule_findings_exist`.
+- [ ] Logic: an update on a branch that already counted itself starts a schedule for all the lines it and a later adopt add → `tests/test_debt_schedule.py::test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines`.
+- [ ] Logic: adopt before the first commit of a new branch counts the PR; on a clean base branch it counts none → `tests/test_debt_schedule.py::test_adopt_drops_fixed_rule_lines_and_counts_the_pr`.
 - [ ] Logic: adopt with no known base keeps the running schedules → `tests/test_debt_schedule.py::test_adopt_with_no_known_base_keeps_the_running_schedules`.
 - [ ] Logic: two PRs from one base both count after a rebase, and adopt rebuilds a debt file with merge conflict marks → `tests/test_debt_schedule.py::test_two_prs_from_one_base_both_count_after_a_rebase`.
 - [ ] Rule text: HE-DEBT-SHRINK-ONLY and its copies state the schedule → Reader check.
