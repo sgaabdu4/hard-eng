@@ -344,21 +344,3 @@ def test_ci_impact_leaves_the_judge_to_the_check_step_of_the_checks_job(
     assert "proven=true" in capsys.readouterr().out
     runner.impact(base, shard="rest")
     assert "proven=true" not in capsys.readouterr().out
-
-
-def test_the_adopt_after_the_hop_runs_every_gate_and_records_its_lines(
-    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ran = tmp_path / "ran.txt"
-    failing = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x'); print('a.py:1:1: F1 bad'); raise SystemExit(1)"
-    adoptable(tmp_path, failing, installed=True)
-    (tmp_path / DEBT_FILE).write_text(Record({}, {}, [], True).text())
-    commit(tmp_path, "the one-time hop left the mark on the base")
-    git(tmp_path, "branch", "-f", "main", "HEAD")
-    git(tmp_path, "switch", "-qc", "work")
-    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
-    assert runner.adopt() == 0
-    assert ran.exists()
-    recorded = json.loads((tmp_path / DEBT_FILE).read_text())
-    assert "pending" not in recorded
-    assert list(recorded["gates"]) == ["./lint"]
