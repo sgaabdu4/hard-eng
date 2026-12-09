@@ -156,7 +156,7 @@ def later_base_commits(
     root: Path, merged: str, base_ref: str, head: str, digests: set[str]
 ) -> tuple[list[str], list[str]]:
     """The commits of the capture and look records of the After images (by digest) that delivered also judges."""
-    from look_records import record_heads
+    from look_records import on_branch, record_heads
     from ui_proof import browser_record_files
     from update import COMMIT_ID
 
@@ -167,17 +167,12 @@ def later_base_commits(
     }
     judged: list[str] = []
     refused: list[str] = []
-    asked = sorted(
+    for commit in sorted(
         name
         for name in taken | record_heads(root, digests)
-        if COMMIT_ID.fullmatch(name) and name not in (merged, head)
-    )
-    if not asked:
-        return judged, refused
-    from look_branch import on_branch
-
-    for commit in asked:
-        if on_branch(root, commit, merged):
+        if COMMIT_ID.fullmatch(name)
+    ):
+        if commit in (merged, head) or on_branch(root, commit, merged):
             continue
         if not on_branch(root, merged, commit):
             refused.append(
