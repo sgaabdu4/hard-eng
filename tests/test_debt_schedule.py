@@ -1,6 +1,7 @@
 """Old findings recorded at install or update, then cut by a tenth of each schedule in each PR."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import debt
@@ -346,3 +347,43 @@ def test_adopt_with_no_known_base_keeps_the_running_schedules(project: Path) -> 
     commit(project, "Update Hard Eng")
     assert debt.record(project, [], set(), {}) == 0
     assert schedules(project) == [(2, 3)]
+
+
+def test_two_prs_from_one_base_both_count_after_a_rebase(project: Path) -> None:
+    for name in ("src/one.py", "src/two.py"):
+        marked(project, name, 1)
+    commit(project, "more old markers")
+    git(project, "switch", "-qc", "update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    git(project, "switch", "-q", "main")
+    git(project, "merge", "-q", "--ff-only", "update")
+    for branch, name in (("first", "src/one.py"), ("second", "src/two.py")):
+        git(project, "switch", "-qc", branch, "main")
+        marked(project, name, 0)
+        commit(project, f"fix {name}")
+        assert debt.record(project, [], set(), {}) == 0
+        commit(project, "count the PR")
+    git(project, "switch", "-q", "main")
+    git(project, "merge", "-q", "--ff-only", "first")
+    git(project, "switch", "-q", "second")
+    rebased = subprocess.run(
+        ["git", "rebase", "-q", "main"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rebased.returncode != 0
+    with pytest.raises(
+        ValueError, match="merge conflict marks; run `python3 .hooks/hard-eng.py adopt`"
+    ):
+        debt.require_shrink(project, "main")
+    assert debt.record(project, [], set(), {}) == 0
+    git(project, "add", debt.DEBT_FILE)
+    git(project, "-c", "core.editor=true", "rebase", "--continue")
+    assert schedules(project) == [(4, 2)]
+    record = debt.load_record(project)
+    assert record is not None
+    assert record.lines() == 2
+    debt.require_shrink(project, "main")
