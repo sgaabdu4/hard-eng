@@ -646,3 +646,19 @@ def test_two_prs_from_one_base_both_count_after_a_rebase(project: Path) -> None:
     assert record is not None
     assert record.lines() == 2
     debt.require_shrink(project, "main")
+
+
+def test_an_update_scan_keeps_the_base_lines_of_the_gates_it_did_not_run(
+    project: Path,
+) -> None:
+    lint: Gate = {"name": "lint", "command": ["lint"]}
+    groups: list[Group] = [{"path": ".", "checks": [lint]}]
+    kept = {"./lint": Counter({"a.py:N: old finding": 1})}
+    rules = {MARKER: Counter({"app/blog/[slug]/pageN.py:N holds a TODO marker": 2})}
+    (project / debt.DEBT_FILE).write_text(debt.Record(kept, rules).text())
+    commit(project, "record")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    assert debt.record(project, groups, set(), {}, []) == 0
+    assert debt.parse(json.loads((project / debt.DEBT_FILE).read_text())).gates == kept
