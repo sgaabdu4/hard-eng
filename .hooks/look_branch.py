@@ -5,20 +5,11 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from challenge import branch_reflog, git_text
+from look_records import on_branch
 from project_files import keep
 
 HEX = frozenset("0123456789abcdef")
 CHUNK = 2000
-
-
-def on_branch(root: Path, ancestor: str, head: str) -> bool:
-    done = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", ancestor, head],
-        cwd=root,
-        capture_output=True,
-        check=False,
-    )
-    return done.returncode == 0
 
 
 def branch_heads(root: Path, head: str, ref: str = "") -> frozenset[str]:

@@ -646,6 +646,16 @@ def earlier_split(
     return (f"{head}: Fail — {'; '.join(own)} {fix}" if own else ""), failed
 
 
+def on_branch(root: Path, ancestor: str, head: str) -> bool:
+    done = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor, head],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode == 0
+
+
 def owner_prefixes() -> tuple[str, ...]:
     """The text starts that mark a line from an owner check, not from the reviewer."""
     from ui_measure import PROOF_KINDS
