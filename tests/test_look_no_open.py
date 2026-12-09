@@ -64,6 +64,7 @@ def test_the_next_run_starts_with_the_other_reviewer_when_two_others_can_run(
 def test_a_dispute_moves_past_a_reviewer_that_opened_no_pictures(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from test_look import listed
     from test_look_dispute import STANDS, WARNING, dispute, found, stored
 
     images = found(tmp_path, project, monkeypatch, [WARNING])
@@ -72,7 +73,7 @@ def test_a_dispute_moves_past_a_reviewer_that_opened_no_pictures(
     install_agent(tmp_path, "claude", 1, STANDS)
     assert dispute(project, images, WARNING, ["src/form.ts:1-3"]) == 1
     assert codex_log.exists()
-    [held] = stored(project, images)["disputes"]
+    [held] = listed(stored(project, images), "disputes")
     assert held["reviewer"] == "claude"
 
 
