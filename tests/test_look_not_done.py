@@ -98,3 +98,62 @@ def test_a_corrected_answer_that_is_refused_again_ends_the_run_not_done_after_on
     record, calls = corrected_run(tmp_path, project, answer_with(UNCITED))
     assert str(record["outcome"]).startswith("not done")
     assert [call.partition(" ")[0] for call in calls] == ["review", "fix"]
+
+
+def three_image_answer(fail: str, skip: str = "") -> str:
+    """An answer on three images whose Design system line is `fail` (a Fail item that names image-1) and whose other rules pass; `skip` names a rule line to leave out."""
+    from test_look import judged_rule_names
+
+    rules = [
+        f"- Design system: Fail — {fail}"
+        if name == "Design system"
+        else f"- {name}: Pass — looked at it"
+        for name in judged_rule_names()
+        if name != skip
+    ]
+    pictures = [f"Image image-{number}.png: a card" for number in (1, 2, 3)]
+    return "\n".join([*rules, *pictures, "VERDICT: findings"])
+
+
+def two_runs(tmp_path: Path, project: Path, first: str) -> tuple[list[str], list[Path]]:
+    """A look run whose answer is refused, then a second run at the same head with a reviewer that opens whatever it is given; returns the images that the second run sent and the images."""
+    import json
+
+    import look
+    import ui_measure
+    from conftest import commit
+    from test_look import good_answer, install_agent, make_images
+    from test_look_facts import DESIGN, values
+
+    (project / "DESIGN.md").write_text(DESIGN)
+    commit(project, "design")
+    images = make_images(project, 3)
+    for image in images:
+        ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
+    log = two_answer_reviewer(tmp_path, first, first)
+    look.look_command(project, ["--host", "codex", *map(str, images)])
+    log.unlink()
+    for name in ("first", "second"):
+        (tmp_path / f"claude.{name}").write_text(good_answer(3))
+    look.look_command(project, ["--host", "codex", *map(str, images)])
+    return json.loads(log.read_text())["files"], images
+
+
+def test_a_not_done_run_keeps_the_pictures_that_no_problem_names(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent, _ = two_runs(tmp_path, project, three_image_answer(UNCITED))
+    assert sent == ["image-1.png"]
+    assert (
+        "Hard Eng: look: sent 1 of 3 pictures to the reviewer; held back 2"
+        in capsys.readouterr().out.splitlines()
+    )
+
+
+def test_a_not_done_run_with_a_problem_for_the_whole_run_keeps_no_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    sent, _ = two_runs(
+        tmp_path, project, three_image_answer(UNCITED, skip="Accessibility")
+    )
+    assert sent == ["image-1.png", "image-2.png", "image-3.png"]
