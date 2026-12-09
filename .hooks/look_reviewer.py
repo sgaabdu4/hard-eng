@@ -21,6 +21,7 @@ from project_files import stop_keeping
 
 TIMEOUT_SECONDS = 1800
 LOOK_REVIEWERS = ("claude", "codex", "agy")
+NO_VERDICT = "not done: no verdict: no reviewer opened the pictures"
 
 
 def command(reviewer: str, folder: Path, root: Path | None = None) -> list[str]:
@@ -256,13 +257,15 @@ def reviewer_attempts(
 def run_first_reviewer(
     host: str | None, folder: Path, prompt: str, root: Path | None
 ) -> tuple[str, bool, subprocess.CompletedProcess[str] | None, str, list[str]]:
-    """Move to the next reviewer only when one could not run its review: it exited non-zero, timed out or is missing; a review that ran is never retried. The records scope ends before the first reviewer starts, so a read after the wait sees the files as they are then."""
+    """Move to the next reviewer only when one gave no review: it exited non-zero, timed out, is missing or opened no picture; a review that ran and opened a picture is never retried. The records scope ends before the first reviewer starts, so a read after the wait sees the files as they are then."""
     stop_keeping("records")
     skipped: list[str] = []
     common = None if root is None else common_dir(root)
     attempts = reviewer_attempts(host, root, common)
     for reviewer, fresh in attempts[:-1]:
         result, problem, failed = run_reviewer(reviewer, folder, prompt, root)
+        if result is not None and not opened_any(reviewer, result, folder):
+            problem, failed = f"not done: {reviewer} opened no pictures", True
         if not failed:
             return reviewer, fresh, result, problem, skipped
         if root is not None and common is not None:
@@ -270,4 +273,12 @@ def run_first_reviewer(
         skipped.append(problem)
     reviewer, fresh = attempts[-1]
     result, problem, _ = run_reviewer(reviewer, folder, prompt, root)
+    if result is not None and not opened_any(reviewer, result, folder):
+        return reviewer, fresh, None, NO_VERDICT, skipped
     return reviewer, fresh, result, problem, skipped
+
+
+def opened_any(
+    reviewer: str, result: subprocess.CompletedProcess[str], folder: Path
+) -> bool:
+    return bool(folder_proof(reviewer, result.stdout, folder)[0])

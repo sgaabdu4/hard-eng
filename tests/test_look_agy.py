@@ -229,5 +229,5 @@ def test_a_dispute_refuses_an_antigravity_answer_that_opened_no_image(
     images = found(tmp_path, project, monkeypatch, [WARNING])
     (tmp_path / "bin/claude").unlink()
     install_agy(tmp_path, 0, STANDS)
-    with pytest.raises(ValueError, match=r"did not open image-1\.png"):
+    with pytest.raises(ValueError, match="agy opened no pictures"):
         dispute(project, images, WARNING, ["src/form.ts:1-3"])
