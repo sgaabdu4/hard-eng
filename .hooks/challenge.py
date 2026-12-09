@@ -156,7 +156,13 @@ HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
 DELAY_FILE = "reviewer-delays.json"
-DELAY_SECONDS = {"quota": 600, "auth": 600, "connection": 120, "timeout": 300}
+DELAY_SECONDS = {
+    "quota": 600,
+    "auth": 600,
+    "connection": 120,
+    "timeout": 300,
+    "no pictures": 600,
+}
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
@@ -229,6 +235,8 @@ def failure_kind(outcome: str, reviewer: str) -> str | None:
     text = outcome.lower()
     if text.startswith(f"not done: {reviewer} timed out"):
         return "timeout"
+    if text == f"not done: {reviewer} opened no pictures":
+        return "no pictures"
     if not text.startswith(f"not done: {reviewer} exited "):
         return None
     from challenge_quiet import FAILURE_WORDS
