@@ -236,6 +236,64 @@ UNRELATED = {
             "<div><dt>Created</dt><dd>2 May</dd></div></dl></div>"
         ),
     ),
+    "stats-strip-and-boxed-fact-cells": (
+        1280,
+        (
+            ".strip{display:flex}.strip dl{margin:0;padding:0 24px 0 0;border-right:1px solid #ccc}"
+            ".strip dl+dl{padding-left:24px}dt{font-size:13.5px;line-height:20px}dd{margin:0}"
+            ".strip dd{font-size:26px;line-height:32px;font-weight:600}"
+        ),
+        (
+            "<div class=strip><dl><dt>Due</dt><dd>4</dd></dl><dl><dt>Done</dt><dd>0</dd></dl>"
+            "<dl><dt>Left</dt><dd>4</dd></dl></div>"
+        ),
+        (
+            ".facts{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #ccc}"
+            ".facts dl{margin:0;padding:12px 16px;border-right:1px solid #ccc}"
+            "dt{font-size:13.5px;line-height:20px}dd{margin:0}.facts dd{font-size:15px;line-height:22px}"
+        ),
+        (
+            "<div class=facts><dl><dt>Seats</dt><dd>4 of 10 in use</dd></dl><dl><dt>Plan</dt><dd>Team</dd></dl>"
+            "<dl><dt>Region</dt><dd>Not<br>set</dd></dl></div>"
+        ),
+    ),
+    "icon-link-and-text-link-rows": (
+        1280,
+        (
+            ".nav>div{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid #ccc}"
+            ".nav a{display:inline-flex;align-items:center;gap:12px}"
+        ),
+        (
+            "<div class=nav><div><a href=#><svg width=20 height=20><rect width=20 height=20 /></svg>Home</a></div>"
+            "<div><a href=#><svg width=20 height=20><rect width=20 height=20 /></svg>Orders</a></div></div>"
+        ),
+        (
+            ".nav>div{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid #ccc}"
+            ".nav a{display:inline-flex;align-items:center;gap:12px}"
+        ),
+        "<div class=nav><div><a href=#>Home</a></div><div><a href=#>Orders</a></div></div>",
+    ),
+    "logo-bar-and-back-link-bar": (
+        768,
+        (
+            ".bar{border-bottom:1px solid #ccc;background:#f6f6f8}"
+            ".row{display:flex;align-items:center;justify-content:space-between;min-height:64px;padding:0 20px}"
+            ".row p{margin:0;display:flex;align-items:center}.row a{display:inline-flex;align-items:center;gap:8px;height:44px}"
+        ),
+        (
+            "<div><div class=bar><div class=row><p><svg width=120 height=40><rect width=120 height=40 /></svg></p>"
+            "<a href=#>Open the shop</a></div></div><div><p>Shop settings</p><p>Two changes</p></div></div>"
+        ),
+        (
+            ".bar{border-bottom:1px solid #ccc;background:#f6f6f8}"
+            ".row{display:flex;align-items:center;justify-content:space-between;min-height:64px;padding:0 20px}"
+            ".row p{margin:0;display:flex;align-items:center}.row a{display:inline-flex;align-items:center;gap:8px;height:44px}"
+        ),
+        (
+            "<div><div class=bar><div class=row><p><a href=#><svg width=16 height=16><rect width=16 height=16 /></svg>"
+            "Orders</a></p></div></div><div><p>Order 12</p><p>Placed today</p></div></div>"
+        ),
+    ),
 }
 
 
