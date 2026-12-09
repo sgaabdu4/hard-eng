@@ -123,6 +123,29 @@ def test_a_same_model_review_of_a_big_change_is_not_an_earlier_review_for_the_ne
     assert challenge.covered_point(branch, first, second) == (first, None)
 
 
+def test_the_size_of_the_change_is_measured_once_however_many_same_model_reviews_there_are(
+    branch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    same_model_findings(branch)
+    for value in range(3):
+        (branch / "extra.py").write_text(f"value = {value + 5}\n")
+        commit(branch, f"fix {value}")
+        same_model_findings(branch)
+    (branch / "extra.py").write_text("value = 9\n")
+    head = commit(branch, "last")
+    measured: list[Path] = []
+    real = challenge_label.size_verdict
+
+    def counted(root: Path) -> tuple[bool, str]:
+        measured.append(root)
+        return real(root)
+
+    monkeypatch.setattr(challenge_label, "size_verdict", counted)
+    assert challenge.earlier_reviews(branch, head) == []
+    assert len(measured) == 1
+
+
 def test_a_review_by_another_agent_of_a_big_change_is_still_an_earlier_review(
     branch: Path,
 ) -> None:
