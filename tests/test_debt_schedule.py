@@ -146,14 +146,16 @@ def test_an_update_during_the_schedule_starts_a_schedule_for_its_lines(
 def test_adopt_drops_fixed_rule_lines_and_counts_the_pr(project: Path) -> None:
     updated(project)
     commit(project, "Update Hard Eng")
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 0)]
     git(project, "switch", "-qc", "work")
     marked(project, "app/blog/[slug]/page2.py", 1)
     assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(2, 0)]
+    assert schedules(project) == [(2, 1)]
     commit(project, "fix one")
     assert debt.record(project, [], set(), {}) == 0
     assert schedules(project) == [(2, 1)]
-    commit(project, "count the PR")
+    assert not git(project, "status", "--porcelain")
     debt.require_shrink(project, "main")
     marked(project, "app/blog/[slug]/page2.py", 0)
     assert debt.record(project, [], set(), {}) == 0

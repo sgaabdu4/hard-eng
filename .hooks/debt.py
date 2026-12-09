@@ -445,12 +445,15 @@ def recorded_rules(
     return left
 
 
-def no_commits(root: Path, base: str) -> bool:
-    """HEAD is the base itself, so the change holds no PR to count yet."""
+def no_change(root: Path, base: str) -> bool:
+    """HEAD is the base itself and the tree holds no other change than the debt file, so there is no PR to count yet."""
     from plans import _git_output
 
     heads = _git_output(root, "rev-parse", "HEAD", f"{base}^{{commit}}").split()
-    return len(set(heads)) == 1
+    if len(set(heads)) > 1:
+        return False
+    status = _git_output(root, "status", "--porcelain", "-z")
+    return all(entry[3:] == DEBT_FILE for entry in status.split("\0") if entry)
 
 
 def update_change(root: Path, base: str) -> bool:
@@ -635,7 +638,7 @@ def record(
             if sole_update(root, base)
             else counted_schedules(head or new, before, True, added)[0]
         )
-    elif before is not None and base is not None and no_commits(root, base):
+    elif before is not None and base is not None and no_change(root, base):
         new.schedules = before.schedules
     elif before is not None:
         new.schedules = before.counted()
@@ -887,7 +890,7 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     grown = growth(current, before)
     if not grown and not (full and schedule_problems(current, before)):
         return []
-    if not grown and no_commits(root, base):
+    if not grown and no_change(root, base):
         return []
     if update_change(root, base):
         added = sum(grown.values())
