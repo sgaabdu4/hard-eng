@@ -313,6 +313,12 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
         return True
     if _cleared_by(later, earlier) or _cleared_by(earlier, later):
         return True
+    return feeds(earlier, later, reach)
+
+
+def feeds(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
+    """The later gate reads what the earlier one writes: coverage from the tests gate of its own path or of a reached package."""
+    (first, a), (second, b) = earlier, later
     return (
         reads_coverage(b)
         and a.get("role") == "tests"

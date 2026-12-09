@@ -375,7 +375,9 @@ def scanned(root: Path, base: str, groups: list[Group] | None = None) -> set[str
     run = debt_update.update_run(
         root, load_groups(root) if groups is None else groups, base
     )
-    return {f"{group['path']}/{gate['name']}" for group in run for gate in group["checks"]}
+    return {
+        f"{group['path']}/{gate['name']}" for group in run for gate in group["checks"]
+    }
 
 
 def test_an_update_scan_runs_a_changed_coverage_reader_after_the_tests_gate_that_writes_its_coverage(
@@ -403,7 +405,11 @@ def test_a_changed_gate_with_no_needs_runs_alone_with_its_package_lockfile_gate(
 
 def dart_packages(root: Path, decimate: str) -> list[Group]:
     def package(path: str, gate: dict[str, object], **more: object) -> Group:
-        install = {"name": "lockfile", "role": "lockfiles", "command": ["dart", "pub", "get"]}
+        install = {
+            "name": "lockfile",
+            "role": "lockfiles",
+            "command": ["dart", "pub", "get"],
+        }
         return {"path": path, "language": "dart", **more, "checks": [install, gate]}
 
     tests = {"name": "tests", "role": "tests", "command": ["dart", "test"]}
@@ -423,7 +429,7 @@ def dart_packages(root: Path, decimate: str) -> list[Group]:
     )
     (root / ".hooks").mkdir(exist_ok=True)
     (root / ".hooks/tool_setup.py").write_text(
-        f"TOOL_VERSIONS: dict[str, str] = {({'dart-decimate': decimate})!r}\n"
+        f"TOOL_VERSIONS: dict[str, str] = { ({'dart-decimate': decimate})!r}\n"
     )
     return [{"path": ".", "checks": []}, *packages]
 
