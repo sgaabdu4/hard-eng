@@ -1,6 +1,6 @@
 # Test seal folders carry their owner and are removed when it is gone, and one test run installs its tools once
 
-Status: Ready
+Status: Draft
 
 ## Outcome + scope
 
@@ -42,8 +42,8 @@ Single source: the tool folder of a run is `conftest.session_tool_folder()`; the
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: The second reader has not run: under the builder rules the task owner starts it (`Reviewer: Pending`).
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
