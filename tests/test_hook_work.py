@@ -44,13 +44,14 @@ def run(root, words, data):
         before = state.read_text() if state.exists() else "none"
         log(f"stop-state {{before}}")
         state.write_text(before + "x")
-        names = subprocess.run(
-            ["git", "diff", "--name-only", "develop..HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-        ).stdout.split()
-        log("diff " + ",".join(sorted(names)))
+        for label, reference in (("diff", "develop"), ("diff-remote", "origin/develop")):
+            names = subprocess.run(
+                ["git", "diff", "--name-only", reference + "..HEAD"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+            ).stdout.split()
+            log(label + " " + ",".join(sorted(names)))
         if BLOCK:
             print(json.dumps({{"decision": "block", "reason": "first line\\nlast reason line"}}))
             return 0
@@ -449,8 +450,8 @@ def test_every_clone_sees_the_same_changed_files_as_the_case(
     run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
     )
-    diffs = {item for item in log.read_text().splitlines() if item.startswith("diff ")}
-    assert diffs == {"diff marker.txt"}
+    diffs = {item for item in log.read_text().splitlines() if item.startswith("diff")}
+    assert diffs == {"diff marker.txt", "diff-remote marker.txt"}
 
 
 def test_the_session_folder_is_restored_before_each_run(
