@@ -1,4 +1,4 @@
-"""Old findings recorded at install or update, then cut by a tenth of the total in each PR."""
+"""Old findings recorded at install or update, then cut by a tenth of each schedule in each PR."""
 
 import json
 from pathlib import Path
@@ -26,13 +26,20 @@ def marked(root: Path, name: str, count: int) -> None:
     path.write_text("".join(f"value{n} = {n}  # TODO fix\n" for n in range(count)))
 
 
-def recorded(root: Path, lines: int, total: int, prs: int) -> None:
+def scheduled(root: Path, lines: int, schedules: list[tuple[int, int]]) -> None:
     rules = {MARKER: {f"src/fN.py:N holds a TODO marker #{n}": 1 for n in range(lines)}}
+    plans = [{"total": total, "prs": prs} for total, prs in schedules]
     (root / debt.DEBT_FILE).write_text(
-        json.dumps(
-            {"version": 1, "total": total, "prs": prs, "gates": {}, "rules": rules}
-        )
+        json.dumps({"version": 1, "schedules": plans, "gates": {}, "rules": rules})
     )
+
+
+def recorded(root: Path, lines: int, total: int, prs: int) -> None:
+    scheduled(root, lines, [(total, prs)])
+
+
+def schedules(root: Path) -> list[tuple[int, int]]:
+    return debt.parse(json.loads((root / debt.DEBT_FILE).read_text())).schedules
 
 
 @pytest.fixture
@@ -66,7 +73,7 @@ def test_an_update_records_the_rule_findings_of_the_code_it_updates(
     assert record.rules == {
         MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}
     }
-    assert (record.total, record.prs, record.gates) == (2, 0, {})
+    assert (record.schedules, record.gates) == ([(2, 0)], {})
     commit(project, "Update Hard Eng")
     debt.require_shrink(project, base)
     validate_whole_project(project)
@@ -83,22 +90,18 @@ def test_an_ordinary_change_cannot_add_the_debt_file(project: Path) -> None:
     ("before", "after", "problem"),
     [
         ((10, 10, 0), (9, 10, 0), "does not count this PR"),
-        ((10, 10, 0), (10, 10, 0), "PR 1 of 10 .* Fix 1 more"),
-        (
-            (10, 10, 0),
-            (10, 10, 1),
-            "PR 1 of 10 must bring .* at most 9 of its 10 lines; it holds 10. Fix 1 more",
-        ),
+        ((10, 10, 0), (10, 10, 0), "at most 9 lines.* Fix 1 more"),
+        ((10, 10, 0), (10, 10, 1), "at most 9 lines.*it holds 10. Fix 1 more"),
         ((10, 10, 0), (9, 10, 1), None),
         ((10, 10, 0), (9, 11, 1), "does not count this PR"),
         ((10, 10, 0), (5, 10, 1), None),
         ((5, 10, 1), (5, 10, 2), None),
-        ((1, 10, 9), (1, 10, 10), "PR 10 of 10 must bring .* at most 0"),
+        ((1, 10, 9), (1, 10, 10), "at most 0 lines"),
         ((8, 10, 2), (5, 10, 5), None),
-        ((8, 10, 2), (6, 10, 5), "PR 5 of 10 .* Fix 1 more"),
+        ((8, 10, 2), (6, 10, 5), "at most 5 lines.* Fix 1 more"),
     ],
 )
-def test_each_pr_cuts_a_tenth_of_the_total(
+def test_each_pr_cuts_a_tenth_of_the_schedule(
     project: Path,
     before: tuple[int, int, int],
     after: tuple[int, int, int],
@@ -124,19 +127,18 @@ def test_the_tenth_pr_removes_the_file(project: Path) -> None:
     debt.require_shrink(project, base)
 
 
-def test_an_update_during_the_schedule_adds_its_lines_to_the_total(
+def test_an_update_during_the_schedule_starts_a_schedule_for_its_lines(
     project: Path,
 ) -> None:
     recorded(project, 7, 10, 3)
     base = commit(project, "record")
     updated(project)
-    record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
-    assert (record.total, record.prs, record.lines()) == (12, 3, 2)
+    assert schedules(project) == [(10, 3), (2, 0)]
     debt.require_shrink(project, base)
     (project / debt.DEBT_FILE).write_text(
         (project / debt.DEBT_FILE).read_text().replace('"prs": 3', '"prs": 4')
     )
-    with pytest.raises(ValueError, match="update keeps prs at 3"):
+    with pytest.raises(ValueError, match="keeps each schedule and starts one"):
         debt.require_shrink(project, base)
 
 
@@ -146,12 +148,10 @@ def test_adopt_drops_fixed_rule_lines_and_counts_the_pr(project: Path) -> None:
     git(project, "switch", "-qc", "work")
     marked(project, "app/blog/[slug]/page2.py", 1)
     assert debt.record(project, [], set(), {}) == 0
-    record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
-    assert (record.total, record.prs, record.lines()) == (2, 0, 1)
+    assert schedules(project) == [(2, 0)]
     commit(project, "fix one")
     assert debt.record(project, [], set(), {}) == 0
-    record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
-    assert (record.total, record.prs, record.lines()) == (2, 1, 1)
+    assert schedules(project) == [(2, 1)]
     commit(project, "count the PR")
     debt.require_shrink(project, "main")
     marked(project, "app/blog/[slug]/page2.py", 0)
@@ -217,13 +217,13 @@ def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
     assert debt.record(project, [group], {"./lint"}, output) == 0
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
     assert record.gates == {"./lint": {"a.py:N:N: FN bad": 1}}
-    assert (record.total, record.prs, record.lines()) == (3, 0, 3)
+    assert (record.schedules, record.lines()) == ([(3, 0)], 3)
     commit(project, "record the gate")
     debt.require_shrink(project, "main")
     (project / debt.DEBT_FILE).write_text(
-        (project / debt.DEBT_FILE).read_text().replace('"total": 3', '"total": 30')
+        (project / debt.DEBT_FILE).read_text().replace('"total": 3,', '"total": 30,')
     )
-    with pytest.raises(ValueError, match="starts with total equal to its 3 lines"):
+    with pytest.raises(ValueError, match="starts with one schedule of its 3 lines"):
         debt.require_shrink(project, "main")
 
 
@@ -264,3 +264,75 @@ def test_an_edited_ui_or_clock_hit_is_new_even_when_its_form_is_recorded(
     added = {place: [(int(number), "edited line")]}
     left = debt.recorded_rules(project, kinds, added, None, True)
     assert left[0] == (header, [hit])
+
+
+def worked(root: Path, lines: int, plans: list[tuple[int, int]], name: str) -> str:
+    scheduled(root, lines, plans)
+    (root / f"{name}.txt").write_text(f"{name}\n")
+    return commit(root, name)
+
+
+def test_a_release_pr_that_carries_an_update_and_counted_prs_passes(
+    project: Path,
+) -> None:
+    recorded(project, 10, 10, 0)
+    main = commit(project, "record")
+    git(project, "switch", "-qc", "integration")
+    worked(project, 9, [(10, 1)], "pr1")
+    install(project, NEW)
+    worked(project, 14, [(10, 1), (5, 0)], "update")
+    worked(project, 12, [(10, 2), (5, 1)], "pr2")
+    debt.require_shrink(project, main)
+    worked(project, 13, [(10, 2), (5, 1)], "too-many")
+    with pytest.raises(ValueError, match="at most 12 lines"):
+        debt.require_shrink(project, main)
+
+
+def test_a_release_pr_that_brings_the_first_record_to_main_passes(
+    project: Path,
+) -> None:
+    main = git(project, "rev-parse", "HEAD")
+    git(project, "switch", "-qc", "integration")
+    install(project, NEW)
+    worked(project, 10, [(10, 0)], "update")
+    worked(project, 9, [(10, 1)], "pr1")
+    debt.require_shrink(project, main)
+    worked(project, 10, [(10, 1)], "too-many")
+    with pytest.raises(ValueError, match="at most 9 lines; it holds 10"):
+        debt.require_shrink(project, main)
+
+
+def test_an_update_late_in_the_schedule_asks_a_tenth_of_its_own_lines(
+    project: Path,
+) -> None:
+    scheduled(project, 80, [(100, 2)])
+    base = commit(project, "record")
+    install(project, NEW)
+    scheduled(project, 1080, [(100, 2), (1000, 0)])
+    update = commit(project, "Update Hard Eng")
+    debt.require_shrink(project, base)
+    worked(project, 1080, [(100, 3), (1000, 1)], "pr")
+    with pytest.raises(ValueError, match="at most 970 lines.* Fix 110 more"):
+        debt.require_shrink(project, update)
+    worked(project, 970, [(100, 3), (1000, 1)], "fixed")
+    debt.require_shrink(project, update)
+
+
+def test_a_rule_that_fails_during_the_update_stops_it_with_its_name(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import real_clock
+
+    def broken(*_: object) -> list[str]:
+        raise RuntimeError("cannot read the test files")
+
+    (project / "tests").mkdir()
+    (project / "tests/test_day.py").write_text("def test_day() -> None:\n    pass\n")
+    monkeypatch.setattr(real_clock, "clock_hits", broken)
+    changes = {SOURCE_FILE: json.dumps({"revision": NEW})}
+    with pytest.raises(ValueError) as stopped:
+        debt.updated_debt(project, changes)
+    assert str(stopped.value) == (
+        "Hard Eng could not record this project's old findings: the rule "
+        "real_clock_kinds raised RuntimeError: cannot read the test files"
+    )

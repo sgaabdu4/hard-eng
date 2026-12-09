@@ -249,24 +249,27 @@ def still_found(old: Counter[str], current: Counter[str]) -> Counter[str]:
 
 
 class Record:
-    """Recorded lines per gate and per rule; `total` lines when the schedule started; `prs` counted since."""
+    """Recorded lines per gate and per rule, and one schedule per install or update: the lines it added and the PRs counted since."""
 
     def __init__(
         self,
         gates: dict[str, Counter[str]],
         rules: dict[str, Counter[str]],
-        total: int = 0,
-        prs: int = 0,
+        schedules: list[tuple[int, int]] | None = None,
     ) -> None:
-        self.gates, self.rules, self.total, self.prs = gates, rules, total, prs
+        self.gates, self.rules = gates, rules
+        self.schedules = [(self.lines(), 0)] if schedules is None else schedules
 
     def lines(self) -> int:
         return sum(
             found.total() for found in (*self.gates.values(), *self.rules.values())
         )
 
-    def allowed(self, prs: int) -> int:
-        return max(0, self.total * (PRS - prs) // PRS)
+    def allowed(self) -> int:
+        return sum(total * (PRS - prs) // PRS for total, prs in self.schedules)
+
+    def counted(self) -> list[tuple[int, int]]:
+        return [(total, min(PRS, prs + 1)) for total, prs in self.schedules]
 
     def text(self) -> str:
         tables = {
@@ -275,7 +278,8 @@ class Record:
             }
             for name, table in (("gates", self.gates), ("rules", self.rules))
         }
-        recorded = {"version": 1, "total": self.total, "prs": self.prs, **tables}
+        schedules = [{"total": total, "prs": prs} for total, prs in self.schedules]
+        recorded = {"version": 1, "schedules": schedules, **tables}
         return json.dumps(recorded, indent=2) + "\n"
 
 
@@ -289,19 +293,30 @@ def counts(table: object) -> dict[str, Counter[str]] | None:
     return {key: Counter(lines) for key, lines in table.items()}
 
 
+def schedule_list(value: object) -> list[tuple[int, int]] | None:
+    if not isinstance(value, list):
+        return None
+    pairs = [
+        (item.get("total"), item.get("prs")) for item in value if isinstance(item, dict)
+    ]
+    if len(pairs) != len(value) or not all(
+        type(total) is int and type(prs) is int and total >= 0 and 0 <= prs <= PRS
+        for total, prs in pairs
+    ):
+        return None
+    return [(int(total), int(prs)) for total, prs in pairs]
+
+
 def parse(debt: object) -> Record:
     if isinstance(debt, dict) and debt.get("version") == 1:
         gates, rules = counts(debt.get("gates")), counts(debt.get("rules", {}))
-        total, prs = debt.get("total"), debt.get("prs", 0)
-        whole = type(total) is int or total is None
-        if gates is not None and rules is not None and whole and type(prs) is int:
-            record = Record(gates, rules, 0, prs)
-            record.total = record.lines() if total is None else total
-            if 0 <= prs <= PRS and record.total >= 0:
-                return record
+        given = debt.get("schedules")
+        schedules = None if given is None else schedule_list(given)
+        if gates is not None and rules is not None and (given is None or schedules):
+            return Record(gates, rules, schedules)
     raise ValueError(
         f"{DEBT_FILE} must hold version 1, positive counts per gate and rule, "
-        f"a whole total and prs from 0 to {PRS}"
+        f"and schedules of a whole total and prs from 0 to {PRS}"
     )
 
 
@@ -590,18 +605,24 @@ def record(
             left_out[f"rule {key}"] = (found - kept).total()
             rules[key] = kept
     new = Record(gates, {key: found for key, found in rules.items() if found})
-    if before is None:
-        new.total = new.lines()
-    elif updating:
-        new.prs, new.total = (
-            before.prs,
-            before.total + sum(growth(new, before).values()),
+    if before is not None and base is not None and updating:
+        added = sum(growth(new, before).values())
+        new.schedules = (
+            added_schedule(new, before)
+            if sole_update(root, base)
+            else counted_schedules(head or new, before, True, added)[0]
         )
-    elif base is not None and no_commits(root, base):
-        new.prs, new.total = before.prs, before.total
-    else:
-        new.prs, new.total = before.prs + 1, before.total
+    elif before is not None and base is not None and no_commits(root, base):
+        new.schedules = before.schedules
+    elif before is not None:
+        new.schedules = before.counted()
     return written(root, new, +left_out)
+
+
+def added_schedule(new: Record, before: Record) -> list[tuple[int, int]]:
+    """An update keeps the running schedules and starts one for the lines it adds."""
+    added = sum(growth(new, before).values())
+    return before.schedules + ([(added, 0)] if added else [])
 
 
 def written(root: Path, new: Record, left_out: Counter[str]) -> int:
@@ -611,10 +632,9 @@ def written(root: Path, new: Record, left_out: Counter[str]) -> int:
         print(f"No old findings are left; {DEBT_FILE} is removed.")
     else:
         path.write_text(new.text())
-        allowed = new.allowed(new.prs)
+        allowed = new.allowed()
         print(
-            f"Recorded {new.lines()} old findings in {DEBT_FILE}: PR {new.prs} of {PRS}, "
-            f"at most {allowed} of the {new.total} lines may stay."
+            f"Recorded {new.lines()} old findings in {DEBT_FILE}; at most {allowed} may stay after this PR."
         )
         if new.lines() > allowed:
             print(f"Fix {new.lines() - allowed} more of them in this PR.")
@@ -624,6 +644,20 @@ def written(root: Path, new: Record, left_out: Counter[str]) -> int:
             "`check` fails until they are fixed."
         )
     return 0
+
+
+def planned_rules(root: Path) -> dict[str, Counter[str]]:
+    """The update's rule findings; a rule that fails stops the update with one line that names it."""
+    try:
+        return rule_lines(root, None)
+    except Exception as error:
+        from traceback import extract_tb
+
+        names = [frame.name for frame in extract_tb(error.__traceback__)]
+        rule = names[names.index("whole_kinds") + 1 :][:1] or names[-1:]
+        raise ValueError(
+            f"Hard Eng could not record this project's old findings: the rule {rule[0]} raised {type(error).__name__}: {error}"
+        ) from error
 
 
 def updated_debt(root: Path, changes: dict[str, str]) -> list[str]:
@@ -636,12 +670,9 @@ def updated_debt(root: Path, changes: dict[str, str]) -> list[str]:
     if not isinstance(old, str) or not isinstance(new, str) or old == new:
         return []
     before = load_record(root)
-    record = Record({} if before is None else before.gates, rule_lines(root, None))
-    if before is None:
-        record.total = record.lines()
-    else:
-        record.prs = before.prs
-        record.total = before.total + sum(growth(record, before).values())
+    record = Record({} if before is None else before.gates, planned_rules(root))
+    if before is not None:
+        record.schedules = added_schedule(record, before)
     if record.lines():
         changes[DEBT_FILE] = record.text()
     return [DEBT_FILE] if before is not None and not record.lines() else []
@@ -719,15 +750,46 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
     return base
 
 
-def schedule_problems(current: Record, before: Record) -> list[str]:
-    """Each counted PR keeps the total, adds one to prs and leaves at most its share of the total."""
-    prs = max(current.prs, before.prs + 1)
-    allowed, count = before.allowed(prs), current.lines()
+def sole_update(root: Path, base: str) -> bool:
+    """The change holds the Hard Eng update and nothing else, so it counts no PR."""
+    from local_edits import setup_may_write
+    from plans import _git_output
+    from update import maybe_installed
+
+    names = _git_output(root, "diff", "--name-only", "--no-renames", base, "--")
+    return all(
+        name == DEBT_FILE or maybe_installed(name) or setup_may_write(name)
+        for name in names.splitlines()
+    )
+
+
+def counted_schedules(
+    current: Record, before: Record, updating: bool, added: int
+) -> tuple[list[tuple[int, int]], bool]:
+    """The schedules this change must hold, and whether it holds them: each base schedule counted once more, plus those an update in the change started."""
+    n = len(before.schedules)
+    expected, old, new = before.counted(), current.schedules[:n], current.schedules[n:]
+    kept = len(old) == n and all(
+        total == want and prs >= least
+        for (total, prs), (want, least) in zip(old, expected, strict=True)
+    )
+    started = not new or (updating and sum(total for total, _ in new) >= added)
+    if not kept:
+        return expected + ([(added, 0)] if updating and added else []), False
+    return old + (new if started else []), started
+
+
+def schedule_problems(
+    current: Record, before: Record, updating: bool = False, added: int = 0
+) -> list[str]:
+    """A counted PR leaves at most each schedule's lines less a tenth for each PR counted since that schedule started."""
+    schedules, kept = counted_schedules(current, before, updating, added)
+    allowed, count = Record({}, {}, schedules).allowed(), current.lines()
     if count > allowed:
         return [
-            f"HE-DEBT-SHRINK-ONLY: PR {prs} of {PRS} must bring {DEBT_FILE} to at most {allowed} of its {before.total} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
+            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines, a tenth fewer of each schedule's lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
         ]
-    if current.prs < before.prs + 1 or current.total != before.total:
+    if not kept:
         return [
             f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} does not count this PR; run {ADOPT} to drop the fixed lines and count it"
         ]
@@ -739,8 +801,23 @@ def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
         raise ValueError("\n".join(problems))
 
 
+def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
+    """A new file holds one schedule of all its lines; a release PR that carries the update and counted PRs only keeps its share."""
+    if base is None or current.schedules == [(current.lines(), 0)]:
+        return []
+    if not sole_update(root, base):
+        if (count := current.lines()) <= (allowed := current.allowed()):
+            return []
+        return [
+            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
+        ]
+    return [
+        f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
+    ]
+
+
 def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
-    """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedule."""
+    """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
     current = load_record(root)
     if current is None:
         return []
@@ -750,24 +827,20 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         return [str(error)]
     before = None if base is None else base_record(root, base)
     if before is None or base is None:
-        if base is None or (current.total, current.prs) == (current.lines(), 0):
-            return []
-        return [
-            f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with total equal to its {current.lines()} lines and prs 0; run {ADOPT}"
-        ]
+        return new_file_problems(root, base, current)
     grown = growth(current, before)
     if not grown and not (full and schedule_problems(current, before)):
         return []
     if not grown and no_commits(root, base):
         return []
     if update_change(root, base):
-        if (current.prs, current.total) == (
-            before.prs,
-            before.total + sum(grown.values()),
-        ):
+        added = sum(grown.values())
+        if not sole_update(root, base):
+            return schedule_problems(current, before, True, added) if full else []
+        if current.schedules == added_schedule(current, before):
             return []
         return [
-            f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps prs at {before.prs} and adds only its new lines to the total of {DEBT_FILE}; run {ADOPT}"
+            f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps each schedule and starts one for the {added} lines it adds to {DEBT_FILE}; run {ADOPT}"
         ]
     if grown:
         return [

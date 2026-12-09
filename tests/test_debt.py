@@ -51,8 +51,7 @@ def test_old_findings_pass_new_ones_fail_and_fixed_ones_must_be_dropped(
     recorded = json.loads((tmp_path / debt.DEBT_FILE).read_text())
     assert recorded == {
         "version": 1,
-        "total": 1,
-        "prs": 0,
+        "schedules": [{"total": 1, "prs": 0}],
         "gates": {"./lint": {"a.py:N:N: FN unused x": 1}},
         "rules": {},
     }
@@ -132,7 +131,7 @@ def test_adopt_says_how_many_new_findings_it_left_out(
     more = {"./lint": "a.py:1 x\nb.py:1 y\nc.py:1 z\n"}
     assert debt.record(tmp_path, [group], {"./lint"}, more) == 0
     said = capsys.readouterr().out
-    assert "Recorded 1 old findings in hard-eng.debt.json: PR 0 of 10" in said
+    assert "Recorded 1 old findings in hard-eng.debt.json; at most 1 may stay" in said
     assert (
         "Did not record 2 new findings in ./lint; `check` fails until they are fixed."
         in said
