@@ -643,7 +643,7 @@ def part(
     pad: int, route: str, *, gap: int = 8, lines: int = 1, at: str = "Name"
 ) -> dict[str, object]:
     return {
-        "key": ["main", "li", "ul", 0, lines, 0, "SPAN", True],
+        "key": ["main", "li", "ul", 0, lines, 0, "SPAN", True, 16],
         "at": at,
         "padding": [pad, pad, pad, pad],
         "gap": gap,

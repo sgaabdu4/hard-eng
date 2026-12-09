@@ -213,12 +213,33 @@ const linesOf = (el) => {
 };
 const seenParts = new Set(), PART_CONTROLS = "a,button,input,select,textarea,[role=button]";
 const rounded = (v) => (v === null ? null : Math.round(v));
+const shownRect = (node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()].some((q) => q.width > 0); };
+const pictureLead = (el) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      if (n.nodeValue.trim() && n.parentElement && info.get(n.parentElement) && shownRect(n)) return 0;
+    } else if (n.matches("img,svg,video,canvas,picture") && n.getBoundingClientRect().width > 0) {
+      return Math.round(n.getBoundingClientRect().width / 4) * 4;
+    }
+  }
+  return 0;
+};
+const largestText = (el) => {
+  let px = 0;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const at = n.nodeValue.trim() && n.parentElement && info.get(n.parentElement);
+    if (at && shownRect(n)) px = Math.max(px, parseFloat(at.s.fontSize) || 0);
+  }
+  return Math.round(px);
+};
 for (const group of repeated) {
   for (const el of group) {
     if (screenParts.length >= 60 || inline(info.get(el).s)) continue;
     const lead = kids.get(el)[0], lines = linesOf(el), controls = el.querySelectorAll(PART_CONTROLS).length;
     if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) continue;
-    const key = [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : 0, lines, controls, kids.get(el).map((c) => c.tagName).filter((tag, i, all) => tag !== all[i - 1]).join(), box.has(el)];
+    const key = [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : pictureLead(el), lines, controls, kids.get(el).map((c) => c.tagName).filter((tag, i, all) => tag !== all[i - 1]).join(), box.has(el), largestText(el)];
     const padding = PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))), gap = rounded(PART_VALUES[4].of(el)), radius = rounded(PART_VALUES[5].of(el));
     const sign = JSON.stringify([key, padding, gap, radius, rounded(PART_VALUES[6].of(el))]);
     if (seenParts.has(sign)) continue;

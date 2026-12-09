@@ -71,7 +71,7 @@ def part_at(
 
 
 def drift_problem(records: Sequence[Mapping[str, object]]) -> list[str]:
-    """One line for each part that two records at one width draw with lengths where neither record's set lies within 1px of the other's, by width and part, naming the first two images that differ and each such length once; parts match when region, tag and role, list container, lead size, line count, control count, child tags (a run of one tag counts once) and an own border or background match, and siblings that differ inside one record or a list with fewer cells are not drift."""
+    """One line for each part that two records at one width draw with lengths where neither record's set lies within 1px of the other's, by width and part, naming the first two images that differ and each such length once; parts match when region, tag and role, list container, lead size (a first child with no text, or a picture before the first text), line count, control count, child tags (a run of one tag counts once), an own border or background and the largest shown text size match, and siblings that differ inside one record or a list with fewer cells are not drift."""
     seen: dict[tuple[object, str], dict[str, list[Mapping[str, object]]]] = {}
     for record in records:
         for part in measured_parts(record):
