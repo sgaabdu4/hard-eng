@@ -184,3 +184,89 @@ def test_only_a_finished_reviewer_read_replaces_the_timed_look_run(
     install_agent(tmp_path, "claude", 3, good_answer(3))
     assert run_look(project, "codex", images, ["--all"])["outcome"] == "clean"
     assert ship_status.recorded(project)["look"] != 412.0
+
+
+def old_pages(
+    project: Path, found: list[dict[str, object]], *, base: bool = True
+) -> list[Path]:
+    """The three pages of `captures` with these findings at the head, and, when `base`, byte-equal copies captured from the clean branch point."""
+    from test_look_ends import branch_off
+
+    branch_off(project)
+    images = captures(project)
+    if base:
+        for image, width in zip(images, (390, 768, 1280), strict=True):
+            before = image.with_name(f"before-{width}.png")
+            before.write_bytes(image.read_bytes())
+            ui_measure.write_record(project, before, width, found, "/home")
+    next_head(project)
+    capture_all(project, images, found)
+    return images
+
+
+def test_a_picture_with_old_findings_and_the_bytes_of_a_base_capture_gets_a_read(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = old_pages(project, TOO_SMALL)
+    log = install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert "reader: image-1.png, image-2.png, image-3.png. Judge" in prompt_of(log)
+    assert record["outcome"] == "clean"
+    assert all(item["read"] is True for item in entries(record).values())
+    shown = capsys.readouterr().out
+    assert "home-390.png has measure findings that are old" in shown
+    assert "reviewer did not get it" not in shown
+
+
+def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
+    tmp_path: Path, project: Path
+) -> None:
+    images = old_pages(project, TOO_SMALL)
+    images[0].write_bytes(images[0].read_bytes() + b"x")
+    capture_all(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "findings"
+    assert entries(record)["home-390.png"]["read"] is False
+    assert entries(record)["home-768.png"]["read"] is True
+
+
+def test_a_base_capture_from_a_dirty_checkout_does_not_count(
+    tmp_path: Path, project: Path
+) -> None:
+    import json
+
+    images = old_pages(project, TOO_SMALL)
+    for path in images[0].parent.glob("before-*.json"):
+        saved = json.loads(path.read_text())
+        path.write_text(json.dumps({**saved, "dirty": True}))
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "findings"
+    assert all(item["read"] is False for item in entries(record).values())
+
+
+def test_a_picture_with_no_base_capture_still_fails_on_its_findings(
+    tmp_path: Path, project: Path
+) -> None:
+    images = old_pages(project, TOO_SMALL, base=False)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "findings"
+    assert all(item["read"] is False for item in entries(record).values())
+
+
+def test_a_head_with_no_branch_point_keeps_the_rule_for_old_findings(
+    tmp_path: Path, project: Path
+) -> None:
+    images = captures(project)
+    for image, width in zip(images, (390, 768, 1280), strict=True):
+        before = image.with_name(f"before-{width}.png")
+        before.write_bytes(image.read_bytes())
+        ui_measure.write_record(project, before, width, TOO_SMALL, "/home")
+    next_head(project)
+    capture_all(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "findings"
+    assert all(item["read"] is False for item in entries(record).values())
