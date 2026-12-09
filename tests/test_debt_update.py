@@ -14,7 +14,7 @@ import update
 import update_pr
 from conftest import commit, git
 from debt import Record
-from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Group
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
 from test_updates import select_release
@@ -406,34 +406,37 @@ def test_a_changed_gate_with_no_needs_runs_alone_with_its_package_lockfile_gate(
 
 
 def dart_packages(root: Path, decimate: str) -> list[Group]:
-    def package(path: str, gate: dict[str, object], **more: object) -> Group:
-        install = {
-            "name": "lockfile",
-            "role": "lockfiles",
-            "command": ["dart", "pub", "get"],
-        }
-        return {"path": path, "language": "dart", **more, "checks": [install, gate]}
-
-    tests = {"name": "tests", "role": "tests", "command": ["dart", "test"]}
-    reader = {
+    install: Gate = {
+        "name": "lockfile",
+        "role": "lockfiles",
+        "command": ["dart", "pub", "get"],
+    }
+    tests: Gate = {"name": "tests", "role": "tests", "command": ["dart", "test"]}
+    reader: Gate = {
         "name": "dead-code",
         "role": "dead-code-duplicates",
         "command": ["dart-decimate", "check", "."],
         "report": {"type": "dart-decimate"},
     }
-    packages = [
-        package("app", reader, depends_on=["core"]),
-        package("core", tests),
-        package("tool", tests),
+    packages: list[Group] = [
+        {
+            "path": "app",
+            "language": "dart",
+            "depends_on": ["core"],
+            "checks": [install, reader],
+        },
+        {"path": "core", "language": "dart", "checks": [install, tests]},
+        {"path": "tool", "language": "dart", "checks": [install, tests]},
     ]
+    shared: list[Gate] = []
     (root / "hard-eng.gates.json").write_text(
-        json.dumps({"version": 1, "shared": [], "packages": packages})
+        json.dumps({"version": 1, "shared": shared, "packages": packages})
     )
     (root / ".hooks").mkdir(exist_ok=True)
     (root / ".hooks/tool_setup.py").write_text(
         f"TOOL_VERSIONS: dict[str, str] = { ({'dart-decimate': decimate})!r}\n"
     )
-    return [{"path": ".", "checks": []}, *packages]
+    return [{"path": ".", "checks": shared}, *packages]
 
 
 def test_an_update_scan_runs_the_tests_gate_of_a_reached_package_for_a_coverage_reader(

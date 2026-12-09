@@ -10,6 +10,7 @@ import update
 from conftest import commit, git
 from gate_config import Gate, Group
 from test_debt_schedule import install, project, recorded, worked
+from test_debt_update import answers
 
 __all__ = ["project"]
 
@@ -28,8 +29,9 @@ def pins(root: Path, ruff: str, pyrefly: str) -> None:
 
 
 def gated(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setattr(update, "verified_revision", lambda _revision: True)
-    gates = {"version": 1, "shared": [RUFF, PYREFLY], "packages": []}
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    packages: list[Group] = []
+    gates = {"version": 1, "shared": [RUFF, PYREFLY], "packages": packages}
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     pins(root, "1.0", "1.0")
     return commit(root, "gates")
