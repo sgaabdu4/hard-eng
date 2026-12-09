@@ -156,13 +156,8 @@ HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
 DELAY_FILE = "reviewer-delays.json"
-DELAY_SECONDS = {
-    "quota": 600,
-    "auth": 600,
-    "connection": 120,
-    "timeout": 300,
-    "no pictures": 600,
-}
+DELAY_SECONDS = {"quota": 600, "auth": 600, "connection": 120, "timeout": 300}
+DELAY_SECONDS["no pictures"] = 600
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
