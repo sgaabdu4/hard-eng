@@ -89,3 +89,6 @@ E2E: N/A — no user journey; real-project replay covers the check.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call.
 Retro: Pending
+
+Review declined: .hooks/debt.py:548 .hooks/debt.py:535 `settled_run` skips every gate in a counted PR whose record has no gate lines :: `adopt` now runs in every counted PR, and such a PR can add no gate line, so without the skip each PR reruns every gate only to record nothing; on the large web project that is a full gate run per PR, a cost this change would add.
+Review declined: .hooks/whole_project.py:638 `validate_whole_project` has no production caller :: it is the raising entry of the whole-project pass that 34 test files and the real-project replay call; removing it copies its three lines into each caller.
