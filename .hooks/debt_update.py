@@ -93,8 +93,9 @@ def changed_gate_keys(root: Path, base: str) -> set[str]:
 
 def marked_update(root: Path, base: str) -> str | None:
     """The first update commit of the change when it left the waiting mark: the one-time hop, whose `adopt` records rule lines only."""
+    span = base + "..HEAD"
     first = subprocess.run(
-        ["git", "log", "--reverse", "--format=%H", f"{base}..HEAD", "--", SOURCE_FILE],
+        ["git", "log", "--reverse", "--format=%H", span, "--", SOURCE_FILE],
         cwd=root,
         capture_output=True,
         text=True,
