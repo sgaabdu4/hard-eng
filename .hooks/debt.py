@@ -553,22 +553,14 @@ def worktree(root: Path) -> bytes:
     )
 
 
-def counted_change(root: Path, base: str | None) -> Record | None:
-    """The base's record when this change is an ordinary PR that counts toward the schedule."""
-    before = None if base is None else base_record(root, base)
-    if before is None or base is None or update_change(root, base):
-        return None
-    return before
-
-
-def settled_run(root: Path, run: Callable[[], object]) -> None:
+def settled_run(root: Path, run: Callable[[], object], update: bool = False) -> None:
     """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none."""
-    from debt_change import refuse_new_debt
+    from debt_change import recording_base, refuse_new_debt
 
     base = refuse_new_debt(root, None)
-    before = counted_change(root, base)
+    before, updating = recording_base(root, base, update)
     current = before if conflicted(root) else load_record(root)
-    if current is not None and not current.gates and before:
+    if current is not None and not current.gates and before and not updating:
         return
     before = worktree(root)
     run()
@@ -623,13 +615,18 @@ def record(
     failed: set[str],
     outputs: dict[str, str],
     ran: list[Group] | None = None,
+    update: bool = False,
 ) -> int:
     """An install, an update or the first PR after an update records what it finds; another PR only drops lines that are gone and counts itself."""
+    from debt_change import recording_base
     from plans import default_branch_point
 
     base = default_branch_point(root)
-    before = None if base is None else base_record(root, base)
-    updating = base is not None and update_change(root, base)
+    try:
+        before, updating = recording_base(root, base, update)
+    except ValueError as refused:
+        print(refused)
+        return 1
     head = before if conflicted(root) else load_record(root)
     limit = None if head is None or updating else head
     new, refused, left_out = derived(
