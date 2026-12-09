@@ -4,8 +4,8 @@ import ast
 import subprocess
 from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from ci_jobs import NO_LANGUAGES, LanguageFilter, language_groups
 from command_words import tool_name
 from debt import (
     ADOPT,
@@ -27,11 +27,7 @@ from gate_config import (
     parse_config,
 )
 
-if TYPE_CHECKING:
-    from ci_jobs import LanguageFilter
-
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
-UPDATE_SCAN_SECONDS = 1800
 
 
 def pins(text: str | None) -> dict[str, str]:
@@ -130,7 +126,7 @@ def update_run(
     root: Path,
     groups: list[Group],
     judged: str | None = None,
-    languages: "LanguageFilter | None" = None,
+    languages: LanguageFilter = NO_LANGUAGES,
 ) -> list[Group]:
     """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
     from dependency_graph import reachable
@@ -180,10 +176,6 @@ def update_run(
         from shards import shard_groups
 
         kept = shard_groups(kept, "rest")
-    if languages is None:
-        return kept
-    from ci_jobs import language_groups
-
     return language_groups(kept, languages)
 
 
@@ -234,7 +226,7 @@ def judge_update(
     base: str,
     run: tuple[list[Group], list[Group]],
     found: tuple[set[str], dict[str, str]],
-    languages: "LanguageFilter | None" = None,
+    languages: LanguageFilter = NO_LANGUAGES,
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, derived, gate_keys
@@ -264,20 +256,15 @@ def judge_update(
                 for key, lines in start.gates.items()
             }
             held = Record(gates, start.rules, start.schedules)
-        only = languages is not None and bool(languages.only)
+        only = bool(languages.only)
         fresh, refused, _ = derived(root, base, run, found, held, None, not only)
-        if languages is not None:
-            from ci_jobs import language_groups
-
-            mine = gate_keys(language_groups(run[0], languages))
-            trusted = changed_gate_keys(root, hop or base) - mine
-            kept = {
-                key: lines for key, lines in fresh.gates.items() if key not in trusted
-            }
-            fresh.gates = kept | {
-                k: current.gates[k] for k in trusted & current.gates.keys()
-            }
-            fresh.rules = current.rules if only else fresh.rules
+        mine = gate_keys(language_groups(run[0], languages))
+        trusted = changed_gate_keys(root, hop or base) - mine
+        kept = {key: lines for key, lines in fresh.gates.items() if key not in trusted}
+        fresh.gates = kept | {
+            k: current.gates[k] for k in trusted & current.gates.keys()
+        }
+        fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
         problems = [
             f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
@@ -296,25 +283,3 @@ def judge_update(
     if problems:
         raise ValueError("\n".join(problems))
     return 0
-
-
-def scan_update(root: Path, branch: str, timeout: float) -> bool:
-    """Run the new release's `adopt --update` in the tree of the update branch; True when it recorded."""
-    command = ["python3", ".hooks/hard-eng.py", "adopt", "--update"]
-    print(
-        f"Recording the project's old findings with the new release in {DEBT_FILE}; on a large project this takes a few minutes.",
-        flush=True,
-    )
-    try:
-        done = subprocess.run(command, cwd=root, timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        print(
-            f"Recording the old findings ran past {int(timeout)} seconds; {branch} was not pushed."
-        )
-        return False
-    if done.returncode:
-        print(
-            f"Recording the old findings failed (exit {done.returncode}); {branch} was not pushed."
-        )
-        return False
-    return True
