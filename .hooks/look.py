@@ -46,7 +46,7 @@ from look_records import (
     with_code_decisions,
     with_earlier_fails,
 )
-from look_repair import repaired
+from look_repair import kept_frames, repaired
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import (
     is_plan_path,
@@ -594,6 +594,8 @@ def review(
     )
     if outcome.startswith("not done"):
         record["answer"] = answer
+        if kept := kept_frames(outcome, answer, names, earlier_fails):
+            record["kept"] = kept
     else:
         outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
         outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends)

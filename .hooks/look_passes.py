@@ -57,7 +57,7 @@ def entry_passes(record: dict[str, object], item: dict[str, object]) -> list[str
 
 def _verdicts(root: Path, head: str) -> list[dict[str, object]]:
     """The clean and findings records of this branch, newest first."""
-    return [record for _, record in branch_records(root, head, VERDICTS)]
+    return [record for _, record in branch_records(root, head, (*VERDICTS, "partial"))]
 
 
 def _earlier(records: list[dict[str, object]], item: dict[str, object]) -> list[str]:
@@ -99,7 +99,10 @@ def with_passes(
         if (
             item.get("read") is True
             and "carried_from" not in item
-            and record.get("outcome") in VERDICTS
+            and (
+                record.get("outcome") in VERDICTS
+                or item.get("name") in cast(list[str], record.get("kept", []))
+            )
         ):
             held = failing is None or digest in failing
             passes = [] if held else [*passes, head]
