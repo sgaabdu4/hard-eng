@@ -447,3 +447,30 @@ def test_an_update_scan_runs_the_tests_gate_of_a_reached_package_for_a_coverage_
         "core/lockfile",
         "core/tests",
     }
+
+
+def test_a_judged_update_without_the_scaffold_proof_runs_each_changed_gate_once(
+    runner: ModuleType,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    count = tmp_path_factory.mktemp("runs") / "count.txt"
+    gate = f"import pathlib; p = pathlib.Path({str(count)!r}); p.write_text((p.read_text() if p.exists() else '') + 'x')"
+    base = judged_project(tmp_path, json.dumps(RECORDED))
+    config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    config["shared"][0]["command"] = [config["shared"][0]["command"][0], "-c", gate]
+    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    (tmp_path / DEBT_FILE).unlink()
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "Update Hard Eng", "--amend")
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(update, "check_scaffold_update", answers(False))
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    from gate_config import load_groups
+
+    assert debt_update.update_run(tmp_path, load_groups(tmp_path), base)
+    assert runner.check(base=base, verify_plan=False) == 0
+    assert count.read_text() == "x"
