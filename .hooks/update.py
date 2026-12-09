@@ -337,23 +337,28 @@ def update_plan(
     replace: bool = False,
     chained: bool = False,
 ) -> tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]:
-    planned = subprocess.run(
-        [
-            *uv_run(source),
-            str(source / "setup.py"),
-            str(root),
-            "--plan",
-            "--previous-source",
-            str(previous),
-            *(["--replace-scaffold"] if replace else []),
-        ],
-        cwd=root,
-        env=hook_chain.plan_env(env, chained),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    try:
+        planned = subprocess.run(
+            [
+                *uv_run(source),
+                str(source / "setup.py"),
+                str(root),
+                "--plan",
+                "--previous-source",
+                str(previous),
+                *(["--replace-scaffold"] if replace else []),
+            ],
+            cwd=root,
+            env=hook_chain.plan_env(env, chained),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(
+            "setup refused the update: its plan step ran past 60 seconds"
+        ) from error
     before, _, pending = planned.stderr.partition("CI setup pending:")
     tell_once(before + pending.partition("\n")[2])
     if planned.returncode != 0:
