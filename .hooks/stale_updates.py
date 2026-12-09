@@ -44,7 +44,7 @@ from tidy_guards import (
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
 TEMPORARY = re.compile(
-    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal|look|challenge|rules)-[a-z0-9_]{8}"
+    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal(?:-\d+)?|look|challenge|rules)-[a-z0-9_]{8}"
 )
 WORKTREE = re.compile(r"hard-eng-(?:update-.+/candidate|push-.+/project)")
 BUILD_CACHES: tuple[tuple[str, str, Callable[[Path], bool]], ...] = (

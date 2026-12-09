@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import update
-from conftest import SEAL, commit
+from conftest import commit, session_tool_folder
 from test_updates import select_release
 
 RULE_FILES = (
@@ -42,7 +42,7 @@ def test_an_updated_old_project_refuses_a_new_wall_with_its_gates_file_unchanged
         "from comments import validate_suppressions\n"
         f"validate_suppressions(Path({str(target)!r}), 'HEAD')\n"
     )
-    sealed = {**os.environ, "RUNNER_TEMP": str(SEAL / "runner")}
+    sealed = {**os.environ, "RUNNER_TEMP": str(session_tool_folder().parent)}
     done = subprocess.run(
         [sys.executable, "-I", "-c", code],
         capture_output=True,
