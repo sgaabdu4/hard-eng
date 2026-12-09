@@ -112,7 +112,7 @@ process_group.stop_idle_codex_brokers = keep_machine_brokers
 
 def run_tool_folder() -> Path:
     """The main process makes the run's tool folder in its own seal folder and passes the path on; its xdist workers use it, so a run installs its tools once."""
-    if IN_WORKER and RUN_TOOLS in os.environ:
+    if IN_WORKER:
         return Path(os.environ[RUN_TOOLS])
     folder = SEAL / "runner" / "hard-eng-tools"
     os.environ[RUN_TOOLS] = str(folder)
