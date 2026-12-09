@@ -223,6 +223,8 @@ def test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config(
         "AGENTS.md",
         ".agents/skills/code-review/references/challenge.md",
         ".hooks/challenge.py",
+        ".hooks/challenge_label.py",
+        ".hooks/challenge_quiet.py",
         ".agents/models.json",
         LINKED,
     ],
