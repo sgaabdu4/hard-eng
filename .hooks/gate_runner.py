@@ -712,12 +712,14 @@ def check(
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
+    from debt import checked_rules, judged_late, judging_job, refused_at_end
+
     if shard == "merge":
         from shards import proven_shard
 
         if proven_shard(ROOT):
             return 0
-    elif proven_elsewhere(base, quick):
+    elif proven_elsewhere(base, quick, judging_job(shard)):
         if shard:
             from shards import mark_shard
 
@@ -750,7 +752,6 @@ def check(
             groups = shard_groups(groups, shard)
         timeout = timeout or gate_budget(ROOT)
         import change_size
-        from debt import checked_rules, judged_late, refused_at_end
 
         if verify_plan:
             plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)

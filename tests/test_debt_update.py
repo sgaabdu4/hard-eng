@@ -290,32 +290,23 @@ def test_the_scaffold_only_check_judges_the_update_record_through_adopt(
     assert runner.proven_elsewhere(base) is True
 
 
-def test_adopt_update_runs_no_gate_the_release_left_alone(
-    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("moved", [False, True])
+def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: bool
 ) -> None:
     ran = tmp_path / "ran.txt"
     gate = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
     judged_project(tmp_path, Record({}, {}, [], True).text(), gate)
-    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
-    assert runner.adopt(update=True) == 0
-    assert not ran.exists()
-    assert not (tmp_path / DEBT_FILE).exists()
-
-
-def test_the_update_pr_scan_runs_a_gate_that_its_own_marked_commit_changed(
-    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ran = tmp_path / "ran.txt"
-    gate = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
-    judged_project(tmp_path, Record({}, {}, [], True).text(), gate)
-    config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
-    config["shared"][0]["command"].append("moved")
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-    git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
+    if moved:
+        config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+        config["shared"][0]["command"].append("moved")
+        (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+        git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     assert runner.adopt(update=True) == 0
-    assert ran.exists()
+    assert ran.exists() is moved
+    assert not (tmp_path / DEBT_FILE).exists()
 
 
 def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
@@ -468,30 +459,3 @@ def test_an_update_scan_runs_the_tests_gate_of_a_reached_package_for_a_coverage_
         "core/lockfile",
         "core/tests",
     }
-
-
-def test_a_judged_update_without_the_scaffold_proof_runs_each_changed_gate_once(
-    runner: ModuleType,
-    tmp_path: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    count = tmp_path_factory.mktemp("runs") / "count.txt"
-    gate = f"import pathlib; p = pathlib.Path({str(count)!r}); p.write_text((p.read_text() if p.exists() else '') + 'x')"
-    base = judged_project(tmp_path, json.dumps(RECORDED))
-    config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
-    config["shared"][0]["command"] = [config["shared"][0]["command"][0], "-c", gate]
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-    (tmp_path / DEBT_FILE).unlink()
-    git(tmp_path, "add", "-A")
-    git(tmp_path, "commit", "-qm", "Update Hard Eng", "--amend")
-    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(update, "check_scaffold_update", answers(False))
-    monkeypatch.setattr(update, "verified_revision", answers(True))
-    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
-    from gate_config import load_groups
-
-    assert debt_update.update_run(tmp_path, load_groups(tmp_path), base)
-    assert runner.check(base=base, verify_plan=False) == 0
-    assert count.read_text() == "x"

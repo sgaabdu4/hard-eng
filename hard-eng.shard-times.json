@@ -70,6 +70,7 @@
   "tests/test_dart_test_report.py": 14,
   "tests/test_debt.py": 4378,
   "tests/test_debt_hop.py": 5355,
+  "tests/test_debt_layouts.py": 4459,
   "tests/test_debt_schedule.py": 14027,
   "tests/test_debt_update.py": 20262,
   "tests/test_decimate_settings.py": 6154,

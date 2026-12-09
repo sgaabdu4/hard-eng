@@ -134,7 +134,7 @@ def test_a_hop_whose_record_drops_a_gate_line_the_new_release_no_longer_finds_is
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gated(project, monkeypatch)
-    held = {
+    held: dict[str, object] = {
         "version": 1,
         "schedules": [{"total": 1, "prs": 0}],
         "gates": {"./ruff": LINE},
