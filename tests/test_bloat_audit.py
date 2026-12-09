@@ -652,3 +652,66 @@ def test_an_extends_cycle_or_a_missing_base_ends_the_lookup(tmp_path: Path) -> N
     assert _test_only(cycle, tmp_path / "cycle") == ["packages/app/lib/b.ts"]
     missing = _extended_package("../../absent.json", {})
     assert _test_only(missing, tmp_path / "missing") == ["packages/app/lib/b.ts"]
+
+
+def _audit_in_new_process(root: Path, setup: str, report: str) -> list[str]:
+    code = (
+        f"import sys\nsys.path.insert(0, {str(SOURCE / '.hooks')!r})\n"
+        f"{setup}\nimport bloat_audit\nfrom pathlib import Path\n"
+        f"bloat_audit.audit_repository(Path({str(root)!r}))\n{report}\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+    )
+    return result.stdout.split()
+
+
+def _packages(count: int, import_of_b: str) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for index in range(count):
+        folder = f"packages/p{index}"
+        files[f"{folder}/package.json"] = '{"name": "p"}\n'
+        files[f"{folder}/tsconfig.json"] = '{"compilerOptions": {}}\n'
+        files[f"{folder}/src/b.ts"] = "export const value = 1;\n"
+        files[f"{folder}/src/a.ts"] = (
+            f'import {{ value }} from "{import_of_b}";\nexport const a = value;\n'
+        )
+    return files
+
+
+def test_an_audit_of_a_project_with_no_alias_import_loads_no_alias_module(
+    tmp_path: Path,
+) -> None:
+    report = "print(*sys.modules)"
+    plain = _packages(3, "./b")
+    aliased = _packages(3, "@/b")
+    assert "bloat_alias" not in _audit_in_new_process(
+        _repo(tmp_path, plain, "plain"), "", report
+    )
+    assert "bloat_alias" in _audit_in_new_process(
+        _repo(tmp_path, aliased, "aliased"), "", report
+    )
+
+
+def test_a_project_with_no_alias_import_lists_no_package_files(tmp_path: Path) -> None:
+    count = 40
+    setup = (
+        "import pathlib\n"
+        "real = pathlib.PurePosixPath\n"
+        "made = [0]\n"
+        "class Counting(real):\n"
+        "    def __init__(self, *parts):\n"
+        "        made[0] += 1\n"
+        "        super().__init__(*parts)\n"
+        "pathlib.PurePosixPath = Counting\n"
+    )
+    report = "print(made[0])"
+    plain = _packages(count, "./b")
+    aliased = {**plain, "packages/p0/src/a.ts": 'import "@/b";\n'}
+    without = int(
+        _audit_in_new_process(_repo(tmp_path, plain, "plain"), setup, report)[0]
+    )
+    with_alias = int(
+        _audit_in_new_process(_repo(tmp_path, aliased, "aliased"), setup, report)[0]
+    )
+    assert with_alias - without >= len(plain)
