@@ -11,12 +11,18 @@ from pathlib import Path
 from challenge import (
     agy_settings,
     common_dir,
+    delayed_reviewers,
     host_for,
     note_reviewer_failure,
-    reviewers_for,
     without_host_markers,
 )
-from models import INPUT_BYTES, cli_flags, too_long, trusted_base_ref
+from models import (
+    INPUT_BYTES,
+    cli_flags,
+    reviewer_setup,
+    too_long,
+    trusted_base_ref,
+)
 from process_group import run_in_group
 from project_files import stop_keeping
 
@@ -245,14 +251,27 @@ def run_reviewer(
 def reviewer_attempts(
     host: str | None, root: Path | None = None, common: Path | None = None
 ) -> list[tuple[str, bool]]:
-    """The installed supported other agents in challenge_order, then a fresh same-agent session when supported."""
+    """The installed supported other agents in challenge_order, then a fresh same-agent session when supported, then the other agents that a live failure record delays: a delayed agent never runs before the fresh session."""
     current = host_for(host)
-    candidates = [
-        name for name in reviewers_for(current, root, common) if name in LOOK_REVIEWERS
+    if root is not None and common is None:
+        common = common_dir(root)
+    order, profiles = reviewer_setup(current, root, trusted_ref=trusted_base_ref(root))
+    delayed = (
+        delayed_reviewers(common, order, profiles)
+        if root is not None and common is not None
+        else set()
+    )
+    candidates = [name for name in order if name in LOOK_REVIEWERS]
+    attempts = [
+        (name, False)
+        for name in candidates
+        if name not in delayed and shutil.which(name)
     ]
-    attempts = [(name, False) for name in candidates if shutil.which(name)]
     if current in LOOK_REVIEWERS:
         attempts.append((current, True))
+    attempts += [
+        (name, False) for name in candidates if name in delayed and shutil.which(name)
+    ]
     return attempts or [(candidates[0], False)]
 
 
