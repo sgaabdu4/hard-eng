@@ -31,6 +31,15 @@ print("Looks solid.")
 print("VERDICT: clean")
 """
 
+PROMPT_THEN_QUIET = """#!{python}
+import sys, time
+sys.stderr.write("user\\nreview the usage limit handling in src/limits.py\\n")
+sys.stderr.flush()
+time.sleep(3)
+print("Looks solid.")
+print("VERDICT: clean")
+"""
+
 QUOTA_LINE_THEN_MORE = """#!{python}
 import sys, time
 sys.stderr.write("ERROR: You have hit your usage limit.\\n")
@@ -91,8 +100,10 @@ def test_a_hung_quota_reviewer_is_never_counted_clean_when_every_reviewer_fails(
     assert git(branch, "status", "--porcelain", "--untracked-files=no") == ""
 
 
-@pytest.mark.parametrize("script", [ECHOED_THEN_QUIET, QUOTA_LINE_THEN_MORE])
-def test_a_quota_word_in_echoed_text_or_in_a_line_that_more_output_followed_does_not_stop_a_reviewer(
+@pytest.mark.parametrize(
+    "script", [ECHOED_THEN_QUIET, PROMPT_THEN_QUIET, QUOTA_LINE_THEN_MORE]
+)
+def test_a_quota_word_in_echoed_text_in_the_echoed_prompt_or_in_a_line_that_more_output_followed_does_not_stop_a_reviewer(
     branch: Path, tmp_path: Path, quick: None, script: str
 ) -> None:
     big(branch)

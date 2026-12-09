@@ -1,5 +1,7 @@
 """A review by a fresh session of the same agent says so with its model, and on a big change it counts for its own run only."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import challenge
@@ -8,7 +10,7 @@ import challenge_host
 import challenge_label
 import models
 import pytest
-from conftest import commit, fake_cli, git
+from conftest import SOURCE, commit, fake_cli, git
 from test_challenge import big, record_of, small
 from test_challenge_carry import on_main
 from test_quick_dart_analysis import write_parts
@@ -151,3 +153,19 @@ def test_a_settled_same_model_result_keeps_its_model(branch: Path) -> None:
     assert (
         settled["model"] == models.role_config("claude", "reasoning", branch)["model"]
     )
+
+
+def test_importing_challenge_loads_neither_the_label_nor_the_quiet_module() -> None:
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(SOURCE / '.hooks')!r})\n"
+        "import challenge\n"
+        "print(*sys.modules)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+    )
+    loaded = result.stdout.split()
+    assert "challenge" in loaded
+    assert "challenge_label" not in loaded
+    assert "challenge_quiet" not in loaded
