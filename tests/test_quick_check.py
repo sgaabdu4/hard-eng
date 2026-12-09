@@ -248,6 +248,17 @@ def scripts(**named: str) -> dict[str, str]:
         ),
         pytest.param(
             scripts(
+                **{
+                    "check:fallow": f"bun run test:coverage && {SCAN}",
+                    "test:coverage": "bun test --coverage",
+                }
+            ),
+            RUN,
+            False,
+            id="script-after-test-step",
+        ),
+        pytest.param(
+            scripts(
                 **{"check:fallow": f"{SCAN} --coverage coverage/coverage-final.json"}
             ),
             RUN,
