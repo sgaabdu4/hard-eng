@@ -1,6 +1,7 @@
 """The update proof: what it costs before any fetch, and what an error in it means."""
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -178,9 +179,9 @@ def test_a_plan_step_past_its_time_limit_refuses_the_update_and_commits_nothing(
     source, target, _ = release
     head = git(target, "rev-parse", "HEAD")
     select_release(source, monkeypatch)
-    run = subprocess.run
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
 
-    def slow(command: list[str], **options: object) -> object:
+    def slow(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if "--plan" in command:
             raise subprocess.TimeoutExpired(command, 60)
         return run(command, **options)

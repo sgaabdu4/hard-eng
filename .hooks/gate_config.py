@@ -509,7 +509,7 @@ def packages_for(
 
             if (paths := changed_gate_paths(root, base)) is None:
                 return f"{name} cannot be read."
-            selected.update(paths & set(by_path))
+            selected.update(paths.intersection(by_path))
             continue
         consumers = {
             path

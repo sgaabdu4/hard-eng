@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import debt
+import debt_rules
 import pytest
 from comments import validate_suppressions
 from conftest import commit, git
@@ -55,11 +56,11 @@ def project(repository: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repository
 
 
-def updated(root: Path) -> dict[str, str]:
-    changes = {SOURCE_FILE: json.dumps({"revision": NEW})}
+def updated(root: Path, revision: str = NEW) -> dict[str, str]:
+    changes = {SOURCE_FILE: json.dumps({"revision": revision})}
     debt.updated_debt(root, changes)
     (root / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
-    install(root, NEW)
+    install(root, revision)
     return changes
 
 
@@ -214,10 +215,7 @@ def test_an_update_with_no_new_findings_starts_no_schedule_and_counts_no_pr(
 ) -> None:
     adopted(project)
     main = commit(project, "Update Hard Eng")
-    changes = {SOURCE_FILE: json.dumps({"revision": "c" * 40})}
-    debt.updated_debt(project, changes)
-    (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
-    install(project, "c" * 40)
+    updated(project, "c" * 40)
     update = commit(project, "Update Hard Eng again")
     debt.require_shrink(project, main)
     monkeypatch.setenv("CI", "true")
@@ -236,7 +234,8 @@ def test_an_update_with_no_new_findings_starts_no_schedule_and_counts_no_pr(
 
 def test_only_packages_whose_gate_lines_changed_are_affected(project: Path) -> None:
     gates = {"apps/web/lint": {"a.ts:N bad": 2}, "./tests": {"b.py:N bad": 1}}
-    record = {"version": 1, "gates": gates, "rules": {}}
+    rules: dict[str, dict[str, int]] = {}
+    record = {"version": 1, "gates": gates, "rules": rules}
     (project / debt.DEBT_FILE).write_text(json.dumps(record))
     base = commit(project, "record")
     assert debt.changed_gate_paths(project, base) == set()
@@ -450,10 +449,7 @@ def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     commit(project, "fix one")
     assert debt.record(project, [], set(), {}) == 0
     commit(project, "count the PR")
-    changes = {SOURCE_FILE: json.dumps({"revision": "c" * 40})}
-    debt.updated_debt(project, changes)
-    (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
-    install(project, "c" * 40)
+    updated(project, "c" * 40)
     commit(project, "Update Hard Eng again")
     assert schedules(project) == [(2, 1)]
     lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
@@ -498,9 +494,9 @@ def test_an_edited_ui_or_clock_hit_is_new_even_when_its_form_is_recorded(
     )
     place, number = hit.split(" ")[0].rstrip(":").split(":")
     kinds = [(header, [hit])]
-    assert debt.recorded_rules(project, kinds, {}, None, True) == [(header, [])]
+    assert debt_rules.recorded_rules(project, kinds, {}, None, True) == [(header, [])]
     added = {place: [(int(number), "edited line")]}
-    left = debt.recorded_rules(project, kinds, added, None, True)
+    left = debt_rules.recorded_rules(project, kinds, added, None, True)
     assert left[0] == (header, [hit])
 
 
