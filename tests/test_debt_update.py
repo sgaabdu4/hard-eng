@@ -4,12 +4,15 @@ import json
 from collections import Counter
 from pathlib import Path
 
+import change_size
 import debt_update
 import pytest
+import update
 import update_pr
 from conftest import commit, git
 from debt import Record
-from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, WAITING_HEAD, Group
+from test_updates import select_release
 from update_runner import UPDATE_BRANCH
 
 RECORDED = {
@@ -171,3 +174,60 @@ def test_only_gates_whose_entry_tool_pin_or_named_config_changed_are_changed(
         "app/lint",
         "app/tests",
     }
+
+
+def recorded_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, record: str
+) -> tuple[Path, str]:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    update.update(target)
+    (target / DEBT_FILE).write_text(record)
+    git(target, "add", DEBT_FILE)
+    git(target, "commit", "-q", "--amend", "--no-edit")
+    monkeypatch.setattr(update, "verified_revision", lambda _revision: True)
+    return target, base
+
+
+NO_GATES: tuple[list[Group], list[Group]] = ([], [])
+
+
+def test_ci_refuses_an_update_record_that_holds_a_line_a_fresh_scan_does_not_find(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    padded = json.dumps(RECORDED)
+    target, base = recorded_update(release, monkeypatch, padded)
+    names = set(git(target, "diff", "--name-only", base).splitlines())
+    assert DEBT_FILE in names
+    assert update.check_scaffold_update(target, base)
+    assert change_size.update_only(target, base, names)
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        debt_update.judge_update(target, base, NO_GATES, (set(), {}))
+
+
+def test_ci_accepts_an_update_record_equal_to_a_fresh_scan_and_a_mark_equal_to_the_base(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting = Record({}, {}, [], True).text()
+    target, base = recorded_update(release, monkeypatch, waiting)
+    assert debt_update.update_run(target, [], base) == []
+    assert debt_update.judge_update(target, base, NO_GATES, (set(), {})) == 0
+    (target / DEBT_FILE).unlink()
+    commit(target, "a fresh scan found nothing")
+    assert debt_update.judge_update(target, base, NO_GATES, (set(), {})) == 0
+
+
+def test_pre_push_names_adopt_from_the_head_of_a_waiting_file_without_parsing_it(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import push_text
+
+    (repository / DEBT_FILE).write_text(WAITING_HEAD + " not json past the head")
+    commit(repository, "the one-time hop brought the mark")
+    assert push_text.push_text_checks(repository, None) == 1
+    assert WAITING_ASK in capsys.readouterr().out
+    (repository / DEBT_FILE).write_text(json.dumps(RECORDED))
+    commit(repository, "adopt recorded the old findings")
+    push_text.push_text_checks(repository, None)
+    assert WAITING_ASK not in capsys.readouterr().out
