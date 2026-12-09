@@ -693,3 +693,26 @@ def test_a_schedule_under_ten_lines_rounds_each_quota_down(
 ) -> None:
     quotas = [debt.Record({}, {}, [(total, prs)]).allowed() for prs in range(1, 11)]
     assert quotas == allowed
+
+
+def test_pre_push_passes_the_update_that_writes_the_mark_and_names_adopt_after_it(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import push_text
+    import update
+    from gate_config import WAITING_ASK
+
+    monkeypatch.setattr(update, "verified_revision", lambda _revision: False)
+    base = git(project, "rev-parse", "HEAD")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    update = commit(project, "Update Hard Eng")
+    push_text.push_text_checks(project, base)
+    assert WAITING_ASK not in capsys.readouterr().out
+    git(project, "switch", "-qc", "work")
+    (project / "notes.txt").write_text("one line\n")
+    commit(project, "one line")
+    push_text.push_text_checks(project, update)
+    assert WAITING_ASK in capsys.readouterr().out
