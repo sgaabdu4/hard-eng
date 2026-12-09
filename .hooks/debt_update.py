@@ -100,7 +100,26 @@ def marked_update(root: Path, base: str) -> str | None:
         check=False,
     ).stdout.split()[:1]
     record = git_file(root, first[0], DEBT_FILE) if first else None
-    return first[0] if record and record.startswith(WAITING_HEAD) else None
+    if not (record and record.startswith(WAITING_HEAD)):
+        return None
+    later = first[0] + "..HEAD"
+    for commit in subprocess.run(
+        ["git", "log", "--reverse", "--format=%H", later, "--", DEBT_FILE],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split():
+        text = git_file(root, commit, DEBT_FILE)
+        if text is None or not text.startswith(WAITING_HEAD):
+            # The hop's plain `adopt` never adds a gate line; `adopt --update` does.
+            cleared = base_record(root, commit) or Record({}, {}, [])
+            before = base_record(root, commit + "^") or Record({}, {}, [])
+            grown = growth(cleared, before)
+            return (
+                None if any(not key.startswith("rule ") for key in grown) else first[0]
+            )
+    return first[0]
 
 
 def update_run(
