@@ -84,3 +84,8 @@ SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE e ->> '
 SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e WHERE e -> 'info' ->> 'method' = 'mfa' AND jsonb_typeof(e) = 'object';
 -- ruleid: json-column
 SELECT 1 FROM jsonb_each(auth.jwt() -> 'app_metadata') kv WHERE kv ->> 'x' = '1';
+CREATE POLICY "claim_roles" ON items FOR SELECT USING ('admin' IN (SELECT jsonb_array_elements_text(coalesce(auth.jwt() -> 'app_metadata' -> 'roles', '[]'::jsonb))));
+CREATE POLICY "claim_roles_sub" ON items FOR SELECT USING ('admin' IN (SELECT jsonb_array_elements_text(((SELECT auth.jwt()) -> 'app_metadata') -> 'roles')));
+SELECT 1 FROM jsonb_array_elements(coalesce(auth.jwt() -> 'amr', '[]'::jsonb)) e WHERE e ->> 'method' = 'mfa';
+-- ruleid: json-column
+SELECT jsonb_array_elements_text(coalesce(settings -> 'roles', '[]'::jsonb)) FROM users;
