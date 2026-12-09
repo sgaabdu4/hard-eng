@@ -37,6 +37,12 @@ def log(line):
 
 def run(root, words, data):
     work()
+    where = os.environ.get("FAKE_TMP_LOG")
+    if where:
+        import tempfile
+
+        with open(where, "a") as out:
+            out.write(f"{{VERSION}} {{tempfile.gettempdir()}}\\n")
     log(f"{{VERSION}} {{' '.join(words)}} tree={{Path(__file__).resolve().parents[1].name}} cwd={{Path.cwd().name}}")
     if words[:1] == ["stop"]:
         state = Path(root) / ".hard-eng" / "tick"
@@ -467,6 +473,24 @@ def test_the_session_folder_is_restored_before_each_run(
         item for item in log.read_text().splitlines() if item.startswith("stop-state")
     }
     assert states == {"stop-state none"}, states
+
+
+def test_each_clone_has_its_own_temp_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "temp.log"
+    monkeypatch.setenv("FAKE_TMP_LOG", str(log))
+    source, base, head = hooks_repository(tmp_path)
+    run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    seen: dict[str, set[str]] = {}
+    for item in log.read_text().splitlines():
+        version, _, folder = item.partition(" ")
+        seen.setdefault(version, set()).add(folder)
+    folders = [name for names in seen.values() for name in names]
+    assert tempfile.gettempdir() not in folders, seen
+    assert len(folders) == len(set(folders)) == 2, seen
 
 
 def test_the_clone_path_holds_no_link(
