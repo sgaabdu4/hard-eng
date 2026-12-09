@@ -40,6 +40,10 @@ if __name__ == "__main__":
         from agent_hooks import handle_event
 
         raise SystemExit(handle_event(root, a[0], a[1]))
+    if a[:1] == ["hook-work"]:
+        from hook_work import main
+
+        raise SystemExit(main(a[1:]))
     from gate_runner import run
 
     run()
