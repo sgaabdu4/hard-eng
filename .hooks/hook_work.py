@@ -1,212 +1,33 @@
-"""`hook-work`: run a hook entry on the hook code of a base ref and a head ref, count the work it does, then time it beside a control."""
+"""`hook-work`: run the real command line of a hook entry with the hook code of a base ref and a head ref, count the work it does, then time it beside a control."""
 
 import argparse
-import compileall
-import json
-import os
-import resource
 import subprocess
 import sys
-import tarfile
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from hook_work_child import COUNTS, Spec
+from hook_work_install import (
+    build_clone,
+    case_branch,
+    extract_tree,
+    git,
+    resolve,
+)
+from hook_work_run import COUNTER, COUNTS, ENTRIES, Clone
 
 SIDES = ("base", "head", "control")
-CHILD = Path(__file__).with_name("hook_work_child.py")
+STRICT = ("imports", "file opens", "process starts", "git starts", "regex compiles")
 SOURCE = Path(__file__).resolve().parents[1]
-Counted = dict[str, list[dict[str, int]]]
+Runs = list[dict[str, int | str | bool]]
+Counted = dict[str, Runs]
 Bests = list[dict[str, float]]
-
-
-class Entry(NamedTuple):
-    """What a hook process runs: a `script` run as `__main__`, or a function `call` ("module:function") given the case folder; `root` names a module whose `ROOT` is the case folder; `$base` in a word is the case's base."""
-
-    script: str
-    call: str
-    root: str
-    words: list[str]
-    stdin: Callable[[Path], str]
-
-
-def git(root: Path, *words: str) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(root), *words], capture_output=True, text=True, check=False
-    )
-    if done.returncode:
-        raise ValueError(f"git {words[0]} failed in {root.name}: {done.stderr.strip()}")
-    return done.stdout.strip()
-
-
-def no_input(_case: Path) -> str:
-    return ""
-
-
-def push_lines(case: Path) -> str:
-    branch = git(case, "rev-parse", "--abbrev-ref", "HEAD")
-    return f"refs/heads/{branch} {git(case, 'rev-parse', 'HEAD')} refs/heads/{branch} {'0' * 40}\n"
-
-
-def session_payload(case: Path) -> str:
-    return json.dumps(
-        {
-            "session_id": "hook-work",
-            "cwd": str(case),
-            "hook_event_name": "SessionStart",
-            "source": "startup",
-        }
-    )
-
-
-def guard_payload(case: Path) -> str:
-    return json.dumps(
-        {
-            "tool_name": "Bash",
-            "tool_input": {"command": "git push origin HEAD"},
-            "cwd": str(case),
-        }
-    )
-
-
-ENTRIES = {
-    "stop": Entry(
-        "hard-eng.py",
-        "",
-        "gate_runner",
-        ["check", "--quick", "--base", "$base"],
-        no_input,
-    ),
-    "pre-push": Entry("hard-eng.py", "", "gate_runner", ["pre-push"], push_lines),
-    "session": Entry(
-        "",
-        "agent_hooks:handle_event",
-        "",
-        ["session", "claude"],
-        session_payload,
-    ),
-    "guard": Entry("polling.py", "", "", [], guard_payload),
-}
-
-
-def resolve(root: Path, ref: str) -> str:
-    try:
-        return git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    except ValueError as error:
-        raise ValueError(f"{root.name} has no commit named {ref}") from error
-
-
-def extract_tree(source: Path, commit: str, tree: Path) -> None:
-    """The hook code of one commit, as Git holds it, compiled the way an installed project has it."""
-    paths = [".hooks"]
-    if git(source, "ls-tree", "--name-only", commit, ".agents"):
-        paths.append(".agents")
-    archive = subprocess.Popen(
-        ["git", "-C", str(source), "archive", "--format=tar", commit, *paths],
-        stdout=subprocess.PIPE,
-    )
-    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
-        tar.extractall(tree, filter="data")
-    if archive.wait():
-        raise ValueError(f"git archive failed for {commit}")
-    if not compileall.compile_dir(tree / ".hooks", quiet=2, force=True):
-        raise ValueError(f"the hook modules of {commit} do not compile")
-
-
-def link_submodules(case: Path, clone: Path) -> None:
-    """Start each submodule from the case's own copy, so a clone needs no network."""
-    if not (clone / ".gitmodules").is_file():
-        return
-    listing = git(
-        clone,
-        "config",
-        "--file",
-        ".gitmodules",
-        "--get-regexp",
-        r"^submodule\..*\.path$",
-    )
-    for line in listing.splitlines():
-        key, path = line.split(" ", 1)
-        if (case / path / ".git").exists():
-            name = key.removeprefix("submodule.").removesuffix(".path")
-            git(clone, "config", f"submodule.{name}.url", str(case / path))
-            git(
-                clone,
-                "-c",
-                "protocol.file.allow=always",
-                "submodule",
-                "update",
-                "--init",
-                "--",
-                path,
-            )
-
-
-def clone_case(case: Path, clone: Path) -> None:
-    done = subprocess.run(
-        ["git", "clone", "--shared", "-q", str(case), str(clone)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if done.returncode:
-        raise ValueError(f"cloning {case.name} failed: {done.stderr.strip()}")
-    link_submodules(case, clone)
-
-
-class Once(NamedTuple):
-    work: dict[str, int]
-    cpu: float
-    last_line: list[str]
 
 
 class Measured(NamedTuple):
     counted: Counted
     bests: Bests
     last_lines: dict[str, str]
-
-
-class Run(NamedTuple):
-    entry: Entry
-    tree: Path
-    clone: Path
-    base: str
-    scratch: Path
-
-    def spec(self, count: bool) -> Spec:
-        return {
-            "hooks": str(self.tree / ".hooks"),
-            "case": str(self.clone),
-            "script": self.entry.script,
-            "call": self.entry.call,
-            "root": self.entry.root,
-            "words": [word.replace("$base", self.base) for word in self.entry.words],
-            "count": count,
-            "out": str(self.scratch / "result.json"),
-        }
-
-    def once(self, count: bool) -> Once:
-        spec = self.spec(count)
-        before = resource.getrusage(resource.RUSAGE_CHILDREN)
-        done = subprocess.run(
-            [sys.executable, str(CHILD), json.dumps(spec)],
-            input=self.entry.stdin(self.clone),
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "PYTHONHASHSEED": "0"},
-            check=False,
-        )
-        after = resource.getrusage(resource.RUSAGE_CHILDREN)
-        out = Path(spec["out"])
-        if not out.is_file():
-            raise ValueError(f"the entry did not finish: {done.stdout.strip()[-600:]}")
-        result = json.loads(out.read_text())
-        out.unlink()
-        cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
-        return Once(result, cpu * 1000, done.stdout.strip().splitlines()[-1:])
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -224,58 +45,101 @@ def inside_band(bases: list[float], heads: list[float], controls: list[float]) -
     return all(head - base <= band for base, head in zip(bases, heads, strict=True))
 
 
+def values(counted: Counted, side: str, name: str) -> list[int]:
+    return [int(run[name]) for run in counted[side]]
+
+
 def lows(counted: Counted, name: str) -> dict[str, int]:
-    return {side: min(run[name] for run in counted[side]) for side in SIDES}
+    return {side: min(values(counted, side, name)) for side in SIDES}
 
 
 def noise(counted: Counted, name: str) -> int:
     """What two copies of the base do not agree on: the spread of each and the gap between them."""
     spreads = [
-        max(run[name] for run in counted[side])
-        - min(run[name] for run in counted[side])
+        max(values(counted, side, name)) - min(values(counted, side, name))
         for side in ("base", "control")
     ]
     low = lows(counted, name)
     return max(*spreads, abs(low["control"] - low["base"]))
 
 
+def outcomes(counted: Counted, side: str) -> str:
+    return "/".join(sorted({str(run["outcome"]) for run in counted[side]}))
+
+
+def blocker(counted: Counted) -> str | None:
+    """Why the counts cannot judge head, or None."""
+    labels = {side: outcomes(counted, side) for side in SIDES}
+    if len(set(labels.values())) != 1 or "/" in labels["base"]:
+        return (
+            "the outcomes differ (base exit "
+            f"{labels['base']}, head exit {labels['head']}, control exit {labels['control']})"
+        )
+    if any(run.get("idle") for side in SIDES for run in counted[side]):
+        return "the hook found nothing to check, so its work was not measured"
+    for name in STRICT:
+        low = lows(counted, name)
+        if low["base"] != low["control"]:
+            return f"two copies of the base disagree on {name} ({low['base']} and {low['control']})"
+    return None
+
+
+def verdict(name: str, counted: Counted, bests: Bests) -> str:
+    if reason := blocker(counted):
+        return f"{name}: no verdict, {reason}"
+    low = lows(counted, "calls")
+    fewer = low["head"] <= low["base"] + noise(counted, "calls") and all(
+        lows(counted, strict)["head"] <= lows(counted, strict)["base"]
+        for strict in STRICT
+    )
+    inside = inside_band(
+        [best["base"] for best in bests],
+        [best["head"] for best in bests],
+        [best["control"] for best in bests],
+    )
+    return f"{name}: counts head <= base: {'yes' if fewer else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}"
+
+
 def measure(
-    runs: dict[str, Run], samples: int, repeats: int, count_runs: int
+    clones: dict[str, Clone], samples: int, repeats: int, count_runs: int
 ) -> Measured:
     for side in SIDES:
-        runs[side].once(count=False)
+        clones[side].once(count=False)
     counted: Counted = {side: [] for side in SIDES}
     last_lines: dict[str, str] = {}
     for round_number in range(count_runs):
         for side in turn(round_number):
-            done = runs[side].once(count=True)
-            counted[side].append(done.work)
-            if done.work["exit"]:
-                last_lines[side] = "".join(done.last_line)
-    if len({code for side in SIDES for code in exits(counted, side)}) != 1:
+            done = clones[side].once(count=True)
+            counted[side].append(
+                {
+                    **done.work,
+                    "exit": done.code,
+                    "outcome": done.outcome,
+                    "idle": done.idle,
+                }
+            )
+            if done.code or " " in done.outcome:
+                last_lines[side] = done.last_line
+    if blocker(counted):
         return Measured(counted, [], last_lines)
     bests: Bests = []
     for _ in range(repeats):
         best = dict.fromkeys(SIDES, float("inf"))
         for sample in range(samples):
             for side in turn(sample):
-                best[side] = min(best[side], runs[side].once(count=False).cpu)
+                best[side] = min(best[side], clones[side].once(count=False).cpu)
         bests.append(best)
     return Measured(counted, bests, last_lines)
 
 
-def exits(counted: Counted, side: str) -> set[int]:
-    return {run["exit"] for run in counted[side]}
-
-
-def codes(counted: Counted, side: str) -> str:
-    return "/".join(str(code) for code in sorted(exits(counted, side)))
-
-
 def count_lines(name: str, measured: Measured) -> list[str]:
     counted = measured.counted
+    codes = {
+        side: "/".join(sorted({str(run["exit"]) for run in counted[side]}))
+        for side in SIDES
+    }
     lines = [
-        f"{name}: exit codes base {codes(counted, 'base')} head {codes(counted, 'head')} control {codes(counted, 'control')}",
+        f"{name}: exit codes base {codes['base']} head {codes['head']} control {codes['control']}",
         *(
             f"  {side} output ends: {line}"
             for side, line in measured.last_lines.items()
@@ -290,22 +154,6 @@ def count_lines(name: str, measured: Measured) -> list[str]:
     return lines
 
 
-def verdict(name: str, counted: Counted, bests: Bests) -> str:
-    if not bests:
-        return f"{name}: no verdict, the exit codes differ (base {codes(counted, 'base')}, head {codes(counted, 'head')}, control {codes(counted, 'control')})"
-    fewer = all(
-        lows(counted, count)["head"]
-        <= lows(counted, count)["base"] + noise(counted, count)
-        for count in COUNTS
-    )
-    inside = inside_band(
-        [best["base"] for best in bests],
-        [best["head"] for best in bests],
-        [best["control"] for best in bests],
-    )
-    return f"{name}: counts head <= base: {'yes' if fewer else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}"
-
-
 def cpu_lines(name: str, bests: Bests) -> list[str]:
     return [
         f"  {name} run {number}: base {best['base']:.1f} head {best['head']:.1f} control {best['control']:.1f} (head - base {best['head'] - best['base']:+.1f}, control - base {best['control'] - best['base']:+.1f})"
@@ -316,7 +164,7 @@ def cpu_lines(name: str, bests: Bests) -> list[str]:
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(
         prog="hook-work",
-        description="Count the work a hook entry does with the hook code of a base ref and a head ref (calls, process starts, imports, file opens, regex compiles), then time both beside a control copy of the base.",
+        description="Run the real command line of a hook entry with the hook code of a base ref and a head ref, each installed in its own clone of the case. Count calls, imports, file opens, process starts and regex compiles in every Python process, then time both beside a control copy of the base.",
     )
     command.add_argument(
         "--base", required=True, help="Git ref of the hook code to compare against"
@@ -333,11 +181,11 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument(
         "--case",
         type=Path,
-        help="Repository the entries run on, at its committed HEAD (default: --source)",
+        help="Repository the entries run on: its HEAD, over its --case-base branch (default: --source)",
     )
     command.add_argument(
         "--case-base",
-        help="Ref in the case that `stop` checks against (default: --base)",
+        help="Branch of the case that the change is measured from (default: develop, main or master)",
     )
     command.add_argument(
         "--entry",
@@ -355,6 +203,27 @@ def parser() -> argparse.ArgumentParser:
     return command
 
 
+def changed_files(clone: Path, branch: str) -> list[str]:
+    return git(clone, "diff", "--name-only", f"{branch}..HEAD").splitlines()
+
+
+def prepare(
+    name: str, case: Path, scratch: Path, branch: str, base: str, head: str
+) -> dict[str, Clone]:
+    clones: dict[str, Clone] = {}
+    for side in SIDES:
+        path = scratch / f"{name}-{side}-case"
+        clone = Clone(ENTRIES[name], path, scratch, scratch / "counter")
+        tree = scratch / f"{'head' if side == 'head' else 'base'}-tree"
+        session = clone.start_session if clone.entry.needs_session else None
+        build_clone(case, tree, path, branch, base, head, session)
+        clones[side] = clone
+    listed = {tuple(changed_files(clone.path, branch)) for clone in clones.values()}
+    if len(listed) != 1:
+        raise ValueError(f"the clones of {name} see different changed files: {listed}")
+    return clones
+
+
 def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
     from tool_setup import ensure_python_runtime
@@ -368,34 +237,25 @@ def main(argv: list[str]) -> int:
             "base": resolve(source, args.base),
             "head": resolve(source, args.head),
         }
-        case_base = resolve(case, args.case_base or args.base)
+        branch = case_branch(case, args.case_base)
+        case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
         measured: dict[str, Measured] = {}
         with tempfile.TemporaryDirectory(prefix="hook-work-") as folder:
             scratch = Path(folder).resolve()
-            for side in SIDES:
-                extract_tree(
-                    source,
-                    commits["head" if side == "head" else "base"],
-                    scratch / f"{side}-tree",
-                )
+            (scratch / "counter").mkdir()
+            (scratch / "counter/sitecustomize.py").write_text(COUNTER)
+            for side in ("base", "head"):
+                extract_tree(source, commits[side], scratch / f"{side}-tree")
             for name in names:
-                runs: dict[str, Run] = {}
-                for side in SIDES:
-                    clone = scratch / f"{name}-{side}-case"
-                    clone_case(case, clone)
-                    runs[side] = Run(
-                        ENTRIES[name],
-                        scratch / f"{side}-tree",
-                        clone,
-                        case_base,
-                        scratch,
-                    )
-                measured[name] = measure(runs, args.samples, args.runs, args.count_runs)
+                clones = prepare(name, case, scratch, branch, case_base, case_head)
+                measured[name] = measure(
+                    clones, args.samples, args.runs, args.count_runs
+                )
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         return 1
     print(
-        f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, case {case.name}; counts after one unmeasured run, CPU best of {args.samples} in {args.runs} runs, sides in turns"
+        f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, case {case.name} ({case_base[:7]} to {case_head[:7]}); counts after one unmeasured run, CPU best of {args.samples} in {args.runs} runs, sides in turns"
     )
     for name in names:
         print("\n".join(count_lines(name, measured[name])))
