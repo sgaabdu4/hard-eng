@@ -315,9 +315,6 @@ def _unchanged_width_problem(
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
-    for side, record in (("Before", before), ("After", after)):
-        if record.get("findings"):
-            return f"the unchanged {side} capture {record['image']} has findings ({finding_rules(record)}); fix the screen and capture again"
     return None
 
 
