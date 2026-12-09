@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -794,6 +795,34 @@ def schedule_problems(
             f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} does not count this PR; run {ADOPT} to drop the fixed lines and count it"
         ]
     return []
+
+
+class RuleFindings(ValueError):
+    """Rule findings of a change, with the changed paths that the check still needs."""
+
+    def __init__(self, message: str, changed: set[str]) -> None:
+        super().__init__(message)
+        self.changed = changed
+
+
+def checked_rules(
+    root: Path, base: str | None, screens: bool, quick: bool, stage: str | None
+) -> tuple[set[str], list[str]]:
+    """#1074: rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file and a bad base stop first."""
+    from comments import validate_rules
+
+    refused = shrink_problems(root, base, not quick)
+    try:
+        changed = validate_rules(root, base, screens, full=not quick, stage=stage)
+    except RuleFindings as found:
+        return found.changed, [*refused, str(found)]
+    return changed, refused
+
+
+def refused_at_end(refused: list[str]) -> bool:
+    for message in refused:
+        print(f"Hard Eng: {message}", file=sys.stderr, flush=True)
+    return bool(refused)
 
 
 def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
