@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 
 from dependency_graph import owner_language
-from gate_config import SOURCE_FILE, Group, changed_files, parse_config
+from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
 from plan_parent import changed_parents
 from plan_tests import (
     acceptance_rows,
@@ -306,7 +306,8 @@ def update_only(root: Path, base: str, changed: set[str]) -> bool:
     if _git_output(root, "status", "--porcelain"):
         return False
     try:
-        return update_wrote(root, base, changed, found, whole=True) == changed
+        names = changed - {DEBT_FILE}
+        return update_wrote(root, base, names, found, whole=True) == names
     except (ValueError, TypeError) as error:
         tell_unproven(error)
         return False
@@ -424,7 +425,7 @@ def _verdict(
     names = {
         name
         for name in names
-        if name != "hard-eng.debt.json"
+        if name != DEBT_FILE
         and (not documentation(name) or _is_protected(PurePosixPath(name)))
     }
     added = sorted(

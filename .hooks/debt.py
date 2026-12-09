@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from gate_config import DEBT_FILE, SOURCE_FILE, Gate, Group, JsonObject
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, Gate, Group, JsonObject
 from project_files import GIT_LISTING, read_project_file
 from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
 
@@ -559,26 +559,45 @@ def record(
     updating = base is not None and update_change(root, base)
     head = before if conflicted(root) else load_record(root)
     limit = None if head is None or updating else head
-    gates, refused, left_out = recorded_gates(
-        root, groups, failed, outputs, None if limit is None else limit.gates
+    new, refused, left_out = derived(
+        root,
+        base,
+        (groups, groups if ran is None else ran),
+        (failed, outputs),
+        head,
+        limit,
     )
-    if head is not None and updating:
-        skipped = set() if ran is None else gate_keys(groups) - gate_keys(ran)
-        for key in [*refused, *skipped]:
-            gates.update({key: head.gates[key]} if key in head.gates else {})
     if refused and head is None:
         print(
             f"These checks must pass before adoption; fix them first: {', '.join(refused)}"
         )
         return 1
-    from debt_rules import known_rule_lines
-
-    rules = known_rule_lines(root, base, limit, left_out)
-    new = Record(gates, rules)
     new.schedules = recorded_schedules(root, base, new, before, head, updating)
     if base is None and head is not None:
         print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
     return written(root, new, +left_out)
+
+
+def derived(
+    root: Path,
+    base: str | None,
+    run: tuple[list[Group], list[Group]],
+    found: tuple[set[str], dict[str, str]],
+    head: Record | None,
+    limit: Record | None,
+) -> tuple[Record, list[str], Counter[str]]:
+    """The lines `adopt` records on this tree; an update keeps the head's lines of each gate it did not run or cannot record."""
+    from debt_rules import known_rule_lines
+
+    groups, ran = run
+    gates, refused, left_out = recorded_gates(
+        root, groups, *found, None if limit is None else limit.gates
+    )
+    if head is not None and limit is None:
+        for key in [*refused, *(gate_keys(groups) - gate_keys(ran))]:
+            gates.update({key: head.gates[key]} if key in head.gates else {})
+    rules = known_rule_lines(root, base, limit, left_out)
+    return Record(gates, rules), refused, left_out
 
 
 def gate_keys(groups: list[Group]) -> set[str]:
@@ -787,13 +806,15 @@ class RuleFindings(ValueError):
 def checked_rules(
     root: Path, base: str | None, screens: bool, quick: bool, stage: str | None
 ) -> tuple[set[str], list[str]]:
-    """#1074: in the full check, rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file and a bad base stop first. The quick check stops at once."""
+    """#1074: in the full check, rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file, a bad base and a waiting mark stop first. The quick check stops at once."""
     from comments import validate_rules
 
     if quick:
         require_shrink(root, base, full=False)
         return validate_rules(root, base, screens, full=False, stage=stage), []
     refused = shrink_problems(root, base, True)
+    if WAITING_ASK in refused:
+        raise ValueError("\n".join(refused))
     try:
         changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
@@ -838,9 +859,7 @@ def waiting_problems(
             ]
         if no_change(root, base):
             return []
-        return [
-            f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run {ADOPT} and commit the file, which records the old findings and owes nothing in this PR"
-        ]
+        return [WAITING_ASK]
     if before is None or not before.pending:
         return None
     grown_gates = [key for key in growth(current, before) if key[:5] != "rule "]

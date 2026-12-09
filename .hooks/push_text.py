@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from gate_config import DEBT_FILE, WAITING_ASK, WAITING_HEAD
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
@@ -316,6 +318,15 @@ def attempt[Result](
         return None
 
 
+def waiting(root: Path) -> bool:
+    """One fixed-size read of the debt file's head; the record is never parsed here."""
+    try:
+        with (root / DEBT_FILE).open("rb") as handle:
+            return handle.read(len(WAITING_HEAD)) == WAITING_HEAD.encode()
+    except OSError:
+        return False
+
+
 def push_text_checks(root: Path, base: str | None) -> int:
     from ci_setup import push_base, require_ci_base
 
@@ -325,7 +336,7 @@ def push_text_checks(root: Path, base: str | None) -> int:
     import plans
     from comments import validate_rules
 
-    problems: list[str] = []
+    problems: list[str] = [WAITING_ASK] if waiting(root) else []
     stage = attempt(problems, lambda: change_size.judged_stage(root, base, "Complete"))
     attempt(problems, lambda: plans.validate_records(root, base))
     changed_names = attempt(problems, lambda: validate_rules(root, base))

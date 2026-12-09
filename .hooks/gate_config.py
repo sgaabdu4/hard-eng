@@ -39,6 +39,7 @@ ALL_ZERO_OBJECT_ID = re.compile(r"0{40}|0{64}")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 DEBT_FILE = "hard-eng.debt.json"
 WAITING_HEAD = '{\n  "version": 1,\n  "pending": true,'
+WAITING_ASK = f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run `python3 .hooks/hard-eng.py adopt` and commit the file, which records the old findings and owes nothing in this PR"
 
 
 def json_layout(root: Path) -> tuple[str, int, int]:

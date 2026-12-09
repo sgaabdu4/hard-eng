@@ -644,7 +644,10 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
                 flush=True,
             )
             return True
-    return check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
+    proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
+    if proven and not quick:
+        adopt(judged=base)
+    return proven
 
 
 @keeping("freshness")
@@ -849,26 +852,28 @@ def deliver(args: "Namespace") -> int:
     return run_command(ROOT, args, adopt)
 
 
-def adopt(update: bool = False) -> int:
-    """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR."""
+def adopt(update: bool = False, judged: str | None = None) -> int:
+    """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR. `judged`: CI derives an update PR's record again from that base."""
     from debt import record, settled_run
-    from debt_update import update_run
+    from debt_update import judge_update, update_run
     from gate_config import load_groups
-    from gate_times import gate_budget
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
     with check_lock(ROOT):
         groups = load_groups(ROOT)
-        run = update_run(ROOT, groups) if update else groups
-        timeout = gate_budget(ROOT)
+        run = update_run(ROOT, groups, judged) if update or judged else groups
+        timeout = gate_times.gate_budget(ROOT)
         provision_tools(ROOT, run, timeout)
         RECORDING.set()
         try:
             settled_run(ROOT, lambda: run_gates(run, timeout, None))
         finally:
             RECORDING.clear()
-        return record(ROOT, groups, set(FAILED_GATES), OUTPUTS, run)
+        found = set(FAILED_GATES), OUTPUTS
+        if judged:
+            return judge_update(ROOT, judged, (groups, run), found)
+        return record(ROOT, groups, *found, run)
 
 
 def check_command(args: "Namespace") -> int:
