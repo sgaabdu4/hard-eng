@@ -39,8 +39,8 @@ Rule headers of the whole-project pass, recordable or never:
 
 - HE-NO-SWITCH-OFF: never — it holds secret-scan switch-offs (Gitleaks allowlists, security marks) next to other ones.
 - CI secret upload: never — about secrets.
-- CI mise token: never — about tokens.
 - Formal prover gate required, HE-COMMENT-LINES (markers and comment blocks), HE-NAMED-MARKDOWN, HE-LEAN-RULE-FILES, HE-LIVING-DOCS, HE-HOT-PATH (RLS auth calls), SQL schema invariant violation, Dead Python code, HE-ENV-CONFIG, E2E-CLEANUP, AI stacked retries, Backend query name missing from the schema, Silent drop of a failed reply, Clock in tests, Antigravity plugin MCP, HE-UI-SOURCE: recordable — old code findings with no secret.
+- CI mise token: recordable — a hit names a workflow step that lacks a token setting, never a token value, and waiting only risks a rate limit; it was on the never list until two sealed projects' empty PRs stopped on it.
 - "UI files found at …; add them to ui_paths": never — a setup step, not an old finding.
 
 ## Decisions + authorization
@@ -59,6 +59,7 @@ Authority: Autonomous — the user's order of 9 Dec 2026 in the brief ("Let hard
 - [ ] Logic: a rule that fails during the update plan stops it with one line naming the rule → `tests/test_debt_schedule.py::test_a_rule_that_fails_during_the_update_stops_it_with_its_name`.
 - [ ] Logic: recorded rule hits do not raise; a hit on an added line and an edited recorded line fail; a path with digits or brackets matches; a gone recorded line names `adopt` → `tests/test_debt_schedule.py`.
 - [ ] Logic: failing tests and secret headers are never recorded → `tests/test_debt_schedule.py`.
+- [ ] Logic: a mise step with no token is recorded as old → `tests/test_debt_schedule.py::test_a_mise_step_with_no_token_is_recorded_as_old`.
 - [ ] Logic: the full check runs the gates when rule findings exist and fails at the end with both (#1074) → `tests/test_rules_then_gates.py::test_the_full_check_runs_the_gates_when_rule_findings_exist`.
 - [ ] Logic: an update on a branch that already counted itself starts a schedule for all the lines it and a later adopt add → `tests/test_debt_schedule.py::test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines`.
 - [ ] Logic: adopt before the first commit of a new branch counts the PR; on a base branch whose tracked files are unchanged it counts none, even with untracked files → `tests/test_debt_schedule.py::test_adopt_drops_fixed_rule_lines_and_counts_the_pr`.
