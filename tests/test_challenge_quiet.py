@@ -53,7 +53,7 @@ def reviewer(directory: Path, name: str, script: str) -> None:
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(challenge, "TIMEOUT_SECONDS", 30)
     monkeypatch.setattr(challenge_quiet, "QUIET_SECONDS", 1)
-    monkeypatch.setattr(challenge, "WATCH_SECONDS", 0.2)
+    monkeypatch.setattr(challenge_quiet, "WATCH_SECONDS", 0.2)
     monkeypatch.setenv("CLAUDECODE", "1")
 
 
