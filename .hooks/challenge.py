@@ -11,7 +11,12 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from challenge_label import fresh_review, reviewed_by, same_model_text
+from challenge_label import (
+    counts_once,
+    fresh_review,
+    reviewed_by,
+    same_model_text,
+)
 from challenge_quiet import FAILURE_WORDS, WATCH_SECONDS, QuietQuota
 from change_size import size_verdict
 from models import (
@@ -473,6 +478,7 @@ def earlier_reviews(
                 not record["outcome"].startswith("not done")
                 and text.is_file()
                 and record["output"] not in seen
+                and not counts_once(root, record)
             ):
                 seen.add(record["output"])
                 found[commit] = (record["reviewer"], text.read_text(errors="replace"))
@@ -742,7 +748,8 @@ def covered_point(
         return start, None
     earlier = json.loads(path.read_text())
     complete = not earlier["outcome"].startswith("not done")
-    return start, (point if complete and earlier.get("covers") == point else None)
+    covers = complete and earlier.get("covers") == point
+    return start, (point if covers and not counts_once(root, earlier) else None)
 
 
 def unavailable(outcome: str, reviewer: str) -> bool:
