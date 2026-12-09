@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 import debt
@@ -376,6 +377,37 @@ def test_recorded_rule_hits_pass_and_new_or_edited_ones_fail(
     validate_suppressions(project, base, full=True)
     monkeypatch.setenv("CI", "true")
     assert "1 recorded rule lines are fixed" in refusal(project, base)
+
+
+def test_secret_env_config_findings_are_never_recorded(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import env_config_dotenv
+    import env_config_parity
+    import env_config_values
+    import whole_project
+    from env_config import ENV_CONFIG_HEADER
+
+    def found(data: dict[str, object]) -> list[str]:
+        leaves = env_config_values.flatten_json(data)
+        return env_config_parity.value_findings(
+            "production", "environments/production.json", leaves
+        )
+
+    (project / ".env").write_text("SECRET=1\n")
+    secret = found({"apiSecret": "sk_" + "live_" + "51HabcdefGHIJKLmnopQRSTuvwxYZ0123"})
+    secret += env_config_dotenv.dotenv_findings(project, [".env"], [], {".env"})[:1]
+    plain = found({"emptyStr": ""})
+    assert len(secret) == 3 and len(plain) == 1
+    kinds = [(ENV_CONFIG_HEADER, secret + plain)]
+    monkeypatch.setattr(whole_project, "whole_kinds", lambda *_: kinds)
+    assert debt_rules.rule_lines(project, None) == {
+        "HE-ENV-CONFIG": Counter([debt.DIGIT_RUN.sub("N", plain[0])])
+    }
+    updated(project)
+    assert debt_rules.recorded_rules(project, kinds, {}, None, True) == [
+        (ENV_CONFIG_HEADER, secret)
+    ]
 
 
 def test_secret_and_switch_off_rules_are_never_recorded(project: Path) -> None:
