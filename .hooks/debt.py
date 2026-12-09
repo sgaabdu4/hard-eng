@@ -152,9 +152,15 @@ def never_recorded(found: Counter[str]) -> int:
     return sum(count for line, count in found.items() if NEVER_FINDINGS.search(line))
 
 
-def debtable(found: Counter[str]) -> Counter[str]:
-    """The lines that may become debt: all but the zero-delay and next-frame findings, which the check keeps refusing."""
-    return Counter({l: n for l, n in found.items() if not NEVER_FINDINGS.search(l)})
+def debtable(found: Counter[str], ruff: bool) -> Counter[str]:
+    """The lines that may become debt: those the judge compares, but not the zero-delay and next-frame findings, which the check keeps refusing."""
+    return Counter(
+        {
+            l: n
+            for l, n in found.items()
+            if not NEVER_FINDINGS.search(l) and not advice(neutral(l), ruff)
+        }
+    )
 
 
 def recordable(gate: Gate) -> bool:
@@ -231,12 +237,16 @@ def without_fixes(command: list[str]) -> list[str]:
     return [*command[: tool + 2], "--no-fix", *command[tool + 2 :]]
 
 
+def advice(form: str, ruff: bool) -> bool:
+    """A code frame, summary or fix advice: output that shows a finding but is none."""
+    found = CODE_FRAME.match(form) or SUMMARY.match(form)
+    return bool(found or (ruff and RUFF_HINT.match(form)))
+
+
 def by_form(lines: Counter[str], ruff: bool = False) -> Counter[str]:
     forms: Counter[str] = Counter()
     for line, count in lines.items():
-        form = neutral(line)
-        advice = CODE_FRAME.match(form) or SUMMARY.match(form)
-        if not (advice or (ruff and RUFF_HINT.match(form))):
+        if not advice(form := neutral(line), ruff):
             forms[form] += count
     return forms
 
@@ -565,7 +575,8 @@ def recorded_gates(
             if key not in failed:
                 continue
             found = fingerprints(root, group, gate, outputs.get(key, ""))
-            current = debtable(found)
+            ruff = ruff_check(gate["command"]) >= 0
+            current = debtable(found, ruff)
             if (
                 not recordable(gate)
                 or not current
@@ -577,7 +588,6 @@ def recorded_gates(
                 continue
             left_out[key] = never_recorded(found)
             if old is not None:
-                ruff = ruff_check(gate["command"]) >= 0
                 kept = still_found(old.get(key, Counter()), current)
                 left_out[key] += (by_form(current, ruff) - by_form(kept, ruff)).total()
                 current = kept
