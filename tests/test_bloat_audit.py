@@ -582,3 +582,14 @@ def test_an_alias_import_in_the_repo_root_still_resolves_from_src(
         "web/page.ts": 'import { a } from "../src/a";\nexport const p = a;\n',
     }
     assert _test_only(files, tmp_path) == []
+
+
+def test_an_alias_import_reads_a_tsconfig_with_comments_and_trailing_commas(
+    tmp_path: Path,
+) -> None:
+    files = _alias_package(
+        '{\n  // paths\n  "compilerOptions": {\n    /* map */\n    "paths": {"@/*": ["lib/*"],},\n  },\n}\n'
+    )
+    files["packages/app/lib/b.ts"] = files.pop("packages/app/src/b.ts")
+    files["packages/app/lib/b.test.ts"] = files.pop("packages/app/src/b.test.ts")
+    assert _test_only(files, tmp_path) == []
