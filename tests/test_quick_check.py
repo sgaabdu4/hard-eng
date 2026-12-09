@@ -9,8 +9,8 @@ from typing import IO, cast
 import process_group
 import pytest
 from conftest import SOURCE, configure, gate
-from gate_choice import quick_groups
 from gate_config import Gate, Group
+from reports import quick_groups
 
 QUICK_ROLES = ("format", "lint", "types")
 SLOW_ROLES = ("complexity", "dead-code", "custom")
