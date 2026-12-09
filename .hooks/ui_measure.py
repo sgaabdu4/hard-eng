@@ -382,10 +382,10 @@ for (const [parent, members] of groups) {
     if (!visible(el)) continue;
     const [text, ...fills] = colourOf(el, getComputedStyle(el));
     for (const c of [text && pageInk.has(rgbKey(text)) ? "" : text, ...fills]) {
-      if (c && opaque(c) && hue(rgb(c)) !== null && !colours.has(rgbKey(c))) colours.set(rgbKey(c), name(el));
+      if (c && opaque(c) && hue(rgb(c)) !== null && !colours.has(rgbKey(c))) colours.set(rgbKey(c), { at: name(el), selector: selectorOf(el) });
     }
   }
-  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size, which: [...colours].slice(0, 8).map(([key, at]) => ({ colour: "rgb(" + key.replaceAll(",", ", ") + ")", at })) });
+  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size, which: [...colours].slice(0, 8).map(([key, shown]) => ({ colour: "rgb(" + key.replaceAll(",", ", ") + ")", ...shown })) });
   }
   if ([...parent.children].some((c) => !members.includes(c) && visible(c) && textOf(c))) continue;
   if (parent.querySelector("input:not([type=hidden]),select,textarea")) continue;
@@ -409,7 +409,6 @@ const beside = (r, br) => {
   return gap <= 24 && centre >= r.top - 4 && centre <= r.bottom + 4;
 };
 const labelled = (el) => ["aria-label", "aria-labelledby", "title"].some((a) => (el.getAttribute(a) || "").trim()) || (el.textContent || "").trim() !== "";
-const selectorOf = (el) => el.tagName.toLowerCase() + (el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
 const BUTTONS = "button,[role=button],input[type=button],input[type=submit]";
 const submitting = (el) => el.getAttribute("type") === "submit";
 const isControl = (e) => e.matches(BUTTONS + ",a[href],[tabindex],[onclick],label[for]") || getComputedStyle(e).cursor === "pointer" || textOf(e) !== "";

@@ -32,7 +32,7 @@ def test_a_near_edge_finding_names_both_elements_both_values_and_the_limit(
     assert first["edges"] == [322, 335]
     assert (first["with"], first["at"]) == ("All", "Row one")
     assert first["limit"] == [2, 16]
-    assert (first["with_selector"], first["selector"]) == ("button", "button")
+    assert (first["with_selector"], first["selector"]) == ("select", "button")
 
 
 def test_an_accent_colours_finding_names_each_colour_and_an_element_that_shows_it(

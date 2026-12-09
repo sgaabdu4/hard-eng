@@ -147,7 +147,7 @@ const pairStep = (entry, rep, group) => {
   }
   if (off >= AL.edge_max) return 0;
   const told = entry.told || (entry.told = new Map()), last = told.get(rep.base);
-  if (!last || !seenTogether(last, entry)) { told.set(rep.base, entry); report({ rule: "near-edge", group, edges: [round(rep.base), round(entry.v)], at: gist(entry.el), with: gist(rep.el), limit: [AL.edge_seen, AL.edge_max] }); }
+  if (!last || !seenTogether(last, entry)) { told.set(rep.base, entry); report({ rule: "near-edge", group, edges: [round(rep.base), round(entry.v)], at: gist(entry.el), selector: selectorOf(entry.el), with: gist(rep.el), with_selector: selectorOf(rep.el), limit: [AL.edge_seen, AL.edge_max] }); }
   return 2;
 };
 const LISTS = [], SPOTS = [];
@@ -445,7 +445,7 @@ for (const [owner, list] of leaves) {
     const stacked = z.t.top >= a.t.bottom - LIMITS.scale_px && overlapX(a.t, z.t) > 0;
     if (stacked && ["fontSize", "fontWeight", "color"].every((k) => a.s[k] === z.s[k])) {
       if (a.el.closest(ACTIONS) || z.el.closest(ACTIONS)) continue;
-      if (likeBuilt(owner)) report({ rule: "same-style-facts", at: gist(owner), lines: [gist(a.el), gist(z.el)], size: round(parseFloat(z.s.fontSize)), weight: Number(z.s.fontWeight), color: z.s.color });
+      if (likeBuilt(owner)) report({ rule: "same-style-facts", at: gist(owner), lines: [gist(a.el), gist(z.el)], selectors: [selectorOf(a.el), selectorOf(z.el)], size: round(parseFloat(z.s.fontSize)), weight: Number(z.s.fontWeight), color: z.s.color });
       break;
     }
   }

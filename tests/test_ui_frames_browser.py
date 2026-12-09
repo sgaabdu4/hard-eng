@@ -253,7 +253,16 @@ def test_a_frame_mount_off_the_text_edge_is_found(
     tmp_path: Path, site: str, browser: ModuleType, provider: str
 ) -> None:
     page = card_form(cross_site(provider), mount="margin-left:4px")
-    edge = {"rule": "near-edge", "group": "box", "edges": [24, 28], "at": "div"}
+    edge = {
+        "rule": "near-edge",
+        "group": "box",
+        "edges": [24, 28],
+        "at": "div",
+        "selector": "div",
+        "with": "Your card is charged once.",
+        "with_selector": "p",
+        "limit": [2, 16],
+    }
     assert measure_twice(tmp_path, site, browser, page, 3) == [[edge], [edge]]
 
 

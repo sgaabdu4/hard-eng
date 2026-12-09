@@ -22,6 +22,7 @@ GEOMETRY_RULES = (
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const firstChars = (text) => Array.from(text.slice(0, 60)).slice(0, 30).join("");
+const selectorOf = (el) => el.tagName.toLowerCase() + (el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
 const shownOf = memo(shown);
 const visible = (el) => !decorated(el) && shownOf(el);
 const tapBox = (el) => {
