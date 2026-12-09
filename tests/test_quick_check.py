@@ -8,6 +8,7 @@ from typing import IO, cast
 
 import process_group
 import pytest
+from command_words import direct
 from conftest import SOURCE, configure, gate
 from gate_config import Gate, Group
 from reports import quick_groups
@@ -171,6 +172,9 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
 
 SCAN = " ".join(FALLOW["command"])
 RUN = ["bun", "run", "check:fallow"]
+TESTS = "bun test --coverage"
+CHAIN_SCAN = "bun run scan"
+CHAIN = f"bun run test:coverage && {CHAIN_SCAN}"
 
 
 def scripts(**named: str) -> dict[str, str]:
@@ -265,27 +269,55 @@ def scripts(**named: str) -> dict[str, str]:
         ),
         pytest.param(scripts(**{"check:fallow": SCAN}), RUN, False, id="script"),
         pytest.param(
-            scripts(**{"check:fallow": f"bun test --coverage && {SCAN}"}),
+            scripts(**{"check:fallow": CHAIN, "test:coverage": TESTS, "scan": SCAN}),
             RUN,
             False,
-            id="script-after-tests",
-        ),
-        pytest.param(
-            scripts(**{"check:fallow": "bun run scan", "scan": SCAN}),
-            RUN,
-            False,
-            id="script-run-step",
+            id="script-chain",
         ),
         pytest.param(
             scripts(
                 **{
-                    "check:fallow": f"bun run test:coverage && {SCAN}",
-                    "test:coverage": "bun test --coverage",
+                    "check:fallow": f"bun --cwd=../site run test:coverage && {CHAIN_SCAN}",
+                    "scan": SCAN,
                 }
             ),
             RUN,
             False,
-            id="script-after-test-step",
+            id="script-chain-delegated-tests",
+        ),
+        pytest.param(
+            scripts(
+                **{
+                    "check:fallow": CHAIN,
+                    "test:coverage": TESTS,
+                    "scan": f"{SCAN} --coverage coverage/coverage-final.json",
+                }
+            ),
+            RUN,
+            True,
+            id="script-chain-flag",
+        ),
+        pytest.param(
+            scripts(
+                **{
+                    "check:fallow": CHAIN,
+                    "test:coverage": TESTS,
+                    "scan": "bun run deep",
+                    "deep": SCAN,
+                }
+            ),
+            RUN,
+            True,
+            id="script-chain-two-steps",
+        ),
+        pytest.param(
+            scripts(
+                **{"check:fallow": "bun run test:coverage && node scripts/scan.js"},
+                **{"test:coverage": TESTS},
+            ),
+            RUN,
+            True,
+            id="script-chain-unread",
         ),
         pytest.param(
             scripts(
@@ -301,18 +333,6 @@ def scripts(**named: str) -> dict[str, str]:
             True,
             id="script-settings-map",
         ),
-        pytest.param(
-            scripts(**{"check:fallow": "node scripts/fallow.js"}),
-            RUN,
-            True,
-            id="script-unread",
-        ),
-        pytest.param(
-            scripts(**{"check:fallow": "bun run a", "a": "bun run b", "b": SCAN}),
-            RUN,
-            True,
-            id="script-two-steps",
-        ),
         pytest.param({}, RUN, True, id="script-missing"),
     ],
 )
@@ -322,6 +342,7 @@ def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
     for name, text in files.items():
         (tmp_path / "web" / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "web" / name).write_text(text)
+    direct(command, tmp_path / "web")
     group: Group = {"path": "web", "checks": [{**FALLOW, "command": command}]}
     kept = quick_groups(tmp_path, [group], static=True)[0]["checks"]
     assert (kept == []) is left
