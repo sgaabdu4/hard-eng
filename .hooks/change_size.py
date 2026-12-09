@@ -279,19 +279,23 @@ def update_written(
     *,
     revision: str | None = None,
 ) -> set[str]:
-    """Paths a verified Hard Eng update in this branch wrote, scaffold and setup edits alike."""
+    """Paths a verified Hard Eng update in this branch wrote, scaffold and setup edits alike; CI's judge, not a setup plan, proves its debt record."""
     from update import maybe_installed, update_since, update_wrote
 
+    debt = names & {DEBT_FILE}
+    names = names - debt
     if not any(maybe_installed(name) for name in names):
         return set()
     if revision is not None:
         found = found or _revision_update_since(root, point, revision)
         if found is None:
             return set()
-        return _revision_update_written(root, point, names, found, revision)
-    if (found := found or update_since(root, point)) is None:
+        written = _revision_update_written(root, point, names, found, revision)
+    elif (found := found or update_since(root, point)) is None:
         return set()
-    return update_wrote(root, point, names, found)
+    else:
+        written = update_wrote(root, point, names, found)
+    return written | debt if written else written
 
 
 def update_only(root: Path, base: str, changed: set[str]) -> bool:
