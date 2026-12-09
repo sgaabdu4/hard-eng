@@ -38,13 +38,17 @@ def gated(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     return commit(root, "gates")
 
 
-def hop(root: Path) -> None:
+def marked(root: Path) -> None:
     changes = {debt.SOURCE_FILE: json.dumps({"revision": "b" * 40})}
     debt.updated_debt(root, changes)
     (root / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
     install(root, "b" * 40)
     pins(root, "2.0", "1.0")
     commit(root, "Update Hard Eng")
+
+
+def hop(root: Path) -> None:
+    marked(root)
     assert debt.record(root, GROUPS, set(), {}) == 0
     commit(root, "Record the old findings")
 
@@ -153,20 +157,14 @@ def test_an_update_whose_scan_is_recorded_in_its_own_commit_is_judged_as_an_upda
     project: Path, monkeypatch: pytest.MonkeyPatch, subject: str
 ) -> None:
     main = gated(project, monkeypatch)
-    changes = {debt.SOURCE_FILE: json.dumps({"revision": "b" * 40})}
-    debt.updated_debt(project, changes)
-    (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
-    install(project, "b" * 40)
-    pins(project, "2.0", "1.0")
-    commit(project, "Update Hard Eng")
+    marked(project)
     (project / "notes.txt").write_text("a fix to the checks\n")
     commit(project, "Fix the checks on the update branch")
-    scanned: dict[str, object] = {
-        "version": 1,
-        "schedules": [{"total": 1, "prs": 0}],
-        "gates": {"./ruff": LINE},
-        "rules": {},
-    }
+    assert debt.record(project, GROUPS, set(), {}) == 0
+    scanned = json.loads((project / debt.DEBT_FILE).read_text())
+    scanned["gates"] = {"./ruff": LINE}
+    tables = [*scanned["gates"].values(), *scanned["rules"].values()]
+    scanned["schedules"] = [{"total": sum(sum(t.values()) for t in tables), "prs": 0}]
     (project / debt.DEBT_FILE).write_text(json.dumps(scanned))
     commit(project, subject)
     assert debt_update.marked_update(project, main) is None
