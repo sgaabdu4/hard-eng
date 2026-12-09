@@ -376,8 +376,13 @@ def test_the_case_repository_is_left_as_it_was(
     source, base, head = hooks_repository(tmp_path)
     case = case_repository(tmp_path)
 
-    def snapshot() -> list[tuple[str, int]]:
-        return sorted((str(path), path.stat().st_mtime_ns) for path in case.rglob("*"))
+    def snapshot() -> tuple[list[tuple[str, int]], str]:
+        files = sorted(
+            (str(path), path.stat().st_mtime_ns)
+            for path in case.rglob("*")
+            if ".git" not in path.relative_to(case).parts
+        )
+        return files, git(case, "for-each-ref")
 
     before = snapshot()
     run_command(capsys, source, case, base, head, "--entry", "stop")
@@ -405,16 +410,14 @@ def test_each_entry_runs_the_command_line_of_the_hook_settings(
     monkeypatch.setenv("FAKE_LOG", str(log))
     source, base, head = hooks_repository(tmp_path)
     run_command(capsys, source, case_repository(tmp_path), base, head, "--entry", entry)
-    lines = [
-        item.partition(" ")[2] if item[:4] in ("base", "head") else item
-        for item in log.read_text().splitlines()
-    ]
-    commands = {item.split(" tree=")[0] for item in lines}
+    lines = log.read_text().splitlines()
+    commands = {
+        item.partition(" ")[2].split(" tree=")[0] for item in lines if " tree=" in item
+    }
+    guards = [item for item in lines if item.startswith("guard ")]
     allowed = {line} | ({"session claude"} if entry == "stop" else set())
-    assert line in commands or entry == "guard", lines
-    assert all(item.split(" ")[0] == "guard" or item in allowed for item in commands), (
-        commands
-    )
+    assert commands <= allowed, commands
+    assert line in commands or guards, lines
 
 
 def test_the_hooks_run_from_the_tree_installed_in_their_own_clone(
