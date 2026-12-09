@@ -3,7 +3,6 @@
 import ast
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -357,35 +356,13 @@ def test_a_dirty_capture_never_carries(tmp_path: Path) -> None:
     assert problem is not None and "not taken at the head" in problem
 
 
-@pytest.mark.parametrize(
-    "name", [".hooks/browser.py", ".hooks/ui_measure.py", ".hooks/tool_setup.py"]
-)
+@pytest.mark.parametrize("name", [".hooks/browser.py", ".hooks/ui_measure.py"])
 def test_a_taking_hook_change_refuses_the_carried_capture(
     tmp_path: Path, name: str
 ) -> None:
     root, _ = captured_then(tmp_path, {name: "x = 2\n"})
     problem = after_problem(root)
     assert problem is not None and name in problem
-
-
-@pytest.mark.parametrize("pin", ["PACKAGES", "RELEASE_AGE_SECONDS"])
-def test_a_browser_tool_pin_change_refuses_the_carried_capture(
-    tmp_path: Path, pin: str
-) -> None:
-    setup = SOURCE / ".hooks/tool_setup.py"
-    text = setup.read_text()
-    assert re.search(rf"(?m)^{pin}\b", text)
-    assert ".hooks/tool_setup.py" in capture_fresh.TAKING_FILES
-    root = ui_repo(tmp_path)
-    (root / ".hooks/tool_setup.py").write_text(text)
-    commit(root, "real tool setup")
-    write_capture(root)
-    change(
-        root,
-        {".hooks/tool_setup.py": re.sub(rf"(?m)^({pin}\b.*)$", r"\1  ", text, count=1)},
-    )
-    problem = after_problem(root)
-    assert problem is not None and ".hooks/tool_setup.py" in problem
 
 
 @pytest.mark.parametrize(
@@ -415,6 +392,7 @@ def test_a_bun_reach_change_keeps_the_carried_capture(tmp_path: Path) -> None:
 
 
 INSTALL_ONLY_HOOK_FILES = {".hooks/bun_reach.py"}
+ENGINE_PIN_HOOK_FILES = {".hooks/tool_setup.py"}
 CHECKOUT_STATE_HOOK_FILES = {
     ".hooks/capture_fresh.py",
     ".hooks/plans.py",
@@ -492,11 +470,15 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
         sys.modules.pop(name, None)
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert capture_threads() == threads
-    assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES | {
-        ".hooks/capture_fresh.py"
-    }
+    assert reached == (
+        set(capture_fresh.TAKING_FILES)
+        | INSTALL_ONLY_HOOK_FILES
+        | ENGINE_PIN_HOOK_FILES
+        | {".hooks/capture_fresh.py"}
+    )
     assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
     assert not INSTALL_ONLY_HOOK_FILES & capture_fresh.TAKING_FILES
+    assert not ENGINE_PIN_HOOK_FILES & capture_fresh.TAKING_FILES
     assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES
 
 

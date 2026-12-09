@@ -83,7 +83,10 @@ FINDING_RULES = {
         ("Least effort", "row-cue"),
         ("States", "blank-main frame-remount page-loading layout-shift"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
-        ("Widths", "overflow wrapped-label clipped-control clipped-chrome short-scroll-box"),
+        (
+            "Widths",
+            "overflow wrapped-label clipped-control clipped-chrome short-scroll-box",
+        ),
         ("Performance", "fetch-waterfall"),
     )
     for rule in rules.split()
@@ -959,6 +962,8 @@ def write_record(
     viewport_height: int = 0,
     steps: list[str] | None = None,
 ) -> Path:
+    from capture_fresh import engine_pins
+
     payload: dict[str, object] = {
         "image": image.name,
         "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
@@ -966,6 +971,7 @@ def write_record(
         "findings": findings,
         "route": recorded_route(route),
         **checkout_state(root),
+        "engine": engine_pins(),
     }
     if ring_boxes:
         payload["ring_boxes"] = list(ring_boxes)
