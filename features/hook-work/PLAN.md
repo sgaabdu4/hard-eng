@@ -1,6 +1,6 @@
 # One command that counts a hook change's work
 
-Status: Ready
+Status: Draft
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #1053
 Follow-up: None — one command replaces the timing scripts that builders wrote for each change.
 
@@ -45,7 +45,7 @@ Facts found while reading the code: `check` re-runs itself under `uv` when `yaml
 ## Decisions + authorization
 
 Blockers: Reviewer: Pending — the task owner starts the second reader and the review for this batch (common builder rules, step 5); a builder starts none.
-Handoff: Approval
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
@@ -64,7 +64,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [ ] The dispatcher runs the command → `tests/test_hook_work.py::test_the_dispatcher_runs_the_command`
 - [ ] Logic: the dispatcher branch adds no work to a hook start → N/A — counted, not a test: `hook-work --entry session --entry stop` on this branch against `origin/develop`; the output is under Verification
 - [ ] Logic: the command runs the four real entries on a real project → N/A — real runs, not tests; the outputs are under Verification
-- [ ] The text line points builders at the command with no net growth of the always-loaded text → `tests/test_skill_links.py` and `biome ci` on `.agents/skills`
+- [ ] The text line points builders at the command with no net growth of the always-loaded text → N/A — checked by command, not a test: `efficiency.md` is 21,359 bytes after and 21,364 before; `tests/test_skill_links.py` passes (14) and `biome ci` on `.agents/skills` passes; the Reader and the Claude judge case stay open because no `tests/agent_checks.py` case reads `efficiency.md`
 
 ## Baseline + execution
 
