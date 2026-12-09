@@ -28,7 +28,7 @@ Hard Eng blocks bad code instead of printing ignorable warnings:
 - **No switch-offs:** Inline suppressions, skipped or focused tests, retries, and weakened configs fail across all supported tools, Rust, Deno, and CI ([HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off)). Generated output and installed Hard Eng folders (`.hooks/`, `.agents/`, `.claude/`) stay exempt.
 - **Fix the root cause:** Known slow patterns ([HE-HOT-PATH](.agents/skills/he/references/requirements.md#he-hot-path)) and dragging builds or tests ([HE-SLOWNESS-BUG](.agents/skills/he/references/requirements.md#he-slowness-bug)) fail as bugs to fix first.
 - **Zero clutter, single-pass errors:** Multi-line comment blocks, `TODO`/`FIXME`/`HACK`/`XXX` comments ([HE-COMMENT-LINES](.agents/skills/he/references/requirements.md#he-comment-lines)), and unreferenced Markdown files ([HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown)) fail. Static, plan, and PR checks list every fault in one pass.
-- **Shrink-only debt:** An install or update records old findings in `hard-eng.debt.json`; each later PR fixes a tenth of them via `python3 .hooks/hard-eng.py adopt` ([HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only)).
+- **Shrink-only debt:** The install change, or `update-pr` in the update PR, records old findings in `hard-eng.debt.json`; each later PR fixes a tenth of them via `python3 .hooks/hard-eng.py adopt` ([HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only)).
 
 ## 1. Setup
 
