@@ -797,12 +797,12 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
 
 
 def sole_update(root: Path, base: str) -> bool:
-    """The change holds the Hard Eng update and nothing else, so it counts no PR."""
+    """The committed change holds the Hard Eng update and nothing else, so it counts no PR; a file a gate rewrote in the tree is no part of it."""
     from local_edits import setup_may_write
     from plans import _git_output
     from update import maybe_installed
 
-    names = _git_output(root, "diff", "--name-only", "--no-renames", base, "--")
+    names = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
     return all(
         name == DEBT_FILE or maybe_installed(name) or setup_may_write(name)
         for name in names.splitlines()
