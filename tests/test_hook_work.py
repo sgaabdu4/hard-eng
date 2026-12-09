@@ -9,6 +9,7 @@ from pathlib import Path
 
 import hook_work
 import pytest
+import update
 from conftest import SOURCE, commit, git, init
 
 FAKE_WORK = """
@@ -653,5 +654,22 @@ def test_the_dispatcher_runs_the_command() -> None:
         capture_output=True,
         text=True,
         check=True,
+    )
+    assert "--entry" in result.stdout
+
+
+def test_no_shipped_hook_file_is_the_hook_work_command() -> None:
+    shipped = update.scaffold_files(SOURCE)
+    assert not {name for name in shipped if name.endswith("hook_work.py")}
+    assert (SOURCE / "hook_work.py").is_file()
+
+
+def test_the_command_runs_from_the_repository_root() -> None:
+    result = subprocess.run(
+        [sys.executable, "hook_work.py", "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=SOURCE,
     )
     assert "--entry" in result.stdout
