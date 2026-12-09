@@ -36,6 +36,7 @@ LIMITS = {
     "blank_frames": 2,
     "remount_window_ms": 1000,
     "revisit_text_share": 0.5,
+    "scroll_box_share": 0.5,
 } | GEOMETRY_LIMITS
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
@@ -555,11 +556,7 @@ const reportedChrome = new Set();
 for (const el of document.body.querySelectorAll("*")) {
   if (!visible(el)) continue;
   const s = getComputedStyle(el);
-  if ((s.overflowY === "auto" || s.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 1) {
-    const first = [...el.children].find(visible);
-    const row = first ? first.getBoundingClientRect().height : 0;
-    if (el.clientHeight + 1 < row) found.push({ rule: "short-scroll-box", at: name(el), height: Math.round(el.clientHeight), row: Math.round(row), viewport: [innerWidth, innerHeight] });
-  }
+  shortScrollBox(el, s);
   if (s.position !== "fixed" && s.position !== "sticky") continue;
   const b = el.getBoundingClientRect();
   if (b.height < innerHeight * 0.5 || s.overflowY === "auto" || s.overflowY === "scroll") continue;

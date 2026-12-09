@@ -68,6 +68,17 @@ for (const [row, mark] of chosen) {
 """
 
 
+SCROLL_BOX_JS = r"""const shortScrollBox = (el, s) => {
+  if ((s.overflowY !== "auto" && s.overflowY !== "scroll") || el.scrollHeight <= el.clientHeight + 1 || el.clientHeight >= innerHeight * LIMITS.scroll_box_share) return;
+  let host = el;
+  for (let n = 0; n < 4 && host.children.length === 1; n++) host = host.children[0];
+  if (host.tagName === "TABLE" && host.tBodies.length) host = host.tBodies[0];
+  const rows = [...host.children].filter(visible);
+  if (rows.length < 2 || rows.some((r) => r.tagName !== rows[0].tagName)) return;
+  const row = rows[0].getBoundingClientRect().height;
+  if (el.clientHeight + 1 < row) found.push({ rule: "short-scroll-box", at: name(el), height: Math.round(el.clientHeight), row: Math.round(row), viewport: [innerWidth, innerHeight] });
+};
+"""
 ROW_CUE_JS = r"""const cueGlyph = /[›»>→⟩❯▸▶]\s*$/;
 const opensOf = (action, row) => {
   const to = (action.getAttribute("aria-controls") || "").split(/\s+/).map((id) => document.getElementById(id)).find((t) => t && !row.contains(t));
@@ -104,5 +115,6 @@ def row_script() -> str:
         CHOSEN_ROW_JS.replace("ROWS_JSON", json.dumps(ROWS)).replace(
             "MARKED_JSON", json.dumps(MARKED)
         )
+        + SCROLL_BOX_JS
         + ROW_CUE_JS
     )
