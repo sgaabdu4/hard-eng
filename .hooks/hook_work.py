@@ -191,7 +191,11 @@ def build_clone(
     git(clone, "checkout", "-q", "--detach", base)
     install(clone, tree)
     git(clone, "branch", "-f", branch, "HEAD")
-    git(clone, "update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+    remote = clone.parent / f"{clone.name}-remote.git"
+    git(clone.parent, "init", "-q", "--bare", "-b", branch, str(remote))
+    git(clone, "push", "-q", str(remote), f"HEAD:refs/heads/{branch}")
+    git(clone, "remote", "set-url", "origin", str(remote))
+    git(clone, "fetch", "-q", "origin")
     git(clone, "remote", "set-head", "origin", branch)
     git(clone, "switch", "-q", "-c", "hook-work")
     if before_change:
