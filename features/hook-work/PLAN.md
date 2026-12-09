@@ -1,6 +1,6 @@
 # One command that counts a hook change's work
 
-Status: Draft
+Status: Ready
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #1053
 Follow-up: None — one command replaces the timing scripts that builders wrote for each change.
 
@@ -45,7 +45,7 @@ Facts found while reading the code: `check` re-runs itself under `uv` when `yaml
 ## Decisions + authorization
 
 Blockers: Reviewer: Pending — the task owner starts the second reader and the review for this batch (common builder rules, step 5); a builder starts none.
-Handoff: Clarification
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
