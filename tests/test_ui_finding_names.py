@@ -1,0 +1,62 @@
+"""A measure finding names each element it compares, the values and the limit, so no one reads the Hard Eng source to learn why a rule fired."""
+
+from pathlib import Path
+from types import ModuleType
+from typing import cast
+
+from measure_pages import (
+    REPRO_SCALE,
+    found,
+    measure_html,
+    measure_page_text,
+    repro_page,
+)
+from test_ui_accent_block import badge, screen, tile
+from test_ui_quality import pair
+from test_ui_row_buttons_browser import FILTER
+
+BORDERED = (
+    '<button style="display:block;width:calc(100% - 13px);margin-left:13px;padding:8px 12px;'
+    'border:1px solid #ccc;background:none;font:inherit;text-align:left"><span>Row one</span></button>'
+)
+
+
+def test_a_near_edge_finding_names_both_elements_both_values_and_the_limit(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(FILTER.format(rows=BORDERED * 2))
+    record = measure_page_text(
+        tmp_path, site, browser, page, width=1280, design=REPRO_SCALE
+    )
+    [first, *_] = found(record, "near-edge")
+    assert first["edges"] == [322, 335]
+    assert (first["with"], first["at"]) == ("All", "Row one")
+    assert first["limit"] == [2, 16]
+
+
+def test_an_accent_colours_finding_names_each_colour_and_an_element_that_shows_it(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = screen(
+        f"<div><p style='margin:0'>Rent due</p>{badge('#b00')}{tile(22, '#060')}"
+        f"{pair('#00b', 'transparent')}</div>"
+    )
+    record = measure_html(tmp_path, site, browser, body)
+    [finding] = found(record, "accent-colours")
+    which = cast(list[dict[str, str]], finding["which"])
+    assert len(which) == finding["colours"]
+    assert {"rgb(187, 0, 0)", "rgb(0, 102, 0)", "rgb(0, 0, 187)"} <= {
+        item["colour"] for item in which
+    }
+    assert all(item["at"] for item in which)
+
+
+def test_a_same_style_finding_names_the_two_lines(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<table><tr><td><div>Fix the build</div><div>Due Monday</div></td></tr></table>"
+    )
+    css = "td{padding:4px 0;vertical-align:top}"
+    [item] = found(measure_html(tmp_path, site, browser, body, css), "same-style-facts")
+    assert item["lines"] == ["Fix the build", "Due Monday"]
