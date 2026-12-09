@@ -37,6 +37,7 @@ type JsonObject = dict[str, JsonValue]
 
 ALL_ZERO_OBJECT_ID = re.compile(r"0{40}|0{64}")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
+DEBT_FILE = "hard-eng.debt.json"
 
 
 def json_layout(root: Path) -> tuple[str, int, int]:
@@ -503,6 +504,13 @@ def packages_for(
     for name in sorted(names):
         if runs_checks(root, base, name):
             return f"{name} changes how every package is checked."
+        if name == DEBT_FILE:
+            from debt import changed_gate_paths
+
+            if (paths := changed_gate_paths(root, base)) is None:
+                return f"{name} cannot be read."
+            selected.update(paths & set(by_path))
+            continue
         consumers = {
             path
             for path, prefixes in inputs.items()

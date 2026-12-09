@@ -56,28 +56,96 @@ def project(repository: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def updated(root: Path) -> dict[str, str]:
     changes = {SOURCE_FILE: json.dumps({"revision": NEW})}
-    assert debt.updated_debt(root, changes) == []
-    (root / debt.DEBT_FILE).write_text(changes.get(debt.DEBT_FILE, ""))
+    debt.updated_debt(root, changes)
+    (root / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
     install(root, NEW)
     return changes
 
 
-def test_an_update_records_the_rule_findings_of_the_code_it_updates(
-    project: Path,
+def adopted(root: Path) -> None:
+    updated(root)
+    assert debt.record(root, [], set(), {}) == 0
+
+
+def test_an_update_marks_the_record_pending_and_scans_nothing(
+    project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import whole_project
+
+    def scan(*_: object) -> list[tuple[str, list[str]]]:
+        raise AssertionError("the update scanned the project")
+
     base = git(project, "rev-parse", "HEAD")
     same = {SOURCE_FILE: json.dumps({"revision": OLD})}
-    assert debt.updated_debt(project, same) == []
+    debt.updated_debt(project, same)
     assert debt.DEBT_FILE not in same
-    updated(project)
+    with monkeypatch.context() as patched:
+        patched.setattr(whole_project, "whole_kinds", scan)
+        updated(project)
+    record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
+    assert (record.pending, record.rules, record.gates) == (True, {}, {})
+    assert record.schedules == []
+    commit(project, "Update Hard Eng")
+    debt.require_shrink(project, base)
+    validate_whole_project(project)
+    assert debt.record(project, [], set(), {}) == 0
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
     assert record.rules == {
         MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}
     }
-    assert (record.schedules, record.gates) == ([(2, 0)], {})
-    commit(project, "Update Hard Eng")
-    debt.require_shrink(project, base)
-    validate_whole_project(project)
+    assert (record.pending, record.schedules) == (False, [(2, 0)])
+
+
+def test_the_first_pr_after_an_update_records_the_old_findings(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    updated(project)
+    update = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "work")
+    (project / "notes.txt").write_text("one line\n")
+    commit(project, "one line")
+    debt.require_shrink(project, update, full=False)
+    validate_suppressions(project, update, full=True)
+    monkeypatch.setenv("CI", "true")
+    assert "2 old rule findings wait for their record" in refusal(project, update)
+    page = project / "app/blog/[slug]/page2.py"
+    page.write_text(page.read_text() + "value9 = 9  # TODO fix\n")
+    assert "page2.py:3 holds a TODO marker" in refusal(project, update)
+    marked(project, "app/blog/[slug]/page2.py", 2)
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 0)]
+    commit(project, "record the old findings")
+    debt.require_shrink(project, update)
+    validate_suppressions(project, update, full=True)
+    page.write_text(page.read_text() + "value9 = 9  # TODO fix\n")
+    assert "page2.py:3 holds a TODO marker" in refusal(project, update)
+
+
+def test_only_packages_whose_gate_lines_changed_are_affected(project: Path) -> None:
+    gates = {"apps/web/lint": {"a.ts:N bad": 2}, "./tests": {"b.py:N bad": 1}}
+    record = {"version": 1, "gates": gates, "rules": {}}
+    (project / debt.DEBT_FILE).write_text(json.dumps(record))
+    base = commit(project, "record")
+    assert debt.changed_gate_paths(project, base) == set()
+    gates["apps/web/lint"] = {"a.ts:N bad": 1}
+    (project / debt.DEBT_FILE).write_text(json.dumps(record))
+    assert debt.changed_gate_paths(project, base) == {"apps/web"}
+    (project / debt.DEBT_FILE).write_text("<<<<<<< ours\n")
+    assert debt.changed_gate_paths(project, base) is None
+
+
+def test_a_pending_mark_outside_an_update_is_refused(project: Path) -> None:
+    recorded(project, 2, 2, 0)
+    base = commit(project, "record")
+    path = project / debt.DEBT_FILE
+    path.write_text(
+        path.read_text().replace('{"version": 1', '{"version": 1, "pending": true')
+    )
+    (project / "work.txt").write_text("other work\n")
+    commit(project, "mark")
+    for full in (False, True):
+        with pytest.raises(ValueError, match="only a Hard Eng update marks"):
+            debt.require_shrink(project, base, full=full)
 
 
 def test_an_ordinary_change_cannot_add_the_debt_file(project: Path) -> None:
@@ -133,18 +201,25 @@ def test_an_update_during_the_schedule_starts_a_schedule_for_its_lines(
 ) -> None:
     recorded(project, 7, 10, 3)
     base = commit(project, "record")
-    updated(project)
-    assert schedules(project) == [(10, 3), (2, 0)]
+    changes = updated(project)
+    again = {SOURCE_FILE: json.dumps({"revision": "c" * 40})}
+    debt.updated_debt(project, again)
+    assert again[debt.DEBT_FILE] == changes[debt.DEBT_FILE]
+    record = debt.parse(json.loads(changes[debt.DEBT_FILE]))
+    assert (record.pending, record.schedules, record.lines()) == (True, [(10, 3)], 7)
     debt.require_shrink(project, base)
-    (project / debt.DEBT_FILE).write_text(
-        (project / debt.DEBT_FILE).read_text().replace('"prs": 3', '"prs": 4')
-    )
+    path = project / debt.DEBT_FILE
+    path.write_text(changes[debt.DEBT_FILE].replace('"prs": 3', '"prs": 4'))
     with pytest.raises(ValueError, match="keeps each schedule and starts one"):
         debt.require_shrink(project, base)
+    path.write_text(changes[debt.DEBT_FILE])
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(10, 3), (2, 0)]
+    debt.require_shrink(project, base)
 
 
 def test_adopt_drops_fixed_rule_lines_and_counts_the_pr(project: Path) -> None:
-    updated(project)
+    adopted(project)
     commit(project, "Update Hard Eng")
     (project / "build.log").write_text("left by a tool\n")
     assert debt.record(project, [], set(), {}) == 0
@@ -174,7 +249,7 @@ def refusal(root: Path, base: str) -> str:
 def test_recorded_rule_hits_pass_and_new_or_edited_ones_fail(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    updated(project)
+    adopted(project)
     base = commit(project, "Update Hard Eng")
     validate_suppressions(project, base, full=True)
     page = project / "app/blog/[slug]/page2.py"
@@ -195,6 +270,9 @@ def test_secret_and_switch_off_rules_are_never_recorded(project: Path) -> None:
     (project / "src").mkdir()
     (project / "src/off.py").write_text("import os  # noqa: F401\n")
     updated(project)
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        validate_whole_project(project)
+    assert debt.record(project, [], set(), {}) == 0
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
     assert set(record.rules) == {MARKER}
     rules = json.loads((project / debt.DEBT_FILE).read_text())
@@ -212,7 +290,7 @@ def test_a_mise_step_with_no_token_is_recorded_as_old(project: Path) -> None:
         "    steps:\n      - run: mise install\n"
     )
     commit(project, "old workflow")
-    updated(project)
+    adopted(project)
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
     assert sum(record.rules["CI mise token"].values()) == 1
     commit(project, "Update Hard Eng")
@@ -250,7 +328,7 @@ def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
 def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     project: Path,
 ) -> None:
-    updated(project)
+    adopted(project)
     commit(project, "Update Hard Eng")
     marked(project, "src/later.py", 5)
     commit(project, "code a later release judges")
@@ -260,11 +338,11 @@ def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     assert debt.record(project, [], set(), {}) == 0
     commit(project, "count the PR")
     changes = {SOURCE_FILE: json.dumps({"revision": "c" * 40})}
-    assert debt.updated_debt(project, changes) == []
+    debt.updated_debt(project, changes)
     (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
     install(project, "c" * 40)
     commit(project, "Update Hard Eng again")
-    assert schedules(project) == [(2, 1), (5, 0)]
+    assert schedules(project) == [(2, 1)]
     lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
     output = {"./lint": "a.py:1:1: F1 bad\n"}
     group: Group = {"path": ".", "checks": [lint]}
@@ -277,7 +355,7 @@ def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
 def test_a_ci_scan_with_an_unrelated_change_keeps_the_record(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    updated(project)
+    adopted(project)
     base = commit(project, "Update Hard Eng")
     (project / "notes.txt").write_text("unrelated\n")
     monkeypatch.setenv("CI", "true")
@@ -365,29 +443,9 @@ def test_an_update_late_in_the_schedule_asks_a_tenth_of_its_own_lines(
     debt.require_shrink(project, update)
 
 
-def test_a_rule_that_fails_during_the_update_stops_it_with_its_name(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import real_clock
-
-    def broken(*_: object) -> list[str]:
-        raise RuntimeError("cannot read the test files")
-
-    (project / "tests").mkdir()
-    (project / "tests/test_day.py").write_text("def test_day() -> None:\n    pass\n")
-    monkeypatch.setattr(real_clock, "clock_hits", broken)
-    changes = {SOURCE_FILE: json.dumps({"revision": NEW})}
-    with pytest.raises(ValueError) as stopped:
-        debt.updated_debt(project, changes)
-    assert str(stopped.value) == (
-        "Hard Eng could not record this project's old findings: the rule "
-        "real_clock_kinds raised RuntimeError: cannot read the test files"
-    )
-
-
 def test_adopt_with_no_known_base_keeps_the_running_schedules(project: Path) -> None:
     git(project, "branch", "-M", "trunk")
-    updated(project)
+    adopted(project)
     path = project / debt.DEBT_FILE
     path.write_text(path.read_text().replace('"prs": 0', '"prs": 3'))
     commit(project, "Update Hard Eng")
@@ -400,7 +458,7 @@ def test_two_prs_from_one_base_both_count_after_a_rebase(project: Path) -> None:
         marked(project, name, 1)
     commit(project, "more old markers")
     git(project, "switch", "-qc", "update")
-    updated(project)
+    adopted(project)
     commit(project, "Update Hard Eng")
     git(project, "switch", "-q", "main")
     git(project, "merge", "-q", "--ff-only", "update")

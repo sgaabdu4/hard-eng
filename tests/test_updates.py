@@ -153,6 +153,7 @@ def test_update_commits_only_scaffold_and_preserves_index(
     )
     assert changed == {
         update.SOURCE_FILE,
+        update.DEBT_FILE,
         ".agents/skills/he/references/workflow.md",
         ignored,
     }
