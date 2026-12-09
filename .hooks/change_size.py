@@ -865,7 +865,7 @@ def judged_plans(
         or [
             path
             for path in paths
-            if plan_status(path.read_text()) not in {None, "Complete"}
+            if changed and plan_status(path.read_text()) not in {None, "Complete"}
         ],
     )
 

@@ -933,3 +933,18 @@ def test_a_submodule_pointer_that_the_branch_moved_still_needs_a_plan(
     git(repository / SOURCE_PATH, "checkout", "-q", second)
     commit(repository, "pin the second commit")
     assert not change_size.size_verdict(repository)[0]
+
+
+def test_a_change_with_no_files_judges_no_open_plan(
+    repository: Path, completed_plan: str
+) -> None:
+    ready = completed_plan.replace("Status: Complete", "Status: Ready")
+    old = ready.replace("Same cause: N/A — fixture command, not a fix.\n", "")
+    (repository / "PLAN.md").write_text(old)
+    released_branch(repository)
+    base = git(repository, "rev-parse", "HEAD")
+    validate_plans(repository, base)
+    new_file(repository)
+    commit(repository, "big code change")
+    with pytest.raises(ValueError, match="Same cause"):
+        validate_plans(repository, base)
