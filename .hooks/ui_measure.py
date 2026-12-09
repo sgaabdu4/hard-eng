@@ -195,7 +195,7 @@ const pageText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerTex
 const frameText = [...framed].filter((el) => !framed.has(el.parentElement));
 const dropPart = (text, part) => { const label = part.innerText, at = label ? text.indexOf(label) : -1; return at < 0 ? text : text.slice(0, at) + text.slice(at + label.length).replace(/^\\n+/, ""); };
 const shownText = frameText.length ? (el) => frameText.reduce((text, part) => (el.contains(part) ? dropPart(text, part) : text), pageText(el)) : pageText;
-const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
+const name = (el) => firstChars(hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()));
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^(["']).+\\1$/.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
@@ -216,7 +216,7 @@ const inSentence = (el) => {
   }
   return false;
 };
-const factName = (el) => hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()).slice(0, 30);
+const factName = (el) => firstChars(hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()));
 const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
 const pageBar = (bar) => {
   if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
@@ -364,7 +364,7 @@ for (const members of linked.values()) {
     if (label) seenLabels.set(label, (seenLabels.get(label) || 0) + 1);
   }
   for (const [label, count] of seenLabels) {
-    if (count > 1) found.push({ rule: "duplicate-buttons", at: hide(label).slice(0, 30), count });
+    if (count > 1) found.push({ rule: "duplicate-buttons", at: firstChars(hide(label)), count });
   }
   if (members.some((m) => buttonLinks.has(m))) compared(members);
 }
@@ -802,7 +802,7 @@ for (const el of controls) {
   }
   const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
   const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
-  const fact = { at, to: hide(best.text.replace(/\\s+/g, " ").trim()).slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
+  const fact = { at, to: firstChars(hide(best.text.replace(/\\s+/g, " ").trim())), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
   const key = JSON.stringify(fact);
   if (!seenReach.has(key)) { seenReach.add(key); reach.push(fact); }
 }

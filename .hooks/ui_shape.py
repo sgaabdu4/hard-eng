@@ -21,6 +21,7 @@ GEOMETRY_RULES = (
 )
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
+const firstChars = (text) => Array.from(text.slice(0, 60)).slice(0, 30).join("");
 const shownOf = memo(shown);
 const visible = (el) => !decorated(el) && shownOf(el);
 const tapBox = (el) => {
@@ -44,7 +45,7 @@ const gist = (el) => {
   let n = walker.nextNode();
   for (let i = 0; n && i < 20; i++, n = walker.nextNode()) {
     const t = framed.has(n.parentElement) ? "" : n.nodeValue.trim();
-    if (t) return hide(t.replace(/\s+/g, " ")).slice(0, 30);
+    if (t) return firstChars(hide(t.replace(/\s+/g, " ")));
   }
   return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
