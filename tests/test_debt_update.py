@@ -44,8 +44,8 @@ def answers(value: bool) -> Callable[..., bool]:
     return answer
 
 
-def no_refusal(_root: Path) -> None:
-    return None
+def marked_tip(_root: Path) -> tuple[str | None, bool]:
+    return None, True
 
 
 def update_branch(root: Path, scan: str, marked_base: bool = False) -> str:
@@ -114,7 +114,7 @@ def test_a_scan_that_fails_or_runs_too_long_leaves_the_update_branch_unpushed(
     def no_lease(*_: object) -> tuple[str | None, bool]:
         raise AssertionError("the update branch was leased for a push")
 
-    monkeypatch.setattr(update_pr, "tip_refusal", no_refusal)
+    monkeypatch.setattr(update_pr, "tip_refusal", marked_tip)
     monkeypatch.setattr(update_pr, "replaceable_remote", no_lease)
     assert update_pr.push_lease(repository, "main", True) == (None, False)
     assert git(repository, "rev-parse", BRANCH) == tip

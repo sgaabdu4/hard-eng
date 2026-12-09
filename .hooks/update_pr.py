@@ -214,9 +214,14 @@ def load_refusal(tree: Path) -> str | None:
     return None
 
 
-def tip_refusal(root: Path) -> str | None:
+def tip_refusal(root: Path) -> tuple[str | None, bool]:
+    """The new release's load refusal on the update branch tip, and whether that tip holds the waiting mark, from one fixed-size read."""
     with candidate_worktree(root, f"refs/heads/{UPDATE_BRANCH}") as tip:
-        return load_refusal(tip)
+        mark, head = tip / DEBT_FILE, b""
+        if mark.is_file():
+            with mark.open("rb") as handle:
+                head = handle.read(len(WAITING_HEAD))
+        return load_refusal(tip), head == WAITING_HEAD.encode()
 
 
 def fix_steps(root: Path) -> str:
@@ -423,13 +428,14 @@ def record_waiting(root: Path) -> bool:
 
 
 def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool]:
-    if check_tip and (refusal := tip_refusal(root)) is not None:
+    refusal, marked = tip_refusal(root) if check_tip else (None, True)
+    if refusal is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
             f"{refusal}. {fix_steps(root)}"
         )
         return None, False
-    if not record_waiting(root):
+    if marked and not record_waiting(root):
         return None, False
     return replaceable_remote(root, base)
 
