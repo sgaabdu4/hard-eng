@@ -46,6 +46,50 @@ def on_added(hit: str, places: dict[str, set[int]]) -> bool:
     return False
 
 
+def own_place(hit: str) -> bool:
+    first = hit.split(maxsplit=1)[0] if hit[:1].strip() else ""
+    return any(part[:1].isdigit() or part == "N" for part in first.split(":")[1:])
+
+
+def top_lists(text: str) -> list[tuple[int, int]]:
+    spans, depth, start = [], 0, 0
+    for at, char in enumerate(text):
+        if char == "(":
+            start = at if not depth else start
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+            if not depth:
+                spans.append((start, at))
+    return spans
+
+
+def members(hit: str) -> tuple[str, list[str]]:
+    """A hit with no place of its own that lists its members, such as copies, in its one bracketed list: its text without them, and the members."""
+    spans = top_lists(hit) if "(" in hit and not own_place(hit) else []
+    if len(spans) != 1:
+        return hit, []
+    start, end = spans[0]
+    inside, parts, depth, last = hit[start + 1 : end], [], 0, 0
+    for at, char in enumerate(inside):
+        depth += (char == "(") - (char == ")")
+        if not depth and inside.startswith(", ", at):
+            parts.append(inside[last:at])
+            last = at + 2
+    if not parts:
+        return hit, []
+    return f"{hit[:start]}(...){hit[end + 1 :]}", [*parts, inside[last:]]
+
+
+def old_count(hit: str, places: dict[str, set[int]]) -> tuple[str, int, int]:
+    """The recorded text of a hit, how many of its findings are old and how many it holds: one per member, so a rename keeps the key and a partial fix shrinks it."""
+    line, listed = members(hit)
+    if not listed:
+        return hit, int(not on_added(hit, places)), 1
+    old = sum(not on_added(member, places) for member in listed)
+    return line, old, len(listed)
+
+
 def added_places(root: Path, base: str) -> dict[str, set[int]]:
     from comments import diff_base, diff_lines
 
@@ -62,13 +106,10 @@ def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
     lines: dict[str, Counter[str]] = {}
     for header, hits in whole_kinds(root):
         key = rule_key(header)
-        kept = [
-            DIGIT_RUN.sub("N", hit)
-            for hit in hits
-            if not on_added(hit, places) and not never_recorded(key, hit)
-        ]
-        if kept:
-            lines.setdefault(key, Counter()).update(kept)
+        for hit in hits:
+            line, count, _ = old_count(hit, places)
+            if count and not never_recorded(key, hit):
+                lines.setdefault(key, Counter())[DIGIT_RUN.sub("N", line)] += count
     return lines
 
 
@@ -93,14 +134,16 @@ def recorded_rules(
         free = available.get(key := rule_key(header), Counter())
         new = []
         for hit in hits:
-            if never_recorded(key, hit) or on_added(hit, places):
+            line, old, need = old_count(hit, places)
+            if never_recorded(key, hit) or old < need:
                 new.append(hit)
             elif record.pending:
                 continue
-            elif free[form := rule_form(hit)]:
-                free[form] -= 1
             else:
-                new.append(hit)
+                taken = min(free[form := rule_form(line)], need)
+                free[form] -= taken
+                if taken < need:
+                    new.append(hit)
         left.append((header, new))
     if record.pending:
         return left
