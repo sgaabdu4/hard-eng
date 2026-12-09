@@ -3,6 +3,7 @@
 import ast
 import subprocess
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 from command_words import tool_name
@@ -11,6 +12,8 @@ from gate_config import DEBT_FILE, Gate, Group, config_groups, parse_config
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
 UPDATE_SCAN_SECONDS = 1800
+LATE: list[tuple[Path, str]] = []
+AFTER_RUN: list[bool] = []
 
 
 def pins(text: str | None) -> dict[str, str]:
@@ -119,6 +122,51 @@ def update_run(
     return kept
 
 
+def judge_later(root: Path, base: str) -> bool:
+    """With no scaffold proof the check runs its gates first; the judge then takes the findings of the changed gates that run held."""
+    from debt import RAN
+
+    RAN.clear()
+    LATE[:] = [(root, base)]
+    return False
+
+
+def judged_late(
+    adopt: Callable[..., int],
+    failed: list[str],
+    shard: str | None,
+    root: Path,
+    base: str | None,
+) -> bool:
+    """The deferred judge of this check's update PR, after its own run and never in a numbered test shard; the check reports its own failed gates."""
+    asked, LATE[:] = LATE[:], []
+    if str(shard).isdecimal() or asked != [(root, base)]:
+        return False
+    kept = list(failed)
+    AFTER_RUN.append(True)
+    try:
+        return bool(adopt(judged=base))
+    finally:
+        AFTER_RUN.clear()
+        failed[:] = kept
+
+
+def unrun(run: list[Group]) -> list[Group]:
+    """The gates a deferred judge still runs: the check's own run already ran the others."""
+    from debt import RAN
+
+    if not AFTER_RUN:
+        return run
+    left = []
+    for group in run:
+        checks = [
+            g for g in group["checks"] if f"{group['path']}/{g['name']}" not in RAN
+        ]
+        if any(gate.get("role") != "lockfiles" for gate in checks):
+            left.append({**group, "checks": checks})
+    return left
+
+
 def flat(record: Record) -> Counter[tuple[str, str, str]]:
     return Counter(
         {
@@ -137,8 +185,10 @@ def judge_update(
     found: tuple[set[str], dict[str, str]],
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree."""
-    from debt import derived
+    from debt import RAN, derived
 
+    if AFTER_RUN:
+        found = found[0] | {key for key, failed in RAN.items() if failed}, found[1]
     start = base_record(root, base) or Record({}, {}, [])
     current = load_record(root) or Record({}, {}, [])
     problems = []

@@ -630,24 +630,20 @@ def check_lock(root: Path) -> Generator[IO[str]]:
 
 def proven_elsewhere(base: str | None, quick: bool = False, judge: bool = True) -> bool:
     """A merged PR or verified upstream release already proved this change; with `judge` off, CI's impact step leaves an update's debt record to a later judge."""
+    from debt_update import judge_later
     from update import check_scaffold_update
 
     if base is None:
         return False
     if is_ci_env():
-        from ci_usage import reused_pull_request
+        from ci_usage import reused_check
 
-        if head := reused_pull_request(ROOT, base):
-            print(
-                f"Commit {head} passed the required checks and covers this change; "
-                "not repeating them.",
-                flush=True,
-            )
+        if reused_check(ROOT, base):
             return True
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
     if quick or not judge or not judged_update(ROOT, base):
         return proven
-    return not adopt(judged=base) and proven
+    return not adopt(judged=base) if proven else judge_later(ROOT, base)
 
 
 @keeping("freshness")
@@ -756,6 +752,7 @@ def check(
         timeout = timeout or gate_budget(ROOT)
         import change_size
         from debt import checked_rules, refused_at_end
+        from debt_update import judged_late
 
         if verify_plan:
             plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
@@ -771,6 +768,7 @@ def check(
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
         failed |= refused_at_end(rules[1])
+        failed |= judged_late(adopt, FAILED_GATES, shard, ROOT, base)
         save_installed(lock, installed, ROOT)
         failed |= verify_plan and change_size.plan_skips(
             ROOT, base, groups, int(started)
@@ -855,19 +853,19 @@ def deliver(args: "Namespace") -> int:
 def adopt(update: bool = False, judged: str | None = None) -> int:
     """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR. `judged`: CI derives an update PR's record again from that base."""
     from debt import record, settled_run
-    from debt_update import judge_update, update_run
+    from debt_update import AFTER_RUN, judge_update, unrun, update_run
     from gate_config import load_groups
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
-    with check_lock(ROOT):
+    with nullcontext() if AFTER_RUN else check_lock(ROOT):
         groups = load_groups(ROOT)
         run = update_run(ROOT, groups, judged) if update or judged else groups
         timeout = gate_times.gate_budget(ROOT)
         provision_tools(ROOT, run, timeout)
         RECORDING.set()
         try:
-            settled_run(ROOT, lambda: run_gates(run, timeout, None))
+            settled_run(ROOT, lambda: run_gates(unrun(run), timeout, None))
         finally:
             RECORDING.clear()
         found = set(FAILED_GATES), OUTPUTS
