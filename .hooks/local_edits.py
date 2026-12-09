@@ -116,6 +116,7 @@ SETUP_ROOT_FILES = frozenset(
         ".agents/mcp_config.json",
         ".codex/config.toml",
         "scripts/local-stack.sh",
+        "hard-eng.debt.json",
     }
 )
 
