@@ -318,13 +318,19 @@ def test_every_entry_runs_on_both_sides_with_the_same_exit_code(
 
 
 @pytest.mark.parametrize(
-    ("base", "head", "control", "inside"),
-    [(10.0, 9.0, 10.2, True), (10.0, 11.5, 11.9, True), (10.0, 12.0, 11.9, False)],
+    ("bases", "heads", "controls", "inside"),
+    [
+        ([10.0], [9.0], [10.2], True),
+        ([10.0], [11.5], [11.9], True),
+        ([10.0], [12.0], [11.9], False),
+        ([10.0, 10.4], [10.1, 10.6], [10.2, 9.9], True),
+        ([10.0, 10.4], [12.0, 12.3], [10.2, 9.9], False),
+    ],
 )
-def test_the_cpu_difference_is_inside_the_band_when_not_above_the_control(
-    base: float, head: float, control: float, inside: bool
+def test_the_cpu_difference_is_inside_the_band_of_two_copies_of_the_base(
+    bases: list[float], heads: list[float], controls: list[float], inside: bool
 ) -> None:
-    assert hook_work.inside_band(base, head, control) is inside
+    assert hook_work.inside_band(bases, heads, controls) is inside
 
 
 def test_the_output_is_counts_then_cpu_then_one_verdict_line_per_entry(
