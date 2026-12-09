@@ -28,6 +28,7 @@ TAKING_FILES = frozenset(
         ".hooks/tool_setup.py",
     )
 )
+REPORT_FOLDER = "docs/client-report/"
 TOOL_FILES = frozenset(
     (
         "hard-eng.gates.json",
@@ -54,11 +55,11 @@ def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
 
 
 def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
-    """Whether a changed file cannot change what a capture shows: a test-named file, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
+    """Whether a changed file cannot change what a capture shows: a test-named file, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
     from update import maybe_installed
 
     path = PurePosixPath(name)
-    if is_test_name(path):
+    if is_test_name(path) or name.startswith(REPORT_FOLDER):
         return True
     if name in TAKING_FILES or any(
         fnmatch.fnmatchcase(name, item) for item in patterns
