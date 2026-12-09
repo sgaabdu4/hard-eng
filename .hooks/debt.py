@@ -800,9 +800,11 @@ def counted_schedules(
         for (total, prs), (want, least) in zip(old, expected, strict=True)
     )
     started = not new or (updating and sum(total for total, _ in new) >= added)
-    if not kept:
-        return expected + ([(added, 0)] if updating and added else []), False
-    return old + (new if started else []), started
+    if not kept or not started:
+        return (old if kept else expected) + (
+            [(added, 0)] if updating and added else []
+        ), False
+    return old + new, True
 
 
 def schedule_problems(
