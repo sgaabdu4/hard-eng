@@ -77,13 +77,10 @@ def start_counting(work: dict[str, int]) -> None:
 
 
 def call_function(spec: Spec, case: Path) -> int:
-    """`root` says where the entry reads the project folder: as its first argument, or from the `ROOT` of its module."""
     name, _, function = spec["call"].partition(":")
-    module = importlib.import_module(name)
-    if spec["root"] == "module":
-        module.__dict__["ROOT"] = case
-        return int(getattr(module, function)() or 0)
-    return int(getattr(module, function)(case, *spec["words"]) or 0)
+    return int(
+        getattr(importlib.import_module(name), function)(case, *spec["words"]) or 0
+    )
 
 
 def run_entry(spec: Spec) -> int:
@@ -96,6 +93,8 @@ def run_entry(spec: Spec) -> int:
         start_counting(work)
     outcome = 0
     try:
+        if spec["root"]:
+            importlib.import_module(spec["root"]).__dict__["ROOT"] = case
         if spec["script"]:
             runpy.run_path(str(hooks / spec["script"]), run_name="__main__")
         else:

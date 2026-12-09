@@ -23,13 +23,13 @@ Deliverables: None
 - #1053 revision, develop 38e253f67: Proposal — built on `origin/develop` 386705e35, the base the brief names; yes — the task owner's brief, "git switch -c fix/hook-work-1053 origin/develop"
 - Brief 1, a subcommand that runs a named hook entry (stop `check --quick`, pre-push, session start, a tool guard): In scope — entries `stop`, `pre-push`, `session`, `guard`
 - Brief 1, builds both trees once from git with `git archive` and compiles the modules, never `cp -R`: In scope — `git archive` of `.hooks` and `.agents` at each ref, extracted with tarfile, then `compileall`
-- Brief 1, fresh processes in turns, counts inside the scopes the real entry opens: In scope — the child runs the real dispatcher script of each tree, so the counts include the dispatcher
+- Brief 1, fresh processes in turns, counts inside the scopes the real entry opens: In scope — `stop`, `pre-push` and `guard` run the real script of each tree (`hard-eng.py` or `polling.py`) as `__main__`, so their counts include the dispatcher; `session` calls `agent_hooks.handle_event` with the case folder, because the dispatcher takes its project root from its own path and the clone is not under the archived tree
 - Brief 2, counted work first: calls, child and git process starts, imports, file opens, regex compiles: In scope — five counts and a git start count
 - Brief 2, CPU time as best of N for base, head and a control in turns: In scope — `--samples` (default 40) and `--runs` (default 2), turns rotate
 - Brief 2, one plain verdict line per entry: In scope — one line, counts yes or no, CPU inside or outside the band
 - Brief 3, the case is a fixture repo path or the current repo, no project names, no fixed case lists: In scope — `--case PATH`, default the current repo; entries are the only table
-- Brief 4, reuse the #1031 counting method; counts taken outside the scopes `check` opens matched no real caller: In scope — audit events and a call counter in every thread, run around the real dispatcher script
-- Brief 5, the command adds nothing to hook start; import it lazily from the dispatcher and prove the dispatcher's counts are unchanged: In scope — the dispatcher branch sits after the session and stop fast path; a test shows `session` and `stop` load no `hook_work` module; the command's own session and stop verdicts, base against head, are the count proof
+- Brief 4, reuse the #1031 counting method; counts taken outside the scopes `check` opens matched no real caller: In scope — audit events and a call counter in every thread, run around the real script of the entry (`session` excepted, as above)
+- Brief 5, the command adds nothing to hook start; import it lazily from the dispatcher and prove the dispatcher's counts are unchanged: In scope — the dispatcher branch sits after the session and stop fast path; a test shows `session` and `stop` load no `hook_work` module; the new branch runs on every other command, so the `stop` and `pre-push` entries, which run `hard-eng.py` itself, are the count proof, base against head
 - Brief 6, point the hook-speed text at the command in one line with no net growth of always-loaded text: Proposal — the nearest rule text is the Optimisation steps in `.agents/skills/he/references/efficiency.md`, since no hook-speed text exists; the line goes there and the same file loses the same bytes; yes — the task owner's brief, "Point the hook-speed text that builders read at the command"
 - Brief order, plan first, red tests first, focused tests per step, static gates once at the end, one `challenge --local` round then one closing round, the Complete check with `--base origin/develop`: In scope — see Baseline + execution
 - Brief order, prove the command on the #1031 package-deletion fixture shape and on a normal one-line edit, base `origin/develop`: In scope — Verification holds both outputs
@@ -57,12 +57,16 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [ ] Every side runs in its own clone and the case is left as it was → `tests/test_hook_work.py::test_the_case_repository_is_left_as_it_was`
 - [ ] The hook code runs from the archived tree and the project root is the case clone → `tests/test_hook_work.py::test_hook_code_comes_from_the_ref_and_the_root_from_the_case`
 - [ ] A hook file changed and not committed is not measured → `tests/test_hook_work.py::test_uncommitted_hook_edits_are_not_measured`
-- [ ] The CPU verdict is inside the band when head's difference is not above the control's → `tests/test_hook_work.py::test_the_cpu_difference_is_inside_the_band_when_not_above_the_control`
+- [ ] The CPU verdict is inside the band when head's difference is not above the control's → `tests/test_hook_work.py::test_the_cpu_difference_is_inside_the_band_of_two_copies_of_the_base`
 - [ ] The output prints counts, then CPU, then one verdict line per entry → `tests/test_hook_work.py::test_the_output_is_counts_then_cpu_then_one_verdict_line_per_entry`
 - [ ] Session start and stop load no `hook_work` module → `tests/test_hook_work.py::test_session_and_stop_load_no_hook_work_module`
 - [ ] Each of the four entries runs on both sides with the same exit code → `tests/test_hook_work.py::test_every_entry_runs_on_both_sides_with_the_same_exit_code`
+- [ ] The stop and pre-push entries run through the dispatcher script → `tests/test_hook_work.py::test_the_stop_and_pre_push_entries_run_through_the_dispatcher_script`
+- [ ] A crash of an entry shows its traceback, also in the unmeasured first run → `tests/test_hook_work.py::test_a_crash_of_the_entry_shows_its_traceback`
+- [ ] A module file added to the hooks folder is no added call → `tests/test_hook_work.py::test_a_module_file_added_to_the_hooks_folder_adds_no_call`
+- [ ] The case clone path holds no link → `tests/test_hook_work.py::test_the_case_clone_path_holds_no_link`
 - [ ] The dispatcher runs the command → `tests/test_hook_work.py::test_the_dispatcher_runs_the_command`
-- [ ] Logic: the dispatcher branch adds no work to a hook start → N/A — counted, not a test: `hook-work --entry session --entry stop` on this branch against `origin/develop`; the output is under Verification
+- [ ] Logic: the dispatcher branch adds no work to a hook start → N/A — counted, not a test: `hook-work --entry stop --entry pre-push` on this branch against `origin/develop`, since both run `hard-eng.py` through the new branch; the output is under Verification
 - [ ] Logic: the command runs the four real entries on a real project → N/A — real runs, not tests; the outputs are under Verification
 - [ ] The text line points builders at the command with no net growth of the always-loaded text → N/A — checked by command, not a test: `efficiency.md` is 21,359 bytes after and 21,364 before; `tests/test_skill_links.py` passes (14) and `biome ci` on `.agents/skills` passes; the Reader and the Claude judge case stay open because no `tests/agent_checks.py` case reads `efficiency.md`
 

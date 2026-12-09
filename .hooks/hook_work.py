@@ -23,7 +23,7 @@ Bests = list[dict[str, float]]
 
 
 class Entry(NamedTuple):
-    """What a hook process runs: a `script` run as `__main__`, or a function `call` ("module:function"); `$base` in a word is the case's base."""
+    """What a hook process runs: a `script` run as `__main__`, or a function `call` ("module:function") given the case folder; `root` names a module whose `ROOT` is the case folder; `$base` in a word is the case's base."""
 
     script: str
     call: str
@@ -43,10 +43,6 @@ def git(root: Path, *words: str) -> str:
 
 def no_input(_case: Path) -> str:
     return ""
-
-
-def empty_payload(_case: Path) -> str:
-    return "[]"
 
 
 def push_lines(case: Path) -> str:
@@ -77,22 +73,21 @@ def guard_payload(case: Path) -> str:
 
 ENTRIES = {
     "stop": Entry(
+        "hard-eng.py",
         "",
-        "gate_runner:run",
-        "module",
+        "gate_runner",
         ["check", "--quick", "--base", "$base"],
         no_input,
     ),
-    "pre-push": Entry("", "gate_runner:run", "module", ["pre-push"], push_lines),
+    "pre-push": Entry("hard-eng.py", "", "gate_runner", ["pre-push"], push_lines),
     "session": Entry(
         "",
         "agent_hooks:handle_event",
-        "argument",
+        "",
         ["session", "claude"],
         session_payload,
     ),
     "guard": Entry("polling.py", "", "", [], guard_payload),
-    "dispatch": Entry("hard-eng.py", "", "", ["stop", "claude"], empty_payload),
 }
 
 
@@ -199,7 +194,7 @@ class Run(NamedTuple):
             [sys.executable, str(CHILD), json.dumps(spec)],
             input=self.entry.stdin(self.clone),
             text=True,
-            stdout=subprocess.PIPE if count else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env={**os.environ, "PYTHONHASHSEED": "0"},
             check=False,
@@ -207,13 +202,11 @@ class Run(NamedTuple):
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         out = Path(spec["out"])
         if not out.is_file():
-            raise ValueError(
-                f"the entry did not finish: {(done.stdout or '').strip()[-300:]}"
-            )
+            raise ValueError(f"the entry did not finish: {done.stdout.strip()[-600:]}")
         result = json.loads(out.read_text())
         out.unlink()
         cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
-        return Once(result, cpu * 1000, (done.stdout or "").strip().splitlines()[-1:])
+        return Once(result, cpu * 1000, done.stdout.strip().splitlines()[-1:])
 
 
 def turn(turns: int) -> tuple[str, ...]:
