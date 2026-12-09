@@ -124,8 +124,15 @@ def test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_jo
         "        if: steps.impact.outputs.proven != 'true'\n"
     )
     added = NODE_STEP + impact_only + NODE_STEP
+    other_runner = (
+        "  apple:\n"
+        "    runs-on: macos-latest\n"
+        "    steps:\n"
+        "      - uses: maxim-lobanov/setup-xcode@60606e260d2fc5762a71e64e74b2174e8ea3c8bd # v1.6.0\n"
+    )
     main.write_text(
         after_bun.sub(r"\1" + added, first[".github/workflows/hard-eng.yml"])
+        + other_runner
     )
     hand_edited = after_bun.sub(r"\1" + NODE_STEP, first[BUMP_WORKFLOW])
     (tmp_path / BUMP_WORKFLOW).write_text(first[BUMP_WORKFLOW])

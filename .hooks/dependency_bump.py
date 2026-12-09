@@ -283,15 +283,22 @@ JOB_ENV = re.compile(r"(?m)^      (MISE_[A-Z_]+: .+)$")
 TOOL_FOLDERS = re.compile(r'(?ms)^          \{\n.*?^          \} >> "\$GITHUB_ENV"$')
 STEPS_FILE = '"$RUNNER_TEMP/hard-eng-bump.txt"'
 CRON = "7 * * * *"
+JOB = re.compile(r"(?m)^  [\w-]+:\n(?:(?: {4}.*)?\n)*")
 STEP = re.compile(r"(?m)^      - .+\n(?: {8}.*\n)*")
 SETUP_ACTION = re.compile(r"uses: ([\w.-]+/setup-[\w.-]+)@")
 MAIN_WORKFLOW = ".github/workflows/hard-eng.yml"
 
 
 def added_setup_steps(workflow: str, template: str) -> str:
-    """Setup steps the project added to its Hard Eng jobs; the bump job runs the same tools."""
+    """Setup steps the project added to its Hard Eng jobs on the bump job's runner; the bump job runs the same tools."""
+    runner = RUNS_ON.search(template)
+    jobs = [
+        job
+        for job in JOB.findall(workflow)
+        if runner and runner[0] in RUNS_ON.findall(job)
+    ]
     steps: list[str] = []
-    for step in STEP.findall(workflow):
+    for step in STEP.findall("".join(jobs)):
         action = SETUP_ACTION.search(step)
         new = action and action[1] not in template and step not in steps
         if new and "steps." not in step:
@@ -299,7 +306,7 @@ def added_setup_steps(workflow: str, template: str) -> str:
     return "".join(steps)
 
 
-def bump_workflow(template: str, base: str, tools: list[str], added: str = "") -> str:
+def bump_workflow(template: str, base: str, tools: list[str], added: str) -> str:
     """The bump workflow: pins, runner and tool lines from the release's main workflow template, plus the project's added setup steps."""
     checkout, setup_bun = CHECKOUT.search(template), SETUP_BUN.search(template)
     bun, folders = BUN_DEFAULT.search(template), TOOL_FOLDERS.search(template)
