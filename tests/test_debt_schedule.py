@@ -511,6 +511,41 @@ def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     debt.require_shrink(project, "main")
 
 
+@pytest.mark.parametrize("committed_work", [False, True], ids=["update", "with-work"])
+def test_an_update_scan_whose_gate_rewrites_a_tracked_file_records_and_owes_nothing(
+    project: Path, capsys: pytest.CaptureFixture[str], committed_work: bool
+) -> None:
+    (project / "generated.txt").write_text("made by the old tool\n")
+    adopted(project)
+    main = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project, "c" * 40)
+    commit(project, "Update Hard Eng again")
+    if committed_work:
+        (project / "notes.txt").write_text("project work\n")
+        commit(project, "project work")
+    (project / "generated.txt").write_text("made again by the lockfile gate\n")
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
+    group: Group = {"path": ".", "checks": [lint]}
+    capsys.readouterr()
+    assert (
+        debt.record(project, [group], {"./lint"}, {"./lint": "a.py:1:1: F1 bad\n"}) == 0
+    )
+    record = debt.load_record(project)
+    assert record is not None
+    assert record.gates == {"./lint": {"a.py:N:N: FN bad": 1}}
+    assert record.schedules == [(2, int(committed_work)), (1, 0)]
+    assert ("Fix 1 more" in capsys.readouterr().out) is committed_work
+    assert debt.judged_update(project, main) is not committed_work
+    git(project, "add", debt.DEBT_FILE)
+    git(project, "commit", "-qm", "Record the old findings")
+    if committed_work:
+        with pytest.raises(ValueError, match="Fix 1 more"):
+            debt.require_shrink(project, main)
+    else:
+        debt.require_shrink(project, main)
+
+
 def test_a_ci_scan_with_an_unrelated_change_keeps_the_record(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
