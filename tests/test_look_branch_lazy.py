@@ -10,7 +10,6 @@ import pytest
 from conftest import git
 from test_look_branch_reads import project_with_records
 
-
 RECORD_FOLDER = "git rev-parse --path-format=absolute --git-common-dir"
 
 
