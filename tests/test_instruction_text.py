@@ -163,7 +163,7 @@ def test_an_old_line_passes(tmp_path: Path) -> None:
 
 def test_a_generated_instruction_file_is_skipped(tmp_path: Path) -> None:
     root = instruction_repo(
-        tmp_path, "# Rules\n", {".gitattributes": "AGENTS.md linguist-vendored\n"}
+        tmp_path, "# Rules\n", {".gitattributes": "/AGENTS.md linguist-vendored\n"}
     )
     (root / "AGENTS.md").write_text("# Rules\nNEVER push; ALWAYS ask\n")
     validate_suppressions(root, "HEAD")
@@ -177,12 +177,12 @@ def test_hard_eng_instruction_files_are_clean() -> None:
         text=True,
         check=True,
     ).stdout.split("\0")
-    texts = {
-        name: list(enumerate((SOURCE / name).read_text().splitlines(), 1))
+    names = {
+        name: None
         for name in filter(None, listed)
         if (SOURCE / name).is_file() and not (SOURCE / name).is_symlink()
     }
-    picked = instruction_files(SOURCE, texts)
+    picked = instruction_files(SOURCE, names)
     assert len(picked) > 40
     found = [
         hit
