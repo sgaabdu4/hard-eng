@@ -704,6 +704,51 @@ def test_capture_places_fixed_bars_once_at_their_edge(
         assert is_red(rows, step, width // 2, height - 1)
 
 
+STICKY_PAGE = (
+    "<style>*{box-sizing:border-box}body{margin:0;background:#fafafa;font:15px/1.55 sans-serif}"
+    "main{padding-bottom:64px;background:#f0dcc8}"
+    "header{position:sticky;top:0;z-index:20;height:80px;background:#fff}"
+    "section{margin:16px;padding:16px;border-radius:20px;background:#fff}"
+    "button{min-height:44px;border-radius:22px;border:1px solid #ccc;background:#fff}"
+    "nav{position:fixed;left:0;right:0;bottom:0;z-index:30;height:64px;display:grid;"
+    "grid-template-columns:1fr 1fr;border-top:4px solid #c80000;background:#0000c8}"
+    "nav span{margin:18px auto;width:40px;height:20px;background:#00c800}"
+    "</style><main><div><header>Title</header><h1>Title</h1>"
+    + "<section><h2>Day</h2><p>Line one</p><p>Line two</p><button>Act</button></section>"
+    * 4
+    + "</div></main><nav aria-label=Tabs><span></span><span></span></nav>"
+)
+
+
+def test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page(tmp_path, "sticky.html", STICKY_PAGE)
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "390", "900")
+    drawn = []
+    try:
+        for _ in range(10):
+            plain_step(tmp_path, name, "open", f"{site}/sticky.html")
+            code = browser.browser_command(
+                tmp_path,
+                ["measure", "--session", name, "--name", "sticky", "--ring", "nav"],
+            )
+            assert code == 0
+            _, height, rows, step = decode(
+                tmp_path / ".hard-eng/browser/sticky-390.png"
+            )
+            border = rows[height - 61][5 * step : 5 * step + 3]
+            child = rows[height - 36][97 * step : 97 * step + 3]
+            drawn.append(
+                (tuple(border), tuple(child)) == ((200, 0, 0), (0, 200, 0))
+                and is_red(rows, step, 1, height - 32)
+            )
+    finally:
+        plain_step(tmp_path, name, "close")
+    assert all(drawn), f"{drawn.count(True)} of {len(drawn)} captures drew the bar"
+
+
 def test_capture_hides_emails_and_phones(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
