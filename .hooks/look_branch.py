@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from challenge import branch_reflog, git_text
-from challenge_tree import TREE
+from challenge_tree import trees_of
 from look_records import on_branch
 from project_files import keep
 
@@ -69,27 +69,6 @@ def held_by(root: Path, owners: Iterable[str], head: str) -> set[str]:
     if asking := sorted(wanted - known.keys()):
         known.update(_asked(root, asking, head))
     return {owner for owner in wanted if known[owner]}
-
-
-def trees_of(root: Path, commits: Iterable[str]) -> dict[str, str]:
-    """The tree id of each of these commits that git knows, from one `cat-file`."""
-    wanted = sorted(set(commits))
-    if not wanted:
-        return {}
-    done = subprocess.run(
-        ["git", "cat-file", "--batch-check"],
-        cwd=root,
-        input="".join(commit + TREE + "\n" for commit in wanted),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    rows = [line.split() for line in done.stdout.splitlines()]
-    return {
-        commit: row[0]
-        for commit, row in zip(wanted, rows, strict=False)
-        if len(row) == 3 and row[1] == "tree"
-    }
 
 
 def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:

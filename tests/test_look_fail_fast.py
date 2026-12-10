@@ -292,3 +292,26 @@ def test_a_findings_record_of_an_earlier_head_does_not_block_the_read_of_old_fin
     capture_all(project, images, TOO_SMALL)
     install_agent(tmp_path, "claude", 3, good_answer(3))
     assert run_look(project, "codex", images)["outcome"] == "clean"
+
+
+def test_a_measured_item_of_the_reviewer_still_counts_on_a_picture_with_old_findings(
+    tmp_path: Path, project: Path
+) -> None:
+    images = old_pages(project, TOO_SMALL)
+    ui_measure.write_record(
+        project,
+        images[0],
+        390,
+        TOO_SMALL,
+        "/home",
+        measured={"radii": [{"at": "Go", "px": 0}]},
+    )
+    squared = good_answer(3).replace(
+        "- Alignment: Pass — looked at it",
+        "- Alignment: Fail — image-1.png: Go [radius] square corners Fix: round it.",
+    )
+    install_agent(tmp_path, "claude", 3, squared)
+    record = run_look(project, "codex", images)
+    assert entries(record)["home-390.png"]["read"] is True
+    assert record["outcome"] == "findings"
+    assert "Go [radius]" in stored(record)["Alignment"]

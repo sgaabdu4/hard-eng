@@ -203,3 +203,30 @@ def test_a_capture_does_not_carry_to_a_squash_that_changes_one_byte(
     root, base = captured_on_feature(tmp_path)
     problem = squashed_capture_problem(root, base, edit=True)
     assert problem is not None and "src/App.tsx" in problem
+
+
+def test_a_newer_findings_review_of_the_same_tree_stops_the_carry(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reviewed(branch)
+    git(branch, "commit", "-q", "--amend", "-m", "the same tree, new words")
+    amended = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (amended, point), "codex", ("findings", "VERDICT: findings"))
+    head = squash(branch)
+    _, shown = asked(branch, monkeypatch, capsys)
+    assert not push_text._has_clean_challenge(branch, head, point)
+    assert "Carried across an equal tree" not in shown
+
+
+def test_the_common_directory_of_a_plain_checkout_starts_no_git_process(
+    branch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(root: Path, *arguments: str) -> str:
+        raise AssertionError("git was started")
+
+    monkeypatch.setattr(challenge, "git_text", refused)
+    assert challenge.common_dir(branch) == (branch / ".git").resolve()
+    monkeypatch.setenv("GIT_DIR", str(branch / ".git"))
+    with pytest.raises(AssertionError, match="git was started"):
+        challenge.common_dir(branch)
