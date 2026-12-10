@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -647,6 +648,7 @@ def test_a_look_record_of_an_ancestor_commit_carries_without_any_reflog_of_the_b
 def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import look_branch
     import look_records
 
     _, old, rebased = rebased_clean_look(tmp_path, project)
@@ -657,23 +659,26 @@ def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
     )
     pruned = valid.with_name("1" * 40 + "-" + valid.stem.rpartition("-")[2] + ".json")
     pruned.write_text(valid.read_text())
-    calls: list[tuple[str, ...]] = []
-    real = look_records.git_text
+    calls: list[list[str]] = []
+    real: Callable[..., object] = look_branch.subprocess.run
 
-    def counting(root: Path, *arguments: str) -> str:
+    def counting(arguments: list[str], *rest: object, **keywords: object) -> object:
         calls.append(arguments)
-        return real(root, *arguments)
+        return real(arguments, *rest, **keywords)
 
-    monkeypatch.setattr(look_records, "git_text", counting)
+    monkeypatch.setattr(look_branch.subprocess, "run", counting)
 
     def one_merge_base_per_owner(*_: object) -> bool:
         pytest.fail("one merge-base per owner")
 
-    monkeypatch.setattr(look_records, "on_branch", one_merge_base_per_owner)
+    monkeypatch.setattr(look_branch, "on_branch", one_merge_base_per_owner)
     copy = push_copy(tmp_path, project, rebased)
     found = look_records.record_files(copy, rebased, project)
     assert [record["carried_from"] for _, record in found] == [old]
-    assert len([call for call in calls if call[0] == "rev-list"]) == 1
+    held = [
+        call for call in calls if call[1] == "rev-list" and "--format=%T" not in call
+    ]
+    assert len(held) == 1
 
 
 def test_the_push_copy_environment_names_the_pushed_local_ref(
@@ -833,7 +838,8 @@ def test_the_frame_list_of_an_earlier_fail_names_only_the_frames_of_its_items(
 def test_the_reviewer_inputs_read_each_capture_file_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import look
+    from look_facts import measured_text
+    from look_pictures import image_inputs
 
     folder = tmp_path / ".hard-eng/browser"
     folder.mkdir(parents=True)
@@ -861,10 +867,10 @@ def test_the_reviewer_inputs_read_each_capture_file_once(
         )
     reads = capture_reads(monkeypatch, [folder])
     names = [f"image-{number}.png" for number in range(1, 4)]
-    ringed, shown, notes = look.image_inputs(tmp_path, names, digests)
+    ringed, shown, notes = image_inputs(tmp_path, names, digests)
     assert reads == {str(folder / f"shot-{number}.json"): 1 for number in range(3)}
     assert ringed == {name: [box] for name in names}
-    assert shown == dict.fromkeys(names, look.measured_text(measured))
+    assert shown == dict.fromkeys(names, measured_text(measured))
     assert notes == dict.fromkeys(names, "900 px tall, screen 800 px")
 
 

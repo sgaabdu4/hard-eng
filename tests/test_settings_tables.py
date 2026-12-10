@@ -113,6 +113,14 @@ def test_a_new_ruff_setting_at_its_default_passes() -> None:
     assert any("no table classes" in hit for hit in hits)
 
 
+@pytest.mark.parametrize("key", ["preview", "linter.preview"])
+def test_ruff_preview_mode_fails_since_it_changes_stable_rule_findings(
+    key: str,
+) -> None:
+    hits = ruff_hits(f"{key} = enabled\n", f"{key} = disabled\n", "lint")
+    assert any(f"resolved {key} differs" in hit for hit in hits)
+
+
 def _drop(patterns: list[str]) -> list[str]:
     return []
 

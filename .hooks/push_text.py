@@ -252,7 +252,7 @@ def enforce_push_challenge(
         or target == f"refs/heads/{policy['base']}"
     ):
         return
-    from challenge import shipping_note
+    from challenge import checked_review
     from change_size import _committed_change, size_verdict
     from plan_texts import _deleted_plan_blobs, _plan_diff_entries
 
@@ -270,7 +270,7 @@ def enforce_push_challenge(
     verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
     if verdict[0]:
         return
-    shipping_note(root, revision, point=point, verdict=verdict)
+    checked_review(root, revision, point=point, verdict=verdict)
 
 
 def runner_text(checkout: Path) -> str:
@@ -316,6 +316,17 @@ def attempt[Result](
         return None
 
 
+def waiting(root: Path) -> bool:
+    """One fixed-size read of the debt file's head; the record is never parsed here."""
+    from gate_config import DEBT_FILE, WAITING_HEAD
+
+    try:
+        with (root / DEBT_FILE).open("rb") as handle:
+            return handle.read(len(WAITING_HEAD)) == WAITING_HEAD.encode()
+    except OSError:
+        return False
+
+
 def push_text_checks(root: Path, base: str | None) -> int:
     from ci_setup import push_base, require_ci_base
 
@@ -326,6 +337,10 @@ def push_text_checks(root: Path, base: str | None) -> int:
     from comments import validate_rules
 
     problems: list[str] = []
+    if waiting(root):
+        from debt import shrink_problems
+
+        problems += attempt(problems, lambda: shrink_problems(root, base, False)) or []
     stage = attempt(problems, lambda: change_size.judged_stage(root, base, "Complete"))
     attempt(problems, lambda: plans.validate_records(root, base))
     changed_names = attempt(problems, lambda: validate_rules(root, base))

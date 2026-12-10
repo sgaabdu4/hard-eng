@@ -4,12 +4,12 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Callable, Container, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from challenge import branch_reflog, git_text, store
+from challenge import store
 from decision_lines import DECISION_ROUTE
 from look_answer import (
     KIND_TAG,
@@ -20,7 +20,7 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, best_match, matched_name
+from look_pictures import Pictures, best_match, image_inputs, matched_name
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep
 
@@ -67,7 +67,7 @@ def image_keys(
     import look
 
     names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
-    ringed, values, notes = look.image_inputs(root, names, digests)
+    ringed, values, notes = image_inputs(root, names, digests)
     routes = _recorded_routes(root, digests) if decisions else {}
     shared: dict[tuple[str, ...], str] = {}
 
@@ -190,6 +190,7 @@ def carried_record(
     if keys != [item["inputs"] for item in entries]:
         return None
     carried = {**record, "carried_from": record.get("head"), "head": head}
+    carried.pop("tree", None)
     if rel:
         carried["plan_sha256"] = digest
     if decisions:
@@ -197,57 +198,33 @@ def carried_record(
     return carried
 
 
-def branch_heads(root: Path, head: str, ref: str = "") -> set[str]:
-    """The commits that the branch `ref` (default: the checked-out branch) has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
-    heads = {commit for commit, _ in branch_reflog(root, ref)}
-    return heads if head in heads else set()
-
-
-def of_branch(root: Path, commit: str, head: str, heads: set[str]) -> bool:
-    """True for a commit that `head` holds or that the branch of `head` pointed at before a rebase (see `branch_heads`)."""
-    return commit in heads or on_branch(root, commit, head)
-
-
 def branch_records(
     root: Path, head: str, outcomes: tuple[str, ...] = ("clean", "findings")
 ) -> Iterator[tuple[Path, dict[str, object]]]:
     """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
-    heads = branch_heads(root, head)
+    found = []
     for path in _newest_paths(root):
         record = json_record(path)
         owner = record.get("head") if record else None
         if (
             record is not None
-            and record.get("outcome") in outcomes
+            and (
+                record.get("outcome") in outcomes
+                or ("partial" in outcomes and record.get("kept"))
+            )
             and isinstance(owner, str)
-            and of_branch(root, owner, head, heads)
         ):
+            found.append((path, record, owner))
+    owners = {owner for _, _, owner in found}
+    if owners <= {head}:
+        held = owners
+    else:
+        from look_branch import branch_commits
+
+        held = branch_commits(root, owners, head)
+    for path, record, owner in found:
+        if owner in held:
             yield path, record
-
-
-HEX = frozenset("0123456789abcdef")
-
-
-def _held_by(root: Path, owners: set[str], head: str) -> set[str]:
-    """The owners that `head` holds, from one rev-list: an owner is held when it is not listed beyond `head`."""
-    full = {owner for owner in owners if len(owner) in (40, 64) and set(owner) <= HEX}
-    if not full:
-        return full
-    try:
-        beyond = set(
-            git_text(root, "rev-list", "--ignore-missing", *full, f"^{head}").split()
-        )
-        listed = subprocess.run(
-            ["git", "cat-file", "--batch-check"],
-            cwd=root,
-            input="\n".join(full - beyond) + "\n",
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-    except subprocess.CalledProcessError:
-        return {owner for owner in full if on_branch(root, owner, head)}
-    return {line.split()[0] for line in listed.splitlines() if " commit " in line}
 
 
 def _newest_earlier(
@@ -262,12 +239,15 @@ def _newest_earlier(
     ]
     if not candidates:
         return []
+    from look_branch import branch_heads, equal_tree, held_by
+
     owners = {owner for _, owner, _ in candidates}
-    held = _held_by(root, owners, head)
+    held = held_by(root, owners, head)
     if held != owners:
         from push_text import PUSH_REF
 
         held |= owners & branch_heads(reader, head, os.environ.get(PUSH_REF, ""))
+        held |= equal_tree(root, owners - held, head)
     newest: dict[str, tuple[int, Path]] = {}
     for path, owner, image_set in candidates:
         if owner not in held:
@@ -369,8 +349,10 @@ def covering_record(
     decided: set[str] = set()
     wanted_keys = set(wanted)
     found: list[tuple[int, dict[str, object], set[str]]] = []
-    for path, record in branch_records(root, head):
+    for path, record in branch_records(root, head, ("clean", "findings", "partial")):
         outcome = record.get("outcome")
+        kept = cast(list[str], record.get("kept") or [])
+        partial = bool(kept)
         entries = [
             item
             for item in cast(list[dict[str, object]], record.get("images", []))
@@ -379,20 +361,22 @@ def covering_record(
         ]
         if not entries:
             continue
-        if record.get("head") == head:
+        if record.get("head") == head and not partial:
             decided.update(str(item["sha256"]) for item in entries)
             continue
-        failing = set() if outcome == "clean" else failing_images(record)
+        failing = set() if outcome == "clean" or partial else failing_images(record)
         covered = {
             str(item["sha256"])
             for item in entries
             if failing is not None
             and item.get("read") is True
             and str(item["sha256"]) not in failing
+            and (not partial or item.get("name") in kept)
         }
         decided.update(str(item["sha256"]) for item in entries)
         covered = narrow(record, covered)
-        if covered and not (outcome == "findings" and covered >= wanted_keys):
+        whole = (outcome == "findings" or partial) and covered >= wanted_keys
+        if covered and not whole:
             found.append((path.stat().st_mtime_ns, record, covered))
     best = max(found, key=lambda row: (len(row[2]), row[0]), default=None)
     return (best[1], best[2]) if best else None
@@ -628,7 +612,7 @@ def _frames_of(part: str) -> list[str]:
     return [*FRAME.findall(prose), *([item.frame] if item else [])]
 
 
-def _without_held(line: str, then: dict[str, str], current: Container[str]) -> str:
+def _without_held(line: str, then: dict[str, str], current: Collection[str]) -> str:
     """The Fail line without the items of an image that this run does not hold, since that image has its own record with no Fail on it; a line with no part left is a Pass line, so no Fail parts reach the list."""
     parts, fix = fail_parts(line)
     if split_rule_line(line)[1] != "Fail":
@@ -713,7 +697,7 @@ def stale_problem(
     root: Path, images: list[Path], digests: list[str], head: str
 ) -> str | None:
     """Each input image that is a stale copy: its digest has `.hard-eng/browser` capture records and none that counts at the head (see `capture_fresh.capture_current`). An image with no record is a mockup or a native screen and stays allowed."""
-    from capture_fresh import capture_current
+    from capture_fresh import capture_current, not_current_reason
     from ui_proof import browser_record_files
 
     records = [record for _, record in browser_record_files(root)]
@@ -737,18 +721,22 @@ def stale_problem(
         )
         taken = str(old.get("commit", ""))[:12]
         stale.append(
-            f"{image} is a stale copy of the capture {old['image']} taken at {taken}, not at the head; {use}"
+            f"{image} is a stale copy of the capture {old['image']} taken at {taken}, not at the head{not_current_reason(root, old, head)}; {use}"
         )
     return "; ".join(stale) or None
 
 
-def code_fails(root: Path, head: str, digests: list[str]) -> dict[str, str]:
-    """A Fail text for each judged rule that code decides: a measure finding of a rule that owns it. A rule without a fault is absent, so the reviewer's line for it stands."""
+def code_fails(
+    root: Path, head: str, digests: list[str], old: Collection[str] = ()
+) -> dict[str, str]:
+    """A Fail text for each judged rule that code decides: a measure finding of a rule that owns it, unless the image's findings are old (`look_skipped.old_findings`). A rule without a fault is absent, so the reviewer's line for it stands."""
     from ui_measure import FINDING_RULES
     from ui_proof import measure_found
 
     found: dict[str, list[str]] = {}
     for _, record in measure_found(root, head, digests):
+        if str(record["sha256"]) in old:
+            continue
         names: dict[str, set[str]] = {}
         for item in cast(list[dict[str, object]], record.get("findings") or []):
             if rule := FINDING_RULES.get(str(item.get("rule"))):
@@ -764,38 +752,51 @@ def code_fails(root: Path, head: str, digests: list[str]) -> dict[str, str]:
     return fails
 
 
-def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str]:
-    """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record."""
+def measure_verdict(
+    root: Path, head: str, digests: list[str], old: Collection[str] = ()
+) -> tuple[str, str]:
+    """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record. Findings of an image in `old` (`look_skipped.old_findings`) fail nothing, and the Pass text counts them."""
+    from look_skipped import drift_lines
     from ui_proof import finding_rules, measure_found, sha256
 
     found = measure_found(root, head, digests)
     if not found:
         return "N/A", "no measure record for these images; `browser capture` writes one"
-    if failed := [record for _, record in found if record.get("findings")]:
+    flagged = [record for _, record in found if record.get("findings")]
+    if failed := [record for record in flagged if str(record["sha256"]) not in old]:
         return "Fail", "; ".join(
             f"{record['image']} has findings ({finding_rules(record)})"
             for record in failed
         ) + "; fix the screen and capture it again"
-    from ui_drift import current_records, drift_problem
-
-    if drift := drift_problem(current_records(root, head, root)):
+    if drift := drift_lines(root, head, old):
         return "Fail", "; ".join(drift) + "; fix the screens and capture them again"
     widths = sorted({int(str(record["width"])) for _, record in found})
     seen = ", ".join(map(str, widths[:-1]))
     where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
     texts = b"".join(path.read_bytes() for path in sorted(path for path, _ in found))
-    return "Pass", f"0 findings at {where} (record {sha256(texts)[:12]})"
+    shown = f"{where} (record {sha256(texts)[:12]})"
+    if not flagged:
+        return "Pass", f"0 findings at {shown}"
+    count = sum(len(cast(list[object], record["findings"])) for record in flagged)
+    return (
+        "Pass",
+        f"no new findings at {shown}; {count} old findings on {len(flagged)} pictures do not count",
+    )
 
 
 def owner_lines(
-    root: Path, head: str, digests: list[str], plan: dict[str, tuple[str, str]] | None
+    root: Path,
+    head: str,
+    digests: list[str],
+    plan: dict[str, tuple[str, str]] | None,
+    old: Collection[str] = (),
 ) -> dict[str, str]:
     """One line for each rule that code decides, from its owner check: a measured rule from the browser records, a test rule from the plan's Rules line, which a finding of a rule that owns it fails. A finding in a record fails a measured rule always; a measured rule with an unmeasured image keeps the reviewer's line unless a record fails. A rule with the judgement kind gets a line only for a code Fail, which the reviewer cannot overrule."""
     from ui_measure import PROOF_KINDS
 
-    measure = measure_verdict(root, head, digests)
+    measure = measure_verdict(root, head, digests, old)
     reviewed = lacks_record(root, digests)
-    fails = code_fails(root, head, digests)
+    fails = code_fails(root, head, digests, old)
     lines: dict[str, str] = {}
     for name, _ in usability_rules():
         kinds = PROOF_KINDS[name]
@@ -825,11 +826,12 @@ def with_owner_lines(
     head: str,
     digests: list[str],
     plan: dict[str, tuple[str, str]] | None,
+    old: Collection[str] = (),
 ) -> None:
     """Give the record one line for each Usability rule, in rule order: the reviewer's line for a judged rule, the owner's line for the others. An owner Fail makes the run findings, and the reviewer's own Fail that it replaces stays under `reviewer_fails`, so the next run still rechecks it."""
     if record["outcome"] not in ("clean", "findings"):
         return
-    owned = owner_lines(root, head, digests, plan)
+    owned = owner_lines(root, head, digests, plan, old)
     own = {split_rule_line(line)[0]: line for line in cast(list[str], record["rules"])}
     if replaced := [
         own[name]

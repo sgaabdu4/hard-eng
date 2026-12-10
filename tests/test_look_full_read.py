@@ -660,7 +660,7 @@ def sent_flags(record: dict[str, object]) -> list[bool]:
 def test_a_fold_keeps_the_reads_of_unchanged_pictures_and_a_branch_reset_does_not(
     tmp_path: Path, project: Path, how: str
 ) -> None:
-    import look_records
+    import look_branch
 
     base = branch_with_policy(project)
     images = make_images(project, 3)
@@ -672,7 +672,7 @@ def test_a_fold_keeps_the_reads_of_unchanged_pictures_and_a_branch_reset_does_no
     (project / "notes.txt").write_text("the third screen changes\n")
     fold(project, how, base)
     retake(project, images)
-    assert not look_records.on_branch(project, read_at, head_of(project))
+    assert not look_branch.on_branch(project, read_at, head_of(project))
     reset = how == "branch reset"
     log = unsent_log(tmp_path, 3 if reset else 1, good_answer(3 if reset else 1))
     record = run_look(project, "claude", images)

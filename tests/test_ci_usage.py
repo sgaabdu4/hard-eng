@@ -519,7 +519,7 @@ def test_the_gate_job_takes_a_shard_proof_and_runs_none_itself(
 ) -> None:
     sharded_project(tmp_path)
 
-    def proof_without_uv(_base: str | None) -> bool:
+    def proof_without_uv(_base: str | None, **_: object) -> bool:
         raise FileNotFoundError("uv")
 
     monkeypatch.setattr(runner, "proven_elsewhere", proof_without_uv)

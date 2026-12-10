@@ -60,6 +60,25 @@ def slot_drift(own: Slots, other: Slots) -> list[tuple[str, int, float, float]]:
     return hits
 
 
+def length_text(hits: Sequence[tuple[str, int, float, float]]) -> str:
+    """Each drifted length once; a padding that drifts on fewer than four sides names them, so two values of one element are not read as two parts."""
+    grouped: dict[tuple[str, float, float], list[int]] = {}
+    for kind, index, a, b in hits:
+        grouped.setdefault((kind, a, b), []).append(index)
+    texts = []
+    for (kind, a, b), indexes in grouped.items():
+        sides = ""
+        if kind == "padding" and len(indexes) < 4:
+            from ui_spacing import SIDES
+
+            names = [SIDES[index] for index in indexes]
+            sides = " " + (
+                f"{', '.join(names[:-1])} and {names[-1]}" if names[1:] else names[0]
+            )
+        texts.append(f"{kind}{sides} {a:g} against {b:g}")
+    return " and ".join(texts)
+
+
 def part_at(
     parts: Sequence[Mapping[str, object]], name: str, index: int, value: float
 ) -> object:
@@ -87,11 +106,7 @@ def drift_problem(records: Sequence[Mapping[str, object]]) -> list[str]:
                     continue
                 name, side, x, _ = hits[0]
                 at = part_at(pictures[first], name, side, x)
-                lengths = " and ".join(
-                    dict.fromkeys(
-                        f"{kind} {a:g} against {b:g}" for kind, _, a, b in hits
-                    )
-                )
+                lengths = length_text(hits)
                 lines.append(
                     f"{first} and {second} draw the same part ({at}) with {lengths} at {width} px; "
                     "use one part on both screens, or give one of them a different region, structure, border or background"

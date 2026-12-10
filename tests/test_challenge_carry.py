@@ -1,6 +1,7 @@
 """A clean independent review carries to a rebased head when the base gained only Hard Eng files and nothing that the review read."""
 
 import json
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
@@ -223,6 +224,8 @@ def test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config(
         "AGENTS.md",
         ".agents/skills/code-review/references/challenge.md",
         ".hooks/challenge.py",
+        ".hooks/challenge_label.py",
+        ".hooks/challenge_quiet.py",
         ".agents/models.json",
         LINKED,
     ],
@@ -374,6 +377,8 @@ def test_a_review_does_not_carry_when_the_base_did_not_move(
 ) -> None:
     reviewed(branch)
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00")
+    (branch / "extra.py").write_text("value = 9\n")
+    git(branch, "add", "extra.py")
     git(branch, "commit", "-q", "--amend", "--no-edit")
     assert not carries(branch, monkeypatch, capsys)
 
@@ -848,3 +853,71 @@ def test_disjoint_js_with_declared_external_dep_and_root_rust_still_carry(
         },
     )
     assert carries(branch, monkeypatch, capsys)
+
+
+def test_a_clean_review_of_a_long_branch_carries_across_many_unrelated_base_commits(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for number in range(3):
+        write_parts(branch, {f"src/part{number}.py": f"value = {number}\n"})
+        commit(branch, f"part {number}")
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    for number in range(10):
+        on_main(
+            branch,
+            {f"src/other{number}.py": f"x = {number}\n", f"docs/n{number}.md": "n\n"},
+            f"base {number}",
+        )
+    git(branch, "rebase", "-q", "main")
+    new = git(branch, "rev-parse", "HEAD")
+    assert new != head
+    code, shown = asked(branch, monkeypatch, capsys)
+    assert code == 0
+    assert f"Carried from the clean review at {head}" in shown
+    assert challenge_host.finished(branch, new)["carried_from"] == head
+
+
+def test_a_review_does_not_carry_when_the_base_changed_another_part_of_a_file_of_the_change(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = "".join(f"line{number} = {number}\n" for number in range(30))
+    on_main(branch, {"shared.py": lines}, "seed")
+    git(branch, "rebase", "-q", "main")
+    write_parts(branch, {"shared.py": lines.replace("line0 = 0", "line0 = 100")})
+    head = commit(branch, "edit the top")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    on_main(branch, {"shared.py": lines.replace("line29 = 29", "line29 = 290")}, "end")
+    git(branch, "rebase", "-q", "main")
+    assert not carries(branch, monkeypatch, capsys)
+
+
+def test_a_review_does_not_carry_when_a_rebase_resolved_a_conflict_in_a_file_of_the_change(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    on_main(branch, {"shared.py": "value = 1\nother = 1\n"}, "seed")
+    git(branch, "rebase", "-q", "main")
+    write_parts(branch, {"shared.py": "value = 2\nother = 1\n"})
+    head = commit(branch, "edit value")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    on_main(branch, {"shared.py": "value = 3\nother = 1\n"}, "base edit")
+    stopped = subprocess.run(
+        ["git", "rebase", "main"],
+        cwd=branch,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert stopped.returncode != 0
+    write_parts(branch, {"shared.py": "value = 4\nother = 1\n"})
+    git(branch, "add", ".")
+    subprocess.run(
+        ["git", "-c", "core.editor=true", "rebase", "--continue"],
+        cwd=branch,
+        capture_output=True,
+        check=True,
+    )
+    assert not carries(branch, monkeypatch, capsys)

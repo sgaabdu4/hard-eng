@@ -24,6 +24,7 @@ from unittest import mock
 import pytest
 
 if TYPE_CHECKING:
+    from gate_config import Gate, Group
     from shipping import Shipment, ShippingPolicy
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -31,7 +32,7 @@ WORKFLOW_TEMPLATE = SOURCE / ".github/hard-eng.yml"
 # Local fixture commands must not inherit the hosting workflow's event.
 os.environ.pop("GITHUB_ACTIONS", None)
 os.environ.pop("GITHUB_EVENT_NAME", None)
-SEAL = Path(tempfile.mkdtemp(prefix="hard-eng-seal-"))
+SEAL = Path(tempfile.mkdtemp(prefix=f"hard-eng-seal-{os.getpid()}-"))
 atexit.register(shutil.rmtree, SEAL, ignore_errors=True)
 # Fixture repositories must not take signing, hooks, branch names or a guessed commit name from the developer.
 (SEAL / "gitconfig").write_text("[user]\n\tuseConfigOnly = true\n")
@@ -63,6 +64,26 @@ import text_readers
 import update
 import update_runner
 
+DEAD_SEAL = re.compile(r"hard-eng-seal-(\d+)-[a-z0-9_]{8}")
+RUN_TOOLS = "HARD_ENG_TEST_RUN_TOOLS"
+IN_WORKER = "PYTEST_XDIST_WORKER" in os.environ
+
+
+def remove_dead_seals(temporary: Path) -> None:
+    """A signal kills a test process before its exit cleanup; each run removes the seal folders whose owner has ended, and a live owner keeps its folder."""
+    for path in temporary.iterdir():
+        owner = DEAD_SEAL.fullmatch(path.name)
+        if (
+            owner
+            and not path.is_symlink()
+            and path.is_dir()
+            and not stale_updates.alive(int(owner[1]))
+        ):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+if not IN_WORKER:
+    remove_dead_seals(Path(tempfile.gettempdir()))
 stop_listed_brokers = process_group.stop_idle_codex_brokers
 stale_updates.prune_shared_caches = lambda *_args, **_kwargs: None
 CACHED_ROLES = gate_config.CACHED_ROLES
@@ -90,9 +111,21 @@ def keep_machine_brokers(
 process_group.stop_idle_codex_brokers = keep_machine_brokers
 
 
+def run_tool_folder() -> Path:
+    """The main process makes the run's tool folder in its own seal folder and passes the path on; its xdist workers use it, so a run installs its tools once."""
+    if IN_WORKER:
+        return Path(os.environ[RUN_TOOLS])
+    folder = SEAL / "runner" / "hard-eng-tools"
+    os.environ[RUN_TOOLS] = str(folder)
+    return folder
+
+
+RUN_TOOL_FOLDER = run_tool_folder()
+
+
 def session_tool_folder() -> Path:
-    """Tools install once for a test session, not once for each test."""
-    return SEAL / "runner" / "hard-eng-tools"
+    """Tools install once for a test run, not once for each test."""
+    return RUN_TOOL_FOLDER
 
 
 text_readers.tool_folder = session_tool_folder
@@ -713,6 +746,22 @@ def configure(root: Path, checks: list[dict[str, object]]) -> None:
     (root / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [], "shared": checks})
     )
+
+
+def pin_ruff(root: Path, version: str) -> None:
+    (root / ".hooks/tool_setup.py").write_text(
+        f"TOOL_VERSIONS: dict[str, str] = {{'ruff': '{version}'}}\n"
+    )
+
+
+def lint_gated(root: Path) -> "list[Group]":
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
+    packages: list[Group] = []
+    gates = {"version": 1, "shared": [lint], "packages": packages}
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    pin_ruff(root, "1.0")
+    commit(root, "gates")
+    return [{"path": ".", "checks": [lint]}]
 
 
 @pytest.fixture

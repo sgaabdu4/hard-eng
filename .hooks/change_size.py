@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 
 from dependency_graph import owner_language
-from gate_config import SOURCE_FILE, Group, changed_files, parse_config
+from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
 from plan_parent import changed_parents
 from plan_tests import (
     acceptance_rows,
@@ -279,19 +279,23 @@ def update_written(
     *,
     revision: str | None = None,
 ) -> set[str]:
-    """Paths a verified Hard Eng update in this branch wrote, scaffold and setup edits alike."""
+    """Paths a verified Hard Eng update in this branch wrote, scaffold and setup edits alike; CI's judge, not a setup plan, proves its debt record."""
     from update import maybe_installed, update_since, update_wrote
 
+    debt = names & {DEBT_FILE}
+    names = names - debt
     if not any(maybe_installed(name) for name in names):
         return set()
     if revision is not None:
         found = found or _revision_update_since(root, point, revision)
         if found is None:
             return set()
-        return _revision_update_written(root, point, names, found, revision)
-    if (found := found or update_since(root, point)) is None:
+        written = _revision_update_written(root, point, names, found, revision)
+    elif (found := found or update_since(root, point)) is None:
         return set()
-    return update_wrote(root, point, names, found)
+    else:
+        written = update_wrote(root, point, names, found)
+    return written | debt if written else written
 
 
 def update_only(root: Path, base: str, changed: set[str]) -> bool:
@@ -306,7 +310,8 @@ def update_only(root: Path, base: str, changed: set[str]) -> bool:
     if _git_output(root, "status", "--porcelain"):
         return False
     try:
-        return update_wrote(root, base, changed, found, whole=True) == changed
+        names = changed - {DEBT_FILE}
+        return update_wrote(root, base, names, found, whole=True) == names
     except (ValueError, TypeError) as error:
         tell_unproven(error)
         return False
@@ -385,20 +390,20 @@ def _bump_candidate(name: str) -> bool:
     )
 
 
+def bump_only(root: Path, base: str, changed: set[str]) -> bool:
+    """The change moves only dependency versions or pins, judged by path first, then by content."""
+    if not changed or not all(_bump_candidate(name) for name in changed):
+        return False
+    from dependency_versions import versions_only
+
+    return versions_only(root, base, changed)
+
+
 def dependency_bump_needs_no_plan(
     root: Path, base: str | None, changed: set[str], explicit_stage: bool
 ) -> bool:
     """A change of only dependency versions or pins needs no plan, whoever made it; every CI gate still runs on it."""
-    if (
-        explicit_stage
-        or base is None
-        or not changed
-        or not all(_bump_candidate(name) for name in changed)
-    ):
-        return False
-    from dependency_versions import versions_only
-
-    if not versions_only(root, base, changed):
+    if explicit_stage or base is None or not bump_only(root, base, changed):
         return False
     print("Plan: only dependency versions or pins changed; no plan needed.")
     return True
@@ -424,7 +429,7 @@ def _verdict(
     names = {
         name
         for name in names
-        if name != "hard-eng.debt.json"
+        if name != DEBT_FILE
         and (not documentation(name) or _is_protected(PurePosixPath(name)))
     }
     added = sorted(
@@ -865,7 +870,7 @@ def judged_plans(
         or [
             path
             for path in paths
-            if plan_status(path.read_text()) not in {None, "Complete"}
+            if changed and plan_status(path.read_text()) not in {None, "Complete"}
         ],
     )
 

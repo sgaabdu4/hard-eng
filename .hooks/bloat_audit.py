@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 from dart_pubspec import DartIndex, safe_temp_base
 from dart_pubspec import load_dart_index as _dart_packages
@@ -27,12 +27,18 @@ from python_package_layout import (
 )
 from scope_check import SOURCE_FOLDERS, installed_files
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from bloat_alias import AtAliases
+
 SOURCE_SUFFIXES = frozenset(
     {".py", ".ts", ".tsx", ".js", ".jsx", ".dart", ".rs", ".swift"}
 )
 JS_EXTS = (".ts", ".tsx", ".js", ".jsx")
 JS_SUFFIXES = frozenset(JS_EXTS)
 JS_RESOLVE_EXTS = (*JS_EXTS, *(f"/index{ext}" for ext in JS_EXTS))
+AT_HEADS = frozenset({"@/", "~/"})
 SKIP_TOP_FOLDERS = frozenset({".agents", ".claude"})
 ENTRY_STEMS = frozenset(
     {
@@ -429,18 +435,20 @@ def _add_py_target(
 
 
 def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
-    if spec.startswith((".", "/")):
-        parent = PurePosixPath(rel).parent
-        joined = PurePosixPath(os.path.normpath((parent / spec).as_posix())).as_posix()
-    elif spec.startswith(("@/", "~/")):
-        bare = spec[2:]
-        for prefix in ("src/", ""):
-            if hit := _match_js_candidate(f"{prefix}{bare}", all_files):
-                return hit
+    if not spec.startswith((".", "/")):
         return None
-    else:
-        return None
+    parent = PurePosixPath(rel).parent
+    joined = PurePosixPath(os.path.normpath((parent / spec).as_posix())).as_posix()
     return _match_js_candidate(joined, all_files)
+
+
+def _resolve_at_alias(
+    rel: str, spec: str, all_files: set[str], aliases: "Callable[[], AtAliases]"
+) -> str | None:
+    for prefix in aliases().prefixes(rel, spec[:2]):
+        if hit := _match_js_candidate(f"{prefix}{spec[2:]}", all_files):
+            return hit
+    return None
 
 
 def _match_js_candidate(candidate: str, all_files: set[str]) -> str | None:
@@ -453,11 +461,20 @@ def _match_js_candidate(candidate: str, all_files: set[str]) -> str | None:
     return None
 
 
-def _js_imports(rel: str, text: str, all_files: set[str]) -> set[str]:
+def _js_imports(
+    rel: str, text: str, all_files: set[str], aliases: "Callable[[], AtAliases]"
+) -> set[str]:
     targets: set[str] = set()
     for match in JS_IMPORT_RE.finditer(text):
         spec = match[1] or match[2]
-        if spec and (hit := _resolve_js_spec(rel, spec, all_files)):
+        if not spec:
+            continue
+        hit = (
+            _resolve_at_alias(rel, spec, all_files, aliases)
+            if spec[:2] in AT_HEADS
+            else _resolve_js_spec(rel, spec, all_files)
+        )
+        if hit:
             targets.add(hit)
     targets.discard(rel)
     return targets
@@ -634,7 +651,7 @@ def _analyze_python_file(
 
 
 def _analyze_file(
-    root: Path, rel: str, index: _RepoIndex
+    root: Path, rel: str, index: _RepoIndex, aliases: "Callable[[], AtAliases]"
 ) -> tuple[ModuleInfo, set[str], list[PassThrough]]:
     text = (root / rel).read_text(errors="replace")
     posix = PurePosixPath(rel)
@@ -651,7 +668,7 @@ def _analyze_file(
             rel, text, is_test, index
         )
     elif suffix in JS_SUFFIXES:
-        imports = _js_imports(rel, text, index.all_files)
+        imports = _js_imports(rel, text, index.all_files, aliases)
         reexport_only = _is_reexport_js(text)
         if not is_test:
             passthroughs = _js_passthroughs(rel, text)
@@ -697,6 +714,15 @@ def audit_repository(
         root, py_layout, manifest_paths=pyprojects
     )
     manifest_entries = _package_json_entry_modules(root, pkg_jsons) | entry_modules
+    alias_slot: list[AtAliases] = []
+
+    def aliases() -> "AtAliases":
+        if not alias_slot:
+            import bloat_alias
+
+            alias_slot.append(bloat_alias.AtAliases(root, non_hook))
+        return alias_slot[0]
+
     repo_index = _RepoIndex(
         py_layout=py_layout,
         all_files=set(files),
@@ -710,7 +736,7 @@ def audit_repository(
     test_importers: dict[str, list[str]] = {}
     passthroughs: list[PassThrough] = []
     for rel in files:
-        info, imports, found = _analyze_file(root, rel, repo_index)
+        info, imports, found = _analyze_file(root, rel, repo_index, aliases)
         infos[rel] = info
         if _in_scope(rel, prefixes):
             passthroughs.extend(found)

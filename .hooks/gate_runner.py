@@ -27,13 +27,14 @@ from ci_jobs import (
     add_text_commands,
     language_filter,
     language_groups,
+    merging_in_workflow,
 )
 from dart_boundaries import (
     leave_out_copies,
     validate_dart_boundaries,
     validate_dart_typing,
 )
-from debt import OUTPUTS, remember, without_fixes
+from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
@@ -628,23 +629,23 @@ def check_lock(root: Path) -> Generator[IO[str]]:
         yield lock
 
 
-def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
-    """A merged PR or verified upstream release already proved this change."""
+def proven_elsewhere(
+    base: str | None, quick: bool = False, judge: LanguageFilter | None = NO_LANGUAGES
+) -> bool:
+    """A merged PR or verified upstream release already proved this change; with `judge` None, CI's impact step leaves an update's debt record to a later judge; else the judge takes the gates of those languages."""
     from update import check_scaffold_update
 
     if base is None:
         return False
     if is_ci_env():
-        from ci_usage import reused_pull_request
+        from ci_usage import reused_check
 
-        if head := reused_pull_request(ROOT, base):
-            print(
-                f"Commit {head} passed the required checks and covers this change; "
-                "not repeating them.",
-                flush=True,
-            )
+        if reused_check(ROOT, base):
             return True
-    return check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
+    proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
+    if quick or judge is None or not judged_update(ROOT, base):
+        return proven
+    return not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
 
 
 @keeping("freshness")
@@ -676,10 +677,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     )
     gate_memory.report_peaks(ROOT, related)
     return result
-
-
-def merging_in_workflow(shard: str | None) -> bool:
-    return shard == "merge" and is_ci_env()
 
 
 @keeping("references", "listings", "records")
@@ -714,12 +711,14 @@ def check(
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
+    from debt import checked_rules, judged_late, judging_job, refused_at_end
+
     if shard == "merge":
         from shards import proven_shard
 
         if proven_shard(ROOT):
             return 0
-    elif proven_elsewhere(base, quick):
+    elif proven_elsewhere(base, quick, languages if judging_job(shard) else None):
         if shard:
             from shards import mark_shard
 
@@ -728,7 +727,7 @@ def check(
 
     with check_lock(ROOT) as lock:
         installed = read_installed(lock, ROOT)
-        partial = (
+        narrowed = (
             (ci_owned := leaves_full_check_to_ci(ROOT, quick, full, shard))
             or quick
             or languages != NO_LANGUAGES
@@ -736,7 +735,7 @@ def check(
             or related_tests
             or shard is not None
         )
-        start = clean_start(lock, ROOT, base, plan_stage, partial)
+        start = clean_start(lock, ROOT, base, plan_stage, narrowed)
         every = load_groups(
             ROOT,
             plans.plan_base(ROOT, base, plan_stage),
@@ -744,28 +743,19 @@ def check(
             workflow_checked=merging_in_workflow(shard),
         )
         groups = quick_groups(
-            language_groups(every, languages), quick, installed, static, ci_owned
+            ROOT, language_groups(every, languages), quick, installed, static, ci_owned
         )
         if shard:
             from shards import shard_groups
 
             groups = shard_groups(groups, shard)
-        from debt import require_shrink
-
-        require_shrink(ROOT, base)
         timeout = timeout or gate_budget(ROOT)
         import change_size
-        from comments import validate_rules
 
         if verify_plan:
             plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
-        changed_file_rules(
-            validate_rules(
-                ROOT, base, shard != "merge", full=not quick, stage=plan_stage
-            ),
-            quick,
-            verify_plan,
-        )
+        rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
+        changed_file_rules(rules[0], quick, verify_plan)
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
         stop_keeping("listings", "records")
@@ -775,6 +765,9 @@ def check(
                 judge_settings(groups, timeout, config)
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
+        failed |= refused_at_end(rules[1]) | judged_late(
+            partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
+        )
         save_installed(lock, installed, ROOT)
         failed |= verify_plan and change_size.plan_skips(
             ROOT, base, groups, int(started)
@@ -810,12 +803,9 @@ def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> N
     from gitleaks_entries import validate_entries
     from resolved_settings import validate_resolved
 
-    all_groups: list[Group] = [
-        *config["packages"],
-        {"path": ".", "checks": config["shared"]},
-    ]
+    every = gate_config.config_groups(config)
     validate_entries(ROOT, timeout)
-    validate_resolved(ROOT, groups, timeout, all_groups, defer_gate_judges=True)
+    validate_resolved(ROOT, groups, timeout, every, defer_gate_judges=True)
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
@@ -856,24 +846,34 @@ def deliver(args: "Namespace") -> int:
     return run_command(ROOT, args, adopt)
 
 
-def adopt() -> int:
-    """Record the findings the existing code fails with as shrink-only debt."""
+@keeping("references")
+def adopt(
+    update: bool = False,
+    judged: str | None = None,
+    chosen: LanguageFilter = NO_LANGUAGES,
+) -> int:
+    """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR. `judged`: CI derives an update PR's record again from that base."""
     from debt import record, settled_run
+    from debt_update import judge_update, unrun, update_run
     from gate_config import load_groups
-    from gate_times import gate_budget
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
-    with check_lock(ROOT):
+    with nullcontext() if AFTER_RUN else check_lock(ROOT):
         groups = load_groups(ROOT)
-        timeout = gate_budget(ROOT)
-        provision_tools(ROOT, groups, timeout)
+        update = update or judged is not None
+        run = update_run(ROOT, groups, judged, chosen) if update else groups
+        timeout = gate_times.gate_budget(ROOT)
+        provision_tools(ROOT, run, timeout)
         RECORDING.set()
         try:
-            settled_run(ROOT, lambda: run_gates(groups, timeout, None))
+            settled_run(ROOT, lambda: run_gates(unrun(run), timeout, None), update)
         finally:
             RECORDING.clear()
-        return record(ROOT, groups, set(FAILED_GATES), OUTPUTS)
+        found = set(FAILED_GATES), OUTPUTS
+        if judged:
+            return judge_update(ROOT, judged, (groups, run), found, chosen)
+        return record(ROOT, groups, *found, run, update)
 
 
 def check_command(args: "Namespace") -> int:

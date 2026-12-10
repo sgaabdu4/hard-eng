@@ -164,14 +164,18 @@ def bump(root: Path, steps: Path) -> int:
 
 
 def run(command: list[str], root: Path) -> str:
-    return subprocess.run(
+    done = subprocess.run(
         command,
         cwd=root,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
         timeout=GATE_SECONDS,
-    ).stdout
+    )
+    if done.returncode:
+        sys.stderr.write(done.stdout + done.stderr)
+        done.check_returncode()
+    return done.stdout
 
 
 def pushed_tree(root: Path) -> str:
@@ -279,10 +283,31 @@ JOB_ENV = re.compile(r"(?m)^      (MISE_[A-Z_]+: .+)$")
 TOOL_FOLDERS = re.compile(r'(?ms)^          \{\n.*?^          \} >> "\$GITHUB_ENV"$')
 STEPS_FILE = '"$RUNNER_TEMP/hard-eng-bump.txt"'
 CRON = "7 * * * *"
+JOB = re.compile(r"(?m)^  [\w-]+:\n(?:(?: {4}.*)?\n)*")
+STEP = re.compile(r"(?m)^      - .+\n(?: {8}.*\n)*")
+SETUP_ACTION = re.compile(r"uses: ([\w.-]+/setup-[\w.-]+)@")
+MAIN_WORKFLOW = ".github/workflows/hard-eng.yml"
 
 
-def bump_workflow(template: str, base: str, tools: list[str]) -> str:
-    """The bump workflow, with its pins, runner and tool lines taken from the release's main workflow template."""
+def added_setup_steps(workflow: str, template: str) -> str:
+    """Setup steps the project added to its Hard Eng jobs on the bump job's runner; the bump job runs the same tools."""
+    runner = RUNS_ON.search(template)
+    jobs = [
+        job
+        for job in JOB.findall(workflow)
+        if runner and runner[0] in RUNS_ON.findall(job)
+    ]
+    steps: list[str] = []
+    for step in STEP.findall("".join(jobs)):
+        action = SETUP_ACTION.search(step)
+        new = action and action[1] not in template and step not in steps
+        if new and "steps." not in step:
+            steps.append(step)
+    return "".join(steps)
+
+
+def bump_workflow(template: str, base: str, tools: list[str], added: str) -> str:
+    """The bump workflow: pins, runner and tool lines from the release's main workflow template, plus the project's added setup steps."""
     checkout, setup_bun = CHECKOUT.search(template), SETUP_BUN.search(template)
     bun, folders = BUN_DEFAULT.search(template), TOOL_FOLDERS.search(template)
     runs_on = RUNS_ON.search(template)
@@ -331,7 +356,7 @@ jobs:
       {setup_bun[0]}
         with:
           bun-version: {bun[1]}
-      - name: Bump each direct dependency whose newest release passed the freshness cutoff
+{added}      - name: Bump each direct dependency whose newest release passed the freshness cutoff
         env:
           GH_TOKEN: ${{{{ github.token }}}}
           GITHUB_TOKEN: ${{{{ github.token }}}}
@@ -365,7 +390,10 @@ def write_bump_workflow(
     tools = list(
         dict.fromkeys(workflow_tools(root, config) + workflow_extra_tools(root, config))
     )
-    text = bump_workflow(template_text(source), policy["base"], tools)
+    template = template_text(source)
+    workflow = changes.get(MAIN_WORKFLOW) or (root / MAIN_WORKFLOW).read_text()
+    added = added_setup_steps(workflow, template)
+    text = bump_workflow(template, policy["base"], tools, added)
     path = root / BUMP_WORKFLOW
     if not path.is_file() or path.read_text() != text:
         changes[BUMP_WORKFLOW] = text

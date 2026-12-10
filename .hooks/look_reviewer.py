@@ -1,5 +1,6 @@
 """The reviewer sessions of `look`: the command for each other agent, the first one that runs, and the proof that it opened its images."""
 
+import collections.abc
 import json
 import os
 import shutil
@@ -10,17 +11,25 @@ from pathlib import Path
 from challenge import (
     agy_settings,
     common_dir,
+    delayed_reviewers,
     host_for,
     note_reviewer_failure,
-    reviewers_for,
     without_host_markers,
 )
-from models import cli_flags, too_long, trusted_base_ref
+from models import (
+    INPUT_BYTES,
+    cli_flags,
+    reviewer_setup,
+    too_long,
+    trusted_base_ref,
+)
 from process_group import run_in_group
 from project_files import stop_keeping
 
 TIMEOUT_SECONDS = 1800
 LOOK_REVIEWERS = ("claude", "codex", "agy")
+NO_VERDICT = "not done: no verdict: no reviewer opened the pictures"
+MEASURED_FILE = "measured.txt"
 
 
 def command(reviewer: str, folder: Path, root: Path | None = None) -> list[str]:
@@ -242,27 +251,48 @@ def run_reviewer(
 def reviewer_attempts(
     host: str | None, root: Path | None = None, common: Path | None = None
 ) -> list[tuple[str, bool]]:
-    """The installed supported other agents in challenge_order, then a fresh same-agent session when supported."""
+    """The installed supported other agents in challenge_order, then a fresh same-agent session when supported, then the other agents that a live failure record delays: a delayed agent never runs before the fresh session."""
     current = host_for(host)
-    candidates = [
-        name for name in reviewers_for(current, root, common) if name in LOOK_REVIEWERS
+    if root is not None and common is None:
+        common = common_dir(root)
+    order, profiles = reviewer_setup(current, root, trusted_ref=trusted_base_ref(root))
+    delayed = (
+        delayed_reviewers(common, order, profiles)
+        if root is not None and common is not None
+        else set()
+    )
+    candidates = [name for name in order if name in LOOK_REVIEWERS]
+    attempts = [
+        (name, False)
+        for name in candidates
+        if name not in delayed and shutil.which(name)
     ]
-    attempts = [(name, False) for name in candidates if shutil.which(name)]
     if current in LOOK_REVIEWERS:
         attempts.append((current, True))
+    attempts += [
+        (name, False) for name in candidates if name in delayed and shutil.which(name)
+    ]
     return attempts or [(candidates[0], False)]
 
 
 def run_first_reviewer(
-    host: str | None, folder: Path, prompt: str, root: Path | None
+    host: str | None,
+    folder: Path,
+    prompt: str,
+    root: Path | None,
+    avoid: str = "",
 ) -> tuple[str, bool, subprocess.CompletedProcess[str] | None, str, list[str]]:
-    """Move to the next reviewer only when one could not run its review: it exited non-zero, timed out or is missing; a review that ran is never retried. The records scope ends before the first reviewer starts, so a read after the wait sees the files as they are then."""
+    """Move to the next reviewer only when one gave no review: it exited non-zero, timed out, is missing or opened no picture; a review that ran and opened a picture is never retried. The reviewer `avoid` runs last, so a dispute goes to another reviewer when one can run. The records scope ends before the first reviewer starts, so a read after the wait sees the files as they are then."""
     stop_keeping("records")
     skipped: list[str] = []
     common = None if root is None else common_dir(root)
-    attempts = reviewer_attempts(host, root, common)
+    attempts = sorted(
+        reviewer_attempts(host, root, common), key=lambda attempt: attempt[0] == avoid
+    )
     for reviewer, fresh in attempts[:-1]:
         result, problem, failed = run_reviewer(reviewer, folder, prompt, root)
+        if result is not None and not opened_any(reviewer, result, folder):
+            problem, failed = f"not done: {reviewer} opened no pictures", True
         if not failed:
             return reviewer, fresh, result, problem, skipped
         if root is not None and common is not None:
@@ -270,4 +300,30 @@ def run_first_reviewer(
         skipped.append(problem)
     reviewer, fresh = attempts[-1]
     result, problem, _ = run_reviewer(reviewer, folder, prompt, root)
+    if result is not None and not opened_any(reviewer, result, folder):
+        return reviewer, fresh, None, NO_VERDICT, skipped
     return reviewer, fresh, result, problem, skipped
+
+
+def opened_any(
+    reviewer: str, result: subprocess.CompletedProcess[str], folder: Path
+) -> bool:
+    return bool(folder_proof(reviewer, result.stdout, folder)[0])
+
+
+def in_file(
+    prompt: str,
+    shown: str,
+    text: str,
+    replacement: "collections.abc.Callable[[], str]",
+    fallback: str,
+    folder: Path,
+) -> str:
+    """The prompt with `shown`, its measured values, replaced by `replacement()` when some reviewer would not read the prompt whole, and by `fallback` when that is still too long; the values `text` go to `measured.txt` of the folder."""
+    if not shown or not any(too_long(host, prompt) for host in INPUT_BYTES):
+        return prompt
+    (folder / MEASURED_FILE).write_text(text)
+    swapped = prompt.replace(shown, replacement())
+    if any(too_long(host, swapped) for host in INPUT_BYTES):
+        return prompt.replace(shown, fallback)
+    return swapped

@@ -351,7 +351,7 @@ def test_tests_with_their_own_temporary_folder_install_the_tools_once(
         calls.append(offline)
 
     monkeypatch.setattr(tool_setup, "provision_batch", provision)
-    monkeypatch.setattr(conftest, "SEAL", tmp_path / "seal")
+    monkeypatch.setattr(conftest, "RUN_TOOL_FOLDER", tmp_path / "seal/hard-eng-tools")
     monkeypatch.delenv("RUNNER_TEMP", raising=False)
     folders = []
     for name in ("first", "second"):

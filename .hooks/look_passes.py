@@ -3,14 +3,7 @@
 from pathlib import Path
 from typing import cast
 
-from look_records import (
-    _same,
-    branch_heads,
-    branch_records,
-    failing_images,
-    of_branch,
-    on_branch,
-)
+from look_records import _same, branch_records, failing_images
 
 NEEDED = 1
 VERDICTS = ("clean", "findings")
@@ -31,13 +24,14 @@ def branch_point(root: Path, head: str) -> str:
 
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
     """How many of these passes are reads on this branch: a commit of the branch of `head` (see `of_branch`) that is not `point` or before it."""
-    heads = branch_heads(root, head)
-    on = {
-        commit: of_branch(root, commit, head, heads)
-        and not (point and on_branch(root, commit, point))
-        for commit in set(passes)
-    }
-    return sum(on[commit] for commit in passes)
+    wanted = set(passes)
+    if wanted <= {head}:
+        return len(passes)
+    from look_branch import branch_commits, held_by
+
+    held = branch_commits(root, wanted, head)
+    before = held_by(root, held, point) if point else set()
+    return sum(commit in held and commit not in before for commit in passes)
 
 
 def entry_passes(record: dict[str, object], item: dict[str, object]) -> list[str]:
@@ -65,7 +59,7 @@ def entry_passes(record: dict[str, object], item: dict[str, object]) -> list[str
 
 def _verdicts(root: Path, head: str) -> list[dict[str, object]]:
     """The clean and findings records of this branch, newest first."""
-    return [record for _, record in branch_records(root, head, VERDICTS)]
+    return [record for _, record in branch_records(root, head, (*VERDICTS, "partial"))]
 
 
 def _earlier(records: list[dict[str, object]], item: dict[str, object]) -> list[str]:
@@ -107,7 +101,10 @@ def with_passes(
         if (
             item.get("read") is True
             and "carried_from" not in item
-            and record.get("outcome") in VERDICTS
+            and (
+                record.get("outcome") in VERDICTS
+                or item.get("name") in cast(list[str], record.get("kept", []))
+            )
         ):
             held = failing is None or digest in failing
             passes = [] if held else [*passes, head]

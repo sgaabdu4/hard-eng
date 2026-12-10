@@ -20,7 +20,8 @@ import json, sys
 from pathlib import Path
 
 here = Path.cwd()
-Path({log!r}).write_text(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": str(here), "files": sorted(p.name for p in here.iterdir())}}))
+stdin = sys.stdin.read()
+Path({log!r} + (".fix" if "was refused" in stdin else "")).write_text(json.dumps({{"argv": sys.argv[1:], "stdin": stdin, "cwd": str(here), "files": sorted(p.name for p in here.iterdir())}}))
 """
 CLAUDE_SCRIPT = (
     FAKE_AGENT_START
@@ -41,7 +42,8 @@ from pathlib import Path
 
 args = sys.argv[1:]
 here = Path(args[args.index("--cd") + 1]) if "--cd" in args else Path.cwd()
-Path({log!r}).write_text(json.dumps({{"argv": args, "stdin": sys.stdin.read(), "cwd": str(here), "files": sorted(p.name for p in here.iterdir())}}))
+stdin = sys.stdin.read()
+Path({log!r} + (".fix" if "was refused" in stdin else "")).write_text(json.dumps({{"argv": args, "stdin": stdin, "cwd": str(here), "files": sorted(p.name for p in here.iterdir())}}))
 thread = "019a0000-0000-7000-8000-000000000001"
 answer = Path({answer!r}).read_text()
 for line in Path({stream!r}).read_text().splitlines():

@@ -37,6 +37,10 @@ type JsonObject = dict[str, JsonValue]
 
 ALL_ZERO_OBJECT_ID = re.compile(r"0{40}|0{64}")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
+DEBT_FILE = "hard-eng.debt.json"
+WAITING_HEAD = '{\n  "version": 1,\n  "pending": "'
+BASE_FIRST = "A fix in tracked files goes on the base branch as its own commit, since the update is built from it."
+WAITING_ASK = f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run `python3 .hooks/hard-eng.py adopt` and commit the file, which records the old findings and owes nothing in this PR"
 
 
 def json_layout(root: Path) -> tuple[str, int, int]:
@@ -503,6 +507,13 @@ def packages_for(
     for name in sorted(names):
         if runs_checks(root, base, name):
             return f"{name} changes how every package is checked."
+        if name == DEBT_FILE:
+            from debt import changed_gate_paths
+
+            if (paths := changed_gate_paths(root, base)) is None:
+                return f"{name} cannot be read."
+            selected.update(paths.intersection(by_path))
+            continue
         consumers = {
             path
             for path, prefixes in inputs.items()
@@ -527,8 +538,9 @@ def packages_for(
     return selected
 
 
-def shared_for(root: Path, shared: Group, names: set[str]) -> Group:
-    """No package reads the change: documentation keeps the secret scan alone; any other file runs every shared check."""
+def shared_for(root: Path, shared: Group, names: set[str], base: str) -> Group:
+    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check."""
+    from debt import shared_names
     from plans import is_documentation, is_plan_capture, plan_folders
 
     folders = plan_folders(root)
@@ -536,7 +548,7 @@ def shared_for(root: Path, shared: Group, names: set[str]) -> Group:
         is_documentation(Path(name))
         or is_plan_capture(name, folders)
         or is_workflow(name)
-        for name in names
+        for name in shared_names(root, base, names)
     ):
         return shared_only(shared, names)
     print("No package reads this change; running the shared checks.")
@@ -567,7 +579,7 @@ def affected_groups(
         print("Checking every package: " + selected)
         return groups
     if not selected:
-        return [shared_for(root, groups[-1], names)]
+        return [shared_for(root, groups[-1], names, base)]
     if not dependents:
         print("Pre-push leaves dependents of changed packages to CI.")
         selected = cycle_members(packages, by_path, selected)
@@ -946,6 +958,10 @@ def load_groups(
         del LISTED[root]
 
 
+def config_groups(config: GateConfig) -> list[Group]:
+    return [*config["packages"], {"path": ".", "checks": config["shared"]}]
+
+
 def checked_groups(
     root: Path,
     config: GateConfig,
@@ -956,10 +972,7 @@ def checked_groups(
     names: list[str],
 ) -> list[Group]:
     validate_file_sizes(root, config.get("file_size_exceptions", {}), (listed, names))
-    groups: list[Group] = [
-        *config["packages"],
-        {"path": ".", "checks": config["shared"]},
-    ]
+    groups = config_groups(config)
     report_paths: set[Path] = set()
     count = sum(validate_group(root, group, report_paths) for group in groups)
     refuse_ignored_locks(

@@ -1,0 +1,141 @@
+"""A look run whose records all belong to the head asks git nothing about its branch and does not load the module that asks."""
+
+import collections
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from conftest import commit, git
+from test_look_branch_reads import project_with_records
+
+RECORD_FOLDER = "git rev-parse --path-format=absolute --git-common-dir"
+
+
+def project_with_head_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, str, str]:
+    """A feature branch with one clean look record of its head, and the head and the commit before it."""
+    import look
+
+    project, images = project_with_records(tmp_path / "p", monkeypatch, 0)
+    assert look.look_command(project, ["--host", "claude", *map(str, images)]) == 0
+    head = git(project, "rev-parse", "HEAD").strip()
+    return project, head, git(project, "rev-parse", "HEAD~1").strip()
+
+
+def without_branch_module(
+    monkeypatch: pytest.MonkeyPatch, work: Callable[[], object]
+) -> tuple[object, collections.Counter[str], bool]:
+    """The result of `work`, the git starts it made, and whether it loaded `look_branch`."""
+    monkeypatch.delitem(sys.modules, "look_branch", raising=False)
+    starts: collections.Counter[str] = collections.Counter()
+    real: Callable[..., object] = subprocess.Popen
+
+    def counting(args: object, *rest: object, **keywords: object) -> object:
+        starts[" ".join(map(str, args)) if isinstance(args, list) else ""] += 1
+        return real(args, *rest, **keywords)
+
+    monkeypatch.setattr(subprocess, "Popen", counting)
+    result = work()
+    monkeypatch.setattr(subprocess, "Popen", real)
+    return result, starts, "look_branch" in sys.modules
+
+
+def test_the_passes_of_the_head_are_counted_without_asking_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_passes
+
+    project, head, point = project_with_head_record(tmp_path, monkeypatch)
+    result, starts, loaded = without_branch_module(
+        monkeypatch, lambda: look_passes.counted(project, head, point, [head, head])
+    )
+    assert result == 2
+    assert set(starts) <= {RECORD_FOLDER}
+    assert not loaded
+
+
+def test_the_records_of_the_head_are_listed_without_asking_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_records
+
+    project, head, _ = project_with_head_record(tmp_path, monkeypatch)
+    result, starts, loaded = without_branch_module(
+        monkeypatch, lambda: list(look_records.branch_records(project, head))
+    )
+    assert isinstance(result, list)
+    assert len(result) == 1
+    assert set(starts) <= {RECORD_FOLDER}
+    assert not loaded
+
+
+def test_the_pictures_read_by_the_head_are_listed_without_asking_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_ends
+    from look_pictures import Pictures
+
+    project, head, point = project_with_head_record(tmp_path, monkeypatch)
+    _, starts, loaded = without_branch_module(
+        monkeypatch,
+        lambda: look_ends.read_pictures(project, head, point, Pictures([])),
+    )
+    assert set(starts) <= {RECORD_FOLDER}
+    assert not loaded
+
+
+def test_no_capture_commits_are_judged_without_asking_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ship_evidence
+
+    project, head, _ = project_with_head_record(tmp_path, monkeypatch)
+    result, starts, loaded = without_branch_module(
+        monkeypatch,
+        lambda: ship_evidence.later_base_commits(project, head, "main", head, set()),
+    )
+    assert result == ([], [])
+    assert set(starts) <= {RECORD_FOLDER}
+    assert not loaded
+
+
+def test_no_clean_capture_is_asked_about_without_asking_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_ends
+
+    project, _, point = project_with_head_record(tmp_path, monkeypatch)
+    result, starts, loaded = without_branch_module(
+        monkeypatch, lambda: look_ends.clean_commits(project, point, [])
+    )
+    assert result == set()
+    assert not starts
+    assert not loaded
+
+
+def test_look_branch_loads_challenge_tree_only_when_equal_tree_asks_git(
+    branch: Path,
+) -> None:
+    older = git(branch, "rev-parse", "HEAD")
+    (branch / "extra.py").write_text("value = 2\n")
+    head = commit(branch, "next")
+    script = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import look_branch\n"
+        "held = look_branch.branch_commits(Path(sys.argv[2]), [sys.argv[3]], sys.argv[4])\n"
+        "print(json.dumps([sorted(held), 'challenge_tree' in sys.modules]))\n"
+    )
+    hooks = Path(__file__).resolve().parent.parent / ".hooks"
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", script, str(hooks), str(branch), older, head],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(done.stdout) == [[older], False]

@@ -521,7 +521,16 @@ def workflow_kinds(
     return kinds
 
 
-def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
+def whole_scan(changed: set[str] | None) -> bool:
+    from forge import is_ci_env
+
+    return changed is None or is_ci_env() or bool(os.environ.get("CI"))
+
+
+def whole_kinds(
+    root: Path, changed: set[str] | None = None
+) -> list[tuple[str, list[str]]]:
+    """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
     from doc_checks import DOC_HEADER, doc_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
@@ -582,12 +591,12 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
 
         if retry_hits := ai_retry_hits(texts, ai_candidates):
             kinds.append((AI_RETRY_HEADER, retry_hits))
-    from forge import is_ci_env
     from source_scan import reply_candidates
 
-    whole = changed is None or is_ci_env() or bool(os.environ.get("CI"))
     scanned = (
-        sources if whole else [name for name in sorted(changed) if name not in skipped]
+        sources
+        if changed is None or whole_scan(changed)
+        else [name for name in sorted(changed) if name not in skipped]
     )
     if own := reply_candidates(root, scanned, UNOWNED, texts):
         from changed_scans import scan_kinds
@@ -601,16 +610,31 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
 
         if plugin_hits := agy_plugin_hits(root, texts):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
-    blocks = [
-        "\n".join([header, *(f"  {hit}" for hit in found)])
-        for header, found in kinds
-        if found and header != UI_HEADER
-    ]
     if ui := ui_hits(root, texts):
-        blocks.append(
-            ui[0]
-            if ui[0].startswith("UI files found")
-            else "\n".join([UI_HEADER, *(f"  {hit}" for hit in ui)])
-        )
-    if blocks:
+        setup = ui[0].startswith("UI files found")
+        kinds.append(("", ui[:1]) if setup else (UI_HEADER, ui))
+    return kinds
+
+
+def whole_blocks(
+    root: Path,
+    changed: set[str] | None = None,
+    added: dict[str, list[tuple[int, str]]] | None = None,
+    base: str | None = None,
+) -> list[str]:
+    """The findings beyond `hard-eng.debt.json`, one block per rule."""
+    kinds = whole_kinds(root, changed)
+    if (root / "hard-eng.debt.json").is_file():
+        from debt_rules import recorded_rules
+
+        kinds = recorded_rules(root, kinds, added or {}, base, changed)
+    return [
+        "\n".join([header, *(f"  {hit}" for hit in found)]) if header else found[0]
+        for header, found in kinds
+        if found
+    ]
+
+
+def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
+    if blocks := whole_blocks(root, changed):
         raise ValueError("\n".join(blocks))

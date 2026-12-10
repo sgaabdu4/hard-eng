@@ -699,15 +699,28 @@ def complexity_line(item: JsonObject) -> str:
 
 
 def finding_lines(path: Path, directory: Path | None = None) -> list[str]:
+    """The report's findings, one line each, as the gate judges them: none when an analysis failed, since its findings are then not the whole answer, and no command from an SDK the repository requires."""
     try:
         report = json.loads(path.read_text())
         set_aside_generated_clones(report, directory)
         audit = report.get("kind") == "audit"
+        section = report.get("dead_code" if audit else "check", {})
+        notes = [
+            *report.get("workspace_diagnostics", []),
+            *section.get("workspace_diagnostics", []),
+        ]
+        optional = optional_notes(directory) if notes else set()
+        if any(not isinstance(i, dict) or i.get("kind") not in optional for i in notes):
+            return []
+        listed = directory is not None and section.get("unlisted_binaries")
+        provided = sdk_binaries(directory) if listed else set()
         found: list[str] = []
-        for kind, items in report.get("dead_code" if audit else "check", {}).items():
+        for kind, items in section.items():
             if not isinstance(items, list) or kind == "workspace_diagnostics":
                 continue
             for item in items:
+                if isinstance(item, dict) and item.get("binary_name") in provided:
+                    continue
                 if isinstance(item, dict) and (place := own_place(item)):
                     name = (
                         item.get("export_name")

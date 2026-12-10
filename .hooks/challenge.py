@@ -156,15 +156,13 @@ HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
 DELAY_FILE = "reviewer-delays.json"
-DELAY_SECONDS = {"quota": 600, "auth": 600, "connection": 120, "timeout": 300}
-FAILURE_WORDS = (
-    ("quota", ("usage limit", "quota", "rate limit", "limit reached")),
-    (
-        "auth",
-        ("not signed in", "not logged in", "unauthorized", "authentication", "log in"),
-    ),
-    ("connection", ("connection", "network", "unreachable", "could not resolve")),
-)
+DELAY_SECONDS = {
+    "quota": 600,
+    "auth": 600,
+    "connection": 120,
+    "timeout": 300,
+    "no pictures": 600,
+}
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
@@ -237,8 +235,12 @@ def failure_kind(outcome: str, reviewer: str) -> str | None:
     text = outcome.lower()
     if text.startswith(f"not done: {reviewer} timed out"):
         return "timeout"
+    if text == f"not done: {reviewer} opened no pictures":
+        return "no pictures"
     if not text.startswith(f"not done: {reviewer} exited "):
         return None
+    from challenge_quiet import FAILURE_WORDS
+
     return next(
         (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
         None,
@@ -410,6 +412,10 @@ def git_text(root: Path, *arguments: str) -> str:
 
 
 def common_dir(root: Path) -> Path:
+    """The shared git directory; a checkout whose top folder holds `.git` as a directory is its own, so no git process starts."""
+    own = root / ".git"
+    if own.is_dir() and not {"GIT_DIR", "GIT_COMMON_DIR"} & os.environ.keys():
+        return own.resolve()
     return Path(
         git_text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     )
@@ -479,6 +485,7 @@ def earlier_reviews(
                 not record["outcome"].startswith("not done")
                 and text.is_file()
                 and record["output"] not in seen
+                and not record.get("once")
             ):
                 seen.add(record["output"])
                 found[commit] = (record["reviewer"], text.read_text(errors="replace"))
@@ -691,6 +698,9 @@ def review(
         if reviewer == "agy"
         else nullcontext(str(root))
     )
+    from challenge_quiet import WATCH_SECONDS, QuietQuota
+
+    quiet = QuietQuota()
     try:
         with workspace_context as workspace:
             result = run_in_group(
@@ -701,6 +711,8 @@ def review(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=TIMEOUT_SECONDS,
+                watch=quiet,
+                every=WATCH_SECONDS,
             )
     except FileNotFoundError:
         return f"not done: {reviewer} is not installed", ""
@@ -710,8 +722,9 @@ def review(
         return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", ""
     if git_text(root, "rev-parse", "HEAD") != revision:
         return f"not done: HEAD moved from {revision} during the review", result.stdout
-    if result.returncode != 0:
-        reason = result.stderr.strip().rpartition("\n")[2] or "no error output"
+    if result.returncode != 0 or quiet.stopped:
+        last = result.stderr.strip().rpartition("\n")[2]
+        reason = quiet.reason() or last or "no error output"
         return f"not done: {reviewer} exited {result.returncode}: {reason}", ""
     lines = result.stdout.strip().splitlines() or [""]
     if lines[-1].strip() not in VERDICTS:
@@ -744,11 +757,8 @@ def covered_point(
         return start, None
     earlier = json.loads(path.read_text())
     complete = not earlier["outcome"].startswith("not done")
-    return start, (point if complete and earlier.get("covers") == point else None)
-
-
-def fresh_review(reviewer: str) -> str:
-    return f"review by a fresh {reviewer} session"
+    covers = complete and earlier.get("covers") == point
+    return start, (point if covers and not earlier.get("once") else None)
 
 
 def unavailable(outcome: str, reviewer: str) -> bool:
@@ -822,6 +832,8 @@ def save(
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
+    from challenge_tree import tree_field
+
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
         record = json.loads(path.with_suffix(".json").read_text())
         earlier = record["outcome"]
@@ -829,6 +841,8 @@ def save(
         if not earlier.startswith("not done") and (
             point is None or record.get("covers") == point
         ):
+            from challenge_label import fresh_review
+
             kept = fresh_review(record["reviewer"]) if record.get("fresh") else "review"
             print(f"Independent review by {reviewer} at {revision}: {outcome}")
             print(f"Kept the earlier completed {kept} for this revision: {earlier}")
@@ -840,34 +854,32 @@ def save(
         "outcome": outcome,
         "covers": covers,
         "output": str(path.with_suffix(".txt")),
+        **tree_field(root, revision),
     }
+    model = ""
     if fresh:
         record["fresh"] = fresh
+        if not size_verdict(root)[0]:
+            record["once"] = "yes"
+        if not via:
+            model = role_config(
+                reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
+            ).get("model", "")
+            record["model"] = model
+            record["seen"] = "yes"
     if via:
         record["via"] = via
     if closing:
         record["closing"] = "yes"
     path.with_suffix(".json").write_text(json.dumps(record))
-    announce(reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via)
+    from challenge_label import announce
+
+    announce(
+        reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via, model
+    )
     if not via:
         say_fix(root, revision, outcome)
     return 1 if outcome.startswith("not done") else 0
-
-
-def announce(
-    reviewer: str, revision: str, result: tuple[str, str], fresh: str, via: str = ""
-) -> None:
-    """Say who reviewed a revision, with what result and where the review is."""
-    outcome, output = result
-    label = (
-        fresh_review(reviewer).capitalize()
-        if fresh
-        else f"Independent review by {reviewer}" + (f" in a {via}" if via else "")
-    )
-    print(f"{label} at {revision}: {outcome}")
-    if fresh:
-        print(f"Fresh {reviewer} session reviewed, because: {fresh}")
-    print(f"Reviewer output: {output}")
 
 
 def say_fix(root: Path, revision: str, outcome: str) -> None:
@@ -925,14 +937,14 @@ def unanswered_findings(
     return [item for item in found if item not in answered]
 
 
-def shipping_note(
+def checked_review(
     root: Path,
     revision: str,
     *,
     point: str | None = None,
     verdict: tuple[bool, str] | None = None,
-) -> str | None:
-    """The line shipping prints for a big change; raises when its review is missing."""
+) -> str | dict[str, str] | None:
+    """The stored review of a big change, or the line for one that was not done; raises when its review is missing."""
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
@@ -963,35 +975,21 @@ def shipping_note(
             "choice, add a `Decision: <choice> — <the owner's words and a date>` line to the "
             "plan's ux_reference section; a finding that cites that line is answered."
         )
+    return record
+
+
+def shipping_note(
+    root: Path,
+    revision: str,
+    *,
+    point: str | None = None,
+    verdict: tuple[bool, str] | None = None,
+) -> str | None:
+    """The line shipping prints for a big change; raises when its review is missing."""
+    record = checked_review(root, revision, point=point, verdict=verdict)
+    if not isinstance(record, dict):
+        return record
+    from challenge_label import reviewed_by
+
     kind = ", closing round" if record.get("closing") else ""
     return f"{reviewed_by(record)}: {record['outcome']}{kind}"
-
-
-CARRIED_LABELS = {
-    "hard-eng-update": "across a Hard Eng update",
-    "plan-only": "across plan/docs-only commits",
-    "disjoint-rebase": "across a disjoint rebase",
-}
-
-
-def reviewed_by(record: dict[str, str]) -> str:
-    """Who reviewed, for the line that shipping prints: a fresh session of the same agent and a session of the host harness are named as such."""
-    reviewer, via = record["reviewer"], record.get("via")
-    if source := record.get("carried_from"):
-        label = CARRIED_LABELS.get(
-            record.get("carried_reason", "hard-eng-update"),
-            CARRIED_LABELS["hard-eng-update"],
-        )
-        carried = f", carried from {source[:12]} {label}"
-    elif settled := record.get("settled_from"):
-        carried = f", settled in code from {settled[:12]}"
-    else:
-        carried = ""
-    if not (fresh := record.get("fresh")):
-        return (
-            f"Independent review by {reviewer}"
-            + (f" in a {via}" if via else "")
-            + carried
-        )
-    why = fresh if via else f"other agents failed: {fresh}"
-    return f"{fresh_review(reviewer).capitalize()} ({why}){carried}"

@@ -1,14 +1,16 @@
 """Refuse a Fallow settings file that raises a health limit, skips files from the complexity analysis or lowers a complexity rule."""
 
 import json
+import shlex
 import subprocess
 import tomllib
 from pathlib import Path, PurePosixPath
 
-from fallow_report import HEALTH_LIMITS
+from fallow_report import HEALTH_LIMITS, named_config, native_fallow_command, option
 from project_files import GIT_LISTING
 
-SETTINGS_FILES = {".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml"}
+SETTINGS_FILES = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
+OPERATORS = {"&&", "||", ";", "|", "&"}
 LIMIT_KEYS = {
     "maxCyclomatic": "max_cyclomatic_threshold",
     "maxCognitive": "max_cognitive_threshold",
@@ -96,6 +98,90 @@ def extended_names(config: dict[str, object]) -> list[str]:
     if not isinstance(items, list):
         return []
     return [item for item in items if isinstance(item, str)]
+
+
+def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
+    """A Fallow gate that may read a named coverage file, or whose Fallow command cannot be read here."""
+    found = native_fallow_command(command)
+    invocations = [found] if found else script_fallow(command, directory, 1)
+    if not invocations:
+        return True
+    return any(invocation_coverage(item, root, directory) for item in invocations)
+
+
+def script_fallow(
+    command: list[str], directory: Path, steps: int
+) -> list[list[str]] | None:
+    """The Fallow commands of a package script and of the `run <script>` steps it calls, up to `steps` deep; None when one cannot be read."""
+    from command_words import MANAGERS
+    from project_setup import project_scripts
+
+    if steps < 0 or len(command) != 3 or command[0] not in MANAGERS:
+        return None
+    text = project_scripts(directory).get(command[2])
+    if command[1] != "run" or not isinstance(text, str):
+        return None
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return None
+    found: list[list[str]] = []
+    part: list[str] = []
+    for word in [*words, ";"]:
+        if word not in OPERATORS:
+            part.append(word)
+            continue
+        if invocation := native_fallow_command(part) if part else None:
+            found.append(invocation)
+        elif part[:1] and part[0] in MANAGERS and part[1:2] == ["run"]:
+            nested = script_fallow(part, directory, steps - 1)
+            if nested is None:
+                return None
+            found += nested
+        part = []
+    return found
+
+
+def invocation_coverage(invocation: list[str], root: Path, directory: Path) -> bool:
+    if option(invocation, "--coverage") is not None:
+        return True
+    named = named_config(invocation)
+    path = directory / named if named else loaded_settings(root, directory)
+    return (
+        path is not None
+        and path.is_file()
+        and settings_coverage(root, path, frozenset())
+    )
+
+
+def loaded_settings(root: Path, directory: Path) -> Path | None:
+    """The settings file Fallow loads: the first name, in its order, in the nearest folder up to the root."""
+    top = root.resolve()
+    for folder in (directory.resolve(), *directory.resolve().parents):
+        found = next(
+            (folder / n for n in SETTINGS_FILES if (folder / n).is_file()), None
+        )
+        if found or folder == top or not folder.is_relative_to(top):
+            return found
+    return None
+
+
+def settings_coverage(root: Path, path: Path, seen: frozenset[Path]) -> bool:
+    """Settings that name coverage, or extend a file that does or that cannot be read here."""
+    path = path.resolve()
+    if path in seen:
+        return False
+    if not path.is_file() or not path.is_relative_to(root.resolve()):
+        return True
+    config = read_settings(path.name, path.read_text(errors="replace"))
+    if any(health.get("coverage") for health in tables(config.get("health"))):
+        return True
+    name = path.relative_to(root.resolve()).as_posix()
+    return any(
+        not isinstance(target := extended_target(root, name, extended), Path)
+        or settings_coverage(root, target, seen | {path})
+        for extended in extended_names(config)
+    )
 
 
 def package_parts(spec: str) -> tuple[str, str]:

@@ -129,3 +129,18 @@ def test_a_failed_fetch_is_tried_once_per_run() -> None:
     with pytest.raises(ValueError, match="clone refused"):
         source_trees.shared("repository", "a" * 40, "b" * 40, fetch)
     assert fetch.call_count == 2
+
+
+def test_a_release_found_verified_while_update_pr_reads_the_prepared_branch_reaches_the_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = "c" * 40
+    source_trees.forget_all()
+    monkeypatch.setattr(update, "upstream_moved", Mock(return_value=True))
+    monkeypatch.setattr(
+        update, "newer_commits", Mock(return_value=iter([(release, "")]))
+    )
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    assert update.latest_verified("a" * 40) == release
+    assert source_trees.handover()[source_trees.VERIFIED_ENV] == release
+    source_trees.forget_all()

@@ -2,8 +2,10 @@
 
 import json
 import subprocess
+from collections import Counter
 from pathlib import Path
 
+import debt
 import pytest
 import reports
 from gate_config import Gate
@@ -99,3 +101,43 @@ def test_the_fallow_gate_passes_the_package_folder_to_the_report_check(
     path = missing_modules_report(tmp_path)
     gate: Gate = {"name": "fallow", "command": ["fallow"]}
     reports.validate_scanner_report("fallow", gate, path, ["fallow"], member, 60)
+
+
+UNUSED = {"path": "src/a.ts", "line": 3, "export_name": "helper"}
+
+
+def test_dead_code_debt_leaves_out_the_sdk_commands_the_gate_takes_as_provided(
+    tmp_path: Path,
+) -> None:
+    audit = json.loads(
+        (Path(__file__).parent / "fixtures/fallow/audit-unlisted-dart.json").read_text()
+    )
+    audit["dead_code"]["unused_exports"] = [UNUSED]
+    repository = tmp_path / "repository"
+    (repository / "web").mkdir(parents=True)
+    (repository / "shared").mkdir()
+    (repository / "shared/pubspec.yaml").write_text("name: shared\n")
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repository, check=True)
+    path = tmp_path / "audit.json"
+    path.write_text(json.dumps(audit))
+    found = debt.placed_findings("fallow", path, repository / "web")
+    assert found == Counter({"src/a.ts:N unused_exports helper": 1})
+
+
+def test_dead_code_debt_with_an_analysis_failure_is_never_read_as_old_findings(
+    tmp_path: Path,
+) -> None:
+    member = tmp_path / "repo/packages/core"
+    member.mkdir(parents=True)
+    (tmp_path / "repo/hard-eng.gates.json").write_text("{}")
+    manifest = {"name": "core", "dependencies": {"zod": "1.0.0"}}
+    (member / "package.json").write_text(json.dumps(manifest))
+    data = json.loads(REPORTS["fallow"])
+    data["check"]["unused_exports"] = [UNUSED]
+    data["workspace_diagnostics"] = [
+        {"path": "node_modules", "kind": "node-modules-missing"}
+    ]
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(data))
+    assert debt.placed_findings("fallow", path, member) == Counter({debt.UNREADABLE: 1})

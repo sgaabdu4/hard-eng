@@ -288,7 +288,7 @@ def poetry_rows(text: str) -> list[Stale]:
 
 PUB_UPGRADE = ("pub", "upgrade", "--major-versions", "--unlock-transitive")
 UPGRADES = {
-    "bun": "bun update {recursive}--latest --minimum-release-age={age} {names}",
+    "bun": "bun update {recursive}--latest --minimum-release-age={age} --ignore-scripts {names}",
     "dart": f"dart {' '.join(PUB_UPGRADE)} {{names}}",
     "flutter": f"flutter {' '.join(PUB_UPGRADE)} {{names}}",
     "deno": "deno update {recursive}--latest --min-dep-age=P2D {names}",
@@ -350,7 +350,7 @@ def bun_waiting(directory: Path, recursive: bool) -> Callable[[str], bool]:
         age = f"--minimum-release-age={int(WAIT.total_seconds())}"
         done = subprocess.run(
             ["bun", "update", *(["-r"] if recursive else []), "--latest", name]
-            + ["--dry-run", age],
+            + ["--dry-run", age, "--ignore-scripts"],
             cwd=directory,
             capture_output=True,
             text=True,

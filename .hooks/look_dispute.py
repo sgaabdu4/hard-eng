@@ -17,7 +17,7 @@ from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
 from look_passes import branch_point, read_notice
-from look_pictures import Pictures
+from look_pictures import Pictures, capture_records, measured_of
 from look_records import CODE_STAMP, owner_prefixes
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line
@@ -114,6 +114,29 @@ def code_part(part: str, placed: bool = False) -> bool:
     return CODE_STAMP in part and (shown is None or decided_by_code(shown.kind))
 
 
+def fail_items(record: dict[str, object]) -> list[str]:
+    """The Fail items of the record that a dispute can name, each as `--dispute` takes it; an owner check line and an item that code decided are left out."""
+    prefixes = owner_prefixes()
+    found: list[str] = []
+    for line in cast(list[str], record.get("rules", [])):
+        _, verdict, text, _ = split_rule_line(line)
+        if verdict != "Fail" or text.startswith(prefixes):
+            continue
+        found += [
+            held(part)
+            for part in fail_parts(line)[0]
+            if part_item(part)[1] and not code_part(part)
+        ]
+    return list(dict.fromkeys(found))
+
+
+def findings_lines(record: dict[str, object]) -> list[str]:
+    """The lines that give each counted Fail item in the form `--dispute` takes."""
+    items = fail_items(record)
+    head = "Hard Eng: look: the counted Fail items, each as `--dispute` takes it:"
+    return [head, *(f"  {text}" for text in items)] if items else []
+
+
 def named_labels(
     record: dict[str, object], item: str, placed: bool = False
 ) -> tuple[set[str], str]:
@@ -137,7 +160,10 @@ def named_labels(
     for line in cast(list[str], record.get("reviewer_fails", [])):
         if any(held(part) == item for part in fail_parts(line)[0]):
             raise problem("an owner check decides this rule, not a reviewer")
-    raise problem("the item is no Fail item of this head's record for these images")
+    raise problem(
+        "the item is no Fail item of this head's record for these images; its Fail items are:\n"
+        + "\n".join(f"  {text}" for text in fail_items(record))
+    )
 
 
 def in_group(part: str, item: str, element: str, placed: bool = False) -> bool:
@@ -183,7 +209,7 @@ def locate(
 
 def measured_lines(root: Path, digest: str, key: str) -> list[str]:
     """The decided facts of the measured element, one line for each kind, as the facts list shows them."""
-    values = look.measured_of(look.capture_records(root), digest)
+    values = measured_of(capture_records(root), digest)
     return [
         f"- {kind}: {fact.why}"
         for kind, build in FACTS.items()
@@ -285,7 +311,11 @@ def verdict_of(answer: str, cites: list[Cite], measured: str) -> tuple[str, str]
 
 
 def ask(
-    root: Path, host: str | None, shown: list[tuple[Path, str, str]], prompt: str
+    root: Path,
+    host: str | None,
+    shown: list[tuple[Path, str, str]],
+    prompt: str,
+    author: str = "",
 ) -> tuple[str, str, str]:
     """The reviewer name, its session digest and its answer; the reviewer must have opened every image."""
     with tempfile.TemporaryDirectory(prefix="hard-eng-dispute-") as temporary:
@@ -293,7 +323,7 @@ def ask(
         for image, frame, _ in shown:
             shutil.copyfile(image, folder / frame)
         reviewer, _, result, why, skipped = run_first_reviewer(
-            host, folder, prompt, root
+            host, folder, prompt, root, author
         )
         if result is None:
             raise ValueError(f"look: dispute {'; '.join([*skipped, why])}")
@@ -421,7 +451,20 @@ def decision_cites(
         shown = subprocess.run(
             ["git", "show", spec], cwd=root, capture_output=True, check=True
         )
-        for entry in decisions_of(cite.path, shown.stdout):
+        entries = decisions_of(cite.path, shown.stdout)
+        inside = {int(entry.partition(" ")[0].rpartition(":")[2]) for entry in entries}
+        text = shown.stdout.decode("utf-8", errors="replace").splitlines()
+        for number in range(cite.start, min(cite.end, len(text)) + 1):
+            if (
+                text[number - 1].strip().startswith("Decision:")
+                and number not in inside
+            ):
+                raise problem(
+                    f"the Decision line {cite.path}:{number} is outside the ux_reference "
+                    "section of the plan, so it counts for nothing; move it into the "
+                    f"ux_reference, commit, and run `look --plan {cite.path}` again"
+                )
+        for entry in entries:
             place = entry.partition(" ")[0]
             if not cite.start <= int(place.rpartition(":")[2]) <= cite.end:
                 continue
@@ -666,7 +709,9 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         cites=cites_text(cites),
         measured=measured,
     )
-    reviewer, session, answer = ask(root, args.host, shown, prompt)
+    reviewer, session, answer = ask(
+        root, args.host, shown, prompt, str(record.get("reviewer", ""))
+    )
     verdict, relied = verdict_of(answer, cites, measured)
     decided(record, items, found, verdict, relied)
     entry.update(

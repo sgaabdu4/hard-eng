@@ -2,10 +2,12 @@
 
 import json
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 import look_reviewer
+import models
 import pytest
 from test_look import (
     FAKE_AGENT_START,
@@ -173,10 +175,127 @@ def heavy_images(project: Path, count: int) -> list[Path]:
     return images
 
 
+def sent_with_file(project: Path, images: list[Path], log: Path) -> str:
+    """The message that agy kept for a look that agy accepts whole, with `measured.txt` in the image folder."""
+    record = run_look(project, "agy", images)
+    assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
+    message = kept(log)
+    assert len(message.encode()) < models.INPUT_BYTES["agy"]
+    assert (
+        message
+        == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
+    )
+    assert "measured.txt" in message
+    assert "measured.txt" in json.loads(log.read_text())["files"]
+    return message
+
+
+def test_a_large_look_whose_keys_alone_are_over_the_limit_keeps_every_key_in_the_file_only(
+    tmp_path: Path, project: Path
+) -> None:
+    images = heavy_images(project, 6)
+    log = install_agy(tmp_path, 6, good_answer(6))
+    message = sent_with_file(project, images, log)
+    assert "Settings row 599 for account 5" not in message
+
+
+def test_the_file_only_fallback_still_refuses_an_item_that_names_no_key_of_its_image(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look import judged_rule_names
+
+    images = heavy_images(project, 6)
+    rules = [
+        "- Design system: Fail — image-1.png: Missing row [size] Fix: bigger"
+        if name == "Design system"
+        else f"- {name}: Pass — looked at it"
+        for name in judged_rule_names()
+    ]
+    pictures = [f"Image image-{number}.png: a card" for number in range(1, 7)]
+    answer = "\n".join([*rules, *pictures, "VERDICT: findings"])
+    log = install_agy(tmp_path, 6, answer)
+    record = run_look(project, "agy", images)
+    message = kept(log)
+    assert "measured.txt" in message
+    assert "Settings row 599 for account 5" not in message
+    assert str(record["outcome"]).startswith(
+        "not done: `image-1.png: Missing row [size]` names no key of that image"
+    )
+
+
+def text_rows(project: Path, count: int, rows: int) -> list[Path]:
+    """`count` images that each have `rows` measured text elements with their own names."""
+    import ui_measure
+
+    images = make_images(project, count)
+    for number, image in enumerate(images):
+        texts = [
+            {
+                "at": f"Settings row {row} for account {number}",
+                "px": 14,
+                "weight": 400,
+                "under": False,
+            }
+            for row in range(rows)
+        ]
+        ui_measure.write_record(
+            project, image, 1280, [], "/kpi", measured={"texts": texts}
+        )
+    return images
+
+
+def file_seen(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The text of `measured.txt` at each reviewer start, or an empty text when the folder has none."""
+    import look
+
+    seen: list[str] = []
+    real: Callable[..., object] = look.run_first_reviewer
+
+    def spy(host: str, folder: Path, *rest: object, **keywords: object) -> object:
+        file = folder / "measured.txt"
+        seen.append(file.read_text() if file.exists() else "")
+        return real(host, folder, *rest, **keywords)
+
+    monkeypatch.setattr(look, "run_first_reviewer", spy)
+    return seen
+
+
+def test_a_63_image_look_keeps_the_key_list_in_the_prompt_and_the_values_in_the_file(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = text_rows(project, 63, 40)
+    seen = file_seen(monkeypatch)
+    log = install_agy(tmp_path, 63, good_answer(63))
+    message = sent_with_file(project, images, log)
+    for number in range(63):
+        for row in range(40):
+            key = f"Settings row {row} for account {number}"
+            assert key in message
+            assert key in seen[0]
+    assert "14 px" not in message
+    assert "14 px" in seen[0]
+
+
+def test_a_look_prompt_that_fits_writes_no_measured_file(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = text_rows(project, 2, 5)
+    seen = file_seen(monkeypatch)
+    log = install_agy(tmp_path, 2, good_answer(2))
+    record = run_look(project, "agy", images)
+    assert record["outcome"] == "clean"
+    assert seen == [""]
+    assert "measured.txt" not in json.loads(log.read_text())["files"]
+    message = kept(log)
+    assert "measured.txt" not in message
+    assert "Settings row 4 for account 1: 14 px" in message
+
+
 @pytest.mark.parametrize("other", [False, True])
 def test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none(
-    tmp_path: Path, project: Path, other: bool
+    tmp_path: Path, project: Path, other: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(models, "INPUT_BYTES", {"agy": 5_000})
     images = heavy_images(project, 6)
     log = install_agy(tmp_path, 6, good_answer(6))
     if other:
@@ -229,5 +348,5 @@ def test_a_dispute_refuses_an_antigravity_answer_that_opened_no_image(
     images = found(tmp_path, project, monkeypatch, [WARNING])
     (tmp_path / "bin/claude").unlink()
     install_agy(tmp_path, 0, STANDS)
-    with pytest.raises(ValueError, match=r"did not open image-1\.png"):
+    with pytest.raises(ValueError, match="agy opened no pictures"):
         dispute(project, images, WARNING, ["src/form.ts:1-3"])

@@ -14,6 +14,7 @@ import update
 import update_pr
 import update_runner
 from conftest import WORKFLOW_TEMPLATE, add_origin, commit, git, remove_application
+from test_debt_schedule import scheduled
 from test_update_pr import FakeGh
 from test_update_runner import (
     GATES_FILE,
@@ -24,9 +25,12 @@ from test_update_runner import (
 )
 from test_updates import select_release
 
+BASE_FIRST = (
+    "A fix in tracked files goes on the base branch as its own "
+    "commit, since the update is built from it."
+)
 FIX_FIRST = (
-    "Fix that cause first. A fix in tracked files goes on the base branch as its own "
-    "commit, since the update is built from it. Cause outside repo → tell user. "
+    f"Fix that cause first. {BASE_FIRST} Cause outside repo → tell user. "
     "Installed gates still apply."
 )
 
@@ -63,7 +67,7 @@ def test_update_pr_refuses_a_tip_that_the_older_gates_rule_rejects(
     assert update_pr.publish(target) == 1
     printed = capsys.readouterr().out
     assert "secrets-files requires native" in printed
-    assert f"Fix its checks on branch {update_runner.UPDATE_BRANCH}" in printed
+    assert BASE_FIRST in printed
 
 
 NO_NEWER_RELEASE = """
@@ -285,12 +289,11 @@ def test_a_refused_push_of_the_update_branch_names_the_next_step(
         "stop is not a fault, and neither is a gate that the stop ended: fix any "
         f"other failure printed above, then run `{update_runner.UPDATE_COMMAND}` "
         "again. If a failing check is printed above with no stop line, the new "
-        f"release found a fault in this project: fix it on the branch "
-        f"{update_runner.UPDATE_BRANCH} in its own worktree, as its own commit, then "
-        f"run `{update_runner.UPDATE_COMMAND}` again. If no failing check is "
-        "printed, the project is not at fault: run "
+        f"release found a fault in this project. {update_pr.fix_steps(target)} If no "
+        "failing check is printed, the project is not at fault: run "
         f"`{update_runner.UPDATE_COMMAND}` again."
     ) in printed
+    assert "main holds no hard-eng.debt.json yet" in printed
     assert "returned non-zero exit status" not in printed
 
 
@@ -425,46 +428,87 @@ def test_an_update_whose_release_cannot_load_the_gates_file_leaves_the_update_br
     assert installed_load(target).returncode == 0
 
 
+@pytest.mark.parametrize("recorded", [False, True])
 def test_update_pr_refuses_to_push_an_update_tip_its_release_cannot_load(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    recorded: bool,
 ) -> None:
     target, remote, _ = refused_tip(release, monkeypatch)
+    if recorded:
+        drop_push_hook(target)
+        scheduled(target, 1, [(1, 0)])
+        commit(target, "the base holds a record")
+        git(target, "push", "-q", "origin", "main")
     assert update_runner.apply_update(target) == 0
     capsys.readouterr()
 
     assert update_pr.publish(target) == 1
     printed = capsys.readouterr().out
     assert RULE_TEXT in printed
-    assert f"Fix its checks on branch {update_runner.UPDATE_BRANCH}" in printed
+    on_branch = f"Fix its checks on branch {update_runner.UPDATE_BRANCH}"
+    assert (on_branch in printed, BASE_FIRST in printed) == (recorded, not recorded)
+    worktree = f"git worktree add {target.parent / (target.name + '-hard-eng-update')}"
+    assert (worktree in printed) is recorded
     assert git(remote, "branch", "--list", update_runner.UPDATE_BRANCH) == ""
 
 
-def test_a_fix_on_the_update_branch_is_pushed_and_merged_by_update_pr(
+def meet_the_rule(root: Path, monkeypatch: pytest.MonkeyPatch) -> GreenGh:
+    gates = root / GATES_FILE
+    config = json.loads(gates.read_text())
+    config["shared"][-1]["command"] = ["trivy", "config", "."]
+    gates.write_text(json.dumps(config))
+    git(root, "commit", "-qam", "meet the new rule")
+    fake = GreenGh()
+    monkeypatch.setattr(update_pr, "gh", fake)
+    monkeypatch.setattr("shipping.gh", fake)
+    return fake
+
+
+def fixed_on_the_update_branch(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, GreenGh]:
+    target, remote, _ = refused_tip(release, monkeypatch)
+    assert update_runner.apply_update(target) == 0
+    drop_push_hook(target)
+    work = target.parent / "fix"
+    git(target, "worktree", "add", "-q", str(work), update_runner.UPDATE_BRANCH)
+    return work, remote, meet_the_rule(work, monkeypatch)
+
+
+def test_a_fix_on_the_base_branch_lets_update_pr_push_and_merge_the_update(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target, remote, _ = refused_tip(release, monkeypatch)
     assert update_runner.apply_update(target) == 0
     drop_push_hook(target)
+    fake = meet_the_rule(target, monkeypatch)
+    git(target, "push", "-q", "origin", "main")
+    assert update_runner.apply_update(target) == 0
+    drop_push_hook(target)
     branch = update_runner.UPDATE_BRANCH
-    work = target.parent / "fix"
-    git(target, "worktree", "add", "-q", str(work), branch)
-    gates = work / GATES_FILE
-    config = json.loads(gates.read_text())
-    config["shared"][-1]["command"] = ["trivy", "config", "."]
-    gates.write_text(json.dumps(config))
-    git(work, "commit", "-qam", "meet the new rule")
-    fake = GreenGh()
-    monkeypatch.setattr(update_pr, "gh", fake)
-    monkeypatch.setattr("shipping.gh", fake)
 
-    assert update_pr.publish(work) == 0
-    tip = git(work, "rev-parse", branch)
+    assert update_pr.publish(target) == 0
+    tip = git(target, "rev-parse", branch)
     assert git(remote, "rev-parse", branch) == tip
     merges = [call for call in fake.calls if call[:2] == ("pr", "merge")]
     assert len(merges) == 1
     assert merges[0][-1] == tip
+
+
+def test_a_fix_on_the_update_branch_that_a_first_record_would_hold_is_refused(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    work, remote, _ = fixed_on_the_update_branch(release, monkeypatch)
+
+    assert update_pr.publish(work) == 1
+    printed = capfd.readouterr().out
+    assert "holds the Hard Eng update alone" in printed
+    assert BASE_FIRST in printed
+    assert git(remote, "branch", "--list", update_runner.UPDATE_BRANCH) == ""
 
 
 def dart_tree(target: Path) -> Path:

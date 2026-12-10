@@ -1,6 +1,6 @@
 """The end of the design review: the plan decisions that the reviewer judges with, which reads of a picture are closing reads, which pictures the change did not touch, and the items that do not count. Every item that does not count stays in the record and in the printed block, with its reason."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -14,7 +14,7 @@ from look_answer import (
     with_opening,
 )
 from look_pictures import Picture, Pictures, same_picture, shown_picture
-from look_records import branch_records, on_branch
+from look_records import branch_records
 from plans import split_rule_line
 
 NEW = "new in a closing read"
@@ -106,8 +106,16 @@ class Ends:
 def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Picture]:
     """The pictures that a run on this branch already read: an entry that its own run read, in a clean or findings record of a head after the branch point."""
     found: set[Picture] = set()
-    for _, record in branch_records(root, head):
-        if point and on_branch(root, str(record["head"]), point):
+    records = [record for _, record in branch_records(root, head)]
+    owners = {str(record["head"]) for record in records}
+    if point and owners - {head}:
+        from look_branch import held_by
+
+        before = held_by(root, owners, point)
+    else:
+        before = set()
+    for record in records:
+        if str(record["head"]) in before:
             continue
         found.update(
             known.entry(item)
@@ -117,16 +125,38 @@ def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Pic
     return found
 
 
+def clean_commits(
+    root: Path, point: str, captures: list[dict[str, object]]
+) -> set[str]:
+    """The commits at the branch point or before it that a clean capture was taken from."""
+    commits = {
+        commit
+        for record in captures
+        if record.get("dirty") is False
+        and isinstance(commit := record.get("commit"), str)
+        and commit
+    }
+    if not commits:
+        return set()
+    from look_branch import held_by
+
+    return held_by(root, commits, point)
+
+
 def untouched(
-    root: Path, point: str, digest: str, captures: list[dict[str, object]]
+    digest: str,
+    captures: list[dict[str, object]],
+    base: set[str],
+    found: Mapping[str, object] | None = None,
 ) -> bool:
-    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture."""
-    return bool(point) and any(
+    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture and, when the record `found` of the picture is given, recorded each of its findings (`ui_proof.unrecorded`); `base` holds the commits of `clean_commits`."""
+    from ui_proof import unrecorded
+
+    return any(
         record.get("sha256") == digest
         and record.get("dirty") is False
-        and isinstance(commit := record.get("commit"), str)
-        and bool(commit)
-        and on_branch(root, commit, point)
+        and record.get("commit") in base
+        and not (found and unrecorded(found, record))
         for record in captures
     )
 
@@ -144,6 +174,7 @@ def ends_of(
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
     done = read_pictures(root, head, point, known)
+    base = clean_commits(root, point, known.captures) if point else set()
     return Ends(
         closing=frozenset(
             name
@@ -153,7 +184,7 @@ def ends_of(
         untouched=frozenset(
             name
             for name, _, digest in pictures
-            if untouched(root, point, digest, known.captures)
+            if untouched(digest, known.captures, base)
         ),
         ids={name: shown_picture(picture) for name, picture in ids.items()},
         points=frozenset(

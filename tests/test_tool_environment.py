@@ -220,7 +220,7 @@ def test_ship_loads_the_yaml_runtime_before_it_runs(
         worktree="",
         merge_method="",
     )
-    assert deliver.deliver(SOURCE, args, lambda: 0) == 0
+    assert deliver.deliver(SOURCE, args, lambda _update: 0) == 0
     assert calls == [".", "timed"]
 
 

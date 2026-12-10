@@ -239,11 +239,18 @@ def test_a_half_deleted_reader_folder_is_built_again(
     assert (folder / ready).is_file()
 
 
-def test_a_reader_with_its_parser_package_deleted_runs_again() -> None:
-    """HE-NO-TEXT-WALLS: after the parser package is deleted from the cached folder, the next run installs it again."""
+def test_a_reader_with_its_parser_package_deleted_runs_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-NO-TEXT-WALLS: after the parser package is deleted from the cached folder, the next run installs it again; the test deletes it in its own copy, since the workers of a run share one tool folder."""
     query = text_walls.reader_query([("a.tsx", SCREEN, None)])
     text_readers.read("js", query)
-    folder = next((text_readers.tool_folder() / "text-readers").glob("js-*"))
+    shared = text_readers.tool_folder()
+    built = next((shared / "text-readers").glob("js-*"))
+    folder = tmp_path / "text-readers" / built.name
+    shutil.copytree(built, folder, symlinks=True)
+    monkeypatch.setattr(text_readers, "tool_folder", lambda: tmp_path)
+    monkeypatch.setenv("BUN_INSTALL_CACHE_DIR", str(shared / "bun/cache"))
     shutil.rmtree(folder / "node_modules/oxc-parser")
     assert text_readers.read("js", query)[0]["blocks"]
 

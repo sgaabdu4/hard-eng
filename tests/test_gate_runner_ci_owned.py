@@ -211,9 +211,10 @@ def test_the_run_that_leaves_gates_to_ci_is_marked_for_the_types_gate(
     quick: bool, left: bool
 ) -> None:
     import gate_schedule
+    from conftest import SOURCE
     from reports import quick_groups
 
     (gate_schedule.CI_LEAVES.clear if left else gate_schedule.CI_LEAVES.set)()
-    quick_groups([], quick, ci_owned=left)
+    quick_groups(SOURCE, [], quick, ci_owned=left)
     assert gate_schedule.CI_LEAVES.is_set() == left
     gate_schedule.CI_LEAVES.clear()

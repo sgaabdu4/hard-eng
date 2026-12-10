@@ -19,6 +19,10 @@ from secret_text import (
 )
 
 ENV_DIR = "environments"
+SECRET_VALUE = "stores a secret value at"
+SECRET_KEY = "stores secret key"
+TRACKED_LOCAL_ENV = "must stay untracked and gitignored; never commit local env files"
+SECRET_FINDINGS = (SECRET_VALUE, SECRET_KEY, TRACKED_LOCAL_ENV)
 MAX_JSON_DEPTH = 64
 
 STRIPE_TEST_KEY_RE = re.compile(r"^(?:pk|rk)_test_")

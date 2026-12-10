@@ -1,0 +1,499 @@
+"""The update PR records the old findings that the new release finds before its push, in the update commit itself."""
+
+import json
+import re
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+import change_size
+import debt_update
+import pytest
+import update
+import update_pr
+from conftest import SOURCE, commit, git
+from debt import Record, conflicted
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
+from test_basic_mode import no_provisioning
+from test_debt import adoptable
+from test_debt_schedule import made_up_release
+from test_updates import select_release
+from update_runner import UPDATE_BRANCH
+
+NO_GATE_LINES: dict[str, dict[str, int]] = {}
+RECORDED = {
+    "version": 1,
+    "schedules": [{"total": 1, "prs": 0}],
+    "gates": NO_GATE_LINES,
+    "rules": {"HE-COMMENT-LINES": {"a.py:N holds a TODO marker": 1}},
+}
+RECORDS = (
+    "import json, pathlib, sys\n"
+    "assert sys.argv[1:] == ['adopt', '--update'], sys.argv\n"
+    f"pathlib.Path({DEBT_FILE!r}).write_text(json.dumps({RECORDED!r}))\n"
+)
+CLEAN = f"import pathlib\npathlib.Path({DEBT_FILE!r}).unlink()\n"
+FAILS = "import sys\nsys.exit(3)\n"
+HANGS = "import time\ntime.sleep(60)\n"
+BRANCH = f"refs/heads/{UPDATE_BRANCH}"
+
+
+@pytest.fixture(autouse=True)
+def made_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    made_up_release(monkeypatch)
+
+
+def answers(value: bool) -> Callable[..., bool]:
+    def answer(*_: object, **__: object) -> bool:
+        return value
+
+    return answer
+
+
+def marked_tip(_root: Path) -> tuple[str | None, bool]:
+    return None, True
+
+
+def update_branch(root: Path, scan: str, marked_base: bool = False) -> str:
+    git(root, "branch", "-M", "main")
+    (root / ".hooks").mkdir()
+    (root / ".hooks/hard-eng.py").write_text(scan)
+    (root / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
+    if marked_base:
+        commit(root, "the one-time hop left the mark on the base")
+    git(root, "switch", "-qc", UPDATE_BRANCH)
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
+    tip = commit(root, "Update Hard Eng to bbbbbbbbbbbb")
+    git(root, "switch", "-q", "main")
+    return tip
+
+
+def worktree_count(root: Path) -> int:
+    return git(root, "worktree", "list", "--porcelain").count("worktree ")
+
+
+def test_the_waiting_mark_starts_with_the_fixed_head_that_pre_push_reads() -> None:
+    rules = {"HE-COMMENT-LINES": Counter({"a.py:N holds a TODO marker": 1})}
+    assert Record({}, rules, [(1, 0)], "main").text().startswith(WAITING_HEAD)
+    assert not Record({}, rules, [(1, 0)]).text().startswith(WAITING_HEAD)
+
+
+def test_update_pr_folds_the_new_release_scan_into_the_update_commit(
+    repository: Path,
+) -> None:
+    tip = update_branch(repository, RECORDS)
+    assert update_pr.record_waiting(repository)
+    folded = git(repository, "rev-parse", BRANCH)
+    assert folded != tip
+    assert git(repository, "rev-list", "--count", f"main..{BRANCH}") == "1"
+    assert git(repository, "log", "-1", "--format=%s", BRANCH) == (
+        "Update Hard Eng to bbbbbbbbbbbb"
+    )
+    assert json.loads(git(repository, "show", f"{BRANCH}:{DEBT_FILE}")) == RECORDED
+    assert worktree_count(repository) == 1
+    assert git(repository, "status", "--porcelain") == ""
+    assert update_pr.record_waiting(repository)
+    assert git(repository, "rev-parse", BRANCH) == folded
+
+
+def test_a_marked_base_and_a_clean_project_still_fold_into_the_one_update_commit(
+    repository: Path,
+) -> None:
+    update_branch(repository, CLEAN, marked_base=True)
+    assert update_pr.record_waiting(repository)
+    assert git(repository, "rev-list", "--count", f"main..{BRANCH}") == "1"
+    names = git(repository, "show", "--name-status", "--format=", BRANCH)
+    assert names.splitlines() == [f"A\t{SOURCE_FILE}", f"D\t{DEBT_FILE}"]
+    assert git(repository, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("scan", [FAILS, HANGS], ids=["fails", "runs-too-long"])
+def test_a_scan_that_fails_or_runs_too_long_leaves_the_update_branch_unpushed(
+    repository: Path,
+    scan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(update_pr, "UPDATE_SCAN_SECONDS", 2)
+    tip = update_branch(repository, scan)
+
+    def no_lease(*_: object) -> tuple[str | None, bool]:
+        raise AssertionError("the update branch was leased for a push")
+
+    monkeypatch.setattr(update_pr, "tip_refusal", marked_tip)
+    monkeypatch.setattr(update_pr, "replaceable_remote", no_lease)
+    assert update_pr.push_lease(repository, "main", True) == (None, False)
+    assert git(repository, "rev-parse", BRANCH) == tip
+    assert f"{UPDATE_BRANCH} was not pushed" in capsys.readouterr().out
+    assert worktree_count(repository) == 1
+
+
+def test_the_scan_runs_in_the_update_branch_worktree_and_leaves_it_clean(
+    repository: Path, tmp_path: Path
+) -> None:
+    update_branch(repository, RECORDS)
+    other = tmp_path / "update"
+    git(repository, "worktree", "add", "-q", str(other), UPDATE_BRANCH)
+    assert update_pr.record_waiting(repository)
+    assert json.loads((other / DEBT_FILE).read_text()) == RECORDED
+    assert git(other, "status", "--porcelain") == ""
+    assert git(repository, "rev-list", "--count", f"main..{BRANCH}") == "1"
+
+
+def test_a_dirty_update_branch_worktree_is_not_scanned(
+    repository: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tip = update_branch(repository, RECORDS)
+    other = tmp_path / "update"
+    git(repository, "worktree", "add", "-q", str(other), UPDATE_BRANCH)
+    (other / "notes.txt").write_text("work in progress\n")
+    assert not update_pr.record_waiting(repository)
+    assert git(repository, "rev-parse", BRANCH) == tip
+    assert str(other) in capsys.readouterr().out
+    assert Path(other / DEBT_FILE).read_text().startswith(WAITING_HEAD)
+
+
+def gate_setup(
+    root: Path, ruff: str, rules: str, tests: list[str], actionlint: str = "1.0.0"
+) -> None:
+    config = {
+        "version": 1,
+        "shared": [
+            {
+                "name": "security",
+                "command": ["uvx", "semgrep@latest", "scan", "--config=.agents/r.yaml"],
+            },
+            {"name": "secrets", "command": ["gitleaks", "dir", "."]},
+            {"name": "actions", "command": ["node", "run.mjs", "actionlint"]},
+        ],
+        "packages": [
+            {
+                "path": "app",
+                "checks": [
+                    {"name": "lint", "command": ["uvx", "ruff@latest", "check", "."]},
+                    {"name": "tests", "command": tests},
+                ],
+            },
+            {"path": "web", "checks": [{"name": "lint", "command": ["biome", "ci"]}]},
+        ],
+    }
+    (root / "hard-eng.gates.json").write_text(json.dumps(config))
+    (root / ".hooks").mkdir(exist_ok=True)
+    pins = {
+        "ruff": ruff,
+        "biome": "2.0.0",
+        "gitleaks": "8.0.0",
+        "actionlint": actionlint,
+    }
+    (root / ".hooks/tool_setup.py").write_text(
+        f"TOOL_VERSIONS: dict[str, str] = {pins!r}\n"
+    )
+    (root / ".agents").mkdir(exist_ok=True)
+    (root / ".agents/r.yaml").write_text(rules)
+
+
+def test_only_gates_whose_entry_tool_pin_or_named_config_changed_are_changed(
+    repository: Path,
+) -> None:
+    gate_setup(repository, "0.1.0", "rules: []\n", ["pytest"])
+    base = commit(repository, "gates")
+    gate_setup(repository, "0.2.0", "rules: [one]\n", ["pytest", "-q"], "1.1.0")
+    commit(repository, "release")
+    assert debt_update.changed_gate_keys(repository, base) == {
+        "./actions",
+        "./security",
+        "app/lint",
+        "app/tests",
+    }
+
+
+@pytest.mark.parametrize("name", ["performance.yaml", "python.yaml"])
+def test_a_release_that_changes_only_hard_engs_semgrep_rules_changes_each_security_gate(
+    repository: Path, name: str
+) -> None:
+    template = SOURCE / ".agents/skills/he/templates/hard-eng.python.json"
+    (repository / "hard-eng.gates.json").write_text(template.read_text())
+    (repository / ".hooks").mkdir()
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    rules = repository / ".agents/skills/he/semgrep" / name
+    rules.parent.mkdir(parents=True)
+    rules.write_text("rules: []\n")
+    base = commit(repository, "gates")
+    rules.write_text("rules: [one]\n")
+    commit(repository, "release")
+    assert debt_update.changed_gate_keys(repository, base) == {"./security"}
+
+
+def recorded_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, record: str
+) -> tuple[Path, str]:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    update.update(target)
+    (target / DEBT_FILE).write_text(record)
+    git(target, "add", DEBT_FILE)
+    git(target, "commit", "-q", "--amend", "--no-edit")
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    return target, base
+
+
+NO_GATES: tuple[list[Group], list[Group]] = ([], [])
+
+
+def test_ci_refuses_an_update_record_that_holds_a_line_a_fresh_scan_does_not_find(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    padded = json.dumps(RECORDED)
+    target, base = recorded_update(release, monkeypatch, padded)
+    names = set(git(target, "diff", "--name-only", base).splitlines())
+    assert DEBT_FILE in names
+    assert update.check_scaffold_update(target, base)
+    assert change_size.update_only(target, base, names)
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        debt_update.judge_update(target, base, NO_GATES, (set(), {}))
+
+
+def test_ci_accepts_an_update_record_equal_to_a_fresh_scan_and_a_mark_equal_to_the_base(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting = Record({}, {}, [], "main").text()
+    target, base = recorded_update(release, monkeypatch, waiting)
+    assert debt_update.update_run(target, [], base) == []
+    assert debt_update.judge_update(target, base, NO_GATES, (set(), {})) == 0
+    (target / DEBT_FILE).unlink()
+    commit(target, "a fresh scan found nothing")
+    assert debt_update.judge_update(target, base, NO_GATES, (set(), {})) == 0
+
+
+def test_pre_push_finds_the_mark_from_the_file_head_without_parsing_the_record(
+    repository: Path,
+) -> None:
+    import push_text
+
+    assert not push_text.waiting(repository)
+    (repository / DEBT_FILE).write_text(WAITING_HEAD + " not json past the head")
+    assert push_text.waiting(repository)
+    (repository / DEBT_FILE).write_text(json.dumps(RECORDED))
+    assert not push_text.waiting(repository)
+
+
+def judged_project(root: Path, record: str, command: str = "print('clean')") -> str:
+    adoptable(root, command, installed=True)
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    (root / ".hooks/tool_setup.py").write_text("TOOL_VERSIONS: dict[str, str] = {}\n")
+    base = commit(root, "pins")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "switch", "-qc", UPDATE_BRANCH)
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
+    (root / DEBT_FILE).write_text(record)
+    commit(root, "Update Hard Eng")
+    return base
+
+
+def ci_update(root: Path, monkeypatch: pytest.MonkeyPatch, scaffold: bool) -> str:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    base = judged_project(root, json.dumps(RECORDED))
+    monkeypatch.setattr(update, "check_scaffold_update", answers(scaffold))
+    return base
+
+
+def test_the_scaffold_only_check_judges_the_update_record_through_adopt(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = ci_update(tmp_path, monkeypatch, True)
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        runner.proven_elsewhere(base)
+    assert runner.proven_elsewhere(base, quick=True) is True
+    (tmp_path / DEBT_FILE).unlink()
+    commit(tmp_path, "a fresh scan found nothing")
+    assert runner.proven_elsewhere(base) is True
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: bool
+) -> None:
+    ran = tmp_path / "ran.txt"
+    gate = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
+    judged_project(tmp_path, Record({}, {}, [], "main").text(), gate)
+    if moved:
+        config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+        config["shared"][0]["command"].append("moved")
+        (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+        git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
+        made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.adopt(update=True) == 0
+    assert ran.exists() is moved
+    assert not (tmp_path / DEBT_FILE).exists()
+
+
+def test_adopt_update_rebuilds_a_debt_file_with_merge_conflict_marks(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conflict = "<<<<<<< ours\n{}\n=======\n{}\n>>>>>>> theirs\n"
+    judged_project(tmp_path, json.dumps(RECORDED))
+    (tmp_path / DEBT_FILE).write_text(conflict)
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.adopt(update=True) == 0
+    assert not conflicted(tmp_path)
+
+
+def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import debt_rules
+
+    (repository / "README.md").write_text("See [the guide](guide.md).\n")
+    base = commit(repository, "a doc with a dead link")
+    (repository / "notes.txt").write_text("one line\n")
+    commit(repository, "an unrelated change")
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    local = debt_rules.rule_lines(repository, base)
+    monkeypatch.setenv("CI", "true")
+    assert debt_rules.rule_lines(repository, base) == local
+    assert any("guide.md" in line for found in local.values() for line in found)
+
+
+def test_an_update_that_also_changes_a_rule_file_is_still_judged(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = ci_update(tmp_path, monkeypatch, False)
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.proven_elsewhere(base) is False
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        runner.check(base=base, verify_plan=False)
+
+
+def test_ci_impact_leaves_the_judge_to_the_check_step_of_the_checks_job(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def no_judge(*_: object, **__: object) -> int:
+        raise AssertionError("the impact step ran the judge before any tool")
+
+    base = ci_update(tmp_path, monkeypatch, True)
+    monkeypatch.setattr(runner, "adopt", no_judge)
+    runner.impact(base)
+    assert "proven=true" not in capsys.readouterr().out
+    runner.impact(base, shard="3")
+    assert "proven=true" in capsys.readouterr().out
+    runner.impact(base, shard="rest")
+    assert "proven=true" not in capsys.readouterr().out
+
+
+def pinned_release(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    moves: dict[str, str],
+) -> tuple[Path, str]:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    pins = source / ".hooks/tool_setup.py"
+    text = pins.read_text()
+    for tool, version in moves.items():
+        text, found = re.subn(f'"{tool}": "[0-9][^"]*"', f'"{tool}": "{version}"', text)
+        assert found == 1, tool
+    pins.write_text(text)
+    select_release(source, monkeypatch)
+    update.update(target)
+    (target / DEBT_FILE).unlink(missing_ok=True)
+    git(target, "add", "-A")
+    git(target, "commit", "-q", "--amend", "--no-edit")
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    return target, base
+
+
+def scanned(root: Path, base: str, groups: list[Group] | None = None) -> set[str]:
+    from gate_config import load_groups
+
+    run = debt_update.update_run(
+        root, load_groups(root) if groups is None else groups, base
+    )
+    return {
+        f"{group['path']}/{gate['name']}" for group in run for gate in group["checks"]
+    }
+
+
+def test_an_update_scan_runs_a_changed_coverage_reader_after_the_tests_gate_that_writes_its_coverage(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base = pinned_release(release, monkeypatch, {"fallow": "0.0.1"})
+    assert scanned(target, base) == {"./lockfile", "./tests", "./dead-code-duplicates"}
+
+
+def test_an_update_scan_leaves_out_freshness_as_the_update_pr_check_does(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base = pinned_release(release, monkeypatch, {"bun": "0.0.1"})
+    found = scanned(target, base)
+    assert "./freshness" not in found
+    assert {"./lockfile", "./tests", "./performance"} <= found
+
+
+def test_a_changed_gate_with_no_needs_runs_alone_with_its_package_lockfile_gate(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base = pinned_release(release, monkeypatch, {"osv-scanner": "0.0.1"})
+    assert scanned(target, base) == {"./lockfile", "./vulnerabilities"}
+
+
+def dart_packages(root: Path, decimate: str) -> list[Group]:
+    install: Gate = {
+        "name": "lockfile",
+        "role": "lockfiles",
+        "command": ["dart", "pub", "get"],
+    }
+    tests: Gate = {"name": "tests", "role": "tests", "command": ["dart", "test"]}
+    reader: Gate = {
+        "name": "dead-code",
+        "role": "dead-code-duplicates",
+        "command": ["dart-decimate", "check", "."],
+        "report": {"type": "dart-decimate"},
+    }
+    packages: list[Group] = [
+        {
+            "path": "app",
+            "language": "dart",
+            "depends_on": ["core"],
+            "checks": [install, reader],
+        },
+        {"path": "core", "language": "dart", "checks": [install, tests]},
+        {"path": "tool", "language": "dart", "checks": [install, tests]},
+    ]
+    shared: list[Gate] = []
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": shared, "packages": packages})
+    )
+    (root / ".hooks").mkdir(exist_ok=True)
+    (root / ".hooks/tool_setup.py").write_text(
+        f"TOOL_VERSIONS: dict[str, str] = { ({'dart-decimate': decimate})!r}\n"
+    )
+    return [{"path": ".", "checks": shared}, *packages]
+
+
+def test_an_update_scan_runs_the_tests_gate_of_a_reached_package_for_a_coverage_reader(
+    repository: Path,
+) -> None:
+    dart_packages(repository, "1.0.0")
+    base = commit(repository, "gates")
+    groups = dart_packages(repository, "1.1.0")
+    commit(repository, "release")
+    assert scanned(repository, base, groups) == {
+        "app/lockfile",
+        "app/dead-code",
+        "core/lockfile",
+        "core/tests",
+    }

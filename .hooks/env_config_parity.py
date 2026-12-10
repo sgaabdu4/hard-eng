@@ -13,6 +13,8 @@ from env_config_values import (
     PLACEHOLDER_HOST_RE,
     PLACEHOLDER_RE,
     PROJECT_ID_KEYS,
+    SECRET_KEY,
+    SECRET_VALUE,
     SHARED_API_ROOT_KEYS,
     STRIPE_LIVE_KEY_RE,
     STRIPE_TEST_KEY_RE,
@@ -604,7 +606,7 @@ def _scalar_value_findings(
     secret_val = is_secret_value(value, key_path)
     if secret_val:
         findings.append(
-            f"{path}:1 stores a secret value at {label}; move secrets to CI or gitignored .env.local"
+            f"{path}:1 {SECRET_VALUE} {label}; move secrets to CI or gitignored .env.local"
         )
     if kind == "null" and env != "local":
         findings.append(
@@ -645,7 +647,7 @@ def _array_value_findings(
                 full_label = f"{item_label}.{display_key(sub_path)}"
                 if is_secret_key(full_path):
                     findings.append(
-                        f"{path}:1 stores secret key {full_label}; move secrets to CI or gitignored .env.local"
+                        f"{path}:1 {SECRET_KEY} {full_label}; move secrets to CI or gitignored .env.local"
                     )
                 if sub_kind == "list" and isinstance(sub_val, list):
                     findings.extend(
@@ -677,7 +679,7 @@ def value_findings(env: str, path: str, leaves: FlatEnv) -> list[str]:
         label = display_key(key_path)
         if is_secret_key(key_path):
             findings.append(
-                f"{path}:1 stores secret key {label}; move secrets to CI or gitignored .env.local"
+                f"{path}:1 {SECRET_KEY} {label}; move secrets to CI or gitignored .env.local"
             )
         if kind == "list" and isinstance(value, list):
             findings.extend(_array_value_findings(env, path, label, key_path, value))

@@ -517,3 +517,214 @@ def test_bloat_audit_linear_performance_on_synthetic_repo(tmp_path: Path) -> Non
     assert elapsed < 5.0, f"synthetic 120-module audit took {elapsed:.2f}s"
     assert report["counts"]["test_only_modules"] == 0
     assert report["counts"]["thin_wrapper_modules"] == 120
+
+
+def _test_only(files: dict[str, str], tmp_path: Path) -> list[str]:
+    report = bloat_audit.audit_repository(_repo(tmp_path, files))
+    return [item["path"] for item in report["test_only_modules"]]
+
+
+def _alias_package(
+    tsconfig: str | None, folder: str = "packages/app", name: str = "b"
+) -> dict[str, str]:
+    files = {
+        f"{folder}/package.json": '{"name": "app"}\n',
+        f"{folder}/src/a.ts": f'import {{ value }} from "@/{name}";\nexport const a = value;\n',
+        f"{folder}/src/{name}.test.ts": f'import {{ value }} from "./{name}";\nconsole.log(value);\n',
+        f"{folder}/src/{name}.ts": "export const value = 1;\n",
+        "web/page.ts": 'import { a } from "../packages/app/src/a";\nexport const p = a;\n',
+    }
+    if tsconfig is not None:
+        files[f"{folder}/tsconfig.json"] = tsconfig
+    return files
+
+
+def test_an_alias_import_in_a_package_folder_resolves_from_that_package(
+    tmp_path: Path,
+) -> None:
+    mapped = '{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}\n'
+    assert _test_only(_alias_package(mapped), tmp_path) == []
+
+
+def test_an_alias_import_follows_the_package_tsconfig_mapping_and_falls_back_to_its_src(
+    tmp_path: Path,
+) -> None:
+    files = _alias_package('{"compilerOptions": {"paths": {"@/*": ["lib/*"]}}}\n')
+    files["packages/app/lib/b.ts"] = files.pop("packages/app/src/b.ts")
+    files["packages/app/lib/b.test.ts"] = files.pop("packages/app/src/b.test.ts")
+    assert _test_only(files, tmp_path / "mapped") == []
+    assert _test_only(_alias_package(None), tmp_path / "package-only") == []
+
+
+def test_an_alias_import_resolves_from_the_package_root_when_the_package_has_no_src_folder(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "packages/app/package.json": '{"name": "app"}\n',
+        "packages/app/a.ts": 'import { value } from "@/b";\nexport const a = value;\n',
+        "packages/app/b.test.ts": 'import { value } from "./b";\nconsole.log(value);\n',
+        "packages/app/b.ts": "export const value = 1;\n",
+        "web/page.ts": 'import { a } from "../packages/app/a";\nexport const p = a;\n',
+    }
+    assert _test_only(files, tmp_path) == []
+
+
+def test_an_alias_import_never_resolves_into_another_package(tmp_path: Path) -> None:
+    files = _alias_package('{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}\n')
+    files["packages/app/src/a.ts"] = files["packages/app/src/a.ts"].replace(
+        "@/b", "@/c"
+    )
+    files["packages/other/package.json"] = '{"name": "other"}\n'
+    files["packages/other/src/c.ts"] = "export const value = 2;\n"
+    files["packages/other/src/c.test.ts"] = (
+        'import { value } from "./c";\nconsole.log(value);\n'
+    )
+    assert _test_only(files, tmp_path) == [
+        "packages/app/src/b.ts",
+        "packages/other/src/c.ts",
+    ]
+
+
+def test_an_alias_import_in_the_repo_root_still_resolves_from_src(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "src/a.ts": 'import { value } from "@/b";\nexport const a = value;\n',
+        "src/b.ts": "export const value = 1;\n",
+        "src/b.test.ts": 'import { value } from "./b";\nconsole.log(value);\n',
+        "web/page.ts": 'import { a } from "../src/a";\nexport const p = a;\n',
+    }
+    assert _test_only(files, tmp_path) == []
+
+
+def test_an_alias_import_reads_a_tsconfig_with_comments_and_trailing_commas(
+    tmp_path: Path,
+) -> None:
+    files = _alias_package(
+        '{\n  // paths\n  "compilerOptions": {\n    /* map */\n    "paths": {"@/*": ["lib/*"],},\n  },\n}\n'
+    )
+    files["packages/app/lib/b.ts"] = files.pop("packages/app/src/b.ts")
+    files["packages/app/lib/b.test.ts"] = files.pop("packages/app/src/b.test.ts")
+    assert _test_only(files, tmp_path) == []
+
+
+def _extended_package(extends: object, base: dict[str, str]) -> dict[str, str]:
+    files = _alias_package(json.dumps({"extends": extends}))
+    files["packages/app/lib/b.ts"] = files.pop("packages/app/src/b.ts")
+    files["packages/app/lib/b.test.ts"] = files.pop("packages/app/src/b.test.ts")
+    files.update(base)
+    return files
+
+
+BASE_PATHS = json.dumps({"compilerOptions": {"paths": {"@/*": ["packages/app/lib/*"]}}})
+
+
+def test_an_alias_import_follows_the_paths_of_an_extended_tsconfig(
+    tmp_path: Path,
+) -> None:
+    for number, (extends, base) in enumerate(
+        [
+            ("../../tsconfig.base.json", {"tsconfig.base.json": BASE_PATHS}),
+            ("../../tsconfig.base", {"tsconfig.base.json": BASE_PATHS}),
+            (
+                ["../../tsconfig.old.json", "../../tsconfig.base.json"],
+                {
+                    "tsconfig.old.json": '{"compilerOptions": {"paths": {"@/*": ["packages/app/old/*"]}}}',
+                    "tsconfig.base.json": BASE_PATHS,
+                },
+            ),
+            (
+                "./tsconfig.mid.json",
+                {
+                    "packages/app/tsconfig.mid.json": '{"extends": "../../tsconfig.base.json"}',
+                    "tsconfig.base.json": BASE_PATHS,
+                },
+            ),
+        ]
+    ):
+        files = _extended_package(extends, base)
+        assert _test_only(files, tmp_path / str(number)) == [], extends
+
+
+def test_an_alias_import_prefers_the_paths_of_the_package_over_its_extended_tsconfig(
+    tmp_path: Path,
+) -> None:
+    files = _alias_package(
+        '{"extends": "../../tsconfig.base.json", "compilerOptions": {"paths": {"@/*": ["src/*"]}}}'
+    )
+    files["tsconfig.base.json"] = BASE_PATHS
+    files["packages/app/lib/b.ts"] = "export const other = 1;\n"
+    assert _test_only(files, tmp_path) == []
+
+
+def test_an_extends_cycle_or_a_missing_base_ends_the_lookup(tmp_path: Path) -> None:
+    cycle = _extended_package(
+        "./tsconfig.mid.json",
+        {"packages/app/tsconfig.mid.json": '{"extends": "./tsconfig.json"}'},
+    )
+    assert _test_only(cycle, tmp_path / "cycle") == ["packages/app/lib/b.ts"]
+    missing = _extended_package("../../absent.json", {})
+    assert _test_only(missing, tmp_path / "missing") == ["packages/app/lib/b.ts"]
+
+
+def _audit_in_new_process(root: Path, setup: str, report: str) -> list[str]:
+    code = (
+        f"import sys\nsys.path.insert(0, {str(SOURCE / '.hooks')!r})\n"
+        f"{setup}\nimport bloat_audit\nfrom pathlib import Path\n"
+        f"bloat_audit.audit_repository(Path({str(root)!r}))\n{report}\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+    )
+    return result.stdout.split()
+
+
+def _packages(count: int, import_of_b: str) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for index in range(count):
+        folder = f"packages/p{index}"
+        files[f"{folder}/package.json"] = '{"name": "p"}\n'
+        files[f"{folder}/tsconfig.json"] = '{"compilerOptions": {}}\n'
+        files[f"{folder}/src/b.ts"] = "export const value = 1;\n"
+        files[f"{folder}/src/a.ts"] = (
+            f'import {{ value }} from "{import_of_b}";\nexport const a = value;\n'
+        )
+    return files
+
+
+def test_an_audit_of_a_project_with_no_alias_import_loads_no_alias_module(
+    tmp_path: Path,
+) -> None:
+    report = "print(*sys.modules)"
+    plain = _packages(3, "./b")
+    aliased = _packages(3, "@/b")
+    assert "bloat_alias" not in _audit_in_new_process(
+        _repo(tmp_path, plain, "plain"), "", report
+    )
+    assert "bloat_alias" in _audit_in_new_process(
+        _repo(tmp_path, aliased, "aliased"), "", report
+    )
+
+
+def test_a_project_with_no_alias_import_lists_no_package_files(tmp_path: Path) -> None:
+    count = 40
+    setup = (
+        "import pathlib\n"
+        "real = pathlib.PurePosixPath\n"
+        "made = [0]\n"
+        "class Counting(real):\n"
+        "    def __init__(self, *parts):\n"
+        "        made[0] += 1\n"
+        "        super().__init__(*parts)\n"
+        "pathlib.PurePosixPath = Counting\n"
+    )
+    report = "print(made[0])"
+    plain = _packages(count, "./b")
+    aliased = {**plain, "packages/p0/src/a.ts": 'import "@/b";\n'}
+    without = int(
+        _audit_in_new_process(_repo(tmp_path, plain, "plain"), setup, report)[0]
+    )
+    with_alias = int(
+        _audit_in_new_process(_repo(tmp_path, aliased, "aliased"), setup, report)[0]
+    )
+    assert with_alias - without >= len(plain)

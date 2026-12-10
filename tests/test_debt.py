@@ -9,12 +9,21 @@ from pathlib import Path
 from types import ModuleType
 
 import debt
+import debt_change
 import pytest
 from conftest import commit, git
 from gate_config import Gate, Group
 from test_basic_mode import no_provisioning
 
 HINT = "  The debt file has no line numbers. Run the tool of this check on the files of this change to find the new ones."
+
+
+@pytest.fixture(autouse=True)
+def git_folder(tmp_path: Path) -> None:
+    """`adopt` runs in a Git checkout, where the rule pass lists the project's files."""
+    git(tmp_path, "init", "-q")
+
+
 FINDINGS = "import pathlib, sys; text = pathlib.Path('findings.txt').read_text(); print(text, end=''); sys.exit(bool(text))"
 
 
@@ -41,7 +50,12 @@ def test_old_findings_pass_new_ones_fail_and_fixed_ones_must_be_dropped(
         runner.RECORDING.clear()
     assert debt.record(tmp_path, [group], set(runner.FAILED_GATES), debt.OUTPUTS) == 0
     recorded = json.loads((tmp_path / debt.DEBT_FILE).read_text())
-    assert recorded == {"version": 1, "gates": {"./lint": {"a.py:N:N: FN unused x": 1}}}
+    assert recorded == {
+        "version": 1,
+        "schedules": [{"total": 1, "prs": 0}],
+        "gates": {"./lint": {"a.py:N:N: FN unused x": 1}},
+        "rules": {},
+    }
     capsys.readouterr()
 
     assert run(runner, group, lint, "a.py:9:1: F841 unused x\n") is False
@@ -58,7 +72,7 @@ def test_old_findings_pass_new_ones_fail_and_fixed_ones_must_be_dropped(
     assert "1 recorded lines are fixed" in capsys.readouterr().out
 
     assert debt.record(tmp_path, [group], set(), {}) == 0
-    assert json.loads((tmp_path / debt.DEBT_FILE).read_text())["gates"] == {}
+    assert not (tmp_path / debt.DEBT_FILE).exists()
 
 
 def test_a_new_finding_beyond_the_debt_prints_its_real_line(
@@ -118,7 +132,7 @@ def test_adopt_says_how_many_new_findings_it_left_out(
     more = {"./lint": "a.py:1 x\nb.py:1 y\nc.py:1 z\n"}
     assert debt.record(tmp_path, [group], {"./lint"}, more) == 0
     said = capsys.readouterr().out
-    assert "Recorded 1 checks with old findings in hard-eng.debt.json" in said
+    assert "Recorded 1 old findings in hard-eng.debt.json; at most 1 may stay" in said
     assert (
         "Did not record 2 new findings in ./lint; `check` fails until they are fixed."
         in said
@@ -243,6 +257,44 @@ def test_osv_jscpd_and_deptry_reports_become_debt_lines(
     assert debt.fingerprints(tmp_path, group, check, "") == {expected: 1}
 
 
+def dead_code(kind: str, line: int, name: str) -> object:
+    if kind == "fallow":
+        item = {"path": "src/a.ts", "line": line, "export_name": name}
+        return {"check": {"unused_exports": [item]}}
+    item = {"path": "lib/a.dart", "line": line, "rule_id": "unused", "message": name}
+    return {"findings": [item]}
+
+
+@pytest.mark.parametrize(
+    ("kind", "recorded"),
+    [
+        ("fallow", "src/a.ts:N unused_exports helperN"),
+        ("dart-decimate", "lib/a.dart:N unused helperN"),
+    ],
+)
+def test_a_dead_code_report_records_its_findings_by_place(
+    tmp_path: Path, kind: str, recorded: str
+) -> None:
+    report = tmp_path / "coverage/dead-code.json"
+    report.parent.mkdir()
+    report.write_text(json.dumps(dead_code(kind, 12, "helper1"), indent=2))
+    check: Gate = {
+        "name": "dead-code",
+        "role": "dead-code-duplicates",
+        "command": [kind],
+        "report": {"type": kind, "path": "coverage/dead-code.json", "stdout": True},
+    }
+    group: Group = {"path": ".", "checks": [check]}
+    output = "Failed: dead-code (1 issues)\n"
+    assert debt.record(tmp_path, [group], {"./dead-code"}, {"./dead-code": output}) == 0
+    held = debt.parse(json.loads((tmp_path / debt.DEBT_FILE).read_text()))
+    assert held.gates == {"./dead-code": {recorded: 1}}
+    report.write_text(json.dumps(dead_code(kind, 30, "helper1"), indent=2))
+    assert not debt.judge(tmp_path, group, check, True, output)
+    report.write_text(json.dumps(dead_code(kind, 12, "other"), indent=2))
+    assert debt.judge(tmp_path, group, check, True, output)
+
+
 def test_an_unreadable_report_is_never_recorded_as_debt(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -291,6 +343,17 @@ def test_debt_appears_only_with_the_install_and_never_grows(repository: Path) ->
         debt.require_shrink(repository, recorded)
     path.write_text(json.dumps({"version": 1, "gates": {}}))
     debt.require_shrink(repository, recorded)
+
+
+def test_a_debt_file_with_no_gate_lines_is_still_refused_after_the_install(
+    repository: Path,
+) -> None:
+    (repository / ".hooks").mkdir()
+    (repository / ".hooks/hard-eng-source.json").write_text("{}")
+    installed = commit(repository, "install")
+    (repository / debt.DEBT_FILE).write_text(json.dumps({"version": 1, "gates": {}}))
+    with pytest.raises(ValueError, match="only the change that installs"):
+        debt.require_shrink(repository, installed)
 
 
 def test_adoption_restarts_with_pyyaml_like_the_check(
@@ -474,7 +537,7 @@ def test_the_adopt_step_stays_out_when_the_base_is_given_by_hand(
 ) -> None:
     installed_repository(tmp_path, False)
     with pytest.raises(ValueError, match="only the change that installs") as caught:
-        debt.refuse_new_debt(tmp_path, git(tmp_path, "rev-parse", "HEAD"))
+        debt_change.refuse_new_debt(tmp_path, git(tmp_path, "rev-parse", "HEAD"))
     assert str(caught.value).endswith("instead")
 
 
@@ -607,6 +670,34 @@ def test_a_fix_hint_that_ruff_adds_or_drops_for_an_old_finding_is_no_change(
     assert debt.judge(repository, RUFF_GROUP, RUFF, True, second) is True
     printed = capsys.readouterr().out
     assert "findings beyond" in printed and "`total`" in printed
+
+
+def test_a_record_holds_only_the_lines_the_judge_compares(repository: Path) -> None:
+    output = {"./annotations": (SAMPLES / "ruff-two.txt").read_text()}
+    assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, output) == 0
+    record = debt.load_record(repository)
+    assert record is not None
+    assert (record.lines(), record.schedules) == (5, [(5, 0)])
+    commit(repository, "record")
+    git(repository, "branch", "-M", "main")
+    git(repository, "switch", "-qc", "work")
+    (repository / "notes.txt").write_text("one line\n")
+    commit(repository, "one line")
+    assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, output) == 0
+    counted = debt.load_record(repository)
+    assert counted is not None
+    assert (counted.lines(), counted.schedules) == (5, [(5, 1)])
+
+
+def test_a_recorded_ruff_finding_in_another_file_is_new(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = (SAMPLES / "ruff-two.txt").read_text()
+    found = {"./annotations": output}
+    assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, found) == 0
+    moved = output.replace(" --> a.py:2:8", " --> b.py:2:8")
+    assert debt.judge(repository, RUFF_GROUP, RUFF, True, moved) is True
+    assert "b.py:2:8" in capsys.readouterr().out
 
 
 def test_a_list_line_of_another_tool_is_still_a_finding(

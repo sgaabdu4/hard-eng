@@ -8,6 +8,7 @@ from typing import IO, cast
 
 import process_group
 import pytest
+from command_words import direct
 from conftest import SOURCE, configure, gate
 from gate_config import Gate, Group
 from reports import quick_groups
@@ -19,7 +20,7 @@ SLOW_ROLES = ("complexity", "dead-code", "custom")
 def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
     """A skill text that the formatter would change fails the quick check, and not first in CI."""
     shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
-    kept = quick_groups([cast("Group", {"checks": shared})])[0]["checks"]
+    kept = quick_groups(SOURCE, [cast("Group", {"checks": shared})])[0]["checks"]
     assert "shipped-format" in {check["name"] for check in kept}
 
 
@@ -45,7 +46,7 @@ def test_quick_set_leaves_out_slow_and_unlabelled_gates(runner: ModuleType) -> N
         + [{"name": "unlabelled", "command": ["x"]}],
     }
     marked = frozenset({process_group.install_key(group)})
-    assert quick_groups([group], installed=marked)[0]["checks"] == []
+    assert quick_groups(SOURCE, [group], installed=marked)[0]["checks"] == []
 
 
 @pytest.mark.parametrize(
@@ -116,6 +117,235 @@ def test_a_function_over_the_complexity_limit_fails_the_static_check_and_passes_
     assert not (tmp_path / "tests-ran").exists()
     (tmp_path / "src.py").write_text("def f(a):\n    return a\n")
     assert runner.check(quick=True, static=True) == 0
+
+
+def template_packages(language: str, path: str) -> list[Group]:
+    from gate_config import parse_config
+
+    template = SOURCE / f".agents/skills/he/templates/hard-eng.{language}.json"
+    return [
+        {**group, "path": path}
+        for group in parse_config(template.read_text()).get("packages", [])
+    ]
+
+
+FALLOW: Gate = next(
+    check
+    for check in template_packages("javascript", ".")[0]["checks"]
+    if check.get("report", {}).get("type") == "fallow"
+)
+COVERAGE_MAP = '{"health": {"coverage": "coverage/coverage-final.json"}}'
+
+
+def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    web = template_packages("javascript", "web")
+    named: Gate = {
+        **FALLOW,
+        "name": "named-coverage",
+        "command": [*FALLOW["command"], "--coverage", "coverage/coverage-final.json"],
+    }
+    groups = [*template_packages("dart", "mobile"), *web]
+    groups.append({"path": "site", "checks": [named]})
+    kept = [
+        (group["path"], check.get("report", {}).get("type"))
+        for group in quick_groups(tmp_path, groups, static=True)
+        for check in group["checks"]
+    ]
+    assert ("mobile", "dart-decimate") not in kept
+    assert ("web", "fallow") in kept
+    assert ("site", "fallow") not in kept
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        (
+            "Hard Eng: --static left out mobile/dead-code-duplicates, site/named-coverage: "
+            "each needs the coverage that the tests gate writes. "
+            "Run `check --full` to run them."
+        )
+    ]
+
+    quick_groups(tmp_path, web, static=True)
+    quick_groups(tmp_path, groups, quick=True)
+    assert capsys.readouterr().out == ""
+
+
+SCAN = " ".join(FALLOW["command"])
+RUN = ["bun", "run", "check:fallow"]
+TESTS = "bun test --coverage"
+CHAIN_SCAN = "bun run scan"
+CHAIN = f"bun run test:coverage && {CHAIN_SCAN}"
+
+
+def scripts(**named: str) -> dict[str, str]:
+    return {"package.json": json.dumps({"scripts": named})}
+
+
+@pytest.mark.parametrize(
+    ("files", "command", "left"),
+    [
+        pytest.param({}, FALLOW["command"], False, id="plain"),
+        pytest.param(
+            {"fallow.toml": "[health]\nmaxCrap = 30\n"},
+            FALLOW["command"],
+            False,
+            id="other-settings",
+        ),
+        pytest.param(
+            {".fallowrc.json": COVERAGE_MAP}, FALLOW["command"], True, id="settings-map"
+        ),
+        pytest.param(
+            {"ci/fallow.json": COVERAGE_MAP},
+            [*FALLOW["command"], "-c", "ci/fallow.json"],
+            True,
+            id="named-config",
+        ),
+        pytest.param(
+            {
+                ".fallowrc.json": '{"extends": ["./base.json"]}',
+                "base.json": '{"extends": "./root.json"}',
+                "root.json": '{"health": {"maxCrap": 30}}',
+            },
+            FALLOW["command"],
+            False,
+            id="local-extends",
+        ),
+        pytest.param(
+            {
+                ".fallowrc.json": '{"extends": ["./base.json"]}',
+                "base.json": COVERAGE_MAP,
+            },
+            FALLOW["command"],
+            True,
+            id="extends-map",
+        ),
+        pytest.param(
+            {".fallowrc.json": '{"extends": ["https://example.com/fallow.json"]}'},
+            FALLOW["command"],
+            True,
+            id="remote-extends",
+        ),
+        pytest.param(
+            {".fallowrc.json": '{"extends": ["npm:@example/fallow-config"]}'},
+            FALLOW["command"],
+            True,
+            id="unread-npm-extends",
+        ),
+        pytest.param(
+            {".fallowrc.json": '{"extends": ["./base.json"]}'},
+            FALLOW["command"],
+            True,
+            id="missing-extends",
+        ),
+        pytest.param(
+            {"../.fallowrc.json": COVERAGE_MAP},
+            FALLOW["command"],
+            True,
+            id="parent-map",
+        ),
+        pytest.param(
+            {
+                "../.fallowrc.json": COVERAGE_MAP,
+                "fallow.toml": "[health]\nmaxCrap = 30\n",
+            },
+            FALLOW["command"],
+            False,
+            id="nearer-settings",
+        ),
+        pytest.param(
+            {"fallow.toml": "[health]\nmaxCrap = 30\n", ".fallowrc.json": COVERAGE_MAP},
+            FALLOW["command"],
+            True,
+            id="first-settings-name",
+        ),
+        pytest.param(
+            {
+                ".fallowrc.json": '{"health": {"maxCrap": 30}}',
+                "fallow.toml": '[health]\ncoverage = "coverage/coverage-final.json"\n',
+            },
+            FALLOW["command"],
+            False,
+            id="ignored-settings-name",
+        ),
+        pytest.param(scripts(**{"check:fallow": SCAN}), RUN, False, id="script"),
+        pytest.param(
+            scripts(**{"check:fallow": CHAIN, "test:coverage": TESTS, "scan": SCAN}),
+            RUN,
+            False,
+            id="script-chain",
+        ),
+        pytest.param(
+            scripts(
+                **{
+                    "check:fallow": f"bun --cwd=../site run test:coverage && {CHAIN_SCAN}",
+                    "scan": SCAN,
+                }
+            ),
+            RUN,
+            False,
+            id="script-chain-delegated-tests",
+        ),
+        pytest.param(
+            scripts(
+                **{
+                    "check:fallow": CHAIN,
+                    "test:coverage": TESTS,
+                    "scan": f"{SCAN} --coverage coverage/coverage-final.json",
+                }
+            ),
+            RUN,
+            True,
+            id="script-chain-flag",
+        ),
+        pytest.param(
+            scripts(
+                **{
+                    "check:fallow": CHAIN,
+                    "test:coverage": TESTS,
+                    "scan": "bun run deep",
+                    "deep": SCAN,
+                }
+            ),
+            RUN,
+            True,
+            id="script-chain-two-steps",
+        ),
+        pytest.param(
+            scripts(
+                **{"check:fallow": "bun run test:coverage && node scripts/scan.js"},
+                **{"test:coverage": TESTS},
+            ),
+            RUN,
+            True,
+            id="script-chain-unread",
+        ),
+        pytest.param(
+            scripts(
+                **{"check:fallow": f"{SCAN} --coverage coverage/coverage-final.json"}
+            ),
+            RUN,
+            True,
+            id="script-flag",
+        ),
+        pytest.param(
+            {**scripts(**{"check:fallow": SCAN}), ".fallowrc.json": COVERAGE_MAP},
+            RUN,
+            True,
+            id="script-settings-map",
+        ),
+        pytest.param({}, RUN, True, id="script-missing"),
+    ],
+)
+def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
+    tmp_path: Path, files: dict[str, str], command: list[str], left: bool
+) -> None:
+    for name, text in files.items():
+        (tmp_path / "web" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "web" / name).write_text(text)
+    direct(command, tmp_path / "web")
+    group: Group = {"path": "web", "checks": [{**FALLOW, "command": command}]}
+    kept = quick_groups(tmp_path, [group], static=True)[0]["checks"]
+    assert (kept == []) is left
 
 
 def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
@@ -212,7 +442,7 @@ def test_an_install_marks_only_its_own_group_in_a_shared_folder(
         assert runner.run_gate(python, install, 300, threading.Lock()) is False
         process_group.save_installed(lock, before, tmp_path)
         installed = process_group.read_installed(lock, tmp_path)
-    kept = quick_groups([python, web], installed=installed)
+    kept = quick_groups(SOURCE, [python, web], installed=installed)
     assert [len(group["checks"]) for group in kept] == [0, 1]
 
 

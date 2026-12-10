@@ -14,7 +14,7 @@ from pathlib import Path
 import agent_hooks
 import hook_chain
 import source_trees
-from gate_config import SOURCE_FILE, load_groups, repository_files
+from gate_config import DEBT_FILE, SOURCE_FILE, load_groups, repository_files
 from local_edits import OLD_GENERATION, refusal_reason
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
@@ -39,6 +39,7 @@ from update_runner import (
 
 UPSTREAM = "sgaabdu4/hard-eng"
 REPOSITORY = f"https://github.com/{UPSTREAM}.git"
+PLAN_TIMEOUT = "setup refused the update: its plan step ran past 60 seconds"
 
 
 def github_token() -> str | None:
@@ -139,7 +140,7 @@ def latest_verified(previous: str) -> str | None:
         (
             revision
             for revision, _ in newer_commits(previous)
-            if verified_revision(revision)
+            if source_trees.verified(revision, verified_revision)
         ),
         None,
     )
@@ -337,23 +338,26 @@ def update_plan(
     replace: bool = False,
     chained: bool = False,
 ) -> tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]:
-    planned = subprocess.run(
-        [
-            *uv_run(source),
-            str(source / "setup.py"),
-            str(root),
-            "--plan",
-            "--previous-source",
-            str(previous),
-            *(["--replace-scaffold"] if replace else []),
-        ],
-        cwd=root,
-        env=hook_chain.plan_env(env, chained),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    try:
+        planned = subprocess.run(
+            [
+                *uv_run(source),
+                str(source / "setup.py"),
+                str(root),
+                "--plan",
+                "--previous-source",
+                str(previous),
+                *(["--replace-scaffold"] if replace else []),
+            ],
+            cwd=root,
+            env=hook_chain.plan_env(env, chained),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(PLAN_TIMEOUT) from error
     before, _, pending = planned.stderr.partition("CI setup pending:")
     tell_once(before + pending.partition("\n")[2])
     if planned.returncode != 0:
@@ -753,6 +757,7 @@ def update(root: Path, repair: bool = False, *, remember: Path | None = None) ->
         if repair or local_generation(root):
             return repair_installation(root, previous)
         return repair_current_hook(root, previous)
+    source_trees.VERIFIED.add(revision)
     attempt = update_attempt(current_head(root), revision) if remember else None
     if attempt is not None and remember and (known := known_failure(remember, attempt)):
         return known
@@ -877,13 +882,13 @@ def update_in_diff(root: Path, base: str) -> tuple[str, str, set[str]] | None:
 
 def update_since(root: Path, base: str) -> tuple[str, str] | None:
     """The revisions of a real update or a repair in this branch, with fixes beside it allowed."""
-    if (found := recorded_revisions(root, base)) is None:
-        return None
+    if (found := recorded_revisions(root, base)) is None or found[0] != found[1]:
+        return found
     try:
         repair = REPAIR_SUBJECT in commit_subjects(root, base)
     except subprocess.CalledProcessError:
         return None
-    return found if found[0] != found[1] or repair else None
+    return found if repair else None
 
 
 def release_installed(
@@ -928,7 +933,8 @@ def check_scaffold_update(
     found = update_in_diff(root, base)
     if found is None or (not rules_proven and found[2] & RULE_FILES):
         return False
-    if update_wrote(root, base, found[2], found[:2], whole=True) != found[2]:
+    names = found[2] - {DEBT_FILE}
+    if update_wrote(root, base, names, found[:2], whole=True) != names:
         return False
     if sources:
         load_groups(root)
@@ -961,8 +967,9 @@ def update_wrote(
     found: tuple[str, str],
     *,
     whole: bool = False,
+    known: bool = False,
 ) -> set[str]:
-    """The names the verified update wrote, release files and setup edits; whole: all or none, and a refusal raises."""
+    """The names the verified update wrote, release files and setup edits; whole: all or none, and a refusal raises; known: a proof that could not finish raises too."""
     from ci_setup import setup_written
     from local_edits import setup_may_write
 
@@ -979,9 +986,7 @@ def update_wrote(
             return set()
 
     try:
-        if not keep(
-            "references", ("verified", found[0]), lambda: verified_revision(found[0])
-        ):
+        if not source_trees.verified(found[0], verified_revision):
             raise ValueError(UNVERIFIED)
         if whole and rest and setup_wrote() != rest:
             return set()
@@ -989,7 +994,7 @@ def update_wrote(
             return set()
         return names if whole or not rest else installed | setup_wrote()
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
-        if whole and not isinstance(error, UNPROVEN):
+        if known or (whole and not isinstance(error, UNPROVEN)):
             raise
         source_trees.tell_unproven(error)
         return set()

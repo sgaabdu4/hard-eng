@@ -138,7 +138,7 @@ def add_scope_options(checks: ArgumentParser) -> None:
     checks.add_argument(
         "--static",
         action="store_true",
-        help="Run only the read-only analyzer checks (complexity, dead code, duplicates, dependencies, React, security) of the changed packages, with no tests",
+        help="Run only the read-only analyzer checks (complexity, dead code, duplicates, dependencies, React, security) of the changed packages, with no tests and no check that needs their coverage",
     )
     checks.add_argument(
         "--full",
@@ -212,7 +212,7 @@ def bootstrap_bun(tools: list[str]) -> str | None:
 def impact_outputs(
     root: Path,
     base: str,
-    proven: Callable[[str], bool],
+    proven: Callable[..., bool],
     languages: LanguageFilter,
     shard: str | None = None,
 ) -> int:
@@ -220,12 +220,21 @@ def impact_outputs(
     from ci_setup import impact_tools, push_base, require_ci_base
     from dependency_graph import DOCS_ROLES
     from gate_config import affected_groups, parse_config
+    from project_files import keeping
 
     require_ci_base(base, root)
     base = push_base(root, base) or base
     done = False
-    with redirect_stdout(sys.stderr), suppress(OSError, subprocess.SubprocessError):
-        done = proven(base)
+    with (
+        redirect_stdout(sys.stderr),
+        suppress(OSError, subprocess.SubprocessError),
+        keeping("references", "listings"),
+    ):
+        done = proven(base, judge=None)
+        if done and not str(shard).isdecimal():
+            from debt import judged_update
+
+            done = not judged_update(root, base)
     if done:
         if shard is not None and shard.isdecimal():
             from shards import mark_shard
@@ -581,8 +590,17 @@ def check_scope(command: str) -> str:
         return "part"
     if "--shard" not in words[:-1]:
         return ""
-    value = words[words.index("--shard") + 1]
-    return value if value in {"rest", "merge"} else "part"
+    return shard_scope(words[words.index("--shard") + 1])
+
+
+def shard_scope(shard: str | None) -> str:
+    return "" if shard is None else shard if shard in {"rest", "merge"} else "part"
+
+
+def merging_in_workflow(shard: str | None) -> bool:
+    from forge import is_ci_env
+
+    return shard == "merge" and is_ci_env()
 
 
 def job_always_runs(name: object, jobs: dict[object, object]) -> bool:

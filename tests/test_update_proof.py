@@ -1,6 +1,7 @@
 """The update proof: what it costs before any fetch, and what an error in it means."""
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -170,3 +171,25 @@ def test_a_setup_refusal_on_the_base_runs_every_gate(
     assert update.check_scaffold_update(target, base) is False
     assert not change_size.update_only(target, base, changed)
     assert refused.called
+
+
+def test_a_plan_step_past_its_time_limit_refuses_the_update_and_commits_nothing(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = release
+    head = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+
+    def slow(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        if "--plan" in command:
+            raise subprocess.TimeoutExpired(command, 60)
+        return run(command, **options)
+
+    monkeypatch.setattr(update.subprocess, "run", slow)
+    with pytest.raises(
+        ValueError, match="setup refused the update: its plan step ran past 60 seconds"
+    ):
+        update.update(target)
+    assert git(target, "rev-parse", "HEAD") == head
+    assert not git(target, "status", "--porcelain")

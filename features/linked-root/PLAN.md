@@ -43,7 +43,7 @@ Decisions:
 ## Acceptance + steps
 
 - [x] A project reached through a linked folder loads its checks, they equal the checks of the real path, and a real refusal stays a refusal → `tests/test_update_pr_refusal.py::test_the_tip_load_reads_a_project_reached_through_a_linked_folder`
-- [x] The real `update-pr` flow loads the update branch tip from a temporary folder that is reached through a link → `tests/test_update_pr_refusal.py::test_a_fix_on_the_update_branch_is_pushed_and_merged_by_update_pr`
+- [x] The real `update-pr` flow loads the update branch tip from a temporary folder that is reached through a link → `tests/test_update_pr_refusal.py::test_a_fix_on_the_base_branch_lets_update_pr_push_and_merge_the_update`
 - [x] Each test with an isolated temporary folder reaches it through a link, so a publish test fails on the old line → `tests/test_update_pr.py::test_update_pr_pushes_opens_one_pr_and_turns_on_auto_merge`
 - [x] The owner gets an answer to the stop hook question, with what was read and what was not → N/A — a chat reply, not code
 - [x] The new texts and the pull request text hold nothing about a project's name, data or files → N/A — a search of the outgoing text before the push and before the pull request, recorded in Verification

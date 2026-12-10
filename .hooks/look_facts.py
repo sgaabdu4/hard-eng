@@ -406,6 +406,15 @@ def measured_text(measured: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
+def key_text(measured: dict[str, object]) -> str:
+    """The key lines of one image, with no value: for each kind the exact texts that an item of that kind may name."""
+    return "\n".join(
+        line
+        for kind, build in FACTS.items()
+        if (line := _key_line(kind, build(measured)))
+    )
+
+
 def item_keys(measured: dict[str, object]) -> dict[str, frozenset[str]]:
     """The keys of one image for each measured kind: the exact texts that an item of that kind may name. A fact that code cannot decide has no key, so an item on it is a judgement item. A record made before the reach facts has no far kind, so a far claim there stays with the reviewer; a record with reach facts has one, even with no key, so a far claim on a control without a fact is refused."""
     keys = {

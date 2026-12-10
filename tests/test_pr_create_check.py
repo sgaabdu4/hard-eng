@@ -11,7 +11,7 @@ import pytest
 from agent_actions import Action
 from agent_checks import Run
 from agent_fixtures import judge_pr_text_first
-from conftest import SEAL, SOURCE
+from conftest import SOURCE
 from test_agent_checks import assert_judged, case_fixture
 
 HOOK = SOURCE / ".hooks/polling.py"
@@ -130,11 +130,10 @@ def test_the_hook_reads_the_body_file_that_gh_opens(tmp_path: Path, form: str) -
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     remote = ["git", "remote", "add", "origin", "https://github.com/o/r.git"]
     subprocess.run(remote, cwd=tmp_path, check=True)
-    sealed = SEAL.name[: SEAL.name.rindex("-") + 1]
     real = os.pathsep.join(
         part
         for part in os.environ["PATH"].split(os.pathsep)
-        if not Path(part).name.startswith(sealed)
+        if not Path(part).name.startswith("hard-eng-seal-")
     )
     environment = {"PATH": real, "HOME": str(tmp_path)}
     environment |= {"GH_TOKEN": "unused", "GH_PROMPT_DISABLED": "1"}
