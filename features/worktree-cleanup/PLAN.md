@@ -1,6 +1,6 @@
 # Cleanup removes merged, clean, idle worktrees by itself
 
-Status: Draft
+Status: Ready
 Follow-up: None — causes 1 to 4 and the base branch half of cause 5 are fixed here; the 24-hour window stays by the Proposal row; the parked tidy branch is a separate decision, named under Repository context.
 
 ## Outcome + scope
@@ -10,8 +10,8 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1132, read in full; the task owner's message 1, the brief, read in full; the task owner's message 2, read in full; the task owner's message 3, read in full; the common builder rules file that message 1 binds, read in full
-Reviewer: Pending — round 1: a second reader read the sources and the plan at 597ef6788 and returned Not ready, 13 items, all plan text; repaired at 6431d67be; round 2: the closing reader on the change returned Not ready, 6 items, all repaired at fa05bcf3e; the task owner checked the repair diff
+Sources: hard-eng issue #1132, read in full; the task owner's message 1, the brief, read in full; the task owner's message 2, read in full; the task owner's message 3, read in full; the task owner's message 4, read in full; the common builder rules file that message 1 binds, read in full
+Reviewer: round 1: a second reader read the sources and the plan at 597ef6788 and returned Not ready, 13 items, all plan text; repaired at 6431d67be. Round 2: the closing reader on the change returned Not ready, 6 items, all repaired at fa05bcf3e; the task owner checked the repair diff and found all 6 repaired (message 4), so no further plan reader runs.
 Deliverables: None
 
 - #1132 cause 1, nothing runs cleanup outside a task's ship: In scope — Ship merge starts the tidy in the background, and the session job runs it once a day for each repository
@@ -48,6 +48,7 @@ Deliverables: None
 - Task owner's message 3, item 4, a test for each cache form and a GitHub and a GitLab forge test, red first: In scope — A worktree that holds only regenerable ignored folders is removed
 - Common rules, Hard Eng is repo-agnostic, test rows cover each language and forge: In scope — A worktree that holds only regenerable ignored folders is removed
 - Common rules, Hard Eng is repo-agnostic, test rows cover each language and forge, the forge test: In scope — A branch whose merged pull request head equals HEAD is removed on GitHub and on GitLab
+- Task owner's message 4, set the plan to Ready after the repair diff check: In scope — The plan is Ready after the task owner's repair diff check
 - Task owner's message 1, no push, no PR: In scope — The builder hands back with no push and no PR; the task owner ships
 - Task owner's message 1, do not touch the files of two running builders: In scope — No file of #1100 or #1053 changes
 - Task owner's message 1, each red test in its own commit before its fix: In scope — Each red test is in its own commit before its fix
@@ -65,8 +66,8 @@ Limit: a project whose update is blocked, locked or stopped gets no session-star
 
 ## Decisions + authorization
 
-Blockers: Reviewer: Pending — the task owner starts the second reader; the plan becomes Ready after its round
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 
 ## Acceptance + steps
@@ -93,6 +94,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [ ] The forge check uses the existing cached helpers and adds no network call to a hook (brief scope 1: 'use the existing forge helpers; no new network call on a hook path') → N/A — counted, not a test: the session hook count in the line 'Logic: the session hook adds no foreground work', with `gh` and `git` process starts named
 - [ ] Logic: the session hook adds no foreground work (brief scope 4: 'prove its counts do not rise') → N/A — counted, not a test: run the real SessionStart hook entry at base `491e4afc3` and at head; count process starts (`git` and `gh` named), imports, file opens, regex compiles and calls (common rules, 9 Dec, speed); pass when each head count equals its base count; the once-a-day stamp is read only inside the background job; the numbers go in the Verification evidence
 - [ ] Each plan repair is in a plan commit of its own (message 2: 'Apply all 13 repairs now, in plan commits of their own.') → N/A — process rule; the branch log shows the plan commits
+- [ ] The plan is Ready after the task owner's repair diff check (message 4: 'set the plan to Ready') → N/A — process rule; the plan Status line and the Reviewer line
 - [ ] The builder hands back with no push and no PR; the task owner ships (message 1: 'No push, no PR.') → N/A — process rule; the hand-back report shows no push
 - [ ] No file of #1100 or #1053 changes (message 1: 'Do not touch the files of two running builders') → N/A — process rule; `git diff --stat origin/develop` lists none of them
 - [ ] Each red test is in its own commit before its fix (message 1: 'each in its own commit before its fix') → N/A — process rule; the branch log shows each red commit before its fix
@@ -103,8 +105,8 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `491e4afc3`. Each red test comes in its own commit before its fix.
+Result: Passed
+Evidence: Base develop `491e4afc3`. Each red test comes in its own commit before its fix. The tests of `tests/test_worktree_merged.py` failed on the code before the fix (9 failed, 3 passed, log `prefix-merged.log`), and the forge tests failed before the forge fix (the worktree stayed).
 Execution: one builder; the first commit moves `checkout_work` and `submodule_work` out of `ship_actions.py`, the second moves the merge-tree test to its one owner, then red and green pairs in the order of the acceptance lines.
 
 ## Risks + recovery
