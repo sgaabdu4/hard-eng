@@ -756,7 +756,8 @@ def pin_ruff(root: Path, version: str) -> None:
 
 def lint_gated(root: Path) -> "list[Group]":
     lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    gates = {"version": 1, "shared": [lint], "packages": []}
+    packages: list[Group] = []
+    gates = {"version": 1, "shared": [lint], "packages": packages}
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     pin_ruff(root, "1.0")
     commit(root, "gates")
