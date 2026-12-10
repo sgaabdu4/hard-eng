@@ -399,5 +399,10 @@
   "tests/test_verified_release.py": 13,
   "tests/test_workflow_migration.py": 36,
   "tests/test_workflow_shell.py": 84,
-  "tests/test_worktree_cleanup.py": 3800
+  "tests/test_worktree_background.py": 7834,
+  "tests/test_worktree_cleanup.py": 3800,
+  "tests/test_worktree_forge.py": 8782,
+  "tests/test_worktree_ignored.py": 6082,
+  "tests/test_worktree_merged.py": 7962,
+  "tests/test_worktree_submodules.py": 5096
 }
