@@ -1,0 +1,105 @@
+"""Real repositories with real worktrees for the worktree tidy tests; only lsof is answered at the command boundary."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import worktree_cleanup
+from conftest import commit, git, init
+from worktree_cleanup import Plan, Ran, plan_tidy
+
+NOW = 2_000_000_000.0
+OLD = NOW - 3 * 24 * 3600
+REAL_RUN = worktree_cleanup.run_command
+POLICY = {
+    "checks": ["hard-eng"],
+    "ui_paths": [],
+    "ci_seconds": 180,
+    "pre_push_seconds": 180,
+    "delivery": [],
+}
+
+
+def project(tmp_path: Path, base: str | None = None) -> Path:
+    """A main checkout on `main`; a `base` other than main writes the shipping policy that names it, before the branch is made."""
+    main = tmp_path / "main"
+    init(main)
+    git(main, "branch", "-M", "main")
+    (main / "app.txt").write_text("app\n")
+    if base is not None:
+        (main / "hard-eng.gates.json").write_text(
+            json.dumps({"version": 1, "shipping": {"base": base, **POLICY}})
+        )
+    commit(main, "base")
+    if base is not None and base != "main":
+        git(main, "branch", base)
+    return main
+
+
+def worktree(
+    main: Path,
+    name: str,
+    *,
+    change: str | None = "x",
+    start: str = "main",
+    detach: bool = False,
+) -> Path:
+    path = main.parent / name
+    if detach:
+        git(main, "worktree", "add", "-q", "--detach", str(path), start)
+    else:
+        git(main, "worktree", "add", "-qb", name, str(path), start)
+    if change is not None:
+        (path / f"{name}.txt").write_text(change)
+        commit(path, f"work on {name}")
+    return path
+
+
+def idle(path: Path, when: float = OLD) -> None:
+    git_dir = Path(git(path, "rev-parse", "--absolute-git-dir"))
+    for mark in (git_dir / "index", git_dir / "logs/HEAD"):
+        os.utime(mark, (when, when))
+
+
+def land_by_rebase(main: Path, branch: str, into: str = "main") -> str:
+    """The branch's patches reach the target as new commits."""
+    git(main, "switch", "-q", into)
+    git(main, "cherry-pick", "-x", f"{into}..{branch}")
+    tip = git(main, "rev-parse", "HEAD")
+    git(main, "switch", "-q", "main")
+    return tip
+
+
+def land_by_squash(main: Path, branch: str, into: str = "main") -> str:
+    """One new commit holds all of the branch's changes."""
+    git(main, "switch", "-q", into)
+    git(main, "merge", "--squash", branch)
+    tip = commit(main, f"squash {branch}")
+    git(main, "switch", "-q", "main")
+    return tip
+
+
+def runner(busy: tuple[Path, ...] = ()) -> worktree_cleanup.Runner:
+    """lsof reports the given folders, and one far folder so that an empty list still counts as an answer."""
+    folders = [*busy, Path("/nowhere-in-use")]
+
+    def run(command: list[str], cwd: Path) -> Ran:
+        if command[0] == "lsof":
+            return Ran(0, "".join(f"p1\nn{folder}\n" for folder in folders))
+        return REAL_RUN(command, cwd)
+
+    return run
+
+
+def plan_for(main: Path, base: str, busy: tuple[Path, ...] = ()) -> Plan:
+    return plan_tidy(main, base, runner(busy), NOW)
+
+
+def removed(plan: Plan) -> list[str]:
+    return [action.what for action in plan.actions]
+
+
+def why_kept(plan: Plan, path: Path) -> str:
+    return dict(line.split(": ", 1) for line in plan.kept)[str(path)]
