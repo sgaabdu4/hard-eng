@@ -51,3 +51,14 @@ def test_a_squash_merged_branch_is_removed(tmp_path: Path) -> None:
     idle(task)
     plan = plan_for(main, base)
     assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_a_branch_merged_into_the_integration_branch_is_removed(
+    tmp_path: Path,
+) -> None:
+    main = project(tmp_path, base="develop")
+    task = worktree(main, "task", start="develop")
+    land_by_rebase(main, "task", into="develop")
+    idle(task)
+    plan = plan_for(main, git(main, "rev-parse", "main"))
+    assert removed(plan) == [f"merged worktree {task}"]
