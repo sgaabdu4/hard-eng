@@ -46,8 +46,11 @@ def test_add_and_close_append_lines(tmp_path: Path) -> None:
 
 
 def test_an_unknown_kind_or_number_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
-        problem_parser().parse_args(["problem", "add", "weather", "rain"])
+    args = problem_parser().parse_args(["problem", "add", "weather", "rain"])
+    with pytest.raises(ValueError, match="takes a kind"):
+        failures.problem_command(tmp_path, args.action, args.words)
+    with pytest.raises(ValueError, match="one problem number"):
+        failures.problem_command(tmp_path, "close", ["first"])
     failures.add_problem(tmp_path, "missing-file", "no .env.local")
     with pytest.raises(ValueError, match="no open problem 7"):
         failures.close_problem(tmp_path, 7)
@@ -147,7 +150,7 @@ def test_check_prints_open_problems(
     assert out.rstrip().endswith("1 [credential] no signing key"), out
 
 
-def test_the_build_skill_names_the_problem_command() -> None:
+def test_the_build_skill_names_the_problem_command(tmp_path: Path) -> None:
     route = "../research/references/troubleshooting.md"
     assert route in (SOURCE / ".agents/skills/he-build/SKILL.md").read_text()
     skill = (
@@ -157,4 +160,4 @@ def test_the_build_skill_names_the_problem_command() -> None:
     assert commands
     for command in commands:
         args = problem_parser().parse_args(shlex.split(command))
-        assert args.command == "problem"
+        assert failures.problem_command(tmp_path, args.action, args.words) == 0
