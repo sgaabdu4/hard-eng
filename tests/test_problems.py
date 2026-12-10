@@ -1,0 +1,156 @@
+"""Agents report an environment problem in one append-only file per checkout; the Stop hook and `check` show it until it is closed."""
+
+import argparse
+import io
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import agent_hooks
+import failures
+import pytest
+from conftest import SOURCE, configure, gate
+from deliver import add_deliver_commands
+from gate_config import JsonObject
+from project_files import PROBLEMS_FILE
+from test_stop_checks import install_check
+
+
+def problem_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    add_deliver_commands(parser.add_subparsers(dest="command").add_parser)
+    return parser
+
+
+def entries(root: Path) -> list[JsonObject]:
+    return [
+        json.loads(line) for line in (root / PROBLEMS_FILE).read_text().splitlines()
+    ]
+
+
+def test_add_and_close_append_lines(tmp_path: Path) -> None:
+    assert failures.add_problem(tmp_path, "credential", "no deploy token") == 1
+    assert failures.add_problem(tmp_path, "blocked", "waiting on the owner") == 2
+    failures.close_problem(tmp_path, 1)
+    assert entries(tmp_path) == [
+        {"id": 1, "kind": "credential", "text": "no deploy token"},
+        {"id": 2, "kind": "blocked", "text": "waiting on the owner"},
+        {"close": 1},
+    ]
+    assert [entry["id"] for entry in failures.open_problems(tmp_path)] == [2]
+    assert "task" not in entries(tmp_path)[0]
+
+
+def test_an_unknown_kind_or_number_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        problem_parser().parse_args(["problem", "add", "weather", "rain"])
+    failures.add_problem(tmp_path, "missing-file", "no .env.local")
+    with pytest.raises(ValueError, match="no open problem 7"):
+        failures.close_problem(tmp_path, 7)
+    failures.close_problem(tmp_path, 1)
+    with pytest.raises(ValueError, match="no open problem 1"):
+        failures.close_problem(tmp_path, 1)
+
+
+def test_two_processes_get_different_numbers(tmp_path: Path) -> None:
+    start = tmp_path / "start"
+    adder = (
+        "import sys, time, pathlib\n"
+        f"sys.path.insert(0, {str(SOURCE / '.hooks')!r})\n"
+        "import failures\n"
+        f"while not pathlib.Path({str(start)!r}).exists():\n"
+        "    time.sleep(0.001)\n"
+        f"failures.add_problem(pathlib.Path({str(tmp_path)!r}), 'blocked', sys.argv[1])\n"
+    )
+    runs = [
+        subprocess.Popen([sys.executable, "-c", adder, text]) for text in ("a", "b")
+    ]
+    start.touch()
+    assert [run.wait(timeout=60) for run in runs] == [0, 0]
+    assert sorted(entry["id"] for entry in entries(tmp_path)) == [1, 2]
+
+
+def stop_output(repository: Path, agent: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": agent})))
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    assert agent_hooks.handle_event(repository, "stop", agent) == 0
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_the_stop_hook_shows_open_problems_for_each_agent(
+    repository: Path, agent: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_check(repository, "raise SystemExit(0)\n")
+    assert agent_hooks.record_session(repository, {"session_id": agent})
+    failures.add_problem(
+        repository, "silent-tool-failure", "the linter printed nothing"
+    )
+    output = json.loads(stop_output(repository, agent, monkeypatch))
+    assert "decision" not in output
+    assert (
+        "1 [silent-tool-failure] the linter printed nothing" in output["systemMessage"]
+    )
+
+
+def test_an_open_problem_is_not_a_repeat_failure(repository: Path) -> None:
+    script = "print('OUTPUT ./lint')\nprint('bad line')\nprint('FAIL lint (exit 1; elapsed 1.0s) @ .')\n"
+    log = "OUTPUT ./lint\nbad line\nFAIL lint (exit 1; elapsed 1.0s) @ .\n"
+    failures.add_problem(
+        repository, "silent-tool-failure", "the linter printed nothing"
+    )
+    noted = log + failures.problem_notice(repository)
+    assert agent_hooks.failure_summary(noted) == agent_hooks.failure_summary(log)
+    install_check(
+        repository,
+        script
+        + f"print({failures.problem_notice(repository)!r})\nraise SystemExit(1)\n",
+    )
+    assert agent_hooks.record_session(repository, {"session_id": "repeat"})
+    (repository / "work.py").write_text("value = 1\n")
+    agent_hooks.completion(repository, {"session_id": "repeat"})
+    seen = json.loads((repository / ".hard-eng/failures.json").read_text())
+    other = repository.parent / "plain"
+    other.mkdir()
+    failures.repeat_note(other, agent_hooks.failure_summary(log))
+    assert (
+        seen.keys()
+        == json.loads((other / ".hard-eng/failures.json").read_text()).keys()
+    )
+
+
+def test_the_stop_message_shows_a_problem_once(repository: Path) -> None:
+    failures.add_problem(repository, "blocked", "the staging account is locked")
+    install_check(
+        repository,
+        f"print('broken without a gate line')\nprint({failures.problem_notice(repository)!r})\nraise SystemExit(1)\n",
+    )
+    assert agent_hooks.record_session(repository, {"session_id": "once"})
+    (repository / "work.py").write_text("value = 1\n")
+    output = agent_hooks.completion(repository, {"session_id": "once"})
+    assert output["decision"] == "block"
+    assert json.dumps(output).count("the staging account is locked") == 1
+
+
+def test_check_prints_open_problems(
+    runner: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure(runner.ROOT, [gate("passes", "print('ok')")])
+    failures.add_problem(runner.ROOT, "credential", "no signing key")
+    assert runner.check() == 0
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith("1 [credential] no signing key"), out
+
+
+def test_the_build_skill_names_the_problem_command() -> None:
+    skill = (SOURCE / ".agents/skills/he-build/SKILL.md").read_text()
+    commands = re.findall(r"`python3 \.hooks/hard-eng\.py (problem [^`]+)`", skill)
+    assert commands
+    for command in commands:
+        args = problem_parser().parse_args(shlex.split(command))
+        assert args.command == "problem"
