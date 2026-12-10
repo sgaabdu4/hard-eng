@@ -805,9 +805,9 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
         seen: list[tuple[str, list[str]]] = []
         output = checked_session(root, payload, agent, seen)
         output = with_turn_problems(payload, output, root, seen[0] if seen else None)
-    if not (note := problem_note(root).rstrip("\n")):
+    if not (note := problem_note(root)):
         return output
-    shown = output.get("systemMessage")
+    note, shown = note.rstrip("\n"), output.get("systemMessage")
     return {**output, "systemMessage": f"{shown}\n{note}" if shown else note}
 
 

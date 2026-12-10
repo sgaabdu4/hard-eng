@@ -448,7 +448,7 @@ def instruction_lint(root: Path, added: dict[str, list[tuple[int, str]]]) -> Non
 
 
 def problem_note(root: Path | str) -> str:
-    if not os.path.isfile(f"{root}/{PROBLEMS_FILE}"):
+    if not os.access(f"{root}/{PROBLEMS_FILE}", os.F_OK):
         return ""
     from failures import problem_notice
 
