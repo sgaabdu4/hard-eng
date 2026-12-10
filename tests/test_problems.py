@@ -169,6 +169,11 @@ def test_the_build_skill_names_the_problem_command(tmp_path: Path) -> None:
     commands = re.findall(r"`python3 \.hooks/hard-eng\.py (problem [^`]+)`", skill)
     assert commands
     for command in commands:
-        words = shlex.split(command)
+        filled = {"<kind>": "blocked", "<number>": "1"}
+        words = [filled.get(word, word) for word in shlex.split(command)]
         assert words[0] == "problem"
         assert failures.problem_command(tmp_path, words[1:]) == 0
+    assert entries(tmp_path) == [
+        {"id": 1, "kind": "blocked", "text": "<what is missing, where>"},
+        {"close": 1},
+    ]
