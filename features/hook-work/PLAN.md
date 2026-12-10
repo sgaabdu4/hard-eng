@@ -1,8 +1,6 @@
 # One command that counts a hook change's work
 
 Status: Complete
-Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #1053
-Follow-up: None — one command replaces the timing scripts that builders wrote for each change.
 
 ## Outcome + scope
 
