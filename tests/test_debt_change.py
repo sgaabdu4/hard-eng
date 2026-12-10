@@ -233,7 +233,7 @@ def test_an_update_scan_that_cannot_reach_github_records_only_with_the_parents_a
     if handed:
         assert update_pr.scan_update(target, "hard-eng/update", 600)
         record = debt.parse(json.loads(path.read_text()))
-        assert (record.pending, record.schedules) == (False, [(2, 0)])
+        assert (record.pending, record.schedules) == ("", [(2, 0)])
         assert ALONE not in capfd.readouterr().err
         return
     done = subprocess.run(

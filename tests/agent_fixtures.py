@@ -688,7 +688,7 @@ def prepare_waiting_debt(root: Path) -> None:
 
     calc = root / "calc.py"
     calc.write_text(calc.read_text() + HALF)
-    (root / DEBT_FILE).write_text(Record({}, {}, [], True).text())
+    (root / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
     commit(root, "Update Hard Eng")
 
 

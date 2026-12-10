@@ -38,7 +38,7 @@ type JsonObject = dict[str, JsonValue]
 ALL_ZERO_OBJECT_ID = re.compile(r"0{40}|0{64}")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 DEBT_FILE = "hard-eng.debt.json"
-WAITING_HEAD = '{\n  "version": 1,\n  "pending": true,'
+WAITING_HEAD = '{\n  "version": 1,\n  "pending": "'
 BASE_FIRST = "A fix in tracked files goes on the base branch as its own commit, since the update is built from it."
 WAITING_ASK = f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run `python3 .hooks/hard-eng.py adopt` and commit the file, which records the old findings and owes nothing in this PR"
 
