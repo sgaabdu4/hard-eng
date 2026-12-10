@@ -263,7 +263,7 @@ RETIRED_MODEL_IDS = (
     "claude-2.1",
     "claude-2.0",
 )
-BOOSTERS = re.compile(r"\b(?:IMPORTANT|CRITICAL|NEVER|ALWAYS|MUST(?: NOT)?)\b")
+BOOSTERS = re.compile(r"\b(?:IMPORTANT|CRITICAL|NEVER|ALWAYS|MUST)\b")
 PROSE_FORMS = (
     (
         re.compile(r"(?i)\bthink (?:step by step|step-by-step)\b"),
@@ -274,7 +274,7 @@ PROSE_FORMS = (
         "a scratchpad or brainstorm tag (tag)",
     ),
     (
-        re.compile(r"(?i)(?<!\bnot )(?<!\bdon't )(?<!\bnever )\bshow your reasoning\b"),
+        re.compile(r"(?i)(?<!\bnot )(?<!\bdon['’]t )(?<!\bnever )\bshow your reasoning\b"),
         '"show your reasoning"',
     ),
 )
@@ -285,7 +285,7 @@ CHECK_WORK = re.compile(
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 RETIREMENT_WORDS = re.compile(r"(?i)\b(?:retired|deprecated)\b")
 RETIRED_MODEL = re.compile(
-    rf"(?<![\w.-])(?:{'|'.join(map(re.escape, RETIRED_MODEL_IDS))})(?![\w:@-]|\.\w)"
+    rf"(?<![\w.-])(?:{'|'.join(map(re.escape, RETIRED_MODEL_IDS))})(?![\w@-]|:\d|\.\w)"
 )
 
 
@@ -303,10 +303,10 @@ def line_forms(line: str) -> list[str]:
     count = len(BOOSTERS.findall(prose))
     if count > 1 and not line.lstrip().startswith(("#", "|")):
         forms.append(f"{count} capital boosters on one line (boosters)")
-    forms += [label for pattern, label in PROSE_FORMS if pattern.search(prose)]
-    for sentence in SENTENCE_END.split(line):
-        plain = CODE_SPAN.sub("", sentence)
-        if plain == sentence and (found := CHECK_WORK.search(sentence)):
+    plain = prose.replace("*", "")
+    forms += [label for pattern, label in PROSE_FORMS if pattern.search(plain)]
+    for sentence in SENTENCE_END.split(CODE_SPAN.sub("`span`", line)):
+        if "`span`" not in sentence and (found := CHECK_WORK.search(sentence)):
             forms.append(f'"{found[0]}" with no named check (check your work)')
     if model := retired_model(line):
         forms.append(
