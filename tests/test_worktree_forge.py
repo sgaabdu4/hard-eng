@@ -118,6 +118,15 @@ def test_a_pull_request_merged_into_another_branch_keeps_the_worktree(
     assert work.is_dir()
 
 
+def test_a_pull_request_merged_into_the_update_branch_keeps_the_worktree(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, head = squash_merged(primary, "squashed")
+    fake_gh(tmp_path, monkeypatch, answers("squashed", head, base="hard-eng/update"))
+    tidy(linked(primary, "session"))
+    assert work.is_dir()
+
+
 def fake_glab(
     folder: Path, monkeypatch: pytest.MonkeyPatch, answers: dict[str, object]
 ) -> Path:
