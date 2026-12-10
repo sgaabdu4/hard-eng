@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -14,9 +13,9 @@ import pytest
 import ship_actions
 import stale_updates
 import update_runner
-from conftest import SOURCE, git
+from conftest import git
 from shipping import Shipment, ShippingError
-from test_tidy import fake_gh, installed, linked
+from test_tidy import fake_gh, linked
 from test_worktree_forge import idle
 from worktree_repos import project
 
@@ -113,7 +112,7 @@ def test_the_background_start_runs_the_tidy_program_detached(
     calls = record_tidy_starts(monkeypatch, primary)
     update_runner.start_tidy(primary)
     command, options = calls[0]
-    assert command[:2] == [sys.executable, "-c"]
+    assert command[:3] == [sys.executable, "-I", "-c"]
     assert command[-1] == str(Path(update_runner.__file__).parent)
     assert options["cwd"] == primary
     assert options["start_new_session"] is True
