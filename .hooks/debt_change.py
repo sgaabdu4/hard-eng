@@ -310,14 +310,18 @@ def unchanged_growth(
 
 
 def release_written(root: Path, base: str) -> set[str]:
-    """The names of this change that its verified update wrote; none when no update is proven, so the project's own edits never count as the release's."""
+    """The committed names of this change that its verified update wrote: all of them in a sole update, as CI's update judge reads them; none when no update is proven, so the project's own edits never count as the release's."""
+    from debt import sole_update
     from plans import _git_output
     from update import update_since, update_wrote
 
+    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
+    names = set(diff.splitlines()) - {DEBT_FILE}
+    if sole_update(root, base):
+        return names
     if (found := update_since(root, base)) is None:
         return set()
-    names = set(_git_output(root, "diff", "--name-only", base, "--").splitlines())
-    return update_wrote(root, base, names - {DEBT_FILE}, found)
+    return update_wrote(root, base, names, found)
 
 
 def release_lines_only(
