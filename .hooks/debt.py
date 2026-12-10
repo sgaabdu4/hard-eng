@@ -888,11 +888,32 @@ def waiting_problems(
     if before is None or not before.pending:
         return None
     grown_gates = [key for key in growth(current, before) if key[:5] != "rule "]
-    if not grown_gates and current.schedules == added_schedule(current, before):
+    if not grown_gates and (
+        current.schedules == added_schedule(current, before)
+        or received_by_merge(current, before)
+    ):
         return []
     return [
         f"HE-DEBT-SHRINK-ONLY: the PR that records a waiting {DEBT_FILE} keeps each schedule and starts one for the lines it adds; run {ADOPT}"
     ]
+
+
+def received_by_merge(current: Record, before: Record) -> bool:
+    """A base that holds only the waiting mark counts as a base with no record: the record a merge brought from the branch that recorded it passes once counted, within its lines."""
+    return (
+        not before.schedules
+        and not before.lines()
+        and all(prs for _, prs in current.schedules)
+        and current.lines() <= current.allowed()
+    )
+
+
+def moved_mark(current: Record, before: Record | None) -> bool:
+    """A waiting mark whose lines differ from the base's own record, or from no record, came from another branch by a merge: an update marks the lines it finds. CI sees the mark, not the merge."""
+    own = before or Record({}, {}, [])
+    return current.pending and (
+        current.gates != own.gates or current.rules != own.rules
+    )
 
 
 def update_problems(
@@ -926,6 +947,10 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         found = waiting_problems(root, base, current, before)
         if found is not None:
             return found
+    if updating and moved_mark(current, before):
+        from debt_change import UPDATE_ALONE
+
+        return [UPDATE_ALONE]
     if before is None or base is None:
         return new_file_problems(root, base, current)
     grown = growth(current, before)

@@ -16,13 +16,12 @@ from debt import (
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE
 
-RECEIVED_MARK = f"HE-DEBT-SHRINK-ONLY: this merge brings a {DEBT_FILE} that still waits for {ADOPT} on the branch it came from; record it there first, then merge again"
-UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it. If the update alone cannot pass its checks: {BASE_FIRST}"
+UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: a first {DEBT_FILE}, or a waiting mark from another branch, is recorded only on the branch that holds the Hard Eng update alone; record it there with {ADOPT} and merge that branch first, then merge or rebase this work onto it again. If the update alone cannot pass its checks: {BASE_FIRST}"
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
 def received_record(root: Path, base: str) -> tuple[str, Record] | None:
-    """The commit the newest merge brings into the change, with its record: the merge in progress, else the newest merge on the change's own line whose other parent holds one. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
+    """The commit the newest merge brings into the change from another branch, with its record: the merge in progress, else the newest merge on the change's own line whose other parent holds one and is not in the base. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
     from plans import _git_output
 
     merging = subprocess.run(
@@ -38,9 +37,21 @@ def received_record(root: Path, base: str) -> tuple[str, Record] | None:
     others = [merging] if merging else []
     others += [merge.split()[2] for merge in line.splitlines()]
     for other in others:
-        if (text := git_file(root, other, DEBT_FILE)) is not None:
+        if (text := git_file(root, other, DEBT_FILE)) is not None and not ancestor(
+            root, other, base
+        ):
             return other, parse(json.loads(text))
     return None
+
+
+def ancestor(root: Path, commit: str, base: str) -> bool:
+    """A merge of the base's own history brings no record from another branch."""
+    return not subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, base],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    ).returncode
 
 
 def kept_lines(
@@ -114,11 +125,11 @@ def recording_base(
     if found is None:
         return before, update_change(root, base), False
     commit, received = found
+    if received.pending:
+        raise ValueError(UPDATE_ALONE)
     if before is None and git_file(root, base, SOURCE_FILE):
-        if received.pending:
-            raise ValueError(RECEIVED_MARK)
         return received, False, True
-    if before is not None and not received.pending:
+    if before is not None:
         start = None
         if len(before.schedules) != len(received.schedules):
             start = merge_base_record(root, base, commit)
