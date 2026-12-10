@@ -946,11 +946,6 @@ def main() -> int:
         from ship_actions import mutate
 
         return mutate(ROOT, args.base, args.seconds, args.in_place, production_files)
-    if args.command == "tidy":
-        from stale_updates import tidy
-
-        tidy(ROOT, forced=True)
-        return 0
     if args.command in {"update", "update-pr"}:
         from update_runner import update_main
 
@@ -971,6 +966,7 @@ DELIVER_COMMANDS = frozenset(
         "env-config",
         "local-stack",
         "ship",
+        "tidy",
         "gap-issue",
         "ci-usage",
         "hot-paths",

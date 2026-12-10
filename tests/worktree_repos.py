@@ -13,7 +13,7 @@ from worktree_cleanup import Plan, Ran, plan_tidy
 NOW = 2_000_000_000.0
 OLD = NOW - 3 * 24 * 3600
 REAL_RUN = worktree_cleanup.run_command
-POLICY = {
+POLICY: dict[str, object] = {
     "checks": ["hard-eng"],
     "ui_paths": [],
     "ci_seconds": 180,

@@ -48,10 +48,20 @@ def test_ship_merge_starts_the_tidy_in_the_background(
 ) -> None:
     started: list[Path] = []
     found = shipment(primary)
-    monkeypatch.setattr(ship_actions, "stage_proof", lambda *_: (found, False))
-    monkeypatch.setattr(ship_actions, "freshness_notice", lambda *_: None)
-    monkeypatch.setattr(ship_actions, "pass_review", lambda _: None)
-    monkeypatch.setattr(ship_actions, "merge", lambda *_: found)
+
+    def proven(*_: object) -> tuple[Shipment, bool]:
+        return found, False
+
+    def no_notice(*_: object) -> None:
+        return None
+
+    def merged(*_: object) -> Shipment:
+        return found
+
+    monkeypatch.setattr(ship_actions, "stage_proof", proven)
+    monkeypatch.setattr(ship_actions, "freshness_notice", no_notice)
+    monkeypatch.setattr(ship_actions, "pass_review", no_notice)
+    monkeypatch.setattr(ship_actions, "merge", merged)
     monkeypatch.setattr(update_runner, "start_tidy", started.append)
     assert ship_actions.run(primary, None, URL, "merge", None, "rebase") == 0
     assert started == [primary.resolve()]
