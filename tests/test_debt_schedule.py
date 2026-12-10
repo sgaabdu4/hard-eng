@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from argparse import Namespace
 from collections import Counter
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import debt_rules
 import pytest
 from comments import validate_suppressions
 from conftest import commit, git
+from deliver import deliver
 from gate_config import SOURCE_FILE, Gate, Group
 from whole_project import validate_whole_project
 
@@ -127,9 +129,12 @@ def test_the_pr_that_records_a_waiting_mark_owes_nothing(
     assert "page2.py:3 holds a TODO marker" in refusal(project, update)
 
 
-@pytest.mark.parametrize("sandboxed", [False, True])
+@pytest.mark.parametrize("where", ["checkout", "sandbox", "hook"])
 def test_the_recording_pr_records_no_finding_it_caused(
-    project: Path, capsys: pytest.CaptureFixture[str], sandboxed: bool
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
 ) -> None:
     (project / "guide").mkdir()
     (project / "guide/guide.md").write_text("# Guide\n")
@@ -140,15 +145,28 @@ def test_the_recording_pr_records_no_finding_it_caused(
     git(project, "switch", "-qc", "work")
     (project / "README.md").write_text("No links.\n")
     commit(project, "drop the link")
+    (project / "notes.txt").write_text("staged\n")
+    git(project, "add", "notes.txt")
+    staged = git(project, "ls-files", "--stage")
     worktrees = project / ".git/worktrees"
-    if sandboxed:
+    if where == "sandbox":
         worktrees.mkdir(mode=0o500)
+    command = Namespace(command="adopt", update=False)
     try:
-        assert debt.record(project, [], set(), {}) == 0
+        with monkeypatch.context() as hook:
+            if where == "hook":
+                hook.setenv("GIT_DIR", str(project / ".git"))
+                hook.setenv("GIT_INDEX_FILE", str(project / ".git/index"))
+            recorded = deliver(
+                project, command, lambda _: debt.record(project, [], set(), {})
+            )
+        assert recorded == 0
     finally:
-        if sandboxed:
+        if where == "sandbox":
             worktrees.chmod(0o700)
     assert not worktrees.exists() or not any(worktrees.iterdir())
+    assert git(project, "config", "--get", "core.bare").strip() == "false"
+    assert git(project, "ls-files", "--stage") == staged
     record = debt.load_record(project)
     assert record is not None
     assert record.lines() == 2
