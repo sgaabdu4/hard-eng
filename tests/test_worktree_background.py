@@ -14,7 +14,7 @@ import ship_actions
 import stale_updates
 import update_runner
 from conftest import SOURCE, git
-from shipping import Shipment
+from shipping import Shipment, ShippingError
 from test_tidy import fake_gh, installed, linked
 from test_worktree_forge import idle
 from worktree_repos import project
@@ -65,6 +65,31 @@ def test_ship_merge_starts_the_tidy_in_the_background(
     monkeypatch.setattr(ship_actions, "merge", merged)
     monkeypatch.setattr(update_runner, "start_tidy", started.append)
     assert ship_actions.run(primary, None, URL, "merge", None, "rebase") == 0
+    assert started == [primary.resolve()]
+
+
+def test_ship_merge_starts_the_tidy_when_the_proof_of_the_merge_is_still_pending(
+    primary: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[Path] = []
+    found = shipment(primary)
+
+    def proven(*_: object) -> tuple[Shipment, bool]:
+        return found, False
+
+    def no_notice(*_: object) -> None:
+        return None
+
+    def pending(*_: object) -> Shipment:
+        raise ShippingError("the checks of the base branch have not finished")
+
+    monkeypatch.setattr(ship_actions, "stage_proof", proven)
+    monkeypatch.setattr(ship_actions, "freshness_notice", no_notice)
+    monkeypatch.setattr(ship_actions, "pass_review", no_notice)
+    monkeypatch.setattr(ship_actions, "merge", pending)
+    monkeypatch.setattr(update_runner, "start_tidy", started.append)
+    with pytest.raises(ShippingError):
+        ship_actions.run(primary, None, URL, "merge", None, "rebase")
     assert started == [primary.resolve()]
 
 
