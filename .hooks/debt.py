@@ -210,7 +210,7 @@ def fingerprints(root: Path, group: Group, gate: Gate, output: str) -> Counter[s
         DIGIT_RUN.sub("N", stable_rules(line))
         for line in real_lines(root, group, gate, output)
     )
-    extract = REPORT_FINDINGS.get(str(report.get("type")))
+    extract = REPORT_FINDINGS.get(report.get("type"))
     if extract is not None and path.is_file():
         try:
             found.update(map(stable_rules, extract(path)))
