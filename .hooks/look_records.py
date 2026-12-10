@@ -777,7 +777,11 @@ def measure_verdict(
     shown = f"{where} (record {sha256(texts)[:12]})"
     if not flagged:
         return "Pass", f"0 findings at {shown}"
-    return "Pass", f"no new findings at {shown}; {len(flagged)} old ones do not count"
+    count = sum(len(cast(list[object], record["findings"])) for record in flagged)
+    return (
+        "Pass",
+        f"no new findings at {shown}; {count} old findings on {len(flagged)} pictures do not count",
+    )
 
 
 def owner_lines(
