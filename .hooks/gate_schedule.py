@@ -258,12 +258,32 @@ def reads_coverage(gate: Gate) -> bool:
     return gate.get("report", {}).get("type") in COVERAGE_READERS
 
 
-def needs_coverage(gate: Gate, root: Path, directory: Path) -> bool:
-    """A coverage reader that cannot run without the file the tests gate writes: Fallow estimates coverage unless it names one."""
+FALLOW_DEFAULT_MAP = "coverage/coverage-final.json"
+
+
+def writes_default_map(directory: Path, gates: list[Gate]) -> bool:
+    """A tests gate whose map lands where Fallow reads one with no flag."""
+    from fallow_resolved import written_coverage
+
+    reports = [
+        gate["report"]["coverage"]
+        for gate in gates
+        if gate.get("report", {}).get("type") == "lcov-tests"
+        and "coverage" in gate["report"]
+    ]
+    return (directory / FALLOW_DEFAULT_MAP).resolve() in written_coverage(
+        directory, reports
+    )
+
+
+def needs_coverage(gate: Gate, root: Path, directory: Path, beside: list[Gate]) -> bool:
+    """A coverage reader that cannot run without the file the tests gate writes: Fallow reads the default map that a tests gate in its folder writes, or a file it names."""
     if gate.get("report", {}).get("type") == "fallow":
         from fallow_settings import names_coverage
 
-        return names_coverage(gate["command"], root, directory)
+        return writes_default_map(directory, beside) or names_coverage(
+            gate["command"], root, directory
+        )
     return reads_coverage(gate)
 
 

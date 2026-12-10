@@ -172,10 +172,11 @@ const fixed = [...document.body.querySelectorAll("*")].flatMap((element) => {
   const inside = box.left >= -1 && box.top >= -1 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1;
   return style.position === "fixed" && box.width && box.height && inside ? [{ element, style, box }] : [];
 });
+window.hardEngMoved = fixed.map(({ element }) => [element, element.hasAttribute("style") ? element.style.cssText : null]);
 for (const { element, style, box } of fixed) {
   const atBottom = style.top === "auto" || box.top + box.height / 2 > innerHeight / 2;
   Object.assign(element.style, {
-    position: "absolute", top: "0px", left: "0px", bottom: "auto", right: "auto",
+    top: "0px", left: "0px", bottom: "auto", right: "auto",
     width: box.width + "px", height: box.height + "px", boxSizing: "border-box",
   });
   const now = element.getBoundingClientRect();
@@ -232,6 +233,11 @@ return unread(document);
 
 
 DOCUMENT_STATE = "[document.contentType, window.hardEngMasked === true]"
+RESTORE_MOVED = "window.hardEngMoved.splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : (element.style.cssText = style));"
+AFTER_CAPTURE = (
+    RESTORE_MOVED
+    + "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])"
+)
 
 
 def browser_roles(config: GateConfig) -> dict[str, dict[str, str]]:
@@ -757,31 +763,21 @@ def shoot_page(
     findings, measured = measure_page(tool, folder, session, design_scale(root))
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
-    page_result = json.loads(json.loads(reply))
-    if missing := page_result["missing"]:
-        raise ValueError(
-            f"--ring {', '.join(missing)} matched no visible element at width {width}"
-        )
-    ring_boxes = cast(list[dict[str, int]], page_result["boxes"])
-    unread_frames(tool, folder, session, width)
-    require_readable_document(tool, folder, session, masked=True)
     image = folder / f"{name}-{width}.png"
     try:
+        page_result = json.loads(json.loads(reply))
+        if missing := page_result["missing"]:
+            raise ValueError(
+                f"--ring {', '.join(missing)} matched no visible element at width {width}"
+            )
+        ring_boxes = cast(list[dict[str, int]], page_result["boxes"])
+        unread_frames(tool, folder, session, width)
+        require_readable_document(tool, folder, session, masked=True)
         require(run_tool(tool, folder, session, "screenshot", "--full", str(image)))
         unread_frames(tool, folder, session, width)
         require_readable_document(tool, folder, session, masked=True)
         route, viewport_height, loaded_at = json.loads(
-            json.loads(
-                require(
-                    run_tool(
-                        tool,
-                        folder,
-                        session,
-                        "eval",
-                        "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])",
-                    )
-                )
-            )
+            json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
         )
         steps = [
             verb
@@ -800,9 +796,12 @@ def shoot_page(
             viewport_height=int(viewport_height),
             steps=steps,
         )
+    except ValueError:
+        forget([image])
+        run_tool(tool, folder, session, "eval", RESTORE_MOVED)
+        raise
     except BaseException:
-        image.unlink(missing_ok=True)
-        image.with_suffix(".json").unlink(missing_ok=True)
+        forget([image])
         raise
     if findings:
         print(
