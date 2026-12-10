@@ -1,4 +1,4 @@
-"""Run native gate commands and handle the three agreed hook events."""
+"""Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it."""
 
 import fcntl
 import os
@@ -913,6 +913,10 @@ def check_command(args: "Namespace") -> int:
 def main() -> int:
     import argparse
 
+    if sys.argv[1:2] == ["problem"]:
+        from failures import problem_command
+
+        return problem_command(ROOT, sys.argv[2:])
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",
         "--help",
@@ -976,7 +980,6 @@ DELIVER_COMMANDS = frozenset(
         "local-stack",
         "ship",
         "gap-issue",
-        "problem",
         "ci-usage",
         "hot-paths",
         "live-change",

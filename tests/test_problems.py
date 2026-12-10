@@ -1,6 +1,5 @@
 """Agents report an environment problem in one append-only file per checkout; the Stop hook and `check` show it until it is closed."""
 
-import argparse
 import io
 import json
 import re
@@ -14,16 +13,9 @@ import agent_hooks
 import failures
 import pytest
 from conftest import SOURCE, configure, gate
-from deliver import add_deliver_commands
 from gate_config import JsonObject
 from project_files import PROBLEMS_FILE
 from test_stop_checks import install_check
-
-
-def problem_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser()
-    add_deliver_commands(parser.add_subparsers(dest="command").add_parser)
-    return parser
 
 
 def entries(root: Path) -> list[JsonObject]:
@@ -46,17 +38,34 @@ def test_add_and_close_append_lines(tmp_path: Path) -> None:
 
 
 def test_an_unknown_kind_or_number_is_refused(tmp_path: Path) -> None:
-    args = problem_parser().parse_args(["problem", "add", "weather", "rain"])
+    for argv in ([], ["remove", "1"]):
+        with pytest.raises(ValueError, match="problem takes `add <kind> <text>`"):
+            failures.problem_command(tmp_path, argv)
     with pytest.raises(ValueError, match="takes a kind"):
-        failures.problem_command(tmp_path, args.action, args.words)
+        failures.problem_command(tmp_path, ["add", "weather", "rain"])
     with pytest.raises(ValueError, match="one problem number"):
-        failures.problem_command(tmp_path, "close", ["first"])
+        failures.problem_command(tmp_path, ["close", "first"])
     failures.add_problem(tmp_path, "missing-file", "no .env.local")
     with pytest.raises(ValueError, match="no open problem 7"):
         failures.close_problem(tmp_path, 7)
     failures.close_problem(tmp_path, 1)
     with pytest.raises(ValueError, match="no open problem 1"):
         failures.close_problem(tmp_path, 1)
+
+
+def test_the_command_line_adds_and_closes_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+
+    monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
+    for argv in (["add", "credential", "no", "signing", "key"], ["close", "1"]):
+        monkeypatch.setattr(sys, "argv", ["hard-eng.py", "problem", *argv])
+        assert gate_runner.main() == 0
+    assert entries(tmp_path) == [
+        {"id": 1, "kind": "credential", "text": "no signing key"},
+        {"close": 1},
+    ]
 
 
 def test_two_processes_get_different_numbers(tmp_path: Path) -> None:
@@ -159,5 +168,6 @@ def test_the_build_skill_names_the_problem_command(tmp_path: Path) -> None:
     commands = re.findall(r"`python3 \.hooks/hard-eng\.py (problem [^`]+)`", skill)
     assert commands
     for command in commands:
-        args = problem_parser().parse_args(shlex.split(command))
-        assert failures.problem_command(tmp_path, args.action, args.words) == 0
+        words = shlex.split(command)
+        assert words[0] == "problem"
+        assert failures.problem_command(tmp_path, words[1:]) == 0
