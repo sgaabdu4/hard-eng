@@ -16,7 +16,9 @@ from debt import (
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE
 
-UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: a first {DEBT_FILE}, or a waiting mark from another branch, is recorded only on the branch that holds the Hard Eng update alone; record it there with {ADOPT} and merge that branch first, then merge or rebase this work onto it again. If the update alone cannot pass its checks: {BASE_FIRST}"
+UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it. If the update alone cannot pass its checks: {BASE_FIRST}"
+WAITS = f"{DEBT_FILE} waits for a PR into {{0}} to record the old findings, so this branch keeps it as it is and owes nothing; once that PR merges, merge {{0}} into this branch, run {ADOPT} and commit."
+KEPT = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} waits for a PR into {{}} to record the old findings; a PR into another branch keeps the file as the base or the merged branch holds it"
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
@@ -100,11 +102,60 @@ def marked_branch(root: Path) -> str:
     return seen.removeprefix("origin/") or "main"
 
 
+class Waiting(ValueError):
+    """A mark for another branch: `adopt` names the step and writes nothing."""
+
+
+def foreign(root: Path, base: str, record: Record | None) -> bool:
+    """A waiting mark that names another branch than the base commit's shipping base: a merge brought it, and only a PR into that branch records it."""
+    if record is None or not record.pending:
+        return False
+    from project_files import keep
+    from shipping import ShippingError, pushed_policy, reading_newer_policy_keys
+
+    def branch() -> str:
+        try:
+            with reading_newer_policy_keys():
+                return pushed_policy(root, base)["base"]
+        except ShippingError:
+            return ""
+
+    named = keep("references", ("base branch", str(root), base), branch)
+    return bool(named) and named != record.pending
+
+
+def own_record(root: Path, base: str) -> Record | None:
+    """The base's record as its own PRs count against it; a mark for another branch is none."""
+    record = base_record(root, base)
+    return None if foreign(root, base, record) else record
+
+
+def kept_mark(root: Path, base: str, current: Record) -> list[str] | None:
+    """A PR keeps a mark for another branch as the base holds it or a merge brought it, and owes nothing; None when the change holds no such mark."""
+    if not foreign(root, base, current):
+        return None
+    found = received_record(root, base)
+    held = (base_record(root, base), found[1] if found else None)
+    if any(record and record.text() == current.text() for record in held):
+        return []
+    return [KEPT.format(current.pending)]
+
+
+def merged_change(root: Path, base: str, current: Record) -> bool:
+    """A change that keeps a mark for another branch, or counts once against a record a merge brought into a base with none of its own: the check judges it as an ordinary PR, not as an update."""
+    if foreign(root, base, current):
+        return True
+    if own_record(root, base) is not None:
+        return False
+    found = received_record(root, base)
+    return found is not None and not found[1].pending
+
+
 def received_base(root: Path, base: str | None) -> tuple[Record | None, bool]:
-    """The record the check counts a change against, and whether the change records an update: the base's, or at a base with none the record a merge brought, which the change counts once as an ordinary PR, as `adopt` does."""
+    """The record the check counts a change against, and whether the change records an update: the base's own, or at a base with none the record a merge brought, which the change counts once as an ordinary PR, as `adopt` does."""
     if base is None:
         return None, False
-    before = base_record(root, base)
+    before = own_record(root, base)
     found = None if before is not None else received_record(root, base)
     if found is not None and not found[1].pending:
         return found[1], False
@@ -174,16 +225,25 @@ def merge_base_record(root: Path, base: str, commit: str) -> Record | None:
 def recording_base(
     root: Path, base: str | None, update: bool
 ) -> tuple[Record | None, bool, bool]:
-    """The record `adopt` counts against, whether it records a Hard Eng update, and whether that record came with a merge: the base's record, one a merge brought into a base with none, or both records together when the base holds one too. A change with a merged record counts against it once as an ordinary PR, and git's text merge of the file does not limit it."""
+    """The record `adopt` counts against, whether it records a Hard Eng update, and whether that record came with a merge: the base's own record, one a merge brought into a base with none, or both records together when the base holds one too. A change with a merged record counts against it once as an ordinary PR, and git's text merge of the file does not limit it. A mark for another branch waits for that branch's PR."""
     if base is None:
         return None, False, False
-    before = base_record(root, base)
+    held = base_record(root, base)
+    before = None if foreign(root, base, held) else held
     found = None if update else received_record(root, base)
     if found is None:
+        if held is not None and before is None and not update:
+            raise Waiting(WAITS.format(held.pending))
         return before, update_change(root, base), False
     commit, received = found
-    if received.pending:
+    path = root / DEBT_FILE
+    whole = path.is_file() and path.read_text() == git_file(root, commit, DEBT_FILE)
+    if foreign(root, base, received) and (before is None or whole):
+        raise Waiting(WAITS.format(received.pending))
+    if received.pending and before is None:
         raise ValueError(UPDATE_ALONE)
+    if received.pending:
+        return before, update_change(root, base), False
     if before is None and git_file(root, base, SOURCE_FILE):
         return received, False, True
     if before is not None:
