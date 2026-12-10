@@ -620,6 +620,16 @@ def run_limited_gate(
 
 
 @contextmanager
+def showing_problems() -> Generator[None]:
+    """Print the open problems after the check, also on a refusal or an early return."""
+    try:
+        yield
+    finally:
+        if note := problem_note(ROOT):
+            print(note, end="", flush=True)
+
+
+@contextmanager
 def check_lock(root: Path) -> Generator[IO[str]]:
     """Gates write fixed report paths, so one check runs per checkout at a time."""
     from process_group import check_lock_file
@@ -681,6 +691,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
+@showing_problems()
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -775,21 +786,13 @@ def check(
             ROOT, base, groups, int(started)
         )
         failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
-        report_result(failed, plan_stage, quick)
+        plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:
             from shards import mark_shard
 
             mark_shard(ROOT, shard, False)
         return int(failed)
-
-
-def report_result(failed: bool, plan_stage: str | None, quick: bool) -> None:
-    import plans
-
-    plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
-    if note := problem_note(ROOT):
-        print(note, end="", flush=True)
 
 
 def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
