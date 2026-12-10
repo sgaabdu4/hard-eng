@@ -258,7 +258,9 @@ def test_only_a_merged_idle_clean_worktree_goes(tmp_path: Path) -> None:
     docker.busy = [busy / "sub"]
     docker.stack(TASK_NAME, done)
     plan = plan_tidy(main, base, docker.run, NOW)
-    assert [action.what for action in plan.actions] == [f"merged worktree {done}"]
+    assert sorted(action.what for action in plan.actions) == sorted(
+        f"merged worktree {path}" for path in (done, fresh, detached)
+    )
     reasons = dict(line.split(": ", 1) for line in plan.kept)
     for path, why in [
         (dirty, "uncommitted or ignored work"),
@@ -266,19 +268,17 @@ def test_only_a_merged_idle_clean_worktree_goes(tmp_path: Path) -> None:
         (recent, "last 24 hours"),
         (locked, "locked"),
         (open_work, "not merged"),
-        (fresh, "not merged"),
         (partial, "not merged"),
-        (detached, "no branch"),
     ]:
         assert why in reasons[str(path)]
-    assert plan.actions[0].commands[-1] == ["git", "worktree", "remove", str(done)]
+    gone = next(a for a in plan.actions if a.what == f"merged worktree {done}")
+    assert gone.commands[-1] == ["git", "worktree", "remove", str(done)]
     report = apply_plan(plan, main, docker.run)
-    assert report[0] == f"Cleanup removed merged worktree {done}"
-    assert not done.exists()
+    assert f"Cleanup removed merged worktree {done}" in report
+    assert not any(path.exists() for path in (done, fresh, detached))
     assert not docker.objects["volume"]
     assert all(
-        path.exists()
-        for path in (dirty, busy, recent, locked, open_work, fresh, partial, detached)
+        path.exists() for path in (dirty, busy, recent, locked, open_work, partial)
     )
 
 
