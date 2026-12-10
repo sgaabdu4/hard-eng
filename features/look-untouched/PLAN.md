@@ -29,6 +29,11 @@ Deliverables: None
 - Reviewer-reported items of a measured kind on an old picture keep counting: Proposal — `Ends.reason` is not changed; `tests/test_look_ends.py::test_a_measured_item_counts_on_a_picture_in_a_closing_read_or_not_touched` holds it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - Brief limits, at most 40 commits and no skip, suppression or lowered limit: In scope — Limits: the branch has at most 40 commits and no skip marker
 - Brief, the Complete check: In scope — Logic: the Complete check passes
+- Task owner's message 1, do not push, open a PR or merge: In scope — Limits: the branch has at most 40 commits and no skip marker
+- Brief, hooks no slower, counted against develop: In scope — Logic: hooks are no slower
+- Brief, a new `.hooks` module joins `known_first_party`: In scope — Logic: the new hooks module joins `known_first_party`
+- Brief item 3, `challenge` opens after the clean look: Proposal — no code stops `challenge` on look findings (it prints the `look_first` notice and goes on), so no test names that gate; the look and ship halves of the route are tested; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Drift between an old picture and a changed one: Proposal — old pictures leave the drift check, so drift among the changed pictures and the pictures with no findings still fails, and drift between an old and a changed picture is not checked; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 
 ## Repository context
 
@@ -54,6 +59,12 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] Limits: the branch has at most 40 commits and no skip marker → N/A — a count: 21 commits on the branch, no `--no-verify`, no hooksPath change, no suppression
 - [x] Logic: the Complete check passes → N/A — a run of `check --plan-stage Complete --base origin/develop`, recorded under Verification
 - [x] Logic: hooks are no slower → N/A — counted, not a test; the counts are under Verification
+- [x] The newest completed review of the tree decides → `tests/test_equal_tree_carry.py::test_a_newer_findings_review_of_the_same_tree_stops_the_carry`: a clean review, then a findings review of an amended commit with the same tree, then a squash; no carry (the first version of the lookup skipped the findings review and carried the older clean one).
+- [x] A measured item that code confirms still counts on a picture with old findings → `tests/test_look_fail_fast.py::test_a_measured_item_of_the_reviewer_still_counts_on_a_picture_with_old_findings`: the outcome is findings, so real pages with a true measured fault still fail.
+- [x] Old pictures leave the drift check to the changed pictures → `tests/test_look_untouched.py::test_old_pages_leave_the_drift_check_to_the_pages_that_the_change_drew`: with one old picture, two other pictures that drift still fail.
+- [x] The git common directory of a plain checkout starts no process → `tests/test_equal_tree_carry.py::test_the_common_directory_of_a_plain_checkout_starts_no_git_process`, and a linked worktree still asks git: `tests/test_reviewer_delay.py::test_a_folder_that_moves_to_another_repository_stores_its_records_there`.
+- [x] Two tests that expected the old rule now expect the new one → `tests/test_local_ui_proof.py::test_local_complete_check_validates_unchanged_pair_when_dirty_and_skips_in_ci` (a pair with a finding on one side is accepted) and `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_did_not_move` (a date-only amend keeps the tree, so it now carries; the test now changes a byte).
+- [x] Logic: the new hooks module joins `known_first_party` → N/A — `challenge_tree` is in `pyproject.toml`; `tests/test_updates.py` and the Complete check passed.
 
 ## Baseline + execution
 
