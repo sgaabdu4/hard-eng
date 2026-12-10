@@ -13,16 +13,23 @@ import worktree_cleanup
 from conftest import commit, git, init
 from tool_setup import SHELL_VERSION
 from worktree_cleanup import Ran, apply_plan, plan_tidy, stop_stack, tidy
-from worktree_repos import idle, land_by_rebase, plan_for, project, why_kept, worktree
+from worktree_repos import (
+    NOW,
+    REAL_RUN,
+    idle,
+    land_by_rebase,
+    plan_for,
+    project,
+    why_kept,
+    worktree,
+)
+from worktree_repos import idle as _idle
 
 TASK_NAME = "lsab12cd34"
 MAIN_NAME = "ls00000000"
 SCRIPT = "#!/bin/sh\nsupabase start\n"
 COMPOSE_SCRIPT = "#!/bin/sh\ndocker compose -f appwrite/docker-compose.yml up -d\n"
 DIGEST = "sha256:" + "a" * 64
-NOW = 2_000_000_000.0
-OLD = NOW - 3 * 24 * 3600
-REAL_RUN = worktree_cleanup.run_command
 
 
 class FakeDocker:
@@ -151,12 +158,6 @@ def _land(main: Path, branch: str) -> str:
     """A rebase merge: the branch's patches reach main as new commits."""
     git(main, "cherry-pick", "-x", f"main..{branch}")
     return git(main, "rev-parse", "HEAD")
-
-
-def _idle(path: Path, when: float = OLD) -> None:
-    git_dir = Path(git(path, "rev-parse", "--absolute-git-dir"))
-    for mark in (git_dir / "index", git_dir / "logs/HEAD"):
-        os.utime(mark, (when, when))
 
 
 def test_the_task_stack_goes_and_the_main_stack_stays(tmp_path: Path) -> None:
