@@ -150,6 +150,7 @@ def remove_stale_candidates(root: Path) -> None:
 STASH_SUBJECT = re.compile(r"(?:WIP on|On) ([^:]+):")
 ANSWERS = "hard-eng-tidy-gh.json"
 REMOVED = "hard-eng-tidy-removed.log"
+WORKTREE_STAMP = "hard-eng-tidy-worktrees.stamp"
 REMOVED_DAYS = 30
 PROTECTED_BRANCHES = {"main", "master", "develop", "hard-eng/update"}
 OWNED_PREFIXES = ("codex/",)
@@ -203,6 +204,7 @@ class Tidy:
     common: Path
     answers: dict[str, dict[str, float]]
     gitlab_target: tuple[str, str] | None = None
+    forced: bool = False
 
     @classmethod
     def open(cls, root: Path, removed: Counter[str]) -> "Tidy":
@@ -721,8 +723,13 @@ class Tidy:
         """Merged, clean, idle worktrees go first, so their branches can follow in the same run."""
         from worktree_cleanup import tidy_worktrees
 
+        stamp = self.common / WORKTREE_STAMP
+        with suppress(FileNotFoundError):
+            if not self.forced and not idle(stamp.stat().st_mtime):
+                return
         if count := tidy_worktrees(self.root, self.tip, self.pr_merged):
             self.removed["worktrees"] += count
+        stamp.touch()
 
     def run(self) -> None:
         self.remove_worktrees()
@@ -732,7 +739,7 @@ class Tidy:
         prune_shared_caches()
 
 
-def tidy(root: Path) -> None:
+def tidy(root: Path, forced: bool = False) -> None:
     """Remove merged idle worktrees and branches and idle cargo build folders. One item that fails is kept and the next goes on; a failure for the whole repository stops it."""
     from update_runner import LOG_FILE, RESULT_FILE, exclusive
 
@@ -744,6 +751,7 @@ def tidy(root: Path) -> None:
         opened: Tidy | None = None
         try:
             opened = Tidy.open(root, removed)
+            opened.forced = forced
             opened.run()
         except ITEM_ERRORS as error:
             note(

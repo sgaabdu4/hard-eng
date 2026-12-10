@@ -965,6 +965,21 @@ def start_update(root: Path) -> str:
     )
 
 
+def start_tidy(root: Path) -> None:
+    """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
+    log = root / LOG_FILE
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as output:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).with_name("hard-eng.py")), "tidy"],
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+
 def update_main(root: Path, publishing: bool, apply: bool, merge: bool = True) -> int:
     if publishing:
         from update_pr import publish

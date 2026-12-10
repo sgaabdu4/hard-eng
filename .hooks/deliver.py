@@ -57,6 +57,10 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "update-pr",
         help="Push the prepared Hard Eng update branch, open its PR and merge it once its checks pass; --no-merge prints the merge command instead",
     ).add_argument("--no-merge", dest="merge", action="store_false")
+    add_parser(
+        "tidy",
+        help="Remove this repository's merged worktrees and branches and its idle build folders, now",
+    )
     challenging = add_parser(
         "challenge",
         help="Have another agent review this branch and record the result: a separate session of the harness when it can start one, else the local agent programs with --local",
