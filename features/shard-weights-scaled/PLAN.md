@@ -52,7 +52,7 @@ N/A — no visible UI; one test changes.
 ## Verification
 
 Result: Passed
-Evidence: the five shard test files pass, 459 passed, exit 0; with a new probe test file and no weight row, the new test passes. Review round 1 (Codex) had 2 findings, both fixed: the test now leaves out the performance files as CI does (`perf_split.performance_paths`), and the old plans keep the removed test's name in their history lines, with N/A where the new test does not prove the old claim.
+Evidence: the five shard test files pass, 459 passed, exit 0; with a new probe test file and no weight row, the new test passes. Review round 1 (Codex) had 2 findings, both fixed: the test now leaves out the performance files as CI does (`perf_split.performance_paths`), and the old plans keep the removed test's name in their history lines, and an acceptance row cites no test where the new test does not prove the old claim.
 E2E: N/A — no user journey; a test of the CI shard split.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
