@@ -185,6 +185,7 @@
   "tests/test_look_reach.py": 84,
   "tests/test_look_reach_browser.py": 16242,
   "tests/test_look_record_reads.py": 1509,
+  "tests/test_look_route.py": 2759,
   "tests/test_look_stale.py": 540,
   "tests/test_look_untouched.py": 3299,
   "tests/test_look_weight_claims.py": 16,

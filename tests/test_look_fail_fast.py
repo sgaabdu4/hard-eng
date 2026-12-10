@@ -216,7 +216,8 @@ def test_a_picture_with_old_findings_and_the_bytes_of_a_base_capture_gets_a_read
     assert record["outcome"] == "clean"
     assert all(item["read"] is True for item in entries(record).values())
     shown = capsys.readouterr().out
-    assert "home-390.png has measure findings that are old" in shown
+    for name in ("home-390.png", "home-768.png", "home-1280.png"):
+        assert f"{name} has measure findings that are old" in shown
     assert "reviewer did not get it" not in shown
     from test_look_full_read import look_problem_at
 
