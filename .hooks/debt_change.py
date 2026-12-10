@@ -60,7 +60,6 @@ def recording_base(
     if (
         before is None
         and updating
-        and not update
         and git_file(root, base, SOURCE_FILE)
         and not sole_update(root, base)
     ):
