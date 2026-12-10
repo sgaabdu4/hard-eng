@@ -148,7 +148,11 @@ def test_check_prints_open_problems(
 
 
 def test_the_build_skill_names_the_problem_command() -> None:
-    skill = (SOURCE / ".agents/skills/he-build/SKILL.md").read_text()
+    route = "../research/references/troubleshooting.md"
+    assert route in (SOURCE / ".agents/skills/he-build/SKILL.md").read_text()
+    skill = (
+        SOURCE / ".agents/skills/research/references/troubleshooting.md"
+    ).read_text()
     commands = re.findall(r"`python3 \.hooks/hard-eng\.py (problem [^`]+)`", skill)
     assert commands
     for command in commands:
