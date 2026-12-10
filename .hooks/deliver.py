@@ -177,6 +177,9 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
 
 def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
     if args.command == "adopt":
+        from process_group import drop_git_location
+
+        drop_git_location()
         return adopt(args.update)
     if args.command in ("e2e-cleanup", "e2e-tag"):
         from e2e_cleanup import run_cli
