@@ -9,6 +9,7 @@ from pathlib import Path
 import debt
 import debt_rules
 import pytest
+import update
 from comments import validate_suppressions
 from conftest import commit, git
 from deliver import deliver
@@ -48,10 +49,30 @@ def schedules(root: Path) -> list[tuple[int, int]]:
     return debt.parse(json.loads((root / debt.DEBT_FILE).read_text())).schedules
 
 
+def made_up_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = update.update_wrote
+
+    def wrote(
+        root: Path,
+        base: str,
+        names: set[str],
+        found: tuple[str, str],
+        *,
+        whole: bool = False,
+    ) -> set[str]:
+        if len(set(found[0])) > 1:
+            return real(root, base, names, found, whole=whole)
+        installed = set(filter(update.maybe_installed, names))
+        return (names if installed == names else set()) if whole else installed
+
+    monkeypatch.setattr(update, "update_wrote", wrote)
+
+
 @pytest.fixture
 def project(repository: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
         monkeypatch.delenv(name, raising=False)
+    made_up_release(monkeypatch)
     install(repository)
     marked(repository, "app/blog/[slug]/page2.py", 2)
     commit(repository, "install")
