@@ -258,17 +258,21 @@ def reads_coverage(gate: Gate) -> bool:
     return gate.get("report", {}).get("type") in COVERAGE_READERS
 
 
-FALLOW_DEFAULT_MAP = PurePosixPath("coverage/coverage-final.json")
+FALLOW_DEFAULT_MAP = "coverage/coverage-final.json"
 
 
-def writes_default_map(gates: list[Gate]) -> bool:
-    """Hard Eng writes the Istanbul map beside a tests gate's lcov, and Fallow reads `coverage/coverage-final.json` with no flag."""
-    return any(
-        gate.get("report", {}).get("type") == "lcov-tests"
-        and PurePosixPath(gate["report"].get("coverage", "")).parent
-        / "coverage-final.json"
-        == FALLOW_DEFAULT_MAP
+def writes_default_map(directory: Path, gates: list[Gate]) -> bool:
+    """A tests gate whose map lands where Fallow reads one with no flag."""
+    from fallow_resolved import written_coverage
+
+    reports = [
+        gate["report"]["coverage"]
         for gate in gates
+        if gate.get("report", {}).get("type") == "lcov-tests"
+        and "coverage" in gate["report"]
+    ]
+    return (directory / FALLOW_DEFAULT_MAP).resolve() in written_coverage(
+        directory, reports
     )
 
 
@@ -277,7 +281,7 @@ def needs_coverage(gate: Gate, root: Path, directory: Path, beside: list[Gate]) 
     if gate.get("report", {}).get("type") == "fallow":
         from fallow_settings import names_coverage
 
-        return writes_default_map(beside) or names_coverage(
+        return writes_default_map(directory, beside) or names_coverage(
             gate["command"], root, directory
         )
     return reads_coverage(gate)
