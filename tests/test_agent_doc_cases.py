@@ -99,6 +99,7 @@ def test_the_swift_ui_answer_that_read_the_rule_is_left_to_the_judge(
 QUESTION_REFERENCES = {
     "challenge-look-order": "/tmp/project/.agents/skills/code-review/references/challenge.md",
     "readme-look-carry": "/tmp/project/.agents/skills/he-ship/references/checks.md",
+    "cleanup-worktree-rules": "/tmp/project/.agents/skills/he-ship/references/cleanup.md",
 }
 
 

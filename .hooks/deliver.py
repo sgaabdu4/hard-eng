@@ -176,6 +176,11 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from local_stack_setup import local_stack_command
 
         return local_stack_command(root, args.action, args.base, args.supabase_status)
+    if args.command == "tidy":
+        from stale_updates import tidy
+
+        tidy(root, forced=True)
+        return 0
     return None
 
 
@@ -191,11 +196,6 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
         return run_cli(root, tag_only=args.command == "e2e-tag", run_id=args.run_id)
     if (code := _deliver_audit(root, args)) is not None:
         return code
-    if args.command == "tidy":
-        from stale_updates import tidy
-
-        tidy(root, forced=True)
-        return 0
     if args.command == "pr-text":
         from pr_text import pr_text_command
 
