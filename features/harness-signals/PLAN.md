@@ -64,8 +64,8 @@ Single source: the gate limit is `gate_times.gate_limit`, which `run_gate` passe
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: Reviewer: Pending — the second reader has not run; the common builder rules give the task owner the start of the second reader, so this builder starts none. Will the task owner start the second reader on this plan and its three sources?
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); task owner message 1 scopes the work to #1133 items 3, 4 and 5
 
 ## Acceptance + steps
