@@ -28,7 +28,7 @@ Hard Eng blocks bad code instead of printing ignorable warnings:
 - **No switch-offs:** Inline suppressions, skipped or focused tests, retries, and weakened configs fail across all supported tools, Rust, Deno, and CI ([HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off)). Generated output and installed Hard Eng folders (`.hooks/`, `.agents/`, `.claude/`) stay exempt.
 - **Fix the root cause:** Known slow patterns ([HE-HOT-PATH](.agents/skills/he/references/requirements.md#he-hot-path)) and dragging builds or tests ([HE-SLOWNESS-BUG](.agents/skills/he/references/requirements.md#he-slowness-bug)) fail as bugs to fix first.
 - **Zero clutter, single-pass errors:** Multi-line comment blocks, `TODO`/`FIXME`/`HACK`/`XXX` comments ([HE-COMMENT-LINES](.agents/skills/he/references/requirements.md#he-comment-lines)), and unreferenced Markdown files ([HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown)) fail. Static, plan, and PR checks list every fault in one pass.
-- **Shrink-only debt:** The install change records old findings in `hard-eng.debt.json`; at a Hard Eng update, `update-pr` records rule findings and the new lines of gates whose entry, tool pin or config the release changed. Each later PR fixes a tenth of each schedule's first count and runs `python3 .hooks/hard-eng.py adopt` ([HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only)).
+- **Shrink-only debt:** The install change records old findings in `hard-eng.debt.json`; at a Hard Eng update, `update-pr` records rule findings and the new lines of gates whose entry, tool pin or config the release changed. Each record is a schedule: each later PR runs `python3 .hooks/hard-eng.py adopt` and keeps each schedule at most its first count less a tenth per counted PR, so it ends in 10 PRs ([HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only)).
 
 ## 1. Setup
 
@@ -370,7 +370,7 @@ flowchart LR
 | Command | Purpose |
 | --- | --- |
 | `python3 .hooks/hard-eng.py check` | Full checks (`--quick`, `--static`, `--plan-stage`, `--base`, `--shard`, `--only-language`, `--skip-language`). |
-| `python3 .hooks/hard-eng.py adopt` | Record pre-existing allowed findings once in `hard-eng.debt.json`. |
+| `python3 .hooks/hard-eng.py adopt` | Record old findings in `hard-eng.debt.json` at install, or what an update newly finds with `--update`; count each later PR's fixes. |
 | `python3 .hooks/hard-eng.py challenge` | Cross-agent adversarial review on your branch: a separate session of your harness, or the local agent CLIs with `--local`. |
 | `python3 .hooks/hard-eng.py ship` | Guarded PR/MR ready, merge, and delivery checks (GitHub & GitLab). |
 | `python3 .hooks/hard-eng.py pr-text --body-file <file> --base <ref>` | Validate a local PR/MR body file or live `--pr` in one pass. |
@@ -401,7 +401,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-COVERAGE-MIN](.agents/skills/he/references/requirements.md#he-coverage-min) | Package tests cover ≥70% of lines. | Check |
 | [HE-FILE-LENGTH](.agents/skills/he/references/requirements.md#he-file-length) | Handwritten source/test files ≤1,000 lines without a reviewed exception. | Check |
 | [HE-PERFORMANCE-SUITE](.agents/skills/he/references/requirements.md#he-performance-suite) | Budgeted performance suite per package, or a reviewed exception. | Check |
-| [HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only) | Old findings recorded at install or update; each later PR fixes a tenth. | Check |
+| [HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only) | The install records old findings, an update only what it newly finds; each schedule stays at most its first count less a tenth per counted PR since its start, so it ends in 10 PRs. | Check |
 | [HE-COMMENT-LINES](.agents/skills/he/references/requirements.md#he-comment-lines) | No multi-line comment blocks or `TODO`/`FIXME`/`HACK`/`XXX` markers. | Check |
 | [HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off) | No suppressions, skips, focused tests, retries, weakened settings, or net assertion loss. | Check |
 | [HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown) | Non-standard Markdown files must be named by another file or deleted. | Check |
