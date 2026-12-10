@@ -292,6 +292,7 @@ def run_gate(
             files,
             group["path"],
             partial(passes_alone, group, timeout=limit, groups=groups),
+            limit,
         ):
             return False
     started = time.monotonic()
@@ -594,7 +595,7 @@ def run_limited_gate(
         print(
             f"{'PASS' if result.returncode == 0 or unfixed else 'FAIL'} {gate['name']} "
             f"(exit {result.returncode}; elapsed {time.monotonic() - started:.3f}s"
-            f" of {timeout:g}s)"
+            f"; limit {timeout:g}s per command)"
             f" @ {group['path']}"
             + (stop or parallel_hint(result.returncode, tests, command, report_path)),
             flush=True,
@@ -613,7 +614,7 @@ def run_limited_gate(
         text = str(error) if unrun else remember(group, gate, str(error))
         print(
             f"FAIL {gate['name']}: {text}; "
-            f"elapsed {time.monotonic() - started:.3f}s of {timeout:g}s @ {group['path']}"
+            f"elapsed {time.monotonic() - started:.3f}s; limit {timeout:g}s per command @ {group['path']}"
         )
         return True
 

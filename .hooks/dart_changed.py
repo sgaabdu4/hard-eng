@@ -83,7 +83,11 @@ def with_libraries(
 
 
 def changed_pass(
-    gate: Gate, files: list[str], path: str, passes_alone: Callable[[Gate], bool]
+    gate: Gate,
+    files: list[str],
+    path: str,
+    passes_alone: Callable[[Gate], bool],
+    limit: float,
 ) -> bool:
     """A quick check passes the Dart analysis on its changed files alone; a finding there leaves the verdict, and each record, to the package run."""
     if gate["command"] not in DART_ANALYSIS:
@@ -103,7 +107,7 @@ def changed_pass(
         return False
     print(
         f"PASS {gate['name']} (changed Dart files only: {len(files)}; elapsed "
-        f"{time.monotonic() - started:.3f}s) @ {path}; "
+        f"{time.monotonic() - started:.3f}s; limit {limit:g}s per command) @ {path}; "
         "the full check analyses the package.",
         flush=True,
     )
