@@ -650,10 +650,20 @@ def test_an_ordinary_pr_s_rule_check_asks_nothing_about_merged_branches(
     asked.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("named", "edited"),
+    [([], "pyproject.toml"), (["src"], "src/b.py")],
+    ids=["config", "named-folder"],
+)
 def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, named: list[str], edited: str
 ) -> None:
     gated(project, monkeypatch)
+    if named:
+        ruff: Gate = {**RUFF, "command": [*RUFF["command"], *named]}
+        gates = {"version": 1, "shared": [ruff, PYREFLY], "packages": []}
+        (project / "hard-eng.gates.json").write_text(json.dumps(gates))
+        commit(project, "lint the named folder")
     git(project, "switch", "-qc", "update1")
     marked(project)
     assert debt.record(project, GROUPS, *FOUND) == 0
@@ -662,7 +672,8 @@ def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
     git(project, "switch", "-qc", "update2")
     install(project, "c" * 40)
     pins(project, "2.0", "2.0")
-    (project / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["ALL"]\n')
+    (project / edited).parent.mkdir(exist_ok=True)
+    (project / edited).write_text('[tool.ruff.lint]\nselect = ["ALL"]\n')
     commit(project, "Update Hard Eng beside a new lint rule")
     outputs = {**FOUND[1], "./ruff": FINDING + "b.py:1:1: F2 new\n"}
     assert debt.record(project, GROUPS, FOUND[0], outputs) == 0
