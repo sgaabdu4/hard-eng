@@ -6,6 +6,7 @@ import json
 import os
 import resource
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import FrameType
 from typing import NamedTuple
 
 OWNED = (".hooks", ".agents")
@@ -727,8 +729,15 @@ def prepare(
     return clones
 
 
+def stop_with_cleanup(number: int, _frame: FrameType | None) -> None:
+    """A timeout, a hang-up or a kill that the process can catch ends the run through the exit path that removes its folder."""
+    raise SystemExit(128 + number)
+
+
 def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
+    for name in ("SIGTERM", "SIGHUP", "SIGALRM"):
+        signal.signal(getattr(signal, name), stop_with_cleanup)
     source = args.source.resolve()
     case = (args.case or args.source).resolve()
     names = args.entry or list(ENTRIES)
