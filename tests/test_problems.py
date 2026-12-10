@@ -42,8 +42,9 @@ def test_an_unknown_kind_or_number_is_refused(tmp_path: Path) -> None:
     for argv in refused:
         with pytest.raises(ValueError, match="problem takes `add <kind> <text>`"):
             failures.problem_command(tmp_path, argv)
-    with pytest.raises(ValueError, match="takes a kind"):
-        failures.problem_command(tmp_path, ["add", "weather", "rain"])
+    for argv in (["add", "weather", "rain"], ["add", "credential", "no", "key"]):
+        with pytest.raises(ValueError, match="takes a kind"):
+            failures.problem_command(tmp_path, argv)
     with pytest.raises(ValueError, match="one problem number"):
         failures.problem_command(tmp_path, ["close", "first"])
     failures.add_problem(tmp_path, "missing-file", "no .env.local")
@@ -60,7 +61,7 @@ def test_the_command_line_adds_and_closes_a_problem(
     import gate_runner
 
     monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
-    for argv in (["add", "credential", "no", "signing", "key"], ["close", "1"]):
+    for argv in (["add", "credential", "no signing key"], ["close", "1"]):
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "problem", *argv])
         assert gate_runner.main() == 0
     assert entries(tmp_path) == [
@@ -177,3 +178,40 @@ def test_the_build_skill_names_the_problem_command(tmp_path: Path) -> None:
         {"id": 1, "kind": "blocked", "text": "<what is missing, where>"},
         {"close": 1},
     ]
+
+
+def test_a_row_cut_short_does_not_swallow_the_next_entry(tmp_path: Path) -> None:
+    path = tmp_path / PROBLEMS_FILE
+    path.parent.mkdir(parents=True)
+    path.write_text('{"id": 1, "kind": "blocked", "te')
+    number = failures.add_problem(tmp_path, "credential", "no signing key")
+    assert [entry["text"] for entry in failures.open_problems(tmp_path)] == [
+        "no signing key"
+    ]
+    assert number == 1
+
+
+def test_check_prints_open_problems_when_it_refuses(
+    runner: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure(runner.ROOT, [gate("passes", "print('ok')")])
+    failures.add_problem(runner.ROOT, "credential", "no signing key")
+    (runner.ROOT / "AGENTS.md").write_text("# Rules\n\nNEVER push; ALWAYS ask\n")
+    with pytest.raises(ValueError, match="HE-LEAN-RULE-FILES"):
+        runner.check(base="HEAD", quick=True)
+    assert "1 [credential] no signing key" in capsys.readouterr().out
+
+
+def test_the_continuation_stop_shows_open_problems(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failures.add_problem(repository, "credential", "no signing key")
+    payload = {"session_id": "claude", "stop_hook_active": True}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    assert agent_hooks.handle_event(repository, "stop", "claude") == 0
+    output = json.loads(out.getvalue())
+    assert "decision" not in output
+    assert "no stop-hook loop" in output["systemMessage"]
+    assert "1 [credential] no signing key" in output["systemMessage"]

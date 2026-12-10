@@ -28,6 +28,7 @@ FAILS = [
     ("Recheck your output. Run `pytest` later.", "check your work"),
     ("Call claude-3-opus-20240229 for the summary", "retired model"),
     ("Set the model to `claude-3-opus-20240229`", "retired model"),
+    ("claude-3-opus-20240229: use it for code review", "retired model"),
 ]
 PASSES = [
     "IMPORTANT: run the tests",
@@ -46,12 +47,15 @@ PASSES = [
     "do not show your reasoning",
     "don't show your reasoning",
     "never show your reasoning",
+    "Do not **show your reasoning**",
+    "Don’t show your reasoning",
     "show the reasoning of the ADR",
     "Quote `show your reasoning` as a bad form",
     "review your work",
     "double-check the lock file",
     "re-verify your branch",
     "double-check your work with `pytest`",
+    "Double-check your work with `pytest . -q`.",
     "Reverify affected work afterwards",
     "Fix the images and re-verify before sharing",
     "Do not impose a token budget",
