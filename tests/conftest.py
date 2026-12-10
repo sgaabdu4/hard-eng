@@ -24,6 +24,7 @@ from unittest import mock
 import pytest
 
 if TYPE_CHECKING:
+    from gate_config import Gate, Group
     from shipping import Shipment, ShippingPolicy
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -745,6 +746,21 @@ def configure(root: Path, checks: list[dict[str, object]]) -> None:
     (root / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [], "shared": checks})
     )
+
+
+def pin_ruff(root: Path, version: str) -> None:
+    (root / ".hooks/tool_setup.py").write_text(
+        f"TOOL_VERSIONS: dict[str, str] = {{'ruff': '{version}'}}\n"
+    )
+
+
+def lint_gated(root: Path) -> "list[Group]":
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
+    gates = {"version": 1, "shared": [lint], "packages": []}
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    pin_ruff(root, "1.0")
+    commit(root, "gates")
+    return [{"path": ".", "checks": [lint]}]
 
 
 @pytest.fixture

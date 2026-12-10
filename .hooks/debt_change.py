@@ -295,6 +295,35 @@ def dependency_bump(root: Path, base: str) -> bool:
     return names is not None and bump_only(root, base, names - {DEBT_FILE})
 
 
+def unchanged_growth(
+    root: Path, base: str, current: Record, before: Record
+) -> list[str]:
+    """The gates that grew in a change holding a Hard Eng update beside other work, though the release did not change them: those new lines are the project's own findings. A base that waits for its record holds none to compare; with no gate grown, git is not asked."""
+    from debt import growth
+    from debt_update import changed_gate_keys
+
+    grown = [key for key in growth(current, before) if key[:5] != "rule "]
+    if before.pending or not grown:
+        return []
+    changed = changed_gate_keys(root, base)
+    return [key for key in sorted(grown) if key not in changed]
+
+
+def release_lines_only(
+    root: Path, base: str, new: Record, before: Record, left_out: Counter[str]
+) -> None:
+    """In a change that holds a Hard Eng update beside other work, a gate the release did not change keeps only the base's lines it still finds."""
+    from debt import still_found
+
+    for key in unchanged_growth(root, base, new, before):
+        kept = still_found(before.gates.get(key, Counter()), new.gates[key])
+        left_out[key] += (new.gates[key] - kept).total()
+        if kept:
+            new.gates[key] = kept
+        else:
+            del new.gates[key]
+
+
 def update_alone(root: Path, base: str, names: set[str]) -> bool:
     """Whether these committed names are exactly what the verified update wrote, asked one time while `references` is kept; an install, which no earlier release can prove, by the paths setup may write. A proof that cannot finish stops the run, so no record rests on a guess."""
     from local_edits import setup_may_write

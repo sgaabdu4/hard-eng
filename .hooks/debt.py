@@ -648,6 +648,10 @@ def record(
     if beside_other_work(root, base, before, updating, new):
         print(UPDATE_ALONE)
         return 1
+    if updating and before and base is not None and not sole_update(root, base):
+        from debt_change import release_lines_only
+
+        release_lines_only(root, base, new, before, left_out)
     new.schedules = recorded_schedules(root, base, new, before, head, updating)
     if base is None and head is not None:
         print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
@@ -918,6 +922,12 @@ def update_problems(
     """A change that carries a Hard Eng update keeps each schedule and starts one for its lines; with other work in it, the full check counts it once, as `adopt` does."""
     added = sum(growth(current, before).values())
     if not sole_update(root, base):
+        from debt_change import unchanged_growth
+
+        if left := unchanged_growth(root, base, current, before):
+            return [
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(left)}, which this Hard Eng update did not change; repair the new findings instead"
+            ]
         return schedule_problems(current, before, True, added, base) if full else []
     if current.schedules == added_schedule(current, before):
         return []

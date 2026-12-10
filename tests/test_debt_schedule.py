@@ -11,7 +11,7 @@ import debt_rules
 import pytest
 import update
 from comments import validate_suppressions
-from conftest import commit, default_policy, git
+from conftest import commit, default_policy, git, lint_gated, pin_ruff
 from deliver import deliver
 from gate_config import SOURCE_FILE, Gate, Group
 from whole_project import validate_whole_project
@@ -421,15 +421,15 @@ def test_a_mixed_update_counts_in_adopt_and_in_the_check(project: Path) -> None:
 def test_an_update_recorded_before_other_work_counts_in_the_check(
     project: Path,
 ) -> None:
+    groups = lint_gated(project)
     adopted(project)
     main = commit(project, "Update Hard Eng")
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project, "c" * 40)
+    pin_ruff(project, "2.0")
     commit(project, "Update Hard Eng again")
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
     assert (
-        debt.record(project, [group], {"./lint"}, {"./lint": "a.py:1:1: F1 bad\n"}) == 0
+        debt.record(project, groups, {"./lint"}, {"./lint": "a.py:1:1: F1 bad\n"}) == 0
     )
     assert schedules(project) == [(2, 0), (1, 0)]
     commit(project, "Record the old findings")
@@ -620,6 +620,7 @@ def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
 def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     project: Path,
 ) -> None:
+    groups = lint_gated(project)
     adopted(project)
     commit(project, "Update Hard Eng")
     marked(project, "src/later.py", 5)
@@ -630,12 +631,11 @@ def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     assert debt.record(project, [], set(), {}) == 0
     commit(project, "count the PR")
     updated(project, "c" * 40)
+    pin_ruff(project, "2.0")
     commit(project, "Update Hard Eng again")
     assert schedules(project) == [(2, 1)]
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
     output = {"./lint": "a.py:1:1: F1 bad\n"}
-    group: Group = {"path": ".", "checks": [lint]}
-    assert debt.record(project, [group], {"./lint"}, output) == 0
+    assert debt.record(project, groups, {"./lint"}, output) == 0
     assert schedules(project) == [(2, 1), (6, 0)]
     commit(project, "record the gate")
     debt.require_shrink(project, "main")
@@ -645,21 +645,21 @@ def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
 def test_an_update_scan_whose_gate_rewrites_a_tracked_file_records_and_owes_nothing(
     project: Path, capsys: pytest.CaptureFixture[str], committed_work: bool
 ) -> None:
+    groups = lint_gated(project)
     (project / "generated.txt").write_text("made by the old tool\n")
     adopted(project)
     main = commit(project, "Update Hard Eng")
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project, "c" * 40)
+    pin_ruff(project, "2.0")
     commit(project, "Update Hard Eng again")
     if committed_work:
         (project / "notes.txt").write_text("project work\n")
         commit(project, "project work")
     (project / "generated.txt").write_text("made again by the lockfile gate\n")
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
     capsys.readouterr()
     assert (
-        debt.record(project, [group], {"./lint"}, {"./lint": "a.py:1:1: F1 bad\n"}) == 0
+        debt.record(project, groups, {"./lint"}, {"./lint": "a.py:1:1: F1 bad\n"}) == 0
     )
     record = debt.load_record(project)
     assert record is not None
