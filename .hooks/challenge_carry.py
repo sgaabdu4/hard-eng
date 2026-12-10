@@ -227,6 +227,7 @@ def carry_to(
         "carried_reason": reason,
     }
     found.pop("settled_from", None)
+    found.pop("tree", None)
     store(root, revision).with_suffix(".json").write_text(json.dumps(found))
     return found
 
