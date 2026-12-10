@@ -181,7 +181,9 @@ def integration_branch(root: Path) -> None:
     commit(root, "old markers")
     git(root, "switch", "-qc", "integration")
     shipping = {**default_policy(), "base": "integration"}
-    gates = {"version": 1, "shared": [], "packages": [], "shipping": shipping}
+    shared: list[Gate] = []
+    packages: list[Group] = []
+    gates = {"version": 1, "shared": shared, "packages": packages, "shipping": shipping}
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     todos(root, 8)
     commit(root, "fix two markers on the integration branch")

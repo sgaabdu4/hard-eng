@@ -133,7 +133,14 @@ def test_an_update_names_the_branch_whose_pr_records_its_mark(
 ) -> None:
     if named == "integration":
         shipping = {**default_policy(), "base": named}
-        gates = {"version": 1, "shared": [], "packages": [], "shipping": shipping}
+        shared: list[Gate] = []
+        packages: list[Group] = []
+        gates = {
+            "version": 1,
+            "shared": shared,
+            "packages": packages,
+            "shipping": shipping,
+        }
         (project / "hard-eng.gates.json").write_text(json.dumps(gates))
     if named == "trunk":
         git(project, "update-ref", "refs/remotes/origin/trunk", "HEAD")
@@ -150,7 +157,15 @@ def test_an_update_names_the_branch_whose_pr_records_its_mark(
 
 @pytest.mark.parametrize("pending", [True, ""])
 def test_a_mark_that_names_no_branch_is_refused(pending: object) -> None:
-    mark = {"version": 1, "pending": pending, "schedules": [], "gates": {}, "rules": {}}
+    schedules: list[dict[str, int]] = []
+    tables: dict[str, dict[str, int]] = {}
+    mark = {
+        "version": 1,
+        "pending": pending,
+        "schedules": schedules,
+        "gates": tables,
+        "rules": tables,
+    }
     with pytest.raises(ValueError, match="must hold version 1"):
         debt.parse(mark)
 
