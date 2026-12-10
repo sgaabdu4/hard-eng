@@ -127,8 +127,9 @@ def test_the_pr_that_records_a_waiting_mark_owes_nothing(
     assert "page2.py:3 holds a TODO marker" in refusal(project, update)
 
 
+@pytest.mark.parametrize("sandboxed", [False, True])
 def test_the_recording_pr_records_no_finding_it_caused(
-    project: Path, capsys: pytest.CaptureFixture[str]
+    project: Path, capsys: pytest.CaptureFixture[str], sandboxed: bool
 ) -> None:
     (project / "guide").mkdir()
     (project / "guide/guide.md").write_text("# Guide\n")
@@ -139,7 +140,15 @@ def test_the_recording_pr_records_no_finding_it_caused(
     git(project, "switch", "-qc", "work")
     (project / "README.md").write_text("No links.\n")
     commit(project, "drop the link")
-    assert debt.record(project, [], set(), {}) == 0
+    worktrees = project / ".git/worktrees"
+    if sandboxed:
+        worktrees.mkdir(mode=0o500)
+    try:
+        assert debt.record(project, [], set(), {}) == 0
+    finally:
+        if sandboxed:
+            worktrees.chmod(0o700)
+    assert not worktrees.exists() or not any(worktrees.iterdir())
     record = debt.load_record(project)
     assert record is not None
     assert record.lines() == 2
