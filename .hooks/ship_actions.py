@@ -651,7 +651,7 @@ def common_directory(root: Path) -> Path:
 
 
 def unchanged_checkout(shipment: Shipment) -> None:
-    from checkout_work import checkout_work, kept_groups
+    from worktree_cleanup import checkout_work, kept_groups
 
     target = shipment.root.resolve()
     index_lock = Path(git(target, "rev-parse", "--git-path", "index.lock").strip())
@@ -671,7 +671,7 @@ def unchanged_checkout(shipment: Shipment) -> None:
 
 
 def cleanup_guard(coordinator: Path, shipment: Shipment) -> None:
-    from checkout_work import submodule_work
+    from worktree_cleanup import submodule_work
 
     target = shipment.root.resolve()
     if common_directory(coordinator) != common_directory(target):
