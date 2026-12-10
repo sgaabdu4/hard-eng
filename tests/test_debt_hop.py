@@ -580,3 +580,120 @@ def test_an_update_whose_scan_is_recorded_in_its_own_commit_is_judged_as_an_upda
     run = debt_update.update_run(project, GROUPS, main)
     assert [gate["name"] for group in run for gate in group["checks"]] == ["ruff"]
     assert judged(project, main) == 0
+
+
+def rule_blocks(root: Path, base: str) -> list[str]:
+    from comments import diff_lines
+    from whole_project import whole_blocks
+
+    added, removed = diff_lines(root, base)
+    return whole_blocks(root, added.keys() | removed.keys(), added, base)
+
+
+def test_a_sync_keeps_main_s_record_of_lines_main_added_after_the_fork(
+    project: Path,
+) -> None:
+    integration_branch(project)
+    (project / "src/extra.py").write_text(
+        "extra0 = 0  # TODO fix\nextra1 = 1  # TODO fix\n"
+    )
+    commit(project, "add a module on main after the integration branch forked")
+    install(project, "b" * 40)
+    assert counted_record(project) == ([(14, 0)], 14)
+    commit(project, "Update Hard Eng")
+    merged_main(project, "sync", plain=False)
+    assert counted_record(project) == ([(14, 1)], 12)
+    commit(project, "adopt after merging main")
+    git(project, "switch", "-q", "--detach", "integration")
+    git(project, "merge", "-q", "--no-ff", "--no-edit", "sync")
+    with mock.patch.dict(os.environ, FORGE_RUNS["github"]):
+        assert rule_blocks(project, "integration") == []
+    git(project, "switch", "-q", "sync")
+    merge_checked(project, "sync", "integration")
+    landed(project, "sync", "integration")
+    merge_checked(project, "integration", "main")
+
+
+def test_a_pr_that_merges_an_unchecked_sibling_branch_still_reports_its_new_finding(
+    project: Path,
+) -> None:
+    first_sync(project, plain=False)
+    git(project, "switch", "-qc", "sibling", "integration")
+    many = project / "src/many.py"
+    many.write_text("late = 1  # TODO fix\n" + many.read_text())
+    commit(project, "add a marker on a new first line on a sibling branch")
+    git(project, "switch", "-qc", "feature", "integration")
+    todos(project, 7)
+    commit(project, "fix the last old marker")
+    git(project, "merge", "-q", "--no-edit", "sibling")
+    counted_record(project)
+    commit(project, "adopt after merging the sibling")
+    git(project, "switch", "-q", "--detach", "integration")
+    git(project, "merge", "-q", "--no-ff", "--no-edit", "feature")
+    with mock.patch.dict(os.environ, FORGE_RUNS["github"]):
+        assert "src/many.py:1 holds a TODO marker" in "\n".join(
+            rule_blocks(project, "integration")
+        )
+
+
+def test_an_ordinary_pr_s_rule_check_asks_nothing_about_merged_branches(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_sync(project, plain=False)
+    git(project, "switch", "-qc", "feature", "integration")
+    todos(project, 7)
+    counted_record(project)
+    commit(project, "fix a marker")
+    asked = mock.Mock(side_effect=debt_change.received_record)
+    monkeypatch.setattr(debt_change, "received_record", asked)
+    assert rule_blocks(project, "integration") == []
+    asked.assert_not_called()
+
+
+def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gated(project, monkeypatch)
+    git(project, "switch", "-qc", "update1")
+    marked(project)
+    assert debt.record(project, GROUPS, *FOUND) == 0
+    commit(project, "record the update scan")
+    landed(project, "update1", "main")
+    git(project, "switch", "-qc", "update2")
+    install(project, "c" * 40)
+    pins(project, "2.0", "2.0")
+    (project / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["ALL"]\n')
+    outputs = {**FOUND[1], "./ruff": FINDING + "b.py:1:1: F2 new\n"}
+    assert debt.record(project, GROUPS, FOUND[0], outputs) == 0
+    record = debt.load_record(project)
+    assert record is not None
+    assert record.gates["./ruff"] == LINE
+    grown = json.loads((project / debt.DEBT_FILE).read_text())
+    grown["gates"]["./ruff"]["b.py:N:N: FN new"] = 1
+    (project / debt.DEBT_FILE).write_text(json.dumps(grown))
+    commit(project, "Update Hard Eng beside a new lint rule")
+    with pytest.raises(ValueError, match="grew for ./ruff, which this Hard Eng update"):
+        debt.require_shrink(project, "main")
+
+
+def test_a_branch_that_installed_the_same_release_with_no_finding_takes_main_s_record(
+    project: Path,
+) -> None:
+    integration_branch(project)
+    git(project, "switch", "-q", "integration")
+    todos(project, 0)
+    (project / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
+    install(project, "b" * 40)
+    commit(
+        project, "fix every marker and install the release on the integration branch"
+    )
+    git(project, "switch", "-q", "main")
+    (project / "src/extra.py").write_text("extra0 = 0  # TODO fix\n")
+    commit(project, "add a module on main")
+    install(project, "b" * 40)
+    assert counted_record(project) == ([(13, 0)], 13)
+    commit(project, "Install the same release on main and record")
+    merged_main(project, "sync", plain=False)
+    assert counted_record(project) == ([(13, 1)], 1)
+    commit(project, "adopt after merging main")
+    merge_checked(project, "sync", "integration")

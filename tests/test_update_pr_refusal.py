@@ -289,12 +289,11 @@ def test_a_refused_push_of_the_update_branch_names_the_next_step(
         "stop is not a fault, and neither is a gate that the stop ended: fix any "
         f"other failure printed above, then run `{update_runner.UPDATE_COMMAND}` "
         "again. If a failing check is printed above with no stop line, the new "
-        f"release found a fault in this project: fix it on the branch "
-        f"{update_runner.UPDATE_BRANCH} in its own worktree, as its own commit, then "
-        f"run `{update_runner.UPDATE_COMMAND}` again. If no failing check is "
-        "printed, the project is not at fault: run "
+        f"release found a fault in this project. {update_pr.fix_steps(target)} If no "
+        "failing check is printed, the project is not at fault: run "
         f"`{update_runner.UPDATE_COMMAND}` again."
     ) in printed
+    assert "main holds no hard-eng.debt.json yet" in printed
     assert "returned non-zero exit status" not in printed
 
 

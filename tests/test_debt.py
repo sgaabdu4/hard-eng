@@ -674,12 +674,10 @@ def test_a_fix_hint_that_ruff_adds_or_drops_for_an_old_finding_is_no_change(
 
 def test_a_record_holds_only_the_lines_the_judge_compares(repository: Path) -> None:
     output = {"./annotations": (SAMPLES / "ruff-two.txt").read_text()}
-    found = debt.fingerprints(repository, RUFF_GROUP, RUFF, output["./annotations"])
-    compared = debt.by_form(found, ruff=True).total()
     assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, output) == 0
     record = debt.load_record(repository)
     assert record is not None
-    assert (record.lines(), record.schedules) == (compared, [(compared, 0)])
+    assert (record.lines(), record.schedules) == (5, [(5, 0)])
     commit(repository, "record")
     git(repository, "branch", "-M", "main")
     git(repository, "switch", "-qc", "work")
@@ -688,7 +686,18 @@ def test_a_record_holds_only_the_lines_the_judge_compares(repository: Path) -> N
     assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, output) == 0
     counted = debt.load_record(repository)
     assert counted is not None
-    assert (counted.lines(), counted.schedules) == (compared, [(compared, 1)])
+    assert (counted.lines(), counted.schedules) == (5, [(5, 1)])
+
+
+def test_a_recorded_ruff_finding_in_another_file_is_new(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = (SAMPLES / "ruff-two.txt").read_text()
+    found = {"./annotations": output}
+    assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, found) == 0
+    moved = output.replace(" --> a.py:2:8", " --> b.py:2:8")
+    assert debt.judge(repository, RUFF_GROUP, RUFF, True, moved) is True
+    assert "b.py:2:8" in capsys.readouterr().out
 
 
 def test_a_list_line_of_another_tool_is_still_a_finding(
