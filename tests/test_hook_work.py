@@ -656,6 +656,28 @@ def test_the_cpu_difference_is_inside_the_band_of_two_copies_of_the_base(
     assert hook_work.inside_band(bases, heads, controls) is inside
 
 
+@pytest.mark.parametrize(("entry", "printed"), [("session", True), ("stop", False)])
+def test_a_session_without_the_source_marker_says_that_the_update_start_was_not_measured(
+    entry: str,
+    printed: bool,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, base, head = hooks_repository(tmp_path)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", entry
+    )
+    said = [
+        line
+        for line in lines
+        if line.startswith("  the background update start was not measured")
+    ]
+    assert len(said) == int(printed), lines
+    assert not said or (
+        ".hooks/hard-eng-source.json" in said[0] and "api.github.com" in said[0]
+    ), said
+
+
 def test_the_output_is_counts_then_cpu_then_one_verdict_line_per_entry(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
