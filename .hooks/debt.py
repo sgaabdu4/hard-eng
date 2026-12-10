@@ -855,9 +855,13 @@ def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
 
 
 def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
-    """A new file holds one schedule of all its lines; a release PR that carries the update and counted PRs only keeps its share."""
-    if base is None or current.pending or current.schedules == [(current.lines(), 0)]:
+    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone; a release PR that carries the update and counted PRs only keeps its share."""
+    if base is None:
         return []
+    if current.pending or current.schedules == [(current.lines(), 0)]:
+        from debt_change import UPDATE_ALONE
+
+        return [] if sole_update(root, base) else [UPDATE_ALONE]
     if not sole_update(root, base):
         if (count := current.lines()) <= (allowed := current.allowed()):
             return []
