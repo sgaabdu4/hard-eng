@@ -835,21 +835,20 @@ def checked_session(
             ).strip()
         base, head = session_scope(root, base, recorded)
         current = dirty_files(root, base, others)
-        changed = "".join(
-            f"{name}\n"
-            for name, digest in current.items()
-            if before.get(name) != digest
-        )
-        seen.append((base, changed.splitlines()))
-        notice, unfinished = planning_feedback(root, set(changed.splitlines()))
+        names = [
+            name for name, digest in current.items() if before.get(name) != digest
+        ]
+        changed = "".join([f"{name}\n" for name in names])
+        seen.append((base, names))
+        notice, unfinished = planning_feedback(root, set(names))
         if unfinished:
-            only = planning_only(root, set(changed.splitlines()))
+            only = planning_only(root, set(names))
             held = planning_hold(state, notice, (base, current), only)
             return held if "decision" in held else with_freshness(root, held)
         planning_clear(state)
-        if not changed.strip() and recorded:
+        if not names and recorded:
             return unchanged_notice(root, notice)
-        if notice and planning_only(root, set(changed.splitlines())):
+        if notice and planning_only(root, set(names)):
             return with_freshness(
                 root,
                 {"systemMessage": notice + ". Planning-only; no code checks run."},
