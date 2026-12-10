@@ -11,7 +11,7 @@ import debt_rules
 import pytest
 import update
 from comments import validate_suppressions
-from conftest import commit, git
+from conftest import commit, default_policy, git
 from deliver import deliver
 from gate_config import SOURCE_FILE, Gate, Group
 from whole_project import validate_whole_project
@@ -114,7 +114,7 @@ def test_an_update_marks_the_record_pending_and_scans_nothing(
         patched.setattr(whole_project, "whole_kinds", scan)
         updated(project)
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
-    assert (record.pending, record.rules, record.gates) == (True, {}, {})
+    assert (record.pending, record.rules, record.gates) == ("main", {}, {})
     assert record.schedules == []
     commit(project, "Update Hard Eng")
     debt.require_shrink(project, base)
@@ -124,7 +124,35 @@ def test_an_update_marks_the_record_pending_and_scans_nothing(
     assert record.rules == {
         MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}
     }
-    assert (record.pending, record.schedules) == (False, [(2, 0)])
+    assert (record.pending, record.schedules) == ("", [(2, 0)])
+
+
+@pytest.mark.parametrize("named", ["integration", "trunk", "main"])
+def test_an_update_names_the_branch_whose_pr_records_its_mark(
+    project: Path, named: str
+) -> None:
+    if named == "integration":
+        shipping = {**default_policy(), "base": named}
+        gates = {"version": 1, "shared": [], "packages": [], "shipping": shipping}
+        (project / "hard-eng.gates.json").write_text(json.dumps(gates))
+    if named == "trunk":
+        git(project, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        git(
+            project,
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        )
+    updated(project)
+    record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
+    assert record.pending == named
+
+
+@pytest.mark.parametrize("pending", [True, ""])
+def test_a_mark_that_names_no_branch_is_refused(pending: object) -> None:
+    mark = {"version": 1, "pending": pending, "schedules": [], "gates": {}, "rules": {}}
+    with pytest.raises(ValueError, match="must hold version 1"):
+        debt.parse(mark)
 
 
 def test_the_pr_that_records_a_waiting_mark_owes_nothing(
