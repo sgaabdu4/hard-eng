@@ -208,6 +208,7 @@ def test_an_integration_branch_keeps_the_received_schedules(
     assert counted_record(project) == ([(12, 2)], 9)
     commit(project, "adopt after merging main")
     debt.require_shrink(project, "integration")
+    merge_checked(project, "sync", "integration")
     git(project, "switch", "-q", "integration")
     git(project, "merge", "-q", "--ff-only", "sync")
     git(project, "switch", "-qc", "pr2")
@@ -219,6 +220,20 @@ def test_an_integration_branch_keeps_the_received_schedules(
     git(project, "switch", "-q", "integration")
     git(project, "merge", "-q", "--ff-only", "pr2")
     debt.require_shrink(project, "main")
+
+
+def test_a_sync_that_brings_only_the_update_and_its_record_counts_it_once(
+    project: Path,
+) -> None:
+    integration_branch(project)
+    install(project, "b" * 40)
+    assert counted_record(project) == ([(12, 0)], 12)
+    commit(project, "Update Hard Eng")
+    merged_main(project, "sync", plain=False)
+    assert counted_record(project) == ([(12, 1)], 10)
+    commit(project, "adopt after merging main")
+    debt.require_shrink(project, "integration")
+    merge_checked(project, "sync", "integration")
 
 
 @pytest.mark.parametrize("recorded", [False, True])
