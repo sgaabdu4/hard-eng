@@ -172,10 +172,11 @@ const fixed = [...document.body.querySelectorAll("*")].flatMap((element) => {
   const inside = box.left >= -1 && box.top >= -1 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1;
   return style.position === "fixed" && box.width && box.height && inside ? [{ element, style, box }] : [];
 });
+window.hardEngMoved = fixed.map(({ element }) => [element, element.getAttribute("style")]);
 for (const { element, style, box } of fixed) {
   const atBottom = style.top === "auto" || box.top + box.height / 2 > innerHeight / 2;
   Object.assign(element.style, {
-    position: "absolute", top: "0px", left: "0px", bottom: "auto", right: "auto",
+    top: "0px", left: "0px", bottom: "auto", right: "auto",
     width: box.width + "px", height: box.height + "px", boxSizing: "border-box",
   });
   const now = element.getBoundingClientRect();
@@ -232,6 +233,10 @@ return unread(document);
 
 
 DOCUMENT_STATE = "[document.contentType, window.hardEngMasked === true]"
+AFTER_CAPTURE = (
+    "(window.hardEngMoved || []).splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : element.setAttribute('style', style));"
+    "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])"
+)
 
 
 def browser_roles(config: GateConfig) -> dict[str, dict[str, str]]:
@@ -771,17 +776,7 @@ def shoot_page(
         unread_frames(tool, folder, session, width)
         require_readable_document(tool, folder, session, masked=True)
         route, viewport_height, loaded_at = json.loads(
-            json.loads(
-                require(
-                    run_tool(
-                        tool,
-                        folder,
-                        session,
-                        "eval",
-                        "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])",
-                    )
-                )
-            )
+            json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
         )
         steps = [
             verb
