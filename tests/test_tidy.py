@@ -114,7 +114,8 @@ def fake_gh(
         "    sys.exit(1)\n"
         "def value(flag):\n"
         "    return args[args.index(flag) + 1] if flag in args else ''\n"
-        "state, head, base = value('--state'), value('--head'), value('--base')\n"
+        "state, base = value('--state'), value('--base')\n"
+        "head = value('--head') or value('--search')\n"
         "key = head + '|' + base if state == 'merged' else head\n"
         "print(json.dumps(config.get(state, {}).get(key, [])))\n"
     )
