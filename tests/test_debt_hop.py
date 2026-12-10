@@ -45,11 +45,15 @@ def pins(root: Path, ruff: str, pyrefly: str) -> None:
     )
 
 
+def gates_file(root: Path, shared: list[Gate]) -> None:
+    packages: list[Group] = []
+    gates = {"version": 1, "shared": shared, "packages": packages}
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+
+
 def gated(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setattr(update, "verified_revision", answers(True))
-    packages: list[Group] = []
-    gates = {"version": 1, "shared": [RUFF, PYREFLY], "packages": packages}
-    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    gates_file(root, [RUFF, PYREFLY])
     pins(root, "1.0", "1.0")
     return commit(root, "gates")
 
@@ -674,8 +678,7 @@ def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
     gated(project, monkeypatch)
     if named:
         ruff: Gate = {**RUFF, "command": [*RUFF["command"], *named]}
-        gates = {"version": 1, "shared": [ruff, PYREFLY], "packages": []}
-        (project / "hard-eng.gates.json").write_text(json.dumps(gates))
+        gates_file(project, [ruff, PYREFLY])
         commit(project, "lint the named folder")
     git(project, "switch", "-qc", "update1")
     marked(project)
@@ -720,8 +723,7 @@ def test_a_sole_update_that_changes_a_gate_entry_keeps_its_new_lines_for_ci(
     install(project, "c" * 40)
     ruff: Gate = {**RUFF, "command": [*RUFF["command"], "--select", "ALL"]}
     groups: list[Group] = [{"path": ".", "checks": [ruff, PYREFLY]}]
-    gates = {"version": 1, "shared": [ruff, PYREFLY], "packages": []}
-    (project / "hard-eng.gates.json").write_text(json.dumps(gates))
+    gates_file(project, [ruff, PYREFLY])
     commit(project, "Update Hard Eng")
     found = (FOUND[0], {**FOUND[1], "./ruff": FINDING + "b.py:1:1: F2 new\n"})
     assert debt.record(project, groups, *found) == 0

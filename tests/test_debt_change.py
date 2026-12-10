@@ -336,7 +336,9 @@ def test_an_edit_to_one_copy_of_three_names_the_copy_and_only_its_old_line_as_fi
         json.dumps({"version": 1, "gates": {}, "rules": rules})
     )
     hit = COPIES.format("src/a.css:3, src/b.css:4, src/c.css:5")
-    kinds = [("HE-UI-SOURCE: screens compose library parts", [hit])]
+    kinds: list[tuple[str, list[str]]] = [
+        ("HE-UI-SOURCE: screens compose library parts", [hit])
+    ]
     left = debt_rules.recorded_rules(
         project, kinds, {"src/c.css": [(5, "edited")]}, None, None
     )
