@@ -390,20 +390,20 @@ def _bump_candidate(name: str) -> bool:
     )
 
 
+def bump_only(root: Path, base: str, changed: set[str]) -> bool:
+    """The change moves only dependency versions or pins, judged by path first, then by content."""
+    if not changed or not all(_bump_candidate(name) for name in changed):
+        return False
+    from dependency_versions import versions_only
+
+    return versions_only(root, base, changed)
+
+
 def dependency_bump_needs_no_plan(
     root: Path, base: str | None, changed: set[str], explicit_stage: bool
 ) -> bool:
     """A change of only dependency versions or pins needs no plan, whoever made it; every CI gate still runs on it."""
-    if (
-        explicit_stage
-        or base is None
-        or not changed
-        or not all(_bump_candidate(name) for name in changed)
-    ):
-        return False
-    from dependency_versions import versions_only
-
-    if not versions_only(root, base, changed):
+    if explicit_stage or base is None or not bump_only(root, base, changed):
         return False
     print("Plan: only dependency versions or pins changed; no plan needed.")
     return True
