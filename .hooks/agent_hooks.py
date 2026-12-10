@@ -712,7 +712,7 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
         log.seek(0)
         text = log.read().decode("utf-8", errors="replace")
         if PROBLEMS_HEADER in text:
-            text = text.partition(PROBLEMS_HEADER)[0]
+            text = text.replace(problem_note(root), "")
         return returncode, text if returncode == 0 else failure_summary(text)
 
 
