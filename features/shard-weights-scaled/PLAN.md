@@ -8,7 +8,7 @@ A new test file with no row in `hard-eng.shard-times.json` no longer fails CI. T
 
 ## Sources + coverage
 
-Sources: the CI failure of PR 1143 (shard 1, the weight-name assertion), read in full; the same failure in `features/look-L/PLAN.md` and `features/legacy-debt-followup/PLAN.md`, read in full.
+Sources: the CI failure of PR 1143 (shard 1, the weight-name assertion), read in full.
 Reviewer: N/A — one test changes; the cases are the acceptance lines below.
 Deliverables: None
 
@@ -18,7 +18,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `shards.shard_weights` and `shards.scaled_weights` already give a new file a weight scaled from its size; CI uses them. The test lives in `tests/test_shard_workflow.py`.
-Same cause: N/A — the old test asked for an exact name match that the split code never needed.
+Same cause: N/A — no earlier fix of this cause; the same failure stopped the suite runs recorded in `features/look-L/PLAN.md` and `features/legacy-debt-followup/PLAN.md`, and each was repaired by adding rows, not by fixing the test.
 Single source: N/A — the test reads the same `shard_weights` call that CI uses; no value gains a second copy.
 
 ## Decisions + authorization
