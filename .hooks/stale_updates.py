@@ -748,7 +748,7 @@ class Tidy:
 
 def tidy(root: Path, forced: bool = False) -> None:
     """Remove merged idle worktrees and branches and idle cargo build folders. One item that fails is kept and the next goes on; a failure for the whole repository stops it."""
-    from update_runner import LOG_FILE, RESULT_FILE, exclusive
+    from update_runner import LOG_FILE, RESULT_FILE, TIDY_LOG, exclusive
 
     removed: Counter[str] = Counter()
     with (common_dir(root) / "hard-eng-tidy.lock").open("a") as handle:
@@ -770,6 +770,7 @@ def tidy(root: Path, forced: bool = False) -> None:
                 with suppress(OSError):
                     (opened.common / ANSWERS).write_text(json.dumps(opened.answers))
     if removed:
+        logged = common_dir(root) / TIDY_LOG if forced else LOG_FILE
         result = root / RESULT_FILE
         result.parent.mkdir(parents=True, exist_ok=True)
         counts = ", ".join(
@@ -778,7 +779,7 @@ def tidy(root: Path, forced: bool = False) -> None:
             if kind != "worktrees" or removed[kind]
         )
         with result.open("a") as out:
-            out.write(f"Tidy: removed {counts} ({LOG_FILE}).\n")
+            out.write(f"Tidy: removed {counts} ({logged}).\n")
 
 
 MARKER = "# Hard Eng worktree launcher, local to this checkout"
