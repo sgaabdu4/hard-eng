@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -490,6 +492,29 @@ def test_uncommitted_work_keeps_the_worktree(tmp_path: Path) -> None:
 def test_a_running_process_keeps_the_worktree(tmp_path: Path) -> None:
     main, task, base = _merged_task(tmp_path)
     plan = plan_for(main, base, busy=(task / "sub",))
+    assert plan.actions == []
+    assert why_kept(plan, task) == "a running process works in it"
+
+
+HOLD_A_FILE = "import sys; held = open(sys.argv[1]); print('open', flush=True); sys.stdin.read()"
+
+
+def test_a_process_that_holds_a_file_open_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLD_A_FILE, str(task / "app.txt")],
+        cwd=tmp_path,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "open"
+        plan = plan_tidy(main, base, now=NOW)
+    finally:
+        holder.kill()
+        holder.wait()
     assert plan.actions == []
     assert why_kept(plan, task) == "a running process works in it"
 
