@@ -14,6 +14,7 @@ import update
 import update_pr
 import update_runner
 from conftest import WORKFLOW_TEMPLATE, add_origin, commit, git, remove_application
+from test_debt_schedule import scheduled
 from test_update_pr import FakeGh
 from test_update_runner import (
     GATES_FILE,
@@ -24,9 +25,12 @@ from test_update_runner import (
 )
 from test_updates import select_release
 
+BASE_FIRST = (
+    "A fix in tracked files goes on the base branch as its own "
+    "commit, since the update is built from it."
+)
 FIX_FIRST = (
-    "Fix that cause first. A fix in tracked files goes on the base branch as its own "
-    "commit, since the update is built from it. Cause outside repo → tell user. "
+    f"Fix that cause first. {BASE_FIRST} Cause outside repo → tell user. "
     "Installed gates still apply."
 )
 
@@ -425,19 +429,27 @@ def test_an_update_whose_release_cannot_load_the_gates_file_leaves_the_update_br
     assert installed_load(target).returncode == 0
 
 
+@pytest.mark.parametrize("recorded", [False, True])
 def test_update_pr_refuses_to_push_an_update_tip_its_release_cannot_load(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    recorded: bool,
 ) -> None:
     target, remote, _ = refused_tip(release, monkeypatch)
+    if recorded:
+        drop_push_hook(target)
+        scheduled(target, 1, [(1, 0)])
+        commit(target, "the base holds a record")
+        git(target, "push", "-q", "origin", "main")
     assert update_runner.apply_update(target) == 0
     capsys.readouterr()
 
     assert update_pr.publish(target) == 1
     printed = capsys.readouterr().out
     assert RULE_TEXT in printed
-    assert f"Fix its checks on branch {update_runner.UPDATE_BRANCH}" in printed
+    on_branch = f"Fix its checks on branch {update_runner.UPDATE_BRANCH}"
+    assert (on_branch in printed, BASE_FIRST in printed) == (recorded, not recorded)
     assert git(remote, "branch", "--list", update_runner.UPDATE_BRANCH) == ""
 
 
@@ -492,7 +504,9 @@ def test_a_fix_on_the_update_branch_that_a_first_record_would_hold_is_refused(
     work, remote, _ = fixed_on_the_update_branch(release, monkeypatch)
 
     assert update_pr.publish(work) == 1
-    assert "holds the Hard Eng update alone" in capfd.readouterr().out
+    printed = capfd.readouterr().out
+    assert "holds the Hard Eng update alone" in printed
+    assert BASE_FIRST in printed
     assert git(remote, "branch", "--list", update_runner.UPDATE_BRANCH) == ""
 
 
