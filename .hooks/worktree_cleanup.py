@@ -249,6 +249,8 @@ def kept_groups(kept: list[str]) -> list[str]:
 
 def other_proof_files(target: Path) -> list[str]:
     """What `.hard-eng/` holds besides the proof, session and update files that Hard Eng writes; Git lists the ignored folder as one entry."""
+    from failures import open_problems
+    from project_files import PROBLEMS_FILE
     from update_runner import FAILURE_FILE, LOG_FILE, RESULT_FILE
 
     own = {
@@ -256,6 +258,7 @@ def other_proof_files(target: Path) -> list[str]:
         "sessions",
         "failures.json",
         *(Path(name).name for name in (FAILURE_FILE, LOG_FILE, RESULT_FILE)),
+        *([] if open_problems(target) else [Path(PROBLEMS_FILE).name]),
     }
     return [
         f".hard-eng/{path.name}"
