@@ -7,12 +7,13 @@ from pathlib import Path
 from challenge import store
 
 EQUAL_TREE = "equal-tree"
+TREE = "^{tree}"
 
 
 def tree_of(root: Path, commit: str) -> str:
     """The tree id of a commit; empty when git does not know the commit."""
     done = subprocess.run(
-        ["git", "rev-parse", "--verify", "-q", f"{commit}^{{tree}}"],
+        ["git", "rev-parse", "--verify", "-q", commit + TREE],
         cwd=root,
         capture_output=True,
         text=True,

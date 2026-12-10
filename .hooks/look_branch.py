@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from challenge import branch_reflog, git_text
+from challenge_tree import TREE
 from look_records import on_branch
 from project_files import keep
 
@@ -78,7 +79,7 @@ def trees_of(root: Path, commits: Iterable[str]) -> dict[str, str]:
     done = subprocess.run(
         ["git", "cat-file", "--batch-check"],
         cwd=root,
-        input="".join(f"{commit}^{{tree}}\n" for commit in wanted),
+        input="".join(commit + TREE + "\n" for commit in wanted),
         capture_output=True,
         text=True,
         check=False,
