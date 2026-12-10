@@ -13,7 +13,15 @@ import pytest
 import update
 from conftest import commit, default_policy, git
 from gate_config import Gate, Group
-from test_debt_schedule import install, project, recorded, schedules, updated, worked
+from test_debt_schedule import (
+    install,
+    made_up_release,
+    project,
+    recorded,
+    schedules,
+    updated,
+    worked,
+)
 from test_debt_update import answers
 from update_pr import RECORD_SUBJECT
 
@@ -696,6 +704,33 @@ def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
     commit(project, "count the PR")
     with pytest.raises(ValueError, match="grew for ./ruff, which this Hard Eng update"):
         debt.require_shrink(project, "main")
+
+
+def test_a_sole_update_that_changes_a_gate_entry_keeps_its_new_lines_for_ci(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gated(project, monkeypatch)
+    git(project, "switch", "-qc", "update1")
+    marked(project)
+    assert debt.record(project, GROUPS, *FOUND) == 0
+    commit(project, "record the update scan")
+    landed(project, "update1", "main")
+    made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
+    git(project, "switch", "-qc", "update2")
+    install(project, "c" * 40)
+    ruff: Gate = {**RUFF, "command": [*RUFF["command"], "--select", "ALL"]}
+    groups: list[Group] = [{"path": ".", "checks": [ruff, PYREFLY]}]
+    gates = {"version": 1, "shared": [ruff, PYREFLY], "packages": []}
+    (project / "hard-eng.gates.json").write_text(json.dumps(gates))
+    commit(project, "Update Hard Eng")
+    found = (FOUND[0], {**FOUND[1], "./ruff": FINDING + "b.py:1:1: F2 new\n"})
+    assert debt.record(project, groups, *found) == 0
+    record = debt.load_record(project)
+    assert record is not None
+    assert record.gates["./ruff"] == {**LINE, "b.py:N:N: FN new": 1}
+    commit(project, "Record the old findings")
+    run = debt_update.update_run(project, groups, "main")
+    assert debt_update.judge_update(project, "main", (groups, run), found) == 0
 
 
 def test_a_branch_that_installed_the_same_release_with_no_finding_takes_main_s_record(
