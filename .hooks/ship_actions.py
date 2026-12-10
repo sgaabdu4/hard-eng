@@ -750,11 +750,10 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
     if tracking in references.splitlines():
         git(coordinator, "update-ref", "-d", tracking, shipment.head_sha)
     cleanup_guard(coordinator, shipment)
-    from worktree_cleanup import stop_stack, tidy
+    from worktree_cleanup import removal_command, stop_stack, tidy
 
     used = stop_stack(shipment.root, coordinator)
-    # Git refuses any worktree with a submodule gitlink; the guard proved it clean.
-    git(coordinator, "worktree", "remove", "--force", str(shipment.root))
+    git(coordinator, *removal_command(shipment.root)[1:])
     print(f"Removed task worktree {shipment.root}", flush=True)
     git(
         coordinator,
