@@ -9,6 +9,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+from tidy_guards import ITEM_ERRORS
+from worktree_merged import (
+    LongLived,
+    PullMerged,
+    Ran,
+    Runner,
+    Scratch,
+    log_work,
+    long_lived,
+    merged_by,
+    unfinished,
+)
+
 NAME_FILE = ".local-stack/name"
 NAME_SHAPE = re.compile(r"ls(?:[0-9a-f]{8}|-[1-9][0-9]*-[1-9][0-9]*)")
 FOLDER_LABELS = {
@@ -29,11 +42,6 @@ DIFF_MARK = re.compile(r"(?m)^[+ -]")
 SUPABASE_LIMIT = "Supabase images: not checked, because no command lists the images that a Supabase CLI version uses"
 
 
-class Ran(NamedTuple):
-    code: int
-    out: str
-
-
 class Action(NamedTuple):
     what: str
     commands: list[list[str]]
@@ -42,9 +50,6 @@ class Action(NamedTuple):
 class Plan(NamedTuple):
     actions: list[Action]
     kept: list[str]
-
-
-Runner = Callable[[list[str], Path], Ran]
 
 
 def run_command(command: list[str], cwd: Path) -> Ran:
@@ -159,13 +164,6 @@ def busy_folders(run: Runner) -> list[Path] | None:
     return folders or None
 
 
-def merged(root: Path, base: str, branch: str, run: Runner) -> bool:
-    """Hard Eng merges by rebase, so a merged branch has commits of its own whose patches all reached the base."""
-    cherry = run(["git", "cherry", base, branch], root)
-    lines = cherry.out.splitlines()
-    return cherry.code == 0 and bool(lines) and all(line[:2] == "- " for line in lines)
-
-
 def _recent(worktree: Path, git_dir: Path, now: float) -> bool:
     marks = [
         git_dir / "index",
@@ -177,39 +175,63 @@ def _recent(worktree: Path, git_dir: Path, now: float) -> bool:
     )
 
 
-def _keep_reason(
-    root: Path,
-    record: dict[str, str],
-    base: str,
-    busy: list[Path],
-    run: Runner,
-    now: float,
-) -> str:
+class Judge(NamedTuple):
+    root: Path
+    longs: LongLived
+    busy: list[Path]
+    run: Runner
+    now: float
+    scratch: Scratch
+    pull_merged: PullMerged | None
+
+
+def _keep_reason(record: dict[str, str], judge: Judge) -> str:
     from checkout_work import checkout_work, submodule_work
 
     path = Path(record["worktree"])
     branch = record.get("branch", "").removeprefix("refs/heads/")
+    run, root = judge.run, judge.root
     git_dir = Path(run(["git", "rev-parse", "--absolute-git-dir"], path).out.strip())
+    head = run(["git", "rev-parse", "HEAD"], path).out.strip()
     checks: list[tuple[Callable[[], bool], str]] = [
         (lambda: "locked" in record or "prunable" in record, "it is locked or gone"),
-        (lambda: not branch, "it has no branch"),
-        (lambda: not merged(root, base, branch, run), "its branch is not merged"),
         (
-            lambda: any(folder.is_relative_to(path.resolve()) for folder in busy),
+            lambda: branch in judge.longs.names,
+            f"it is on the long-lived branch {branch}",
+        ),
+        (
+            lambda: bool(unfinished(git_dir)),
+            f"a rebase, merge, pick or bisect is not finished ({unfinished(git_dir)})",
+        ),
+        (lambda: not _merged(judge, head, branch), "its branch is not merged"),
+        (
+            lambda: any(folder.is_relative_to(path.resolve()) for folder in judge.busy),
             "a running process works in it",
         ),
         (
-            lambda: (git_dir / "index.lock").exists() or _recent(path, git_dir, now),
+            lambda: (
+                (git_dir / "index.lock").exists() or _recent(path, git_dir, judge.now)
+            ),
             "a session used it in the last 24 hours",
         ),
         (lambda: bool(checkout_work(path)), "it holds uncommitted or ignored work"),
         (lambda: bool(submodule_work(path)), "a submodule holds work"),
+        (
+            lambda: bool(log_work(root, git_dir, judge.longs, run, judge.scratch)),
+            "its HEAD log names commits that no branch holds",
+        ),
         (
             lambda: _holds_submodules(path, git_dir, run),
             "git refuses to remove it: working trees containing submodules cannot be moved or removed",
         ),
     ]
     return next((why for failed, why in checks if failed()), "")
+
+
+def _merged(judge: Judge, head: str, branch: str) -> bool:
+    if merged_by(judge.root, judge.longs, head, judge.run, judge.scratch):
+        return True
+    return judge.pull_merged is not None and judge.pull_merged(head, branch or None)
 
 
 def _holds_submodules(path: Path, git_dir: Path, run: Runner) -> bool:
@@ -229,8 +251,9 @@ def plan_tidy(
     run: Runner = run_command,
     now: float | None = None,
     used: frozenset[str] = frozenset(),
+    pull_merged: PullMerged | None = None,
 ) -> Plan:
-    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned."""
+    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, and `pull_merged` tells whether the forge merged a pull request with that head."""
     from ship_actions import worktrees
 
     records = worktrees(coordinator)
@@ -242,16 +265,29 @@ def plan_tidy(
     stays = [Path(record["worktree"]) for record in records]
     pinned = set(used)
     busy = busy_folders(run) if others else []
+    scratch = Scratch(coordinator)
+    judge = Judge(
+        coordinator,
+        long_lived(coordinator, base, run),
+        busy or [],
+        run,
+        now or time.time(),
+        scratch,
+        pull_merged,
+    )
     for record in others:
         path = Path(record["worktree"])
         if busy is None:
             kept.append(f"{path}: `lsof` gave no answer, so its use is unknown")
             continue
-        why = (
-            "cleanup runs inside it"
-            if here.is_relative_to(path.resolve())
-            else _keep_reason(coordinator, record, base, busy, run, now or time.time())
-        )
+        try:
+            why = (
+                "cleanup runs inside it"
+                if here.is_relative_to(path.resolve())
+                else _keep_reason(record, judge)
+            )
+        except ITEM_ERRORS as error:
+            why = f"it could not be checked: {error}"
         stack: list[list[str]] = []
         if not why:
             rest = [Path(other["worktree"]) for other in records if other is not record]
@@ -270,6 +306,7 @@ def plan_tidy(
                 [*stack, ["git", "worktree", "remove", str(path)]],
             )
         )
+    scratch.close()
     try:
         image_actions, limits = image_plan(main, stays, pinned, base, run)
     except ValueError as error:

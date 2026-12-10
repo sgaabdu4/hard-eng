@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
-from conftest import git
+from conftest import commit, git
 from worktree_cleanup import apply_plan
 from worktree_repos import (
     idle,
@@ -14,6 +15,7 @@ from worktree_repos import (
     project,
     removed,
     runner,
+    why_kept,
     worktree,
 )
 
@@ -61,4 +63,66 @@ def test_a_branch_merged_into_the_integration_branch_is_removed(
     land_by_rebase(main, "task", into="develop")
     idle(task)
     plan = plan_for(main, git(main, "rev-parse", "main"))
+    assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_a_branch_with_unmerged_work_stays(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    idle(task)
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "its branch is not merged"
+
+
+def test_a_worktree_on_a_long_lived_branch_stays(tmp_path: Path) -> None:
+    main = project(tmp_path, base="develop")
+    path = main.parent / "develop-copy"
+    git(main, "worktree", "add", "-q", str(path), "develop")
+    idle(path)
+    plan = plan_for(main, git(main, "rev-parse", "main"))
+    assert removed(plan) == []
+    assert why_kept(plan, path) == "it is on the long-lived branch develop"
+
+
+def test_a_worktree_in_a_paused_rebase_stays(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task", change=None)
+    (task / "app.txt").write_text("task\n")
+    git(task, "commit", "-qam", "task edits app")
+    (main / "app.txt").write_text("main\n")
+    git(main, "commit", "-qam", "main edits app")
+    subprocess.run(
+        ["git", "rebase", "main"], check=False, cwd=task, capture_output=True
+    )
+    idle(task)
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == []
+    assert "is not finished (rebase-merge)" in why_kept(plan, task)
+
+
+def test_commits_that_only_the_head_log_names_keep_the_worktree(
+    tmp_path: Path,
+) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task", change=None, detach=True)
+    (task / "lost.txt").write_text("kept only by the log\n")
+    commit(task, "work on a detached head")
+    git(task, "switch", "-q", "--detach", "main")
+    idle(task)
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == []
+    assert "its HEAD log names commits that no branch holds" in why_kept(plan, task)
+
+
+def test_log_commits_that_a_long_lived_branch_holds_do_not_keep_the_worktree(
+    tmp_path: Path,
+) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    base = land_by_squash(main, "task")
+    git(task, "switch", "-q", "--detach", "main")
+    git(main, "branch", "-D", "task")
+    idle(task)
+    plan = plan_for(main, base)
     assert removed(plan) == [f"merged worktree {task}"]
