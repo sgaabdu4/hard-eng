@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+import ci_setup
 import debt
 import debt_change
 import debt_update
@@ -16,7 +17,6 @@ from conftest import commit, default_policy, git
 from gate_config import Gate, Group
 from test_debt_schedule import (
     install,
-    made_up_release,
     project,
     recorded,
     schedules,
@@ -34,6 +34,8 @@ GROUPS: list[Group] = [{"path": ".", "checks": [RUFF, PYREFLY]}]
 FINDING = "a.py:1:1: F1 bad\n"
 FOUND = ({"./ruff", "./pyrefly"}, {"./ruff": FINDING, "./pyrefly": FINDING})
 LINE = {"a.py:N:N: FN bad": 1}
+GATES_FILE = "hard-eng.gates.json"
+UPDATE_WROTE = update.update_wrote
 FORGE_RUNS = {
     "github": {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request"},
     "gitlab": {"CI_MERGE_REQUEST_EVENT_TYPE": "merged_result"},
@@ -719,7 +721,17 @@ def test_a_sole_update_that_changes_a_gate_entry_keeps_its_new_lines_for_ci(
     assert debt.record(project, GROUPS, *FOUND) == 0
     commit(project, "record the update scan")
     landed(project, "update1", "main")
-    made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
+    monkeypatch.setattr(update, "update_wrote", UPDATE_WROTE)
+    monkeypatch.setattr(update, "release_installed", answers(True))
+
+    def sources(*_: object) -> tuple[Path, Path]:
+        return project, project
+
+    def setup_wrote(_root: Path, _base: str, names: set[str], _: object) -> set[str]:
+        return names & {GATES_FILE}
+
+    monkeypatch.setattr(update, "shared_sources", sources)
+    monkeypatch.setattr(ci_setup, "setup_written", setup_wrote)
     git(project, "switch", "-qc", "update2")
     install(project, "c" * 40)
     ruff: Gate = {**RUFF, "command": [*RUFF["command"], "--select", "ALL"]}
