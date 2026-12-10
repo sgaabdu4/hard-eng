@@ -783,7 +783,10 @@ def main(argv: list[str]) -> int:
                 extract_tree(source, commits[side], scratch / f"{side}-tree")
             for name in names:
                 clones = prepare(name, case, scratch, branch, case_base, case_head)
-                if name == "session" and not (clones["base"].path / SOURCE_MARKER).exists():
+                if (
+                    name == "session"
+                    and not (clones["base"].path / SOURCE_MARKER).exists()
+                ):
                     unmeasured.add(name)
                 measured[name] = measure(
                     clones, args.samples, args.runs, args.count_runs
