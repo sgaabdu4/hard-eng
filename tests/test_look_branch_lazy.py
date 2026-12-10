@@ -1,13 +1,14 @@
 """A look run whose records all belong to the head asks git nothing about its branch and does not load the module that asks."""
 
 import collections
+import json
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import commit, git
 from test_look_branch_reads import project_with_records
 
 RECORD_FOLDER = "git rev-parse --path-format=absolute --git-common-dir"
@@ -114,3 +115,27 @@ def test_no_clean_capture_is_asked_about_without_asking_git(
     assert result == set()
     assert not starts
     assert not loaded
+
+
+def test_look_branch_loads_challenge_tree_only_when_equal_tree_asks_git(
+    branch: Path,
+) -> None:
+    older = git(branch, "rev-parse", "HEAD")
+    (branch / "extra.py").write_text("value = 2\n")
+    head = commit(branch, "next")
+    script = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import look_branch\n"
+        "held = look_branch.branch_commits(Path(sys.argv[2]), [sys.argv[3]], sys.argv[4])\n"
+        "print(json.dumps([sorted(held), 'challenge_tree' in sys.modules]))\n"
+    )
+    hooks = Path(__file__).resolve().parent.parent / ".hooks"
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", script, str(hooks), str(branch), older, head],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(done.stdout) == [[older], False]
