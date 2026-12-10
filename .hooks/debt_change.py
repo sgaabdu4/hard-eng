@@ -224,19 +224,10 @@ def recording_base(
     held = base_record(root, base)
     before = None if foreign(root, base, held) else held
     found = None if update else received_record(root, base)
-    if found is None:
-        if held is not None and before is None and not update:
-            raise Waiting(WAITS.format(held.pending))
+    refuse_mark(root, base, (held, before), found, update)
+    if found is None or found[1].pending:
         return before, update_change(root, base), False
     commit, received = found
-    path = root / DEBT_FILE
-    whole = path.is_file() and path.read_text() == git_file(root, commit, DEBT_FILE)
-    if foreign(root, base, received) and (before is None or whole):
-        raise Waiting(WAITS.format(received.pending))
-    if received.pending and before is None:
-        raise ValueError(UPDATE_ALONE)
-    if received.pending:
-        return before, update_change(root, base), False
     if before is None and git_file(root, base, SOURCE_FILE):
         return received, False, True
     if before is not None:
@@ -247,6 +238,28 @@ def recording_base(
         if both is not None and both.text() != before.text():
             return both, False, True
     return before, update_change(root, base), False
+
+
+def refuse_mark(
+    root: Path,
+    base: str,
+    records: tuple[Record | None, Record | None],
+    found: tuple[str, Record] | None,
+    update: bool,
+) -> None:
+    """`adopt` writes nothing for a mark that another branch's PR records, which the branch keeps as it came, and refuses the branch's own mark that a merge brought beside other work."""
+    held, before = records
+    if found is None:
+        if held is not None and before is None and not update:
+            raise Waiting(WAITS.format(held.pending))
+        return
+    commit, received = found
+    path = root / DEBT_FILE
+    whole = path.is_file() and path.read_text() == git_file(root, commit, DEBT_FILE)
+    if foreign(root, base, received) and (before is None or whole):
+        raise Waiting(WAITS.format(received.pending))
+    if received.pending and before is None:
+        raise ValueError(UPDATE_ALONE)
 
 
 def beside_other_work(

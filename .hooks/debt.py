@@ -945,10 +945,9 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     if before is None or base is None:
         return new_file_problems(root, base, current)
     grown = growth(current, before)
-    if not grown and not (full and schedule_problems(current, before, base=base)):
-        return []
     if not grown and (
-        no_change(root, base)
+        not (full and schedule_problems(current, before, base=base))
+        or no_change(root, base)
         or (current.schedules == before.schedules and dependency_bump(root, base))
     ):
         return []
