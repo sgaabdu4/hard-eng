@@ -254,3 +254,16 @@ def test_the_equal_tree_lookup_asks_git_once_for_the_head_and_the_commits(
         assert look_branch.equal_tree(branch, [older, head], head) == {head}
     monkeypatch.setattr(subprocess, "Popen", real)
     assert started == ["git cat-file --batch-check"]
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_look_names_the_equal_tree_that_it_carries_a_verdict_from(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str], edit: bool
+) -> None:
+    images, old = read_on_feature(tmp_path, project)
+    joined(project, edit=edit)
+    unsent_log(tmp_path, 2, good_answer(2))
+    capsys.readouterr()
+    run_look(project, "claude", images)
+    label = f"carried across an equal tree from {old}"
+    assert (label in capsys.readouterr().out) is not edit
