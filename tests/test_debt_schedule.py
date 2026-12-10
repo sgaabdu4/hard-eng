@@ -66,9 +66,10 @@ def made_up_release(
         if len(set(found[0])) > 1:
             return real(root, base, names, found, whole=whole, known=known)
         installed = {name for name in names if update.maybe_installed(name)}
+        written = installed | (names & also) if installed else set()
         if whole:
-            return names if installed | (names & also) == names else set()
-        return installed
+            return names if written == names else set()
+        return written
 
     monkeypatch.setattr(update, "update_wrote", wrote)
 

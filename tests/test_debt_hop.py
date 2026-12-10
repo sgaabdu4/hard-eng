@@ -9,6 +9,7 @@ from unittest import mock
 import debt
 import debt_change
 import debt_update
+import plans
 import pytest
 import update
 from conftest import commit, default_policy, git
@@ -733,6 +734,35 @@ def test_a_sole_update_that_changes_a_gate_entry_keeps_its_new_lines_for_ci(
     commit(project, "Record the old findings")
     run = debt_update.update_run(project, groups, "main")
     assert debt_update.judge_update(project, "main", (groups, run), found) == 0
+
+
+def test_the_release_s_names_take_one_diff_of_the_committed_paths(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gated(project, monkeypatch)
+    git(project, "switch", "-qc", "update1")
+    marked(project)
+    assert debt.record(project, GROUPS, *FOUND) == 0
+    commit(project, "record the update scan")
+    landed(project, "update1", "main")
+    git(project, "switch", "-qc", "update2")
+    install(project, "c" * 40)
+    pins(project, "2.0", "2.0")
+    (project / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["ALL"]\n')
+    commit(project, "Update Hard Eng beside a new lint rule")
+    diffs: list[tuple[str, ...]] = []
+    real = plans._git_output
+
+    def counted(root: Path, *args: str) -> str:
+        if args[:2] == ("diff", "--name-only"):
+            diffs.append(args)
+        return real(root, *args)
+
+    monkeypatch.setattr(plans, "_git_output", counted)
+    written = debt_change.release_written(project, "main")
+    assert ".hooks/tool_setup.py" in written
+    assert "pyproject.toml" not in written
+    assert len(diffs) == 1
 
 
 def test_a_branch_that_installed_the_same_release_with_no_finding_takes_main_s_record(
