@@ -56,10 +56,14 @@ def gate_table(text: str | None) -> dict[str, Gate]:
 
 
 def changed(gate: Gate, moved: set[str], files: set[str]) -> bool:
-    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed."""
+    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds."""
+    from hot_paths import SEMGREP_FOLDER
+
     if {tool_name(word) for word in gate["command"]} & moved:
         return True
     named = {part for word in gate["command"] for part in word.split("=")}
+    if gate.get("role") == "security":
+        named.add(SEMGREP_FOLDER)
     return any(
         name in named
         or any(f"{name}/".startswith(f"{word}/") for word in named - {"."})
