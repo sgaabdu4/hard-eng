@@ -172,7 +172,8 @@ def test_a_release_pr_that_carries_only_the_update_and_its_recording_passes(
         path.read_text().replace('{"version": 1', '{"version": 1, "pending": true')
     )
     commit(project, "update")
-    worked(project, 15, [(10, 0), (5, 0)], "record")
+    scheduled(project, 15, [(10, 0), (5, 0)])
+    commit(project, "record")
     debt.require_shrink(project, main)
     worked(project, 16, [(10, 0), (5, 0)], "too-many")
     with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
@@ -333,6 +334,42 @@ def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(project: Path) 
     )
     commit(project, "a script beside the bump")
     with pytest.raises(ValueError, match="at most 1 lines"):
+        debt.require_shrink(project, main)
+
+
+def test_a_mixed_update_counts_in_adopt_and_in_the_check(project: Path) -> None:
+    recorded(project, 10, 10, 0)
+    main = commit(project, "record")
+    git(project, "switch", "-qc", "work")
+    install(project, NEW)
+    (project / "work.txt").write_text("other work\n")
+    commit(project, "an update beside other work")
+    debt.require_shrink(project, main, full=False)
+    with pytest.raises(ValueError, match="at most 9 lines"):
+        debt.require_shrink(project, main)
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project)[0] == (10, 1)
+    debt.require_shrink(project, main)
+
+
+def test_an_update_recorded_before_other_work_counts_in_the_check(
+    project: Path,
+) -> None:
+    adopted(project)
+    main = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project, "c" * 40)
+    commit(project, "Update Hard Eng again")
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
+    group: Group = {"path": ".", "checks": [lint]}
+    assert (
+        debt.record(project, [group], {"./lint"}, {"./lint": "a.py:1:1: F1 bad\n"}) == 0
+    )
+    assert schedules(project) == [(2, 0), (1, 0)]
+    commit(project, "Record the old findings")
+    (project / "notes.txt").write_text("project work\n")
+    commit(project, "project work")
+    with pytest.raises(ValueError, match="Fix 1 more"):
         debt.require_shrink(project, main)
 
 
