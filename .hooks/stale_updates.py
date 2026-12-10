@@ -350,7 +350,6 @@ class Tidy:
         self.answers[kind][key] = time.time()
 
     def pulls(self, state: str, branch: str, field: str) -> list[object] | None:
-        base = ("--base", self.base) if state == "merged" else ()
         return tidy_gh(
             self.root,
             "pr",
@@ -361,7 +360,6 @@ class Tidy:
             state,
             "--head",
             branch,
-            *base,
             "--json",
             field,
         )
@@ -389,9 +387,11 @@ class Tidy:
             if mrs is not None and not found:
                 self.remember("unmerged", key)
             return found
-        pulls = self.pulls("merged", branch, "headRefOid")
+        pulls = self.pulls("merged", branch, "headRefOid,baseRefName")
         found = any(
-            isinstance(pull, dict) and pull.get("headRefOid") == head
+            isinstance(pull, dict)
+            and pull.get("headRefOid") == head
+            and pull.get("baseRefName") in self.protected
             for pull in pulls or []
         )
         if pulls is not None and not found:
@@ -717,7 +717,15 @@ class Tidy:
             except ITEM_ERRORS as error:
                 note(f"kept build folder of {record.get('worktree')}: {error}")
 
+    def remove_worktrees(self) -> None:
+        """Merged, clean, idle worktrees go first, so their branches can follow in the same run."""
+        from worktree_cleanup import tidy_worktrees
+
+        if count := tidy_worktrees(self.root, self.tip, self.pr_merged):
+            self.removed["worktrees"] += count
+
     def run(self) -> None:
+        self.remove_worktrees()
         self.remove_branches()
         self.trim_targets()
         expire_rescues(self.root, time.time())
@@ -750,7 +758,9 @@ def tidy(root: Path) -> None:
         result = root / RESULT_FILE
         result.parent.mkdir(parents=True, exist_ok=True)
         counts = ", ".join(
-            f"{removed[kind]} {kind}" for kind in ("branches", "build folders")
+            f"{removed[kind]} {kind}"
+            for kind in ("branches", "build folders", "worktrees")
+            if kind != "worktrees" or removed[kind]
         )
         with result.open("a") as out:
             out.write(f"Tidy: removed {counts} ({LOG_FILE}).\n")

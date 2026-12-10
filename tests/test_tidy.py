@@ -277,12 +277,12 @@ def test_tidy_deletes_rebase_and_squash_merged_branches(
     for name in ("rebased", "squashed", "parking"):
         age_branch(primary, name)
     age(primary)
-    answers = {"merged": {"squashed|main": [{"headRefOid": head}]}}
+    answers = {"merged": {"squashed|": [{"headRefOid": head, "baseRefName": "main"}]}}
     calls = fake_gh(tmp_path, monkeypatch, answers)
     session = linked(primary, "session")
     tidy(session)
     assert not {"rebased", "squashed"} & branches(primary)
-    assert "--base main" in calls.read_text()
+    assert "--base" not in calls.read_text()
 
 
 def test_tidy_keeps_branches_that_only_look_merged(
@@ -306,7 +306,9 @@ def test_tidy_keeps_branches_that_only_look_merged(
         age_branch(primary, name)
     age(primary)
     fake_gh(
-        tmp_path, monkeypatch, {"merged": {"elsewhere|release": [{"headRefOid": head}]}}
+        tmp_path,
+        monkeypatch,
+        {"merged": {"elsewhere|": [{"headRefOid": head, "baseRefName": "release"}]}},
     )
     session = linked(primary, "session")
     tidy(session)
