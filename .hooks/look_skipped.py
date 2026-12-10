@@ -29,12 +29,7 @@ def old_findings(
         digest
         for digest in {str(record["sha256"]) for record in flagged}
         if all(
-            untouched(
-                digest,
-                captures,
-                base,
-                cast(list[dict[str, object]], record["findings"]),
-            )
+            untouched(digest, captures, base, record)
             for record in flagged
             if str(record["sha256"]) == digest
         )
