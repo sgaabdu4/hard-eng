@@ -618,7 +618,7 @@ def record(
     update: bool = False,
 ) -> int:
     """An install, an update or the first PR after an update records what it finds; another PR only drops lines that are gone and counts itself."""
-    from debt_change import recording_base
+    from debt_change import UPDATE_ALONE, beside_other_work, recording_base
     from plans import default_branch_point
 
     base = default_branch_point(root)
@@ -641,6 +641,9 @@ def record(
         print(
             f"These checks must pass before adoption; fix them first: {', '.join(refused)}"
         )
+        return 1
+    if beside_other_work(root, base, before, updating, new):
+        print(UPDATE_ALONE)
         return 1
     new.schedules = recorded_schedules(root, base, new, before, head, updating)
     if base is None and head is not None:

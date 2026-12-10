@@ -56,15 +56,21 @@ def recording_base(
         raise ValueError(RECEIVED_MARK)
     if received is not None:
         return received, False
-    updating = update_change(root, base)
-    if (
-        before is None
+    return before, update_change(root, base)
+
+
+def beside_other_work(
+    root: Path, base: str | None, before: Record | None, updating: bool, new: Record
+) -> bool:
+    """A first record that holds lines, written in a change that holds other work beside the update; a scan that finds nothing writes no record, so the check has nothing to refuse."""
+    return bool(
+        base is not None
+        and before is None
         and updating
+        and new.lines()
         and git_file(root, base, SOURCE_FILE)
         and not sole_update(root, base)
-    ):
-        raise ValueError(UPDATE_ALONE)
-    return before, updating
+    )
 
 
 def dependency_bump(root: Path, base: str) -> bool:
