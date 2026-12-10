@@ -1,13 +1,27 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, problem, challenge and ship."""
 
 import time
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
 
+from project_files import PROBLEM_KINDS
+
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
+    problem = add_parser(
+        "problem",
+        help="Add or close an environment problem; the Stop hook and check show it until it is closed",
+    )
+    actions = problem.add_subparsers(dest="action", required=True)
+    adding = actions.add_parser("add", help="Record a problem that blocks the task")
+    adding.add_argument("kind", choices=PROBLEM_KINDS)
+    adding.add_argument("text")
+    adding.set_defaults(number=0)
+    closing = actions.add_parser("close", help="Close an open problem by its number")
+    closing.add_argument("number", type=int)
+    closing.set_defaults(kind="", text="")
     add_parser(
         "adopt", help="Record old findings or count this PR's fixes"
     ).add_argument(
@@ -193,6 +207,10 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
         return pr_text_command(root, args.pr, args.body_file, args.base)
     if (code := _deliver_service(root, args)) is not None:
         return code
+    if args.command == "problem":
+        from failures import problem_command
+
+        return problem_command(root, args.action, args.kind, args.text, args.number)
     if args.command == "gap-issue":
         from gap_issue import file_gap
 

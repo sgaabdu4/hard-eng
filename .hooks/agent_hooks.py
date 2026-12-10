@@ -13,7 +13,7 @@ from pathlib import Path
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from hook_launchers import project_hook
-from project_files import GIT_LISTING, keeping
+from project_files import GIT_LISTING, PROBLEMS_FILE, PROBLEMS_HEADER, keeping
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
@@ -711,6 +711,8 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
             signal.signal(signal.SIGTERM, previous)
         log.seek(0)
         text = log.read().decode("utf-8", errors="replace")
+        if PROBLEMS_HEADER in text:
+            text = text.partition(PROBLEMS_HEADER)[0]
         return returncode, text if returncode == 0 else failure_summary(text)
 
 
@@ -801,7 +803,15 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
         return paused
     seen: list[tuple[str, list[str]]] = []
     output = checked_session(root, payload, agent, seen)
-    return with_turn_problems(payload, output, root, seen[0] if seen else None)
+    output = with_turn_problems(payload, output, root, seen[0] if seen else None)
+    if not os.path.isfile(f"{root}/{PROBLEMS_FILE}"):
+        return output
+    from failures import problem_notice
+
+    shown = output.get("systemMessage")
+    if not (note := problem_notice(root).rstrip("\n")):
+        return output
+    return {**output, "systemMessage": f"{shown}\n{note}" if shown else note}
 
 
 def checked_session(

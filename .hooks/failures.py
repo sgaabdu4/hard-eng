@@ -122,6 +122,87 @@ def failure_context(root: Path, payload: dict[str, object]) -> str:
     )
 
 
+def problem_entries(lines: list[str]) -> list[dict[str, object]]:
+    """The entries of the problems file that parse; a line cut short by a crash is skipped."""
+    entries: list[dict[str, object]] = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return entries
+
+
+def still_open(entries: list[dict[str, object]]) -> list[dict[str, object]]:
+    closed = {entry.get("close") for entry in entries}
+    return [entry for entry in entries if "id" in entry and entry["id"] not in closed]
+
+
+def changed_problems(
+    root: Path, kind: str, text: str, number: int | None = None
+) -> int:
+    """Append one entry, or a close line for `number`, under a lock, so two agents never take one number."""
+    import fcntl
+
+    from project_files import PROBLEMS_FILE
+
+    path = root / PROBLEMS_FILE
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a+") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        file.seek(0)
+        entries = problem_entries(file.read().splitlines())
+        if number is not None:
+            if number not in {entry["id"] for entry in still_open(entries)}:
+                raise ValueError(f"no open problem {number}")
+            entry: dict[str, object] = {"close": number}
+        else:
+            ids = [entry["id"] for entry in entries if isinstance(entry.get("id"), int)]
+            number = 1 + max(ids, default=0)
+            entry = {"id": number, "kind": kind, "text": text}
+        file.write(json.dumps(entry) + "\n")
+    return number
+
+
+def add_problem(root: Path, kind: str, text: str) -> int:
+    return changed_problems(root, kind, text)
+
+
+def close_problem(root: Path, number: int) -> None:
+    changed_problems(root, "", "", number)
+
+
+def open_problems(root: Path) -> list[dict[str, object]]:
+    from project_files import PROBLEMS_FILE
+
+    try:
+        lines = (root / PROBLEMS_FILE).read_text().splitlines()
+    except OSError:
+        return []
+    return still_open(problem_entries(lines))
+
+
+def problem_notice(root: Path) -> str:
+    """The open problems under one header; empty when none is open."""
+    from project_files import PROBLEMS_HEADER
+
+    shown = open_problems(root)
+    rows = [f"  {entry['id']} [{entry['kind']}] {entry['text']}\n" for entry in shown]
+    return "".join([PROBLEMS_HEADER + "\n", *rows]) if rows else ""
+
+
+def problem_command(root: Path, action: str, kind: str, text: str, number: int) -> int:
+    if action == "close":
+        close_problem(root, number)
+        print(f"Closed problem {number}.")
+    else:
+        number = add_problem(root, kind, text)
+        print(f"Recorded problem {number}; close it with `problem close {number}`.")
+    return 0
+
+
 def main(root: Path = ROOT) -> int:
     try:
         payload = json.load(sys.stdin)
