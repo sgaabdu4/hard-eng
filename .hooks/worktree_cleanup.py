@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from tidy_guards import ITEM_ERRORS
+from tidy_guards import ITEM_ERRORS, RESCUE, rescue_stamp
 from worktree_merged import (
     LongLived,
     PullMerged,
@@ -160,8 +160,8 @@ def stop_stack(
 
 
 def busy_folders(run: Runner) -> list[Path] | None:
-    """The working folder of each running process this user can see, or None when `lsof` gives no answer."""
-    done = run(["lsof", "-a", "-d", "cwd", "-F", "n"], Path.cwd())
+    """The working folder or open file of each running process this user can see, or None when `lsof` gives no answer."""
+    done = run(["lsof", "-n", "-P", "-w", "-F", "n"], Path.cwd())
     folders = [Path(line[1:]) for line in done.out.splitlines() if line[:2] == "n/"]
     return folders or None
 
@@ -308,12 +308,13 @@ def plan_tidy(
     pinned = set(used)
     busy = busy_folders(run) if others else []
     scratch = Scratch(coordinator)
+    moment = now or time.time()
     judge = Judge(
         coordinator,
         long_lived(coordinator, base, run),
         busy or [],
         run,
-        now or time.time(),
+        moment,
         scratch,
         pull_merged,
     )
@@ -343,10 +344,12 @@ def plan_tidy(
             continue
         stays.remove(path)
         pinned |= pins(path)
+        head = run(["git", "rev-parse", "HEAD"], path).out.strip()
+        rescue = ["git", "update-ref", f"{RESCUE}/{rescue_stamp(moment)}/{head}", head]
         actions.append(
             Action(
                 f"merged worktree {path}",
-                [*stack, removal_command(path, run)],
+                [*stack, rescue, removal_command(path, run)],
                 _fresh(path, run),
             )
         )
