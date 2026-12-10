@@ -294,8 +294,9 @@ def plan_tidy(
     now: float | None = None,
     used: frozenset[str] = frozenset(),
     pull_merged: PullMerged | None = None,
+    images: bool = True,
 ) -> Plan:
-    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, and `pull_merged` tells whether the forge merged a pull request with that head."""
+    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, `pull_merged` tells whether the forge merged a pull request with that head, and the sweep that runs with no ship step plans no images."""
     from ship_actions import worktrees
 
     records = worktrees(coordinator)
@@ -360,6 +361,8 @@ def plan_tidy(
             )
         )
     scratch.close()
+    if not images:
+        return Plan(actions, kept)
     try:
         image_actions, limits = image_plan(main, stays, pinned, base, run)
     except ValueError as error:
@@ -490,7 +493,7 @@ def tidy_worktrees(
     coordinator: Path, base: str, pull_merged: PullMerged | None = None
 ) -> int:
     """Remove the merged worktrees and print each removal and each kept item; returns how many went."""
-    plan = plan_tidy(coordinator, base, pull_merged=pull_merged)
+    plan = plan_tidy(coordinator, base, pull_merged=pull_merged, images=False)
     lines = apply_plan(plan, coordinator)
     for line in lines:
         print(line, file=sys.stderr, flush=True)
