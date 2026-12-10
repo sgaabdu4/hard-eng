@@ -13,7 +13,7 @@ from pathlib import Path
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from hook_launchers import project_hook
-from project_files import GIT_LISTING, PROBLEMS_FILE, PROBLEMS_HEADER, keeping
+from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
@@ -804,13 +804,9 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
     seen: list[tuple[str, list[str]]] = []
     output = checked_session(root, payload, agent, seen)
     output = with_turn_problems(payload, output, root, seen[0] if seen else None)
-    if not os.path.isfile(f"{root}/{PROBLEMS_FILE}"):
+    if not (note := problem_note(root).rstrip("\n")):
         return output
-    from failures import problem_notice
-
     shown = output.get("systemMessage")
-    if not (note := problem_notice(root).rstrip("\n")):
-        return output
     return {**output, "systemMessage": f"{shown}\n{note}" if shown else note}
 
 

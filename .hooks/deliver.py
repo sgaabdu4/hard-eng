@@ -181,6 +181,18 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
     return None
 
 
+def _deliver_problem(root: Path, args: Namespace) -> int | None:
+    if args.command == "problem":
+        from failures import problem_command
+
+        return problem_command(root, args.action, args.words)
+    if args.command == "gap-issue":
+        from gap_issue import file_gap
+
+        return file_gap(root, args.text)
+    return None
+
+
 def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
     if args.command == "adopt":
         from process_group import drop_git_location
@@ -199,14 +211,8 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
         return pr_text_command(root, args.pr, args.body_file, args.base)
     if (code := _deliver_service(root, args)) is not None:
         return code
-    if args.command == "problem":
-        from failures import problem_command
-
-        return problem_command(root, args.action, args.words)
-    if args.command == "gap-issue":
-        from gap_issue import file_gap
-
-        return file_gap(root, args.text)
+    if (code := _deliver_problem(root, args)) is not None:
+        return code
     if args.command == "challenge":
         from challenge_host import host_review
 
