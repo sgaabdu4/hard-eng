@@ -1,0 +1,29 @@
+"""A worktree counts as merged when a long-lived branch holds all of its changes, whatever the merge shape; any work that no long-lived branch holds keeps it."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from conftest import git
+from worktree_cleanup import apply_plan
+from worktree_repos import (
+    idle,
+    plan_for,
+    project,
+    removed,
+    runner,
+    worktree,
+)
+
+
+def test_a_worktree_with_no_own_commits_is_removed(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    fresh = worktree(main, "fresh", change=None)
+    idle(fresh)
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == [f"merged worktree {fresh}"]
+    assert (
+        apply_plan(plan, main, runner())[0]
+        == f"Cleanup removed merged worktree {fresh}"
+    )
+    assert not fresh.exists()
