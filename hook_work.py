@@ -20,6 +20,12 @@ from typing import NamedTuple
 
 OWNED = (".hooks", ".agents")
 GITLINK = "160000"
+SOURCE_MARKER = ".hooks/hard-eng-source.json"
+UPDATE_NOT_MEASURED = (
+    f"  the background update start was not measured: the copy has no {SOURCE_MARKER}, "
+    "and with it the session would call api.github.com and clone from GitHub, "
+    "which makes the count slow and different on each run"
+)
 CRASH = "Traceback (most recent call last):"
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
 
@@ -410,7 +416,7 @@ def alive(marker: Path) -> bool:
 
 
 def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
-    """A hook may leave a process running after it ends, such as the background update of a session start; its work is the hook's work, so wait for it."""
+    """A hook may leave a process running after it ends; its work is the hook's work, so wait for it."""
     deadline = time.monotonic() + seconds
     while any(alive(marker) for marker in folder.glob("*.live")):
         if time.monotonic() > deadline:
@@ -769,6 +775,7 @@ def main(argv: list[str]) -> int:
         branch = case_branch(case, args.case_base)
         case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
         measured: dict[str, Measured] = {}
+        unmeasured: set[str] = set()
         with scratch_folder() as scratch:
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
@@ -776,6 +783,8 @@ def main(argv: list[str]) -> int:
                 extract_tree(source, commits[side], scratch / f"{side}-tree")
             for name in names:
                 clones = prepare(name, case, scratch, branch, case_base, case_head)
+                if name == "session" and not (clones["base"].path / SOURCE_MARKER).exists():
+                    unmeasured.add(name)
                 measured[name] = measure(
                     clones, args.samples, args.runs, args.count_runs
                 )
@@ -787,6 +796,8 @@ def main(argv: list[str]) -> int:
     )
     for name in names:
         print("\n".join(count_lines(name, measured[name])))
+        if name in unmeasured:
+            print(UPDATE_NOT_MEASURED)
     print(
         "CPU ms, one line for each run (counts above judge the work; CPU judges the time)"
     )
