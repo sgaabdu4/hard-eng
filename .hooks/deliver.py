@@ -5,6 +5,29 @@ from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
 
+DELIVER_COMMANDS = frozenset(
+    {
+        "adopt",
+        "bloat-audit",
+        "bug-audit",
+        "challenge",
+        "env-config",
+        "local-stack",
+        "ship",
+        "gap-issue",
+        "ci-usage",
+        "hot-paths",
+        "live-change",
+        "tool-pins",
+        "shard-times",
+        "pr-text",
+        "text-walls",
+        "ui-library",
+        "e2e-cleanup",
+        "e2e-tag",
+    }
+)
+
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
