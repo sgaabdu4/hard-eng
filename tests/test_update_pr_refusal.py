@@ -464,14 +464,20 @@ def fixed_on_the_update_branch(
     return work, remote, meet_the_rule(work, monkeypatch)
 
 
-def test_a_fix_on_the_update_branch_is_pushed_and_merged_by_update_pr(
+def test_a_fix_on_the_base_branch_lets_update_pr_push_and_merge_the_update(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    work, remote, fake = fixed_on_the_update_branch(release, monkeypatch)
+    target, remote, _ = refused_tip(release, monkeypatch)
+    assert update_runner.apply_update(target) == 0
+    drop_push_hook(target)
+    fake = meet_the_rule(target, monkeypatch)
+    git(target, "push", "-q", "origin", "main")
+    assert update_runner.apply_update(target) == 0
+    drop_push_hook(target)
     branch = update_runner.UPDATE_BRANCH
 
-    assert update_pr.publish(work) == 0
-    tip = git(work, "rev-parse", branch)
+    assert update_pr.publish(target) == 0
+    tip = git(target, "rev-parse", branch)
     assert git(remote, "rev-parse", branch) == tip
     merges = [call for call in fake.calls if call[:2] == ("pr", "merge")]
     assert len(merges) == 1

@@ -17,6 +17,7 @@ from conftest import git
 from debt import Record
 from gate_config import DEBT_FILE, Gate, Group
 from test_basic_mode import no_provisioning
+from test_debt_schedule import made_up_release
 from test_debt_update import answers, ci_update, made_up
 from test_shards import LOG_HOOKS, log_lines, pytest_group, serve, shard_gate
 
@@ -85,6 +86,7 @@ def update_project(
         json.dumps({"packages": groups, "shared": []})
     )
     (root / DEBT_FILE).unlink()
+    made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
     monkeypatch.setattr(update, "check_scaffold_update", answers(proven))
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)

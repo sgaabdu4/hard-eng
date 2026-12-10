@@ -767,16 +767,13 @@ def git_file(root: Path, base: str, name: str) -> str | None:
 
 
 def sole_update(root: Path, base: str) -> bool:
-    """The committed change holds the Hard Eng update and nothing else, so it counts no PR; a file a gate rewrote in the tree is no part of it."""
-    from local_edits import setup_may_write
+    """The committed change holds only what the verified update wrote, besides the debt file, so it counts no PR; a file a gate rewrote in the tree is no part of it."""
+    from debt_change import update_alone
     from plans import _git_output
-    from update import maybe_installed
 
-    names = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
-    return all(
-        name == DEBT_FILE or maybe_installed(name) or setup_may_write(name)
-        for name in names.splitlines()
-    )
+    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
+    names = set(diff.splitlines()) - {DEBT_FILE}
+    return not names or update_alone(root, base, names)
 
 
 def judged_update(root: Path, base: str) -> bool:

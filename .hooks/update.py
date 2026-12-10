@@ -757,6 +757,7 @@ def update(root: Path, repair: bool = False, *, remember: Path | None = None) ->
         if repair or local_generation(root):
             return repair_installation(root, previous)
         return repair_current_hook(root, previous)
+    source_trees.VERIFIED.add(revision)
     attempt = update_attempt(current_head(root), revision) if remember else None
     if attempt is not None and remember and (known := known_failure(remember, attempt)):
         return known
@@ -966,8 +967,9 @@ def update_wrote(
     found: tuple[str, str],
     *,
     whole: bool = False,
+    known: bool = False,
 ) -> set[str]:
-    """The names the verified update wrote, release files and setup edits; whole: all or none, and a refusal raises."""
+    """The names the verified update wrote, release files and setup edits; whole: all or none, and a refusal raises; known: a proof that could not finish raises too."""
     from ci_setup import setup_written
     from local_edits import setup_may_write
 
@@ -984,9 +986,7 @@ def update_wrote(
             return set()
 
     try:
-        if not keep(
-            "references", ("verified", found[0]), lambda: verified_revision(found[0])
-        ):
+        if not source_trees.verified(found[0], verified_revision):
             raise ValueError(UNVERIFIED)
         if whole and rest and setup_wrote() != rest:
             return set()
@@ -994,7 +994,7 @@ def update_wrote(
             return set()
         return names if whole or not rest else installed | setup_wrote()
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
-        if whole and not isinstance(error, UNPROVEN):
+        if known or (whole and not isinstance(error, UNPROVEN)):
             raise
         source_trees.tell_unproven(error)
         return set()

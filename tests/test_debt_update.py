@@ -327,6 +327,7 @@ def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed
         config["shared"][0]["command"].append("moved")
         (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
         git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
+        made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     assert runner.adopt(update=True) == 0

@@ -220,11 +220,16 @@ def impact_outputs(
     from ci_setup import impact_tools, push_base, require_ci_base
     from dependency_graph import DOCS_ROLES
     from gate_config import affected_groups, parse_config
+    from project_files import keeping
 
     require_ci_base(base, root)
     base = push_base(root, base) or base
     done = False
-    with redirect_stdout(sys.stderr), suppress(OSError, subprocess.SubprocessError):
+    with (
+        redirect_stdout(sys.stderr),
+        suppress(OSError, subprocess.SubprocessError),
+        keeping("references", "listings"),
+    ):
         done = proven(base, judge=None)
         if done and not str(shard).isdecimal():
             from debt import judged_update
