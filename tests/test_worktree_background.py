@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -44,9 +45,10 @@ def shipment(root: Path) -> Shipment:
     )
 
 
-def test_ship_merge_starts_the_tidy_in_the_background(
-    primary: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def ship_merge_with(
+    primary: Path, monkeypatch: pytest.MonkeyPatch, merge: Callable[..., Shipment]
+) -> list[Path]:
+    """The merge stage of `ship` with its proof steps stubbed and the given merge; returns the roots that the tidy start received."""
     started: list[Path] = []
     found = shipment(primary)
 
@@ -56,14 +58,21 @@ def test_ship_merge_starts_the_tidy_in_the_background(
     def no_notice(*_: object) -> None:
         return None
 
-    def merged(*_: object) -> Shipment:
-        return found
-
     monkeypatch.setattr(ship_actions, "stage_proof", proven)
     monkeypatch.setattr(ship_actions, "freshness_notice", no_notice)
     monkeypatch.setattr(ship_actions, "pass_review", no_notice)
-    monkeypatch.setattr(ship_actions, "merge", merged)
+    monkeypatch.setattr(ship_actions, "merge", merge)
     monkeypatch.setattr(update_runner, "start_tidy", started.append)
+    return started
+
+
+def test_ship_merge_starts_the_tidy_in_the_background(
+    primary: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def merged(*_: object) -> Shipment:
+        return shipment(primary)
+
+    started = ship_merge_with(primary, monkeypatch, merged)
     assert ship_actions.run(primary, None, URL, "merge", None, "rebase") == 0
     assert started == [primary.resolve()]
 
@@ -71,23 +80,10 @@ def test_ship_merge_starts_the_tidy_in_the_background(
 def test_ship_merge_starts_the_tidy_when_the_proof_of_the_merge_is_still_pending(
     primary: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    started: list[Path] = []
-    found = shipment(primary)
-
-    def proven(*_: object) -> tuple[Shipment, bool]:
-        return found, False
-
-    def no_notice(*_: object) -> None:
-        return None
-
     def pending(*_: object) -> Shipment:
         raise ShippingError("the checks of the base branch have not finished")
 
-    monkeypatch.setattr(ship_actions, "stage_proof", proven)
-    monkeypatch.setattr(ship_actions, "freshness_notice", no_notice)
-    monkeypatch.setattr(ship_actions, "pass_review", no_notice)
-    monkeypatch.setattr(ship_actions, "merge", pending)
-    monkeypatch.setattr(update_runner, "start_tidy", started.append)
+    started = ship_merge_with(primary, monkeypatch, pending)
     with pytest.raises(ShippingError):
         ship_actions.run(primary, None, URL, "merge", None, "rebase")
     assert started == [primary.resolve()]

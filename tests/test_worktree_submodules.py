@@ -31,6 +31,14 @@ def merged_with_part(tmp_path: Path) -> tuple[Path, Path, str]:
     return main, task, base
 
 
+def signed_part(task: Path) -> Path:
+    """The submodule of the task, with a committer so that a test can commit in it."""
+    part = task / "part"
+    git(part, "config", "user.name", "Fixture")
+    git(part, "config", "user.email", "fixture@example.invalid")
+    return part
+
+
 def test_a_clean_submodule_worktree_is_removed(tmp_path: Path) -> None:
     main, task, base = merged_with_part(tmp_path)
     plan = plan_for(main, base)
@@ -67,9 +75,7 @@ def test_a_submodule_with_work_keeps_the_worktree(tmp_path: Path) -> None:
 
 def test_a_submodule_with_a_local_commit_keeps_the_worktree(tmp_path: Path) -> None:
     main, task, base = merged_with_part(tmp_path)
-    part = task / "part"
-    git(part, "config", "user.name", "Fixture")
-    git(part, "config", "user.email", "fixture@example.invalid")
+    part = signed_part(task)
     (part / "new.txt").write_text("new\n")
     git(part, "switch", "-qc", "local")
     commit(part, "a commit that no remote has")
@@ -110,9 +116,7 @@ def test_a_submodule_commit_that_only_its_log_names_keeps_the_worktree(
     tmp_path: Path,
 ) -> None:
     main, task, base = merged_with_part(tmp_path)
-    part = task / "part"
-    git(part, "config", "user.name", "Fixture")
-    git(part, "config", "user.email", "fixture@example.invalid")
+    part = signed_part(task)
     (part / "new.txt").write_text("new\n")
     commit(part, "a detached commit that nothing names")
     git(task, *ALLOW, "submodule", "update", "-q")
@@ -126,9 +130,7 @@ def test_a_deinitialized_submodule_that_keeps_a_stash_keeps_the_worktree(
     tmp_path: Path,
 ) -> None:
     main, task, base = merged_with_part(tmp_path)
-    part = task / "part"
-    git(part, "config", "user.name", "Fixture")
-    git(part, "config", "user.email", "fixture@example.invalid")
+    part = signed_part(task)
     (part / "part.txt").write_text("stashed work\n")
     git(part, "stash", "push", "-q")
     git(task, "submodule", "deinit", "-q", "part")
