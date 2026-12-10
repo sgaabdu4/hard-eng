@@ -5,7 +5,6 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from challenge import branch_reflog, git_text
-from challenge_tree import trees_of
 from look_records import on_branch
 from project_files import keep
 
@@ -78,6 +77,8 @@ def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:
         return set()
     known: dict[str, str] = keep("run", ("trees", str(root), head), dict)
     if asking := sorted((wanted | {head}) - known.keys()):
+        from challenge_tree import trees_of
+
         known.update(trees_of(root, asking))
         if lost := [commit for commit in asking if commit not in known]:
             stored = stored_trees(root)
