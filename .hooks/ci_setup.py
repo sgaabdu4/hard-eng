@@ -997,4 +997,4 @@ def configure_github_ci(
     old = ".github/workflows/hard-eng-bump.yml"
     file = root / old
     ours = file.is_file() and file.resolve() == root.resolve() / old
-    return [old] if ours and "Hard Eng dependency bump" in file.read_text() else []
+    return [old] if ours and "dependency_bump.py publish" in file.read_text() else []
