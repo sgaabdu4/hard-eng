@@ -420,13 +420,15 @@ def test_local_complete_check_validates_unchanged_pair_when_dirty_and_skips_in_c
     write_pair(root, base, head)
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
 
-    for side in ("before", "after"):
+    for side, accepted in (("before", True), ("after", False)):
         write_pair(root, base, head)
         for path in (root / ".hard-eng/browser").glob(f"{side}-*.json"):
             data = json.loads(path.read_text())
             data["findings"] = [{"rule": "tap-size", "at": "btn"}]
             path.write_text(json.dumps(data))
-        assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+        problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+        assert (problem is None) is accepted
+        assert accepted or (problem is not None and "did not record" in problem)
 
     write_pair(root, base, head, after_dirty=True)
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")

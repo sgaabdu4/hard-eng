@@ -6,6 +6,7 @@ import pytest
 import ui_proof
 from conftest import git
 from test_capture_freshness import change, ui_repo, write_capture
+from test_look_fail_fast import NEW_FINDINGS
 from test_ui_quality import UNCHANGED_UX
 
 TOO_SMALL: list[dict[str, object]] = [{"rule": "text-size", "at": "DD-48230"}]
@@ -30,6 +31,20 @@ def test_an_unchanged_pair_with_the_old_findings_of_its_base_is_accepted(
 ) -> None:
     root, base, head = swapped(tmp_path, TOO_SMALL)
     assert ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base) is None
+
+
+@pytest.mark.parametrize("new", NEW_FINDINGS)
+def test_an_unchanged_pair_whose_after_has_a_finding_that_its_before_did_not_record_is_refused(
+    tmp_path: Path, new: dict[str, object]
+) -> None:
+    root = ui_repo(tmp_path)
+    base = git(root, "rev-parse", "HEAD")
+    write_capture(root, "before", TOO_SMALL, image=same)
+    change(root, {"src/App.tsx": "export const App = () => <p>Same</p>;\n"})
+    write_capture(root, "after", [*TOO_SMALL, new], image=same)
+    head = git(root, "rev-parse", "HEAD")
+    problem = ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
+    assert problem is not None and "did not record" in problem
 
 
 def test_an_unchanged_pair_whose_before_is_not_a_clean_capture_is_refused(
