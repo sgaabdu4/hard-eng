@@ -309,6 +309,33 @@ def test_the_tenth_pr_removes_the_file(project: Path) -> None:
     debt.require_shrink(project, base)
 
 
+def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(project: Path) -> None:
+    manifest = project / "package.json"
+    manifest.write_text('{"dependencies": {"left-pad": "1.0.0"}}\n')
+    adopted(project)
+    main = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "bump")
+    manifest.write_text('{"dependencies": {"left-pad": "1.0.1"}}\n')
+    commit(project, "bump left-pad")
+    debt.require_shrink(project, main)
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 0)]
+    debt.require_shrink(project, main)
+    kept = (project / debt.DEBT_FILE).read_text()
+    grown = json.loads(kept)
+    grown["rules"][MARKER]["ghost.py:N holds a TODO marker"] = 1
+    (project / debt.DEBT_FILE).write_text(json.dumps(grown))
+    with pytest.raises(ValueError, match="grew for rule HE-COMMENT-LINES"):
+        debt.require_shrink(project, main)
+    (project / debt.DEBT_FILE).write_text(kept)
+    manifest.write_text(
+        '{"scripts": {"x": "y"}, "dependencies": {"left-pad": "1.0.1"}}\n'
+    )
+    commit(project, "a script beside the bump")
+    with pytest.raises(ValueError, match="at most 1 lines"):
+        debt.require_shrink(project, main)
+
+
 def test_an_update_during_the_schedule_starts_a_schedule_for_its_lines(
     project: Path,
 ) -> None:
