@@ -10,7 +10,7 @@ Journeys: N/A — no product user journey; these are Hard Eng command lines, a h
 ## Sources + coverage
 
 Sources: hard-eng issue #1133, read in full (it has no comments); the task owner's messages, word for word in `owner-messages.txt` in the task scratch folder (message 1 is the brief, and message 2 holds the decisions on the second reader's report), read in full; the second reader's report that message 2 names, read in full; the common builder rules, read in full
-Reviewer: Pending — the task owner starts the second reader on this plan before code.
+Reviewer: second reader returned Not ready, 21 items, all repaired at `aee93973f`; the task owner checked the repair diff.
 Deliverables: None
 
 - #1133 item 3, long Hard Eng commands (`check`, `challenge`, the test gate) print the elapsed time against their limit: In scope — A gate's PASS and FAIL lines print the elapsed time and the limit that stops the gate
@@ -76,7 +76,7 @@ Single source: the gate limit is `gate_times.gate_limit`, which `run_gate` passe
 
 ## Decisions + authorization
 
-Blockers: Reviewer: Pending — the second reader has not run; the common builder rules give the task owner the start of the second reader, so this builder starts none. Will the task owner start the second reader on this plan and its three sources?
+Blockers: the task owner's word to set Ready — message 2 says the task owner checks the repair diff at `aee93973f` and gives the word. Will the task owner give the word to set this plan Ready?
 Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); task owner message 1 scopes the work to #1133 items 3, 4 and 5
 
