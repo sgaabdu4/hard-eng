@@ -151,6 +151,23 @@ def test_the_stop_message_shows_a_problem_once(repository: Path) -> None:
     assert json.dumps(output).count("the staging account is locked") == 1
 
 
+def test_the_stop_message_keeps_a_refusal_printed_after_the_problems(
+    repository: Path,
+) -> None:
+    failures.add_problem(repository, "blocked", "the staging account is locked")
+    install_check(
+        repository,
+        f"print({failures.problem_notice(repository)!r})\n"
+        "print('Hard Eng: repository changes need an applicable PLAN.md')\n"
+        "raise SystemExit(1)\n",
+    )
+    assert agent_hooks.record_session(repository, {"session_id": "refused"})
+    (repository / "work.py").write_text("value = 1\n")
+    output = json.dumps(agent_hooks.completion(repository, {"session_id": "refused"}))
+    assert "repository changes need an applicable PLAN.md" in output
+    assert output.count("the staging account is locked") == 1
+
+
 def test_check_prints_open_problems(
     runner: ModuleType,
     capsys: pytest.CaptureFixture[str],
