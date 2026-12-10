@@ -177,11 +177,11 @@ def update_alone(root: Path, base: str, names: set[str]) -> bool:
     def wrote() -> bool:
         try:
             written = update_wrote(root, base, names, found, whole=True, known=True)
-        except UNPROVEN as error:
-            raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
         except (ValueError, TypeError) as error:
             tell_unproven(error)
             return False
+        except UNPROVEN as error:
+            raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
         return written == names
 
     key = ("update_alone", str(root), base, *found, *sorted(names))
