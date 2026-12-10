@@ -5,23 +5,15 @@ from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
 
-from project_files import PROBLEM_KINDS
-
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
     problem = add_parser(
         "problem",
-        help="Add or close an environment problem; the Stop hook and check show it until it is closed",
+        help="`problem add <kind> <text>` records an environment problem that the Stop hook and check show; `problem close <number>` closes it",
     )
-    actions = problem.add_subparsers(dest="action", required=True)
-    adding = actions.add_parser("add", help="Record a problem that blocks the task")
-    adding.add_argument("kind", choices=PROBLEM_KINDS)
-    adding.add_argument("text")
-    adding.set_defaults(number=0)
-    closing = actions.add_parser("close", help="Close an open problem by its number")
-    closing.add_argument("number", type=int)
-    closing.set_defaults(kind="", text="")
+    problem.add_argument("action", choices=("add", "close"))
+    problem.add_argument("words", nargs="+")
     add_parser(
         "adopt", help="Record old findings or count this PR's fixes"
     ).add_argument(
@@ -210,7 +202,7 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
     if args.command == "problem":
         from failures import problem_command
 
-        return problem_command(root, args.action, args.kind, args.text, args.number)
+        return problem_command(root, args.action, args.words)
     if args.command == "gap-issue":
         from gap_issue import file_gap
 

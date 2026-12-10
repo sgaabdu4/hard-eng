@@ -28,8 +28,9 @@ DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:\s*")
 DEFINITION_END = re.compile(r"""(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*""")
 ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
 ELSEWHERE = re.compile(r"(?!file:)[a-z][a-z0-9+.-]*:|#", re.IGNORECASE)
+RULE_FILES_ID = "HE-LEAN-RULE-FILES"
 RULE_FILES_HEADER = (
-    "HE-LEAN-RULE-FILES: A rule file loads whole into every session: keep the rules for every "
+    f"{RULE_FILES_ID}: A rule file loads whole into every session: keep the rules for every "
     "task, give each topic one route (`<when to read it> → [topic](path)`) and move its detail "
     "to the file that the route links; never suppress it."
 )
@@ -239,7 +240,7 @@ def rule_file_hits(root: Path, names: list[str]) -> list[str]:
 
 
 INSTRUCTION_HEADER = (
-    "HE-LEAN-RULE-FILES: An added line of an instruction file holds a form that current "
+    f"{RULE_FILES_ID}: An added line of an instruction file holds a form that current "
     "models over-apply: write the rule plainly, with when it applies and why, or delete the "
     "line; never suppress it."
 )
