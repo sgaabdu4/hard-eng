@@ -666,6 +666,16 @@ def held_from(
     return found if found else ({}, set())
 
 
+def announce_carry(
+    base: dict[str, object], head: str, tree: str, covered: set[str]
+) -> None:
+    """Name the earlier commit with the tree of this head when its record holds images back."""
+    if covered and (source := base.get("head")) != head and base.get("tree") == tree:
+        print(
+            f"Hard Eng: look: carried across an equal tree from {source}: the code is the same."
+        )
+
+
 def rerun_refusal(
     root: Path, head: str, digests: list[str], kept: dict[str, object]
 ) -> int:
@@ -796,6 +806,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     ):
         return rerun_refusal(root, head, digests, kept)
     covered = set() if args.all else covered
+    announce_carry(base, head, tree, covered)
     pending = [i for i, d in zip(images, digests, strict=True) if d not in covered]
     if pending and not args.all:
         notice = changed_input(
