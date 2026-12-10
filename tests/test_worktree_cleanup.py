@@ -282,7 +282,7 @@ def test_only_a_merged_idle_clean_worktree_goes(tmp_path: Path) -> None:
     )
 
 
-def test_a_worktree_with_submodules_stays_with_its_stack_and_gits_reason(
+def test_a_worktree_with_clean_submodules_goes_with_its_stack(
     tmp_path: Path,
 ) -> None:
     module = tmp_path / "module"
@@ -310,14 +310,17 @@ def test_a_worktree_with_submodules_stays_with_its_stack_and_gits_reason(
     docker.busy = [tmp_path / "elsewhere"]
     docker.stack(TASK_NAME, done)
     plan = plan_tidy(main, base, docker.run, NOW)
-    assert plan.actions == []
-    refusal = "working trees containing submodules cannot be moved or removed"
-    assert f"{done}: git refuses to remove it: {refusal}" in plan.kept
+    assert [action.what for action in plan.actions] == [f"merged worktree {done}"]
+    assert plan.actions[0].commands[-1] == [
+        "git",
+        "worktree",
+        "remove",
+        "--force",
+        str(done),
+    ]
     apply_plan(plan, main, docker.run)
-    assert (done / "part/part.txt").is_file()
-    assert all(
-        len(docker.objects[kind]) == 1 for kind in ("container", "volume", "network")
-    )
+    assert not done.exists()
+    assert all(not docker.objects[kind] for kind in ("container", "volume", "network"))
 
 
 def test_no_lsof_answer_keeps_every_other_worktree(tmp_path: Path) -> None:
