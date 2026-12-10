@@ -1,8 +1,6 @@
 # Old findings fail nothing on an unchanged picture, and an equal tree keeps its records
 
 Status: Draft
-Hotfix: "fix all issues" — the task owner, brief for #1103 and #1101 (9 Dec)
-Follow-up: None — both causes are fixed at their owners; the capture-record tree id is a Proposal row below.
 
 ## Outcome + scope
 
