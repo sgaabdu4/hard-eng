@@ -11,6 +11,19 @@ from test_look_proof_kinds import captures, prompt_of, stored
 
 project = pytest.fixture(look_project)
 TOO_SMALL: list[dict[str, object]] = [{"rule": "text-size", "at": "DD-48230"}]
+NEW_FINDINGS = [
+    pytest.param(
+        {"rule": "label", "at": "button.save", "check": "button-name"},
+        id="a removed aria-label",
+    ),
+    pytest.param(
+        {"rule": "heading-hierarchy", "at": "h3.title", "px": 18, "weight": 600},
+        id="a changed heading level",
+    ),
+    pytest.param(
+        {"rule": "text-size", "at": "DD-99999"}, id="the same rule on another element"
+    ),
+]
 
 
 def entries(record: dict[str, object]) -> dict[str, dict[str, object]]:
@@ -189,9 +202,13 @@ def test_only_a_finished_reviewer_read_replaces_the_timed_look_run(
 
 
 def old_pages(
-    project: Path, found: list[dict[str, object]], *, base: bool = True
+    project: Path,
+    found: list[dict[str, object]],
+    *,
+    base: bool = True,
+    recorded: list[dict[str, object]] | None = None,
 ) -> list[Path]:
-    """The three pages of `captures` with these findings at the head, and, when `base`, byte-equal copies captured from the clean branch point."""
+    """The three pages of `captures` with these findings at the head, and, when `base`, byte-equal copies captured from the clean branch point with `recorded` as their findings, or these findings when `recorded` is None."""
     from test_look_ends import branch_off
 
     branch_off(project)
@@ -200,7 +217,9 @@ def old_pages(
         for image, width in zip(images, (390, 768, 1280), strict=True):
             before = image.with_name(f"before-{width}.png")
             before.write_bytes(image.read_bytes())
-            ui_measure.write_record(project, before, width, found, "/home")
+            ui_measure.write_record(
+                project, before, width, found if recorded is None else recorded, "/home"
+            )
     next_head(project)
     capture_all(project, images, found)
     return images
@@ -222,6 +241,14 @@ def test_a_picture_with_old_findings_and_the_bytes_of_a_base_capture_gets_a_read
     from test_look_full_read import look_problem_at
 
     assert look_problem_at(project, images, str(record["head"])) is None
+
+
+@pytest.mark.parametrize("new", NEW_FINDINGS)
+def test_a_picture_with_a_finding_that_its_base_capture_did_not_record_still_fails(
+    tmp_path: Path, project: Path, new: dict[str, object]
+) -> None:
+    images = old_pages(project, [*TOO_SMALL, new], recorded=TOO_SMALL)
+    assert_none_read(tmp_path, project, images)
 
 
 def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
