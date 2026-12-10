@@ -441,23 +441,34 @@ def test_update_pr_refuses_to_push_an_update_tip_its_release_cannot_load(
     assert git(remote, "branch", "--list", update_runner.UPDATE_BRANCH) == ""
 
 
-def test_a_fix_on_the_update_branch_is_pushed_and_merged_by_update_pr(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target, remote, _ = refused_tip(release, monkeypatch)
-    assert update_runner.apply_update(target) == 0
-    drop_push_hook(target)
-    branch = update_runner.UPDATE_BRANCH
-    work = target.parent / "fix"
-    git(target, "worktree", "add", "-q", str(work), branch)
-    gates = work / GATES_FILE
+def meet_the_rule(root: Path, monkeypatch: pytest.MonkeyPatch) -> GreenGh:
+    gates = root / GATES_FILE
     config = json.loads(gates.read_text())
     config["shared"][-1]["command"] = ["trivy", "config", "."]
     gates.write_text(json.dumps(config))
-    git(work, "commit", "-qam", "meet the new rule")
+    git(root, "commit", "-qam", "meet the new rule")
     fake = GreenGh()
     monkeypatch.setattr(update_pr, "gh", fake)
     monkeypatch.setattr("shipping.gh", fake)
+    return fake
+
+
+def fixed_on_the_update_branch(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, GreenGh]:
+    target, remote, _ = refused_tip(release, monkeypatch)
+    assert update_runner.apply_update(target) == 0
+    drop_push_hook(target)
+    work = target.parent / "fix"
+    git(target, "worktree", "add", "-q", str(work), update_runner.UPDATE_BRANCH)
+    return work, remote, meet_the_rule(work, monkeypatch)
+
+
+def test_a_fix_on_the_update_branch_is_pushed_and_merged_by_update_pr(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, remote, fake = fixed_on_the_update_branch(release, monkeypatch)
+    branch = update_runner.UPDATE_BRANCH
 
     assert update_pr.publish(work) == 0
     tip = git(work, "rev-parse", branch)
@@ -465,6 +476,18 @@ def test_a_fix_on_the_update_branch_is_pushed_and_merged_by_update_pr(
     merges = [call for call in fake.calls if call[:2] == ("pr", "merge")]
     assert len(merges) == 1
     assert merges[0][-1] == tip
+
+
+def test_a_fix_on_the_update_branch_that_a_first_record_would_hold_is_refused(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    work, remote, _ = fixed_on_the_update_branch(release, monkeypatch)
+
+    assert update_pr.publish(work) == 1
+    assert "holds the Hard Eng update alone" in capfd.readouterr().out
+    assert git(remote, "branch", "--list", update_runner.UPDATE_BRANCH) == ""
 
 
 def dart_tree(target: Path) -> Path:

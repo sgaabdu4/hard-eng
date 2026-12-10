@@ -1,23 +1,30 @@
 """Which change may add or carry the debt record: an install or update, alone or beside other work, a dependency bump, and the first record that a release PR brings."""
 
 import json
+import subprocess
 from pathlib import Path
 
+import ci_setup
 import debt
 import pytest
-from conftest import commit, git
+import update
+import update_pr
+from conftest import add_origin, commit, git
 from gate_config import Gate, Group
 from test_debt_schedule import (
     MARKER,
     NEW,
     adopted,
     install,
+    marked,
     project,
     recorded,
     schedules,
     updated,
     worked,
 )
+from test_debt_update import answers
+from test_updates import select_release
 
 __all__ = ["project"]
 
@@ -143,3 +150,84 @@ def test_a_sole_update_whose_gate_rewrote_a_tracked_file_records_and_passes(
     assert git(project, "status", "--porcelain").strip().endswith("page2.py")
     for full in (False, True):
         debt.require_shrink(project, main, full=full)
+
+
+@pytest.mark.parametrize("edit", ["dependency", "workflow", "setup"])
+def test_only_the_files_the_verified_update_wrote_read_as_the_update_alone(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, edit: str
+) -> None:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    update.update(target)
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    package = target / "package.json"
+    manifest = json.loads(package.read_text())
+    if edit == "workflow":
+        flow = target / ".github/workflows/deploy.yml"
+        flow.write_text("on: push\njobs: {}\n")
+    else:
+        manifest["dependencies"] = {"left-pad": "1.0.1"}
+        package.write_text(json.dumps(manifest))
+    if edit == "setup":
+        written = ci_setup.setup_written
+
+        def setup_wrote(
+            root: Path, point: str, names: set[str], sources: tuple[Path, Path]
+        ) -> set[str]:
+            return written(root, point, names, sources) | (names & {"package.json"})
+
+        monkeypatch.setattr(ci_setup, "setup_written", setup_wrote)
+    commit(target, f"a {edit} edit on the update branch")
+    if edit == "setup":
+        debt.require_shrink(target, base)
+    else:
+        with pytest.raises(ValueError, match=ALONE):
+            debt.require_shrink(target, base)
+
+
+@pytest.mark.parametrize("handed", [True, False])
+def test_an_update_scan_that_cannot_reach_github_records_only_with_the_parents_answer(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    handed: bool,
+) -> None:
+    source, target, _ = release
+    marked(target, "src/old.py", 2)
+    commit(target, "old work")
+    add_origin(target)
+    git(target, "fetch", "-q", "origin")
+    git(target, "switch", "-qc", "hard-eng/update")
+    select_release(source, monkeypatch)
+    update.update(target)
+    for name in ("https_proxy", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    path = target / debt.DEBT_FILE
+    before = path.read_text() if path.exists() else None
+    if handed:
+        assert update_pr.scan_update(target, "hard-eng/update", 600)
+        record = debt.parse(json.loads(path.read_text()))
+        assert (record.pending, record.schedules) == (False, [(2, 0)])
+        assert ALONE not in capfd.readouterr().err
+        return
+    done = subprocess.run(
+        ["python3", ".hooks/hard-eng.py", "adopt", "--update"],
+        cwd=target,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert "could not prove which files its update wrote" in done.stderr
+    assert (path.read_text() if path.exists() else None) == before
+
+
+def test_a_first_install_with_its_record_passes_the_check(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    install(repository)
+    recorded(repository, 3, 3, 0)
+    commit(repository, "Install Hard Eng")
+    debt.require_shrink(repository, base)
