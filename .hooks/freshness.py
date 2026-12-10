@@ -515,7 +515,8 @@ def validate_freshness(
                 print(f"{name} {target} needs a dependency {age_words(tool, now)[0]}")
             stale = [item for item in stale if item not in early]
     if stale:
-        text = failure_text(tool, gate, path, directory, stale)
-        hint = BUMP_HINT if text.endswith("(baseline repair).") else ""
-        raise ValueError("Outdated direct dependencies: " + text + hint)
+        from dependency_bump import OUTDATED, repair_commands
+
+        message = OUTDATED + failure_text(tool, gate, path, directory, stale)
+        raise ValueError(message + (BUMP_HINT if repair_commands(message) else ""))
     print(f"Every direct dependency is on its newest release {age_words(tool, now)[1]}")

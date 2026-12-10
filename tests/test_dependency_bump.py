@@ -111,6 +111,12 @@ def test_a_step_that_needs_a_person_fails_the_job() -> None:
     )
     assert repair_commands(by_hand) is None
     assert repair_commands("bun output is unreadable: KeyError('x')") is None
+    deno_by_hand = (
+        "Outdated direct dependencies: a 1.0 → 2.0. Update pinned specifier(s) in "
+        "external import map for a and run `deno install --lockfile-only` "
+        "in a separate PR first (baseline repair)."
+    )
+    assert repair_commands(deno_by_hand) is None
 
 
 def test_setup_deletes_the_old_scheduled_bump_workflow(
@@ -121,10 +127,10 @@ def test_setup_deletes_the_old_scheduled_bump_workflow(
     assert ".github/workflows/hard-eng-bump.yml" not in retired
     old = tmp_path / ".github/workflows/hard-eng-bump.yml"
     old.parent.mkdir(parents=True, exist_ok=True)
-    old.write_text("name: Hard Eng dependency bump\n")
+    old.write_text("run: python3 .hooks/dependency_bump.py publish main steps.txt\n")
     *_, retired = installer.plan_install(tmp_path)
     assert ".github/workflows/hard-eng-bump.yml" in retired
-    old.write_text("name: The project's own bump\n")
+    old.write_text("name: Hard Eng dependency bump\nrun: ./own-updater.sh\n")
     *_, retired = installer.plan_install(tmp_path)
     assert ".github/workflows/hard-eng-bump.yml" not in retired
 
