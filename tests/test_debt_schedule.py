@@ -183,23 +183,27 @@ def test_a_release_pr_that_carries_only_the_update_and_its_recording_passes(
 def test_after_the_recording_pr_each_pr_owes_a_tenth(project: Path) -> None:
     updated(project)
     update = commit(project, "Update Hard Eng")
-    git(project, "switch", "-qc", "late")
-    (project / "late.txt").write_text("late work\n")
-    commit(project, "late work")
+    for late in ("late", "merged"):
+        git(project, "switch", "-qc", late, update)
+        (project / f"{late}.txt").write_text("late work\n")
+        commit(project, "late work")
     git(project, "switch", "-qc", "first", update)
     (project / "notes.txt").write_text("one line\n")
     assert debt.record(project, [], set(), {}) == 0
     commit(project, "record the old findings")
     git(project, "switch", "-q", "main")
     git(project, "merge", "-q", "--ff-only", "first")
-    for branch in ("next", "late"):
+    for branch in ("next", "late", "merged"):
         if branch == "next":
             git(project, "switch", "-qc", "next", "main")
             (project / "next.txt").write_text("next work\n")
             commit(project, "next work")
         else:
-            git(project, "switch", "-q", "late")
-            git(project, "rebase", "-q", "main")
+            git(project, "switch", "-q", branch)
+            meet = (
+                ["rebase", "-q"] if branch == "late" else ["merge", "-q", "--no-edit"]
+            )
+            git(project, *meet, "main")
         with pytest.raises(ValueError, match="at most 1 lines"):
             debt.require_shrink(project, "main")
         assert debt.record(project, [], set(), {}) == 0
