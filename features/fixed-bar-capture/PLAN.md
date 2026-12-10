@@ -62,7 +62,7 @@ Authority: Autonomous — the task owner's brief for #1136, owner message 5: "sp
 ## Baseline + execution
 
 Result: Passed
-Evidence: develop 491e4afc33094404d6bd64ca60081999210e37a5 passed CI: Hard Eng https://github.com/sgaabdu4/hard-eng/actions/runs/48485398270 and Canary https://github.com/sgaabdu4/hard-eng/actions/runs/48485398248. The new test failed on that code, 0 of 10 (test commit 271a96b66, before the rebase).
+Evidence: develop 491e4afc33094404d6bd64ca60081999210e37a5 passed CI: Hard Eng https://github.com/sgaabdu4/hard-eng/actions/runs/48485398270 and Canary https://github.com/sgaabdu4/hard-eng/actions/runs/48485398248. The new test failed on that code, 0 of 10 (test commit 271a96b66 before the rebases, now fa570ddb7).
 Execution: one builder in this worktree, in the order of owner message 7: second reader and its repairs; plan Ready; the fix and the restore in one commit; rebases onto the newest origin/develop, last 573a1a2b0, with the test fixup squashed; focused tests; `check --static` once; `check --quick`; one `challenge --local` round at the final head plus one closing round on its fixes only; the Complete check with `--base origin/develop --plan-stage Complete`, never `--full`.
 
 ## Risks + recovery
@@ -80,13 +80,14 @@ Result: Passed
 Evidence: code head 04d38fded on origin/develop 573a1a2b0; each log named below is in the builder's scratch folder, outside the repository.
 - Brief items 2 and 3: `test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time` failed with "0 of 10 captures drew the bar" on develop code in three runs (red2.log, red3.log, red4.log), and passed 10 of 10 with the fix (green2.log) and at 04d38fded (focused7.log).
 - Scroll guard: the test passed on develop (guard-dev.log), failed with the fix and no restore (guard-barefix.log), and passed with the fix and the restore (green3.log, focused7.log).
-- Review round 1 (`challenge --local`, Codex, at 8fd2b6951): 5 findings, all repaired, none declined (challenge1.log). The style-src page test failed with the `setAttribute` restore (red-strict.log) and passed with the `cssText` restore (green-strict.log). The missing-ring test failed when only a successful capture ran the restore (red-missing-ring.log) and passed with the restore on error (green-missing-ring.log). The both-edges test now checks 768 px too, and the scroll test checks the live page height: 2 passed (review-tests.log). The `|| []` fallback is gone.
+- Review round 1 (`challenge --local`, Codex, at 8fd2b6951, now b8439d450 after the last rebase): 5 findings, all repaired, none declined (challenge1.log). The style-src page test failed with the `setAttribute` restore (red-strict.log) and passed with the `cssText` restore (green-strict.log). The missing-ring test failed when only a successful capture ran the restore (red-missing-ring.log) and passed with the restore on error (green-missing-ring.log). The both-edges test now checks 768 px too, and the scroll test checks the live page height: 2 passed (review-tests.log). The `|| []` fallback is gone.
 - Closing round at 04d38fded: "Independent review by codex at 04d38fded2d62e305821c9bf14e566220af2df0d: clean", exit 0 (challenge2.log).
 - Focused tests at 04d38fded: the three browser test files and 11 capture test files, 386 passed, exit 0 (focused7.log). Before the review fixes, the 11 capture test files gave 350 passed, exit 0 (focused4.log).
 - `check --static --base origin/develop --plan-stage Ready` at 8fd2b6951: exit 0, every gate PASS (check-static3.log). The first run failed HE-FILE-LENGTH, `.hooks/browser.py` at 1001 lines and `tests/test_browser.py` at 1036, exit 1 (check-static.log); the eval text became the `AFTER_CAPTURE` constant and the tests moved to `tests/test_browser_fixed_bars.py`. The second run, with no `--plan-stage`, stopped on the plan stage before any gate, exit 1 (check-static2.log).
 - `check --quick --base origin/develop --plan-stage Ready`: exit 0 at 8fd2b6951 (check-quick.log) and at 04d38fded (check-quick2.log).
 - Complete check: `check --base origin/develop --plan-stage Complete`, never `--full`, runs on the commit that sets this plan Complete; its log and exit code go to the owner handback.
-- Develop moves to ba4eca586 and 573a1a2b0: no rate rerun, as neither changes a `.hooks` file or a browser test (owner messages 9 and 10).
+- Develop moves: ba4eca586 changed `.hooks/gate_schedule.py` and `.hooks/reports.py` (static check reports, not the capture), and the fixed-bar tests ran after it (focused6.log, focused7.log); 573a1a2b0 changes no `.hooks` file and no browser test, so no rate rerun was needed (owner messages 9 and 10), and focused7.log ran on it.
+- `check --static --base origin/develop --plan-stage Complete` at aa3103539, the code of this head: exit 0, every gate PASS, security 0 findings (check-static4.log).
 - Privacy: the branch diff against origin/develop and every commit message, searched for the client's names, page names and paths: no hit.
 - Work counts: the Proposal row "Work added in `shoot_page`, counted".
 - Real page: Not checked; see Risks.
