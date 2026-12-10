@@ -11,7 +11,7 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 ## Sources + coverage
 
 Sources: hard-eng issue #1132, read in full; the task owner's message 1, the brief, read in full; the task owner's message 2, read in full; the task owner's message 3, read in full; the common builder rules file that message 1 binds, read in full
-Reviewer: Pending — round 1: a second reader read the sources and the plan at 597ef6788 and returned Not ready, 13 items, all plan text; repaired at 6431d67be; round 2: the closing reader on the change returned Not ready, 6 items, all repaired at REPAIR2; the task owner checked the repair diff
+Reviewer: Pending — round 1: a second reader read the sources and the plan at 597ef6788 and returned Not ready, 13 items, all plan text; repaired at 6431d67be; round 2: the closing reader on the change returned Not ready, 6 items, all repaired at fa05bcf3e; the task owner checked the repair diff
 Deliverables: None
 
 - #1132 cause 1, nothing runs cleanup outside a task's ship: In scope — Ship merge starts the tidy in the background, and the session job runs it once a day for each repository
