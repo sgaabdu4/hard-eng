@@ -373,9 +373,15 @@ class Tidy:
             field,
         )
 
-    def pr_merged(self, head: str, branch: str | None) -> bool:
-        """gh or glab finds a merged PR/MR with this exact head; a no is remembered for a day."""
-        key = f"{branch}@{head}"
+    def worktree_pr_merged(self, head: str, branch: str | None) -> bool:
+        return self.pr_merged(head, branch, self.lasting)
+
+    def pr_merged(
+        self, head: str, branch: str | None, targets: set[str] | None = None
+    ) -> bool:
+        """gh or glab finds a merged PR/MR with this exact head into the base, or into one of the targets; a no is remembered for a day."""
+        into = targets or {self.base}
+        key = f"{branch}@{head}>{','.join(sorted(into))}"
         if (
             branch is None
             or (self.repository is None and self.gitlab_target is None)
@@ -400,7 +406,7 @@ class Tidy:
         found = any(
             isinstance(pull, dict)
             and pull.get("headRefOid") == head
-            and pull.get("baseRefName") in self.lasting
+            and pull.get("baseRefName") in into
             for pull in pulls or []
         )
         if pulls is not None and not found:
@@ -734,7 +740,7 @@ class Tidy:
         with suppress(FileNotFoundError):
             if not self.forced and not idle(stamp.stat().st_mtime):
                 return
-        if count := tidy_worktrees(self.root, self.tip, self.pr_merged):
+        if count := tidy_worktrees(self.root, self.tip, self.worktree_pr_merged):
             self.removed["worktrees"] += count
         stamp.touch()
 
