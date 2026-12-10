@@ -185,7 +185,7 @@ def _keep_reason(
     run: Runner,
     now: float,
 ) -> str:
-    from ship_actions import checkout_work, submodule_work
+    from checkout_work import checkout_work, submodule_work
 
     path = Path(record["worktree"])
     branch = record.get("branch", "").removeprefix("refs/heads/")
