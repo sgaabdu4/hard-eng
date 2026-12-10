@@ -416,3 +416,28 @@ def sized_source(name: str) -> bool:
 PROBLEMS_FILE = ".hard-eng/problems.jsonl"
 PROBLEMS_HEADER = "Hard Eng: open problems; close each with `python3 .hooks/hard-eng.py problem close <number>`:"
 PROBLEM_KINDS = ("missing-file", "credential", "silent-tool-failure", "blocked")
+CLAUDE_TEXT = (
+    ".claude/rules/",
+    ".claude/commands/",
+    ".claude/agents/",
+    ".claude/output-styles/",
+)
+
+
+def instruction_name(root: Path, name: str) -> bool:
+    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`."""
+    if not name.endswith(".md"):
+        return False
+    base = name.rpartition("/")[2]
+    if base == "SKILL.md" or base.startswith(("AGENTS", "CLAUDE")):
+        return True
+    if name.startswith(CLAUDE_TEXT):
+        return True
+    skill, found, _ = f"/{name}".partition("/references/")
+    return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
+
+
+def instruction_files[T](root: Path, changed: dict[str, T]) -> dict[str, T]:
+    return {
+        name: lines for name, lines in changed.items() if instruction_name(root, name)
+    }
