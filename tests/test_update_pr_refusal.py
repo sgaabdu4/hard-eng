@@ -15,7 +15,15 @@ import update_pr
 import update_runner
 from conftest import WORKFLOW_TEMPLATE, add_origin, commit, git, remove_application
 from test_debt_schedule import scheduled
-from test_update_pr import FakeGh
+from test_update_pr import (
+    BRANCH,
+    FakeGh,
+    apply_first_update,
+    newer_release,
+    other_checkout,
+    publish,
+    use_fake_gh,
+)
 from test_update_runner import (
     GATES_FILE,
     add_shipping_policy,
@@ -598,3 +606,79 @@ def test_the_tip_load_reads_a_project_reached_through_a_linked_folder(
     (target / "PRODUCT.md").unlink()
     refusal = update_pr.load_refusal(link)
     assert refusal is not None and "PRODUCT.md is required" in refusal
+
+
+def stacked_update(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, str]:
+    """The remote update branch holds its generated commit on top of two commits that a second remote branch also holds."""
+    use_fake_gh(monkeypatch)
+    _, target, remote = feature
+    apply_first_update(feature, monkeypatch)
+    assert publish(target, monkeypatch) == 0
+    other = other_checkout(target, remote)
+    git(other, "switch", "-qc", "feature/long", "origin/main")
+    (other / "long-one.txt").write_text("one\n")
+    commit(other, "Long-lived work one")
+    (other / "long-two.txt").write_text("two\n")
+    last = commit(other, "Long-lived work two")
+    git(other, "push", "-q", "--no-verify", "origin", "feature/long")
+    git(other, "switch", "-qC", BRANCH, "feature/long")
+    git(other, "cherry-pick", f"origin/{BRANCH}")
+    git(other, "push", "-qf", "--no-verify", "origin", BRANCH)
+    return other, last
+
+
+def publish_second_update(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> int:
+    source, target, _ = feature
+    newer_release(source, monkeypatch, "second update")
+    assert update_runner.apply_update(target) == 0
+    return publish(target, monkeypatch)
+
+
+def test_update_pr_replaces_an_update_branch_built_on_commits_another_remote_branch_holds(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, target, remote = feature
+    _, feature_tip = stacked_update(feature, monkeypatch)
+    assert publish_second_update(feature, monkeypatch) == 0
+    assert git(remote, "rev-parse", BRANCH) == git(target, "rev-parse", BRANCH)
+    assert git(remote, "rev-parse", "feature/long") == feature_tip
+
+
+def test_update_pr_names_the_commits_that_sit_on_no_other_branch_and_keeps_them(
+    feature: tuple[Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    other, _ = stacked_update(feature, monkeypatch)
+    (other / "only-here.txt").write_text("fix\n")
+    fix = commit(other, "Fix only on the update branch")
+    git(other, "push", "-q", "--no-verify", "origin", BRANCH)
+    capsys.readouterr()
+    assert publish_second_update(feature, monkeypatch) == 1
+    assert git(feature[2], "rev-parse", BRANCH) == fix
+    shown = capsys.readouterr().out
+    assert (
+        f"1 commit that sits on no other branch: {fix[:7]} Fix only on the update branch"
+        in shown
+    )
+    assert "put those commits on" not in shown
+    assert "own branch" in shown
+
+
+def test_update_pr_does_not_trust_a_remote_branch_that_was_deleted_after_a_fetch(
+    feature: tuple[Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    other, _ = stacked_update(feature, monkeypatch)
+    git(feature[1], "fetch", "-q", "origin")
+    git(other, "push", "-q", "--no-verify", "origin", ":feature/long")
+    before = git(feature[2], "rev-parse", BRANCH)
+    capsys.readouterr()
+    assert publish_second_update(feature, monkeypatch) == 1
+    assert git(feature[2], "rev-parse", BRANCH) == before
+    assert "not replaced" in capsys.readouterr().out
