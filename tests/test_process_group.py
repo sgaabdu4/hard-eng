@@ -116,8 +116,8 @@ def stop_job(job: subprocess.Popen[bytes], job_pid: Path) -> None:
 def test_keeps_broker_while_a_job_runs(tmp_path: Path) -> None:
     folder = tmp_path / "worktree"
     folder.mkdir()
-    process, child = broker(tmp_path, folder)
     job, job_pid = start_job(tmp_path)
+    process, child = broker(tmp_path, folder)
     try:
         assert stop_idle_codex_brokers(own_table(process, job)) == (0, 0)
         assert process.poll() is None
