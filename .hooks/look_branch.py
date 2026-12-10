@@ -94,6 +94,8 @@ def trees_of(root: Path, commits: Iterable[str]) -> dict[str, str]:
 def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:
     """The commits among these whose tree is the tree of `head`: a history rewrite such as a squash kept the code. A look record keeps the tree of its head, so a commit that git has lost can still count; git answers for a record from before that field."""
     wanted = set(commits)
+    if not wanted:
+        return set()
     known: dict[str, str] = keep("run", ("trees", str(root), head), dict)
     if asking := sorted(wanted - known.keys()):
         stored = stored_trees(root)

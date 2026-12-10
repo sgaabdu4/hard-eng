@@ -286,7 +286,9 @@ def test_a_findings_record_of_an_earlier_head_does_not_block_the_read_of_old_fin
         before = image.with_name(f"before-{width}.png")
         before.write_bytes(image.read_bytes())
         record = ui_measure.write_record(project, before, width, TOO_SMALL, "/home")
-        record.write_text(json.dumps({**json.loads(record.read_text()), "commit": base}))
+        record.write_text(
+            json.dumps({**json.loads(record.read_text()), "commit": base})
+        )
     next_head(project)
     capture_all(project, images, TOO_SMALL)
     install_agent(tmp_path, "claude", 3, good_answer(3))

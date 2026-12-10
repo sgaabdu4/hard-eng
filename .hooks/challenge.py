@@ -412,6 +412,10 @@ def git_text(root: Path, *arguments: str) -> str:
 
 
 def common_dir(root: Path) -> Path:
+    """The shared git directory; a checkout whose top folder holds `.git` as a directory is its own, so no git process starts."""
+    own = root / ".git"
+    if own.is_dir() and not {"GIT_DIR", "GIT_COMMON_DIR"} & os.environ.keys():
+        return own.resolve()
     return Path(
         git_text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     )

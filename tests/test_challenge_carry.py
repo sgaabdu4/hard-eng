@@ -377,6 +377,8 @@ def test_a_review_does_not_carry_when_the_base_did_not_move(
 ) -> None:
     reviewed(branch)
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00")
+    (branch / "extra.py").write_text("value = 9\n")
+    git(branch, "add", "extra.py")
     git(branch, "commit", "-q", "--amend", "--no-edit")
     assert not carries(branch, monkeypatch, capsys)
 
