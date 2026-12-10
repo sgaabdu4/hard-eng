@@ -700,7 +700,7 @@ def review(
     )
     from challenge_quiet import WATCH_SECONDS, QuietQuota
 
-    quiet = QuietQuota()
+    quiet, started = QuietQuota(), time.monotonic()
     try:
         with workspace_context as workspace:
             result = run_in_group(
@@ -720,6 +720,8 @@ def review(
         if git_text(root, "rev-parse", "HEAD") != revision:
             return f"not done: HEAD moved from {revision} during the review", ""
         return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", ""
+    used = time.monotonic() - started
+    print(f"Review run by {reviewer}: elapsed {used:.0f}s of {TIMEOUT_SECONDS}s")
     if git_text(root, "rev-parse", "HEAD") != revision:
         return f"not done: HEAD moved from {revision} during the review", result.stdout
     if result.returncode != 0 or quiet.stopped:

@@ -593,7 +593,8 @@ def run_limited_gate(
         stop = stopped_note(result.returncode)
         print(
             f"{'PASS' if result.returncode == 0 or unfixed else 'FAIL'} {gate['name']} "
-            f"(exit {result.returncode}; elapsed {time.monotonic() - started:.3f}s)"
+            f"(exit {result.returncode}; elapsed {time.monotonic() - started:.3f}s"
+            f" of {timeout:g}s)"
             f" @ {group['path']}"
             + (stop or parallel_hint(result.returncode, tests, command, report_path)),
             flush=True,
@@ -612,7 +613,7 @@ def run_limited_gate(
         text = str(error) if unrun else remember(group, gate, str(error))
         print(
             f"FAIL {gate['name']}: {text}; "
-            f"elapsed {time.monotonic() - started:.3f}s @ {group['path']}"
+            f"elapsed {time.monotonic() - started:.3f}s of {timeout:g}s @ {group['path']}"
         )
         return True
 
