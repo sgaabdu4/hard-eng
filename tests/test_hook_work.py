@@ -30,6 +30,7 @@ from pathlib import Path
 VERSION = "{version}"
 BLOCK = {block}
 EXIT = {exit_code}
+REASON = "first line\\nlast reason line"
 
 
 def work():
@@ -89,7 +90,7 @@ def run(root, words, data):
             ).stdout.split()
             log(label + " " + ",".join(sorted(names)))
         if BLOCK:
-            print(json.dumps({{"decision": "block", "reason": "first line\\nlast reason line"}}))
+            print(json.dumps({{"decision": "block", "reason": REASON}}))
             return 0
         if not (Path(root) / "marker.txt").is_file():
             print("No changes since session base")
@@ -162,10 +163,11 @@ def hooks_repository(
     block: bool = False,
     base_body: str = "pass",
     base_exit_code: int = 0,
+    base_block: bool = False,
 ) -> tuple[Path, str, str]:
     root = tmp_path / "hooks-repository"
     init(root)
-    base = write_hooks(root, "base", base_body, base_exit_code)
+    base = write_hooks(root, "base", base_body, base_exit_code, base_block)
     head = write_hooks(root, "head", body, exit_code, block)
     return root, base, head
 
@@ -418,6 +420,42 @@ def test_a_head_that_crashes_where_the_base_exits_normally_with_the_same_status_
     assert any(
         line.startswith("stop: no verdict, the outcomes differ") for line in lines
     ), lines
+    assert "  head output ends: RuntimeError: boom" in lines, lines
+
+
+def test_a_crash_that_the_stop_reports_in_its_block_reason_gets_no_verdict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reason = "Traceback (most recent call last):\\nAttributeError: boom"
+    source, base, head = hooks_repository(
+        tmp_path,
+        f"global REASON; REASON = '{reason}'",
+        block=True,
+        base_block=True,
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
+    )
+    assert verdicts(lines) == {}, lines
+    assert any(
+        line.startswith("stop: no verdict, the outcomes differ") for line in lines
+    ), lines
+    assert "  head output ends: AttributeError: boom" in lines, lines
+
+
+def test_a_crash_shows_its_traceback_line_and_not_the_progress_before_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    crash = (
+        "if __import__('sys').argv[1:2] == ['stop']: "
+        "print('CHECK progress'); raise RuntimeError('boom')"
+    )
+    source, base, head = hooks_repository(
+        tmp_path, crash, exit_code=1, base_exit_code=1
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
+    )
     assert "  head output ends: RuntimeError: boom" in lines, lines
 
 
