@@ -193,13 +193,22 @@ def problem_notice(root: Path) -> str:
     return "".join([PROBLEMS_HEADER + "\n", *rows]) if rows else ""
 
 
-def problem_command(root: Path, action: str, kind: str, text: str, number: int) -> int:
+def problem_command(root: Path, action: str, words: list[str]) -> int:
+    """`add <kind> <text>` or `close <number>`."""
+    from project_files import PROBLEM_KINDS
+
     if action == "close":
-        close_problem(root, number)
-        print(f"Closed problem {number}.")
-    else:
-        number = add_problem(root, kind, text)
-        print(f"Recorded problem {number}; close it with `problem close {number}`.")
+        if len(words) != 1 or not words[0].isdigit():
+            raise ValueError("problem close takes one problem number")
+        close_problem(root, int(words[0]))
+        print(f"Closed problem {words[0]}.")
+        return 0
+    if len(words) < 2 or words[0] not in PROBLEM_KINDS:
+        raise ValueError(
+            f"problem add takes a kind ({', '.join(PROBLEM_KINDS)}) and the text"
+        )
+    number = add_problem(root, words[0], " ".join(words[1:]))
+    print(f"Recorded problem {number}; close it with `problem close {number}`.")
     return 0
 
 
