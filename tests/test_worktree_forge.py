@@ -91,6 +91,17 @@ def test_a_branch_whose_merged_pull_request_head_equals_head_is_removed(
     assert not work.exists()
 
 
+def test_a_detached_worktree_whose_head_is_the_head_of_a_merged_pull_request_is_removed(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, head = squash_merged(primary, "squashed")
+    git(work, "switch", "-q", "--detach", "HEAD")
+    idle(work)
+    fake_gh(tmp_path, monkeypatch, answers(head, head))
+    tidy(linked(primary, "session"))
+    assert not work.exists()
+
+
 def test_a_conflict_changed_rebase_merge_is_removed(
     primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
