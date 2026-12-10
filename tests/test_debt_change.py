@@ -11,6 +11,7 @@ import update
 import update_pr
 from conftest import add_origin, commit, git
 from gate_config import Gate, Group
+from release_history import StaleRelease
 from test_debt_schedule import (
     MARKER,
     NEW,
@@ -245,6 +246,37 @@ def test_an_update_scan_that_cannot_reach_github_records_only_with_the_parents_a
     assert done.returncode != 0
     assert "could not prove which files its update wrote" in done.stderr
     assert (path.read_text() if path.exists() else None) == before
+
+
+@pytest.mark.parametrize("cause", ["order", "network"])
+def test_an_unproven_update_names_its_own_step(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    cause: str,
+) -> None:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    update.update(target)
+    error = (
+        StaleRelease("Recorded Hard Eng release a is not older than b")
+        if cause == "order"
+        else OSError("GitHub did not answer")
+    )
+
+    def unproven(*_: object, **__: object) -> set[str]:
+        raise error
+
+    monkeypatch.setattr(update, "update_wrote", unproven)
+    if cause == "network":
+        with pytest.raises(ValueError, match="when GitHub answers"):
+            debt.sole_update(target, base)
+        return
+    assert not debt.sole_update(target, base)
+    told = capfd.readouterr().err
+    assert "is not older than" in told
+    assert "when GitHub answers" not in told
 
 
 def test_a_first_install_with_its_record_passes_the_check(repository: Path) -> None:
