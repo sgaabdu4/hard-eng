@@ -137,15 +137,11 @@ def test_the_background_start_leaves_the_checkout_clean(
     assert status.stdout == ""
 
 
-def test_the_started_tidy_removes_a_merged_worktree_and_names_it(
+def test_the_started_tidy_removes_a_merged_worktree_whatever_modules_the_folder_holds(
     primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    shutil.copytree(
-        SOURCE / ".hooks",
-        primary / ".hooks",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    root = installed(primary)
+    root = primary
+    (root / "json.py").write_text("raise RuntimeError('a module of the task')\n")
     fake_gh(tmp_path, monkeypatch, {"open": {}})
     work = merged_idle(root, "done")
     with monkeypatch.context() as patched:
