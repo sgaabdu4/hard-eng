@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import time
 from pathlib import Path
 
 import pytest
@@ -147,8 +146,8 @@ def test_reading_the_plan_does_not_rewrite_the_index_of_a_kept_worktree(
 ) -> None:
     main, task = candidate(tmp_path, "", "*.secret\n", {"notes.secret": "x\n"})
     index = Path(git(task, "rev-parse", "--absolute-git-dir")) / "index"
-    long_ago = time.time() - 5 * 24 * 3600
+    long_ago = 1_700_000_000
     os.utime(index, (long_ago, long_ago))
-    os.utime(task / "app.txt", None)
+    os.utime(task / "app.txt", (long_ago + 3600, long_ago + 3600))
     plan_for(main, git(main, "rev-parse", "HEAD"))
     assert index.stat().st_mtime == long_ago
