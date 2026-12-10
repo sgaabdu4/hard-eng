@@ -1,5 +1,6 @@
 """Images whose measure record at the head holds findings: code fails them, so the reviewer never gets them."""
 
+from collections.abc import Container
 from pathlib import Path
 from typing import cast
 
@@ -35,16 +36,33 @@ def old_findings(
     return old
 
 
+def drift_lines(root: Path, head: str, old: Container[str] = ()) -> list[str]:
+    """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it. A page in `old` is left out: drift among old pages is old, and a page that the change drew still counts against the others."""
+    from project_files import keep
+    from ui_drift import current_records, drift_problem
+
+    return keep(
+        "run",
+        ("drift", str(root), head, *sorted(old)),
+        lambda: drift_problem(
+            [
+                record
+                for record in current_records(root, head, root)
+                if str(record["sha256"]) not in old
+            ]
+        ),
+    )
+
+
 def measured_fails(
     root: Path, head: str, digests: list[str], old: set[str]
 ) -> set[str]:
     """The digests whose measure record at the head holds findings that are not old (`old_findings`); every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says."""
-    from look_records import drift_lines
     from ui_proof import measure_found
 
     found = measure_found(root, head, digests)
     failing = {str(record["sha256"]) for _, record in found if record.get("findings")}
-    if found and not failing and (clash := drift_lines(root, head)):
+    if found and not failing - old and (clash := drift_lines(root, head, old)):
         print("\n".join(f"Hard Eng: look: {line}" for line in clash))
         return set(digests)
     return failing - old
