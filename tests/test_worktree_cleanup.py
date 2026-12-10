@@ -547,3 +547,20 @@ def test_the_plan_names_what_stayed_and_why(tmp_path: Path) -> None:
     assert plan.kept == [f"{open_work}: its branch is not merged"]
     lines = apply_plan(plan, main, FakeDocker().run)
     assert f"Cleanup kept {open_work}: its branch is not merged" in lines
+
+
+def test_the_unattended_sweep_plans_no_image_removal(tmp_path: Path) -> None:
+    main = _project(tmp_path, COMPOSE_SCRIPT)
+    _compose_history(main)
+    task = _worktree(main, "task", change=None)
+    idle(task)
+    docker = FakeDocker()
+    docker.images = [("zzfake/server", "1.6.0", "<none>", "i3")]
+    docker.busy = [tmp_path / "elsewhere"]
+    with_images = plan_tidy(main, "main", docker.run, now=NOW)
+    assert [action.what for action in with_images.actions] == [
+        f"merged worktree {task}",
+        "image zzfake/server:1.6.0 (10MB)",
+    ]
+    sweep = plan_tidy(main, "main", docker.run, now=NOW, images=False)
+    assert [action.what for action in sweep.actions] == [f"merged worktree {task}"]
