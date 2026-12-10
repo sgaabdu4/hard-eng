@@ -3,7 +3,7 @@
 import json
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 
 import gate_config
@@ -786,11 +786,19 @@ def test_an_installed_workflow_without_the_record_gains_it_once(
 
 def test_the_shards_that_ci_runs_split_evenly() -> None:
     import shards
+    from perf_split import performance_paths
 
     config = json.loads(OWN_GATES.read_text())
     group = config["packages"][0]
     count = next(gate["shards"] for gate in group["checks"] if "shards" in gate)
-    _, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
+    _, found = shards.discover_test_files(SOURCE, group, config["packages"])
+    left_out = performance_paths(SOURCE / group["path"], group)
+    sizes = {
+        name: size
+        for name, size in found.items()
+        if not any(PurePosixPath(name).is_relative_to(path) for path in left_out)
+    }
+    assert left_out and len(sizes) < len(found)
     weights = shards.shard_weights(SOURCE, group, SOURCE, sizes)
     loads = [
         sum(weights[name] for name in part) for part in shards.split(weights, count)
