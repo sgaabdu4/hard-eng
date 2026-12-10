@@ -289,3 +289,31 @@ def test_look_names_the_equal_tree_that_it_carries_a_verdict_from(
     run_look(project, "claude", images)
     label = f"carried across an equal tree from {old}"
     assert (label in capsys.readouterr().out) is not edit
+
+
+def landed(project: Path, case: str) -> None:
+    """The head of `feature` replayed on the base with a new ID, as a rebase merge does, then one more commit on the base; "edited" changes the copy by one byte, and "new branch" keeps the last commit off the base."""
+    git(project, "switch", "-q", "-c", "landed", "origin/main")
+    git(project, "cherry-pick", "-x", "feature")
+    if case == "edited":
+        (project / "edit.txt").write_text("one byte more\n")
+        git(project, "add", "edit.txt")
+        git(project, "commit", "-q", "--amend", "--no-edit")
+    git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+    next_head(project)
+    if case != "new branch":
+        git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+@pytest.mark.parametrize(
+    ("case", "read"), [("release", False), ("edited", True), ("new branch", True)]
+)
+def test_a_look_read_carries_to_its_rebase_merged_copy_on_the_base(
+    tmp_path: Path, project: Path, case: str, read: bool
+) -> None:
+    images, _ = read_on_feature(tmp_path, project)
+    landed(project, case)
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "clean"
+    assert log.exists() is read
