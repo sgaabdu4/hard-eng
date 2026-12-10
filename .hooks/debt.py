@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, Gate, Group, JsonObject
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, Gate, Group
 from project_files import GIT_LISTING, read_project_file
 from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
 
@@ -138,12 +138,13 @@ def unjudged(root: Path, group: Group, gate: Gate, output: str) -> bool:
     return scan_unjudged(output) or unrecordable_performance(root, group, gate, output)
 
 
-def held(old: dict[str, Counter[str]] | None, key: str, output: str) -> JsonObject:
+def held(
+    old: dict[str, Counter[str]] | None, key: str, output: str
+) -> dict[str, Counter[str]]:
     """The recorded lines of a gate whose scan could not be judged in this run; they stay as they are."""
     if old is None or key not in old or not scan_unjudged(output):
         return {}
-    kept: JsonObject = dict(sorted(old[key].items()))
-    return {key: kept}
+    return {key: Counter(dict(sorted(old[key].items())))}
 
 
 def never_recorded(found: Counter[str]) -> int:
@@ -305,12 +306,12 @@ def schedule_list(value: object) -> list[tuple[int, int]] | None:
     pairs = [
         (item.get("total"), item.get("prs")) for item in value if isinstance(item, dict)
     ]
-    if len(pairs) != len(value) or not all(
-        type(total) is int and type(prs) is int and total >= 0 and 0 <= prs <= PRS
+    schedules = [
+        (total, prs)
         for total, prs in pairs
-    ):
-        return None
-    return [(int(total), int(prs)) for total, prs in pairs]
+        if type(total) is int and type(prs) is int and total >= 0 and 0 <= prs <= PRS
+    ]
+    return schedules if len(schedules) == len(value) else None
 
 
 def parse(debt: object) -> Record:
@@ -364,7 +365,8 @@ def changed_gate_paths(root: Path, base: str) -> set[str] | None:
         before, current = base_record(root, base), load_record(root)
     except ValueError:
         return None
-    old, new = (({} if r is None else r.gates) for r in (before, current))
+    empty: dict[str, Counter[str]] = {}
+    old, new = (empty if r is None else r.gates for r in (before, current))
     return {
         key.rpartition("/")[0]
         for key in old.keys() | new.keys()
@@ -467,7 +469,8 @@ def judged_late(
     base: str | None,
 ) -> bool:
     """The deferred judge of this check's update PR, after its own run; the check reports its own failed gates."""
-    asked, LATE[:] = LATE[:], []
+    asked = LATE[:]
+    LATE.clear()
     if asked != [(root, base)]:
         return False
     kept = list(failed)
@@ -570,12 +573,7 @@ def recorded_gates(
                 or unjudged(root, group, gate, outputs.get(key, ""))
             ):
                 refused.append(key)
-                gates.update(
-                    {
-                        k: Counter(v)
-                        for k, v in held(old, key, outputs.get(key, "")).items()
-                    }
-                )
+                gates.update(held(old, key, outputs.get(key, "")))
                 continue
             left_out[key] = never_recorded(found)
             if old is not None:

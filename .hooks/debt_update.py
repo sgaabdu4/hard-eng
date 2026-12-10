@@ -160,7 +160,7 @@ def update_run(
             for item in every
             if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, reach)
         ]
-    kept = []
+    kept: list[Group] = []
     for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
         if checks:
@@ -186,7 +186,7 @@ def unrun(run: list[Group]) -> list[Group]:
 
     if not AFTER_RUN:
         return run
-    left = []
+    left: list[Group] = []
     for group in run:
         checks = [
             g for g in group["checks"] if f"{group['path']}/{g['name']}" not in RAN
