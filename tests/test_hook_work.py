@@ -4,12 +4,14 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import update
@@ -701,6 +703,36 @@ def test_a_run_that_fails_part_way_leaves_no_temp_folder(
         )
     )
     assert code == 1, capsys.readouterr()
+    assert temp_folders(temp) == []
+
+
+def test_a_folder_that_does_not_vanish_at_the_first_try_is_removed_on_a_later_try(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    tries: list[object] = []
+
+    def first_try_does_nothing(*arguments: object, **_options: object) -> object:
+        tries.append(arguments)
+        return None if len(tries) == 1 else mock.DEFAULT
+
+    monkeypatch.setattr(
+        shutil,
+        "rmtree",
+        mock.Mock(side_effect=first_try_does_nothing, wraps=shutil.rmtree),
+    )
+    source, base, head = hooks_repository(tmp_path)
+    (source / ".hooks/broken.py").write_text("def broken(:\n")
+    head = commit(source, "a module that does not compile")
+    hook_work.main(
+        command_line(
+            source, case_repository(tmp_path), base, head, "--entry", "session"
+        )
+    )
+    assert len(tries) > 1
     assert temp_folders(temp) == []
 
 
