@@ -68,16 +68,28 @@ def test_ship_merge_starts_the_tidy_in_the_background(
     assert started == [primary.resolve()]
 
 
-def test_the_background_start_runs_the_tidy_command_detached(
-    primary: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def record_tidy_starts(
+    monkeypatch: pytest.MonkeyPatch, root: Path
+) -> list[tuple[list[str], dict[str, object]]]:
     calls: list[tuple[list[str], dict[str, object]]] = []
+    lock = update_runner.lock_file(root)
+
+    def pinned(_root: Path) -> Path:
+        return lock
 
     def popen(command: list[str], **options: object) -> SimpleNamespace:
         calls.append((command, options))
         return SimpleNamespace()
 
+    monkeypatch.setattr(update_runner, "lock_file", pinned)
     monkeypatch.setattr(update_runner.subprocess, "Popen", popen)
+    return calls
+
+
+def test_the_background_start_runs_the_tidy_command_detached(
+    primary: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = record_tidy_starts(monkeypatch, primary)
     update_runner.start_tidy(primary)
     command, options = calls[0]
     assert command[0] == sys.executable
@@ -93,9 +105,7 @@ def test_the_background_start_leaves_the_checkout_clean(
 ) -> None:
     bare = project(tmp_path)
     with monkeypatch.context() as patched:
-        patched.setattr(
-            update_runner.subprocess, "Popen", lambda *_, **__: SimpleNamespace()
-        )
+        record_tidy_starts(patched, bare)
         update_runner.start_tidy(bare)
     status = subprocess.run(
         ["git", "status", "--porcelain", "-uall"],
