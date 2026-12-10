@@ -45,6 +45,6 @@ At setup, list the project's existing checks (pre-push/pre-commit hook commands,
 - Project check does something Hard Eng lacks → keep it as a gate in `hard-eng.gates.json`, so the single pre-push runs everything, and file a gap issue: `python3 .hooks/hard-eng.py gap-issue "<missing check, generic>"`. File without asking. Never include project names, code, paths or data; the command refuses paths, file names, URLs, emails and long text.
 - Unsure → keep both.
 
-Existing code that fails the gates at install: run `python3 .hooks/hard-eng.py adopt` before the install reaches the default branch, and commit `hard-eng.debt.json` with it. Each later PR cuts a tenth per schedule, reruns `adopt` ([HE-DEBT-SHRINK-ONLY](requirements.md#he-debt-shrink-only)). Gates that adopt refuses follow [baseline repair](plan-checks.md#baseline-repair).
+Old gate failures at install: the install runs `python3 .hooks/hard-eng.py adopt` and commits `hard-eng.debt.json`; each later PR reruns it and caps each schedule at its first count less a tenth per counted PR since its start ([HE-DEBT-SHRINK-ONLY](requirements.md#he-debt-shrink-only)). Gates that adopt refuses follow [baseline repair](plan-checks.md#baseline-repair).
 
 Remove nothing project-owned until the user approves the table. After approval, a fully absorbed original hook can be dropped from the chain by deleting its `.project` copy and rerunning setup.
