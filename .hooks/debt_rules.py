@@ -52,7 +52,8 @@ def own_place(hit: str) -> bool:
 
 
 def top_lists(text: str) -> list[tuple[int, int]]:
-    spans, depth, start = [], 0, 0
+    spans: list[tuple[int, int]] = []
+    depth = start = 0
     for at, char in enumerate(text):
         if char == "(":
             start = at if not depth else start
@@ -70,7 +71,8 @@ def members(hit: str) -> tuple[str, list[str]]:
     if len(spans) != 1:
         return hit, []
     start, end = spans[0]
-    inside, parts, depth, last = hit[start + 1 : end], [], 0, 0
+    inside, depth, last = hit[start + 1 : end], 0, 0
+    parts: list[str] = []
     for at, char in enumerate(inside):
         depth += (char == "(") - (char == ")")
         if not depth and inside.startswith(", ", at):
