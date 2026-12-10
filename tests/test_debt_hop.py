@@ -651,12 +651,17 @@ def test_an_ordinary_pr_s_rule_check_asks_nothing_about_merged_branches(
 
 
 @pytest.mark.parametrize(
-    ("named", "edited"),
-    [([], "pyproject.toml"), (["src"], "src/b.py")],
-    ids=["config", "named-folder"],
+    ("named", "edited", "committed"),
+    [([], "pyproject.toml", True), (["src"], "src/b.py", True)]
+    + [([], "pyproject.toml", False)],
+    ids=["config", "named-folder", "uncommitted"],
 )
 def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
-    project: Path, monkeypatch: pytest.MonkeyPatch, named: list[str], edited: str
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    named: list[str],
+    edited: str,
+    committed: bool,
 ) -> None:
     gated(project, monkeypatch)
     if named:
@@ -672,9 +677,12 @@ def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
     git(project, "switch", "-qc", "update2")
     install(project, "c" * 40)
     pins(project, "2.0", "2.0")
+    if not committed:
+        commit(project, "Update Hard Eng")
     (project / edited).parent.mkdir(exist_ok=True)
     (project / edited).write_text('[tool.ruff.lint]\nselect = ["ALL"]\n')
-    commit(project, "Update Hard Eng beside a new lint rule")
+    if committed:
+        commit(project, "Update Hard Eng beside a new lint rule")
     outputs = {**FOUND[1], "./ruff": FINDING + "b.py:1:1: F2 new\n"}
     assert debt.record(project, GROUPS, FOUND[0], outputs) == 0
     record = debt.load_record(project)
