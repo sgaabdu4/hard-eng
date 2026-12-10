@@ -161,10 +161,11 @@ def hooks_repository(
     exit_code: int = 0,
     block: bool = False,
     base_body: str = "pass",
+    base_exit_code: int = 0,
 ) -> tuple[Path, str, str]:
     root = tmp_path / "hooks-repository"
     init(root)
-    base = write_hooks(root, "base", base_body)
+    base = write_hooks(root, "base", base_body, base_exit_code)
     head = write_hooks(root, "head", body, exit_code, block)
     return root, base, head
 
@@ -399,6 +400,25 @@ def test_a_crash_of_the_head_shows_the_last_line_of_its_traceback(
     assert any(
         line.startswith("  head output ends: ModuleNotFoundError") for line in lines
     ), lines
+
+
+def test_a_head_that_crashes_where_the_base_exits_normally_with_the_same_status_gets_no_verdict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    crash_on_stop = (
+        "if __import__('sys').argv[1:2] == ['stop']: raise RuntimeError('boom')"
+    )
+    source, base, head = hooks_repository(
+        tmp_path, crash_on_stop, exit_code=1, base_exit_code=1
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
+    )
+    assert verdicts(lines) == {}, lines
+    assert any(
+        line.startswith("stop: no verdict, the outcomes differ") for line in lines
+    ), lines
+    assert "  head output ends: RuntimeError: boom" in lines, lines
 
 
 def test_a_stop_that_finds_nothing_to_check_gets_no_verdict(
