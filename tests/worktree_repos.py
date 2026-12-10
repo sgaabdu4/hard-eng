@@ -38,6 +38,16 @@ def project(tmp_path: Path, base: str | None = None) -> Path:
     return main
 
 
+def add_origin(main: Path) -> Path:
+    """A bare origin that holds every local branch, with `main` as its default branch."""
+    bare = main.parent / "origin.git"
+    git(main.parent, "init", "-q", "--bare", str(bare))
+    git(main, "remote", "add", "origin", str(bare))
+    git(main, "push", "-q", "origin", "--all")
+    git(main, "remote", "set-head", "origin", "main")
+    return bare
+
+
 def worktree(
     main: Path,
     name: str,

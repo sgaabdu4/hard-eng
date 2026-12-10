@@ -8,6 +8,7 @@ from pathlib import Path
 from conftest import commit, git
 from worktree_cleanup import apply_plan
 from worktree_repos import (
+    add_origin,
     idle,
     land_by_rebase,
     land_by_squash,
@@ -126,3 +127,36 @@ def test_log_commits_that_a_long_lived_branch_holds_do_not_keep_the_worktree(
     idle(task)
     plan = plan_for(main, base)
     assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_a_rebase_merged_branch_is_removed(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    base = land_by_rebase(main, "task")
+    idle(task)
+    plan = plan_for(main, base)
+    assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_a_branch_merged_into_the_default_branch_is_removed(tmp_path: Path) -> None:
+    main = project(tmp_path, base="develop")
+    add_origin(main)
+    task = worktree(main, "task")
+    land_by_rebase(main, "task", into="main")
+    git(main, "push", "-q", "origin", "main")
+    idle(task)
+    plan = plan_for(main, git(main, "rev-parse", "origin/develop"))
+    assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_a_branch_merged_only_into_an_unpushed_local_branch_stays(
+    tmp_path: Path,
+) -> None:
+    main = project(tmp_path, base="develop")
+    add_origin(main)
+    task = worktree(main, "task")
+    land_by_rebase(main, "task", into="main")
+    idle(task)
+    plan = plan_for(main, git(main, "rev-parse", "origin/develop"))
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "its branch is not merged"
