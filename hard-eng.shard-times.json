@@ -23,6 +23,7 @@
   "tests/test_browser.py": 110164,
   "tests/test_browser_documents.py": 47276,
   "tests/test_browser_engine.py": 700,
+  "tests/test_browser_fixed_bars.py": 5930,
   "tests/test_browser_hover.py": 49752,
   "tests/test_browser_init_scripts.py": 58,
   "tests/test_browser_sandbox.py": 3150,
