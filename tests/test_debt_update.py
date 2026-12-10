@@ -59,7 +59,7 @@ def update_branch(root: Path, scan: str, marked_base: bool = False) -> str:
     git(root, "branch", "-M", "main")
     (root / ".hooks").mkdir()
     (root / ".hooks/hard-eng.py").write_text(scan)
-    (root / DEBT_FILE).write_text(Record({}, {}, [], True).text())
+    (root / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
     if marked_base:
         commit(root, "the one-time hop left the mark on the base")
     git(root, "switch", "-qc", UPDATE_BRANCH)
@@ -75,7 +75,7 @@ def worktree_count(root: Path) -> int:
 
 def test_the_waiting_mark_starts_with_the_fixed_head_that_pre_push_reads() -> None:
     rules = {"HE-COMMENT-LINES": Counter({"a.py:N holds a TODO marker": 1})}
-    assert Record({}, rules, [(1, 0)], True).text().startswith(WAITING_HEAD)
+    assert Record({}, rules, [(1, 0)], "main").text().startswith(WAITING_HEAD)
     assert not Record({}, rules, [(1, 0)]).text().startswith(WAITING_HEAD)
 
 
@@ -260,7 +260,7 @@ def test_ci_refuses_an_update_record_that_holds_a_line_a_fresh_scan_does_not_fin
 def test_ci_accepts_an_update_record_equal_to_a_fresh_scan_and_a_mark_equal_to_the_base(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    waiting = Record({}, {}, [], True).text()
+    waiting = Record({}, {}, [], "main").text()
     target, base = recorded_update(release, monkeypatch, waiting)
     assert debt_update.update_run(target, [], base) == []
     assert debt_update.judge_update(target, base, NO_GATES, (set(), {})) == 0
@@ -321,7 +321,7 @@ def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed
 ) -> None:
     ran = tmp_path / "ran.txt"
     gate = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
-    judged_project(tmp_path, Record({}, {}, [], True).text(), gate)
+    judged_project(tmp_path, Record({}, {}, [], "main").text(), gate)
     if moved:
         config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
         config["shared"][0]["command"].append("moved")

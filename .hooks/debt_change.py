@@ -80,6 +80,26 @@ def ancestor(root: Path, commit: str, base: str) -> bool:
     ).returncode
 
 
+def marked_branch(root: Path) -> str:
+    """The branch whose PR records an update's waiting mark: the shipping base the updater opens its PR into, else the remote's default branch as this clone last saw it; the plan step makes no network call."""
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        policy = None
+    if policy:
+        return policy["base"]
+    seen = subprocess.run(
+        ["git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return seen.removeprefix("origin/") or "main"
+
+
 def received_base(root: Path, base: str | None) -> tuple[Record | None, bool]:
     """The record the check counts a change against, and whether the change records an update: the base's, or at a base with none the record a merge brought, which the change counts once as an ordinary PR, as `adopt` does."""
     if base is None:

@@ -80,7 +80,7 @@ def test_a_mark_outside_the_update_commit_keeps_the_full_judge(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     main = gated(project, monkeypatch)
-    (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], True).text())
+    (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], "main").text())
     commit(project, "a mark by hand")
     install(project, "b" * 40)
     pins(project, "2.0", "1.0")

@@ -250,7 +250,7 @@ def test_a_release_pr_that_carries_only_the_update_and_its_recording_passes(
     install(project, NEW)
     path = project / debt.DEBT_FILE
     path.write_text(
-        path.read_text().replace('{"version": 1', '{"version": 1, "pending": true')
+        path.read_text().replace('{"version": 1', '{"version": 1, "pending": "main"')
     )
     commit(project, "update")
     scheduled(project, 15, [(10, 0), (5, 0)])
@@ -338,7 +338,7 @@ def test_a_pending_mark_outside_an_update_is_refused(project: Path) -> None:
     base = commit(project, "record")
     path = project / debt.DEBT_FILE
     path.write_text(
-        path.read_text().replace('{"version": 1', '{"version": 1, "pending": true')
+        path.read_text().replace('{"version": 1', '{"version": 1, "pending": "main"')
     )
     (project / "work.txt").write_text("other work\n")
     commit(project, "mark")
@@ -434,7 +434,7 @@ def test_an_update_during_the_schedule_starts_a_schedule_for_its_lines(
     debt.updated_debt(project, again)
     assert again[debt.DEBT_FILE] == changes[debt.DEBT_FILE]
     record = debt.parse(json.loads(changes[debt.DEBT_FILE]))
-    assert (record.pending, record.schedules, record.lines()) == (True, [(10, 3)], 7)
+    assert (record.pending, record.schedules, record.lines()) == ("main", [(10, 3)], 7)
     debt.require_shrink(project, base)
     path = project / debt.DEBT_FILE
     path.write_text(changes[debt.DEBT_FILE].replace('"prs": 3', '"prs": 4'))

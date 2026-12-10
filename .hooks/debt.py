@@ -288,7 +288,7 @@ class Record:
         gates: dict[str, Counter[str]],
         rules: dict[str, Counter[str]],
         schedules: list[tuple[int, int]] | None = None,
-        pending: bool = False,
+        pending: str = "",
     ) -> None:
         self.gates, self.rules, self.pending = gates, rules, pending
         self.schedules = [(self.lines(), 0)] if schedules is None else schedules
@@ -312,7 +312,7 @@ class Record:
             for name, table in (("gates", self.gates), ("rules", self.rules))
         }
         schedules = [{"total": total, "prs": prs} for total, prs in self.schedules]
-        pending = {"pending": True} if self.pending else {}
+        pending = {"pending": self.pending} if self.pending else {}
         recorded = {"version": 1, **pending, "schedules": schedules, **tables}
         return json.dumps(recorded, indent=2) + "\n"
 
@@ -344,15 +344,15 @@ def schedule_list(value: object) -> list[tuple[int, int]] | None:
 def parse(debt: object) -> Record:
     if isinstance(debt, dict) and debt.get("version") == 1:
         gates, rules = counts(debt.get("gates")), counts(debt.get("rules", {}))
-        given, pending = debt.get("schedules"), debt.get("pending", False)
+        given, pending = debt.get("schedules"), debt.get("pending")
         schedules = None if given is None else schedule_list(given)
         if (
             gates is not None
             and rules is not None
-            and (given is None or schedules or (pending is True and schedules == []))
-            and type(pending) is bool
+            and (given is None or schedules or (pending and schedules == []))
+            and (pending is None or (type(pending) is str and pending))
         ):
-            return Record(gates, rules, schedules, pending)
+            return Record(gates, rules, schedules, pending or "")
     raise ValueError(
         f"{DEBT_FILE} must hold version 1, positive counts per gate and rule, "
         f"and schedules of a whole total and prs from 0 to {PRS}"
@@ -751,10 +751,11 @@ def updated_debt(root: Path, changes: dict[str, str]) -> None:
         return
     if not isinstance(old, str) or not isinstance(new, str) or old == new:
         return
+    from debt_change import marked_branch
+
     before = load_record(root) or Record({}, {}, [])
-    changes[DEBT_FILE] = Record(
-        before.gates, before.rules, before.schedules, True
-    ).text()
+    mark = Record(before.gates, before.rules, before.schedules, marked_branch(root))
+    changes[DEBT_FILE] = mark.text()
 
 
 def git_file(root: Path, base: str, name: str) -> str | None:
