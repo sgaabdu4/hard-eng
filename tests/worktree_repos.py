@@ -22,12 +22,21 @@ POLICY = {
 }
 
 
-def project(tmp_path: Path, base: str | None = None) -> Path:
-    """A main checkout on `main`; a `base` other than main writes the shipping policy that names it, before the branch is made."""
+def project(
+    tmp_path: Path,
+    base: str | None = None,
+    files: dict[str, str] | None = None,
+    ignore: str = "",
+) -> Path:
+    """A main checkout on `main`; a `base` other than main writes the shipping policy that names it, before the branch is made; `files` are tracked and `ignore` is the .gitignore."""
     main = tmp_path / "main"
     init(main)
     git(main, "branch", "-M", "main")
     (main / "app.txt").write_text("app\n")
+    for name, text in (files or {}).items():
+        (main / name).write_text(text)
+    if ignore:
+        (main / ".gitignore").write_text(ignore)
     if base is not None:
         (main / "hard-eng.gates.json").write_text(
             json.dumps({"version": 1, "shipping": {"base": base, **POLICY}})
