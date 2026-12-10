@@ -71,26 +71,32 @@ def changed(gate: Gate, moved: set[str], files: set[str]) -> bool:
     )
 
 
-def changed_gate_keys(root: Path, base: str) -> set[str]:
-    """The gates whose entry, tool pin or named configuration this release changed: only these may add recorded lines at an update."""
+def changed_gate_keys(
+    root: Path, base: str, written: set[str] | None = None
+) -> set[str]:
+    """The gates whose entry, tool pin or named configuration this release changed: only these may add recorded lines at an update. Given `written`, the names the release wrote in a change that also holds the project's own work, only those names count."""
+    entries = written is None or "hard-eng.gates.json" in written
+    tools = written is None or ".hooks/tool_setup.py" in written
     old = gate_table(git_file(root, base, "hard-eng.gates.json"))
     new = gate_table((root / "hard-eng.gates.json").read_text())
-    before = pins(git_file(root, base, ".hooks/tool_setup.py"))
-    after = pins((root / ".hooks/tool_setup.py").read_text())
+    before = pins(git_file(root, base, ".hooks/tool_setup.py") if tools else None)
+    after = pins((root / ".hooks/tool_setup.py").read_text() if tools else None)
     moved = {
         tool
         for tool in before.keys() | after.keys()
         if before.get(tool) != after.get(tool)
     }
-    files = set(
-        subprocess.check_output(
-            ["git", "diff", "--name-only", base, "--"], cwd=root, text=True
-        ).splitlines()
-    )
+    files = written
+    if files is None:
+        files = set(
+            subprocess.check_output(
+                ["git", "diff", "--name-only", base, "--"], cwd=root, text=True
+            ).splitlines()
+        )
     return {
         key
         for key, gate in new.items()
-        if old.get(key) != gate or changed(gate, moved, files)
+        if (entries and old.get(key) != gate) or changed(gate, moved, files)
     }
 
 
