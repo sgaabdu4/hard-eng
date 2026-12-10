@@ -12,7 +12,7 @@ import debt_update
 import pytest
 import update
 import update_pr
-from conftest import commit, git
+from conftest import SOURCE, commit, git
 from debt import Record, conflicted
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from test_basic_mode import no_provisioning
@@ -200,6 +200,25 @@ def test_only_gates_whose_entry_tool_pin_or_named_config_changed_are_changed(
         "app/lint",
         "app/tests",
     }
+
+
+@pytest.mark.parametrize("name", ["performance.yaml", "python.yaml"])
+def test_a_release_that_changes_only_hard_engs_semgrep_rules_changes_each_security_gate(
+    repository: Path, name: str
+) -> None:
+    template = SOURCE / ".agents/skills/he/templates/hard-eng.python.json"
+    (repository / "hard-eng.gates.json").write_text(template.read_text())
+    (repository / ".hooks").mkdir()
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    rules = repository / ".agents/skills/he/semgrep" / name
+    rules.parent.mkdir(parents=True)
+    rules.write_text("rules: []\n")
+    base = commit(repository, "gates")
+    rules.write_text("rules: [one]\n")
+    commit(repository, "release")
+    assert debt_update.changed_gate_keys(repository, base) == {"./security"}
 
 
 def recorded_update(
