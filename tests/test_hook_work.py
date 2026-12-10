@@ -363,15 +363,18 @@ def test_work_in_a_worker_thread_is_counted(
 def test_work_in_a_child_python_process_is_counted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    child_imports = ("colorsys", "keyword", "bisect")
-    body = f"subprocess.run([__import__('sys').executable, '-c', 'import {', '.join(child_imports)}'], check=True)"
-    source, base, head = hooks_repository(tmp_path, body)
+    def child(code: str) -> str:
+        return f"subprocess.run([__import__('sys').executable, '-c', '{code}'], check=True)"
+
+    source, base, head = hooks_repository(
+        tmp_path, child("import colorsys"), base_body=child("pass")
+    )
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
     table = count_table(lines, "session")
-    assert table["process starts"][1] == table["process starts"][0] + 1, lines
-    assert table["imports"][1] - table["imports"][0] >= len(child_imports), lines
+    assert table["process starts"][1] == table["process starts"][0], lines
+    assert table["imports"][1] == table["imports"][0] + 1, lines
 
 
 @pytest.mark.parametrize(("exit_code", "block"), [(1, False), (0, True)])
