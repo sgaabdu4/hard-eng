@@ -149,6 +149,7 @@ Review declined: `.hooks/rule_files.py:322` a fenced example inside a blockquote
 Review declined: `.hooks/rule_files.py:304` a setext heading or a table row with no leading pipe that holds two boosters fails :: the same whole-file lint found no such line, and plain wording clears a finding there.
 Review declined: `.hooks/failures.py:205` the `-h` and `--help` branch of `problem` :: `tests/test_skill_links.py::test_documented_commands_and_flags_exist` runs `<command> --help` for each documented command and needs exit 0, while a bare `problem` is a usage error that exits 1.
 Review declined: `.hooks/ship_actions.py:696` `.hooks/worktree_cleanup.py:205` a closed problems file keeps task cleanup from removing a merged checkout :: the fix belongs in `ship_actions.other_proof_files`, a file of #1132 that this branch must not touch (task owner message 1); reported to the task owner.
+Review declined: `.hooks/failures.py:131` `problem add` skips a row cut short and appends after it instead of refusing :: a cut row comes from a writer that crashed before it reported a number, so no agent was told that entry exists; the next entry starts on a new line and stays readable, while a refusal would stop every later `problem add` until someone edits the file by hand.
 
 ## ux_reference
 
