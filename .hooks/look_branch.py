@@ -72,16 +72,16 @@ def held_by(root: Path, owners: Iterable[str], head: str) -> set[str]:
 
 
 def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:
-    """The commits among these whose tree is the tree of `head`: a history rewrite such as a squash kept the code. A look record keeps the tree of its head, so a commit that git has lost can still count; git answers for a record from before that field."""
+    """The commits among these whose tree is the tree of `head`: a history rewrite such as a squash kept the code. Git answers first; a look record keeps the tree of its head, so a commit that git has lost can still count."""
     wanted = set(commits)
     if not wanted:
         return set()
     known: dict[str, str] = keep("run", ("trees", str(root), head), dict)
     if asking := sorted(wanted - known.keys()):
-        stored = stored_trees(root)
-        known.update({commit: stored[commit] for commit in asking if commit in stored})
-        known.update(trees_of(root, [c for c in asking if c not in known]))
-        known.update({commit: "" for commit in asking if commit not in known})
+        known.update(trees_of(root, asking))
+        if lost := [commit for commit in asking if commit not in known]:
+            stored = stored_trees(root)
+            known.update({commit: stored.get(commit, "") for commit in lost})
     mine = keep("run", ("tree", str(root), head), lambda: head_tree(root, head))
     return {commit for commit in wanted if mine and known[commit] == mine}
 
