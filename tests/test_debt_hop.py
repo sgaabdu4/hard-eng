@@ -1,7 +1,6 @@
 """The one-time hop: CI judges a change whose first update commit left the waiting mark by its rule lines, and later updates by their own gates."""
 
 import json
-import re
 import subprocess
 from pathlib import Path
 
@@ -242,29 +241,100 @@ def test_a_sync_that_brings_only_the_update_and_its_record_counts_it_once(
     assert debt_update.judge_update(project, "integration", ([], []), (set(), {})) == 0
 
 
-@pytest.mark.parametrize("recorded", [False, True])
-def test_a_merge_that_brings_a_waiting_mark_is_refused(
-    project: Path, capsys: pytest.CaptureFixture[str], recorded: bool
+WAITS = "waits for a PR into main"
+
+
+def change_the_mark(root: Path, branch: str) -> None:
+    git(root, "switch", "-qc", f"{branch}-changed", branch)
+    record = json.loads((root / debt.DEBT_FILE).read_text())
+    record["schedules"].append({"total": 5, "prs": 0})
+    (root / debt.DEBT_FILE).write_text(json.dumps(record))
+    commit(root, "change the mark")
+    with pytest.raises(ValueError, match=WAITS):
+        debt.require_shrink(root, "integration")
+    git(root, "switch", "-q", branch)
+
+
+@pytest.mark.parametrize(
+    ("shape", "main_record", "synced"),
+    [
+        ("alone", ([(12, 0)], 12), ([(12, 1)], 7)),
+        ("beside work", ([(11, 0)], 11), ([(11, 1)], 6)),
+        ("recorded", ([(12, 0)], 12), ([(12, 1)], 7)),
+    ],
+)
+def test_a_mark_for_main_on_the_integration_branch_is_kept_until_main_records_it(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    shape: str,
+    main_record: tuple[list[tuple[int, int]], int],
+    synced: tuple[list[tuple[int, int]], int],
 ) -> None:
-    if recorded:
-        first_sync(project, plain=False)
-        git(project, "switch", "-q", "main")
-    else:
-        integration_branch(project)
+    integration_branch(project)
+    if shape == "beside work":
         (project / "app/blog/[slug]/page2.py").write_text("value0 = 0  # TODO fix\n")
         commit(project, "work on main before its update")
+    if shape == "recorded":
+        install(project, "b" * 40)
+        counted_record(project)
+        commit(project, "Update Hard Eng and record")
+    updated(project, "c" * 40)
+    commit(project, "Update Hard Eng")
+    merged_main(project, "sync", plain=False)
+    mark = (project / debt.DEBT_FILE).read_text()
+    capsys.readouterr()
+    assert debt.record(project, [], set(), {}) == 0
+    assert WAITS in capsys.readouterr().out
+    assert (project / debt.DEBT_FILE).read_text() == mark
+    merge_checked(project, "sync", "integration")
+    landed(project, "sync", "integration")
+    git(project, "switch", "-qc", "removal", "integration")
+    todos(project, 5)
+    commit(project, "remove three old markers")
+    assert debt.record(project, [], set(), {}) == 0
+    assert (project / debt.DEBT_FILE).read_text() == mark
+    merge_checked(project, "removal", "integration")
+    change_the_mark(project, "removal")
+    landed(project, "removal", "integration")
+    git(project, "switch", "-qc", "recording", "main")
+    assert counted_record(project) == main_record
+    commit(project, "record the old findings")
+    merge_checked(project, "recording", "main")
+    landed(project, "recording", "main")
+    merged_main(project, "sync2", plain=False)
+    assert counted_record(project) == synced
+    commit(project, "adopt after merging main")
+    merge_checked(project, "sync2", "integration")
+    landed(project, "sync2", "integration")
+    merge_checked(project, "integration", "main")
+
+
+def test_an_integration_branch_with_its_own_record_keeps_main_s_mark_until_main_records_it(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first_sync(project, plain=False)
+    git(project, "switch", "-q", "main")
     updated(project, "c" * 40)
     commit(project, "Update Hard Eng")
     merged_main(project, "sync2", plain=False)
-    if recorded:
-        main_file = git(project, "show", f"main:{debt.DEBT_FILE}")
-        (project / debt.DEBT_FILE).write_text(main_file + "\n")
-        commit(project, "take main's debt file whole")
+    main_file = git(project, "show", f"main:{debt.DEBT_FILE}")
+    (project / debt.DEBT_FILE).write_text(main_file + "\n")
+    commit(project, "take main's debt file whole")
     capsys.readouterr()
-    assert debt.record(project, [], set(), {}) == 1
-    assert debt_change.UPDATE_ALONE in capsys.readouterr().out
-    with pytest.raises(ValueError, match=re.escape(debt_change.UPDATE_ALONE)):
-        merge_checked(project, "sync2", "integration")
+    assert debt.record(project, [], set(), {}) == 0
+    assert WAITS in capsys.readouterr().out
+    merge_checked(project, "sync2", "integration")
+    landed(project, "sync2", "integration")
+    git(project, "switch", "-qc", "recording", "main")
+    counted_record(project)
+    commit(project, "record the old findings")
+    landed(project, "recording", "main")
+    merged_main(project, "sync3", plain=False)
+    counted_record(project)
+    commit(project, "adopt after merging main")
+    merge_checked(project, "sync3", "integration")
+    landed(project, "sync3", "integration")
+    merge_checked(project, "integration", "main")
 
 
 def test_a_branch_behind_its_base_is_told_to_merge_it_and_adopt(project: Path) -> None:
@@ -320,29 +390,6 @@ def test_a_branch_that_merges_its_marked_base_records_the_mark(project: Path) ->
     merge_checked(project, "feature", "integration")
 
 
-def test_an_integration_branch_that_merged_a_waiting_mark_keeps_the_received_schedules(
-    project: Path,
-) -> None:
-    integration_branch(project)
-    updated(project, "c" * 40)
-    commit(project, "Update Hard Eng")
-    merged_main(project, "sync", plain=False)
-    merge_checked(project, "sync", "integration")
-    landed(project, "sync", "integration")
-    git(project, "switch", "-qc", "pr1", "main")
-    (project / "app/blog/[slug]/page2.py").write_text("value0 = 0  # TODO fix\n")
-    commit(project, "fix one marker on main")
-    assert counted_record(project) == ([(11, 0)], 11)
-    commit(project, "record the old findings")
-    landed(project, "pr1", "main")
-    merged_main(project, "sync2", plain=False)
-    assert counted_record(project) == ([(11, 1)], 9)
-    commit(project, "adopt after merging main")
-    merge_checked(project, "sync2", "integration")
-    landed(project, "sync2", "integration")
-    merge_checked(project, "integration", "main")
-
-
 def landed(root: Path, branch: str, target: str) -> None:
     git(root, "switch", "-q", target)
     git(root, "merge", "-q", "--ff-only", branch)
@@ -363,6 +410,8 @@ def merge_checked(root: Path, branch: str, base: str) -> None:
     git(root, "merge", "-q", "--no-ff", "--no-edit", branch)
     try:
         debt.require_shrink(root, base)
+        if debt.judged_update(root, base):
+            assert debt_update.judge_update(root, base, ([], []), (set(), {})) == 0
     finally:
         git(root, "switch", "-q", branch)
 
