@@ -246,6 +246,26 @@ def test_a_merge_that_brings_a_waiting_mark_is_refused(
         merge_checked(project, "sync2", "integration")
 
 
+def test_a_branch_behind_its_base_is_told_to_merge_it_and_adopt(project: Path) -> None:
+    recorded(project, 8, 10, 1)
+    start = commit(project, "record")
+    for prs in (2, 3):
+        recorded(project, 8, 10, prs)
+        commit(project, f"a PR on main counts, {prs}")
+    git(project, "switch", "-qc", "behind", start)
+    recorded(project, 6, 10, 2)
+    commit(project, "a PR counted against the older record")
+    with pytest.raises(ValueError, match="does not count this PR") as refused:
+        debt.require_shrink(project, "main")
+    assert "merge main, run `python3 .hooks/hard-eng.py adopt`, commit" in str(
+        refused.value
+    )
+    recorded(project, 6, 10, 3)
+    with pytest.raises(ValueError, match="does not count this PR") as even:
+        debt.require_shrink(project, "main")
+    assert "merge main" not in str(even.value)
+
+
 def test_a_mark_that_equals_the_base_record_beside_a_fix_is_recorded_by_adopt(
     project: Path,
 ) -> None:
