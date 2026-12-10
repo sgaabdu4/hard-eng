@@ -419,6 +419,16 @@ def landed(root: Path, branch: str, target: str) -> None:
     git(root, "merge", "-q", "--ff-only", branch)
 
 
+def second_update(root: Path) -> None:
+    git(root, "switch", "-qc", "update1")
+    marked(root)
+    assert debt.record(root, GROUPS, *FOUND) == 0
+    commit(root, "record the update scan")
+    landed(root, "update1", "main")
+    git(root, "switch", "-qc", "update2")
+    install(root, "c" * 40)
+
+
 def main_pr(root: Path, name: str, markers: int, page: str) -> None:
     git(root, "switch", "-qc", name, "main")
     todos(root, markers)
@@ -683,13 +693,7 @@ def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
         ruff: Gate = {**RUFF, "command": [*RUFF["command"], *named]}
         gates_file(project, [ruff, PYREFLY])
         commit(project, "lint the named folder")
-    git(project, "switch", "-qc", "update1")
-    marked(project)
-    assert debt.record(project, GROUPS, *FOUND) == 0
-    commit(project, "record the update scan")
-    landed(project, "update1", "main")
-    git(project, "switch", "-qc", "update2")
-    install(project, "c" * 40)
+    second_update(project)
     pins(project, "2.0", "2.0")
     if not committed:
         commit(project, "Update Hard Eng")
@@ -716,11 +720,6 @@ def test_a_sole_update_that_changes_a_gate_entry_keeps_its_new_lines_for_ci(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gated(project, monkeypatch)
-    git(project, "switch", "-qc", "update1")
-    marked(project)
-    assert debt.record(project, GROUPS, *FOUND) == 0
-    commit(project, "record the update scan")
-    landed(project, "update1", "main")
     monkeypatch.setattr(update, "update_wrote", UPDATE_WROTE)
     monkeypatch.setattr(update, "release_installed", answers(True))
 
@@ -732,8 +731,7 @@ def test_a_sole_update_that_changes_a_gate_entry_keeps_its_new_lines_for_ci(
 
     monkeypatch.setattr(update, "shared_sources", sources)
     monkeypatch.setattr(ci_setup, "setup_written", setup_wrote)
-    git(project, "switch", "-qc", "update2")
-    install(project, "c" * 40)
+    second_update(project)
     ruff: Gate = {**RUFF, "command": [*RUFF["command"], "--select", "ALL"]}
     groups: list[Group] = [{"path": ".", "checks": [ruff, PYREFLY]}]
     gates_file(project, [ruff, PYREFLY])
@@ -752,13 +750,7 @@ def test_the_release_s_names_take_one_diff_of_the_committed_paths(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gated(project, monkeypatch)
-    git(project, "switch", "-qc", "update1")
-    marked(project)
-    assert debt.record(project, GROUPS, *FOUND) == 0
-    commit(project, "record the update scan")
-    landed(project, "update1", "main")
-    git(project, "switch", "-qc", "update2")
-    install(project, "c" * 40)
+    second_update(project)
     pins(project, "2.0", "2.0")
     (project / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["ALL"]\n')
     commit(project, "Update Hard Eng beside a new lint rule")
