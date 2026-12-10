@@ -1,6 +1,6 @@
 # A full-page capture draws a fixed bottom bar every time
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -46,18 +46,18 @@ Authority: Autonomous — the task owner's brief for #1136, owner message 5: "sp
 
 ## Acceptance + steps
 
-- [ ] Brief items 2 and 3: on a static HTML test page taller than the screen, with a sticky header and a fixed bottom bar, the bar's border, child and ring are drawn in 10 of 10 measures with the fix, and in 0 of 10 on develop → `tests/test_browser_fixed_bars.py::test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time` passes; on develop it fails with "0 of 10 captures drew the bar".
-- [ ] Proposal row "Develop behavior that is right stays right", bars at both edges: fixed bars at both edges stay placed once at each width → `tests/test_browser.py::test_capture_places_fixed_bars_once_at_their_edge` passes.
-- [ ] Proposal row "Develop behavior that is right stays right", a measure after a scroll and a click: a measure after a scroll keeps the page height and draws the bar, and the bar stays on screen for a click → `tests/test_browser_fixed_bars.py::test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen` passes on develop and with the fix; it fails without the restore.
-- [ ] Proposal row "Develop behavior that is right stays right", a page whose policy blocks style attributes: the bar gets its style back and stays on screen for a click → `tests/test_browser_fixed_bars.py::test_measure_gives_the_bar_its_style_back_on_a_page_that_blocks_style_attributes` passes; it failed with a `setAttribute` restore.
-- [ ] Proposal row "Develop behavior that is right stays right", a measure that stops on a missing ring: the bar goes back and stays on screen for a click → `tests/test_browser_fixed_bars.py::test_a_measure_that_stops_on_a_missing_ring_gives_the_bar_back` passes; it failed when only a successful capture ran the restore.
-- [ ] Logic: brief item 1, root cause named with code lines → N/A — no test can prove a diagnosis; Repository context names the lines and the rates.
-- [ ] Logic: brief item 4, loud failure only if the fix is not deterministic → N/A — no check is built: the brief asks for it only "If the fix cannot be made deterministic", and the fix drew the bar in 10 of 10 test measures and 15 of 15 scratch captures.
-- [ ] Logic: brief item 5, the work added in `shoot_page` → N/A — no test can count absent work; the counts are in the Proposal row "Work added in `shoot_page`, counted".
-- [ ] Logic: brief item 6 and owner message 7, gates in this order: focused tests, `check --static` once, `check --quick`, one `challenge --local` round at the final head plus one closing round on its fixes only, then the Complete check without `--full` → N/A — gate runs, not tests; each command's log and exit code are in Verification.
-- [ ] Logic: brief privacy rule, no client names, paths, SHAs, PR numbers or screen texts in tracked files or commit messages → N/A — a search, not a test: the branch diff and its commit messages, searched for the client's names and paths, hold none; the result is in Verification.
-- [ ] Logic: brief limits and owner messages 1 and 4 to 10, builder rules: reading and planning before stage 2; each fix after its failing test, in its own commit; the plan Ready before the fix commit; rebases onto the newest origin/develop, last 573a1a2b0 (owner messages 8 to 10), with the test fixup squashed; no `--no-verify`, hooksPath change, suppression, skip marker or lowered limit; no load waits or sleep loops; each background command under 100 minutes; free disk checked before each run and never under 15 GiB; one browser at a time; no push → N/A — process rules; the commit list and the logs show them.
-- [ ] Logic: owner handback: the root cause in one message as soon as known (message 4); one line when the last shipped-file commit lands (messages 5 and 6); then head SHA, commit count, root cause, red and green rates, each check with its log and exit code, and anything not checked (brief, message 7); the handover note kept current (brief) → N/A — messages to the task owner, not repository behavior.
+- [x] Brief items 2 and 3: on a static HTML test page taller than the screen, with a sticky header and a fixed bottom bar, the bar's border, child and ring are drawn in 10 of 10 measures with the fix, and in 0 of 10 on develop → `tests/test_browser_fixed_bars.py::test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time` passes; on develop it fails with "0 of 10 captures drew the bar".
+- [x] Proposal row "Develop behavior that is right stays right", bars at both edges: fixed bars at both edges stay placed once at each width → `tests/test_browser.py::test_capture_places_fixed_bars_once_at_their_edge` passes.
+- [x] Proposal row "Develop behavior that is right stays right", a measure after a scroll and a click: a measure after a scroll keeps the page height and draws the bar, and the bar stays on screen for a click → `tests/test_browser_fixed_bars.py::test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen` passes on develop and with the fix; it fails without the restore.
+- [x] Proposal row "Develop behavior that is right stays right", a page whose policy blocks style attributes: the bar gets its style back and stays on screen for a click → `tests/test_browser_fixed_bars.py::test_measure_gives_the_bar_its_style_back_on_a_page_that_blocks_style_attributes` passes; it failed with a `setAttribute` restore.
+- [x] Proposal row "Develop behavior that is right stays right", a measure that stops on a missing ring: the bar goes back and stays on screen for a click → `tests/test_browser_fixed_bars.py::test_a_measure_that_stops_on_a_missing_ring_gives_the_bar_back` passes; it failed when only a successful capture ran the restore.
+- [x] Logic: brief item 1, root cause named with code lines → N/A — no test can prove a diagnosis; Repository context names the lines and the rates.
+- [x] Logic: brief item 4, loud failure only if the fix is not deterministic → N/A — no check is built: the brief asks for it only "If the fix cannot be made deterministic", and the fix drew the bar in 10 of 10 test measures and 15 of 15 scratch captures.
+- [x] Logic: brief item 5, the work added in `shoot_page` → N/A — no test can count absent work; the counts are in the Proposal row "Work added in `shoot_page`, counted".
+- [x] Logic: brief item 6 and owner message 7, gates in this order: focused tests, `check --static` once, `check --quick`, one `challenge --local` round at the final head plus one closing round on its fixes only, then the Complete check without `--full` → N/A — gate runs, not tests; each command's log and exit code are in Verification.
+- [x] Logic: brief privacy rule, no client names, paths, SHAs, PR numbers or screen texts in tracked files or commit messages → N/A — a search, not a test: the branch diff and its commit messages, searched for the client's names and paths, hold none; the result is in Verification.
+- [x] Logic: brief limits and owner messages 1 and 4 to 10, builder rules: reading and planning before stage 2; each fix after its failing test, in its own commit; the plan Ready before the fix commit; rebases onto the newest origin/develop, last 573a1a2b0 (owner messages 8 to 10), with the test fixup squashed; no `--no-verify`, hooksPath change, suppression, skip marker or lowered limit; no load waits or sleep loops; each background command under 100 minutes; free disk checked before each run and never under 15 GiB; one browser at a time; no push → N/A — process rules; the commit list and the logs show them.
+- [x] Logic: owner handback: the root cause in one message as soon as known (message 4); one line when the last shipped-file commit lands (messages 5 and 6); then head SHA, commit count, root cause, red and green rates, each check with its log and exit code, and anything not checked (brief, message 7); the handover note kept current (brief) → N/A — messages to the task owner, not repository behavior.
 
 ## Baseline + execution
 
@@ -76,9 +76,21 @@ N/A — no screen of a project changes; the change affects only the pictures tha
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: code head 04d38fded on origin/develop 573a1a2b0; each log named below is in the builder's scratch folder, outside the repository.
+- Brief items 2 and 3: `test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time` failed with "0 of 10 captures drew the bar" on develop code in three runs (red2.log, red3.log, red4.log), and passed 10 of 10 with the fix (green2.log) and at 04d38fded (focused7.log).
+- Scroll guard: the test passed on develop (guard-dev.log), failed with the fix and no restore (guard-barefix.log), and passed with the fix and the restore (green3.log, focused7.log).
+- Review round 1 (`challenge --local`, Codex, at 8fd2b6951): 5 findings, all repaired, none declined (challenge1.log). The style-src page test failed with the `setAttribute` restore (red-strict.log) and passed with the `cssText` restore (green-strict.log). The missing-ring test failed when only a successful capture ran the restore (red-missing-ring.log) and passed with the restore on error (green-missing-ring.log). The both-edges test now checks 768 px too, and the scroll test checks the live page height: 2 passed (review-tests.log). The `|| []` fallback is gone.
+- Closing round at 04d38fded: "Independent review by codex at 04d38fded2d62e305821c9bf14e566220af2df0d: clean", exit 0 (challenge2.log).
+- Focused tests at 04d38fded: the three browser test files and 11 capture test files, 386 passed, exit 0 (focused7.log). Before the review fixes, the 11 capture test files gave 350 passed, exit 0 (focused4.log).
+- `check --static --base origin/develop --plan-stage Ready` at 8fd2b6951: exit 0, every gate PASS (check-static3.log). The first run failed HE-FILE-LENGTH, `.hooks/browser.py` at 1001 lines and `tests/test_browser.py` at 1036, exit 1 (check-static.log); the eval text became the `AFTER_CAPTURE` constant and the tests moved to `tests/test_browser_fixed_bars.py`. The second run, with no `--plan-stage`, stopped on the plan stage before any gate, exit 1 (check-static2.log).
+- `check --quick --base origin/develop --plan-stage Ready`: exit 0 at 8fd2b6951 (check-quick.log) and at 04d38fded (check-quick2.log).
+- Complete check: `check --base origin/develop --plan-stage Complete`, never `--full`, runs on the commit that sets this plan Complete; its log and exit code go to the owner handback.
+- Develop moves to ba4eca586 and 573a1a2b0: no rate rerun, as neither changes a `.hooks` file or a browser test (owner messages 9 and 10).
+- Privacy: the branch diff against origin/develop and every commit message, searched for the client's names, page names and paths: no hit.
+- Work counts: the Proposal row "Work added in `shoot_page`, counted".
+- Real page: Not checked; see Risks.
 E2E: N/A — no user journey; the browser test above drives the real pinned headless shell.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: escaped bug from develop → `tests/test_browser_fixed_bars.py::test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time` at the test gate, 0 of 10 on develop; the bare fix lost the page height and the click after a scroll → `tests/test_browser_fixed_bars.py::test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen`; review round 1, a restore that a style-src policy refuses → `tests/test_browser_fixed_bars.py::test_measure_gives_the_bar_its_style_back_on_a_page_that_blocks_style_attributes`; review round 1, no restore after a failed step → `tests/test_browser_fixed_bars.py::test_a_measure_that_stops_on_a_missing_ring_gives_the_bar_back`; review round 1, the 768 px picture and the reference height not checked → `tests/test_browser.py::test_capture_places_fixed_bars_once_at_their_edge` and the scroll test above; review round 1, the `|| []` fallback → None — removed in this change; HE-FILE-LENGTH at the first `check --static` → None — the existing check caught it before any push; the ruff format fault in the first test commit → None — the format gate caught it before any push; the plan check refusals before Ready → None — the plan check caught each before Ready; the second reader's 15 points → None — the required second reader is that prevention; `check --static` stopped on the plan stage → None — the run with `--plan-stage Ready` ran every gate.
