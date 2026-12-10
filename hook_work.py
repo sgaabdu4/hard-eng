@@ -441,6 +441,8 @@ def last_line(stdout: str, stderr: str) -> str:
         said = None
     if isinstance(said, dict) and isinstance(said.get("reason"), str):
         text = said["reason"]
+    elif CRASH in stderr:
+        text = ""
     lines = [line.strip() for line in (text or stderr).splitlines() if line.strip()]
     return lines[-1][:240] if lines else ""
 
@@ -451,7 +453,7 @@ def outcome_of(code: int, stdout: str, stderr: str) -> str:
     except ValueError:
         said = None
     blocked = isinstance(said, dict) and said.get("decision") == "block"
-    if CRASH in stderr:
+    if CRASH in stderr or CRASH in stdout:
         return f"{code} crash"
     return f"{code} block" if blocked else str(code)
 
