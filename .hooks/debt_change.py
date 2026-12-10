@@ -305,8 +305,19 @@ def unchanged_growth(
     grown = [key for key in growth(current, before) if key[:5] != "rule "]
     if before.pending or not grown:
         return []
-    changed = changed_gate_keys(root, base)
+    changed = changed_gate_keys(root, base, release_written(root, base))
     return [key for key in sorted(grown) if key not in changed]
+
+
+def release_written(root: Path, base: str) -> set[str]:
+    """The names of this change that its verified update wrote; none when no update is proven, so the project's own edits never count as the release's."""
+    from plans import _git_output
+    from update import update_since, update_wrote
+
+    if (found := update_since(root, base)) is None:
+        return set()
+    names = set(_git_output(root, "diff", "--name-only", base, "--").splitlines())
+    return update_wrote(root, base, names - {DEBT_FILE}, found)
 
 
 def release_lines_only(
