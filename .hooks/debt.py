@@ -555,10 +555,13 @@ def worktree(root: Path) -> bytes:
 
 def settled_run(root: Path, run: Callable[[], object], update: bool = False) -> None:
     """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none."""
-    from debt_change import recording_base, refuse_new_debt
+    from debt_change import Waiting, recording_base, refuse_new_debt
 
     base = refuse_new_debt(root, None)
-    before, updating, merged = recording_base(root, base, update)
+    try:
+        before, updating, merged = recording_base(root, base, update)
+    except Waiting:
+        return
     current = before if merged or conflicted(root) else load_record(root)
     if current is not None and not current.gates and before and not updating:
         return
@@ -618,7 +621,7 @@ def record(
     update: bool = False,
 ) -> int:
     """An install, an update or the first PR after an update records what it finds; another PR only drops lines that are gone and counts itself."""
-    from debt_change import UPDATE_ALONE, beside_other_work, recording_base
+    from debt_change import UPDATE_ALONE, Waiting, beside_other_work, recording_base
     from plans import default_branch_point
 
     base = default_branch_point(root)
@@ -626,7 +629,7 @@ def record(
         before, updating, merged = recording_base(root, base, update)
     except ValueError as refused:
         print(refused)
-        return 1
+        return int(not isinstance(refused, Waiting))
     head = before if merged or conflicted(root) else load_record(root)
     limit = None if head is None or updating else head
     new, refused, left_out = derived(
@@ -900,32 +903,11 @@ def waiting_problems(
     if before is None or not before.pending:
         return None
     grown_gates = [key for key in growth(current, before) if key[:5] != "rule "]
-    if not grown_gates and (
-        current.schedules == added_schedule(current, before)
-        or received_by_merge(current, before)
-    ):
+    if not grown_gates and current.schedules == added_schedule(current, before):
         return []
     return [
         f"HE-DEBT-SHRINK-ONLY: the PR that records a waiting {DEBT_FILE} keeps each schedule and starts one for the lines it adds; run {ADOPT}"
     ]
-
-
-def received_by_merge(current: Record, before: Record) -> bool:
-    """A base that holds only the waiting mark counts as a base with no record: the record a merge brought from the branch that recorded it passes once counted, within its lines."""
-    return (
-        not before.schedules
-        and not before.lines()
-        and all(prs for _, prs in current.schedules)
-        and current.lines() <= current.allowed()
-    )
-
-
-def moved_mark(current: Record, before: Record | None) -> bool:
-    """A waiting mark whose lines differ from the base's own record, or from no record, came from another branch by a merge: an update marks the lines it finds. CI sees the mark, not the merge."""
-    own = before or Record({}, {}, [])
-    return current.pending and (
-        current.gates != own.gates or current.rules != own.rules
-    )
 
 
 def update_problems(
@@ -944,7 +926,7 @@ def update_problems(
 
 def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
-    from debt_change import dependency_bump, received_base, refuse_new_debt
+    from debt_change import dependency_bump, kept_mark, received_base, refuse_new_debt
 
     current = load_record(root)
     if current is None:
@@ -953,15 +935,13 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         base = refuse_new_debt(root, base)
     except ValueError as error:
         return [str(error)]
+    if base is not None and (kept := kept_mark(root, base, current)) is not None:
+        return kept
     before, updating = received_base(root, base)
     if base is not None and not updating:
         found = waiting_problems(root, base, current, before)
         if found is not None:
             return found
-    if updating and moved_mark(current, before):
-        from debt_change import UPDATE_ALONE
-
-        return [UPDATE_ALONE]
     if before is None or base is None:
         return new_file_problems(root, base, current)
     grown = growth(current, before)

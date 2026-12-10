@@ -235,19 +235,17 @@ def judge_update(
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, derived, gate_keys, require_shrink
-    from debt_change import received_record
+    from debt_change import merged_change
 
     failed = found[0] | (
         {key for key, bad in RAN.items() if bad} if AFTER_RUN else set()
     )
     found = failed & gate_keys(run[1]), found[1]
-    start = base_record(root, base)
-    brought = None if start is not None else received_record(root, base)
-    if brought is not None and not brought[1].pending:
+    current = load_record(root) or Record({}, {}, [])
+    if merged_change(root, base, current):
         require_shrink(root, base)
         return 0
-    start = start or Record({}, {}, [])
-    current = load_record(root) or Record({}, {}, [])
+    start = base_record(root, base) or Record({}, {}, [])
     problems = []
     if current.pending:
         if (current.gates, current.rules, current.schedules) != (
