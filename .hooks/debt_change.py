@@ -21,8 +21,8 @@ UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch 
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
-def received_record(root: Path, base: str) -> Record | None:
-    """The record the newest merge brings into the change: the merge in progress, else the newest merge on the change's own line whose other parent holds one. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
+def received_record(root: Path, base: str) -> tuple[str, Record] | None:
+    """The commit the newest merge brings into the change, with its record: the merge in progress, else the newest merge on the change's own line whose other parent holds one. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
     from plans import _git_output
 
     merging = subprocess.run(
@@ -39,34 +39,68 @@ def received_record(root: Path, base: str) -> Record | None:
     others += [merge.split()[2] for merge in line.splitlines()]
     for other in others:
         if (text := git_file(root, other, DEBT_FILE)) is not None:
-            return parse(json.loads(text))
+            return other, parse(json.loads(text))
     return None
 
 
-def smaller(
-    ours: dict[str, Counter[str]], theirs: dict[str, Counter[str]]
+def kept_lines(
+    ours: dict[str, Counter[str]],
+    theirs: dict[str, Counter[str]],
+    side: dict[str, Counter[str]],
+    start: dict[str, Counter[str]] | None,
 ) -> dict[str, Counter[str]]:
-    both = {key: found & theirs.get(key, Counter()) for key, found in ours.items()}
-    return {key: found for key, found in both.items() if found}
+    """Each line keeps the smaller of its two counts; with `start`, the record at the merge base, it also keeps what `side` added since then, up to `side`'s count."""
+    lines = {}
+    for key in ours.keys() | theirs.keys():
+        found = ours.get(key, Counter()) & theirs.get(key, Counter())
+        if start is not None:
+            held = side.get(key, Counter())
+            found = (found + (held - start.get(key, Counter()))) & held
+        if found:
+            lines[key] = found
+    return lines
 
 
-def combined(before: Record, received: Record) -> Record | None:
-    """Main moves after a sync: each line keeps the smaller of its two counts and each schedule the larger PR count, so the change counts once against both records; None when the two schedule lists differ."""
-    if [total for total, _ in before.schedules] != [
-        total for total, _ in received.schedules
+def combined(before: Record, received: Record, start: Record | None) -> Record | None:
+    """A sync after main moved counts once against both records: each line keeps the smaller of its two counts and each shared schedule the larger PR count. When one side recorded a later update, its extra schedules come as it holds them, and its lines keep what it added since `start`, the record at the merge base. None when the shared schedules differ."""
+    shared = min(len(before.schedules), len(received.schedules))
+    if [total for total, _ in before.schedules[:shared]] != [
+        total for total, _ in received.schedules[:shared]
     ]:
         return None
+    side = max(before, received, key=lambda record: len(record.schedules))
+    since = start if len(side.schedules) > shared else None
     schedules = [
         (total, max(ours, theirs))
         for (total, ours), (_, theirs) in zip(
-            before.schedules, received.schedules, strict=True
+            before.schedules[:shared], received.schedules[:shared], strict=True
         )
-    ]
+    ] + side.schedules[shared:]
     return Record(
-        smaller(before.gates, received.gates),
-        smaller(before.rules, received.rules),
+        kept_lines(
+            before.gates,
+            received.gates,
+            side.gates,
+            None if since is None else since.gates,
+        ),
+        kept_lines(
+            before.rules,
+            received.rules,
+            side.rules,
+            None if since is None else since.rules,
+        ),
         schedules,
     )
+
+
+def merge_base_record(root: Path, base: str, commit: str) -> Record | None:
+    from plans import _git_output
+
+    try:
+        point = _git_output(root, "merge-base", base, commit).strip()
+    except subprocess.CalledProcessError:
+        return None
+    return base_record(root, point)
 
 
 def recording_base(
@@ -76,13 +110,19 @@ def recording_base(
     if base is None:
         return None, False, False
     before = base_record(root, base)
-    received = None if update else received_record(root, base)
-    if before is None and received is not None and git_file(root, base, SOURCE_FILE):
+    found = None if update else received_record(root, base)
+    if found is None:
+        return before, update_change(root, base), False
+    commit, received = found
+    if before is None and git_file(root, base, SOURCE_FILE):
         if received.pending:
             raise ValueError(RECEIVED_MARK)
         return received, False, True
-    if before is not None and received is not None and not received.pending:
-        both = combined(before, received)
+    if before is not None and not received.pending:
+        start = None
+        if len(before.schedules) != len(received.schedules):
+            start = merge_base_record(root, base, commit)
+        both = combined(before, received, start)
         if both is not None and both.text() != before.text():
             return both, False, True
     return before, update_change(root, base), False
