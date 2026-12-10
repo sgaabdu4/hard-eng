@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import commit, git
+from conftest import commit, git, init
 from worktree_cleanup import apply_plan
 from worktree_repos import (
     ALLOW,
@@ -136,6 +136,35 @@ def test_a_deinitialized_submodule_that_keeps_a_stash_keeps_the_worktree(
     (part / "part.txt").write_text("stashed work\n")
     git(part, "stash", "push", "-q")
     git(task, "submodule", "deinit", "-q", "part")
+    plan = plan_for(main, base)
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "a submodule holds work"
+
+
+def test_a_deinitialized_nested_submodule_that_keeps_a_stash_keeps_the_worktree(
+    tmp_path: Path,
+) -> None:
+    inner = tmp_path / "inner"
+    init(inner)
+    (inner / "inner.txt").write_text("inner\n")
+    commit(inner, "inner")
+    main = project(tmp_path)
+    add_part(tmp_path, main)
+    git(tmp_path / "module", *ALLOW, "submodule", "add", "-q", str(inner), "deep")
+    commit(tmp_path / "module", "add the deep module")
+    git(main / "part", "pull", "-q", "origin", "HEAD")
+    git(main, "add", "part")
+    commit(main, "move the part")
+    task = worktree(main, "task")
+    git(task, *ALLOW, "submodule", "update", "--init", "--recursive", "-q")
+    base = land_by_rebase(main, "task")
+    idle(task)
+    deep = task / "part/deep"
+    git(deep, "config", "user.name", "Fixture")
+    git(deep, "config", "user.email", "fixture@example.invalid")
+    (deep / "inner.txt").write_text("stashed work\n")
+    git(deep, "stash", "push", "-q")
+    git(task / "part", "submodule", "deinit", "-q", "deep")
     plan = plan_for(main, base)
     assert removed(plan) == []
     assert why_kept(plan, task) == "a submodule holds work"
