@@ -1,6 +1,6 @@
 # A full-page capture draws a fixed bottom bar every time
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -9,19 +9,26 @@ Journeys: N/A — no user screen or message changes; the change is inside the ca
 
 ## Sources + coverage
 
-Sources: issue #1136 body and its correction comment, read in full; the task owner's brief for #1136, read in full; task owner messages 2 to 6, read in full (their project names, paths and sizes stay out of this plan).
-Reviewer: Pending
+Sources: issue #1136 body and its correction comment, read in full; the task owner's brief for #1136, read in full; task owner messages 1 to 7 (their project names, page names, paths, SHAs and sizes stay out of this plan, and message 7 lets this builder start the second reader), read in full
+Reviewer: A second reader (Codex, GPT 6.2 Sol, high) read only the three sources and this plan. It found 15 points: owner messages 1 and 7 missing from Sources; no rows for the false look finding, the project page groups, the real-page rerun, the privacy rule, the builder rules, the owner handback and the issue's flat-color check; row quotes that did not match their acceptance lines; no lines for the conditional loud failure, the gates and the resize suggestion; the added-work count not in a Proposal row; two kept-behavior tests with no source. Repaired: each point has a row and a line below. The builder checked the repair diff; no second reader round (owner message 7).
 Deliverables: None
 
-- Fixed bottom bar drawn in every full-page capture of a page taller than the screen: In scope — "a fixed bottom bar beside a sticky header is drawn in 10 of 10 measures"
-- Red proof as a rate, k of N with N at least 10, on a static HTML test page: In scope — "on develop the same test drew 0 of 10"
-- Green proof, N of N with the same N: In scope — "a fixed bottom bar beside a sticky header is drawn in 10 of 10 measures"
-- Root cause named with code lines: In scope — "Logic: root cause recorded with code lines"
-- Loud failure only if the fix is not deterministic: In scope — "a fixed bottom bar beside a sticky header is drawn in 10 of 10 measures" (the fix is deterministic, so no extra check runs)
-- Issue suggestion, screen height set to the page height plus two frames: In scope — "Logic: root cause recorded with code lines" (rejected there with its rate)
-- Hooks no slower, added work counted: In scope — "Logic: shoot_page adds no process, call or wait"
-- A fixed bar that was right before stays right: In scope — "fixed bars at both edges stay placed once"; "a measure after a scroll keeps the page height"
-- Usual gates and one challenge round: In scope — Verification
+- Fixed bottom bar drawn in every full-page capture of a page taller than the screen (issue, brief): In scope — the bar's border, child and ring are drawn in 10 of 10 measures with the fix
+- The look reviewer's false blank-strip finding, which a dispute cannot clear (issue, brief): In scope — the bar's border, child and ring are drawn in 10 of 10 measures with the fix
+- Red proof as a rate, k of N with N at least 10, on a static HTML fixture in the tests (brief item 2): In scope — on a static HTML test page taller than the screen, with a sticky header and a fixed bottom bar
+- Green proof, N of N with the same N (brief item 3): In scope — drawn in 10 of 10 measures with the fix, and in 0 of 10 on develop
+- Project pages that missed the bar in every try, and pages that drew it only on a later try (owner messages 2 and 3; names kept out): In scope — on a static HTML test page taller than the screen, with a sticky header and a fixed bottom bar
+- A rerun of one such project page with this branch (owner message 7): Later — client, owner message 7: the client team confirms it on the release; the scratch try is in Verification.
+- Root cause named with code lines (brief item 1): In scope — brief item 1, root cause named with code lines
+- Loud failure with a plain message if the fix is not deterministic (brief item 4): In scope — brief item 4, loud failure only if the fix is not deterministic
+- Issue suggestion, a measured visible fixed element whose box is one flat color fails the capture: In scope — brief item 4, loud failure only if the fix is not deterministic
+- Issue suggestion, the screen height set to the page height and a wait of two frames: Proposal — not taken: a two-frame wait drew 2 of 6 and a ten-frame wait 1 of 10 in scratch runs, and a resize changes parts sized by the screen height; the fix keeps the bar fixed instead; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Work added in `shoot_page`, counted (brief item 5): Proposal — 0 added processes, 0 added agent-browser calls and 0 waits; in the page, one `getAttribute` per moved fixed element inside the existing page script, and one `setAttribute` or `removeAttribute` per moved element inside the existing post-capture eval; these two steps also run where develop is right, and nothing else is added; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Develop behavior that is right stays right: bars at both edges, a measure after a scroll, a click on the bar after a measure: Proposal — two tests keep it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Gates (brief item 6, owner messages 5 to 7): In scope — brief item 6 and owner message 7, gates in this order
+- No client names, paths, SHAs, PR numbers or screen texts in tracked files (brief): In scope — brief privacy rule, no client names, paths, SHAs, PR numbers or screen texts
+- Builder rules and stage rules (brief, owner messages 1 and 4 to 7): In scope — brief limits and owner messages 1 and 4 to 7, builder rules
+- Owner handback (brief, owner messages 4 to 7): In scope — owner handback: the root cause in one message as soon as known
 
 ## Repository context
 
@@ -33,28 +40,33 @@ Single source: N/A — the change edits the one owner, `PAGE_SCRIPT` and its pos
 
 ## Decisions + authorization
 
-Blockers: The second reader has not run. This builder may start no subagent, so the task owner runs the reader or allows one.
-Handoff: Clarification
-Authority: Autonomous — the task owner's brief for #1136 and owner message 5: "speed is now the priority (user)"; this builder does not push, open a PR or merge.
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the task owner's brief for #1136, owner message 5: "speed is now the priority (user)", and owner message 7: "Decision: option 2. Start one second-reader subagent yourself"; this builder does not push, open a PR or merge.
 
 ## Acceptance + steps
 
-- [ ] A fixed bottom bar beside a sticky header is drawn in 10 of 10 measures: border, child and ring at the page bottom → `tests/test_browser.py::test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time` passes; on develop the same test drew 0 of 10.
-- [ ] Fixed bars at both edges stay placed once at each width → `tests/test_browser.py::test_capture_places_fixed_bars_once_at_their_edge` passes.
-- [ ] A measure after a scroll keeps the page height, draws the bar, and the bar stays on screen for a click → `tests/test_browser.py::test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen` passes on develop and with the fix; it fails without the restore.
-- [ ] Logic: root cause recorded with code lines → N/A — no test can prove a diagnosis; Repository context names the lines and the rates, and the resize suggestion is not taken: waits did not help (2 of 6, 1 of 10), and a resize changes parts sized by the screen height.
-- [ ] Logic: shoot_page adds no process, call or wait → N/A — no test can count work that is absent; the diff removes one style property, saves each moved element's `style` attribute in the page script, and puts it back inside the existing post-capture eval: 0 added processes, 0 added agent-browser calls, 0 waits.
+- [ ] Brief items 2 and 3: on a static HTML test page taller than the screen, with a sticky header and a fixed bottom bar, the bar's border, child and ring are drawn in 10 of 10 measures with the fix, and in 0 of 10 on develop → `tests/test_browser.py::test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time` passes; on develop it fails with "0 of 10 captures drew the bar".
+- [ ] Proposal row "Develop behavior that is right stays right", bars at both edges: fixed bars at both edges stay placed once at each width → `tests/test_browser.py::test_capture_places_fixed_bars_once_at_their_edge` passes.
+- [ ] Proposal row "Develop behavior that is right stays right", a measure after a scroll and a click: a measure after a scroll keeps the page height and draws the bar, and the bar stays on screen for a click → `tests/test_browser.py::test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen` passes on develop and with the fix; it fails without the restore.
+- [ ] Logic: brief item 1, root cause named with code lines → N/A — no test can prove a diagnosis; Repository context names the lines and the rates.
+- [ ] Logic: brief item 4, loud failure only if the fix is not deterministic → N/A — no check is built: the brief asks for it only "If the fix cannot be made deterministic", and the fix drew the bar in 10 of 10 test measures and 15 of 15 scratch captures.
+- [ ] Logic: brief item 5, the work added in `shoot_page` → N/A — no test can count absent work; the counts are in the Proposal row "Work added in `shoot_page`, counted".
+- [ ] Logic: brief item 6 and owner message 7, gates in this order: focused tests, `check --static` once, `check --quick`, one `challenge --local` round at the final head plus one closing round on its fixes only, then the Complete check without `--full` → N/A — gate runs, not tests; each command's log and exit code are in Verification.
+- [ ] Logic: brief privacy rule, no client names, paths, SHAs, PR numbers or screen texts in tracked files or commit messages → N/A — a search, not a test: the branch diff and its commit messages, searched for the client's names and paths, hold none; the result is in Verification.
+- [ ] Logic: brief limits and owner messages 1 and 4 to 7, builder rules: reading and planning before stage 2; each fix after its failing test, in its own commit; the plan Ready before the fix commit; one rebase onto origin/develop d275c0b70 with the test fixup squashed; no `--no-verify`, hooksPath change, suppression, skip marker or lowered limit; no load waits or sleep loops; each background command under 100 minutes; free disk checked before each run and never under 15 GiB; one browser at a time; no push → N/A — process rules; the commit list and the logs show them.
+- [ ] Logic: owner handback: the root cause in one message as soon as known (message 4); one line when the last shipped-file commit lands (messages 5 and 6); then head SHA, commit count, root cause, red and green rates, each check with its log and exit code, and anything not checked (brief, message 7); the handover note kept current (brief) → N/A — messages to the task owner, not repository behavior.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: develop 491e4afc33094404d6bd64ca60081999210e37a5 passed CI: Hard Eng https://github.com/sgaabdu4/hard-eng/actions/runs/48485398270 and Canary https://github.com/sgaabdu4/hard-eng/actions/runs/48485398248. The new test failed on that code, 0 of 10 (test commit 271a96b66, before the rebase).
-Execution: one builder in this worktree: failing test, plan, fix, rebase onto origin/develop, then `check --static`, `check --quick`, one `challenge` round on the final head, a closing round only on its fixes, and the Complete check with `--base origin/develop`.
+Execution: one builder in this worktree, in the order of owner message 7: second reader and its repairs; plan Ready; the fix and the restore in one commit; one rebase onto origin/develop d275c0b70 with the test fixup squashed; focused tests; `check --static` once; `check --quick`; one `challenge --local` round at the final head plus one closing round on its fixes only; the Complete check with `--base origin/develop --plan-stage Complete`, never `--full`.
 
 ## Risks + recovery
 
 A fixed element stays fixed with an offset past the screen during the capture; Chrome could stop drawing such layers in a later shell. Recovery: the new test fails at the pinned shell bump, and the scroll-into-view variant (10 of 10) is the known fallback. If a capture step fails after the move, the moved elements keep their capture offsets until the page reloads, as the absolute offsets did on develop.
-Not checked: a rerun of the project pages that missed the bar; the task owner can rerun one with this branch.
+Not checked: a rerun of a project page that missed the bar. A scratch clone of the project served the page, but its test sign-in never finished within 25 s, so the bar never rendered and no rate exists; the client team confirms it on the release (owner message 7).
 
 ## ux_reference
 
