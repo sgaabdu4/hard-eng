@@ -178,3 +178,19 @@ def test_an_edit_made_in_a_merge_commit_keeps_the_worktree(tmp_path: Path) -> No
     plan = plan_for(main, git(main, "rev-parse", "HEAD"))
     assert removed(plan) == []
     assert why_kept(plan, task) == "its branch is not merged"
+
+
+def test_a_removed_worktree_leaves_a_rescue_ref_for_its_commit(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    base = land_by_squash(main, "task")
+    git(task, "switch", "-q", "--detach", "HEAD")
+    git(main, "branch", "-D", "task")
+    head = git(task, "rev-parse", "HEAD")
+    idle(task)
+    plan = plan_for(main, base)
+    assert removed(plan) == [f"merged worktree {task}"]
+    apply_plan(plan, main, runner())
+    assert not task.exists()
+    refs = git(main, "for-each-ref", "--format=%(refname)", "refs/hard-eng/tidy")
+    assert refs.strip().endswith(f"/{head}")
