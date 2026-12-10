@@ -688,10 +688,7 @@ def test_update_pr_reports_a_failing_pr_with_its_fix_steps(
     assert publish(target, monkeypatch) == 1
     shown = capsys.readouterr().out
     assert "checks failing" in shown
-    assert (
-        f"git worktree add {target.parent / (target.name + '-hard-eng-update')} {BRANCH}"
-        in shown
-    )
+    assert "main holds no hard-eng.debt.json yet" in shown
     assert gh.verbs().count("pr create") == 1
 
 

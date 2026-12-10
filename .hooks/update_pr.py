@@ -7,7 +7,7 @@ import subprocess
 from contextlib import nullcontext
 from pathlib import Path
 
-from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
+from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
 from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
@@ -227,6 +227,12 @@ def tip_refusal(root: Path) -> tuple[str | None, bool]:
 
 
 def fix_steps(root: Path) -> str:
+    base = update_base(root)
+    if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
+        return (
+            f"{base} holds no {DEBT_FILE} yet, so the first record refuses a fix beside the "
+            f"update: fix the checks on {base}. {BASE_FIRST} Then run `{UPDATE_COMMAND}` again."
+        )
     existing = branch_worktree(root)
     if existing is not None:
         where = f"in {existing}"

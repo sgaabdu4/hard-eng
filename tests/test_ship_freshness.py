@@ -161,7 +161,7 @@ def test_a_release_merged_before_the_pr_opened_still_refuses(
         ("[]", "run `python3 .hooks/hard-eng.py update-pr`"),
         (
             update_pull({"status": "COMPLETED", "conclusion": "FAILURE"}),
-            "is failing: fix it first. Fix its checks on branch hard-eng/update in its own worktree",
+            "is failing: fix it first. main holds no hard-eng.debt.json yet",
         ),
         (
             update_pull({"status": "IN_PROGRESS", "conclusion": ""}),
