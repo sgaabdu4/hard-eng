@@ -39,7 +39,7 @@ from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
-from project_files import keeping, stop_keeping
+from project_files import PROBLEMS_FILE, keeping, stop_keeping
 from python_setup import (
     leave_out_tests,
     require_import_contract,
@@ -775,6 +775,10 @@ def check(
         )
         failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
+        if os.path.isfile(f"{ROOT}/{PROBLEMS_FILE}"):
+            from failures import problem_notice
+
+            print(problem_notice(ROOT), end="", flush=True)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:
             from shards import mark_shard
@@ -968,6 +972,7 @@ DELIVER_COMMANDS = frozenset(
         "local-stack",
         "ship",
         "gap-issue",
+        "problem",
         "ci-usage",
         "hot-paths",
         "live-change",

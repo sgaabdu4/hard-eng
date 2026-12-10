@@ -411,3 +411,8 @@ def sized_source(name: str) -> bool:
         return False
     base = name.rpartition("/")[2]
     return base[0] != "." or PurePosixPath(base).suffix in SIZED_SUFFIXES
+
+
+PROBLEMS_FILE = ".hard-eng/problems.jsonl"
+PROBLEMS_HEADER = "Hard Eng: open problems; close each with `python3 .hooks/hard-eng.py problem close <number>`:"
+PROBLEM_KINDS = ("missing-file", "credential", "silent-tool-failure", "blocked")
