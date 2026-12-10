@@ -38,7 +38,8 @@ def test_add_and_close_append_lines(tmp_path: Path) -> None:
 
 
 def test_an_unknown_kind_or_number_is_refused(tmp_path: Path) -> None:
-    for argv in ([], ["remove", "1"]):
+    refused: list[list[str]] = [[], ["remove", "1"]]
+    for argv in refused:
         with pytest.raises(ValueError, match="problem takes `add <kind> <text>`"):
             failures.problem_command(tmp_path, argv)
     with pytest.raises(ValueError, match="takes a kind"):
@@ -83,7 +84,7 @@ def test_two_processes_get_different_numbers(tmp_path: Path) -> None:
     ]
     start.touch()
     assert [run.wait(timeout=60) for run in runs] == [0, 0]
-    assert sorted(entry["id"] for entry in entries(tmp_path)) == [1, 2]
+    assert [entry["id"] for entry in entries(tmp_path)] in ([1, 2], [2, 1])
 
 
 def stop_output(repository: Path, agent: str, monkeypatch: pytest.MonkeyPatch) -> str:
