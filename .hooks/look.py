@@ -778,7 +778,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         return submode
     images = image_files(args.images)
     head, tree = git_text(root, "rev-parse", "HEAD", "HEAD^{tree}").split()
-    keep("run", ("tree", str(root), head), lambda: tree)
+    keep("run", ("trees", str(root), head), dict).setdefault(head, tree)
     rel_plan, scope, plan_digest, decisions = plan_inputs(root, args.plan, head)
     design, design_digest = design_text(root), design_hash(root)
     digests = [sha256(image.read_bytes()) for image in images]

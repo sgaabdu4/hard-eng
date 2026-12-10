@@ -77,18 +77,13 @@ def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:
     if not wanted:
         return set()
     known: dict[str, str] = keep("run", ("trees", str(root), head), dict)
-    if asking := sorted(wanted - known.keys()):
+    if asking := sorted((wanted | {head}) - known.keys()):
         known.update(trees_of(root, asking))
         if lost := [commit for commit in asking if commit not in known]:
             stored = stored_trees(root)
             known.update({commit: stored.get(commit, "") for commit in lost})
-    mine = keep("run", ("tree", str(root), head), lambda: head_tree(root, head))
+    mine = known[head]
     return {commit for commit in wanted if mine and known[commit] == mine}
-
-
-def head_tree(root: Path, head: str) -> str:
-    """The tree id of `head`."""
-    return trees_of(root, [head]).get(head, "")
 
 
 def stored_trees(root: Path) -> dict[str, str]:
