@@ -274,9 +274,7 @@ PROSE_FORMS = (
         "a scratchpad or brainstorm tag (tag)",
     ),
     (
-        re.compile(
-            r"(?i)(?<!\bnot )(?<!\bdon't )(?<!\bnever )\bshow your reasoning\b"
-        ),
+        re.compile(r"(?i)(?<!\bnot )(?<!\bdon't )(?<!\bnever )\bshow your reasoning\b"),
         '"show your reasoning"',
     ),
 )
