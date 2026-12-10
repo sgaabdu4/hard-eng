@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import OLD, age_branch, commit, git, git_path
-from test_tidy import age, fake_gh, linked, tidy
+from test_tidy import age, branches, fake_gh, linked, tidy
 
 LINES = "a\nb\nc\nd\ne\n"
 
@@ -125,6 +125,29 @@ def test_a_pull_request_merged_into_the_update_branch_keeps_the_worktree(
     fake_gh(tmp_path, monkeypatch, answers("squashed", head, base="hard-eng/update"))
     tidy(linked(primary, "session"))
     assert work.is_dir()
+
+
+def test_a_pull_request_merged_into_the_default_branch_alone_keeps_the_branch(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(primary, "switch", "-qc", "squashed", "main")
+    (primary / "s1.txt").write_text("s\n")
+    commit(primary, "s1")
+    head = git(primary, "rev-parse", "squashed")
+    git(primary, "switch", "-q", "main")
+    git(primary, "push", "-q", "origin", "main:develop")
+    git(primary, "fetch", "-q", "origin")
+    git(
+        primary,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/develop",
+    )
+    age_branch(primary, "squashed")
+    age(primary)
+    fake_gh(tmp_path, monkeypatch, answers("squashed", head, base="develop"))
+    tidy(linked(primary, "session"))
+    assert "squashed" in branches(primary)
 
 
 def fake_glab(
