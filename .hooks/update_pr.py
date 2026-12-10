@@ -532,7 +532,7 @@ def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
     return push.wait() == 0, stopped
 
 
-def failed_push(stopped: bool) -> int:
+def failed_push(root: Path, stopped: bool) -> int:
     """Say what a failed push of the update branch means; a stop by a signal is no fault."""
     if stopped:
         print(
@@ -547,10 +547,8 @@ def failed_push(stopped: bool) -> int:
         "not a fault, and neither is a gate that the stop ended: fix any other "
         f"failure printed above, then run `{UPDATE_COMMAND}` again. If a failing "
         "check is printed above with no stop line, the new release found a fault "
-        f"in this project: fix it on the branch {UPDATE_BRANCH} in its own "
-        f"worktree, as its own commit, then run `{UPDATE_COMMAND}` again. If no "
-        "failing check is printed, the project is not at fault: run "
-        f"`{UPDATE_COMMAND}` again."
+        f"in this project. {fix_steps(root)} If no failing check is printed, the "
+        f"project is not at fault: run `{UPDATE_COMMAND}` again."
     )
     return 1
 
@@ -609,7 +607,7 @@ def publish(root: Path, merge: bool = True) -> int:
         expected = f"--force-with-lease=refs/heads/{UPDATE_BRANCH}:{lease}"
         pushed_ok, stopped = push_lines(root, expected)
         if not pushed_ok:
-            return failed_push(stopped)
+            return failed_push(root, stopped)
     title = REPAIR_TITLE if repair else f"Update Hard Eng to {revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
 
