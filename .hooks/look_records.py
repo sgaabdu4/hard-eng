@@ -735,7 +735,7 @@ def code_fails(
 
     found: dict[str, list[str]] = {}
     for _, record in measure_found(root, head, digests):
-        if record["sha256"] in old:
+        if str(record["sha256"]) in old:
             continue
         names: dict[str, set[str]] = {}
         for item in cast(list[dict[str, object]], record.get("findings") or []):
@@ -773,7 +773,7 @@ def measure_verdict(
     if not found:
         return "N/A", "no measure record for these images; `browser capture` writes one"
     flagged = [record for _, record in found if record.get("findings")]
-    if failed := [record for record in flagged if record["sha256"] not in old]:
+    if failed := [record for record in flagged if str(record["sha256"]) not in old]:
         return "Fail", "; ".join(
             f"{record['image']} has findings ({finding_rules(record)})"
             for record in failed
