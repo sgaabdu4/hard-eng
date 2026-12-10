@@ -104,5 +104,9 @@ Real service: Passed — Sentry API and GitHub, on the accounts the person appro
 AI calls: N/A — no AI or paid-media call.
 Retro: Hard Eng's own tests read the real clock in 22 places → `tests/test_real_clock.py::test_real_clock_reads_without_a_fake_fail_in_dart_typescript_and_python` now runs on this repository's full check. `update.py` `INSTALLED_FILES` lacked the bump workflow, so 5 update tests failed → added in the bump commit. The bump step lacked `GITHUB_TOKEN` for mise and failed the mise token rule → removed with the scheduled bump job in #990. The types gate inside `check` found 7 errors that a standalone run missed → run the gate's own types command. A test passed only because real time moved → its comment age moved from 24 to 25 hours. A binary lock read crashed the bump check (advisor correction) → the binary lock row in `tests/test_dependency_versions.py::test_a_version_only_bump_needs_no_plan_from_anyone`.
 
+Review declined: .hooks/dependency_bump.py:117 the local bump loads every group and can move packages that the failing PR did not report :: the bump moves each dependency past the freshness cutoff, which every PR is told to move anyway; scoping it needs a new option, and the owner banned new options for #990
+Review declined: .hooks/freshness.py:290 the local command needs a steps file :: the command's own steps argument is unchanged and the owner named it in the hint; dropping it needs a new mode
+Review declined: features/ci-hygiene/PLAN.md:7 features/ci-hygiene/PLAN.md:61 features/ci-hygiene/PLAN.md:71 features/bump-keeps-setup-steps/PLAN.md:7 features/local-stack/PLAN.md:122 features/official-skills/PLAN.md:55 features/silent-fails/PLAN.md:7 outcome text of completed plans still names the scheduled job :: a completed plan records what shipped then; each acceptance row of the removed job now says N/A with the #990 reason
+
 Delivery target: Merge
 Delivery: Pending — required remote proof.
