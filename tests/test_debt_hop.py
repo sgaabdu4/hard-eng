@@ -10,7 +10,7 @@ import pytest
 import update
 from conftest import commit, default_policy, git
 from gate_config import Gate, Group
-from test_debt_schedule import install, project, recorded, updated, worked
+from test_debt_schedule import install, project, recorded, schedules, updated, worked
 from test_debt_update import answers
 from update_pr import RECORD_SUBJECT
 
@@ -253,8 +253,8 @@ def merge_checked(root: Path, branch: str, base: str) -> None:
     git(root, "switch", "-q", branch)
 
 
-def merged_main(root: Path, name: str, plain: bool) -> None:
-    git(root, "switch", "-qc", name, "integration")
+def merged_main(root: Path, name: str, plain: bool, again: bool = False) -> None:
+    git(root, "switch", "-q", *([name] if again else ["-c", name, "integration"]))
     if not plain:
         git(root, "merge", "-q", "-X", "theirs", "--no-edit", "main")
         return
@@ -312,6 +312,75 @@ def test_merge_main_adopt_commit_is_enough_after_main_moved(
     if not integration_prs:
         todos(project, 7)
         counted_record(project)
+    commit(project, "adopt on the second sync")
+    merge_checked(project, "sync2", "integration")
+    landed(project, "sync2", "integration")
+    merge_checked(project, "integration", "main")
+
+
+PAGE = "value0 = 0  # TODO fix\nvalue1 = 1  # TODO fix\n"
+
+
+def first_release_misses_the_page(root: Path, plain: bool) -> None:
+    integration_branch(root)
+    install(root, "b" * 40)
+    counted_record(root)
+    record = json.loads((root / debt.DEBT_FILE).read_text())
+    for found in record["rules"].values():
+        for line in [line for line in found if "blog" in line]:
+            del found[line]
+    record["schedules"] = [{"total": 10, "prs": 0}]
+    (root / debt.DEBT_FILE).write_text(json.dumps(record))
+    commit(root, "Update Hard Eng")
+    merged_main(root, "sync", plain)
+    assert counted_record(root) == ([(10, 1)], 8)
+    commit(root, "adopt on the sync")
+    landed(root, "sync", "integration")
+
+
+def later_update(root: Path, start: str) -> None:
+    git(root, "switch", "-qc", "update2", start)
+    updated(root, "c" * 40)
+    commit(root, "Update Hard Eng again")
+    counted_record(root)
+    commit(root, "record the update")
+    landed(root, "update2", start)
+
+
+@pytest.mark.parametrize("again", [False, True])
+@pytest.mark.parametrize("plain", [False, True])
+def test_a_sync_after_main_recorded_a_later_update_passes_into_main(
+    project: Path, plain: bool, again: bool
+) -> None:
+    first_release_misses_the_page(project, plain)
+    later_update(project, "main")
+    assert schedules(project) == [(10, 0), (2, 0)]
+    merged_main(project, "sync2", plain)
+    assert counted_record(project) == ([(10, 2), (2, 1)], 10)
+    todos(project, 7)
+    assert counted_record(project) == ([(10, 2), (2, 1)], 9)
+    commit(project, "adopt on the second sync")
+    if again:
+        main_pr(project, "pr1", 10, "value0 = 0  # TODO fix\n")
+        merged_main(project, "sync2", plain, again=True)
+        assert counted_record(project) == ([(10, 2), (2, 2)], 8)
+        commit(project, "adopt after merging main again")
+    merge_checked(project, "sync2", "integration")
+    landed(project, "sync2", "integration")
+    merge_checked(project, "integration", "main")
+
+
+@pytest.mark.parametrize("plain", [False, True])
+def test_a_sync_after_the_integration_branch_recorded_a_later_update_passes_into_main(
+    project: Path, plain: bool
+) -> None:
+    first_release_misses_the_page(project, plain)
+    later_update(project, "integration")
+    assert schedules(project) == [(10, 1), (2, 0)]
+    main_pr(project, "pr1", 10, "value0 = 0  # TODO fix\n")
+    main_pr(project, "pr2", 10, "value0 = 0\n")
+    merged_main(project, "sync2", plain)
+    assert counted_record(project) == ([(10, 3), (2, 1)], 8)
     commit(project, "adopt on the second sync")
     merge_checked(project, "sync2", "integration")
     landed(project, "sync2", "integration")
