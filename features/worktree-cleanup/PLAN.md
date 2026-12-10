@@ -1,11 +1,11 @@
 # Cleanup removes merged, clean, idle worktrees by itself
 
 Status: Draft
-Follow-up: None — the five causes of issue #1132 are all fixed here; the parked tidy branch is a separate decision, named under Repository context.
+Follow-up: None — causes 1 to 4 and the base branch half of cause 5 are fixed here; the 24-hour window stays by the Proposal row; the parked tidy branch is a separate decision, named under Repository context.
 
 ## Outcome + scope
 
-Hard Eng removes merged, clean, idle worktrees in every project, with no person and no ship step. A worktree counts as merged when a long-lived branch holds all of its changes, whatever the merge shape. Regenerable caches and byte-equal copies of the main checkout's files no longer keep a worktree, and a clean submodule no longer keeps one. The tidy starts in the background after `ship --stage merge` and once a day from the session start background job. Non-goals: the hook files of other builders (#1100, #1053); remote branch deletion; a project whose update is blocked gets no session-start run, which is reported as a limit.
+Hard Eng removes merged, clean, idle worktrees in every project, with no person and no ship step. A worktree counts as merged when a long-lived branch holds all of its changes, whatever the merge shape. Regenerable caches and byte-equal copies of the main checkout's files no longer keep a worktree, and a clean submodule no longer keeps one. The tidy starts in the background after `ship --stage merge` and once a day from the session start background job. Non-goals: the hook files of other builders (#1100, #1053); remote branch deletion; a GitLab merge request into a branch other than the base (the forge test asks for the base only there). A project whose update is blocked, locked or stopped gets no session-start run, which is reported as a limit.
 Journeys: N/A — no product user journey; this is an agent tool command.
 
 ## Sources + coverage
@@ -17,8 +17,8 @@ Deliverables: None
 - #1132 cause 1, nothing runs cleanup outside a task's ship: In scope — Ship merge starts the tidy in the background, and the session job runs it once a day for each repository
 - #1132 cause 2, a branch with no own commits stays: In scope — A worktree with no commits of its own is removed when it is idle and clean
 - #1132 cause 2, a detached worktree stays: In scope — A detached worktree whose commit a long-lived branch holds is removed
-- #1132 cause 2, a squash merge or a conflict-changed rebase merge stays: In scope — A squash merged branch is removed
-- #1132 cause 2, a branch merged into a second long-lived branch stays: In scope — A branch merged into the integration branch is removed
+- #1132 cause 2, a squash merge or a rebase merge whose patch a conflict changed stays: In scope — A squash merged branch, or a rebase merged branch whose patch a conflict changed, is removed
+- #1132 cause 2, a branch merged into a second long-lived branch stays: In scope — A branch merged into the integration branch or the default branch is removed (long-lived set: Proposal row '#1132 cause 5, one base branch')
 - #1132 proposal 1, the forge reports a merged PR whose head equals HEAD: In scope — A branch whose merged pull request head equals HEAD is removed
 - #1132 cause 3, any ignored file counts as work: In scope — A worktree that holds only regenerable ignored folders is removed
 - #1132 proposal 2, an ignored file byte-equal to the main checkout's copy: In scope — An ignored file equal to the main checkout's copy does not keep the worktree
@@ -31,10 +31,23 @@ Deliverables: None
 - #1132 acceptance, the stay case of an unknown ignored file: In scope — An unknown ignored file keeps the worktree and the output names it
 - #1132 acceptance, no hook timing change: In scope — Logic: the session hook adds no foreground work
 - #1132 cause 5, one base branch: Proposal — the long-lived set is the policy base, the branch `origin/HEAD` names and the base that ship passes, because the shipping policy holds only `base`; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
-- #1132 cause 5, the 24-hour idle window: Proposal — unchanged, because the brief keeps it: a worktree stays when a recent session uses it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- #1132 cause 5, the 24-hour idle window: Proposal — the idle window stays 24 hours; no source sets its length, and the brief says only "a recent session"; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - Task owner's message 1, rule text and code say the same: In scope — Rule text and code say the same about submodules and ignored files
-- Task owner's message 1, new stay cases of "no own commits" and "detached": In scope — A worktree on a long-lived branch, in a paused rebase, or whose HEAD log names commits that nothing holds stays
-- Task owner's message 1, a branch with work that no long-lived branch holds: In scope — A branch with work that no long-lived branch holds stays
+- #1132 Proposal 1, safety of the wider merged test: Proposal — a worktree on a long-lived branch, in a paused rebase, or whose HEAD log names commits that nothing holds stays, so that the wider test removes no work; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- #1132 Proposal 1, a branch with work that no long-lived branch holds: In scope — A branch with work that no long-lived branch holds stays
+- Task owner's message 1, Goal, in every project: Proposal — a project whose update is blocked, or whose update run is locked or stopped, gets no session-start tidy; the after-merge start covers it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Task owner's message 1, scope 2, cache forms come from the project's own manifests and tools, never a project-specific list: In scope — A cache-named folder with no manifest or cache tag beside it keeps the worktree
+- #1132 Proposal 2, Hard Eng's own files never count: In scope — A file Hard Eng placed does not keep the worktree
+- Task owner's message 1, scope 1, existing forge helpers and no new network call on a hook path: In scope — The forge check uses the existing cached helpers and adds no network call to a hook
+- #1132 Proposal 1, merge-tree gives the branch's tree: In scope — A squash merged branch, or a rebase merged branch whose patch a conflict changed, is removed
+- #1132 Proposal 1, git cherry shows no + line: In scope — A rebase merged branch is removed
+- Task owner's message 1, no push, no PR: In scope — The builder hands back with no push and no PR; the task owner ships
+- Task owner's message 1, do not touch the files of two running builders: In scope — No file of #1100 or #1053 changes
+- Task owner's message 1, each red test in its own commit before its fix: In scope — Each red test is in its own commit before its fix
+- Task owner's message 1, real git repositories, real worktrees, a real submodule, no mocks of git: In scope — The tests build real git repositories with real worktrees and a real submodule, with no mocks of git
+- Task owner's message 1, the order of gates: In scope — The Complete check runs with `--base origin/develop` after the focused tests, the static gates through `check`, one `challenge --local` round and one closing round
+- Task owner's message 1, hand back at about 60 commits: In scope — The builder hands back at about 60 commits
+- Task owner's message 1, the report contents: In scope — The report names head, commit count, each test and check, hook counts before and after, and what was not checked
 
 ## Repository context
 
@@ -53,22 +66,32 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 - [ ] A worktree with no commits of its own is removed when it is idle and clean → `tests/test_worktree_merged.py::test_a_worktree_with_no_own_commits_is_removed`
 - [ ] A detached worktree whose commit a long-lived branch holds is removed → `tests/test_worktree_merged.py::test_a_detached_merged_worktree_is_removed`
-- [ ] A squash merged branch is removed → `tests/test_worktree_merged.py::test_a_squash_merged_branch_is_removed`
-- [ ] A branch merged into the integration branch is removed → `tests/test_worktree_merged.py::test_a_branch_merged_into_the_integration_branch_is_removed`
+- [ ] A squash merged branch, or a rebase merged branch whose patch a conflict changed, is removed → `tests/test_worktree_merged.py::test_a_squash_merged_branch_is_removed`, `tests/test_worktree_forge.py::test_a_conflict_changed_rebase_merge_is_removed`
+- [ ] A rebase merged branch is removed → `tests/test_worktree_merged.py::test_a_rebase_merged_branch_is_removed`
+- [ ] A branch merged into the integration branch or the default branch is removed (long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_branch_merged_into_the_integration_branch_is_removed`, `tests/test_worktree_merged.py::test_a_branch_merged_into_the_default_branch_is_removed`
 - [ ] A branch whose merged pull request head equals HEAD is removed → `tests/test_worktree_forge.py::test_a_branch_whose_merged_pull_request_head_equals_head_is_removed`
-- [ ] A branch with work that no long-lived branch holds stays → `tests/test_worktree_merged.py::test_a_branch_with_unmerged_work_stays`
-- [ ] A worktree on a long-lived branch, in a paused rebase, or whose HEAD log names commits that nothing holds stays → `tests/test_worktree_merged.py::test_a_worktree_on_a_long_lived_branch_stays`, `tests/test_worktree_merged.py::test_a_worktree_in_a_paused_rebase_stays`, `tests/test_worktree_merged.py::test_commits_that_only_the_head_log_names_keep_the_worktree`
+- [ ] A branch with work that no long-lived branch holds stays (long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_branch_with_unmerged_work_stays`
+- [ ] A worktree on a long-lived branch, in a paused rebase, or whose HEAD log names commits that nothing holds stays (Proposal row: safety of the wider merged test; long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_worktree_on_a_long_lived_branch_stays`, `tests/test_worktree_merged.py::test_a_worktree_in_a_paused_rebase_stays`, `tests/test_worktree_merged.py::test_commits_that_only_the_head_log_names_keep_the_worktree`, `tests/test_worktree_merged.py::test_log_commits_that_a_long_lived_branch_holds_do_not_keep_the_worktree`
 - [ ] A worktree that holds only regenerable ignored folders is removed → `tests/test_worktree_ignored.py::test_a_worktree_with_only_regenerable_folders_is_removed`
 - [ ] An ignored file equal to the main checkout's copy does not keep the worktree → `tests/test_worktree_ignored.py::test_an_env_copy_equal_to_the_main_checkout_is_removed`
 - [ ] An unknown ignored file keeps the worktree and the output names it → `tests/test_worktree_ignored.py::test_an_unknown_ignored_file_keeps_the_worktree_and_is_named`
-- [ ] A cache-named folder with no manifest or cache tag beside it keeps the worktree → `tests/test_worktree_ignored.py::test_a_cache_named_folder_without_its_manifest_stays`
+- [ ] A cache-named folder with no manifest or cache tag beside it keeps the worktree (brief scope 2: 'read the forms from the project's own manifests and tools where you can, never a project-specific list') → `tests/test_worktree_ignored.py::test_a_cache_named_folder_without_its_manifest_stays`
+- [ ] A file Hard Eng placed does not keep the worktree → `tests/test_worktree_ignored.py::test_a_file_hard_eng_placed_does_not_keep_the_worktree`
 - [ ] A clean submodule worktree is removed, forced only after a fresh status check → `tests/test_worktree_submodules.py::test_a_clean_submodule_worktree_is_removed`
 - [ ] A submodule with work, or work that appears after the plan, keeps the worktree → `tests/test_worktree_submodules.py::test_a_submodule_with_work_keeps_the_worktree`, `tests/test_worktree_submodules.py::test_work_that_appears_after_the_plan_keeps_the_worktree`
-- [ ] Uncommitted work, a running process, a recent session or a lock keeps the worktree → `tests/test_worktree_cleanup.py::test_uncommitted_work_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_running_process_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_recent_session_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_locked_worktree_stays`
+- [ ] Uncommitted work, a running process, a recent session or a lock keeps the worktree (recent: 24 hours, Proposal row '#1132 cause 5, the 24-hour idle window') → `tests/test_worktree_cleanup.py::test_uncommitted_work_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_running_process_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_recent_session_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_locked_worktree_stays`
 - [ ] The plan prints what stayed and why → `tests/test_worktree_cleanup.py::test_the_plan_names_what_stayed_and_why`
 - [ ] Ship merge starts the tidy in the background, and the session job runs it once a day for each repository → `tests/test_worktree_background.py::test_ship_merge_starts_the_tidy_in_the_background`, `tests/test_worktree_background.py::test_the_session_job_tidies_once_a_day`
 - [ ] Rule text and code say the same about submodules and ignored files → N/A — rule text: `tests/test_skill_links.py`, the Writing Great Skills Reader, one Claude and one Codex `tests/agent_checks.py --judge` case
-- [ ] Logic: the session hook adds no foreground work → N/A — counted, not a test: the real session hook entry, base and head, process starts, imports and file opens
+- [ ] The forge check uses the existing cached helpers and adds no network call to a hook → N/A — counted, not a test: the session hook count in the line 'Logic: the session hook adds no foreground work', with `gh` and `git` process starts named
+- [ ] Logic: the session hook adds no foreground work (brief scope 4: 'prove its counts do not rise') → N/A — counted, not a test: run the real SessionStart hook entry at base `491e4afc3` and at head; count process starts (`git` and `gh` named), imports and file opens; pass when each head count equals its base count; the once-a-day stamp is read only inside the background job; the numbers go in the Verification evidence
+- [ ] The builder hands back with no push and no PR; the task owner ships → N/A — process rule; the hand-back report shows no push
+- [ ] No file of #1100 or #1053 changes → N/A — process rule; `git diff --stat origin/develop` lists none of them
+- [ ] Each red test is in its own commit before its fix → N/A — process rule; the branch log shows each red commit before its fix
+- [ ] The tests build real git repositories with real worktrees and a real submodule, with no mocks of git → N/A — process rule; the test files show it, and only `lsof`, `docker` and forge answers are fixed
+- [ ] The Complete check runs with `--base origin/develop` after the focused tests, the static gates through `check`, one `challenge --local` round and one closing round → N/A — process rule; the Verification evidence names each command
+- [ ] The builder hands back at about 60 commits → N/A — process rule; the report gives the commit count
+- [ ] The report names head, commit count, each test and check, hook counts before and after, and what was not checked → N/A — process rule; the hand-back report
 
 ## Baseline + execution
 
@@ -89,9 +112,9 @@ N/A — no screen changes; Hard Eng has no app UI.
 Result: Pending
 Evidence: Pending
 E2E: N/A — agent tool command with no user journey; the tests build real git repositories with real worktrees and a real submodule.
-Real service: N/A — no deployed service; the forge answer is a fixed reply at the `gh` boundary.
+Real service: Pending — the forge test changes the pull request list request (no base filter, the base name in the reply), so one read-only run on the public Hard Eng repository compares the reply with the fake (HE-REAL-SERVICE-RUN); the GitLab request does not change.
 AI calls: N/A — the change adds no AI call.
 Retro: Pending
 
 Delivery target: Merge
-Delivery: Pending — required remote proof.
+Delivery: Pending — required remote proof (by the task owner).
