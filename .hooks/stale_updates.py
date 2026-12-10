@@ -27,6 +27,7 @@ from tidy_guards import (
     inside,
     locked,
     logged_ids,
+    make_scratch,
     next_build_cache,
     note,
     open_paths,
@@ -37,9 +38,9 @@ from tidy_guards import (
     reflog_time,
     same_place,
     save_commits,
-    scratch_git,
     tidy_git,
     tidy_run,
+    tree_holds,
 )
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
@@ -147,7 +148,6 @@ def remove_stale_candidates(root: Path) -> None:
 
 
 STASH_SUBJECT = re.compile(r"(?:WIP on|On) ([^:]+):")
-MERGE_REPOSITORY = "merge.git"
 ANSWERS = "hard-eng-tidy-gh.json"
 REMOVED = "hard-eng-tidy-removed.log"
 REMOVED_DAYS = 30
@@ -234,18 +234,7 @@ class Tidy:
             root, 120, "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
         )
         named = default.stdout.strip().removeprefix("origin/")
-        objects = tidy_git(
-            root, "rev-parse", "--path-format=absolute", "--git-path", "objects"
-        ).strip()
-        scratch = Path(tempfile.mkdtemp(prefix="hard-eng-tidy-"))
-        made = scratch_git(
-            scratch, "init", "--bare", "--quiet", "--template=", MERGE_REPOSITORY
-        )
-        if made.returncode:
-            raise TidyStop("the scratch repository could not be made")
-        (scratch / MERGE_REPOSITORY / "objects/info/alternates").write_text(
-            f"{objects}\n"
-        )
+        scratch = make_scratch(root)
         common = common_dir(root)
         return cls(
             root,
@@ -263,24 +252,8 @@ class Tidy:
         )
 
     def content_merged(self, head: str) -> bool:
-        """Merging the head into the base tip changes nothing, so the base holds every change.
-
-        The merge runs in an empty repository with no attributes and no merge drivers, so no setting can turn a change into nothing.
-        """
-        done = scratch_git(
-            self.scratch,
-            "merge-tree",
-            "--write-tree",
-            self.tip,
-            head,
-            repository=self.scratch / MERGE_REPOSITORY,
-        )
-        if done.returncode == 1:
-            return False
-        if done.returncode:
-            raise TidyStop(f"`git merge-tree` exited {done.returncode}")
-        tree = tidy_git(self.root, "rev-parse", f"{self.tip}^{{tree}}").strip()
-        return done.stdout.split()[0] == tree
+        """Merging the head into the base tip changes nothing, so the base holds every change."""
+        return tree_holds(self.root, self.scratch, self.tip, head)
 
     def named_commits(self, cwd: Path, refs: list[str], tips: list[str]) -> set[str]:
         """The tips and both commit ids of every line in the logs of the refs; a zero id is no commit."""

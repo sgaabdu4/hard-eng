@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 from collections.abc import Generator
@@ -478,6 +479,43 @@ def scratch_git(
         *arguments,
         env=env,
     )
+
+
+MERGE_REPOSITORY = "merge.git"
+
+
+def make_scratch(root: Path) -> Path:
+    """An empty bare repository that reads the root's objects, where a merge test can write with no setting, attribute or merge driver of the project."""
+    objects = tidy_git(
+        root, "rev-parse", "--path-format=absolute", "--git-path", "objects"
+    ).strip()
+    scratch = Path(tempfile.mkdtemp(prefix="hard-eng-tidy-"))
+    made = scratch_git(
+        scratch, "init", "--bare", "--quiet", "--template=", MERGE_REPOSITORY
+    )
+    if made.returncode:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise TidyStop("the scratch repository could not be made")
+    (scratch / MERGE_REPOSITORY / "objects/info/alternates").write_text(f"{objects}\n")
+    return scratch
+
+
+def tree_holds(root: Path, scratch: Path, base: str, head: str) -> bool:
+    """Merging the head into the base changes nothing, so the base holds every change of the head."""
+    done = scratch_git(
+        scratch,
+        "merge-tree",
+        "--write-tree",
+        base,
+        head,
+        repository=scratch / MERGE_REPOSITORY,
+    )
+    if done.returncode == 1:
+        return False
+    if done.returncode:
+        raise TidyStop(f"`git merge-tree` exited {done.returncode}")
+    tree = tidy_git(root, "rev-parse", f"{base}^{{tree}}").strip()
+    return done.stdout.split()[0] == tree
 
 
 OWNER_LOCK = "owner.lock"
