@@ -187,7 +187,7 @@ def module_work(cwd: Path, scope: tuple[str, ...], recorded: str) -> bool:
         git(cwd, *scope, "rev-parse", "--verify", "--quiet", f"{recorded}^{{commit}}")
         held = [recorded]
     except ShippingError:
-        held = []
+        held = list[str]()
     return bool(
         git(
             cwd,
