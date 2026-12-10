@@ -4,6 +4,7 @@ import fnmatch
 import hashlib
 import re
 import subprocess
+from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -51,6 +52,7 @@ UNCHANGED_LINE = re.compile(
     r"N/A — unchanged: !\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — \S"
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
+Findings = list[dict[str, object]]
 KEPT_CAPTURES: ContextVar[Path | None] = ContextVar("KEPT_CAPTURES", default=None)
 MERGE_ROUTE = (
     "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
@@ -225,29 +227,27 @@ def merge_base(
 
 
 def finding_rules(record: Mapping[str, object]) -> str:
-    return ", ".join(
-        sorted(
-            {
-                str(item.get("rule"))
-                for item in cast(list[dict[str, object]], record["findings"])
-            }
-        )
+    found = cast(Findings, record["findings"])
+    return ", ".join(sorted({str(item.get("rule")) for item in found}))
+
+
+def _finding_key(item: Mapping[str, object]) -> str:
+    """An axe finding is its rule, check and frames, since its selector names classes that a class swap changes; a measure finding is its rule, element and frames."""
+    return (
+        f"{item.get('rule')} {item.get('check') or item.get('at')} {item.get('frames')}"
     )
 
 
-def _finding_key(item: Mapping[str, object]) -> tuple[str, str, str]:
-    return str(item.get("rule")), str(item.get("at")), str(item.get("frames"))
-
-
-def unrecorded(
-    findings: Sequence[Mapping[str, object]], record: Mapping[str, object]
-) -> list[Mapping[str, object]]:
-    """The findings that this capture record did not record: it records one when it holds a finding of the same rule, element and frames."""
-    recorded = {
-        _finding_key(item)
-        for item in cast(list[dict[str, object]], record.get("findings") or [])
-    }
-    return [item for item in findings if _finding_key(item) not in recorded]
+def unrecorded(record: Mapping[str, object], base: Mapping[str, object]) -> Findings:
+    """The findings of `record` that the capture record `base` did not record: `base` records a key once for each time that it holds it, so a second element with the same key is new."""
+    held = Counter(map(_finding_key, cast(Findings, base.get("findings") or [])))
+    new = []
+    for item in cast(Findings, record.get("findings") or []):
+        if held[key := _finding_key(item)] > 0:
+            held[key] -= 1
+        else:
+            new.append(item)
+    return new
 
 
 def _capture_stems(
@@ -330,9 +330,7 @@ def _unchanged_width_problem(
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
-    if new := unrecorded(
-        cast(list[dict[str, object]], after.get("findings") or []), before
-    ):
+    if new := unrecorded(after, before):
         return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
 
