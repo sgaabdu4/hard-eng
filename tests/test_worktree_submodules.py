@@ -86,7 +86,7 @@ def test_work_that_appears_after_the_plan_keeps_the_worktree(tmp_path: Path) -> 
     assert task.is_dir()
     assert (task / "part/part.txt").read_text() == "written after the plan\n"
     assert any(
-        line.startswith(f"Cleanup kept merged worktree {task}: a submodule holds work")
+        line.startswith(f"Cleanup kept merged worktree {task}: ") and "part" in line
         for line in report
     )
 

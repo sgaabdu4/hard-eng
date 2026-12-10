@@ -46,6 +46,7 @@ SUPABASE_LIMIT = "Supabase images: not checked, because no command lists the ima
 class Action(NamedTuple):
     what: str
     commands: list[list[str]]
+    recheck: Callable[[], str] | None = None
 
 
 class Plan(NamedTuple):
@@ -235,10 +236,6 @@ def _keep_reason(record: dict[str, str], judge: Judge) -> str:
             bool(log_work(root, git_dir, judge.longs, run, judge.scratch)),
             "its HEAD log names commits that no branch holds",
         ),
-        lambda: when(
-            _holds_submodules(path, git_dir, run),
-            "git refuses to remove it: working trees containing submodules cannot be moved or removed",
-        ),
     ]
     return next((why for check in checks if (why := check())), "")
 
@@ -247,6 +244,36 @@ def _merged(judge: Judge, head: str, branch: str) -> bool:
     if merged_by(judge.root, judge.longs, head, judge.run, judge.scratch):
         return True
     return judge.pull_merged is not None and judge.pull_merged(head, branch or None)
+
+
+def _removal(path: Path, run: Runner) -> list[str]:
+    """Git refuses to remove a worktree that holds submodules; the plan forces only that case, after it has found no work in them."""
+    git_dir = Path(run(["git", "rev-parse", "--absolute-git-dir"], path).out.strip())
+    force = ["--force"] * _holds_submodules(path, git_dir, run)
+    return ["git", "worktree", "remove", *force, str(path)]
+
+
+def _fresh(path: Path, run: Runner) -> Callable[[], str]:
+    """The last read before the removal: a worktree whose commit moved, or that holds work now, stays."""
+    from checkout_work import checkout_work, kept_groups, submodule_work
+
+    head = run(["git", "rev-parse", "HEAD"], path).out.strip()
+
+    def check() -> str:
+        git_dir = Path(
+            run(["git", "rev-parse", "--absolute-git-dir"], path).out.strip()
+        )
+        if run(["git", "rev-parse", "HEAD"], path).out.strip() != head:
+            return "its commit moved after the plan"
+        if (git_dir / "index.lock").exists():
+            return "a Git command runs in it"
+        if found := checkout_work(path):
+            return "it holds uncommitted or ignored work: " + ", ".join(
+                kept_groups(found)[:5]
+            )
+        return "a submodule holds work" if submodule_work(path) else ""
+
+    return check
 
 
 def _holds_submodules(path: Path, git_dir: Path, run: Runner) -> bool:
@@ -319,7 +346,8 @@ def plan_tidy(
         actions.append(
             Action(
                 f"merged worktree {path}",
-                [*stack, ["git", "worktree", "remove", str(path)]],
+                [*stack, _removal(path, run)],
+                _fresh(path, run),
             )
         )
     scratch.close()
@@ -432,6 +460,9 @@ def apply_plan(plan: Plan, cwd: Path, run: Runner = run_command) -> list[str]:
     removed: list[str] = []
     kept = list(plan.kept)
     for action in plan.actions:
+        if action.recheck is not None and (why := action.recheck()):
+            kept.append(f"{action.what}: {why}")
+            continue
         failed = next(
             (done for command in action.commands if (done := run(command, cwd)).code),
             None,
