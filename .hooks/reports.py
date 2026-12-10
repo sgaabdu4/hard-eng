@@ -119,8 +119,14 @@ def quick_groups(
     ]
     if not static:
         return chosen
+    beside: dict[str, list[Gate]] = {}
+    for group in groups:
+        beside.setdefault(group["path"], []).extend(group["checks"])
     kept, left = leave_out(
-        chosen, lambda group, gate: needs_coverage(gate, root, root / group["path"])
+        chosen,
+        lambda group, gate: needs_coverage(
+            gate, root, root / group["path"], beside[group["path"]]
+        ),
     )
     if left:
         print(
