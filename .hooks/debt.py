@@ -558,8 +558,8 @@ def settled_run(root: Path, run: Callable[[], object], update: bool = False) -> 
     from debt_change import recording_base, refuse_new_debt
 
     base = refuse_new_debt(root, None)
-    before, updating = recording_base(root, base, update)
-    current = before if conflicted(root) else load_record(root)
+    before, updating, merged = recording_base(root, base, update)
+    current = before if merged or conflicted(root) else load_record(root)
     if current is not None and not current.gates and before and not updating:
         return
     before = worktree(root)
@@ -623,11 +623,11 @@ def record(
 
     base = default_branch_point(root)
     try:
-        before, updating = recording_base(root, base, update)
+        before, updating, merged = recording_base(root, base, update)
     except ValueError as refused:
         print(refused)
         return 1
-    head = before if conflicted(root) else load_record(root)
+    head = before if merged or conflicted(root) else load_record(root)
     limit = None if head is None or updating else head
     new, refused, left_out = derived(
         root,

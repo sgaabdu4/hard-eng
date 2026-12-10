@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 from debt import (
@@ -21,43 +22,70 @@ NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its upd
 
 
 def received_record(root: Path, base: str) -> Record | None:
-    """The record a merge brings into a change whose base holds none: from the first merge on the change's own line that brought the file, else from the merge in progress. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
+    """The record the newest merge brings into the change: the merge in progress, else the newest merge on the change's own line whose other parent holds one. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
     from plans import _git_output
 
-    line = _git_output(root, "rev-list", "--first-parent", "--reverse", f"{base}..HEAD")
-    text = None
-    for commit in line.split():
-        if git_file(root, commit, DEBT_FILE) is not None:
-            if git_file(root, f"{commit}^1", DEBT_FILE) is None:
-                text = git_file(root, f"{commit}^2", DEBT_FILE)
-            break
-    else:
-        merging = subprocess.run(
-            ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
-        text = git_file(root, merging, DEBT_FILE) if merging else None
-    return None if text is None else parse(json.loads(text))
+    merging = subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    line = _git_output(
+        root, "rev-list", "--first-parent", "--merges", "--parents", f"{base}..HEAD"
+    )
+    others = [merging] if merging else []
+    others += [merge.split()[2] for merge in line.splitlines()]
+    for other in others:
+        if (text := git_file(root, other, DEBT_FILE)) is not None:
+            return parse(json.loads(text))
+    return None
+
+
+def smaller(
+    ours: dict[str, Counter[str]], theirs: dict[str, Counter[str]]
+) -> dict[str, Counter[str]]:
+    both = {key: found & theirs.get(key, Counter()) for key, found in ours.items()}
+    return {key: found for key, found in both.items() if found}
+
+
+def combined(before: Record, received: Record) -> Record | None:
+    """Main moves after a sync: each line keeps the smaller of its two counts and each schedule the larger PR count, so the change counts once against both records; None when the two schedule lists differ."""
+    if [total for total, _ in before.schedules] != [
+        total for total, _ in received.schedules
+    ]:
+        return None
+    schedules = [
+        (total, max(ours, theirs))
+        for (total, ours), (_, theirs) in zip(
+            before.schedules, received.schedules, strict=True
+        )
+    ]
+    return Record(
+        smaller(before.gates, received.gates),
+        smaller(before.rules, received.rules),
+        schedules,
+    )
 
 
 def recording_base(
     root: Path, base: str | None, update: bool
-) -> tuple[Record | None, bool]:
-    """The record `adopt` counts against, and whether it records a Hard Eng update: the base's record, else one a merge brought from another branch, which the change counts against once as an ordinary PR."""
+) -> tuple[Record | None, bool, bool]:
+    """The record `adopt` counts against, whether it records a Hard Eng update, and whether that record came with a merge: the base's record, one a merge brought into a base with none, or both records together when the base holds one too. A change with a merged record counts against it once as an ordinary PR, and git's text merge of the file does not limit it."""
     if base is None:
-        return None, False
+        return None, False, False
     before = base_record(root, base)
-    received = None
-    if before is None and not update and git_file(root, base, SOURCE_FILE):
-        received = received_record(root, base)
-    if received is not None and received.pending:
-        raise ValueError(RECEIVED_MARK)
-    if received is not None:
-        return received, False
-    return before, update_change(root, base)
+    received = None if update else received_record(root, base)
+    if before is None and received is not None and git_file(root, base, SOURCE_FILE):
+        if received.pending:
+            raise ValueError(RECEIVED_MARK)
+        return received, False, True
+    if before is not None and received is not None and not received.pending:
+        both = combined(before, received)
+        if both is not None and both.text() != before.text():
+            return both, False, True
+    return before, update_change(root, base), False
 
 
 def beside_other_work(
