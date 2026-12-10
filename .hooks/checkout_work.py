@@ -190,7 +190,14 @@ def module_work(cwd: Path, scope: tuple[str, ...], recorded: str) -> bool:
         held = []
     return bool(
         git(
-            cwd, *scope, "rev-list", "--branches", "--reflog", "--not", "--remotes", *held
+            cwd,
+            *scope,
+            "rev-list",
+            "--branches",
+            "--reflog",
+            "--not",
+            "--remotes",
+            *held,
         ).strip()
         or git(cwd, *scope, "stash", "list").strip()
     )
