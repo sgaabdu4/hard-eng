@@ -140,7 +140,7 @@ def latest_verified(previous: str) -> str | None:
         (
             revision
             for revision, _ in newer_commits(previous)
-            if verified_revision(revision)
+            if source_trees.verified(revision, verified_revision)
         ),
         None,
     )
@@ -882,13 +882,13 @@ def update_in_diff(root: Path, base: str) -> tuple[str, str, set[str]] | None:
 
 def update_since(root: Path, base: str) -> tuple[str, str] | None:
     """The revisions of a real update or a repair in this branch, with fixes beside it allowed."""
-    if (found := recorded_revisions(root, base)) is None:
-        return None
+    if (found := recorded_revisions(root, base)) is None or found[0] != found[1]:
+        return found
     try:
         repair = REPAIR_SUBJECT in commit_subjects(root, base)
     except subprocess.CalledProcessError:
         return None
-    return found if found[0] != found[1] or repair else None
+    return found if repair else None
 
 
 def release_installed(
