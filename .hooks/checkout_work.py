@@ -218,23 +218,32 @@ def module_name(target: Path, path: str) -> str:
 def submodule_work(target: Path) -> list[str]:
     """Each submodule that holds work no remote has: a moved commit, a local or logged commit, a stash, or untracked or ignored files, whether it is initialized or only kept in the module folder. A shallow clone has no remote ref for the recorded commit, so that commit is not tested against the remotes."""
     kept = []
-    for line in git(target, "submodule", "status", "--recursive").splitlines():
-        found = SUBMODULE_STATUS.match(line)
-        if found is None:
-            continue
-        state, recorded, path = found[1], found[2], found[3]
+    entries = [
+        found.groups()
+        for line in git(target, "submodule", "status", "--recursive").splitlines()
+        if (found := SUBMODULE_STATUS.match(line))
+    ]
+    started = [path for state, _, path in entries if state != "-"]
+    for state, recorded, path in entries:
         if state == "-":
+            parent = max(
+                (up for up in started if path.startswith(f"{up}/")),
+                key=len,
+                default="",
+            )
+            owner = target / parent if parent else target
+            below = path.removeprefix(f"{parent}/") if parent else path
             kept_folder = Path(
                 git(
-                    target,
+                    owner,
                     "rev-parse",
                     "--git-path",
-                    f"modules/{module_name(target, path)}",
+                    f"modules/{module_name(owner, below)}",
                 ).strip()
             )
-            folder = kept_folder if kept_folder.is_absolute() else target / kept_folder
+            folder = kept_folder if kept_folder.is_absolute() else owner / kept_folder
             if (folder / "HEAD").is_file() and module_work(
-                target, ("--git-dir", str(folder)), recorded
+                owner, ("--git-dir", str(folder)), recorded
             ):
                 kept.append(path)
             continue
