@@ -282,6 +282,18 @@ def test_a_second_element_with_the_same_axe_check_is_new(
     assert_none_read(tmp_path, project, images)
 
 
+def test_the_measured_line_counts_the_old_findings_and_the_pictures(
+    tmp_path: Path, project: Path
+) -> None:
+    two: list[dict[str, object]] = [*TOO_SMALL, {"rule": "tap-size", "at": "DD-2"}]
+    images = old_pages(project, two)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    lines = [line for line in stored(record).values() if "do not count" in line]
+    assert lines
+    assert all("6 old findings on 3 pictures do not count" in line for line in lines)
+
+
 def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
     tmp_path: Path, project: Path
 ) -> None:
