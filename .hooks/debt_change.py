@@ -17,6 +17,7 @@ from gate_config import DEBT_FILE, SOURCE_FILE
 
 RECEIVED_MARK = f"HE-DEBT-SHRINK-ONLY: this merge brings a {DEBT_FILE} that still waits for {ADOPT} on the branch it came from; record it there first, then merge again"
 UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it"
+NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
 def received_record(root: Path, base: str) -> Record | None:
@@ -80,6 +81,32 @@ def dependency_bump(root: Path, base: str) -> bool:
 
     names = _git_output(root, "diff", "--name-only", "--no-renames", base, "--")
     return bump_only(root, base, set(names.splitlines()) - {DEBT_FILE})
+
+
+def update_alone(root: Path, base: str, names: set[str]) -> bool:
+    """Whether these committed names are exactly what the verified update wrote, asked one time while `references` is kept; an install, which no earlier release can prove, by the paths setup may write. A proof that cannot finish stops the run, so no record rests on a guess."""
+    from local_edits import setup_may_write
+    from project_files import keep
+    from source_trees import tell_unproven
+    from update import UNPROVEN, maybe_installed, update_since, update_wrote
+
+    if (found := update_since(root, base)) is None:
+        if git_file(root, base, SOURCE_FILE) is not None:
+            return False
+        return all(maybe_installed(name) or setup_may_write(name) for name in names)
+
+    def wrote() -> bool:
+        try:
+            written = update_wrote(root, base, names, found, whole=True, known=True)
+        except UNPROVEN as error:
+            raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
+        except (ValueError, TypeError) as error:
+            tell_unproven(error)
+            return False
+        return written == names
+
+    key = ("update_alone", str(root), base, *found, *sorted(names))
+    return keep("references", key, wrote)
 
 
 def local_base_branch(root: Path) -> str:

@@ -846,6 +846,7 @@ def deliver(args: "Namespace") -> int:
     return run_command(ROOT, args, adopt)
 
 
+@keeping("references")
 def adopt(
     update: bool = False,
     judged: str | None = None,

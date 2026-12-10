@@ -10,6 +10,7 @@ from pathlib import Path
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
 from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
+from source_trees import handover
 from update_runner import (
     REPAIR_SUBJECT,
     UPDATE_BRANCH,
@@ -380,7 +381,9 @@ def scan_update(root: Path, branch: str, timeout: float) -> bool:
         flush=True,
     )
     try:
-        done = subprocess.run(command, cwd=root, timeout=timeout, check=False)
+        done = subprocess.run(
+            command, cwd=root, timeout=timeout, check=False, env=handover()
+        )
     except subprocess.TimeoutExpired:
         print(
             f"Recording the old findings ran past {int(timeout)} seconds; {branch} was not pushed."

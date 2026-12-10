@@ -49,7 +49,9 @@ def schedules(root: Path) -> list[tuple[int, int]]:
     return debt.parse(json.loads((root / debt.DEBT_FILE).read_text())).schedules
 
 
-def made_up_release(monkeypatch: pytest.MonkeyPatch) -> None:
+def made_up_release(
+    monkeypatch: pytest.MonkeyPatch, also: frozenset[str] = frozenset()
+) -> None:
     real = update.update_wrote
 
     def wrote(
@@ -59,11 +61,14 @@ def made_up_release(monkeypatch: pytest.MonkeyPatch) -> None:
         found: tuple[str, str],
         *,
         whole: bool = False,
+        known: bool = False,
     ) -> set[str]:
         if len(set(found[0])) > 1:
-            return real(root, base, names, found, whole=whole)
-        installed = set(filter(update.maybe_installed, names))
-        return (names if installed == names else set()) if whole else installed
+            return real(root, base, names, found, whole=whole, known=known)
+        installed = {name for name in names if update.maybe_installed(name)}
+        if whole:
+            return names if installed | (names & also) == names else set()
+        return installed
 
     monkeypatch.setattr(update, "update_wrote", wrote)
 
