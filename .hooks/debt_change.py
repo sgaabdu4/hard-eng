@@ -20,38 +20,75 @@ UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: a first {DEBT_FILE}, or a waiting mark fro
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
-def received_record(root: Path, base: str) -> tuple[str, Record] | None:
-    """The commit the newest merge brings into the change from another branch, with its record: the merge in progress, else the newest merge on the change's own line whose other parent holds one and is not in the base. Only `adopt` reads it, on the branch itself; CI checks out a merge commit of its own."""
+def pr_head(root: Path, base: str) -> str:
+    """The PR head: HEAD, or in CI the second parent of the detached merge commit of the PR into its base that the forge checks out."""
     from plans import _git_output
 
-    merging = subprocess.run(
-        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    line = _git_output(
-        root, "rev-list", "--first-parent", "--merges", "--parents", f"{base}..HEAD"
+    parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+    if (
+        len(parents) != 2
+        or subprocess.run(
+            ["git", "symbolic-ref", "-q", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    ):
+        return "HEAD"
+    point = _git_output(root, "rev-parse", f"{base}^{{commit}}").strip()
+    return parents[1] if parents[0] == point else "HEAD"
+
+
+def received_record(root: Path, base: str) -> tuple[str, Record] | None:
+    """The commit the newest merge brings into the change from another branch, with its record: the merge in progress, else the newest merge on the PR head's own first-parent line whose other parent holds one. A merge of the base's own history, or of a branch that left the change's own line, brings none. `adopt` and the check both read it here."""
+    from plans import _git_output
+
+    head = pr_head(root, base)
+    merging = ""
+    if head == "HEAD":
+        merging = subprocess.run(
+            ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+    span = f"{base}..{head}"
+    line = set(_git_output(root, "rev-list", "--first-parent", span).split())
+    merges = [("HEAD", merging)] if merging else []
+    found = _git_output(
+        root, "rev-list", "--first-parent", "--merges", "--parents", span
     )
-    others = [merging] if merging else []
-    others += [merge.split()[2] for merge in line.splitlines()]
-    for other in others:
-        if (text := git_file(root, other, DEBT_FILE)) is not None and not ancestor(
-            root, other, base
-        ):
+    merges += [(merge.split()[1], merge.split()[2]) for merge in found.splitlines()]
+    for first, other in merges:
+        text = git_file(root, other, DEBT_FILE)
+        if text is None or ancestor(root, other, base):
+            continue
+        meet = _git_output(root, "merge-base", first, other).strip()
+        if meet not in line:
             return other, parse(json.loads(text))
     return None
 
 
 def ancestor(root: Path, commit: str, base: str) -> bool:
-    """A merge of the base's own history brings no record from another branch."""
     return not subprocess.run(
         ["git", "merge-base", "--is-ancestor", commit, base],
         cwd=root,
         capture_output=True,
         check=False,
     ).returncode
+
+
+def received_base(root: Path, base: str | None) -> tuple[Record | None, bool]:
+    """The record the check counts a change against, and whether the change records an update: the base's, or at a base with none the record a merge brought, which the change counts once as an ordinary PR, as `adopt` does."""
+    if base is None:
+        return None, False
+    before = base_record(root, base)
+    found = None if before is not None else received_record(root, base)
+    if found is not None and not found[1].pending:
+        return found[1], False
+    return before, update_change(root, base)
 
 
 def kept_lines(
