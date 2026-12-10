@@ -107,3 +107,21 @@ def test_measure_gives_the_bar_its_style_back_on_a_page_that_blocks_style_attrib
         plain_step(tmp_path, name, "click", "nav span")
     finally:
         plain_step(tmp_path, name, "close")
+
+
+def test_a_measure_that_stops_on_a_missing_ring_gives_the_bar_back(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page(tmp_path, "sticky.html", STICKY_PAGE)
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "390", "900")
+    try:
+        plain_step(tmp_path, name, "open", f"{site}/sticky.html")
+        code = browser.browser_command(
+            tmp_path,
+            ["measure", "--session", name, "--name", "sticky", "--ring", "#none"],
+        )
+        assert code == 1
+        plain_step(tmp_path, name, "click", "nav span")
+    finally:
+        plain_step(tmp_path, name, "close")
