@@ -894,12 +894,12 @@ def waiting_problems(
 def update_problems(
     root: Path, base: str, current: Record, before: Record, full: bool
 ) -> list[str]:
-    """A change that carries a Hard Eng update keeps each schedule and starts one for its lines; with counted PRs in it, the full check holds those."""
-    if current.schedules == added_schedule(current, before):
-        return []
+    """A change that carries a Hard Eng update keeps each schedule and starts one for its lines; with other work in it, the full check counts it once, as `adopt` does."""
     added = sum(growth(current, before).values())
     if not sole_update(root, base):
         return schedule_problems(current, before, True, added) if full else []
+    if current.schedules == added_schedule(current, before):
+        return []
     return [
         f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps each schedule and starts one for the {added} lines it adds to {DEBT_FILE}; run {ADOPT}"
     ]
