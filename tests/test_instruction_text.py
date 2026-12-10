@@ -7,7 +7,7 @@ import pytest
 import rule_files
 from comments import validate_suppressions
 from conftest import SOURCE, commit, init
-from project_files import instruction_files
+from project_files import instruction_name
 
 FENCE = "```"
 FAILS = [
@@ -134,7 +134,9 @@ def test_the_file_set(tmp_path: Path) -> None:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text("text\n")
     added = {name: [(1, "text")] for name in (*IN, *OUT)}
-    assert sorted(instruction_files(tmp_path, added)) == sorted(IN)
+    assert sorted(name for name in added if instruction_name(tmp_path, name)) == sorted(
+        IN
+    )
 
 
 def instruction_repo(
@@ -181,12 +183,13 @@ def test_hard_eng_instruction_files_are_clean() -> None:
         text=True,
         check=True,
     ).stdout.split("\0")
-    names = {
-        name: None
+    picked = [
+        name
         for name in filter(None, listed)
-        if (SOURCE / name).is_file() and not (SOURCE / name).is_symlink()
-    }
-    picked = instruction_files(SOURCE, names)
+        if (SOURCE / name).is_file()
+        and not (SOURCE / name).is_symlink()
+        and instruction_name(SOURCE, name)
+    ]
     assert len(picked) > 40
     texts = {name: (SOURCE / name).read_text() for name in picked}
     shipped = [
@@ -197,14 +200,11 @@ def test_hard_eng_instruction_files_are_clean() -> None:
     assert shipped
     for skill in shipped:
         assert (skill / "SKILL.md").is_file(), f"{skill} has no SKILL.md"
-        files = {
-            str(path.relative_to(skill)): None
-            for path in skill.rglob("*")
-            if path.is_file()
-        }
+        files = [str(path.relative_to(skill)) for path in skill.rglob("*")]
         texts |= {
             f"{skill.relative_to(SOURCE.resolve())}/{name}": (skill / name).read_text()
-            for name in instruction_files(skill, files)
+            for name in files
+            if (skill / name).is_file() and instruction_name(skill, name)
         }
     found = [
         hit
