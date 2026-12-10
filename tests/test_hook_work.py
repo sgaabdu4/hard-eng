@@ -367,17 +367,14 @@ def test_work_in_a_child_python_process_is_counted(
     assert table["imports"][1] > table["imports"][0] + 1, lines
 
 
-@pytest.mark.parametrize(
-    "outcome",
-    [
-        {"exit_code": 1},
-        {"block": True},
-    ],
-)
+@pytest.mark.parametrize(("exit_code", "block"), [(1, False), (0, True)])
 def test_a_head_with_another_outcome_gets_no_verdict_and_its_last_line(
-    outcome: dict[str, object], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    exit_code: int,
+    block: bool,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    source, base, head = hooks_repository(tmp_path, **outcome)  # type: ignore[arg-type]
+    source, base, head = hooks_repository(tmp_path, exit_code=exit_code, block=block)
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
     )
@@ -385,7 +382,7 @@ def test_a_head_with_another_outcome_gets_no_verdict_and_its_last_line(
     assert any(
         line.startswith("stop: no verdict, the outcomes differ") for line in lines
     )
-    expected = "failing last line" if "exit_code" in outcome else "last reason line"
+    expected = "failing last line" if exit_code else "last reason line"
     assert f"  head output ends: {expected}" in lines, lines
 
 
