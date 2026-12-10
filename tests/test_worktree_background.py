@@ -107,15 +107,14 @@ def record_tidy_starts(
     return calls
 
 
-def test_the_background_start_runs_the_tidy_command_detached(
+def test_the_background_start_runs_the_tidy_program_detached(
     primary: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = record_tidy_starts(monkeypatch, primary)
     update_runner.start_tidy(primary)
     command, options = calls[0]
-    assert command[0] == sys.executable
-    assert command[-1] == "tidy"
-    assert Path(command[1]).name == "hard-eng.py"
+    assert command[:2] == [sys.executable, "-c"]
+    assert command[-1] == str(Path(update_runner.__file__).parent)
     assert options["cwd"] == primary
     assert options["start_new_session"] is True
     assert options["stdin"] == subprocess.DEVNULL
@@ -138,18 +137,7 @@ def test_the_background_start_leaves_the_checkout_clean(
     assert status.stdout == ""
 
 
-def run_tidy_command(root: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, ".hooks/hard-eng.py", "tidy"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
-
-
-def test_the_tidy_command_removes_a_merged_worktree_and_names_it(
+def test_the_started_tidy_removes_a_merged_worktree_and_names_it(
     primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     shutil.copytree(
@@ -160,7 +148,12 @@ def test_the_tidy_command_removes_a_merged_worktree_and_names_it(
     root = installed(primary)
     fake_gh(tmp_path, monkeypatch, {"open": {}})
     work = merged_idle(root, "done")
-    done = run_tidy_command(root)
+    with monkeypatch.context() as patched:
+        calls = record_tidy_starts(patched, root)
+        update_runner.start_tidy(root)
+    done = subprocess.run(
+        calls[0][0], cwd=root, capture_output=True, text=True, timeout=300, check=False
+    )
     assert done.returncode == 0, done.stderr
     assert not work.exists()
     assert f"Cleanup removed merged worktree {work}" in done.stderr
