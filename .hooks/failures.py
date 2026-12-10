@@ -197,12 +197,16 @@ def problem_command(root: Path, argv: list[str]) -> int:
     """`add <kind> <text>` or `close <number>`; read without argparse, so no other command builds this parser."""
     from project_files import PROBLEM_KINDS
 
+    usage = (
+        "problem takes `add <kind> <text>` or `close <number>`; "
+        f"kinds: {', '.join(PROBLEM_KINDS)}"
+    )
     action, words = (argv[0], argv[1:]) if argv else ("", [])
+    if action in ("-h", "--help"):
+        print(usage)
+        return 0
     if action not in ("add", "close"):
-        raise ValueError(
-            "problem takes `add <kind> <text>` or `close <number>`; "
-            f"kinds: {', '.join(PROBLEM_KINDS)}"
-        )
+        raise ValueError(usage)
     if action == "close":
         if len(words) != 1 or not words[0].isdigit():
             raise ValueError("problem close takes one problem number")
