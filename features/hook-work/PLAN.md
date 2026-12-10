@@ -12,7 +12,7 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 ## Sources + coverage
 
 Sources: hard-eng issue #1053, read in full; the task owner's brief for #1053 (message 1), its second message (message 2), its third, fourth and fifth messages (messages 3, 4 and 5) and its sixth to twelfth messages (owner messages 6 to 12), each read in full; the four #1031 counting scripts, read in full; the common builder rules, RESUME-RULES.md and RESTART-BRIEF.md, each read in full; the second reader's findings at `9cdfdb1c5` and at `a309aec47`, and the closing reader's findings at `ab59f041b` (`reader/reader3-findings.txt`), each read in full; the comment on issue #1053 of 2026-12-09 23:07Z.
-Reviewer: Pending
+Reviewer: closing reader returned Not ready, 9 items, all repaired at `47633c0d7`; the task owner will check the repair diff
 Deliverables: None
 
 - #1053 problem, agents write timing scripts again and again and wall time gives no answer under load: In scope — The output is counts, then CPU, then one verdict line per entry
