@@ -6,7 +6,6 @@ from pathlib import Path, PurePosixPath
 
 from shipping import ShippingError, git
 
-COMPILED_HOOKS = "!! .hooks/__pycache__/"
 PROOF_FOLDER = "!! .hard-eng/"
 IGNORED = "!! "
 TAGS = ("CACHEDIR.TAG", "pyvenv.cfg")
@@ -154,7 +153,7 @@ def checkout_work(target: Path) -> list[str]:
     kept = [
         line[3:]
         for line in status
-        if line not in own | STACK_STATE | {COMPILED_HOOKS, PROOF_FOLDER}
+        if line not in own | STACK_STATE | {PROOF_FOLDER}
         and not line.startswith(folders)
         and not (
             line.startswith(IGNORED) and loose_ignored(main, target, line[3:], reports)
