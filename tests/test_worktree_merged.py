@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
+import pytest
 from conftest import commit, git
 from worktree_cleanup import apply_plan
 from worktree_repos import (
+    OLD,
     add_origin,
     idle,
     land_by_rebase,
@@ -194,3 +197,17 @@ def test_a_removed_worktree_leaves_a_rescue_ref_for_its_commit(tmp_path: Path) -
     assert not task.exists()
     refs = git(main, "for-each-ref", "--format=%(refname)", "refs/hard-eng/tidy")
     assert refs.strip().endswith(f"/{head}")
+
+
+def test_a_repository_with_reftable_storage_keeps_every_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_DEFAULT_REF_FORMAT", "reftable")
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    base = land_by_rebase(main, "task")
+    index = Path(git(task, "rev-parse", "--absolute-git-dir")) / "index"
+    os.utime(index, (OLD, OLD))
+    plan = plan_for(main, base)
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "its reflog is not a plain file (reftable storage)"
