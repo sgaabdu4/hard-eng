@@ -287,6 +287,8 @@ def test_a_mark_for_main_on_the_integration_branch_is_kept_until_main_records_it
     assert WAITS in capsys.readouterr().out
     assert (project / debt.DEBT_FILE).read_text() == mark
     merge_checked(project, "sync", "integration")
+    git(project, "switch", "-q", "--detach", "sync")
+    debt.require_shrink(project, "integration")
     landed(project, "sync", "integration")
     git(project, "switch", "-qc", "removal", "integration")
     todos(project, 5)
