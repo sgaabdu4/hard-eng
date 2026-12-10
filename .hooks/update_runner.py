@@ -975,7 +975,7 @@ def start_tidy(root: Path) -> None:
     log = lock_file(root).with_name(TIDY_LOG)
     with log.open("a") as output:
         subprocess.Popen(
-            [sys.executable, "-c", TIDY_PROGRAM, str(Path(__file__).parent)],
+            [sys.executable, "-I", "-c", TIDY_PROGRAM, str(Path(__file__).parent)],
             cwd=root,
             stdin=subprocess.DEVNULL,
             stdout=output,
