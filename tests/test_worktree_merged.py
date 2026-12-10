@@ -8,6 +8,8 @@ from conftest import git
 from worktree_cleanup import apply_plan
 from worktree_repos import (
     idle,
+    land_by_rebase,
+    land_by_squash,
     plan_for,
     project,
     removed,
@@ -27,3 +29,13 @@ def test_a_worktree_with_no_own_commits_is_removed(tmp_path: Path) -> None:
         == f"Cleanup removed merged worktree {fresh}"
     )
     assert not fresh.exists()
+
+
+def test_a_detached_merged_worktree_is_removed(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    base = land_by_rebase(main, "task")
+    git(task, "switch", "-q", "--detach", "HEAD")
+    idle(task)
+    plan = plan_for(main, base)
+    assert removed(plan) == [f"merged worktree {task}"]
