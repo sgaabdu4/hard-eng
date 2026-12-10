@@ -12,6 +12,7 @@ RUFF_KEYS = {
     "fix_only": "equal",
     "output_format": "free",
     "output_prefer_rule_codes": "free",
+    "preview": "free",
     "show_fixes": "free",
     "unsafe_fixes": "free",
     "linter.project_root": "free",
