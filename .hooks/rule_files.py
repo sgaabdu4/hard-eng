@@ -263,31 +263,38 @@ RETIRED_MODEL_IDS = (
     "claude-2.1",
     "claude-2.0",
 )
-BOOSTERS = r"\b(?:IMPORTANT|CRITICAL|NEVER|ALWAYS|MUST(?: NOT)?)\b"
+BOOSTERS = re.compile(r"\b(?:IMPORTANT|CRITICAL|NEVER|ALWAYS|MUST(?: NOT)?)\b")
 PROSE_FORMS = (
     (
-        r"(?i)\bthink (?:step by step|step-by-step)\b",
+        re.compile(r"(?i)\bthink (?:step by step|step-by-step)\b"),
         '"think step by step" (step by step)',
     ),
-    (r"</?(?:scratchpad|brainstorm)>", "a scratchpad or brainstorm tag (tag)"),
     (
-        r"(?i)(?<!\bnot )(?<!\bdon't )(?<!\bnever )\bshow your reasoning\b",
+        re.compile(r"</?(?:scratchpad|brainstorm)>"),
+        "a scratchpad or brainstorm tag (tag)",
+    ),
+    (
+        re.compile(
+            r"(?i)(?<!\bnot )(?<!\bdon't )(?<!\bnever )\bshow your reasoning\b"
+        ),
         '"show your reasoning"',
     ),
 )
-CHECK_WORK = (
+CHECK_WORK = re.compile(
     r"(?i)\b(?:double[- ]check|re-?verify|re-?check) your "
     r"(?:work|answers?|output|response|solution|reasoning)\b"
 )
-SENTENCE_END = r"(?<=[.!?])\s+"
-RETIREMENT_WORDS = r"(?i)\b(?:retired|deprecated)\b"
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+RETIREMENT_WORDS = re.compile(r"(?i)\b(?:retired|deprecated)\b")
+RETIRED_MODEL = re.compile(
+    rf"(?<![\w.-])(?:{'|'.join(map(re.escape, RETIRED_MODEL_IDS))})(?![\w:@-]|\.\w)"
+)
 
 
 def retired_model(line: str) -> str | None:
-    if re.search(RETIREMENT_WORDS, line):
+    if RETIREMENT_WORDS.search(line):
         return None
-    ids = "|".join(map(re.escape, RETIRED_MODEL_IDS))
-    found = re.search(rf"(?<![\w.-])(?:{ids})(?![\w:@-]|\.\w)", line)
+    found = RETIRED_MODEL.search(line)
     return found[0] if found else None
 
 
@@ -295,13 +302,13 @@ def line_forms(line: str) -> list[str]:
     """The over-applied forms of one prose line; a code span quotes a form, so only a model ID counts inside one."""
     prose = CODE_SPAN.sub("", line)
     forms: list[str] = []
-    count = len(re.findall(BOOSTERS, prose))
+    count = len(BOOSTERS.findall(prose))
     if count > 1 and not line.lstrip().startswith(("#", "|")):
         forms.append(f"{count} capital boosters on one line (boosters)")
-    forms += [label for pattern, label in PROSE_FORMS if re.search(pattern, prose)]
-    for sentence in re.split(SENTENCE_END, line):
+    forms += [label for pattern, label in PROSE_FORMS if pattern.search(prose)]
+    for sentence in SENTENCE_END.split(line):
         plain = CODE_SPAN.sub("", sentence)
-        if plain == sentence and (found := re.search(CHECK_WORK, sentence)):
+        if plain == sentence and (found := CHECK_WORK.search(sentence)):
             forms.append(f'"{found[0]}" with no named check (check your work)')
     if model := retired_model(line):
         forms.append(
