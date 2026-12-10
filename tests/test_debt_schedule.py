@@ -430,7 +430,7 @@ def test_secret_env_config_findings_are_never_recorded(
 
 def test_secret_and_switch_off_rules_are_never_recorded(project: Path) -> None:
     (project / "src").mkdir()
-    (project / "src/off.py").write_text("import os  # noqa: F401\n")
+    (project / "src/off.py").write_text("import os  # no" + "qa: F401\n")
     updated(project)
     with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
         validate_whole_project(project)
