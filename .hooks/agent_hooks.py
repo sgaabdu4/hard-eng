@@ -799,11 +799,12 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
     from settings_merge import paused_turn
     from turn_text import with_turn_problems
 
-    if (paused := paused_turn(payload)) is not None:
-        return paused
-    seen: list[tuple[str, list[str]]] = []
-    output = checked_session(root, payload, agent, seen)
-    output = with_turn_problems(payload, output, root, seen[0] if seen else None)
+    if (output := paused_turn(payload)) == {}:
+        return output
+    if output is None:
+        seen: list[tuple[str, list[str]]] = []
+        output = checked_session(root, payload, agent, seen)
+        output = with_turn_problems(payload, output, root, seen[0] if seen else None)
     if not (note := problem_note(root).rstrip("\n")):
         return output
     shown = output.get("systemMessage")
