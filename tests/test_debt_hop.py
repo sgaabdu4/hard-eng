@@ -171,10 +171,13 @@ def counted_record(root: Path) -> tuple[list[tuple[int, int]], int]:
 
 def integration_branch(root: Path) -> None:
     todos(root, 10)
+    (root / ".hooks").mkdir(exist_ok=True)
+    pins(root, "1.0", "1.0")
     commit(root, "old markers")
     git(root, "switch", "-qc", "integration")
     shipping = {**default_policy(), "base": "integration"}
-    (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": shipping}))
+    gates = {"version": 1, "shared": [], "packages": [], "shipping": shipping}
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     todos(root, 8)
     commit(root, "fix two markers on the integration branch")
     git(root, "switch", "-q", "main")
@@ -234,6 +237,9 @@ def test_a_sync_that_brings_only_the_update_and_its_record_counts_it_once(
     commit(project, "adopt after merging main")
     debt.require_shrink(project, "integration")
     merge_checked(project, "sync", "integration")
+    git(project, "switch", "-q", "--detach", "integration")
+    git(project, "merge", "-q", "--no-ff", "--no-edit", "sync")
+    assert debt_update.judge_update(project, "integration", ([], []), (set(), {})) == 0
 
 
 @pytest.mark.parametrize("recorded", [False, True])
