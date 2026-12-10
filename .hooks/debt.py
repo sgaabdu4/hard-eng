@@ -101,6 +101,8 @@ REPORT_FINDINGS: dict[str, Callable[[Path], list[str]]] = {
     "deptry": deptry_findings,
 }
 OUTPUT_REPORTS = {None, "import-linter", "performance-junit"}
+# Dead-code reports name each finding's place; the record keeps those lines alone.
+PLACED_REPORTS = frozenset({"fallow", "dart-decimate"})
 OUTPUTS: dict[str, str] = {}
 RAN: dict[str, bool] = {}
 LATE: list[tuple[Path, str]] = []
@@ -166,7 +168,20 @@ def debtable(found: Counter[str], ruff: bool) -> Counter[str]:
 def recordable(gate: Gate) -> bool:
     kind = gate.get("report", {}).get("type")
     return gate.get("role") not in NEVER and (
-        kind in REPORT_FINDINGS or kind in OUTPUT_REPORTS
+        kind in REPORT_FINDINGS or kind in OUTPUT_REPORTS or kind in PLACED_REPORTS
+    )
+
+
+def placed_findings(kind: str, path: Path, directory: Path) -> Counter[str]:
+    """A dead-code report's findings with their places in the neutral form; a failure the report does not explain is unreadable."""
+    from fallow_report import finding_lines
+    from scan_findings import decimate_findings
+
+    found = (
+        finding_lines(path, directory) if kind == "fallow" else decimate_findings(path)
+    )
+    return Counter(DIGIT_RUN.sub("N", line) for line in found) or Counter(
+        {UNREADABLE: 1}
     )
 
 
@@ -189,6 +204,8 @@ def fingerprints(root: Path, group: Group, gate: Gate, output: str) -> Counter[s
     """Output lines with line numbers, counts and the checkout path made neutral."""
     report = gate.get("report", {})
     path = root / group["path"] / report.get("path", "")
+    if (kind := report.get("type")) in PLACED_REPORTS:
+        return placed_findings(str(kind), path, root / group["path"])
     found: Counter[str] = Counter(
         DIGIT_RUN.sub("N", stable_rules(line))
         for line in real_lines(root, group, gate, output)
