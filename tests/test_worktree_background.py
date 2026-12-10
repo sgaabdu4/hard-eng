@@ -199,6 +199,18 @@ def test_the_command_that_runs_after_a_merge_ignores_the_daily_stamp(
     assert not work.exists()
 
 
+def test_the_result_line_of_a_started_tidy_names_the_log_that_it_wrote(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_gh(tmp_path, monkeypatch, {"open": {}})
+    session = linked(primary, "session")
+    merged_idle(primary, "later")
+    stale_updates.tidy(session, forced=True)
+    result = (session / update_runner.RESULT_FILE).read_text()
+    log = update_runner.lock_file(primary).with_name("hard-eng-tidy.log")
+    assert f"({log})" in result
+
+
 def test_a_broken_worktree_is_kept_and_the_next_one_goes(
     primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
