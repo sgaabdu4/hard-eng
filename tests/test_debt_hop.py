@@ -1,6 +1,7 @@
 """The one-time hop: CI judges a change whose first update commit left the waiting mark by its rule lines, and later updates by their own gates."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import debt
@@ -228,6 +229,93 @@ def test_a_merge_that_brings_a_waiting_mark_is_refused(
     git(project, "merge", "-q", "--no-edit", "main")
     assert debt.record(project, [], set(), {}) == 1
     assert "record it there first" in capsys.readouterr().out
+
+
+def landed(root: Path, branch: str, target: str) -> None:
+    git(root, "switch", "-q", target)
+    git(root, "merge", "-q", "--ff-only", branch)
+
+
+def main_pr(root: Path, name: str, markers: int, page: str) -> None:
+    git(root, "switch", "-qc", name, "main")
+    todos(root, markers)
+    (root / "app/blog/[slug]/page2.py").write_text(page)
+    commit(root, f"fix markers on main in {name}")
+    counted_record(root)
+    commit(root, f"count {name}")
+    landed(root, name, "main")
+
+
+def merge_checked(root: Path, branch: str, base: str) -> None:
+    git(root, "switch", "-q", "--detach", base)
+    git(root, "merge", "-q", "--no-ff", "--no-edit", branch)
+    debt.require_shrink(root, base)
+    git(root, "switch", "-q", branch)
+
+
+def merged_main(root: Path, name: str, plain: bool) -> None:
+    git(root, "switch", "-qc", name, "integration")
+    if not plain:
+        git(root, "merge", "-q", "-X", "theirs", "--no-edit", "main")
+        return
+    subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=root, check=False)
+    for path in git(root, "diff", "--name-only", "--diff-filter=U").split():
+        if path != debt.DEBT_FILE:
+            (root / path).write_text(git(root, "show", f"MERGE_HEAD:{path}") + "\n")
+            git(root, "add", path)
+
+
+def first_sync(root: Path, plain: bool) -> None:
+    integration_branch(root)
+    install(root, "b" * 40)
+    counted_record(root)
+    commit(root, "Update Hard Eng")
+    main_pr(root, "pr1", 10, "value0 = 0  # TODO fix\n")
+    merged_main(root, "sync", plain)
+    assert counted_record(root) == ([(12, 2)], 9)
+    commit(root, "adopt on the sync")
+    merge_checked(root, "sync", "integration")
+    landed(root, "sync", "integration")
+
+
+def test_a_sync_after_main_moved_counts_once_against_both_records(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first_sync(project, plain=False)
+    main_pr(project, "pr2", 8, "value0 = 0  # TODO fix\n")
+    main_pr(project, "pr3", 8, "value0 = 0\n")
+    merged_main(project, "sync2", plain=False)
+    capsys.readouterr()
+    assert counted_record(project) == ([(12, 4)], 8)
+    assert "Fix 1 more" in capsys.readouterr().out
+    todos(project, 7)
+    assert counted_record(project) == ([(12, 4)], 7)
+
+
+@pytest.mark.parametrize("plain", [False, True])
+@pytest.mark.parametrize("integration_prs", [0, 2])
+def test_merge_main_adopt_commit_is_enough_after_main_moved(
+    project: Path, integration_prs: int, plain: bool
+) -> None:
+    first_sync(project, plain)
+    for n in range(integration_prs):
+        git(project, "switch", "-qc", f"ipr{n}", "integration")
+        todos(project, 7 - n)
+        commit(project, f"fix a marker on the integration branch in ipr{n}")
+        counted_record(project)
+        commit(project, f"count ipr{n}")
+        landed(project, f"ipr{n}", "integration")
+    main_pr(project, "pr2", 8, "value0 = 0  # TODO fix\n")
+    main_pr(project, "pr3", 8, "value0 = 0\n")
+    merged_main(project, "sync2", plain)
+    counted_record(project)
+    if not integration_prs:
+        todos(project, 7)
+        counted_record(project)
+    commit(project, "adopt on the second sync")
+    merge_checked(project, "sync2", "integration")
+    landed(project, "sync2", "integration")
+    merge_checked(project, "integration", "main")
 
 
 @pytest.mark.parametrize("subject", [RECORD_SUBJECT, "Record the update scan by hand"])
