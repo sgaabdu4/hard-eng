@@ -31,12 +31,22 @@ def pr_head(root: Path) -> str:
         os.environ.get("GITHUB_ACTIONS") == "true"
         and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
     )
+    if not merged:
+        return "HEAD"
     parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
-    return parents[1] if merged and len(parents) == 2 else "HEAD"
+    return parents[1] if len(parents) == 2 else "HEAD"
 
 
 def received_record(root: Path, base: str) -> tuple[str, Record] | None:
-    """The commit the newest merge brings into the change from another branch, with its record: the merge in progress, else the newest merge on the PR head's own first-parent line whose other parent holds one. A merge of the base's own history, or of a branch that left the change's own line, brings none. `adopt` and the check both read it here."""
+    """The commit the newest merge brings into the change from another branch, with its record, found one time while `references` is kept: the merge in progress, else the newest merge on the PR head's own first-parent line whose other parent holds one. A merge of the base's own history, or of a branch that left the change's own line, brings none. `adopt` and the check both read it here."""
+    from project_files import keep
+
+    return keep(
+        "references", ("received_record", str(root), base), lambda: newest(root, base)
+    )
+
+
+def newest(root: Path, base: str) -> tuple[str, Record] | None:
     from plans import _git_output
 
     head = pr_head(root)
@@ -279,10 +289,10 @@ def beside_other_work(
 def dependency_bump(root: Path, base: str) -> bool:
     """A change that moves only dependency versions or pins keeps each schedule and owes no tenth, as a sole Hard Eng update does."""
     from change_size import bump_only
-    from plans import _git_output
+    from gate_config import changed_files
 
-    names = _git_output(root, "diff", "--name-only", "--no-renames", base, "--")
-    return bump_only(root, base, set(names.splitlines()) - {DEBT_FILE})
+    names = changed_files(root, base)
+    return names is not None and bump_only(root, base, names - {DEBT_FILE})
 
 
 def update_alone(root: Path, base: str, names: set[str]) -> bool:
@@ -366,9 +376,10 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
         and git_file(root, base, DEBT_FILE) is None
         and git_file(root, base, SOURCE_FILE) is not None
         and not update_change(root, base)
+        and received_record(root, base) is None
     ):
         raise ValueError(
-            f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng can add {DEBT_FILE}; repair the findings that `check` prints instead"
+            f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng, or a merge that brings a record, can add {DEBT_FILE}; repair the findings that `check` prints instead"
             + ("" if given else lone_install_step(root, base))
         )
     return base
