@@ -14,7 +14,7 @@ import push_text
 import pytest
 from conftest import commit, git
 from project_files import keeping
-from test_challenge_carry import asked, reviewed
+from test_challenge_carry import asked, carries, reviewed
 from test_look import (
     good_answer,
     install_agent,
@@ -25,6 +25,7 @@ from test_look import (
 )
 from test_look_ends import branch_off
 from test_look_full_read import look_problem_at, unsent_log
+from test_quick_dart_analysis import write_parts
 
 project = pytest.fixture(look_project)
 
@@ -58,6 +59,24 @@ def test_a_clean_review_carries_to_a_squash_with_an_equal_tree(
     assert f"Carried across an equal tree from {old}" in shown
     assert challenge_host.requests(branch) == []
     point = git(branch, "merge-base", "HEAD", "main")
+    assert push_text._has_clean_challenge(branch, head, point)
+
+
+def test_a_review_carried_across_a_plan_commit_still_carries_to_a_squash(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reviewed(branch)
+    write_parts(branch, {"features/task/PLAN.md": "# Task\n\nRecorded CI.\n"})
+    planned = commit(branch, "record ci")
+    assert carries(branch, monkeypatch, capsys)
+    saved = json.loads(
+        challenge.store(branch, planned).with_suffix(".json").read_text()
+    )
+    assert saved["carried_reason"] == "plan-only"
+    head = squash(branch)
+    _, shown = asked(branch, monkeypatch, capsys)
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert f"Carried across an equal tree from {planned}" in shown
     assert push_text._has_clean_challenge(branch, head, point)
 
 
