@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -57,6 +59,7 @@ FORMS = {
     "composer-vendor": ("composer.json", "vendor/", "vendor/autoload.php"),
     "cache-tag": ("", "tool-cache/", "tool-cache/CACHEDIR.TAG"),
     "gate-report": ("hard-eng.gates.json", "reports/", "reports/out.xml"),
+    "next-build": ("package.json", ".next/", ".next/BUILD_ID"),
 }
 
 
@@ -129,3 +132,23 @@ def test_a_file_hard_eng_placed_does_not_keep_the_worktree(tmp_path: Path) -> No
     assert (task / ".env.local").is_symlink()
     plan = plan_for(main, git(main, "rev-parse", "HEAD"))
     assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_an_equal_copy_whose_name_git_quotes_is_removed(tmp_path: Path) -> None:
+    main, task = candidate(tmp_path, "", "*.env\n", {})
+    (main / "Local Settings \u00e9.env").write_text("KEY=1\n")
+    shutil.copy(main / "Local Settings \u00e9.env", task / "Local Settings \u00e9.env")
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_reading_the_plan_does_not_rewrite_the_index_of_a_kept_worktree(
+    tmp_path: Path,
+) -> None:
+    main, task = candidate(tmp_path, "", "*.secret\n", {"notes.secret": "x\n"})
+    index = Path(git(task, "rev-parse", "--absolute-git-dir")) / "index"
+    long_ago = time.time() - 5 * 24 * 3600
+    os.utime(index, (long_ago, long_ago))
+    os.utime(task / "app.txt", None)
+    plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert index.stat().st_mtime == long_ago
