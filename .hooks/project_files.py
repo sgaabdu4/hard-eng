@@ -438,14 +438,10 @@ def instruction_name(root: Path, name: str) -> bool:
     return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
 
 
-def instruction_files[T](root: Path, changed: dict[str, T]) -> dict[str, T]:
-    return {
-        name: lines for name, lines in changed.items() if instruction_name(root, name)
-    }
-
-
 def instruction_lint(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
-    if lint := instruction_files(root, added):
+    if lint := {
+        name: lines for name, lines in added.items() if instruction_name(root, name)
+    }:
         from rule_files import instruction_check
 
         instruction_check(root, lint)
