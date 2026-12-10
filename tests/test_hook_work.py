@@ -2,10 +2,13 @@
 
 import importlib.util
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -676,6 +679,61 @@ def test_the_installed_hook_modules_keep_their_compiled_files_valid(
     compiled = Path(importlib.util.cache_from_source(str(script)))
     stamp = int.from_bytes(compiled.read_bytes()[8:12], "little")
     assert stamp == int(script.stat().st_mtime)
+
+
+def temp_folders(folder: Path) -> list[Path]:
+    return sorted(folder.glob("hook-work-*"))
+
+
+def test_a_run_that_fails_part_way_leaves_no_temp_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    source, base, head = hooks_repository(tmp_path)
+    (source / ".hooks/broken.py").write_text("def broken(:\n")
+    head = commit(source, "a module that does not compile")
+    code = hook_work.main(
+        command_line(
+            source, case_repository(tmp_path), base, head, "--entry", "session"
+        )
+    )
+    assert code == 1, capsys.readouterr()
+    assert temp_folders(temp) == []
+
+
+@pytest.mark.parametrize(
+    "stopper", [signal.SIGTERM, signal.SIGHUP, signal.SIGALRM, signal.SIGINT]
+)
+def test_a_run_that_is_stopped_by_a_signal_leaves_no_temp_folder(
+    stopper: signal.Signals, tmp_path: Path
+) -> None:
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    source, base, head = hooks_repository(tmp_path, body="import time; time.sleep(60)")
+    run = subprocess.Popen(
+        [
+            sys.executable,
+            "hook_work.py",
+            *command_line(
+                source, case_repository(tmp_path), base, head, "--entry", "session"
+            ),
+        ],
+        cwd=SOURCE,
+        env={**os.environ, "TMPDIR": str(temp)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 120
+    while not list(temp.glob("hook-work-*/session-head-case")):
+        assert run.poll() is None and time.monotonic() < deadline
+        time.sleep(0.2)
+    os.kill(run.pid, stopper)
+    run.wait(timeout=60)
+    assert run.returncode != 0
+    assert temp_folders(temp) == []
 
 
 def test_no_shipped_hook_file_is_the_hook_work_command() -> None:
