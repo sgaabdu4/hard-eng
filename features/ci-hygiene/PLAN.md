@@ -106,7 +106,7 @@ Retro: Hard Eng's own tests read the real clock in 22 places → `tests/test_rea
 
 Review declined: .hooks/dependency_bump.py:117 the local bump loads every group and can move packages that the failing PR did not report :: the bump moves each dependency past the freshness cutoff, which every PR is told to move anyway; scoping it needs a new option, and the owner banned new options for #990
 Review declined: .hooks/freshness.py:290 the local command needs a steps file :: the command's own steps argument is unchanged and the owner named it in the hint; dropping it needs a new mode
-Review declined: features/ci-hygiene/PLAN.md:7 features/ci-hygiene/PLAN.md:61 features/ci-hygiene/PLAN.md:71 features/bump-keeps-setup-steps/PLAN.md:7 features/local-stack/PLAN.md:122 features/official-skills/PLAN.md:55 features/silent-fails/PLAN.md:7 outcome text of completed plans still names the scheduled job :: a completed plan records what shipped then; each acceptance row of the removed job now says N/A with the #990 reason
+Review declined: features/ci-hygiene/PLAN.md:7 features/ci-hygiene/PLAN.md:61 features/ci-hygiene/PLAN.md:71 features/bump-keeps-setup-steps/PLAN.md:7 features/local-stack/PLAN.md:122 features/official-skills/PLAN.md:55 features/silent-fails/PLAN.md:7 outcome text of completed plans still names the scheduled job :: a completed plan records what shipped then; each acceptance row of the removed job now names the #990 removal as its reason
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
