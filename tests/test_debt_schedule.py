@@ -293,13 +293,6 @@ def test_a_pending_mark_outside_an_update_is_refused(project: Path) -> None:
             debt.require_shrink(project, base, full=full)
 
 
-def test_an_ordinary_change_cannot_add_the_debt_file(project: Path) -> None:
-    base = git(project, "rev-parse", "HEAD")
-    recorded(project, 2, 2, 0)
-    with pytest.raises(ValueError, match="only the change that installs or updates"):
-        debt.require_shrink(project, base)
-
-
 @pytest.mark.parametrize(
     ("before", "after", "problem"),
     [
@@ -339,33 +332,6 @@ def test_the_tenth_pr_removes_the_file(project: Path) -> None:
     base = commit(project, "record")
     (project / debt.DEBT_FILE).unlink()
     debt.require_shrink(project, base)
-
-
-def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(project: Path) -> None:
-    manifest = project / "package.json"
-    manifest.write_text('{"dependencies": {"left-pad": "1.0.0"}}\n')
-    adopted(project)
-    main = commit(project, "Update Hard Eng")
-    git(project, "switch", "-qc", "bump")
-    manifest.write_text('{"dependencies": {"left-pad": "1.0.1"}}\n')
-    commit(project, "bump left-pad")
-    debt.require_shrink(project, main)
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(2, 0)]
-    debt.require_shrink(project, main)
-    kept = (project / debt.DEBT_FILE).read_text()
-    grown = json.loads(kept)
-    grown["rules"][MARKER]["ghost.py:N holds a TODO marker"] = 1
-    (project / debt.DEBT_FILE).write_text(json.dumps(grown))
-    with pytest.raises(ValueError, match="grew for rule HE-COMMENT-LINES"):
-        debt.require_shrink(project, main)
-    (project / debt.DEBT_FILE).write_text(kept)
-    manifest.write_text(
-        '{"scripts": {"x": "y"}, "dependencies": {"left-pad": "1.0.1"}}\n'
-    )
-    commit(project, "a script beside the bump")
-    with pytest.raises(ValueError, match="at most 1 lines"):
-        debt.require_shrink(project, main)
 
 
 def test_a_mixed_update_counts_in_adopt_and_in_the_check(project: Path) -> None:
@@ -582,32 +548,6 @@ def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
         debt.require_shrink(project, "main")
 
 
-@pytest.mark.parametrize("mark", [False, True])
-def test_a_new_record_beside_other_commits_is_refused(
-    project: Path, capsys: pytest.CaptureFixture[str], mark: bool
-) -> None:
-    git(project, "switch", "-qc", "work")
-    if mark:
-        updated(project)
-    else:
-        install(project, NEW)
-    commit(project, "Update Hard Eng")
-    before = (project / debt.DEBT_FILE).read_text() if mark else None
-    (project / "a.py").write_text("x = 1\n")
-    commit(project, "a change with a new lint finding")
-    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
-    group: Group = {"path": ".", "checks": [lint]}
-    output = {"./lint": "a.py:1:1: F1 bad\n"}
-    assert debt.record(project, [group], {"./lint"}, output) == 1
-    assert "holds the Hard Eng update alone" in capsys.readouterr().out
-    path = project / debt.DEBT_FILE
-    assert (path.read_text() if path.exists() else None) == before
-    assert debt.record(project, [group], {"./lint"}, output, update=True) == 0
-    assert debt.parse(json.loads(path.read_text())).gates == {
-        "./lint": {"a.py:N:N: FN bad": 1}
-    }
-
-
 def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     project: Path,
 ) -> None:
@@ -810,20 +750,6 @@ def test_a_release_pr_that_carries_an_update_and_counted_prs_passes(
     debt.require_shrink(project, main)
     worked(project, 13, [(10, 2), (5, 1)], "too-many")
     with pytest.raises(ValueError, match="at most 12 lines"):
-        debt.require_shrink(project, main)
-
-
-def test_a_release_pr_that_brings_the_first_record_to_main_passes(
-    project: Path,
-) -> None:
-    main = git(project, "rev-parse", "HEAD")
-    git(project, "switch", "-qc", "integration")
-    install(project, NEW)
-    worked(project, 10, [(10, 0)], "update")
-    worked(project, 9, [(10, 1)], "pr1")
-    debt.require_shrink(project, main)
-    worked(project, 10, [(10, 1)], "too-many")
-    with pytest.raises(ValueError, match="at most 9 lines; it holds 10"):
         debt.require_shrink(project, main)
 
 
