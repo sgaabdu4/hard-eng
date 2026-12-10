@@ -20,6 +20,7 @@ from typing import NamedTuple
 
 OWNED = (".hooks", ".agents")
 GITLINK = "160000"
+CRASH = "Traceback (most recent call last):"
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
 
 
@@ -444,12 +445,14 @@ def last_line(stdout: str, stderr: str) -> str:
     return lines[-1][:240] if lines else ""
 
 
-def outcome_of(code: int, stdout: str) -> str:
+def outcome_of(code: int, stdout: str, stderr: str) -> str:
     try:
         said = json.loads(stdout)
     except ValueError:
         said = None
     blocked = isinstance(said, dict) and said.get("decision") == "block"
+    if CRASH in stderr:
+        return f"{code} crash"
     return f"{code} block" if blocked else str(code)
 
 
@@ -514,7 +517,7 @@ class Clone(NamedTuple):
         work = read_counts(counts) if count else dict.fromkeys(COUNTS, 0)
         return Once(
             done.returncode,
-            outcome_of(done.returncode, done.stdout),
+            outcome_of(done.returncode, done.stdout, done.stderr),
             last_line(done.stdout, done.stderr),
             bool(self.entry.idle) and self.entry.idle in done.stdout,
             work,
