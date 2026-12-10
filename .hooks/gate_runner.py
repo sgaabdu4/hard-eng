@@ -957,27 +957,28 @@ def main() -> int:
     return handle_event(ROOT, args.command, args.agent)
 
 
-DELIVER_COMMANDS = {
-    "adopt",
-    "bloat-audit",
-    "bug-audit",
-    "challenge",
-    "env-config",
-    "local-stack",
-    "ship",
-    "tidy",
-    "gap-issue",
-    "ci-usage",
-    "hot-paths",
-    "live-change",
-    "tool-pins",
-    "shard-times",
-    "pr-text",
-    "text-walls",
-    "ui-library",
-    "e2e-cleanup",
-    "e2e-tag",
-}
+DELIVER_COMMANDS = frozenset(
+    {
+        "adopt",
+        "bloat-audit",
+        "bug-audit",
+        "challenge",
+        "env-config",
+        "local-stack",
+        "ship",
+        "gap-issue",
+        "ci-usage",
+        "hot-paths",
+        "live-change",
+        "tool-pins",
+        "shard-times",
+        "pr-text",
+        "text-walls",
+        "ui-library",
+        "e2e-cleanup",
+        "e2e-tag",
+    }
+)
 
 
 def run() -> None:
