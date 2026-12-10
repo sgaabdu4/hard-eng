@@ -308,13 +308,50 @@ def pushes_to_fetch_url(root: Path) -> bool:
     )
 
 
-def generated_commits(lines: list[str]) -> list[tuple[str, list[str]]]:
-    """Each commit's subject and changed files from one `git log --name-only` listing."""
+def generated_commits(lines: list[str]) -> list[tuple[str, str, list[str]]]:
+    """Each commit's hash, subject and changed files from one `git log --name-only` listing."""
     commits = []
     for chunk in "\n".join(lines).split("\x01")[1:]:
         header, _, names = chunk.partition("\n")
-        commits.append((header.partition("\x1f")[2], names.splitlines()))
+        sha, _, subject = header.partition("\x1f")
+        commits.append((sha, subject, names.splitlines()))
     return commits
+
+
+def on_no_other_branch(
+    root: Path, commits: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """The commits that no current remote branch except the update branch holds; unreadable heads keep every commit."""
+    heads = [
+        line.split("\t")
+        for line in git_lines(root, "ls-remote", "--heads", "origin") or []
+    ]
+    others = [sha for sha, ref in heads if ref != f"refs/heads/{UPDATE_BRANCH}"]
+    listed = git_lines(
+        root,
+        "rev-list",
+        "--ignore-missing",
+        *(sha for sha, _ in commits),
+        "--not",
+        *others,
+    )
+    return commits if listed is None else [c for c in commits if c[0] in listed]
+
+
+def refusal(commits: list[tuple[str, str]]) -> str:
+    shown = "; ".join(f"{sha[:7]} {subject}" for sha, subject in commits[:3])
+    count = (
+        "1 commit that sits"
+        if len(commits) == 1
+        else f"{len(commits)} commits that sit"
+    )
+    return (
+        f"origin/{UPDATE_BRANCH} holds {count} on no other branch: {shown}. The branch was not "
+        f"replaced, because commits that are not generated update commits sit on it. If "
+        f"another branch holds them, run `git fetch origin` first. If none does, push them to "
+        f"their own branch from the fetched tip, `git push origin origin/{UPDATE_BRANCH}:"
+        f"refs/heads/<name>`, then run `{UPDATE_COMMAND}` again."
+    )
 
 
 def replaceable_remote(root: Path, base: str) -> tuple[str | None, bool]:
@@ -353,30 +390,37 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
         "--no-merges",
         f"origin/{base}...{remote}",
     )
-    if commits is not None and all(
-        SOURCE_FILE in files or subject == REPAIR_SUBJECT
-        for subject, files in generated_commits(commits)
-    ):
-        from update import revision_follows
+    if commits is None:
+        if landed(root, f"origin/{base}", remote):
+            return tip[0]
+        print(
+            f"origin/{UPDATE_BRANCH} could not be compared with origin/{base}, so it was not replaced."
+        )
+        return None
+    strays = [
+        (sha, subject)
+        for sha, subject, files in generated_commits(commits)
+        if SOURCE_FILE not in files and subject != REPAIR_SUBJECT
+    ]
+    if strays:
+        if landed(root, f"origin/{base}", remote):
+            return tip[0]
+        strays = on_no_other_branch(root, strays)
+    if strays:
+        print(refusal(strays))
+        return None
+    from update import revision_follows
 
-        theirs = revision_at(root, remote)
-        ours = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
-        if theirs and ours and revision_follows(theirs, ours):
-            print(
-                f"origin/{UPDATE_BRANCH} holds a newer Hard Eng update than this branch, so it was "
-                f"not replaced. Run `{UPDATE_COMMAND}` after `git fetch origin {UPDATE_BRANCH}` "
-                "to rebuild this branch from the newer release."
-            )
-            return None
-        return tip[0]
-    if landed(root, f"origin/{base}", remote):
-        return tip[0]
-    print(
-        f"origin/{UPDATE_BRANCH} holds commits that are not generated update commits, so it was "
-        f"not replaced. Update the branch from the remote first: `git fetch origin {UPDATE_BRANCH}`, "
-        f"put those commits on {UPDATE_BRANCH}, then run `{UPDATE_COMMAND}` again."
-    )
-    return None
+    theirs = revision_at(root, remote)
+    ours = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
+    if theirs and ours and revision_follows(theirs, ours):
+        print(
+            f"origin/{UPDATE_BRANCH} holds a newer Hard Eng update than this branch, so it was "
+            f"not replaced. Run `{UPDATE_COMMAND}` after `git fetch origin {UPDATE_BRANCH}` "
+            "to rebuild this branch from the newer release."
+        )
+        return None
+    return tip[0]
 
 
 def scan_update(root: Path, branch: str, timeout: float) -> bool:
