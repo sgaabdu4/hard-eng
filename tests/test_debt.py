@@ -256,6 +256,44 @@ def test_osv_jscpd_and_deptry_reports_become_debt_lines(
     assert debt.fingerprints(tmp_path, group, check, "") == {expected: 1}
 
 
+def dead_code(kind: str, line: int, name: str) -> object:
+    if kind == "fallow":
+        item = {"path": "src/a.ts", "line": line, "export_name": name}
+        return {"check": {"unused_exports": [item]}}
+    item = {"path": "lib/a.dart", "line": line, "rule_id": "unused", "message": name}
+    return {"findings": [item]}
+
+
+@pytest.mark.parametrize(
+    ("kind", "recorded"),
+    [
+        ("fallow", "src/a.ts:N unused_exports helperN"),
+        ("dart-decimate", "lib/a.dart:N unused helperN"),
+    ],
+)
+def test_a_dead_code_report_records_its_findings_by_place(
+    tmp_path: Path, kind: str, recorded: str
+) -> None:
+    report = tmp_path / "coverage/dead-code.json"
+    report.parent.mkdir()
+    report.write_text(json.dumps(dead_code(kind, 12, "helper1"), indent=2))
+    check: Gate = {
+        "name": "dead-code",
+        "role": "dead-code-duplicates",
+        "command": [kind],
+        "report": {"type": kind, "path": "coverage/dead-code.json", "stdout": True},
+    }
+    group: Group = {"path": ".", "checks": [check]}
+    output = "Failed: dead-code (1 issues)\n"
+    assert debt.record(tmp_path, [group], {"./dead-code"}, {"./dead-code": output}) == 0
+    held = debt.parse(json.loads((tmp_path / debt.DEBT_FILE).read_text()))
+    assert held.gates == {"./dead-code": {recorded: 1}}
+    report.write_text(json.dumps(dead_code(kind, 30, "helper1"), indent=2))
+    assert not debt.judge(tmp_path, group, check, True, output)
+    report.write_text(json.dumps(dead_code(kind, 12, "other"), indent=2))
+    assert debt.judge(tmp_path, group, check, True, output)
+
+
 def test_an_unreadable_report_is_never_recorded_as_debt(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
