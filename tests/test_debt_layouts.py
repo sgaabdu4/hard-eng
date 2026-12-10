@@ -17,8 +17,10 @@ from conftest import git
 from debt import Record
 from gate_config import DEBT_FILE, Gate, Group
 from test_basic_mode import no_provisioning
-from test_debt_update import answers, ci_update
+from test_debt_update import answers, ci_update, made_up
 from test_shards import LOG_HOOKS, log_lines, pytest_group, serve, shard_gate
+
+__all__ = ["made_up"]
 
 shard_project = test_shards.shard_project
 LINUX, APPLE = LanguageFilter(skip=("swift",)), LanguageFilter(only=("swift",))

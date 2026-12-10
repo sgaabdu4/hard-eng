@@ -17,6 +17,7 @@ from debt import Record, conflicted
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
+from test_debt_schedule import made_up_release
 from test_updates import select_release
 from update_runner import UPDATE_BRANCH
 
@@ -36,6 +37,11 @@ CLEAN = f"import pathlib\npathlib.Path({DEBT_FILE!r}).unlink()\n"
 FAILS = "import sys\nsys.exit(3)\n"
 HANGS = "import time\ntime.sleep(60)\n"
 BRANCH = f"refs/heads/{UPDATE_BRANCH}"
+
+
+@pytest.fixture(autouse=True)
+def made_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    made_up_release(monkeypatch)
 
 
 def answers(value: bool) -> Callable[..., bool]:
