@@ -3,6 +3,7 @@
 import json
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import ci_setup
 import debt
@@ -13,8 +14,10 @@ from conftest import add_origin, commit, git
 from gate_config import Gate, Group
 from release_history import StaleRelease
 from test_debt_schedule import (
+    COPIES,
     MARKER,
     NEW,
+    OLD,
     adopted,
     install,
     marked,
@@ -285,3 +288,68 @@ def test_a_first_install_with_its_record_passes_the_check(repository: Path) -> N
     recorded(repository, 3, 3, 0)
     commit(repository, "Install Hard Eng")
     debt.require_shrink(repository, base)
+
+
+def test_a_first_install_beside_its_performance_suite_passes_the_check(
+    repository: Path,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    install(repository)
+    suite = repository / "tests/performance/test_speed.py"
+    suite.parent.mkdir(parents=True)
+    suite.write_text("def test_speed() -> None:\n    assert sum(range(3)) == 3\n")
+    recorded(repository, 3, 3, 0)
+    commit(repository, "Install Hard Eng")
+    debt.require_shrink(repository, base)
+
+
+def test_adopt_counts_a_bump_beside_a_new_file_it_has_not_staged(project: Path) -> None:
+    manifest = project / "package.json"
+    manifest.write_text('{"dependencies": {"left-pad": "1.0.0"}}\n')
+    adopted(project)
+    commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "bump")
+    manifest.write_text('{"dependencies": {"left-pad": "1.0.1"}}\n')
+    (project / "module.py").write_text("value = 1\n")
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 1)]
+
+
+def test_a_local_run_takes_the_pr_head_without_asking_git(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import debt_change
+    import plans
+
+    monkeypatch.delenv("CI_MERGE_REQUEST_EVENT_TYPE", raising=False)
+    monkeypatch.setattr(plans, "_git_output", mock.Mock(side_effect=AssertionError))
+    assert debt_change.pr_head(repository) == "HEAD"
+
+
+def test_an_edit_to_one_copy_of_three_names_the_copy_and_only_its_old_line_as_fixed(
+    project: Path,
+) -> None:
+    import debt_rules
+
+    rules = {"HE-UI-SOURCE": {COPIES.format("..."): 3}}
+    (project / debt.DEBT_FILE).write_text(
+        json.dumps({"version": 1, "gates": {}, "rules": rules})
+    )
+    hit = COPIES.format("src/a.css:3, src/b.css:4, src/c.css:5")
+    kinds = [("HE-UI-SOURCE: screens compose library parts", [hit])]
+    left = debt_rules.recorded_rules(
+        project, kinds, {"src/c.css": [(5, "edited")]}, None, None
+    )
+    assert left[0] == (kinds[0][0], [hit])
+    assert left[1][0].startswith("HE-DEBT-SHRINK-ONLY: 1 recorded rule lines are fixed")
+
+
+def test_the_update_proof_reads_no_commit_history_when_the_release_moved(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = git(project, "rev-parse", "HEAD")
+    install(project, NEW)
+    monkeypatch.setattr(
+        update, "commit_subjects", mock.Mock(side_effect=AssertionError)
+    )
+    assert update.update_since(project, base) == (NEW, OLD)
