@@ -800,7 +800,11 @@ def counted_schedules(
 
 
 def schedule_problems(
-    current: Record, before: Record, updating: bool = False, added: int = 0
+    current: Record,
+    before: Record,
+    updating: bool = False,
+    added: int = 0,
+    base: str = "",
 ) -> list[str]:
     """A counted PR leaves at most each schedule's lines less a tenth for each PR counted since that schedule started."""
     schedules, kept = counted_schedules(current, before, updating, added)
@@ -810,9 +814,16 @@ def schedule_problems(
             f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines, a tenth fewer of each schedule's lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
         ]
     if not kept:
-        return [
-            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} does not count this PR; run {ADOPT} to drop the fixed lines and count it"
-        ]
+        behind = any(
+            prs < theirs
+            for (_, prs), (_, theirs) in zip(current.schedules, before.schedules)
+        )
+        step = (
+            f"{base} has counted more PRs since this branch took its record; merge {base}, run {ADOPT}, commit"
+            if behind and base
+            else f"run {ADOPT} to drop the fixed lines and count it"
+        )
+        return [f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} does not count this PR; {step}"]
     return []
 
 
@@ -922,7 +933,7 @@ def update_problems(
     """A change that carries a Hard Eng update keeps each schedule and starts one for its lines; with other work in it, the full check counts it once, as `adopt` does."""
     added = sum(growth(current, before).values())
     if not sole_update(root, base):
-        return schedule_problems(current, before, True, added) if full else []
+        return schedule_problems(current, before, True, added, base) if full else []
     if current.schedules == added_schedule(current, before):
         return []
     return [
@@ -954,7 +965,7 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     if before is None or base is None:
         return new_file_problems(root, base, current)
     grown = growth(current, before)
-    if not grown and not (full and schedule_problems(current, before)):
+    if not grown and not (full and schedule_problems(current, before, base=base)):
         return []
     if not grown and (
         no_change(root, base)
@@ -967,7 +978,7 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         return [
             f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
         ]
-    return schedule_problems(current, before)
+    return schedule_problems(current, before, base=base)
 
 
 def bounded(text: str, *, tail: bool = False) -> str:
