@@ -1,6 +1,7 @@
 """Read a project file that a person edits; a syntax error names the file."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -441,3 +442,18 @@ def instruction_files[T](root: Path, changed: dict[str, T]) -> dict[str, T]:
     return {
         name: lines for name, lines in changed.items() if instruction_name(root, name)
     }
+
+
+def instruction_lint(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
+    if lint := instruction_files(root, added):
+        from rule_files import instruction_check
+
+        instruction_check(root, lint)
+
+
+def problem_note(root: Path | str) -> str:
+    if not os.path.isfile(f"{root}/{PROBLEMS_FILE}"):
+        return ""
+    from failures import problem_notice
+
+    return problem_notice(Path(root))
