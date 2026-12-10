@@ -153,7 +153,8 @@ def changed_problems(
     with path.open("a+") as file:
         fcntl.flock(file, fcntl.LOCK_EX)
         file.seek(0)
-        entries = problem_entries(file.read().splitlines())
+        held = file.read()
+        entries = problem_entries(held.splitlines())
         if number is not None:
             if number not in {entry["id"] for entry in still_open(entries)}:
                 raise ValueError(f"no open problem {number}")
@@ -162,7 +163,8 @@ def changed_problems(
             ids = [entry["id"] for entry in entries if isinstance(entry.get("id"), int)]
             number = 1 + max(ids, default=0)
             entry = {"id": number, "kind": kind, "text": text}
-        file.write(json.dumps(entry) + "\n")
+        start = "\n" if held and not held.endswith("\n") else ""
+        file.write(start + json.dumps(entry) + "\n")
     return number
 
 
@@ -213,11 +215,11 @@ def problem_command(root: Path, argv: list[str]) -> int:
         close_problem(root, int(words[0]))
         print(f"Closed problem {words[0]}.")
         return 0
-    if len(words) < 2 or words[0] not in PROBLEM_KINDS:
+    if len(words) != 2 or words[0] not in PROBLEM_KINDS:
         raise ValueError(
-            f"problem add takes a kind ({', '.join(PROBLEM_KINDS)}) and the text"
+            f"problem add takes a kind ({', '.join(PROBLEM_KINDS)}) and the text in quotes"
         )
-    number = add_problem(root, words[0], " ".join(words[1:]))
+    number = add_problem(root, words[0], words[1])
     print(f"Recorded problem {number}; close it with `problem close {number}`.")
     return 0
 
