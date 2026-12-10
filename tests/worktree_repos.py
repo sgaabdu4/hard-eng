@@ -47,6 +47,24 @@ def project(
     return main
 
 
+ALLOW = ("-c", "protocol.file.allow=always")
+
+
+def add_part(tmp_path: Path, main: Path) -> None:
+    """A submodule `part` in the main checkout, cloned from a local repository that is its remote."""
+    module = tmp_path / "module"
+    init(module)
+    (module / "part.txt").write_text("part\n")
+    commit(module, "part")
+    git(main, *ALLOW, "submodule", "add", "-q", str(module), "part")
+    commit(main, "add the part")
+
+
+def start_part(task: Path) -> Path:
+    git(task, *ALLOW, "submodule", "update", "--init", "-q")
+    return task / "part"
+
+
 def add_origin(main: Path) -> Path:
     """A bare origin that holds every local branch, with `main` as its default branch."""
     bare = main.parent / "origin.git"
