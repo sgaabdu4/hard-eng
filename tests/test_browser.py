@@ -749,6 +749,33 @@ def test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time(
     assert all(drawn), f"{drawn.count(True)} of {len(drawn)} captures drew the bar"
 
 
+def test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page(tmp_path, "sticky.html", STICKY_PAGE)
+    name = session()
+    folder = tmp_path / ".hard-eng/browser"
+    plain_step(tmp_path, name, "set", "viewport", "390", "900")
+    heights = []
+    try:
+        plain_step(tmp_path, name, "open", f"{site}/sticky.html")
+        for scroll in (0, 300):
+            plain_step(tmp_path, name, "eval", f"scrollTo(0, {scroll})")
+            code = browser.browser_command(
+                tmp_path,
+                ["measure", "--session", name, "--name", "sticky", "--ring", "nav"],
+            )
+            assert code == 0
+            record = json.loads((folder / "sticky-390.json").read_text())
+            heights.append(record["image_height"])
+        plain_step(tmp_path, name, "click", "nav span")
+    finally:
+        plain_step(tmp_path, name, "close")
+    _, height, rows, step = decode(folder / "sticky-390.png")
+    assert heights == [height, height]
+    assert tuple(rows[height - 61][5 * step : 5 * step + 3]) == (200, 0, 0)
+
+
 def test_capture_hides_emails_and_phones(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
