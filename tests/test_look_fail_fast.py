@@ -251,6 +251,37 @@ def test_a_picture_with_a_finding_that_its_base_capture_did_not_record_still_fai
     assert_none_read(tmp_path, project, images)
 
 
+OLD_AXE: dict[str, object] = {
+    "rule": "contrast",
+    "at": "button.bg-blue-600",
+    "check": "color-contrast",
+}
+SWAPPED_AXE = {**OLD_AXE, "at": "button.bg-primary"}
+EXTRA_AXE = [
+    pytest.param([OLD_AXE, OLD_AXE], id="a second element with the same selector"),
+    pytest.param(
+        [SWAPPED_AXE, {**OLD_AXE, "at": "a.link"}],
+        id="a second element with another selector",
+    ),
+]
+
+
+def test_an_axe_finding_whose_class_selector_changed_stays_old(
+    tmp_path: Path, project: Path
+) -> None:
+    images = old_pages(project, [SWAPPED_AXE], recorded=[OLD_AXE])
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    assert run_look(project, "codex", images)["outcome"] == "clean"
+
+
+@pytest.mark.parametrize("found", EXTRA_AXE)
+def test_a_second_element_with_the_same_axe_check_is_new(
+    tmp_path: Path, project: Path, found: list[dict[str, object]]
+) -> None:
+    images = old_pages(project, found, recorded=[OLD_AXE])
+    assert_none_read(tmp_path, project, images)
+
+
 def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
     tmp_path: Path, project: Path
 ) -> None:

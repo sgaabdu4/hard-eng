@@ -6,7 +6,7 @@ import pytest
 import ui_proof
 from conftest import git
 from test_capture_freshness import change, ui_repo, write_capture
-from test_look_fail_fast import NEW_FINDINGS
+from test_look_fail_fast import EXTRA_AXE, NEW_FINDINGS, OLD_AXE, SWAPPED_AXE
 from test_ui_quality import UNCHANGED_UX
 
 TOO_SMALL: list[dict[str, object]] = [{"rule": "text-size", "at": "DD-48230"}]
@@ -44,6 +44,31 @@ def test_an_unchanged_pair_whose_after_has_a_finding_that_its_before_did_not_rec
     write_capture(root, "after", [*TOO_SMALL, new], image=same)
     head = git(root, "rev-parse", "HEAD")
     problem = ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
+    assert problem is not None and "did not record" in problem
+
+
+def axe_pair(tmp_path: Path, after: list[dict[str, object]]) -> str | None:
+    """The problem of an unchanged pair whose Before records the old axe finding and whose After records these."""
+    root = ui_repo(tmp_path)
+    base = git(root, "rev-parse", "HEAD")
+    write_capture(root, "before", [OLD_AXE], image=same)
+    change(root, {"src/App.tsx": "export const App = () => <p>Same</p>;\n"})
+    write_capture(root, "after", after, image=same)
+    head = git(root, "rev-parse", "HEAD")
+    return ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base)
+
+
+def test_an_unchanged_pair_keeps_an_axe_finding_old_after_a_class_swap(
+    tmp_path: Path,
+) -> None:
+    assert axe_pair(tmp_path, [SWAPPED_AXE]) is None
+
+
+@pytest.mark.parametrize("found", EXTRA_AXE)
+def test_an_unchanged_pair_refuses_a_second_element_with_the_same_axe_check(
+    tmp_path: Path, found: list[dict[str, object]]
+) -> None:
+    problem = axe_pair(tmp_path, found)
     assert problem is not None and "did not record" in problem
 
 
