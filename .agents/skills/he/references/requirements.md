@@ -30,7 +30,7 @@ Proof: check
 
 ## HE-DEBT-SHRINK-ONLY
 
-The install change runs `adopt` to record old findings in `hard-eng.debt.json`. `update-pr` runs `adopt --update` to start a new schedule of rule findings and new lines of gates whose entry, tool pin or config changed. CI rescans the update PR; a difference fails. An `update-pr` too old to scan leaves a waiting mark on the base; the next PR owes no tenth but fails before any gate until it runs `adopt`. Each later PR (not a dependency bump) runs `adopt`, keeps at most each schedule's first count less a tenth per PR since start, so each ends in 10 PRs; an empty file is deleted; only an install or update adds it. These fail: a rule hit not in the record or on a changed line, more gate lines of a form (digits as N) than recorded, a listed line gone. Tests, lockfiles, secrets and switched-off checks carry no debt.
+The install's `adopt` records old findings in `hard-eng.debt.json`. `update-pr` runs `adopt --update` to start a new schedule of rule findings and new lines of gates whose entry, tool pin or config changed. CI rescans the update PR; a mismatch fails. An `update-pr` too old to scan leaves a waiting mark on the base; the next PR of any kind owes no tenth but fails before any gate until it runs `adopt`. Each later PR runs `adopt`, keeps at most each schedule's first count less a tenth per counted PR, so each ends in 10 PRs; a dependency bump is not counted; an empty file is deleted; only an install or update adds it. These fail: a rule hit not in the record or on a changed line, more gate lines of a form (digits as N) than recorded, a listed line gone. Tests, lockfiles, secrets and switched-off checks hold no debt.
 
 Proof: check
 
