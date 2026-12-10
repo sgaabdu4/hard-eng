@@ -205,7 +205,7 @@ def fingerprints(root: Path, group: Group, gate: Gate, output: str) -> Counter[s
     report = gate.get("report", {})
     path = root / group["path"] / report.get("path", "")
     if (kind := report.get("type")) in PLACED_REPORTS:
-        return placed_findings(str(kind), path, root / group["path"])
+        return placed_findings(kind, path, root / group["path"])
     found: Counter[str] = Counter(
         DIGIT_RUN.sub("N", stable_rules(line))
         for line in real_lines(root, group, gate, output)
