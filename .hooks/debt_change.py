@@ -4,10 +4,19 @@ import json
 import subprocess
 from pathlib import Path
 
-from debt import ADOPT, Record, base_record, git_file, parse, update_change
+from debt import (
+    ADOPT,
+    Record,
+    base_record,
+    git_file,
+    parse,
+    sole_update,
+    update_change,
+)
 from gate_config import DEBT_FILE, SOURCE_FILE
 
 RECEIVED_MARK = f"HE-DEBT-SHRINK-ONLY: this merge brings a {DEBT_FILE} that still waits for {ADOPT} on the branch it came from; record it there first, then merge again"
+UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it"
 
 
 def received_record(root: Path, base: str) -> Record | None:
@@ -47,7 +56,16 @@ def recording_base(
         raise ValueError(RECEIVED_MARK)
     if received is not None:
         return received, False
-    return before, update_change(root, base)
+    updating = update_change(root, base)
+    if (
+        before is None
+        and updating
+        and not update
+        and git_file(root, base, SOURCE_FILE)
+        and not sole_update(root, base)
+    ):
+        raise ValueError(UPDATE_ALONE)
+    return before, updating
 
 
 def local_base_branch(root: Path) -> str:
