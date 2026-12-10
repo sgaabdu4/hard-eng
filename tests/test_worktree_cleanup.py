@@ -13,6 +13,7 @@ import worktree_cleanup
 from conftest import commit, git, init
 from tool_setup import SHELL_VERSION
 from worktree_cleanup import Ran, apply_plan, plan_tidy, stop_stack, tidy
+from worktree_repos import idle, land_by_rebase, plan_for, project, why_kept, worktree
 
 TASK_NAME = "lsab12cd34"
 MAIN_NAME = "ls00000000"
@@ -467,3 +468,56 @@ def test_cleanup_keeps_old_browsers_when_the_running_processes_are_unknown(
         "Cleanup kept old browser copies: the running processes could not be listed"
         in capsys.readouterr().out
     )
+
+
+def _merged_task(tmp_path: Path) -> tuple[Path, Path, str]:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    base = land_by_rebase(main, "task")
+    idle(task)
+    return main, task, base
+
+
+def test_uncommitted_work_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    (task / "notes.txt").write_text("unsaved")
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "it holds uncommitted or ignored work: notes.txt"
+
+
+def test_a_running_process_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    plan = plan_for(main, base, busy=(task / "sub",))
+    assert plan.actions == []
+    assert why_kept(plan, task) == "a running process works in it"
+
+
+def test_a_recent_session_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    marks = task / ".hard-eng/sessions"
+    marks.mkdir(parents=True)
+    (marks / "now.json").write_text("{}")
+    os.utime(marks / "now.json", (NOW - 3600, NOW - 3600))
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "a session used it in the last 24 hours"
+
+
+def test_a_locked_worktree_stays(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    git(main, "worktree", "lock", str(task))
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "it is locked or gone"
+
+
+def test_the_plan_names_what_stayed_and_why(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    open_work = worktree(main, "open")
+    idle(open_work)
+    plan = plan_for(main, base)
+    assert [action.what for action in plan.actions] == [f"merged worktree {task}"]
+    assert plan.kept == [f"{open_work}: its branch is not merged"]
+    lines = apply_plan(plan, main, FakeDocker().run)
+    assert f"Cleanup kept {open_work}: its branch is not merged" in lines
