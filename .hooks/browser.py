@@ -233,9 +233,10 @@ return unread(document);
 
 
 DOCUMENT_STATE = "[document.contentType, window.hardEngMasked === true]"
+RESTORE_MOVED = "window.hardEngMoved.splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : (element.style.cssText = style));"
 AFTER_CAPTURE = (
-    "window.hardEngMoved.splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : (element.style.cssText = style));"
-    "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])"
+    RESTORE_MOVED
+    + "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])"
 )
 
 
@@ -762,16 +763,16 @@ def shoot_page(
     findings, measured = measure_page(tool, folder, session, design_scale(root))
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
-    page_result = json.loads(json.loads(reply))
-    if missing := page_result["missing"]:
-        raise ValueError(
-            f"--ring {', '.join(missing)} matched no visible element at width {width}"
-        )
-    ring_boxes = cast(list[dict[str, int]], page_result["boxes"])
-    unread_frames(tool, folder, session, width)
-    require_readable_document(tool, folder, session, masked=True)
     image = folder / f"{name}-{width}.png"
     try:
+        page_result = json.loads(json.loads(reply))
+        if missing := page_result["missing"]:
+            raise ValueError(
+                f"--ring {', '.join(missing)} matched no visible element at width {width}"
+            )
+        ring_boxes = cast(list[dict[str, int]], page_result["boxes"])
+        unread_frames(tool, folder, session, width)
+        require_readable_document(tool, folder, session, masked=True)
         require(run_tool(tool, folder, session, "screenshot", "--full", str(image)))
         unread_frames(tool, folder, session, width)
         require_readable_document(tool, folder, session, masked=True)
@@ -795,9 +796,12 @@ def shoot_page(
             viewport_height=int(viewport_height),
             steps=steps,
         )
+    except ValueError:
+        forget([image])
+        run_tool(tool, folder, session, "eval", RESTORE_MOVED)
+        raise
     except BaseException:
-        image.unlink(missing_ok=True)
-        image.with_suffix(".json").unlink(missing_ok=True)
+        forget([image])
         raise
     if findings:
         print(
