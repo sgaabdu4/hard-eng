@@ -12,7 +12,7 @@ from types import ModuleType
 import agent_hooks
 import failures
 import pytest
-from conftest import SOURCE, configure, gate
+from conftest import SOURCE, commit, configure, gate
 from gate_config import JsonObject
 from project_files import PROBLEMS_FILE
 from test_stop_checks import install_check
@@ -195,10 +195,13 @@ def test_check_prints_open_problems_when_it_refuses(
     runner: ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
     configure(runner.ROOT, [gate("passes", "print('ok')")])
+    with (runner.ROOT / ".git/config").open("a") as config:
+        config.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
+    commit(runner.ROOT, "base")
     failures.add_problem(runner.ROOT, "credential", "no signing key")
     (runner.ROOT / "AGENTS.md").write_text("# Rules\n\nNEVER push; ALWAYS ask\n")
     with pytest.raises(ValueError, match="HE-LEAN-RULE-FILES"):
-        runner.check(base="HEAD", quick=True)
+        runner.check(base="HEAD", quick=True, verify_plan=False)
     assert "1 [credential] no signing key" in capsys.readouterr().out
 
 
