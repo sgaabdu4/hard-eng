@@ -4,7 +4,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Callable, Container, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -612,7 +612,7 @@ def _frames_of(part: str) -> list[str]:
     return [*FRAME.findall(prose), *([item.frame] if item else [])]
 
 
-def _without_held(line: str, then: dict[str, str], current: Container[str]) -> str:
+def _without_held(line: str, then: dict[str, str], current: Collection[str]) -> str:
     """The Fail line without the items of an image that this run does not hold, since that image has its own record with no Fail on it; a line with no part left is a Pass line, so no Fail parts reach the list."""
     parts, fix = fail_parts(line)
     if split_rule_line(line)[1] != "Fail":
@@ -727,7 +727,7 @@ def stale_problem(
 
 
 def code_fails(
-    root: Path, head: str, digests: list[str], old: Container[str] = ()
+    root: Path, head: str, digests: list[str], old: Collection[str] = ()
 ) -> dict[str, str]:
     """A Fail text for each judged rule that code decides: a measure finding of a rule that owns it, unless the image's findings are old (`look_skipped.old_findings`). A rule without a fault is absent, so the reviewer's line for it stands."""
     from ui_measure import FINDING_RULES
@@ -753,7 +753,7 @@ def code_fails(
 
 
 def measure_verdict(
-    root: Path, head: str, digests: list[str], old: Container[str] = ()
+    root: Path, head: str, digests: list[str], old: Collection[str] = ()
 ) -> tuple[str, str]:
     """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record. Findings of an image in `old` (`look_skipped.old_findings`) fail nothing, and the Pass text counts them."""
     from look_skipped import drift_lines
@@ -785,7 +785,7 @@ def owner_lines(
     head: str,
     digests: list[str],
     plan: dict[str, tuple[str, str]] | None,
-    old: Container[str] = (),
+    old: Collection[str] = (),
 ) -> dict[str, str]:
     """One line for each rule that code decides, from its owner check: a measured rule from the browser records, a test rule from the plan's Rules line, which a finding of a rule that owns it fails. A finding in a record fails a measured rule always; a measured rule with an unmeasured image keeps the reviewer's line unless a record fails. A rule with the judgement kind gets a line only for a code Fail, which the reviewer cannot overrule."""
     from ui_measure import PROOF_KINDS
@@ -822,7 +822,7 @@ def with_owner_lines(
     head: str,
     digests: list[str],
     plan: dict[str, tuple[str, str]] | None,
-    old: Container[str] = (),
+    old: Collection[str] = (),
 ) -> None:
     """Give the record one line for each Usability rule, in rule order: the reviewer's line for a judged rule, the owner's line for the others. An owner Fail makes the run findings, and the reviewer's own Fail that it replaces stays under `reviewer_fails`, so the next run still rechecks it."""
     if record["outcome"] not in ("clean", "findings"):

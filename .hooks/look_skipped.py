@@ -1,6 +1,6 @@
 """Images whose measure record at the head holds findings: code fails them, so the reviewer never gets them."""
 
-from collections.abc import Container
+from collections.abc import Collection
 from pathlib import Path
 from typing import cast
 
@@ -36,7 +36,7 @@ def old_findings(
     return old
 
 
-def drift_lines(root: Path, head: str, old: Container[str] = ()) -> list[str]:
+def drift_lines(root: Path, head: str, old: Collection[str] = ()) -> list[str]:
     """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it. A page in `old` is left out: drift among old pages is old, and a page that the change drew still counts against the others."""
     from project_files import keep
     from ui_drift import current_records, drift_problem
