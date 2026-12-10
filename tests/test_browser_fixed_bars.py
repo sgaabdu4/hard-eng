@@ -19,6 +19,19 @@ STICKY_PAGE = (
     * 4
     + "</div></main><nav aria-label=Tabs><span></span><span></span></nav>"
 )
+STRICT_PAGE = (
+    "<!doctype html><html lang=en><head><title>Page</title>"
+    "<meta http-equiv=Content-Security-Policy content=\"style-src 'self'\">"
+    "<link rel=stylesheet href=strict.css></head><body><main></main>"
+    "<nav aria-label=Tabs><span></span></nav>"
+    "<script>document.querySelector('nav').style.setProperty('--tone', '#0000c8')</script>"
+    "</body></html>"
+)
+STRICT_STYLE = (
+    "body{margin:0}main{height:2400px}"
+    "nav{position:fixed;left:0;right:0;bottom:0;height:64px;background:var(--tone)}"
+    "nav span{display:block;margin:18px auto;width:40px;height:20px;background:#00c800}"
+)
 
 
 def test_measure_draws_the_whole_bottom_bar_beside_a_sticky_header_every_time(
@@ -75,3 +88,22 @@ def test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen(
     _, height, rows, step = decode(folder / "sticky-390.png")
     assert heights == [height, height]
     assert tuple(rows[height - 61][5 * step : 5 * step + 3]) == (200, 0, 0)
+
+
+def test_measure_gives_the_bar_its_style_back_on_a_page_that_blocks_style_attributes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages" / "strict.css").write_text(STRICT_STYLE)
+    (tmp_path / "pages" / "strict.html").write_text(STRICT_PAGE)
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "390", "900")
+    try:
+        plain_step(tmp_path, name, "open", f"{site}/strict.html")
+        code = browser.browser_command(
+            tmp_path,
+            ["measure", "--session", name, "--name", "strict", "--ring", "nav"],
+        )
+        assert code == 0
+        plain_step(tmp_path, name, "click", "nav span")
+    finally:
+        plain_step(tmp_path, name, "close")
