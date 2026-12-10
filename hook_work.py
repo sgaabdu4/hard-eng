@@ -2,6 +2,7 @@
 
 import argparse
 import compileall
+import contextlib
 import json
 import os
 import resource
@@ -12,7 +13,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType
 from typing import NamedTuple
@@ -729,6 +730,26 @@ def prepare(
     return clones
 
 
+def unlock(function: Callable[[str], object], path: str, _error: BaseException) -> None:
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+        function(path)
+
+
+@contextlib.contextmanager
+def scratch_folder() -> Iterator[Path]:
+    """The folder of one run; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile."""
+    folder = Path(tempfile.mkdtemp(prefix="hook-work-")).resolve()
+    try:
+        yield folder
+    finally:
+        for _ in range(40):
+            shutil.rmtree(folder, onexc=unlock)
+            if not folder.exists():
+                break
+            time.sleep(0.25)
+
+
 def stop_with_cleanup(number: int, _frame: FrameType | None) -> None:
     """A timeout, a hang-up or a kill that the process can catch ends the run through the exit path that removes its folder."""
     raise SystemExit(128 + number)
@@ -749,8 +770,7 @@ def main(argv: list[str]) -> int:
         branch = case_branch(case, args.case_base)
         case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
         measured: dict[str, Measured] = {}
-        with tempfile.TemporaryDirectory(prefix="hook-work-") as folder:
-            scratch = Path(folder).resolve()
+        with scratch_folder() as scratch:
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             for side in ("base", "head"):
