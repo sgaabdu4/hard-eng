@@ -1,8 +1,10 @@
 """The one-time hop: CI judges a change whose first update commit left the waiting mark by its rule lines, and later updates by their own gates."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import debt
 import debt_change
@@ -23,6 +25,10 @@ GROUPS: list[Group] = [{"path": ".", "checks": [RUFF, PYREFLY]}]
 FINDING = "a.py:1:1: F1 bad\n"
 FOUND = ({"./ruff", "./pyrefly"}, {"./ruff": FINDING, "./pyrefly": FINDING})
 LINE = {"a.py:N:N: FN bad": 1}
+FORGE_RUNS = {
+    "github": {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request"},
+    "gitlab": {"CI_MERGE_REQUEST_EVENT_TYPE": "merged_result"},
+}
 
 
 def pins(root: Path, ruff: str, pyrefly: str) -> None:
@@ -235,10 +241,8 @@ def test_a_sync_that_brings_only_the_update_and_its_record_counts_it_once(
     assert counted_record(project) == ([(12, 1)], 10)
     commit(project, "adopt after merging main")
     debt.require_shrink(project, "integration")
+    assert debt.judged_update(project, "integration")
     merge_checked(project, "sync", "integration")
-    git(project, "switch", "-q", "--detach", "integration")
-    git(project, "merge", "-q", "--no-ff", "--no-edit", "sync")
-    assert debt_update.judge_update(project, "integration", ([], []), (set(), {})) == 0
 
 
 WAITS = "waits for a PR into main"
@@ -287,6 +291,7 @@ def test_a_mark_for_main_on_the_integration_branch_is_kept_until_main_records_it
     assert WAITS in capsys.readouterr().out
     assert (project / debt.DEBT_FILE).read_text() == mark
     merge_checked(project, "sync", "integration")
+    merge_checked(project, "sync", "integration", forge="gitlab")
     git(project, "switch", "-q", "--detach", "sync")
     debt.require_shrink(project, "integration")
     landed(project, "sync", "integration")
@@ -407,13 +412,15 @@ def main_pr(root: Path, name: str, markers: int, page: str) -> None:
     landed(root, name, "main")
 
 
-def merge_checked(root: Path, branch: str, base: str) -> None:
+def merge_checked(root: Path, branch: str, base: str, forge: str = "github") -> None:
     git(root, "switch", "-q", "--detach", base)
     git(root, "merge", "-q", "--no-ff", "--no-edit", branch)
+    run = FORGE_RUNS[forge]
     try:
-        debt.require_shrink(root, base)
-        if debt.judged_update(root, base):
-            assert debt_update.judge_update(root, base, ([], []), (set(), {})) == 0
+        with mock.patch.dict(os.environ, run):
+            debt.require_shrink(root, base)
+            if debt.judged_update(root, base):
+                assert debt_update.judge_update(root, base, ([], []), (set(), {})) == 0
     finally:
         git(root, "switch", "-q", branch)
 
