@@ -160,3 +160,21 @@ def test_a_branch_merged_only_into_an_unpushed_local_branch_stays(
     plan = plan_for(main, git(main, "rev-parse", "origin/develop"))
     assert removed(plan) == []
     assert why_kept(plan, task) == "its branch is not merged"
+
+
+def test_an_edit_made_in_a_merge_commit_keeps_the_worktree(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    git(main, "switch", "-q", "-c", "side")
+    (main / "side.txt").write_text("side\n")
+    commit(main, "side work")
+    git(main, "switch", "-q", "main")
+    task = worktree(main, "task", change=None)
+    git(task, "merge", "-q", "--no-commit", "--no-ff", "side")
+    (task / "extra.txt").write_text("only in the merge commit\n")
+    git(task, "add", ".")
+    git(task, "commit", "-qm", "merge the side work with an edit")
+    git(main, "cherry-pick", "side")
+    idle(task)
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "its branch is not merged"
