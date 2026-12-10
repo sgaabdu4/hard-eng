@@ -25,9 +25,8 @@ from generated_marks import generated_sources
 from semgrep_report import JS_SUFFIXES, require_parsed
 from tool_setup import command_uv_env, managed_command
 
-RULES = (
-    Path(__file__).resolve().parents[1] / ".agents/skills/he/semgrep/performance.yaml"
-)
+SEMGREP_FOLDER = ".agents/skills/he/semgrep"
+RULES = Path(__file__).resolve().parents[1] / SEMGREP_FOLDER / "performance.yaml"
 PYTHON_RULES = RULES.with_name("python.yaml")
 GLOB_SPECIAL = re.compile(r"[][*?]")
 EXCLUDED_LIST = "&excluded [\n"
