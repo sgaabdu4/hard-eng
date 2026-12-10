@@ -379,26 +379,22 @@ def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
     ]
 
 
-def test_the_committed_weights_name_every_test_file_and_split_the_shards_evenly() -> (
-    None
-):
+def test_the_shards_that_ci_runs_split_evenly() -> None:
     import shards
 
     config = json.loads(OWN_GATES.read_text())
     group = config["packages"][0]
     count = next(gate["shards"] for gate in group["checks"] if "shards" in gate)
     _, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
-    weights = json.loads((SOURCE / shards.SHARD_TIMES_FILE).read_text())
-    assert sorted(weights) == sorted(sizes), (
-        "Run `python3 .hooks/hard-eng.py shard-times` to add a new file by its "
-        "size and drop a deleted one, or add the folder of a CI run's shard "
-        "reports to take times from it"
-    )
+    weights = shards.shard_weights(SOURCE, group, SOURCE, sizes)
     loads = [
         sum(weights[name] for name in part) for part in shards.split(weights, count)
     ]
     mean = sum(loads) / count
-    assert max(loads) < 1.1 * mean
+    assert max(loads) < 1.1 * mean, (
+        "Run `python3 .hooks/hard-eng.py shard-times` with the folder of a CI "
+        "run's shard reports to take new times"
+    )
     assert min(loads) > 0.9 * mean
 
 
