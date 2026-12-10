@@ -75,28 +75,42 @@ def test_ship_ready_accepts_the_unchanged_line_when_the_pair_has_old_findings(
     ready(fixture.root, fixture)
 
 
+def draw(
+    root: Path, name: str, spacing: tuple[int, int], found: list[dict[str, object]]
+) -> list[str]:
+    """Give the captured page `name` these part lengths and findings; the digests of its records."""
+    import json
+
+    from test_ui_drift import two_parts
+
+    paths = sorted((root / ".hard-eng/browser").glob(f"{name}-*.json"))
+    saved = [
+        json.loads(path.read_text())
+        | {"measured": {"parts": two_parts(*spacing, "/account")}, "findings": found}
+        for path in paths
+    ]
+    for path, data in zip(paths, saved, strict=True):
+        path.write_text(json.dumps(data))
+    return [str(data["sha256"]) for data in saved]
+
+
 def test_old_pages_leave_the_drift_check_to_the_pages_that_the_change_drew(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import json
-
     import look_records
     from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
-    from test_ui_drift import two_parts
 
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
-    folder = root / ".hard-eng/browser"
     digests: dict[str, list[str]] = {}
-    for name, pad, gap in (("a", 20, 20), ("b", 12, 4), ("c", 16, 12)):
+    clean: list[dict[str, object]] = []
+    for name, spacing, found in (
+        ("a", (20, 20), TOO_SMALL),
+        ("b", (12, 4), clean),
+        ("c", (16, 12), clean),
+    ):
         write_clean_browser(root, name=name, route="/account")
-        for path in folder.glob(f"{name}-*.json"):
-            data = json.loads(path.read_text())
-            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
-            if name == "a":
-                data["findings"] = TOO_SMALL
-            path.write_text(json.dumps(data))
-            digests.setdefault(name, []).append(data["sha256"])
+        digests[name] = draw(root, name, spacing, found)
     head = git(root, "rev-parse", "HEAD").strip()
     every = [digest for found in digests.values() for digest in found]
     verdict, text = look_records.measure_verdict(root, head, every, set(digests["a"]))
