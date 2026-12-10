@@ -247,7 +247,6 @@ def _newest_earlier(
         from push_text import PUSH_REF
 
         held |= owners & branch_heads(reader, head, os.environ.get(PUSH_REF, ""))
-    if held != owners:
         held |= equal_tree(root, owners - held, head)
     newest: dict[str, tuple[int, Path]] = {}
     for path, owner, image_set in candidates:
@@ -786,9 +785,9 @@ def measure_verdict(
     where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
     texts = b"".join(path.read_bytes() for path in sorted(path for path, _ in found))
     shown = f"{where} (record {sha256(texts)[:12]})"
-    if flagged:
-        return "Pass", f"no new findings at {shown}; {len(flagged)} old findings of the branch point do not count"
-    return "Pass", f"0 findings at {shown}"
+    if not flagged:
+        return "Pass", f"0 findings at {shown}"
+    return "Pass", f"no new findings at {shown}; {len(flagged)} old ones do not count"
 
 
 def owner_lines(

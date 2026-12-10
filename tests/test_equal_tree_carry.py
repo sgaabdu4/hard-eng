@@ -11,7 +11,14 @@ import push_text
 import pytest
 from conftest import commit, git
 from test_challenge_carry import asked, reviewed
-from test_look import good_answer, install_agent, look_project, make_images, next_head, run_look
+from test_look import (
+    good_answer,
+    install_agent,
+    look_project,
+    make_images,
+    next_head,
+    run_look,
+)
 from test_look_ends import branch_off
 from test_look_full_read import look_problem_at, unsent_log
 

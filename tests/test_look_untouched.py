@@ -60,7 +60,6 @@ def test_an_unchanged_pair_whose_bytes_differ_is_refused_whatever_its_findings(
     assert problem is not None and "differs" in problem
 
 
-
 def test_ship_ready_accepts_the_unchanged_line_when_the_pair_has_old_findings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

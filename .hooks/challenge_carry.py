@@ -957,9 +957,10 @@ def carried(root: Path, revision: str) -> dict[str, str]:
     try:
         if record["outcome"] == "findings":
             return _settled_in_code(root, revision, point, head, record)
-        if record["outcome"] == "clean":
-            if found := _carry_clean(root, revision, point, old, head, record):
-                return found
+        if record["outcome"] == "clean" and (
+            found := _carry_clean(root, revision, point, old, head, record)
+        ):
+            return found
     except subprocess.CalledProcessError:
         pass
     return _carry_equal_tree(root, revision, point)
