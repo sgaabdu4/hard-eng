@@ -1,0 +1,194 @@
+"""HE-LEAN-RULE-FILES: an added line of an instruction file holds no form that current models over-apply."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import rule_files
+from comments import validate_suppressions
+from conftest import SOURCE, commit, init
+from project_files import instruction_files
+
+FENCE = "```"
+FAILS = [
+    ("IMPORTANT: you MUST run the tests", "boosters"),
+    ("NEVER push; ALWAYS ask", "boosters"),
+    ("You MUST NOT push; ALWAYS ask", "boosters"),
+    ("Think step by step before you answer", "step by step"),
+    ("think step-by-step", "step by step"),
+    ("Write notes in <scratchpad> tags", "tag"),
+    ("Close it with </brainstorm>", "tag"),
+    ("Show your reasoning before the answer", "show your reasoning"),
+    ("Double-check your work", "check your work"),
+    ("re-verify your answer", "check your work"),
+    ("Double check your output", "check your work"),
+    ("Reverify your response", "check your work"),
+    ("Re-check your solution", "check your work"),
+    ("recheck your reasoning", "check your work"),
+    ("Recheck your output. Run `pytest` later.", "check your work"),
+    ("Call claude-3-opus-20240229 for the summary", "retired model"),
+    ("Set the model to `claude-3-opus-20240229`", "retired model"),
+]
+PASSES = [
+    "IMPORTANT: run the tests",
+    "You MUST NOT push",
+    "Never push; always ask",
+    "NOTE: the JSON API is IMPORTANT",
+    "## IMPORTANT: NEVER skip",
+    "| CRITICAL | IMPORTANT |",
+    "Use `MUST` and `NEVER` only in code",
+    "set ALWAYS_ON and NEVER_SET",
+    "a step by step guide",
+    "think about each step",
+    "the session scratchpad directory",
+    "brainstorm options with the user",
+    "Name the `<scratchpad>` tag",
+    "do not show your reasoning",
+    "don't show your reasoning",
+    "never show your reasoning",
+    "show the reasoning of the ADR",
+    "Quote `show your reasoning` as a bad form",
+    "review your work",
+    "double-check the lock file",
+    "re-verify your branch",
+    "double-check your work with `pytest`",
+    "Reverify affected work afterwards",
+    "Fix the images and re-verify before sharing",
+    "Do not impose a token budget",
+    "Use claude-opus-5-5",
+    "Bedrock still serves claude-sonnet-4-5-20250929",
+    "The alias claude-3-5-sonnet-latest",
+    "anthropic.claude-3-haiku-20240307-v1:0",
+    "claude-3-haiku@20240307 on Vertex",
+    "claude-3-opus-20240229 is retired",
+    "Deprecated: claude-3-opus-20240229",
+]
+
+
+def findings(text: str, lines: set[int] | None = None) -> list[str]:
+    return rule_files.instruction_findings("AGENTS.md", text, lines)
+
+
+@pytest.mark.parametrize(("line", "form"), FAILS)
+def test_forms_fail(line: str, form: str) -> None:
+    found = findings(f"# Rules\n\n{line}\n")
+    assert len(found) == 1, found
+    assert found[0].startswith("AGENTS.md:3: ") and form in found[0], found
+
+
+@pytest.mark.parametrize("line", PASSES)
+def test_near_misses_pass(line: str) -> None:
+    assert findings(f"# Rules\n\n{line}\n") == []
+
+
+@pytest.mark.parametrize("line", [line for line, _ in FAILS])
+def test_a_form_in_a_fenced_block_passes(line: str) -> None:
+    assert findings(f"{FENCE}text\n{line}\n{FENCE}\n") == []
+
+
+def test_an_added_line_inside_an_old_fenced_block_passes() -> None:
+    text = f"{FENCE}\nold line\nNEVER push; ALWAYS ask\n{FENCE}\n"
+    assert findings(text, {3}) == []
+
+
+def test_only_the_named_lines_are_read() -> None:
+    text = "NEVER push; ALWAYS ask\nplain line\n"
+    assert findings(text, {2}) == []
+    assert findings(text, {1}) != []
+
+
+IN = [
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "CLAUDE.md",
+    "app/AGENTS.md",
+    "app/CLAUDE.md",
+    "CLAUDE.local.md",
+    ".claude/rules/style.md",
+    ".claude/commands/ship.md",
+    ".claude/agents/reviewer.md",
+    ".claude/output-styles/plain.md",
+    ".agents/skills/he/SKILL.md",
+    ".claude/skills/deploy/SKILL.md",
+    ".agents/skills/he/references/gates.md",
+    ".agents/skills/supabase/SKILL.md",
+    ".agents/skills/supabase/references/official/guide.md",
+]
+OUT = [
+    ".agents/skills/he/templates/PLAN.md",
+    "docs/references/notes.md",
+    "README.md",
+    ".claude/rules/style.json",
+    ".claude/settings.json",
+    ".agents/skills/he/references/data.json",
+    "AGENTS.txt",
+]
+
+
+def test_the_file_set(tmp_path: Path) -> None:
+    for name in (*IN, *OUT):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("text\n")
+    added = {name: [(1, "text")] for name in (*IN, *OUT)}
+    assert sorted(instruction_files(tmp_path, added)) == sorted(IN)
+
+
+def instruction_repo(
+    tmp_path: Path, old: str, files: dict[str, str] | None = None
+) -> Path:
+    root = tmp_path / "project"
+    init(root)
+    (root / "AGENTS.md").write_text(old)
+    for name, text in (files or {}).items():
+        (root / name).write_text(text)
+    commit(root, "base")
+    return root
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_an_added_line_fails_the_quick_and_full_check(
+    tmp_path: Path, full: bool
+) -> None:
+    root = instruction_repo(tmp_path, "# Rules\n")
+    (root / "AGENTS.md").write_text("# Rules\nNEVER push; ALWAYS ask\n")
+    with pytest.raises(ValueError, match=r"AGENTS\.md:2: .*boosters"):
+        validate_suppressions(root, "HEAD", full=full)
+
+
+def test_an_old_line_passes(tmp_path: Path) -> None:
+    root = instruction_repo(tmp_path, "# Rules\nNEVER push; ALWAYS ask\n")
+    (root / "AGENTS.md").write_text("# Rules\nNEVER push; ALWAYS ask\nRun the tests.\n")
+    validate_suppressions(root, "HEAD")
+
+
+def test_a_generated_instruction_file_is_skipped(tmp_path: Path) -> None:
+    root = instruction_repo(
+        tmp_path, "# Rules\n", {".gitattributes": "AGENTS.md linguist-vendored\n"}
+    )
+    (root / "AGENTS.md").write_text("# Rules\nNEVER push; ALWAYS ask\n")
+    validate_suppressions(root, "HEAD")
+
+
+def test_hard_eng_instruction_files_are_clean() -> None:
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=SOURCE,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")
+    texts = {
+        name: list(enumerate((SOURCE / name).read_text().splitlines(), 1))
+        for name in filter(None, listed)
+        if (SOURCE / name).is_file() and not (SOURCE / name).is_symlink()
+    }
+    picked = instruction_files(SOURCE, texts)
+    assert len(picked) > 40
+    found = [
+        hit
+        for name in sorted(picked)
+        for hit in rule_files.instruction_findings(
+            name, (SOURCE / name).read_text(), None
+        )
+    ]
+    assert found == []
