@@ -243,17 +243,20 @@ def test_the_equal_tree_lookup_asks_git_once_for_the_head_and_the_commits(
     (branch / "extra.py").write_text("value = 2\n")
     head = commit(branch, "next")
     started: list[str] = []
+    standard_input: list[object] = []
     real: Callable[..., object] = subprocess.Popen
 
     def counting(args: object, *rest: object, **keywords: object) -> object:
-        started.append(" ".join(map(str, args)) if isinstance(args, list) else "")
+        started.append(str(args[0]) if isinstance(args, list) else "")
+        standard_input.append(keywords.get("stdin"))
         return real(args, *rest, **keywords)
 
     monkeypatch.setattr(subprocess, "Popen", counting)
     with keeping("run"):
         assert look_branch.equal_tree(branch, [older, head], head) == {head}
     monkeypatch.setattr(subprocess, "Popen", real)
-    assert started == ["git cat-file --batch-check"]
+    assert started == ["git"]
+    assert standard_input == [None]
 
 
 @pytest.mark.parametrize("edit", [False, True])
