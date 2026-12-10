@@ -1,15 +1,19 @@
 """A history rewrite that keeps the tree keeps the review, look and capture records of the commit that held it."""
 
 import json
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import challenge
 import challenge_host
 import look
+import look_branch
 import look_records
 import push_text
 import pytest
 from conftest import commit, git
+from project_files import keeping
 from test_challenge_carry import asked, reviewed
 from test_look import (
     good_answer,
@@ -230,3 +234,23 @@ def test_the_common_directory_of_a_plain_checkout_starts_no_git_process(
     monkeypatch.setenv("GIT_DIR", str(branch / ".git"))
     with pytest.raises(AssertionError, match="git was started"):
         challenge.common_dir(branch)
+
+
+def test_the_equal_tree_lookup_asks_git_once_for_the_head_and_the_commits(
+    branch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    older = git(branch, "rev-parse", "HEAD")
+    (branch / "extra.py").write_text("value = 2\n")
+    head = commit(branch, "next")
+    started: list[str] = []
+    real: Callable[..., object] = subprocess.Popen
+
+    def counting(args: object, *rest: object, **keywords: object) -> object:
+        started.append(" ".join(map(str, args)) if isinstance(args, list) else "")
+        return real(args, *rest, **keywords)
+
+    monkeypatch.setattr(subprocess, "Popen", counting)
+    with keeping("run"):
+        assert look_branch.equal_tree(branch, [older, head], head) == {head}
+    monkeypatch.setattr(subprocess, "Popen", real)
+    assert started == ["git cat-file --batch-check"]
