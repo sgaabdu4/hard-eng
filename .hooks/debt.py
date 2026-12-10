@@ -870,13 +870,15 @@ def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
 
 
 def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
-    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone; a release PR that carries the update and counted PRs only keeps its share."""
+    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone, or in the first install, which may bring project files such as its performance suite; a release PR that carries the update and counted PRs only keeps its share."""
     if base is None:
         return []
     if current.pending or current.schedules == [(current.lines(), 0)]:
         from debt_change import UPDATE_ALONE
 
-        return [] if sole_update(root, base) else [UPDATE_ALONE]
+        if git_file(root, base, SOURCE_FILE) is None or sole_update(root, base):
+            return []
+        return [UPDATE_ALONE]
     if not sole_update(root, base):
         if (count := current.lines()) <= (allowed := current.allowed()):
             return []

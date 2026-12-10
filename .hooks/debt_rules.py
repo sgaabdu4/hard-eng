@@ -92,12 +92,51 @@ def old_count(hit: str, places: dict[str, set[int]]) -> tuple[str, int, int]:
     return line, old, len(listed)
 
 
+def places_of(added: dict[str, list[tuple[int, str]]]) -> dict[str, set[int]]:
+    return {name: {number for number, _ in lines} for name, lines in added.items()}
+
+
 def added_places(root: Path, base: str) -> dict[str, set[int]]:
     from comments import diff_base, diff_lines
 
     point, _ = diff_base(root, base)
     added, _ = diff_lines(root, point)
-    return {name: {number for number, _ in lines} for name, lines in added.items()}
+    return places_of(added)
+
+
+def counts(
+    root: Path,
+    base: str | None,
+    places: dict[str, set[int]],
+    kinds: list[tuple[str, list[str]]],
+) -> list[list[tuple[str, int, int]]]:
+    """`old_count` of each hit. Only when a hit has a member on an added line, one look at the newest merge: up to the findings the merged branch's record holds beyond the base's, a line that branch already holds stays its old finding."""
+    found = [[old_count(hit, places) for hit in hits] for _, hits in kinds]
+    if base is None or all(old == need for row in found for _, old, need in row):
+        return found
+    from comments import diff_lines
+    from debt import base_record
+    from debt_change import received_record
+
+    if (merged := received_record(root, base)) is None:
+        return found
+    theirs = places_of(diff_lines(root, merged[0])[0])
+    held = {name: lines & theirs.get(name, set()) for name, lines in places.items()}
+    mine = base_record(root, base)
+    for (header, hits), row in zip(kinds, found, strict=True):
+        key = rule_key(header)
+        spare = merged[1].rules.get(key, Counter()) - (
+            mine.rules.get(key, Counter()) if mine else Counter()
+        )
+        for at, (line, old, need) in enumerate(row):
+            if old < need:
+                gained = min(
+                    old_count(hits[at], held)[1] - old,
+                    spare[form := DIGIT_RUN.sub("N", line)],
+                )
+                spare[form] -= gained
+                row[at] = (line, old + gained, need)
+    return found
 
 
 def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
@@ -105,11 +144,13 @@ def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
     from whole_project import whole_kinds
 
     places = added_places(root, base) if base is not None else {}
+    kinds = whole_kinds(root)
     lines: dict[str, Counter[str]] = {}
-    for header, hits in whole_kinds(root):
+    for (header, hits), row in zip(
+        kinds, counts(root, base, places, kinds), strict=True
+    ):
         key = rule_key(header)
-        for hit in hits:
-            line, count, _ = old_count(hit, places)
+        for hit, (line, count, _) in zip(hits, row, strict=True):
             if count and not never_recorded(key, hit):
                 lines.setdefault(key, Counter())[DIGIT_RUN.sub("N", line)] += count
     return lines
@@ -126,23 +167,20 @@ def recorded_rules(
     record = load_record(root)
     if record is None or not (record.rules or record.pending):
         return kinds
-    places = {name: {number for number, _ in lines} for name, lines in added.items()}
+    found = counts(root, base, places_of(added), kinds)
     available = {
         key: Counter(rule_form(line) for line in found.elements())
         for key, found in record.rules.items()
     }
     left: list[tuple[str, list[str]]] = []
-    for header, hits in kinds:
+    for (header, hits), row in zip(kinds, found, strict=True):
         free = available.get(key := rule_key(header), Counter())
         new = []
-        for hit in hits:
-            line, old, need = old_count(hit, places)
-            if never_recorded(key, hit) or old < need:
+        for hit, (line, old, need) in zip(hits, row, strict=True):
+            if never_recorded(key, hit) or (record.pending and old < need):
                 new.append(hit)
-            elif record.pending:
-                continue
-            else:
-                taken = min(free[form := rule_form(line)], need)
+            elif not record.pending:
+                taken = min(free[form := rule_form(line)], old)
                 free[form] -= taken
                 if taken < need:
                     new.append(hit)
