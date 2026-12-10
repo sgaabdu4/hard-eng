@@ -379,25 +379,6 @@ def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
     ]
 
 
-def test_the_shards_that_ci_runs_split_evenly() -> None:
-    import shards
-
-    config = json.loads(OWN_GATES.read_text())
-    group = config["packages"][0]
-    count = next(gate["shards"] for gate in group["checks"] if "shards" in gate)
-    _, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
-    weights = shards.shard_weights(SOURCE, group, SOURCE, sizes)
-    loads = [
-        sum(weights[name] for name in part) for part in shards.split(weights, count)
-    ]
-    mean = sum(loads) / count
-    assert max(loads) < 1.1 * mean, (
-        "Run `python3 .hooks/hard-eng.py shard-times` with the folder of a CI "
-        "run's shard reports to take new times"
-    )
-    assert min(loads) > 0.9 * mean
-
-
 def test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has(
     tmp_path: Path,
 ) -> None:
@@ -801,3 +782,22 @@ def test_an_installed_workflow_without_the_record_gains_it_once(
     changes: dict[str, str] = {}
     configure_ci(project, SOURCE, suite_config(3), changes)
     assert OLD_PATH not in changes
+
+
+def test_the_shards_that_ci_runs_split_evenly() -> None:
+    import shards
+
+    config = json.loads(OWN_GATES.read_text())
+    group = config["packages"][0]
+    count = next(gate["shards"] for gate in group["checks"] if "shards" in gate)
+    _, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
+    weights = shards.shard_weights(SOURCE, group, SOURCE, sizes)
+    loads = [
+        sum(weights[name] for name in part) for part in shards.split(weights, count)
+    ]
+    mean = sum(loads) / count
+    assert max(loads) < 1.1 * mean, (
+        "Run `python3 .hooks/hard-eng.py shard-times` with the folder of a CI "
+        "run's shard reports to take new times"
+    )
+    assert min(loads) > 0.9 * mean
