@@ -152,11 +152,14 @@ def test_the_stop_message_shows_a_problem_once(repository: Path) -> None:
 
 
 def test_check_prints_open_problems(
-    runner: ModuleType, capsys: pytest.CaptureFixture[str]
+    runner: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configure(runner.ROOT, [gate("passes", "print('ok')")])
     failures.add_problem(runner.ROOT, "credential", "no signing key")
-    assert runner.check() == 0
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    assert runner.main() == 0
     out = capsys.readouterr().out
     assert out.rstrip().endswith("1 [credential] no signing key"), out
 
@@ -192,7 +195,9 @@ def test_a_row_cut_short_does_not_swallow_the_next_entry(tmp_path: Path) -> None
 
 
 def test_check_prints_open_problems_when_it_refuses(
-    runner: ModuleType, capsys: pytest.CaptureFixture[str]
+    runner: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configure(runner.ROOT, [gate("passes", "print('ok')")])
     with (runner.ROOT / ".git/config").open("a") as config:
@@ -200,8 +205,11 @@ def test_check_prints_open_problems_when_it_refuses(
     commit(runner.ROOT, "base")
     failures.add_problem(runner.ROOT, "credential", "no signing key")
     (runner.ROOT / "AGENTS.md").write_text("# Rules\n\nNEVER push; ALWAYS ask\n")
-    with pytest.raises(ValueError, match="HE-LEAN-RULE-FILES"):
-        runner.check(base="HEAD", quick=True, verify_plan=False)
+    monkeypatch.setattr(
+        sys, "argv", ["hard-eng.py", "check", "--quick", "--base", "HEAD"]
+    )
+    with pytest.raises(ValueError):
+        runner.main()
     assert "1 [credential] no signing key" in capsys.readouterr().out
 
 

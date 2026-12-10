@@ -620,16 +620,6 @@ def run_limited_gate(
 
 
 @contextmanager
-def showing_problems() -> Generator[None]:
-    """Print the open problems after the check, also on a refusal or an early return."""
-    try:
-        yield
-    finally:
-        if note := problem_note(ROOT):
-            print(note, end="", flush=True)
-
-
-@contextmanager
 def check_lock(root: Path) -> Generator[IO[str]]:
     """Gates write fixed report paths, so one check runs per checkout at a time."""
     from process_group import check_lock_file
@@ -691,7 +681,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
-@showing_problems()
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -901,17 +890,21 @@ def check_command(args: "Namespace") -> int:
 
         return commit_secrets_check(ROOT, args.base)
     drop_git_location()
-    return check(
-        base=args.base,
-        plan_stage=args.plan_stage,
-        dependents=not args.without_dependents,
-        related_tests=args.related_tests,
-        quick=args.quick or args.static,
-        languages=language_filter(args),
-        shard=args.shard,
-        static=args.static,
-        full=args.full,
-    )
+    try:
+        return check(
+            base=args.base,
+            plan_stage=args.plan_stage,
+            dependents=not args.without_dependents,
+            related_tests=args.related_tests,
+            quick=args.quick or args.static,
+            languages=language_filter(args),
+            shard=args.shard,
+            static=args.static,
+            full=args.full,
+        )
+    finally:
+        if note := problem_note(ROOT):
+            print(note, end="", flush=True)
 
 
 def main() -> int:
