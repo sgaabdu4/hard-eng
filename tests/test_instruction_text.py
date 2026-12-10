@@ -184,11 +184,27 @@ def test_hard_eng_instruction_files_are_clean() -> None:
     }
     picked = instruction_files(SOURCE, names)
     assert len(picked) > 40
+    texts = {name: (SOURCE / name).read_text() for name in picked}
+    shipped = [
+        (SOURCE / name).resolve()
+        for name in filter(None, listed)
+        if name.startswith(".agents/skills/") and (SOURCE / name).is_symlink()
+    ]
+    assert shipped
+    for skill in shipped:
+        assert (skill / "SKILL.md").is_file(), f"{skill} has no SKILL.md"
+        files = {
+            str(path.relative_to(skill)): None
+            for path in skill.rglob("*")
+            if path.is_file()
+        }
+        texts |= {
+            f"{skill.relative_to(SOURCE.resolve())}/{name}": (skill / name).read_text()
+            for name in instruction_files(skill, files)
+        }
     found = [
         hit
-        for name in sorted(picked)
-        for hit in rule_files.instruction_findings(
-            name, (SOURCE / name).read_text(), None
-        )
+        for name in sorted(texts)
+        for hit in rule_files.instruction_findings(name, texts[name], None)
     ]
     assert found == []
