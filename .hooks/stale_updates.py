@@ -358,7 +358,9 @@ class Tidy:
     def remember(self, kind: str, key: str) -> None:
         self.answers[kind][key] = time.time()
 
-    def pulls(self, state: str, branch: str, field: str) -> list[object] | None:
+    def pulls(
+        self, state: str, branch: str, field: str, commit: bool = False
+    ) -> list[object] | None:
         return tidy_gh(
             self.root,
             "pr",
@@ -367,7 +369,7 @@ class Tidy:
             self.repository or "",
             "--state",
             state,
-            "--head",
+            "--search" if commit else "--head",
             branch,
             "--json",
             field,
@@ -383,12 +385,12 @@ class Tidy:
         into = targets or {self.base}
         key = f"{branch}@{head}>{','.join(sorted(into))}"
         if (
-            branch is None
-            or (self.repository is None and self.gitlab_target is None)
+            (self.repository is None and self.gitlab_target is None)
+            or (branch is None and self.gitlab_target is not None)
             or self.fresh("unmerged", key)
         ):
             return False
-        if self.gitlab_target is not None:
+        if branch is not None and self.gitlab_target is not None:
             from gitlab_tools import tidy_gitlab_mrs
 
             mrs = tidy_gitlab_mrs(
@@ -402,7 +404,9 @@ class Tidy:
             if mrs is not None and not found:
                 self.remember("unmerged", key)
             return found
-        pulls = self.pulls("merged", branch, "headRefOid,baseRefName")
+        pulls = self.pulls(
+            "merged", branch or head, "headRefOid,baseRefName", branch is None
+        )
         found = any(
             isinstance(pull, dict)
             and pull.get("headRefOid") == head
