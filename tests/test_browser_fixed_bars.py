@@ -73,6 +73,9 @@ def test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen(
     heights = []
     try:
         plain_step(tmp_path, name, "open", f"{site}/sticky.html")
+        page_height = int(
+            plain_step(tmp_path, name, "eval", "document.documentElement.scrollHeight")
+        )
         for scroll in (0, 300):
             plain_step(tmp_path, name, "eval", f"scrollTo(0, {scroll})")
             code = browser.browser_command(
@@ -86,7 +89,7 @@ def test_measure_after_a_scroll_keeps_the_page_height_and_the_bar_on_screen(
     finally:
         plain_step(tmp_path, name, "close")
     _, height, rows, step = decode(folder / "sticky-390.png")
-    assert heights == [height, height]
+    assert heights == [page_height, page_height] == [height, height]
     assert tuple(rows[height - 61][5 * step : 5 * step + 3]) == (200, 0, 0)
 
 
