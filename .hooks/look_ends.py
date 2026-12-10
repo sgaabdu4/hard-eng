@@ -1,6 +1,6 @@
 """The end of the design review: the plan decisions that the reviewer judges with, which reads of a picture are closing reads, which pictures the change did not touch, and the items that do not count. Every item that does not count stays in the record and in the printed block, with its reason."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -143,12 +143,20 @@ def clean_commits(
     return held_by(root, commits, point)
 
 
-def untouched(digest: str, captures: list[dict[str, object]], base: set[str]) -> bool:
-    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture; `base` holds the commits of `clean_commits`."""
+def untouched(
+    digest: str,
+    captures: list[dict[str, object]],
+    base: set[str],
+    findings: Sequence[Mapping[str, object]] = (),
+) -> bool:
+    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture and, when `findings` are given, recorded each of them (`ui_proof.unrecorded`); `base` holds the commits of `clean_commits`."""
+    from ui_proof import unrecorded
+
     return any(
         record.get("sha256") == digest
         and record.get("dirty") is False
         and record.get("commit") in base
+        and not (findings and unrecorded(findings, record))
         for record in captures
     )
 

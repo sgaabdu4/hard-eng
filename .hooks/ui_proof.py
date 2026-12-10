@@ -235,6 +235,21 @@ def finding_rules(record: Mapping[str, object]) -> str:
     )
 
 
+def _finding_key(item: Mapping[str, object]) -> tuple[str, str, str]:
+    return str(item.get("rule")), str(item.get("at")), str(item.get("frames"))
+
+
+def unrecorded(
+    findings: Sequence[Mapping[str, object]], record: Mapping[str, object]
+) -> list[Mapping[str, object]]:
+    """The findings that this capture record did not record: it records one when it holds a finding of the same rule, element and frames."""
+    recorded = {
+        _finding_key(item)
+        for item in cast(list[dict[str, object]], record.get("findings") or [])
+    }
+    return [item for item in findings if _finding_key(item) not in recorded]
+
+
 def _capture_stems(
     root: Path,
     records: list[dict[str, object]],
@@ -315,6 +330,10 @@ def _unchanged_width_problem(
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
+    if new := unrecorded(
+        cast(list[dict[str, object]], after.get("findings") or []), before
+    ):
+        return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
 
 

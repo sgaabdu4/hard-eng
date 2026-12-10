@@ -10,28 +10,41 @@ NOT_READ = "not read: an image has measure findings at the head; fix them, captu
 def old_findings(
     root: Path, head: str, point: str, images: list[Path], digests: list[str]
 ) -> set[str]:
-    """The digests whose measure record at the head holds findings and whose bytes equal a clean capture at the branch point or before it (see `look_ends.untouched`): the change did not draw them, so the findings are old and fail nothing. One line for each such image. A head with no branch point has none."""
+    """The digests whose measure record at the head holds findings, each one recorded too by a clean capture with the same bytes at the branch point or before it (see `look_ends.untouched`): the change did not draw them, so the findings are old and fail nothing. A finding that capture did not record is new, and its image fails. One line for each such image. A head with no branch point has none."""
     from look_ends import clean_commits, untouched
     from ui_proof import browser_record_files, measure_found
 
     if not point:
         return set()
-    flagged = {
-        str(record["sha256"])
+    flagged = [
+        record
         for _, record in measure_found(root, head, digests)
         if record.get("findings")
-    }
+    ]
     if not flagged:
         return set()
     captures = [record for _, record in browser_record_files(root)]
     base = clean_commits(root, point, captures)
-    old = {digest for digest in flagged if untouched(digest, captures, base)}
+    old = {
+        digest
+        for digest in {str(record["sha256"]) for record in flagged}
+        if all(
+            untouched(
+                digest,
+                captures,
+                base,
+                cast(list[dict[str, object]], record["findings"]),
+            )
+            for record in flagged
+            if str(record["sha256"]) == digest
+        )
+    }
     for image, digest in zip(images, digests, strict=True):
         if digest in old:
             print(
                 f"Hard Eng: look: {image.name} has measure findings that are old: a "
-                "clean capture at the branch point has the same bytes. They fail "
-                "nothing in this change."
+                "clean capture at the branch point has the same bytes and the same findings. "
+                "They fail nothing in this change."
             )
     return old
 
