@@ -663,6 +663,7 @@ def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
     install(project, "c" * 40)
     pins(project, "2.0", "2.0")
     (project / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["ALL"]\n')
+    commit(project, "Update Hard Eng beside a new lint rule")
     outputs = {**FOUND[1], "./ruff": FINDING + "b.py:1:1: F2 new\n"}
     assert debt.record(project, GROUPS, FOUND[0], outputs) == 0
     record = debt.load_record(project)
@@ -670,8 +671,10 @@ def test_a_mixed_update_records_no_new_line_for_a_gate_the_release_left_alone(
     assert record.gates["./ruff"] == LINE
     grown = json.loads((project / debt.DEBT_FILE).read_text())
     grown["gates"]["./ruff"]["b.py:N:N: FN new"] = 1
+    grown["schedules"].append({"total": 1, "prs": 0})
+    del grown["gates"]["./pyrefly"]
     (project / debt.DEBT_FILE).write_text(json.dumps(grown))
-    commit(project, "Update Hard Eng beside a new lint rule")
+    commit(project, "count the PR")
     with pytest.raises(ValueError, match="grew for ./ruff, which this Hard Eng update"):
         debt.require_shrink(project, "main")
 
