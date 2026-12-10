@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import age_branch, commit, git
+from conftest import OLD, age_branch, commit, git, git_path
 from test_tidy import age, fake_gh, linked, tidy
 
 LINES = "a\nb\nc\nd\ne\n"
+
+
+def idle(work: Path) -> None:
+    """The worktree's files, HEAD log and branch log are old, and so are the marks that the cleanup reads for a recent session."""
+    age(work)
+    for mark in ("index", "logs/HEAD"):
+        os.utime(git_path(work, mark), (OLD, OLD))
 
 
 def squash_merged(primary: Path, name: str) -> tuple[Path, str]:
@@ -24,7 +32,7 @@ def squash_merged(primary: Path, name: str) -> tuple[Path, str]:
     (primary / "s1.txt").write_text("later edit on the base\n")
     commit(primary, "later edit")
     git(primary, "push", "-q", "origin", "main")
-    age(work)
+    idle(work)
     age_branch(primary, name)
     return work, head
 
@@ -64,7 +72,7 @@ def conflict_changed_rebase(primary: Path, name: str) -> tuple[Path, str]:
         capture_output=True,
     )
     assert tree.returncode == 1
-    age(work)
+    idle(work)
     age_branch(primary, name)
     return work, head
 

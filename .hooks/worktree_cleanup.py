@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -284,6 +285,7 @@ def plan_tidy(
             why = (
                 "cleanup runs inside it"
                 if here.is_relative_to(path.resolve())
+                or path.resolve() == coordinator.resolve()
                 else _keep_reason(record, judge)
             )
         except ITEM_ERRORS as error:
@@ -428,6 +430,17 @@ def apply_plan(plan: Plan, cwd: Path, run: Runner = run_command) -> list[str]:
         *(f"Cleanup removed {what}" for what in removed),
         *(f"Cleanup kept {why}" for why in kept),
     ]
+
+
+def tidy_worktrees(
+    coordinator: Path, base: str, pull_merged: PullMerged | None = None
+) -> int:
+    """Remove the merged worktrees and print each removal and each kept item; returns how many went."""
+    plan = plan_tidy(coordinator, base, pull_merged=pull_merged)
+    lines = apply_plan(plan, coordinator)
+    for line in lines:
+        print(line, file=sys.stderr, flush=True)
+    return sum(line.startswith("Cleanup removed merged worktree ") for line in lines)
 
 
 def tidy(
