@@ -52,7 +52,7 @@ Authority: "feel free to use opsu 5.5 as subagents etc and then let's get this a
 - [x] Always-loaded text keeps its size: skill descriptions unchanged; `supabase-backend` SKILL.md 4,104 bytes before and after; `appwrite-backend` SKILL.md 10,606 before, 10,570 after, under its existing cap → `tests/test_look_craft.py::test_always_loaded_text_keeps_its_size`
 - [x] Distributed skills fit the Codex skill limit: Codex cuts a reference at 36,000 bytes, and the largest embedded file is 26,063; the `appwrite-backend` SKILL.md was over the 8,000-byte cut before this change, and its submodule owns it → `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit` + `tests/test_skill_links.py::test_an_oversized_reference_fails_unless_a_submodule_owns_it`
 - [x] Pins behind the cutoff fail with one step each, and pins at or past it pass; the gate lists each `SOURCE.json` under `references/official/` (#914 fix 4, built in the CI hygiene work) → `tests/test_source_pins.py::test_pins_behind_the_cutoff_fail_with_one_step_each_and_pins_at_or_past_it_pass`
-- [x] The bump job moves a submodule pin (and of MCP entries, only the locked Marionette one), and runs each sync script after every pin of its skill → `tests/test_source_pins.py::test_the_bump_job_moves_a_submodule_pin_and_the_locked_marionette_entry_only`
+- [x] The bump job moves a submodule pin (and of MCP entries, only the locked Marionette one), and runs each sync script after every pin of its skill → `tests/test_source_pins.py::test_the_bump_command_moves_a_submodule_pin_and_the_locked_marionette_entry_only`
 
 ## Baseline + execution
 

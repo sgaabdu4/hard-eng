@@ -163,7 +163,7 @@ def test_pins_behind_the_cutoff_fail_with_one_step_each_and_pins_at_or_past_it_p
     assert len(asked) == 2
 
 
-def test_the_bump_job_moves_a_submodule_pin_and_the_locked_marionette_entry_only(
+def test_the_bump_command_moves_a_submodule_pin_and_the_locked_marionette_entry_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     allow_file_protocol(monkeypatch)

@@ -23,10 +23,10 @@ Authority: Autonomous. The dropped step stops an installed project's main deploy
 
 ## Acceptance + steps
 
-- [x] A setup step the project added to its Hard Eng job is in the bump job after an update, once, right after the Bun setup, and a second update changes nothing → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
-- [x] A setup step in a job on another runner is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
-- [x] A setup step that reads another step's output is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
-- [x] A project with no added step gets the same bump workflow → `tests/test_dependency_bump.py::test_ci_setup_writes_the_bump_workflow_only_beside_a_freshness_gate`
+- [x] A setup step the project added to its Hard Eng job is in the bump job after an update, once, right after the Bun setup, and a second update changes nothing → N/A — removed with the scheduled bump job in #990; setup now deletes the file
+- [x] A setup step in a job on another runner is not copied → N/A — removed with the scheduled bump job in #990
+- [x] A setup step that reads another step's output is not copied → N/A — removed with the scheduled bump job in #990
+- [x] A project with no added step gets the same bump workflow → N/A — removed with the scheduled bump job in #990
 
 ## Baseline + execution
 

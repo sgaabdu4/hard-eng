@@ -278,7 +278,6 @@ PIN_FILES = (
     ".hooks/tool_setup.py",
     ".github/hard-eng.yml",
     ".github/workflows/hard-eng.yml",
-    ".github/workflows/hard-eng-bump.yml",
 )
 
 
@@ -330,7 +329,7 @@ def test_a_pin_file_change_beyond_the_pins_still_needs_a_plan(
     zizmor = f'    "zizmor": "{TOOL_VERSIONS["zizmor"]}",'
     edits = {
         "table value that is no pin": (PIN_FILES[0], '"uv": "uv",', '"uv": "uvx",'),
-        "workflow line": (PIN_FILES[3], "timeout-minutes: 30", "timeout-minutes: 31"),
+        "workflow line": (PIN_FILES[2], "timeout-minutes: 5", "timeout-minutes: 6"),
         "added pin": (PIN_FILES[0], zizmor, f'{zizmor}\n    "zizmorx": "1.0",'),
     }
     if miss in edits:
