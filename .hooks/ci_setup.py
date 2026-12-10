@@ -995,4 +995,6 @@ def configure_github_ci(
     if not (root / PR_TEXT).is_file() or (root / PR_TEXT).read_text() != content:
         changes[PR_TEXT] = content
     old = ".github/workflows/hard-eng-bump.yml"
-    return [old] if (root / old).is_file() else []
+    file = root / old
+    ours = file.is_file() and file.resolve() == root.resolve() / old
+    return [old] if ours and "Hard Eng dependency bump" in file.read_text() else []
