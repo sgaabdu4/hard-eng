@@ -197,24 +197,26 @@ def known_rule_lines(
 
 
 def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
-    """The rule findings of the base tree, so the PR that records a waiting mark records none that it caused itself."""
+    """The rule findings of the base tree, so the PR that records a waiting mark records none that it caused itself. The tree goes into a scratch repository that borrows this one's objects: a sandbox may forbid writes to `.git/worktrees`."""
     import tempfile
 
-    worktree = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
+    from plans import _git_output
+
+    shared = _git_output(
+        root, "rev-parse", "--path-format=absolute", "--git-common-dir"
+    )
+    commit = _git_output(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
     with tempfile.TemporaryDirectory(prefix="hard-eng-debt-base-") as temporary:
-        tree = Path(temporary) / "base"
-        subprocess.run(
-            [*worktree, "add", "--quiet", "--detach", str(tree), base],
-            cwd=root,
-            capture_output=True,
-            check=True,
+        tree = Path(temporary)
+        git = ["git", "-c", "core.hooksPath=/dev/null", "-C", temporary]
+        subprocess.run([*git, "init", "--quiet"], capture_output=True, check=True)
+        (tree / ".git/objects/info/alternates").write_text(
+            f"{Path(shared.strip()) / 'objects'}\n"
         )
-        try:
-            return rule_lines(tree, None)
-        finally:
-            subprocess.run(
-                [*worktree, "remove", "--force", str(tree)],
-                cwd=root,
-                capture_output=True,
-                check=False,
-            )
+        for step in (
+            ["update-ref", "--no-deref", "HEAD", commit],
+            ["read-tree", "HEAD"],
+            ["checkout-index", "--all", "--quiet"],
+        ):
+            subprocess.run([*git, *step], capture_output=True, check=True)
+        return rule_lines(tree, None)
