@@ -36,6 +36,19 @@ def due_repairs(
     import gate_runner
     from freshness import freshness_waiting, validate_freshness
     from gitleaks_scan import run_gate_command
+    from tool_setup import provision_tools
+
+    provision_tools(
+        root,
+        [
+            {
+                **group,
+                "checks": [g for g in group["checks"] if g.get("role") == "freshness"],
+            }
+            for group in groups
+        ],
+        GATE_SECONDS,
+    )
 
     repairs: list[tuple[Path, str]] = []
     manual: list[str] = []

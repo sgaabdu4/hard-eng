@@ -13,6 +13,7 @@ import gate_config
 import gate_runner
 import pytest
 import tool_pins
+import tool_setup
 from conftest import init
 from dependency_bump import apply_repairs, bump, due_repairs, repair_commands
 from freshness import validate_freshness
@@ -35,7 +36,7 @@ SHIPPING: JsonObject = {
     "pre_push_seconds": 600,
     "delivery": [],
 }
-HINT = "To apply these steps here, run `python3 .hooks/dependency_bump.py bump <steps file>`."
+HINT = "To apply these steps here, run `uv run --no-project --with pyyaml python .hooks/dependency_bump.py bump <steps file>`."
 
 
 def stub_bun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str) -> Path:
@@ -65,6 +66,21 @@ def test_due_releases_are_bumped_in_one_run_and_listed(
     assert apply_repairs(tmp_path, repairs, manual, steps) == 0
     assert log.read_text() == command.removeprefix("bun ") + "\n"
     assert steps.read_text() == f".: {command}\n"
+
+
+def test_the_bump_provisions_the_tools_of_the_freshness_gates_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_bun(tmp_path, monkeypatch, "bun-up-to-date.txt")
+    other: Gate = {"name": "lint", "command": ["biome", "ci"]}
+    provisioned: list[list[Group]] = []
+
+    def record(_root: Path, groups: list[Group], _timeout: float) -> None:
+        provisioned.append(groups)
+
+    monkeypatch.setattr(tool_setup, "provision_tools", record)
+    due_repairs(tmp_path, [{"path": ".", "checks": [other, FRESHNESS]}])
+    assert provisioned == [[{"path": ".", "checks": [FRESHNESS]}]]
 
 
 def test_nothing_due_bumps_nothing(
@@ -108,6 +124,9 @@ def test_setup_deletes_the_old_scheduled_bump_workflow(
     old.write_text("name: Hard Eng dependency bump\n")
     *_, retired = installer.plan_install(tmp_path)
     assert ".github/workflows/hard-eng-bump.yml" in retired
+    old.write_text("name: The project's own bump\n")
+    *_, retired = installer.plan_install(tmp_path)
+    assert ".github/workflows/hard-eng-bump.yml" not in retired
 
 
 def test_the_freshness_failure_ends_with_the_local_bump_command_and_the_bump_still_reads_it() -> (

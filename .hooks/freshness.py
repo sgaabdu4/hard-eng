@@ -287,7 +287,7 @@ def poetry_rows(text: str) -> list[Stale]:
 
 
 PUB_UPGRADE = ("pub", "upgrade", "--major-versions", "--unlock-transitive")
-BUMP_HINT = " To apply these steps here, run `python3 .hooks/dependency_bump.py bump <steps file>`."
+BUMP_HINT = " To apply these steps here, run `uv run --no-project --with pyyaml python .hooks/dependency_bump.py bump <steps file>`."
 UPGRADES = {
     "bun": "bun update {recursive}--latest --minimum-release-age={age} --ignore-scripts {names}",
     "dart": f"dart {' '.join(PUB_UPGRADE)} {{names}}",
@@ -515,9 +515,7 @@ def validate_freshness(
                 print(f"{name} {target} needs a dependency {age_words(tool, now)[0]}")
             stale = [item for item in stale if item not in early]
     if stale:
-        raise ValueError(
-            "Outdated direct dependencies: "
-            + failure_text(tool, gate, path, directory, stale)
-            + BUMP_HINT
-        )
+        text = failure_text(tool, gate, path, directory, stale)
+        hint = BUMP_HINT if text.endswith("(baseline repair).") else ""
+        raise ValueError("Outdated direct dependencies: " + text + hint)
     print(f"Every direct dependency is on its newest release {age_words(tool, now)[1]}")

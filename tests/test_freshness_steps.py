@@ -149,6 +149,7 @@ def test_a_dynamic_dependency_list_gets_the_hand_step(tmp_path: Path) -> None:
         "dependencies, then run `uv lock`."
     ) in step
     assert "uv add --package lib 'jsonschema" not in step
+    assert "dependency_bump" not in step
 
 
 def test_a_single_uv_project_gets_a_command_it_can_run_as_printed(
