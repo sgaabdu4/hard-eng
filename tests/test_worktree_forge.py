@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -113,5 +114,63 @@ def test_a_pull_request_merged_into_another_branch_keeps_the_worktree(
 ) -> None:
     work, head = squash_merged(primary, "squashed")
     fake_gh(tmp_path, monkeypatch, answers("squashed", head, base="release"))
+    tidy(linked(primary, "session"))
+    assert work.is_dir()
+
+
+def fake_glab(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, answers: dict[str, object]
+) -> Path:
+    """A glab that answers each merged merge request list with the reply stored for its source branch."""
+    folder.mkdir()
+    (folder / "answers.json").write_text(json.dumps(answers))
+    script = folder / "glab"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "from urllib.parse import parse_qs, urlsplit\n"
+        "here = __file__.rsplit('/', 1)[0]\n"
+        "open(here + '/calls', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "endpoint = next(a for a in sys.argv[1:] if a.startswith('projects/'))\n"
+        "query = parse_qs(urlsplit(endpoint).query)\n"
+        "config = json.load(open(here + '/answers.json'))\n"
+        "state = query['state'][0]\n"
+        "print(json.dumps(config.get(state, {}).get(query['source_branch'][0], [])))\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    return folder / "calls"
+
+
+def on_gitlab(primary: Path) -> None:
+    """The origin URL names a GitLab host, and Git reads it from the local bare repository."""
+    local = git(primary, "remote", "get-url", "origin")
+    url = "https://gitlab.example.com/group/project.git"
+    git(primary, "config", f"url.{local}.insteadOf", url)
+    git(primary, "remote", "set-url", "origin", url)
+
+
+def test_a_gitlab_merge_request_whose_head_equals_head_removes_the_worktree(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, head = squash_merged(primary, "squashed")
+    on_gitlab(primary)
+    fake_glab(
+        tmp_path / "fake-glab", monkeypatch, {"merged": {"squashed": [{"sha": head}]}}
+    )
+    tidy(linked(primary, "session"))
+    assert not work.exists()
+
+
+def test_a_gitlab_merge_request_with_another_head_keeps_the_worktree(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, _ = squash_merged(primary, "squashed")
+    on_gitlab(primary)
+    fake_glab(
+        tmp_path / "fake-glab",
+        monkeypatch,
+        {"merged": {"squashed": [{"sha": "0" * 40}]}},
+    )
     tidy(linked(primary, "session"))
     assert work.is_dir()
