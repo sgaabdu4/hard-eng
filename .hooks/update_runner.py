@@ -967,8 +967,7 @@ def start_update(root: Path) -> str:
 
 def start_tidy(root: Path) -> None:
     """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
-    log = root / LOG_FILE
-    log.parent.mkdir(parents=True, exist_ok=True)
+    log = lock_file(root).with_name("hard-eng-tidy.log")
     with log.open("a") as output:
         subprocess.Popen(
             [sys.executable, str(Path(__file__).with_name("hard-eng.py")), "tidy"],
