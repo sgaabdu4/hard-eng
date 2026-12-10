@@ -17,6 +17,7 @@ from conftest import SOURCE, git
 from shipping import Shipment
 from test_tidy import fake_gh, installed, linked
 from test_worktree_forge import idle
+from worktree_repos import project
 
 URL = "https://github.com/acme/widget/pull/1"
 
@@ -85,6 +86,25 @@ def test_the_background_start_runs_the_tidy_command_detached(
     assert options["cwd"] == primary
     assert options["start_new_session"] is True
     assert options["stdin"] == subprocess.DEVNULL
+
+
+def test_the_background_start_leaves_the_checkout_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bare = project(tmp_path)
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            update_runner.subprocess, "Popen", lambda *_, **__: SimpleNamespace()
+        )
+        update_runner.start_tidy(bare)
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "-uall"],
+        cwd=bare,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert status.stdout == ""
 
 
 def run_tidy_command(root: Path) -> subprocess.CompletedProcess[str]:
