@@ -1,12 +1,24 @@
 """What work a checkout holds: changed, untracked and ignored paths that Hard Eng did not place, and submodule work that no remote has."""
 
+import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from shipping import git
 
 COMPILED_HOOKS = "!! .hooks/__pycache__/"
 PROOF_FOLDER = "!! .hard-eng/"
+IGNORED = "!! "
+TAGS = ("CACHEDIR.TAG", "pyvenv.cfg")
+OUTPUT_FOLDERS = {
+    "node_modules": ("package.json",),
+    ".dart_tool": ("pubspec.yaml",),
+    "build": ("pubspec.yaml", "build.gradle", "build.gradle.kts"),
+    ".gradle": ("build.gradle", "build.gradle.kts"),
+    "target": ("Cargo.toml",),
+    "Pods": ("Podfile",),
+    "vendor": ("composer.json",),
+}
 
 
 def placed_by_hard_eng(root: Path, checkout: Path) -> set[str]:
@@ -25,20 +37,62 @@ def changed_copies(root: Path, checkout: Path, folder: str) -> list[str]:
     changed = []
     for path in sorted((checkout / folder).rglob("*")):
         name = path.relative_to(checkout)
-        source = root / name
-        if path.is_symlink() or source.is_symlink():
-            same = (
-                path.is_symlink()
-                and source.is_symlink()
-                and path.readlink() == source.readlink()
-            )
-        else:
-            same = path.is_dir() or (
-                source.is_file() and path.read_bytes() == source.read_bytes()
-            )
-        if not same:
+        if not same_copy(path, root / name):
             changed.append(str(name))
     return changed
+
+
+def same_copy(path: Path, source: Path) -> bool:
+    """The path is a copy of the source: the same link target, or the same bytes; a folder matches by being a folder."""
+    if path.is_symlink() or source.is_symlink():
+        return (
+            path.is_symlink()
+            and source.is_symlink()
+            and path.readlink() == source.readlink()
+        )
+    return path.is_dir() or (
+        source.is_file() and path.read_bytes() == source.read_bytes()
+    )
+
+
+def report_folders(root: Path) -> list[PurePosixPath]:
+    """The folders that the checks of the project's gate file write their reports to, from `hard-eng.gates.json`."""
+    try:
+        payload = json.loads((root / "hard-eng.gates.json").read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    groups = payload.get("packages", []) + [
+        {"path": ".", "checks": payload.get("shared", [])}
+    ]
+    found = []
+    for group in groups:
+        for check in group.get("checks", []):
+            report = check.get("report", {})
+            for key in ("path", "tests", "coverage"):
+                if isinstance(report.get(key), str):
+                    folder = PurePosixPath(group.get("path", ".")) / report[key]
+                    if folder.parent != PurePosixPath("."):
+                        found.append(folder.parent)
+    return found
+
+
+def regenerable(target: Path, name: str, reports: list[PurePosixPath]) -> bool:
+    """An ignored folder that a tool writes again: it holds a cache tag or a virtual environment file, it is bytecode, it is the output folder of a manifest that sits beside it, or a check of the project writes its report there."""
+    entry = PurePosixPath(name.rstrip("/"))
+    folder = target / entry
+    if not folder.is_dir():
+        return False
+    return (
+        entry.name == "__pycache__"
+        or any((folder / tag).is_file() for tag in TAGS)
+        or any(
+            (target / entry.parent / manifest).is_file()
+            for manifest in OUTPUT_FOLDERS.get(entry.name, ())
+        )
+        or any(entry.is_relative_to(parent) for parent in reports)
+    )
 
 
 def kept_groups(kept: list[str]) -> list[str]:
@@ -63,6 +117,18 @@ def other_proof_files(target: Path) -> list[str]:
     ]
 
 
+def loose_ignored(
+    main: Path, target: Path, name: str, reports: list[PurePosixPath]
+) -> bool:
+    """An ignored path that is no work: a regenerable folder, or a copy of the main checkout's path."""
+    if regenerable(target, name, reports):
+        return True
+    path = target / name.rstrip("/")
+    if path.is_dir() and not path.is_symlink():
+        return not changed_copies(main, target, name.rstrip("/"))
+    return same_copy(path, main / name.rstrip("/"))
+
+
 def checkout_work(target: Path) -> list[str]:
     """Each changed, untracked or ignored path that is not a file Hard Eng or the local stack placed."""
     from ship_actions import worktrees
@@ -79,11 +145,15 @@ def checkout_work(target: Path) -> list[str]:
         "--ignore-submodules=none",
     )
     folders = tuple(line for line in own if line.endswith("/"))
+    reports = report_folders(main)
     kept = [
         line[3:]
         for line in status.splitlines()
         if line not in own | STACK_STATE | {COMPILED_HOOKS, PROOF_FOLDER}
         and not line.startswith(folders)
+        and not (
+            line.startswith(IGNORED) and loose_ignored(main, target, line[3:], reports)
+        )
     ]
     if PROOF_FOLDER in status.splitlines():
         kept += other_proof_files(target)

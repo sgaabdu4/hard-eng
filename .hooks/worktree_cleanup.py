@@ -187,46 +187,60 @@ class Judge(NamedTuple):
 
 
 def _keep_reason(record: dict[str, str], judge: Judge) -> str:
-    from checkout_work import checkout_work, submodule_work
+    from checkout_work import checkout_work, kept_groups, submodule_work
 
     path = Path(record["worktree"])
     branch = record.get("branch", "").removeprefix("refs/heads/")
     run, root = judge.run, judge.root
     git_dir = Path(run(["git", "rev-parse", "--absolute-git-dir"], path).out.strip())
     head = run(["git", "rev-parse", "HEAD"], path).out.strip()
-    checks: list[tuple[Callable[[], bool], str]] = [
-        (lambda: "locked" in record or "prunable" in record, "it is locked or gone"),
-        (
-            lambda: branch in judge.longs.names,
-            f"it is on the long-lived branch {branch}",
+
+    def when(failed: bool, why: str) -> str:
+        return why if failed else ""
+
+    def pending() -> str:
+        name = unfinished(git_dir)
+        return when(
+            bool(name), f"a rebase, merge, pick or bisect is not finished ({name})"
+        )
+
+    def work() -> str:
+        found = checkout_work(path)
+        return when(
+            bool(found),
+            "it holds uncommitted or ignored work: "
+            + ", ".join(kept_groups(found)[:5]),
+        )
+
+    checks: list[Callable[[], str]] = [
+        lambda: when(
+            "locked" in record or "prunable" in record, "it is locked or gone"
         ),
-        (
-            lambda: bool(unfinished(git_dir)),
-            f"a rebase, merge, pick or bisect is not finished ({unfinished(git_dir)})",
+        lambda: when(
+            branch in judge.longs.names, f"it is on the long-lived branch {branch}"
         ),
-        (lambda: not _merged(judge, head, branch), "its branch is not merged"),
-        (
-            lambda: any(folder.is_relative_to(path.resolve()) for folder in judge.busy),
+        pending,
+        lambda: when(not _merged(judge, head, branch), "its branch is not merged"),
+        lambda: when(
+            any(folder.is_relative_to(path.resolve()) for folder in judge.busy),
             "a running process works in it",
         ),
-        (
-            lambda: (
-                (git_dir / "index.lock").exists() or _recent(path, git_dir, judge.now)
-            ),
+        lambda: when(
+            (git_dir / "index.lock").exists() or _recent(path, git_dir, judge.now),
             "a session used it in the last 24 hours",
         ),
-        (lambda: bool(checkout_work(path)), "it holds uncommitted or ignored work"),
-        (lambda: bool(submodule_work(path)), "a submodule holds work"),
-        (
-            lambda: bool(log_work(root, git_dir, judge.longs, run, judge.scratch)),
+        work,
+        lambda: when(bool(submodule_work(path)), "a submodule holds work"),
+        lambda: when(
+            bool(log_work(root, git_dir, judge.longs, run, judge.scratch)),
             "its HEAD log names commits that no branch holds",
         ),
-        (
-            lambda: _holds_submodules(path, git_dir, run),
+        lambda: when(
+            _holds_submodules(path, git_dir, run),
             "git refuses to remove it: working trees containing submodules cannot be moved or removed",
         ),
     ]
-    return next((why for failed, why in checks if failed()), "")
+    return next((why for check in checks if (why := check())), "")
 
 
 def _merged(judge: Judge, head: str, branch: str) -> bool:

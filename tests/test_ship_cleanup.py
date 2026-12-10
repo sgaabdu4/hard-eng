@@ -122,20 +122,13 @@ def test_cleanup_keeps_what_the_task_added_or_changed_in_the_copied_hooks_folder
     assert not task.exists()
 
 
-def test_cleanup_does_not_count_compiled_hook_modules(
+def test_cleanup_does_not_count_compiled_modules(
     shipped: tuple[Path, Path, Shipment],
 ) -> None:
     root, task, shipment = shipped
-    compiled = task / ".hooks/__pycache__"
-    compiled.mkdir(parents=True)
-    (compiled / "hard-eng.cpython-313.pyc").write_bytes(b"compiled")
-    other = task / "tools/__pycache__"
-    other.mkdir(parents=True)
-    (other / "mine.cpython-313.pyc").write_bytes(b"compiled")
-    with pytest.raises(ValueError, match=r"ignored work: tools/\."):
-        ship_actions.cleanup(root, shipment)
-    (other / "mine.cpython-313.pyc").unlink()
-    other.rmdir()
+    for folder in (".hooks/__pycache__", "tools/__pycache__"):
+        (task / folder).mkdir(parents=True)
+        (task / folder / "mine.cpython-313.pyc").write_bytes(b"compiled")
     ship_actions.cleanup(root, shipment)
     assert not task.exists()
 
