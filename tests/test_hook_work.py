@@ -17,8 +17,6 @@ import hook_work
 FAKE_WORK = """
 import json
 import os
-import importlib.util
-import json
 import re
 import subprocess
 import threading
