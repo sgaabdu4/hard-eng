@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from conftest import commit, git
 from worktree_cleanup import apply_plan
 from worktree_repos import (
@@ -21,9 +22,9 @@ from worktree_repos import (
 )
 
 
-def merged_with_part(tmp_path: Path) -> tuple[Path, Path, str]:
+def merged_with_part(tmp_path: Path, name: str = "part") -> tuple[Path, Path, str]:
     main = project(tmp_path)
-    add_part(tmp_path, main)
+    add_part(tmp_path, main, name)
     task = worktree(main, "task")
     start_part(task)
     base = land_by_rebase(main, "task")
@@ -126,10 +127,11 @@ def test_a_submodule_commit_that_only_its_log_names_keeps_the_worktree(
     assert why_kept(plan, task) == "a submodule holds work"
 
 
+@pytest.mark.parametrize("name", ["part", "kept-under-another-name"])
 def test_a_deinitialized_submodule_that_keeps_a_stash_keeps_the_worktree(
-    tmp_path: Path,
+    tmp_path: Path, name: str
 ) -> None:
-    main, task, base = merged_with_part(tmp_path)
+    main, task, base = merged_with_part(tmp_path, name)
     part = signed_part(task)
     (part / "part.txt").write_text("stashed work\n")
     git(part, "stash", "push", "-q")

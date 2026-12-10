@@ -50,13 +50,13 @@ def project(
 ALLOW = ("-c", "protocol.file.allow=always")
 
 
-def add_part(tmp_path: Path, main: Path) -> None:
-    """A submodule `part` in the main checkout, cloned from a local repository that is its remote."""
+def add_part(tmp_path: Path, main: Path, name: str = "part") -> None:
+    """A submodule `part` in the main checkout, cloned from a local repository that is its remote; `name` is the name that Git keeps its repository under."""
     module = tmp_path / "module"
     init(module)
     (module / "part.txt").write_text("part\n")
     commit(module, "part")
-    git(main, *ALLOW, "submodule", "add", "-q", str(module), "part")
+    git(main, *ALLOW, "submodule", "add", "-q", "--name", name, str(module), "part")
     commit(main, "add the part")
 
 
