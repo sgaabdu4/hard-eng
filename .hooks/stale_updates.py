@@ -205,6 +205,12 @@ class Tidy:
     answers: dict[str, dict[str, float]]
     gitlab_target: tuple[str, str] | None = None
     forced: bool = False
+    default: str = ""
+
+    @property
+    def lasting(self) -> set[str]:
+        """The branches that hold finished work: the base and the default branch, not every protected name."""
+        return {self.base, self.default}
 
     @classmethod
     def open(cls, root: Path, removed: Counter[str]) -> "Tidy":
@@ -251,6 +257,7 @@ class Tidy:
             common,
             load_answers(common / ANSWERS),
             gitlab_target,
+            default=named,
         )
 
     def content_merged(self, head: str) -> bool:
@@ -393,7 +400,7 @@ class Tidy:
         found = any(
             isinstance(pull, dict)
             and pull.get("headRefOid") == head
-            and pull.get("baseRefName") in self.protected
+            and pull.get("baseRefName") in self.lasting
             for pull in pulls or []
         )
         if pulls is not None and not found:
