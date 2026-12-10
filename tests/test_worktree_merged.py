@@ -39,3 +39,15 @@ def test_a_detached_merged_worktree_is_removed(tmp_path: Path) -> None:
     idle(task)
     plan = plan_for(main, base)
     assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_a_squash_merged_branch_is_removed(tmp_path: Path) -> None:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    (task / "more.txt").write_text("more\n")
+    git(task, "add", ".")
+    git(task, "commit", "-qm", "a second commit")
+    base = land_by_squash(main, "task")
+    idle(task)
+    plan = plan_for(main, base)
+    assert removed(plan) == [f"merged worktree {task}"]
