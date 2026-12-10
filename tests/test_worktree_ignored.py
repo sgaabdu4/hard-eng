@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 from conftest import git
+from ship_actions import link_local_files
 from worktree_repos import (
     idle,
     plan_for,
@@ -88,3 +90,42 @@ def test_a_cache_named_folder_without_its_manifest_stays(tmp_path: Path) -> None
     plan = plan_for(main, git(main, "rev-parse", "HEAD"))
     assert removed(plan) == []
     assert "node_modules" in why_kept(plan, task)
+
+
+def test_an_unknown_ignored_file_keeps_the_worktree_and_is_named(
+    tmp_path: Path,
+) -> None:
+    main, task = candidate(tmp_path, "", "*.secret\n", {"notes.secret": "x\n"})
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == []
+    assert why_kept(plan, task) == (
+        "it holds uncommitted or ignored work: notes.secret"
+    )
+
+
+def test_an_env_copy_equal_to_the_main_checkout_is_removed(tmp_path: Path) -> None:
+    main, task = candidate(tmp_path, "", ".env\n", {})
+    (main / ".env").write_text("KEY=1\n")
+    shutil.copy(main / ".env", task / ".env")
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_an_env_copy_that_differs_from_the_main_checkout_keeps_the_worktree(
+    tmp_path: Path,
+) -> None:
+    main, task = candidate(tmp_path, "", ".env\n", {})
+    (main / ".env").write_text("KEY=1\n")
+    (task / ".env").write_text("KEY=2\n")
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "it holds uncommitted or ignored work: .env"
+
+
+def test_a_file_hard_eng_placed_does_not_keep_the_worktree(tmp_path: Path) -> None:
+    main, task = candidate(tmp_path, "", ".env.local\n", {})
+    (main / ".env.local").write_text("KEY=1\n")
+    link_local_files(main, task)
+    assert (task / ".env.local").is_symlink()
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == [f"merged worktree {task}"]
