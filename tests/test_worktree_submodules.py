@@ -7,6 +7,7 @@ from pathlib import Path
 from conftest import commit, git
 from worktree_cleanup import apply_plan
 from worktree_repos import (
+    ALLOW,
     add_part,
     idle,
     land_by_rebase,
@@ -103,3 +104,34 @@ def test_work_that_appears_after_the_plan_in_a_plain_worktree_keeps_it(
     report = apply_plan(plan, main, runner())
     assert (task / "notes.txt").is_file()
     assert any(f"Cleanup kept merged worktree {task}: " in line for line in report)
+
+
+def test_a_submodule_commit_that_only_its_log_names_keeps_the_worktree(
+    tmp_path: Path,
+) -> None:
+    main, task, base = merged_with_part(tmp_path)
+    part = task / "part"
+    git(part, "config", "user.name", "Fixture")
+    git(part, "config", "user.email", "fixture@example.invalid")
+    (part / "new.txt").write_text("new\n")
+    commit(part, "a detached commit that nothing names")
+    git(task, *ALLOW, "submodule", "update", "-q")
+    assert not (part / "new.txt").exists()
+    plan = plan_for(main, base)
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "a submodule holds work"
+
+
+def test_a_deinitialized_submodule_that_keeps_a_stash_keeps_the_worktree(
+    tmp_path: Path,
+) -> None:
+    main, task, base = merged_with_part(tmp_path)
+    part = task / "part"
+    git(part, "config", "user.name", "Fixture")
+    git(part, "config", "user.email", "fixture@example.invalid")
+    (part / "part.txt").write_text("stashed work\n")
+    git(part, "stash", "push", "-q")
+    git(task, "submodule", "deinit", "-q", "part")
+    plan = plan_for(main, base)
+    assert removed(plan) == []
+    assert why_kept(plan, task) == "a submodule holds work"
