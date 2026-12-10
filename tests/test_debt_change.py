@@ -135,6 +135,28 @@ def test_a_first_record_beside_other_work_is_refused_by_adopt_update_and_the_che
                 debt.require_shrink(project, main, full=full)
 
 
+@pytest.mark.parametrize("mark", [False, True])
+def test_a_first_scan_beside_other_work_that_finds_nothing_passes_adopt_update_and_the_check(
+    project: Path, mark: bool
+) -> None:
+    main = git(project, "rev-parse", "HEAD")
+    git(project, "switch", "-qc", "hard-eng/update")
+    (project / "app/blog/[slug]/page2.py").write_text("value = 1\n")
+    commit(project, "a fix beside the update that leaves no old finding")
+    if mark:
+        updated(project)
+    else:
+        install(project, NEW)
+    commit(project, "Update Hard Eng")
+    assert debt.record(project, [LINT], set(), {}, update=True) == 0
+    assert not (project / debt.DEBT_FILE).exists()
+    if mark:
+        git(project, "add", "-A", debt.DEBT_FILE)
+        git(project, "commit", "-qm", "Record the old findings")
+    for full in (False, True):
+        debt.require_shrink(project, main, full=full)
+
+
 def test_a_sole_update_whose_gate_rewrote_a_tracked_file_records_and_passes(
     project: Path,
 ) -> None:
