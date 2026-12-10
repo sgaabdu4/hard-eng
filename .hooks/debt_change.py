@@ -1,6 +1,7 @@
 """Which change may add the debt record: the change that installs or updates Hard Eng, or a merge that brings the record from a branch that holds it."""
 
 import json
+import os
 import subprocess
 from collections import Counter
 from pathlib import Path
@@ -22,31 +23,23 @@ KEPT = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} waits for a PR into {{}} to record the
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
-def pr_head(root: Path, base: str) -> str:
-    """The PR head: HEAD, or in CI the second parent of the detached merge commit of the PR into its base that the forge checks out."""
+def pr_head(root: Path) -> str:
+    """The PR head: the second parent of the merge commit that a GitHub pull_request run or a GitLab merged-results pipeline checks out, else HEAD; a sync merge at a branch tip has the base as its first parent too."""
     from plans import _git_output
 
+    merged = os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result" or (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+    )
     parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
-    if (
-        len(parents) != 2
-        or subprocess.run(
-            ["git", "symbolic-ref", "-q", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    ):
-        return "HEAD"
-    point = _git_output(root, "rev-parse", f"{base}^{{commit}}").strip()
-    return parents[1] if parents[0] == point else "HEAD"
+    return parents[1] if merged and len(parents) == 2 else "HEAD"
 
 
 def received_record(root: Path, base: str) -> tuple[str, Record] | None:
     """The commit the newest merge brings into the change from another branch, with its record: the merge in progress, else the newest merge on the PR head's own first-parent line whose other parent holds one. A merge of the base's own history, or of a branch that left the change's own line, brings none. `adopt` and the check both read it here."""
     from plans import _git_output
 
-    head = pr_head(root, base)
+    head = pr_head(root)
     merging = ""
     if head == "HEAD":
         merging = subprocess.run(
