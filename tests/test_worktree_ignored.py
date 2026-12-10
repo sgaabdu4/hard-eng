@@ -1,0 +1,90 @@
+"""Regenerable caches, files Hard Eng placed and byte-equal copies of the main checkout's files never keep a worktree; any other ignored file does, and the plan names it."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from conftest import git
+from worktree_repos import (
+    idle,
+    plan_for,
+    project,
+    removed,
+    why_kept,
+    worktree,
+)
+
+GATES = json.dumps(
+    {
+        "version": 1,
+        "shipping": {
+            "base": "main",
+            "checks": ["lint"],
+            "ui_paths": [],
+            "ci_seconds": 180,
+            "pre_push_seconds": 180,
+            "delivery": [],
+        },
+        "packages": [
+            {
+                "name": "app",
+                "path": ".",
+                "checks": [
+                    {
+                        "name": "lint",
+                        "command": ["true"],
+                        "report": {"type": "junit", "path": "reports/out.xml"},
+                    }
+                ],
+            }
+        ],
+    }
+)
+
+FORMS = {
+    "node": ("package.json", "node_modules/", "node_modules/pkg/index.js"),
+    "python-venv": ("", ".venv/", ".venv/pyvenv.cfg"),
+    "python-bytecode": ("", "__pycache__/", "__pycache__/mod.pyc"),
+    "dart-tool": ("pubspec.yaml", ".dart_tool/", ".dart_tool/package_config.json"),
+    "flutter-build": ("pubspec.yaml", "build/", "build/app/output.txt"),
+    "gradle": ("build.gradle", ".gradle/", ".gradle/caches/state.bin"),
+    "rust-target": ("Cargo.toml", "target/", "target/debug/app"),
+    "pods": ("Podfile", "Pods/", "Pods/Manifest.lock"),
+    "composer-vendor": ("composer.json", "vendor/", "vendor/autoload.php"),
+    "cache-tag": ("", "tool-cache/", "tool-cache/CACHEDIR.TAG"),
+    "gate-report": ("hard-eng.gates.json", "reports/", "reports/out.xml"),
+}
+
+
+def candidate(
+    tmp_path: Path, manifest: str, ignore: str, extra: dict[str, str]
+) -> tuple[Path, Path]:
+    files = {manifest: GATES if manifest == "hard-eng.gates.json" else "{}\n"}
+    main = project(tmp_path, files={k: v for k, v in files.items() if k}, ignore=ignore)
+    task = worktree(main, "task", change=None)
+    for name, text in extra.items():
+        (task / name).parent.mkdir(parents=True, exist_ok=True)
+        (task / name).write_text(text)
+    idle(task)
+    return main, task
+
+
+@pytest.mark.parametrize("form", FORMS, ids=list(FORMS))
+def test_a_worktree_with_only_regenerable_folders_is_removed(
+    tmp_path: Path, form: str
+) -> None:
+    manifest, ignore, member = FORMS[form]
+    main, task = candidate(tmp_path, manifest, ignore, {member: "x\n"})
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == [f"merged worktree {task}"]
+
+
+def test_a_cache_named_folder_without_its_manifest_stays(tmp_path: Path) -> None:
+    main, task = candidate(
+        tmp_path, "", "node_modules/\n", {"node_modules/pkg/index.js": "x\n"}
+    )
+    plan = plan_for(main, git(main, "rev-parse", "HEAD"))
+    assert removed(plan) == []
+    assert "node_modules" in why_kept(plan, task)
