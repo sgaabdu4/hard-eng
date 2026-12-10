@@ -532,6 +532,24 @@ def test_a_recent_session_keeps_the_worktree(tmp_path: Path) -> None:
     assert why_kept(plan, task) == "a session used it in the last 24 hours"
 
 
+def test_a_closed_problem_leaves_no_kept_file(tmp_path: Path) -> None:
+    import failures
+
+    main = project(tmp_path, ignore=".hard-eng/\n")
+    task = worktree(main, "task")
+    base = land_by_rebase(main, "task")
+    failures.add_problem(task, "credential", "no signing key")
+    idle(task)
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "it holds uncommitted or ignored work: .hard-eng/"
+    failures.close_problem(task, 1)
+    idle(task)
+    assert [action.what for action in plan_for(main, base).actions] == [
+        f"merged worktree {task}"
+    ]
+
+
 def test_a_locked_worktree_stays(tmp_path: Path) -> None:
     main, task, base = _merged_task(tmp_path)
     git(main, "worktree", "lock", str(task))
