@@ -130,7 +130,7 @@
   "tests/test_hook_chain.py": 16666,
   "tests/test_hook_setup.py": 33439,
   "tests/test_hook_skip.py": 6623,
-  "tests/test_hook_work.py": 106673,
+  "tests/test_hook_work.py": 86192,
   "tests/test_hot_path_languages.py": 160425,
   "tests/test_hot_paths.py": 278088,
   "tests/test_hot_paths_reviewer_inputs.py": 238172,
