@@ -1,6 +1,6 @@
 # Cleanup removes merged, clean, idle worktrees by itself
 
-Status: Ready
+Status: Complete
 Follow-up: None — causes 1 to 4 and the base branch half of cause 5 are fixed here; the 24-hour window stays by the Proposal row; the parked tidy branch is a separate decision, named under Repository context.
 
 ## Outcome + scope
@@ -10,7 +10,7 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1132, read in full; the task owner's message 1, the brief, read in full; the task owner's message 2, read in full; the task owner's message 3, read in full; the task owner's message 4, read in full; the common builder rules file that message 1 binds, read in full
+Sources: hard-eng issue #1132, read in full; the task owner's message 1, the brief, read in full; the task owner's message 2, read in full; the task owner's message 3, read in full; the task owner's message 4, read in full; the common builder rules file that message 1 binds, read in full; the output of the two `challenge --local` rounds of this change, read in full
 Reviewer: round 1: a second reader read the sources and the plan at 597ef6788 and returned Not ready, 13 items, all plan text; repaired at 6431d67be. Round 2: the closing reader on the change returned Not ready, 6 items, all repaired at fa05bcf3e; the task owner checked the repair diff and found all 6 repaired (message 4).
 Deliverables: None
 Review declined: the background start runs the script of the checkout that ran ship, so a coordinator with an old shipping base can read another policy than the task .hooks/update_runner.py:974 .hooks/gate_runner.py:60 tests/test_worktree_background.py:98 :: both checkouts are one repository that shares the origin and the default branch, a base migration is a rare one-off, and the tidy only keeps more when a base is missing
@@ -62,6 +62,16 @@ Review declined: a second scratch repository is made when the merge proof needs 
 - Task owner's message 1, the order of gates: In scope — The Complete check runs with `--base origin/develop` after the focused tests, the static gates through `check`, one `challenge --local` round and one closing round
 - Task owner's message 1, hand back at about 60 commits: In scope — The builder hands back at about 60 commits
 - Task owner's message 1, the report contents: In scope — The report names head, commit count, each test and check, hook counts before and after, and what was not checked
+- Challenge round 1, `git cherry` skips merge commits: In scope — An edit made in a merge commit keeps the worktree
+- Challenge rounds 1 and 2, the forge destination: In scope — A pull request merged only into another branch keeps the worktree, and branch deletion asks about the base alone
+- Challenge round 2, a detached head: In scope — A detached worktree at the head of a merged pull request is removed
+- Challenge round 1, open files: In scope — A process that holds a file open keeps the worktree
+- Challenge round 1, rescue refs and reftable storage: In scope — A removed worktree leaves a rescue ref, and a repository with reftable storage keeps every worktree
+- Challenge rounds 1 and 2, submodule logs, stashes and names: In scope — A submodule commit that only its log names, or a stash in a deinitialized submodule, keeps the worktree
+- Challenge round 1, the explicit cleanup step: In scope — Ship cleanup forces the removal only for a worktree with submodules
+- Challenge round 1, the tidy start and its log: In scope — The tidy starts when the proof of a sent merge is still pending, and its log stays outside the checkout
+- Challenge round 1, status reads and a Next.js build folder: In scope — A Next.js build folder, a name that Git quotes, and the index read of a kept worktree
+- Challenge round 1, images in the unattended sweep: In scope — The sweep that runs with no ship step plans no image removal
 
 ## Repository context
 
@@ -78,36 +88,46 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] A worktree with no commits of its own is removed when it is idle and clean → `tests/test_worktree_merged.py::test_a_worktree_with_no_own_commits_is_removed`
-- [ ] A detached worktree whose commit a long-lived branch holds is removed → `tests/test_worktree_merged.py::test_a_detached_merged_worktree_is_removed`
-- [ ] A squash merged branch, or a rebase merged branch whose patch a conflict changed, is removed → `tests/test_worktree_merged.py::test_a_squash_merged_branch_is_removed`, `tests/test_worktree_forge.py::test_a_conflict_changed_rebase_merge_is_removed`
-- [ ] A rebase merged branch is removed → `tests/test_worktree_merged.py::test_a_rebase_merged_branch_is_removed`
-- [ ] A branch merged into the integration branch or the default branch is removed (long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_branch_merged_into_the_integration_branch_is_removed`, `tests/test_worktree_merged.py::test_a_branch_merged_into_the_default_branch_is_removed`
-- [ ] A branch whose merged pull request head equals HEAD is removed on GitHub and on GitLab (common rules: 'Test rows cover each language and forge the rule applies to') → `tests/test_worktree_forge.py::test_a_branch_whose_merged_pull_request_head_equals_head_is_removed`, `tests/test_worktree_forge.py::test_a_gitlab_merge_request_whose_head_equals_head_removes_the_worktree`
-- [ ] A branch with work that no long-lived branch holds stays (long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_branch_with_unmerged_work_stays`
-- [ ] A worktree on a long-lived branch, in a paused rebase, or whose HEAD log names commits that nothing holds stays (Proposal row: safety of the wider merged test; long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_worktree_on_a_long_lived_branch_stays`, `tests/test_worktree_merged.py::test_a_worktree_in_a_paused_rebase_stays`, `tests/test_worktree_merged.py::test_commits_that_only_the_head_log_names_keep_the_worktree`, `tests/test_worktree_merged.py::test_log_commits_that_a_long_lived_branch_holds_do_not_keep_the_worktree`
-- [ ] A worktree that holds only regenerable ignored folders is removed (common rules: 'Test rows cover each language and forge the rule applies to') → `tests/test_worktree_ignored.py::test_a_worktree_with_only_regenerable_folders_is_removed`, one case for each form the code reads: `[node]`, `[python-venv]`, `[python-bytecode]`, `[dart-tool]`, `[flutter-build]`, `[gradle]`, `[rust-target]`, `[pods]`, `[composer-vendor]`, `[cache-tag]`, `[gate-report]`
-- [ ] An ignored file equal to the main checkout's copy does not keep the worktree → `tests/test_worktree_ignored.py::test_an_env_copy_equal_to_the_main_checkout_is_removed`
-- [ ] An unknown ignored file keeps the worktree and the output names it → `tests/test_worktree_ignored.py::test_an_unknown_ignored_file_keeps_the_worktree_and_is_named`
-- [ ] A cache-named folder with no manifest or cache tag beside it keeps the worktree (brief scope 2: 'read the forms from the project's own manifests and tools where you can, never a project-specific list') → `tests/test_worktree_ignored.py::test_a_cache_named_folder_without_its_manifest_stays`
-- [ ] A file Hard Eng placed does not keep the worktree (#1132 Proposal 2: 'regenerable caches and Hard Eng's own files never count') → `tests/test_worktree_ignored.py::test_a_file_hard_eng_placed_does_not_keep_the_worktree`
-- [ ] A clean submodule worktree is removed, forced only after a fresh status check → `tests/test_worktree_submodules.py::test_a_clean_submodule_worktree_is_removed`
-- [ ] A submodule with work, or work that appears after the plan, keeps the worktree → `tests/test_worktree_submodules.py::test_a_submodule_with_work_keeps_the_worktree`, `tests/test_worktree_submodules.py::test_work_that_appears_after_the_plan_keeps_the_worktree`
-- [ ] Uncommitted work, a running process, a recent session or a lock keeps the worktree (recent: 24 hours, Proposal row '#1132 cause 5, the 24-hour idle window') → `tests/test_worktree_cleanup.py::test_uncommitted_work_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_running_process_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_recent_session_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_locked_worktree_stays`
-- [ ] The plan prints what stayed and why → `tests/test_worktree_cleanup.py::test_the_plan_names_what_stayed_and_why`
-- [ ] Ship merge starts the tidy in the background, and the session job runs it once a day for each repository → `tests/test_worktree_background.py::test_ship_merge_starts_the_tidy_in_the_background`, `tests/test_worktree_background.py::test_the_session_job_tidies_once_a_day`
-- [ ] Rule text and code say the same about submodules and ignored files → N/A — rule text: `tests/test_skill_links.py`, the Writing Great Skills Reader, one Claude and one Codex `tests/agent_checks.py --judge` case
-- [ ] The forge check uses the existing cached helpers and adds no network call to a hook (brief scope 1: 'use the existing forge helpers; no new network call on a hook path') → N/A — counted, not a test: the session hook count in the line 'Logic: the session hook adds no foreground work', with `gh` and `git` process starts named
-- [ ] Logic: the session hook adds no foreground work (brief scope 4: 'prove its counts do not rise') → N/A — counted, not a test: run the real SessionStart hook entry at base `491e4afc3` and at head; count process starts (`git` and `gh` named), imports, file opens, regex compiles and calls (common rules, 9 Dec, speed); pass when each head count equals its base count; the once-a-day stamp is read only inside the background job; the numbers go in the Verification evidence
-- [ ] Each plan repair is in a plan commit of its own (message 2: 'Apply all 13 repairs now, in plan commits of their own.') → N/A — process rule; the branch log shows the plan commits
-- [ ] The plan is Ready after the task owner's repair diff check (message 4: 'set the plan to Ready') → N/A — process rule; the plan Status line and the Reviewer line
-- [ ] The builder hands back with no push and no PR; the task owner ships (message 1: 'No push, no PR.') → N/A — process rule; the hand-back report shows no push
-- [ ] No file of #1100 or #1053 changes (message 1: 'Do not touch the files of two running builders') → N/A — process rule; `git diff --stat origin/develop` lists none of them
-- [ ] Each red test is in its own commit before its fix (message 1: 'each in its own commit before its fix') → N/A — process rule; the branch log shows each red commit before its fix
-- [ ] The tests build real git repositories with real worktrees and a real submodule, with no mocks of git (message 1: 'Tests build real git repositories in a temp folder, with real worktrees and a real submodule; no mocks of git.') → N/A — process rule; the test files show it, and only `lsof`, `docker` and forge answers are fixed
-- [ ] The Complete check runs with `--base origin/develop` after the focused tests, the static gates through `check`, one `challenge --local` round and one closing round (message 1: 'then the Complete check with `--base origin/develop`') → N/A — process rule; the Verification evidence names each command
-- [ ] The builder hands back at about 60 commits (message 1: 'Hand back at about 60 commits if not done.') → N/A — process rule; the report gives the commit count
-- [ ] The report names head, commit count, each test and check, hook counts before and after, and what was not checked (message 1: 'Report: head, commit count, each test and check with its result, the session hook counts before and after, and what was not checked.') → N/A — process rule; the hand-back report
+- [x] A worktree with no commits of its own is removed when it is idle and clean → `tests/test_worktree_merged.py::test_a_worktree_with_no_own_commits_is_removed`
+- [x] A detached worktree whose commit a long-lived branch holds is removed → `tests/test_worktree_merged.py::test_a_detached_merged_worktree_is_removed`
+- [x] A squash merged branch, or a rebase merged branch whose patch a conflict changed, is removed → `tests/test_worktree_merged.py::test_a_squash_merged_branch_is_removed`, `tests/test_worktree_forge.py::test_a_conflict_changed_rebase_merge_is_removed`
+- [x] A rebase merged branch is removed → `tests/test_worktree_merged.py::test_a_rebase_merged_branch_is_removed`
+- [x] A branch merged into the integration branch or the default branch is removed (long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_branch_merged_into_the_integration_branch_is_removed`, `tests/test_worktree_merged.py::test_a_branch_merged_into_the_default_branch_is_removed`
+- [x] A branch whose merged pull request head equals HEAD is removed on GitHub and on GitLab (common rules: 'Test rows cover each language and forge the rule applies to') → `tests/test_worktree_forge.py::test_a_branch_whose_merged_pull_request_head_equals_head_is_removed`, `tests/test_worktree_forge.py::test_a_gitlab_merge_request_whose_head_equals_head_removes_the_worktree`
+- [x] A branch with work that no long-lived branch holds stays (long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_branch_with_unmerged_work_stays`
+- [x] A worktree on a long-lived branch, in a paused rebase, or whose HEAD log names commits that nothing holds stays (Proposal row: safety of the wider merged test; long-lived set: Proposal row '#1132 cause 5, one base branch') → `tests/test_worktree_merged.py::test_a_worktree_on_a_long_lived_branch_stays`, `tests/test_worktree_merged.py::test_a_worktree_in_a_paused_rebase_stays`, `tests/test_worktree_merged.py::test_commits_that_only_the_head_log_names_keep_the_worktree`, `tests/test_worktree_merged.py::test_log_commits_that_a_long_lived_branch_holds_do_not_keep_the_worktree`
+- [x] A worktree that holds only regenerable ignored folders is removed (common rules: 'Test rows cover each language and forge the rule applies to') → `tests/test_worktree_ignored.py::test_a_worktree_with_only_regenerable_folders_is_removed`, one case for each form the code reads: `[node]`, `[python-venv]`, `[python-bytecode]`, `[dart-tool]`, `[flutter-build]`, `[gradle]`, `[rust-target]`, `[pods]`, `[composer-vendor]`, `[cache-tag]`, `[gate-report]`, `[next-build]`
+- [x] An ignored file equal to the main checkout's copy does not keep the worktree → `tests/test_worktree_ignored.py::test_an_env_copy_equal_to_the_main_checkout_is_removed`
+- [x] An unknown ignored file keeps the worktree and the output names it → `tests/test_worktree_ignored.py::test_an_unknown_ignored_file_keeps_the_worktree_and_is_named`
+- [x] A cache-named folder with no manifest or cache tag beside it keeps the worktree (brief scope 2: 'read the forms from the project's own manifests and tools where you can, never a project-specific list') → `tests/test_worktree_ignored.py::test_a_cache_named_folder_without_its_manifest_stays`
+- [x] A file Hard Eng placed does not keep the worktree (#1132 Proposal 2: 'regenerable caches and Hard Eng's own files never count') → `tests/test_worktree_ignored.py::test_a_file_hard_eng_placed_does_not_keep_the_worktree`
+- [x] A clean submodule worktree is removed, forced only after a fresh status check → `tests/test_worktree_submodules.py::test_a_clean_submodule_worktree_is_removed`
+- [x] A submodule with work, or work that appears after the plan, keeps the worktree → `tests/test_worktree_submodules.py::test_a_submodule_with_work_keeps_the_worktree`, `tests/test_worktree_submodules.py::test_work_that_appears_after_the_plan_keeps_the_worktree`
+- [x] Uncommitted work, a running process, a recent session or a lock keeps the worktree (recent: 24 hours, Proposal row '#1132 cause 5, the 24-hour idle window') → `tests/test_worktree_cleanup.py::test_uncommitted_work_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_running_process_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_recent_session_keeps_the_worktree`, `tests/test_worktree_cleanup.py::test_a_locked_worktree_stays`
+- [x] The plan prints what stayed and why → `tests/test_worktree_cleanup.py::test_the_plan_names_what_stayed_and_why`
+- [x] Ship merge starts the tidy in the background, and the session job runs it once a day for each repository → `tests/test_worktree_background.py::test_ship_merge_starts_the_tidy_in_the_background`, `tests/test_worktree_background.py::test_the_session_job_tidies_once_a_day`
+- [x] Rule text and code say the same about submodules and ignored files → N/A — rule text: `tests/test_skill_links.py`, the Writing Great Skills Reader, one Claude and one Codex `tests/agent_checks.py --judge` case
+- [x] The forge check uses the existing cached helpers and adds no network call to a hook (brief scope 1: 'use the existing forge helpers; no new network call on a hook path') → N/A — counted, not a test: the session hook count in the line 'Logic: the session hook adds no foreground work', with `gh` and `git` process starts named
+- [x] Logic: the session hook adds no foreground work (brief scope 4: 'prove its counts do not rise') → N/A — counted, not a test: run the real SessionStart hook entry at base `491e4afc3` and at head; count process starts (`git` and `gh` named), imports, file opens, regex compiles and calls (common rules, 9 Dec, speed); pass when each head count equals its base count; the once-a-day stamp is read only inside the background job; the numbers go in the Verification evidence
+- [x] Each plan repair is in a plan commit of its own (message 2: 'Apply all 13 repairs now, in plan commits of their own.') → N/A — process rule; the branch log shows the plan commits
+- [x] The plan is Ready after the task owner's repair diff check (message 4: 'set the plan to Ready') → N/A — process rule; the plan Status line and the Reviewer line
+- [x] The builder hands back with no push and no PR; the task owner ships (message 1: 'No push, no PR.') → N/A — process rule; the hand-back report shows no push
+- [x] No file of #1100 or #1053 changes (message 1: 'Do not touch the files of two running builders') → N/A — process rule; `git diff --stat origin/develop` lists none of them
+- [x] Each red test is in its own commit before its fix (message 1: 'each in its own commit before its fix') → N/A — process rule; the branch log shows each red commit before its fix
+- [x] The tests build real git repositories with real worktrees and a real submodule, with no mocks of git (message 1: 'Tests build real git repositories in a temp folder, with real worktrees and a real submodule; no mocks of git.') → N/A — process rule; the test files show it, and only `lsof`, `docker` and forge answers are fixed
+- [x] The Complete check runs with `--base origin/develop` after the focused tests, the static gates through `check`, one `challenge --local` round and one closing round (message 1: 'then the Complete check with `--base origin/develop`') → N/A — process rule; the Verification evidence names each command
+- [x] The builder hands back at about 60 commits (message 1: 'Hand back at about 60 commits if not done.') → N/A — process rule; the report gives the commit count
+- [x] The report names head, commit count, each test and check, hook counts before and after, and what was not checked (message 1: 'Report: head, commit count, each test and check with its result, the session hook counts before and after, and what was not checked.') → N/A — process rule; the hand-back report
+- [x] An edit made in a merge commit keeps the worktree (the challenge review: `git cherry` skips merge commits) → `tests/test_worktree_merged.py::test_an_edit_made_in_a_merge_commit_keeps_the_worktree`
+- [x] A pull request merged only into another branch keeps the worktree, and branch deletion asks about the base alone → `tests/test_worktree_forge.py::test_a_pull_request_merged_into_the_update_branch_keeps_the_worktree`, `tests/test_worktree_forge.py::test_a_pull_request_merged_into_the_default_branch_alone_keeps_the_branch`
+- [x] A detached worktree at the head of a merged pull request is removed (GitHub is asked by the commit; GitLab is not asked) → `tests/test_worktree_forge.py::test_a_detached_worktree_whose_head_is_the_head_of_a_merged_pull_request_is_removed`
+- [x] A process that holds a file open keeps the worktree → `tests/test_worktree_cleanup.py::test_a_process_that_holds_a_file_open_keeps_the_worktree`
+- [x] A removed worktree leaves a rescue ref, and a repository with reftable storage keeps every worktree → `tests/test_worktree_merged.py::test_a_removed_worktree_leaves_a_rescue_ref_for_its_commit`, `tests/test_worktree_merged.py::test_a_repository_with_reftable_storage_keeps_every_worktree`
+- [x] A submodule commit that only its log names, or a stash in a deinitialized submodule, keeps the worktree → `tests/test_worktree_submodules.py::test_a_submodule_commit_that_only_its_log_names_keeps_the_worktree`, `tests/test_worktree_submodules.py::test_a_deinitialized_submodule_that_keeps_a_stash_keeps_the_worktree`
+- [x] Ship cleanup forces the removal only for a worktree with submodules → `tests/test_ship_cleanup.py::test_cleanup_forces_the_removal_only_for_a_worktree_with_submodules`
+- [x] The tidy starts when the proof of a sent merge is still pending, and its log stays outside the checkout → `tests/test_worktree_background.py::test_ship_merge_starts_the_tidy_when_the_proof_of_the_merge_is_still_pending`, `tests/test_worktree_background.py::test_the_background_start_leaves_the_checkout_clean`, `tests/test_worktree_background.py::test_the_result_line_of_a_started_tidy_names_the_log_that_it_wrote`
+- [x] A Next.js build folder, a name that Git quotes, and the index read of a kept worktree → `tests/test_worktree_ignored.py::test_a_worktree_with_only_regenerable_folders_is_removed[next-build]`, `tests/test_worktree_ignored.py::test_an_equal_copy_whose_name_git_quotes_is_removed`, `tests/test_worktree_ignored.py::test_reading_the_plan_does_not_rewrite_the_index_of_a_kept_worktree`
+- [x] The sweep that runs with no ship step plans no image removal → `tests/test_worktree_cleanup.py::test_the_unattended_sweep_plans_no_image_removal`
 
 ## Baseline + execution
 
@@ -125,12 +145,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Head 946f44057 (hooks tree 0a08a0d07), 61 commits over base 491e4afc3, 24 of them red-test commits that come before their fixes. Focused tests: 77 test files, 2717 passed (`pytest -n 4`, 14 min 51 s, exit 0). `check --base origin/develop --quick` passed format, lint, annotations, types, shipped-format, shipped-focused-tests and secrets-files. `check --base origin/develop --static` passed complexity, duplicates, declarations, dead-code and security (Semgrep with the performance and python rule sets on the changed hook files, 0 findings). Agent case `cleanup-worktree-rules` with `--judge`: Claude PASS, Codex PASS. The Writing Great Skills Reader read `cleanup.md` before the challenge rounds; its findings were reworded, and it did not run again on the later additions. Challenge: round 1 returned findings, which were repaired or declined above with `Review declined` lines; the closing round returned 3 findings, all repaired. Session hook counts, real `session claude` entry in sealed copies with the update spawn stubbed, head 946f44057 against base 491e4afc3: warm, not installed: git 1, ps 1, gh 0, imports 47, file opens 40, regex compiles 37 on both sides; warm, installed: git 3, ps 1, gh 0, update spawn 1, imports 68, file opens 60, regex compiles 43 on both sides; calls 5353 to 5511 at head against 5385 to 5515 at base. Not checked: a real-project comparison; a real GitLab reply; the daily tidy for a project whose update is blocked, locked or stopped; `lsof` sees working folders and open files of the processes of this user only.
 E2E: N/A — agent tool command with no user journey; the tests build real git repositories with real worktrees and a real submodule.
-Real service: Required — GitHub, through `gh`: one read-only merged pull request list call on the public Hard Eng repository, sent as the changed forge helper sends it (no base filter); before Complete, compare the reply with the fake in each field the code reads, such as the head commit, the base name and the merged state; the GitLab request and the code that reads its reply do not change.
+Real service: Passed — GitHub, through `gh`: one read-only call, `gh pr list --repo sgaabdu4/hard-eng --state merged --head <a merged branch> --json headRefOid,baseRefName`, as the helper sends it (no base filter). The reply was `[{"baseRefName":"develop","headRefOid":"513cdeb0155375ca668703d9356d44d9c87518a7"}]`, and a branch with no merged pull request gave `[]`. Both field names and their string types match the fake. The detached-head request uses `--search <commit>` with the same fields and was not sent to GitHub. The GitLab request and the code that reads its reply do not change.
 AI calls: N/A — the change adds no AI call.
-Retro: Pending
+Retro: N/A — a builder hand-back; the task owner runs the task-end retro when it ships
 
 Delivery target: Merge
 Delivery: Pending — required remote proof (by the task owner).
