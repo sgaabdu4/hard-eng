@@ -17,6 +17,7 @@ from gate_config import BASE_FIRST, SOURCE_FILE
 
 RESULT_FILE = ".hard-eng/update-result.txt"
 LOG_FILE = ".hard-eng/update.log"
+TIDY_LOG = "hard-eng-tidy.log"
 FAILURE_FILE = ".hard-eng/update-failure.json"
 LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
 UPDATE_BRANCH = "hard-eng/update"
@@ -967,7 +968,7 @@ def start_update(root: Path) -> str:
 
 def start_tidy(root: Path) -> None:
     """Start the tidy of merged worktrees detached, so the command that asks for it never waits on it."""
-    log = lock_file(root).with_name("hard-eng-tidy.log")
+    log = lock_file(root).with_name(TIDY_LOG)
     with log.open("a") as output:
         subprocess.Popen(
             [sys.executable, str(Path(__file__).with_name("hard-eng.py")), "tidy"],

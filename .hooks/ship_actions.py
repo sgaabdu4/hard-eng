@@ -875,10 +875,12 @@ def run(
         print(shipment.rule_note)
     bypassed = shipment.review_bypass
     if stage == "merge" and not landed:
-        shipment = merge(target, plan_path, shipment, shipment.method)
         from update_runner import start_tidy
 
-        start_tidy(target)
+        try:
+            shipment = merge(target, plan_path, shipment, shipment.method)
+        finally:
+            start_tidy(target)
     if stage == "cleanup":
         cleanup(coordinator, shipment)
     revision = shipment.merged_sha or shipment.head_sha

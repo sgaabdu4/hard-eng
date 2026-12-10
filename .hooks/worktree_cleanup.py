@@ -307,6 +307,9 @@ def plan_tidy(
     stays = [Path(record["worktree"]) for record in records]
     pinned = set(used)
     busy = busy_folders(run) if others else []
+    plain = not others or run(
+        ["git", "config", "--get", "extensions.refstorage"], coordinator
+    ).out.strip() in {"", "files"}
     scratch = Scratch(coordinator)
     moment = now or time.time()
     judge = Judge(
@@ -320,6 +323,9 @@ def plan_tidy(
     )
     for record in others:
         path = Path(record["worktree"])
+        if not plain:
+            kept.append(f"{path}: its reflog is not a plain file (reftable storage)")
+            continue
         if busy is None:
             kept.append(f"{path}: `lsof` gave no answer, so its use is unknown")
             continue
