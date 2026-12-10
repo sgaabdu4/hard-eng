@@ -203,6 +203,18 @@ def module_work(cwd: Path, scope: tuple[str, ...], recorded: str) -> bool:
     )
 
 
+def module_name(target: Path, path: str) -> str:
+    """The name that Git keeps the submodule at `path` under, which `.gitmodules` lists and which can differ from the path."""
+    listed = git(
+        target, "config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"
+    )
+    for line in listed.splitlines():
+        key, _, value = line.partition(" ")
+        if value == path:
+            return key.removeprefix("submodule.").removesuffix(".path")
+    return path
+
+
 def submodule_work(target: Path) -> list[str]:
     """Each submodule that holds work no remote has: a moved commit, a local or logged commit, a stash, or untracked or ignored files, whether it is initialized or only kept in the module folder. A shallow clone has no remote ref for the recorded commit, so that commit is not tested against the remotes."""
     kept = []
@@ -213,7 +225,12 @@ def submodule_work(target: Path) -> list[str]:
         state, recorded, path = found[1], found[2], found[3]
         if state == "-":
             kept_folder = Path(
-                git(target, "rev-parse", "--git-path", f"modules/{path}").strip()
+                git(
+                    target,
+                    "rev-parse",
+                    "--git-path",
+                    f"modules/{module_name(target, path)}",
+                ).strip()
             )
             folder = kept_folder if kept_folder.is_absolute() else target / kept_folder
             if (folder / "HEAD").is_file() and module_work(
