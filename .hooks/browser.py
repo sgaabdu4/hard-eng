@@ -172,7 +172,7 @@ const fixed = [...document.body.querySelectorAll("*")].flatMap((element) => {
   const inside = box.left >= -1 && box.top >= -1 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1;
   return style.position === "fixed" && box.width && box.height && inside ? [{ element, style, box }] : [];
 });
-window.hardEngMoved = fixed.map(({ element }) => [element, element.getAttribute("style")]);
+window.hardEngMoved = fixed.map(({ element }) => [element, element.hasAttribute("style") ? element.style.cssText : null]);
 for (const { element, style, box } of fixed) {
   const atBottom = style.top === "auto" || box.top + box.height / 2 > innerHeight / 2;
   Object.assign(element.style, {
@@ -234,7 +234,7 @@ return unread(document);
 
 DOCUMENT_STATE = "[document.contentType, window.hardEngMasked === true]"
 AFTER_CAPTURE = (
-    "(window.hardEngMoved || []).splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : element.setAttribute('style', style));"
+    "window.hardEngMoved.splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : (element.style.cssText = style));"
     "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])"
 )
 
