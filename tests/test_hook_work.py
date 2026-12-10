@@ -404,34 +404,41 @@ def test_a_crash_of_the_head_shows_the_last_line_of_its_traceback(
     ), lines
 
 
-def test_a_head_that_crashes_where_the_base_exits_normally_with_the_same_status_gets_no_verdict(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    crash_on_stop = (
-        "if __import__('sys').argv[1:2] == ['stop']: raise RuntimeError('boom')"
-    )
-    source, base, head = hooks_repository(
-        tmp_path, crash_on_stop, exit_code=1, base_exit_code=1
-    )
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
-    )
-    assert verdicts(lines) == {}, lines
-    assert any(
-        line.startswith("stop: no verdict, the outcomes differ") for line in lines
-    ), lines
-    assert "  head output ends: RuntimeError: boom" in lines, lines
+STOP_ONLY = "if __import__('sys').argv[1:2] == ['stop']: "
+TRACEBACK_REASON = "Traceback (most recent call last):\\nAttributeError: boom"
 
 
-def test_a_crash_that_the_stop_reports_in_its_block_reason_gets_no_verdict(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("body", "failing", "last_line"),
+    [
+        (STOP_ONLY + "raise RuntimeError('boom')", True, "RuntimeError: boom"),
+        (
+            STOP_ONLY + "print('CHECK progress'); raise RuntimeError('boom')",
+            True,
+            "RuntimeError: boom",
+        ),
+        (
+            f"global REASON; REASON = '{TRACEBACK_REASON}'",
+            False,
+            "AttributeError: boom",
+        ),
+    ],
+    ids=["exit-1", "progress-first", "block-reason"],
+)
+def test_a_head_that_crashes_where_the_base_ends_the_same_way_gets_no_verdict(
+    body: str,
+    failing: bool,
+    last_line: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    reason = "Traceback (most recent call last):\\nAttributeError: boom"
     source, base, head = hooks_repository(
         tmp_path,
-        f"global REASON; REASON = '{reason}'",
-        block=True,
-        base_block=True,
+        body,
+        exit_code=int(failing),
+        block=not failing,
+        base_exit_code=int(failing),
+        base_block=not failing,
     )
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
@@ -440,23 +447,7 @@ def test_a_crash_that_the_stop_reports_in_its_block_reason_gets_no_verdict(
     assert any(
         line.startswith("stop: no verdict, the outcomes differ") for line in lines
     ), lines
-    assert "  head output ends: AttributeError: boom" in lines, lines
-
-
-def test_a_crash_shows_its_traceback_line_and_not_the_progress_before_it(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    crash = (
-        "if __import__('sys').argv[1:2] == ['stop']: "
-        "print('CHECK progress'); raise RuntimeError('boom')"
-    )
-    source, base, head = hooks_repository(
-        tmp_path, crash, exit_code=1, base_exit_code=1
-    )
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
-    )
-    assert "  head output ends: RuntimeError: boom" in lines, lines
+    assert f"  head output ends: {last_line}" in lines, lines
 
 
 def test_a_stop_that_finds_nothing_to_check_gets_no_verdict(
