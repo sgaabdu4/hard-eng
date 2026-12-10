@@ -91,13 +91,15 @@ def merged_by(
     run: Runner,
     scratch: Scratch,
 ) -> bool:
-    """Some long-lived branch holds every change of the head: its patches all reached it, or merging the head into it changes nothing."""
+    """Some long-lived branch holds every change of the head: its patches all reached it, or merging the head into it changes nothing; `git cherry` skips merge commits, so a head with one needs the content proof."""
     for tip in longs.tips:
         cherry = run(["git", "cherry", tip, head], root)
         if cherry.code == 0 and not any(
             line.startswith("+") for line in cherry.out.splitlines()
         ):
-            return True
+            merges = run(["git", "rev-list", "--merges", "-n1", head, "^" + tip], root)
+            if merges.code == 0 and not merges.out.strip():
+                return True
     return any(tree_holds(root, scratch(), tip, head) for tip in longs.tips)
 
 
