@@ -246,7 +246,7 @@ def _merged(judge: Judge, head: str, branch: str) -> bool:
     return judge.pull_merged is not None and judge.pull_merged(head, branch or None)
 
 
-def _removal(path: Path, run: Runner) -> list[str]:
+def removal_command(path: Path, run: Runner = run_command) -> list[str]:
     """Git refuses to remove a worktree that holds submodules; the plan forces only that case, after it has found no work in them."""
     git_dir = Path(run(["git", "rev-parse", "--absolute-git-dir"], path).out.strip())
     force = ["--force"] * _holds_submodules(path, git_dir, run)
@@ -346,7 +346,7 @@ def plan_tidy(
         actions.append(
             Action(
                 f"merged worktree {path}",
-                [*stack, _removal(path, run)],
+                [*stack, removal_command(path, run)],
                 _fresh(path, run),
             )
         )
