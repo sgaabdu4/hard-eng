@@ -496,7 +496,9 @@ def test_a_running_process_keeps_the_worktree(tmp_path: Path) -> None:
     assert why_kept(plan, task) == "a running process works in it"
 
 
-HOLD_A_FILE = "import sys; held = open(sys.argv[1]); print('open', flush=True); sys.stdin.read()"
+HOLD_A_FILE = (
+    "import sys; held = open(sys.argv[1]); print('open', flush=True); sys.stdin.read()"
+)
 
 
 def test_a_process_that_holds_a_file_open_keeps_the_worktree(tmp_path: Path) -> None:
