@@ -677,7 +677,7 @@ def test_capture_places_fixed_bars_once_at_their_edge(
         ],
     )
     assert code == 0
-    for width in (390, 1280):
+    for width in browser.WIDTHS:
         wide, height, rows, step = decode(
             tmp_path / f".hard-eng/browser/bars-{width}.png"
         )
