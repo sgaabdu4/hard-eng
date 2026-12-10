@@ -675,7 +675,10 @@ def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
     copy = push_copy(tmp_path, project, rebased)
     found = look_records.record_files(copy, rebased, project)
     assert [record["carried_from"] for _, record in found] == [old]
-    assert len([call for call in calls if call[1] == "rev-list"]) == 1
+    held = [
+        call for call in calls if call[1] == "rev-list" and "--format=%T" not in call
+    ]
+    assert len(held) == 1
 
 
 def test_the_push_copy_environment_names_the_pushed_local_ref(

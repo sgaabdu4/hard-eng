@@ -9,6 +9,7 @@ from challenge import store
 
 EQUAL_TREE = "equal-tree"
 TREE = "^{tree}"
+CHUNK = 2000
 
 
 def tree_of(root: Path, commit: str) -> str:
@@ -24,24 +25,29 @@ def tree_of(root: Path, commit: str) -> str:
 
 
 def trees_of(root: Path, commits: Iterable[str]) -> dict[str, str]:
-    """The tree id of each of these commits that git knows, from one `cat-file`."""
+    """The tree id of each of these full commit ids that git knows, from one `rev-list`; the ids go as arguments, so no pipe opens for input."""
     wanted = sorted(set(commits))
     if not wanted:
         return {}
-    done = subprocess.run(
-        ["git", "cat-file", "--batch-check"],
-        cwd=root,
-        input="".join(commit + TREE + "\n" for commit in wanted),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    rows = [line.split() for line in done.stdout.splitlines()]
-    return {
-        commit: row[0]
-        for commit, row in zip(wanted, rows, strict=False)
-        if len(row) == 3 and row[1] == "tree"
-    }
+    words: list[str] = []
+    for start in range(0, len(wanted), CHUNK):
+        words += subprocess.run(
+            [
+                "git",
+                "rev-list",
+                "--no-walk=unsorted",
+                "--ignore-missing",
+                "--format=%T",
+                "--end-of-options",
+                *wanted[start : start + CHUNK],
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.split()
+    known = dict(zip(words[1::3], words[2::3], strict=False))
+    return {commit: known[commit] for commit in wanted if commit in known}
 
 
 def tree_field(root: Path, commit: str) -> dict[str, str]:
