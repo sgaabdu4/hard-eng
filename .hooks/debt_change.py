@@ -323,7 +323,7 @@ def release_written(root: Path, base: str) -> set[str]:
 def release_lines_only(
     root: Path, base: str, new: Record, before: Record, left_out: Counter[str]
 ) -> None:
-    """In a change that holds a Hard Eng update beside other work, a gate the release did not change keeps only the base's lines it still finds."""
+    """In a change that holds a Hard Eng update, a gate the release did not change keeps only the base's lines it still finds, so the project's own edits, committed or not, add none."""
     from debt import still_found
 
     for key in unchanged_growth(root, base, new, before):

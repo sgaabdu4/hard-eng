@@ -648,7 +648,7 @@ def record(
     if beside_other_work(root, base, before, updating, new):
         print(UPDATE_ALONE)
         return 1
-    if updating and before and base is not None and not sole_update(root, base):
+    if updating and before and base is not None:
         from debt_change import release_lines_only
 
         release_lines_only(root, base, new, before, left_out)
