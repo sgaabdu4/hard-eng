@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
-from shipping import git
+from shipping import ShippingError, git
 
 COMPILED_HOOKS = "!! .hooks/__pycache__/"
 PROOF_FOLDER = "!! .hard-eng/"
@@ -18,6 +18,7 @@ OUTPUT_FOLDERS = {
     "target": ("Cargo.toml",),
     "Pods": ("Podfile",),
     "vendor": ("composer.json",),
+    ".next": ("package.json",),
 }
 
 
@@ -136,54 +137,96 @@ def checkout_work(target: Path) -> list[str]:
 
     main = Path(worktrees(target)[0]["worktree"])
     own = placed_by_hard_eng(main, target)
-    status = git(
-        target,
-        "status",
-        "--porcelain",
-        "--untracked-files=all",
-        "--ignored=matching",
-        "--ignore-submodules=none",
+    status = status_lines(
+        git(
+            target,
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--ignore-submodules=none",
+        )
     )
     folders = tuple(line for line in own if line.endswith("/"))
     reports = report_folders(main)
     kept = [
         line[3:]
-        for line in status.splitlines()
+        for line in status
         if line not in own | STACK_STATE | {COMPILED_HOOKS, PROOF_FOLDER}
         and not line.startswith(folders)
         and not (
             line.startswith(IGNORED) and loose_ignored(main, target, line[3:], reports)
         )
     ]
-    if PROOF_FOLDER in status.splitlines():
+    if PROOF_FOLDER in status:
         kept += other_proof_files(target)
     for folder in folders:
         kept += changed_copies(main, target, folder[3:])
     return kept
 
 
-SUBMODULE_STATUS = re.compile(r"^(.)[0-9a-f]+ (.+?)(?: \(.*\))?$")
+def status_lines(status: str) -> list[str]:
+    """The entries of `git status --porcelain -z`, with the old name that follows a rename or copy dropped; the paths come unquoted."""
+    entries = iter(status.split("\0"))
+    lines = []
+    for entry in entries:
+        if entry[:1] in "RC" or entry[1:2] in "RC":
+            next(entries, "")
+        if entry:
+            lines.append(entry)
+    return lines
+
+
+SUBMODULE_STATUS = re.compile(r"^(.)([0-9a-f]+) (.+?)(?: \(.*\))?$")
+
+
+def module_work(cwd: Path, scope: tuple[str, ...], recorded: str) -> bool:
+    """A module repository holds a commit that a branch or its log names and no remote branch and not the recorded commit holds, or a stash."""
+    try:
+        git(cwd, *scope, "rev-parse", "--verify", "--quiet", f"{recorded}^{{commit}}")
+        held = [recorded]
+    except ShippingError:
+        held = []
+    return bool(
+        git(
+            cwd, *scope, "rev-list", "--branches", "--reflog", "--not", "--remotes", *held
+        ).strip()
+        or git(cwd, *scope, "stash", "list").strip()
+    )
 
 
 def submodule_work(target: Path) -> list[str]:
-    """Each initialized submodule that holds work no remote has: a moved commit, a local branch commit, a stash, or untracked or ignored files. A shallow clone has no remote ref for the recorded commit, so that commit is not tested against the remotes."""
+    """Each submodule that holds work no remote has: a moved commit, a local or logged commit, a stash, or untracked or ignored files, whether it is initialized or only kept in the module folder. A shallow clone has no remote ref for the recorded commit, so that commit is not tested against the remotes."""
     kept = []
     for line in git(target, "submodule", "status", "--recursive").splitlines():
         found = SUBMODULE_STATUS.match(line)
-        if found is None or found[1] == "-":
+        if found is None:
             continue
-        inner = target / found[2]
+        state, recorded, path = found[1], found[2], found[3]
+        if state == "-":
+            kept_folder = Path(
+                git(target, "rev-parse", "--git-path", f"modules/{path}").strip()
+            )
+            folder = kept_folder if kept_folder.is_absolute() else target / kept_folder
+            if (folder / "HEAD").is_file() and module_work(
+                target, ("--git-dir", str(folder)), recorded
+            ):
+                kept.append(path)
+            continue
+        inner = target / path
         if (
-            found[1] != " "
-            or git(inner, "rev-list", "--branches", "--not", "--remotes").strip()
-            or git(inner, "stash", "list").strip()
+            state != " "
+            or module_work(inner, (), recorded)
             or git(
                 inner,
+                "--no-optional-locks",
                 "status",
                 "--porcelain",
                 "--untracked-files=all",
                 "--ignored=matching",
             ).strip()
         ):
-            kept.append(found[2])
+            kept.append(path)
     return kept
