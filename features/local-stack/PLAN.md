@@ -119,7 +119,7 @@ Authority: "feel free to use opsu 5.5 as subagents etc and then let's get this a
 - [x] A local stack gets its own local Supabase entry, and a local Appwrite stack gets an entry that starts its MCP mode → `tests/test_mcp_environment_targets.py::test_a_local_stack_gets_its_own_local_supabase_entry` + `tests/test_mcp_environment_targets.py::test_a_local_appwrite_stack_gets_an_entry_that_starts_its_mcp_mode`
 - [x] The Appwrite MCP mode hands the owner-only key to the pinned server → `tests/test_local_stack_setup.py::test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server`
 - [x] Pins behind the cutoff fail with one step each, and pins at or past it pass (#913 fix 3, built in the CI hygiene work) → `tests/test_source_pins.py::test_pins_behind_the_cutoff_fail_with_one_step_each_and_pins_at_or_past_it_pass`
-- [x] The bump job moves a submodule pin and the locked Marionette entry only (#913 fix 3 names pinned MCP packages; Marionette is the only one moved, see the Proposal row) → `tests/test_source_pins.py::test_the_bump_job_moves_a_submodule_pin_and_the_locked_marionette_entry_only`
+- [x] The bump job moves a submodule pin and the locked Marionette entry only (#913 fix 3 names pinned MCP packages; Marionette is the only one moved, see the Proposal row) → `tests/test_source_pins.py::test_the_bump_command_moves_a_submodule_pin_and_the_locked_marionette_entry_only`
 
 ## Baseline + execution
 

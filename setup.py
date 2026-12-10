@@ -844,7 +844,7 @@ def plan_install(
     biome_ignores_hooks(root, changes)
     from ci_setup import configure_github_ci
 
-    configure_github_ci(root, SOURCE, config, changes)
+    retired += configure_github_ci(root, SOURCE, config, changes)
     configure_workflows(root, config)
     configure_shellcheck(root, config, tuple(retired), changes)
     configure_deployment(root, config)

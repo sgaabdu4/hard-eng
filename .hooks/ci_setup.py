@@ -973,28 +973,26 @@ GATES_FILE = "hard-eng.gates.json"
 
 def configure_github_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
-) -> None:
+) -> list[str]:
     from local_stack_setup import plan_local_stack
 
     plan_local_stack(root, changes)
     if forge.detect_forge(root) == "gitlab":
         gitlab_ci.configure_gitlab_ci(root, config, changes)
-        return
+        return []
     workflow = ".github/workflows/hard-eng.yml"
     configure_ci(root, source, config, changes)
     if workflow in changes:
         add_workflow_checks(config)
-    if workflow in changes or (root / workflow).is_file():
-        from dependency_bump import write_bump_workflow
-
-        write_bump_workflow(root, source, config, changes)
     if (
         workflow not in changes
         and not (root / workflow).is_file()
         and not project_workflows(root)
     ):
-        return
+        return []
     # This workflow removes the Claude footer that the cloud GitHub proxy adds to PR bodies, and checks the PR text.
     content = (source / PR_TEXT).read_text()
     if not (root / PR_TEXT).is_file() or (root / PR_TEXT).read_text() != content:
         changes[PR_TEXT] = content
+    old = ".github/workflows/hard-eng-bump.yml"
+    return [old] if (root / old).is_file() else []
