@@ -695,7 +695,13 @@ def recorded_schedules(
             return added_schedule(new, before)
         added = sum(growth(new, before).values())
         return counted_schedules(head or new, before, True, added)[0]
-    if before is not None and base is not None and no_change(root, base):
+    from debt_change import dependency_bump
+
+    if (
+        before is not None
+        and base is not None
+        and (no_change(root, base) or dependency_bump(root, base))
+    ):
         return before.schedules
     if before is not None:
         return before.counted()
@@ -901,7 +907,7 @@ def update_problems(
 
 def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
-    from debt_change import refuse_new_debt
+    from debt_change import dependency_bump, refuse_new_debt
 
     current = load_record(root)
     if current is None:
@@ -921,7 +927,10 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     grown = growth(current, before)
     if not grown and not (full and schedule_problems(current, before)):
         return []
-    if not grown and no_change(root, base):
+    if not grown and (
+        no_change(root, base)
+        or (current.schedules == before.schedules and dependency_bump(root, base))
+    ):
         return []
     if updating:
         return update_problems(root, base, current, before, full)

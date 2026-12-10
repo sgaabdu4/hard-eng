@@ -68,6 +68,15 @@ def recording_base(
     return before, updating
 
 
+def dependency_bump(root: Path, base: str) -> bool:
+    """A change that moves only dependency versions or pins keeps each schedule and owes no tenth, as a sole Hard Eng update does."""
+    from change_size import bump_only
+    from plans import _git_output
+
+    names = _git_output(root, "diff", "--name-only", "--no-renames", base, "--")
+    return bump_only(root, base, set(names.splitlines()) - {DEBT_FILE})
+
+
 def local_base_branch(root: Path) -> str:
     """The local branch that `default_branch_point` took the base from; empty when it is not a local branch."""
     from plans import _git_output, release_references
