@@ -245,7 +245,7 @@ def process_starts(monkeypatch: pytest.MonkeyPatch, root: Path) -> int:
 
 @pytest.mark.parametrize(
     ("state", "expected"),
-    [("committed", 23), ("uncommitted", 23), ("update", 20)],
+    [("committed", 23), ("uncommitted", 23), ("update", 19)],
 )
 def test_the_plan_rule_starts_no_more_processes_than_before_for_an_installed_path(
     release: tuple[Path, Path, str],
