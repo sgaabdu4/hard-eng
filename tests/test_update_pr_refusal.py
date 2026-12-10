@@ -67,7 +67,7 @@ def test_update_pr_refuses_a_tip_that_the_older_gates_rule_rejects(
     assert update_pr.publish(target) == 1
     printed = capsys.readouterr().out
     assert "secrets-files requires native" in printed
-    assert f"Fix its checks on branch {update_runner.UPDATE_BRANCH}" in printed
+    assert BASE_FIRST in printed
 
 
 NO_NEWER_RELEASE = """
@@ -450,6 +450,8 @@ def test_update_pr_refuses_to_push_an_update_tip_its_release_cannot_load(
     assert RULE_TEXT in printed
     on_branch = f"Fix its checks on branch {update_runner.UPDATE_BRANCH}"
     assert (on_branch in printed, BASE_FIRST in printed) == (recorded, not recorded)
+    worktree = f"git worktree add {target.parent / (target.name + '-hard-eng-update')}"
+    assert (worktree in printed) is recorded
     assert git(remote, "branch", "--list", update_runner.UPDATE_BRANCH) == ""
 
 

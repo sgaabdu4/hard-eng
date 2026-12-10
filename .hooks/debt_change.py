@@ -13,10 +13,10 @@ from debt import (
     sole_update,
     update_change,
 )
-from gate_config import DEBT_FILE, SOURCE_FILE
+from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE
 
 RECEIVED_MARK = f"HE-DEBT-SHRINK-ONLY: this merge brings a {DEBT_FILE} that still waits for {ADOPT} on the branch it came from; record it there first, then merge again"
-UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it"
+UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it. If the update alone cannot pass its checks: {BASE_FIRST}"
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 

@@ -13,7 +13,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TextIO
 
-from gate_config import SOURCE_FILE
+from gate_config import BASE_FIRST, SOURCE_FILE
 
 RESULT_FILE = ".hard-eng/update-result.txt"
 LOG_FILE = ".hard-eng/update.log"
@@ -419,8 +419,7 @@ def remember_failure(root: Path, attempt: str, error: Exception) -> None:
 def failed_update(error: Exception | str) -> str:
     cause, start, note = str(error).partition("This checkout")
     return (
-        f"Hard Eng update failed: {cause.strip().rstrip('.')}. Fix that cause first. A fix in tracked files "
-        "goes on the base branch as its own commit, since the update is built from it. "
+        f"Hard Eng update failed: {cause.strip().rstrip('.')}. Fix that cause first. {BASE_FIRST} "
         "Cause outside repo → tell user. Installed gates still apply."
         + (f" {start}{note}" if start else "")
     )
