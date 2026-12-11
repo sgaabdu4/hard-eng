@@ -329,3 +329,22 @@ def test_a_read_whose_copy_is_at_the_given_branch_point_does_not_count(
     git(project, "update-ref", "refs/remotes/origin/main", f"{point}~1")
     head = git(project, "rev-parse", "HEAD")
     assert look_passes.counted(project, head, point, [old]) == 0
+
+
+def test_a_release_head_reads_its_history_trees_once(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images, _ = read_on_feature(tmp_path, project)
+    landed(project, "release")
+    unsent_log(tmp_path, 2, good_answer(2))
+    walks: list[object] = []
+    real: Callable[..., object] = subprocess.run
+
+    def counting(args: object, *rest: object, **keywords: object) -> object:
+        if isinstance(args, list) and args[1:3] == ["log", "--format=%T"]:
+            walks.append(args)
+        return real(args, *rest, **keywords)
+
+    monkeypatch.setattr(subprocess, "run", counting)
+    run_look(project, "claude", images)
+    assert len(walks) == 1
