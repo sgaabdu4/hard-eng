@@ -113,7 +113,15 @@ def test_the_quick_check_hands_the_text_that_the_token_rules_hold_to_the_faint_t
         base: Path, candidates: dict[str, list[tuple[int, str]]], texts: dict[str, str]
     ) -> list[str]:
         seen.append(set(texts))
-        return original(base, candidates, texts)
+        read = Path.read_text
+
+        def refusing(self: Path, *args: Any, **named: Any) -> str:
+            assert self.name != "Card.tsx"
+            return read(self, *args, **named)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_text", refusing)
+            return original(base, candidates, texts)
 
     monkeypatch.setattr(ui_audit_rules, "design_hits", spy)
     validate_suppressions(root, "HEAD")
