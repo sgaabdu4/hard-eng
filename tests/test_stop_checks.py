@@ -829,3 +829,20 @@ def test_a_stop_with_no_new_edit_after_a_failing_check_reuses_its_gate_findings(
     (repository / "work.py").write_text("value = 2\n")
     agent_hooks.completion(repository, payload)
     assert runs.read_text().count("run") == (2 if kept else 3)
+
+
+def test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again(
+    repository: Path,
+) -> None:
+    failing = "FAIL lint (exit 1; elapsed 0.1s; limit 600s per command) @ ."
+    runs = install_check(repository, f"print({failing!r})\nraise SystemExit(1)\n")
+    payload: JsonObject = {"session_id": "rerun"}
+    assert agent_hooks.record_session(repository, payload)
+    (repository / "work.py").write_text("value = 1\n")
+    agent_hooks.completion(repository, payload)
+    kept = agent_hooks.completion(repository, payload)
+    with process_group.check_lock_file(repository):
+        pass
+    agent_hooks.completion(repository, payload)
+    assert runs.read_text().count("run") == 2
+    assert "`python3 .hooks/hard-eng.py check --quick`" in str(kept["reason"])
