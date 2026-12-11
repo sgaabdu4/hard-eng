@@ -104,6 +104,23 @@ def default_branch_base(root: Path) -> str:
     return committed_base(root, f"origin/{default}") if default else ""
 
 
+def recorded_default(root: Path, default: str) -> str:
+    """The base that the remote's `default` branch names; a clone with no `origin/HEAD` first fetches that branch and records it, as `git clone` does, so the debt mark reads the same policy."""
+    from plans import origin_default
+    from update_runner import fetch_base
+
+    if origin_default(root):
+        return default
+    fetch_base(root, default)
+    subprocess.run(
+        ["git", "remote", "set-head", "origin", default],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    )
+    return default_branch_base(root) or default
+
+
 def marked_branch(root: Path) -> str:
     """The branch whose PR records an update's waiting mark: the shipping base the updater opens its PR into, else the remote's default branch as this clone last saw it; the plan step makes no network call."""
     from plans import origin_default

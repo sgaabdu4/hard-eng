@@ -462,7 +462,7 @@ def lookup_failure(
 
 
 def update_base(root: Path) -> str:
-    from debt_change import default_branch_base
+    from debt_change import default_branch_base, recorded_default
 
     if base := default_branch_base(root):
         return base
@@ -488,7 +488,8 @@ def update_base(root: Path) -> str:
         raise lookup_failure(found)
     for line in found.stdout.splitlines():
         if line.startswith("ref: refs/heads/"):
-            return line.partition("\t")[0].removeprefix("ref: refs/heads/")
+            default = line.partition("\t")[0].removeprefix("ref: refs/heads/")
+            return recorded_default(root, default)
     return "main"
 
 
