@@ -787,6 +787,18 @@ def test_installed_record_steps_gain_the_skip_for_a_kept_store_once(
     assert OLD_PATH not in changes
 
 
+@pytest.mark.parametrize("shards", [None, 3])
+def test_customised_record_steps_keep_their_settings_and_gain_the_skip(
+    tmp_path: Path, shards: int | None
+) -> None:
+    current = generated(tmp_path, SOURCE, suite_config(shards))
+    custom = current.replace("hard-eng-gates-${{ runner.os }}-", "app-gates-")
+    older = custom.replace(" && steps.impact.outputs.gate_store != 'kept'", "")
+    assert older.count("app-gates-") == 3
+    project = installed(tmp_path, older)
+    assert rewritten(project, suite_config(shards)) == custom
+
+
 def test_an_installed_workflow_without_the_record_gains_it_once(
     tmp_path: Path,
 ) -> None:
