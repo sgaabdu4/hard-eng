@@ -677,3 +677,78 @@ def test_a_run_that_failed_with_a_clean_report_for_another_reason_records_nothin
     semgrep.log, semgrep.code = "Scan Status\nScan Summary\n", 0
     assert not semgrep.run(runner)
     assert semgrep.excluded() == []
+
+
+def past_the_exclude_limit(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Forty more sources that pass in a first scan, then a byte limit that their excludes pass but a short include list does not."""
+    import gate_cache
+
+    more = {f"d{number:02}.py": f"D = {number:02}\n" for number in range(40)}
+    for name, text in more.items():
+        (runner.ROOT / name).write_text(text)
+    semgrep.sources = {**SOURCES, **more}
+    assert not semgrep.run(runner)
+    monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", 300)
+
+
+def test_past_the_exclude_limit_the_scan_names_only_files_not_yet_passed(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    (runner.ROOT / "x[1].py").write_text("X = 1\n")
+    assert not semgrep.run(runner)
+    command = semgrep.scans[-1]
+    named = {name for name in semgrep.sources if f"--include=/{name}" in command}
+    assert named == {"a.py", "b.py"}
+    assert "--include=/x\\[1\\].py" in command
+    assert "--include=/rules.yml" in command
+    assert semgrep.excluded() == []
+    assert "Semgrep cache: 41 of " in capsys.readouterr().out
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+
+
+def test_past_the_exclude_limit_a_listed_name_that_is_no_file_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / "gone.py").write_text("G = 1\n")
+    subprocess.run(["git", "add", "gone.py"], cwd=runner.ROOT, check=True)
+    (runner.ROOT / "gone.py").unlink()
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert not any(part.startswith("--include") for part in semgrep.scans[-1])
+    assert semgrep.excluded() == []
+
+
+def test_past_the_exclude_limit_a_scan_with_its_own_include_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate: Gate = {**SECURITY, "command": [*SCAN[:2], "--include=*.py", *SCAN[2:]]}
+    group: Group = {"path": ".", "checks": [gate]}
+
+    def run() -> bool:
+        return runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
+
+    import gate_cache
+
+    more = {f"d{number:02}.py": f"D = {number:02}\n" for number in range(40)}
+    for name, text in more.items():
+        (runner.ROOT / name).write_text(text)
+    semgrep.sources = {**SOURCES, **more}
+    assert not run()
+    monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", 300)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not run()
+    assert [part for part in semgrep.scans[-1] if part.startswith("--include")] == [
+        "--include=*.py"
+    ]
+    assert semgrep.excluded() == []
