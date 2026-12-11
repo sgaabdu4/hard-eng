@@ -1,0 +1,60 @@
+# A cleanup fault after a time-out does not hide the time-out
+
+Status: Complete
+
+## Outcome + scope
+
+When a gate stops at its time limit and its temporary folder then fails to go, `check` reports the time-out first: the FAIL line names the time-out, the time-out note follows, and the gate times file records the time-out. The cleanup fault prints on a later line. Non-goals: a new wait for every process of the gate's group, and a change to the limit.
+
+## Sources + coverage
+
+Sources: hard-eng issue #1068, read in full (it has no comments).
+Reviewer: N/A — one source; its four suggestion points map to the lines below.
+Deliverables: None
+
+- On a time limit, stop the whole process group, wait for it to end, then remove the folder: Out — Authority: Autonomous — the owner's standing order of 10 Dec, "DO NOT OVERENGINEER"; the runner already kills the whole group and waits for its first process, and no test can force the remaining race.
+- Report the time-out first; a cleanup fault after a time-out is a second line: In scope — A cleanup fault after a time-out prints after the time-out line and its note
+- Record the time-out in the gate times file: In scope — The time-out is recorded in the gate times file though the cleanup failed
+- Test: the forced case gives the time-out line and no `Directory not empty` line in its place: In scope — A cleanup fault after a time-out prints after the time-out line and its note
+
+## Repository context
+
+Owners: `gate_runner.run_limited_gate` catches the gate's error and prints the FAIL line; `gate_times.run_not_finished` marks a time-out for the record.
+Same cause: N/A — no earlier fix of this cause.
+Single source: the one failure branch decides which error the FAIL line names.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issues; deterministic facts for agents in place of guesswork.
+
+## Acceptance + steps
+
+- [ ] A cleanup fault after a time-out prints after the time-out line and its note → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`
+- [ ] The time-out is recorded in the gate times file though the cleanup failed → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Pending
+Execution: The task owner, this session.
+
+## Risks + recovery
+
+N/A — only the failure branch of a gate changes which error it names; no gate result changes. Undo: revert the commits.
+
+## ux_reference
+
+N/A — no visible UI; a command's output changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — a command's printed lines, proved by a test of the real `check` entry.
+Real service: N/A — no outside service is called.
+AI calls: N/A — no AI call.
+Retro: Pending
+Delivery target: Merge
+Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
