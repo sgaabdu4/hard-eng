@@ -370,6 +370,32 @@ def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure
         assert git(target, "branch", "--contains", kept, "--list", "hard-eng-update-*")
 
 
+def test_the_printed_delete_refuses_a_remote_tip_that_moved_after_the_note(
+    built: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, target, remote = built
+    moved_onto_the_feature_tip(target)
+    git(target, "push", "-q", "--no-verify", "origin", BRANCH)
+    gh.pulls = [{"url": PULL, "statusCheckRollup": FAILING, "isCrossRepository": False}]
+    capsys.readouterr()
+    assert publish(target, monkeypatch) == 1
+    printed = capsys.readouterr().out
+    delete = next(command for command in STEP.findall(printed) if "--delete" in command)
+    other = other_checkout(target, remote)
+    git(other, "switch", "-q", BRANCH)
+    (other / "late.txt").write_text("late\n")
+    late = commit(other, "fix pushed after the note")
+    git(other, "push", "-q", "--no-verify", "origin", BRANCH)
+    run = subprocess.run(
+        shlex.split(delete), cwd=target, capture_output=True, text=True, check=False
+    )
+    assert run.returncode
+    assert remote_branch(remote) == late
+
+
 @pytest.mark.parametrize("forge", ["github", "gitlab"])
 @pytest.mark.parametrize("bad", [True, False], ids=["project-commits", "pure"])
 def test_a_failing_update_pr_with_project_commits_names_them_as_the_cause(
