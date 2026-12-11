@@ -32,17 +32,6 @@ def agent_browser() -> str | None:
     return shutil.which("agent-browser")
 
 
-def linked(tool: str | None) -> str:
-    """The agent-browser PATH finds, after its first run: that run points the bin entry at the native program, and a run that started on the script entry meanwhile would read the native program as a script."""
-    if tool is None:
-        raise ValueError("agent-browser is not on PATH after its install")
-    if Path(tool).resolve().suffix == ".js":
-        subprocess.run(
-            [tool, "--version"], capture_output=True, check=False, timeout=60
-        )
-    return tool
-
-
 def browsers_folder() -> Path:
     """agent-browser's own browser folder; it outlives a CI job on a self-hosted runner."""
     return Path.home() / ".agent-browser/browsers"

@@ -272,7 +272,7 @@ def ensure_tool() -> str:
     import fcntl
     from contextlib import redirect_stdout
 
-    from browser_engine import agent_browser, install_shell, linked, remove_old_browsers
+    from browser_engine import agent_browser, install_shell, remove_old_browsers
     from tool_setup import package_spec, provision_batch, shared_tool_folder
 
     stamp = shared_tool_folder() / "browser-refreshed"
@@ -293,7 +293,9 @@ def ensure_tool() -> str:
                     raise
                 provision_batch(batch, TIMEOUT, offline=True)
                 due = False
-            tool = linked(agent_browser())
+            tool = agent_browser()
+            if tool is None:
+                raise ValueError(f"{TOOL} is not on PATH after its install")
             if install_shell(TIMEOUT) or due:
                 remove_old_browsers(tool, stamp.parent)
             if due:
