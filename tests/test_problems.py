@@ -170,14 +170,16 @@ def test_the_stop_message_keeps_a_refusal_printed_after_the_problems(
 
 def test_check_prints_open_problems(
     runner: ModuleType,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configure(runner.ROOT, [gate("passes", "print('ok')")])
     failures.add_problem(runner.ROOT, "credential", "no signing key")
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-    assert runner.main() == 0
-    out = capsys.readouterr().out
+    with pytest.raises(SystemExit) as ended:
+        runner.run()
+    assert ended.value.code == 0
+    out = capfd.readouterr().out
     assert out.rstrip().endswith("1 [credential] no signing key"), out
 
 
@@ -213,7 +215,7 @@ def test_a_row_cut_short_does_not_swallow_the_next_entry(tmp_path: Path) -> None
 
 def test_check_prints_open_problems_when_it_refuses(
     runner: ModuleType,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configure(runner.ROOT, [gate("passes", "print('ok')")])
@@ -225,9 +227,13 @@ def test_check_prints_open_problems_when_it_refuses(
     monkeypatch.setattr(
         sys, "argv", ["hard-eng.py", "check", "--quick", "--base", "HEAD"]
     )
-    with pytest.raises(ValueError):
-        runner.main()
-    assert "1 [credential] no signing key" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "stderr", sys.stdout)
+    with pytest.raises(SystemExit) as ended:
+        runner.run()
+    assert ended.value.code == 1
+    out = capfd.readouterr().out
+    assert "Hard Eng: " in out
+    assert out.rstrip().endswith("1 [credential] no signing key"), out
 
 
 def test_the_continuation_stop_shows_open_problems(
