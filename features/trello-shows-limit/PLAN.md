@@ -26,9 +26,11 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faults; client threads first.
 
+Review declined: .agents/skills/trello-coordinator/scripts/trello_board/commands.py:415 tests/test_trello_board.py:438 check the captions before the first Trello request :: a dry run reads the card from Trello in any case, so with Trello down it fails either way; the check comes before every write, and the order changes no outcome.
+
 ## Acceptance + steps
 
-- [x] A move refuses a shows text over 256 characters before any Trello call → `tests/test_trello_board.py::test_a_move_refuses_a_shows_text_over_the_trello_name_limit`: failed before the fix (the dry run passed 257 characters), passes after it.
+- [x] A move refuses a shows text over 256 characters before any Trello call → `tests/test_trello_board.py::test_a_move_refuses_a_shows_text_over_the_trello_name_limit`: failed before the fix (the dry run passed 257 characters), passes after it; after review round 2 the refusal names the caption by its place, not its words, since the privacy check has not read it yet.
 
 ## Baseline + execution
 
