@@ -616,6 +616,8 @@ def run_limited_gate(
             f"FAIL {gate['name']}: {text}; "
             f"elapsed {time.monotonic() - started:.3f}s; limit {timeout:g}s per command @ {group['path']}"
         )
+        if isinstance(error, subprocess.TimeoutExpired):
+            print(gate_times.timeout_note(ROOT, group, gate, related_base))
         return True
 
 
