@@ -13,6 +13,7 @@ from test_challenge import (
     prompt_of,
     prompt_sent,
     record_of,
+    repair,
 )
 from test_challenge_host import ASKER, CODEX, asked, session
 from test_ship_review_findings import declined_plan, review_with
@@ -54,9 +55,8 @@ def test_the_reviewer_asks_which_parts_the_outcome_does_not_need(
 
 
 def next_round(branch: Path, tmp_path: Path, value: int, output: str = FINDING) -> Path:
-    """One more commit and one more review of it; the log of the reviewer program."""
-    (branch / "extra.py").write_text(f"value = {value}\n")
-    commit(branch, f"repair {value}")
+    """One more commit, a fix to the cited file, and one more review of it; the log of the reviewer program."""
+    repair(branch, value)
     log = fake_cli(tmp_path / "bin", "codex", output)
     assert challenge.challenge(branch, None, None) == 0
     return log

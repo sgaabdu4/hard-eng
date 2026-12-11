@@ -1,0 +1,35 @@
+"""A review round after new code is open for that code, not closing (#1093)."""
+
+from pathlib import Path
+
+import challenge
+from conftest import commit, git
+
+FINDINGS = "app.py:1 must fix — the value is wrong\nVERDICT: findings"
+CLOSING = "This is a closing round."
+
+
+def reviewed_with_findings(branch: Path) -> str:
+    (branch / "app.py").write_text("value = 2\n")
+    head = commit(branch, "change")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("findings", FINDINGS))
+    return point
+
+
+def test_a_round_after_new_code_is_open(branch: Path) -> None:
+    point = reviewed_with_findings(branch)
+    (branch / "extra.py").write_text("value = 5\n")
+    later = commit(branch, "new code")
+    assert CLOSING not in challenge.prompt_for(branch, point, later)
+
+
+def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> None:
+    point = reviewed_with_findings(branch)
+    (branch / "app.py").write_text("value = 3\n")
+    (branch / "tests").mkdir()
+    (branch / "tests/test_app.py").write_text("def test_value():\n    assert True\n")
+    (branch / "features/fix").mkdir(parents=True)
+    (branch / "features/fix/PLAN.md").write_text("# Fix\n")
+    later = commit(branch, "fix")
+    assert CLOSING in challenge.prompt_for(branch, point, later)
