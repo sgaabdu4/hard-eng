@@ -835,7 +835,11 @@ def test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again(
     repository: Path,
 ) -> None:
     failing = "FAIL lint (exit 1; elapsed 0.1s; limit 600s per command) @ ."
-    runs = install_check(repository, f"print({failing!r})\nraise SystemExit(1)\n")
+    used = repository.parent / "argv.txt"
+    script = f"import sys\nopen({str(used)!r}, 'w').write(' '.join(sys.argv[1:]))\n"
+    runs = install_check(
+        repository, f"{script}print({failing!r})\nraise SystemExit(1)\n"
+    )
     payload: JsonObject = {"session_id": "rerun"}
     assert agent_hooks.record_session(repository, payload)
     (repository / "work.py").write_text("value = 1\n")
@@ -845,4 +849,4 @@ def test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again(
         pass
     agent_hooks.completion(repository, payload)
     assert runs.read_text().count("run") == 2
-    assert "`python3 .hooks/hard-eng.py check --quick`" in str(kept["reason"])
+    assert f"`python3 .hooks/hard-eng.py {used.read_text()}`" in str(kept["reason"])
