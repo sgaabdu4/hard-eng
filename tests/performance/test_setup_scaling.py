@@ -9,6 +9,7 @@ import agent_hooks
 import gate_config
 import project_setup
 import pytest
+import supabase_setup
 import swift_setup
 from conftest import init
 from gate_config import GateConfig, Group
@@ -56,6 +57,23 @@ def test_a_plan_run_lists_the_repository_files_once(
     monkeypatch.setattr(gate_config, "regular_files", counted)
     installer.plan_install(installed, installer.SOURCE)
     assert listed.count(installed) == 1
+
+
+def test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spans = 0
+    scan = supabase_setup.scanned_spans
+
+    def counted(source: str, suffix: str) -> tuple[tuple[bool, int, int, bool], ...]:
+        nonlocal spans
+        spans += 1
+        return scan(source, suffix)
+
+    monkeypatch.setattr(supabase_setup, "scanned_spans", counted)
+    source = "const digits = /\\d+/g;\nexport const line = 'a\\n';\n"
+    assert not supabase_setup.uses_supabase(source, ".ts")
+    assert spans == 0
 
 
 def test_package_adaptation_reads_inventory_once(
