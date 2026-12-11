@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-Three fixes. (1) Gates that run at the same time never join their `CHECK`, `PASS`, `FAIL`, `COVERED` or `BLOCKED` lines on one line, so an agent or a log compare that reads one status per line sees every gate (#1161). (2) An update in a clone with no `origin/HEAD` reads the remote's default branch once, fetches it and records it as `origin/HEAD`, as `git clone` does, so the update base and the debt mark of a project that ships into another branch than the default name that branch; before, both took the default branch's name (#1162). (3) Pre-push and `ship` apply the same carry of a clean review across plan or docs commits that `challenge` applies, with no model call, so a plan-only commit after a clean round needs no extra `challenge` run (a false stop counted on 11 Dec). Non-goals: the text of any status line; other output that a gate's own command writes; the plan step, which stays free of network calls.
+Four fixes. (1) Gates that run at the same time never join their `CHECK`, `PASS`, `FAIL`, `COVERED` or `BLOCKED` lines on one line, so an agent or a log compare that reads one status per line sees every gate (#1161). (2) An update in a clone with no `origin/HEAD` reads the remote's default branch once, fetches it and records it as `origin/HEAD`, as `git clone` does, so the update base and the debt mark of a project that ships into another branch than the default name that branch; before, both took the default branch's name (#1162). (3) Pre-push and `ship` apply the same carry of a clean review across plan or docs commits that `challenge` applies, with no model call, so a plan-only commit after a clean round needs no extra `challenge` run (a false stop counted on 11 Dec). (4) A change that only moves dependency versions, alone or beside Markdown edits, needs no plan at push, as `check` already says; before, the push passed an explicit `Complete` stage, which turned that rule off, so a package update needed a plan, and the plan made the change big enough to need an independent review. Non-goals: the text of any status line; other output that a gate's own command writes; the plan step, which stays free of network calls.
 Journeys: N/A — no product user journey; these are agent tool commands.
 
 ## Sources + coverage
@@ -26,6 +26,7 @@ Review declined: .hooks/challenge.py:954 .hooks/challenge_carry.py:950 .hooks/pu
 - #1162, a clone with no `origin/HEAD` reads it once in the update's fetch step: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
 - #1162, the plan step makes no network call: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
 - Rebuild ledger, a plan-only commit after a clean review is refused at pre-push and needs a `challenge` run that only carries the record: In scope — A plan-only commit after a clean review passes pre-push and ship with no new review round
+- Owner, 2026-12-11: "Why does package updates do a full check? We need to do the least amount of checking. Why is there independent review done in that?": In scope — A version-only bump, alone or beside Markdown edits, needs no plan at push
 
 ## Repository context
 
@@ -44,6 +45,7 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] Gates that run at the same time print each status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base → `tests/test_update_base.py::test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base`
 - [x] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
+- [ ] A version-only bump, alone or beside Markdown edits, needs no plan at push → `tests/test_dependency_versions.py::test_a_version_only_bump_needs_no_plan_at_push`
 - [x] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
 - [x] Any line that gates running at the same time print stands on its own line, and text with no newline is kept → `tests/test_check_output_lines.py::test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines`
