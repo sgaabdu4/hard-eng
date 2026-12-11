@@ -32,6 +32,8 @@ Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faults; every change gets an open review.
 
 Review declined: .hooks/challenge_bundle.py:49 .hooks/challenge_carry.py:266 a submodule set to `ignore = all` whose pin changes in a fix-only follow-up is left out of the changed-file listing, so the round stays closing :: it needs both that submodule setting and a pin bump inside a review fix; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10).
+Review declined: .hooks/challenge.py:629 a newest review over 8,000 bytes makes the next open round focus from the branch point, so the bounded bundle may fill with older changes before the fixes :: the 8,000-byte fallback is on develop unchanged, it widens the focus instead of hiding code, and the reviewer still reads any file; a closing review that long is rare, and the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10).
+Review declined: .hooks/challenge.py:118 .hooks/challenge.py:758 `challenge --base <clean closing commit>` limits the eligible files to the range after that commit :: an explicit `--base` names a revision with its own completed review, so the caller asks for the changes after that revision only; plain `challenge`, the form that the ship steps name, takes the focus from the last open review; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10).
 
 ## Acceptance + steps
 
