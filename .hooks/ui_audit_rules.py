@@ -641,7 +641,10 @@ def design_hits(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> lis
         for name, lines in candidates.items()
         if not name.startswith(UNOWNED)
         and not is_test_path(PurePosixPath(name))
-        and any(mark in text for _, text in lines for mark in DESIGN_MARKS)
+        and any(
+            ("text-" in text and "/" in text) or any(m in text for m in DESIGN_MARKS)
+            for _, text in lines
+        )
     }
     design_file = root / "DESIGN.md"
     if not marked or not design_file.is_file():
