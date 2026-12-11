@@ -40,17 +40,21 @@ def gh(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
     return use_fake_gh(monkeypatch)
 
 
-def feature_based_update(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, list[str]]:
-    """The update commit built on two feature commits, as when the build took the feature branch's tip for the base; each project commit as `short subject`."""
-    source, target, _ = feature
+def commit_notes_and_login(target: Path) -> list[str]:
+    """Two project commits on the work branch, each as `short subject`, newest first."""
     named = []
     for name, subject in (("notes", "Add the notes page"), ("login", "Fix the login")):
         (target / f"{name}.txt").write_text(f"{name}\n")
         commit(target, subject)
         named.append(f"{git(target, 'rev-parse', '--short', 'HEAD')} {subject}")
-    newer_release(source, monkeypatch, "first update")
+    return named[::-1]
+
+
+def build_on_the_feature_tip(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch, note: str
+) -> None:
+    """The update built on the work branch's tip, as when the build took that branch for the base."""
+    newer_release(source, monkeypatch, note)
     real = update_runner.fetch_base
 
     def feature_tip(root: Path, base: str) -> str:
@@ -60,7 +64,16 @@ def feature_based_update(
     with monkeypatch.context() as build:
         build.setattr(update_runner, "fetch_base", feature_tip)
         assert update_runner.apply_update(target) == 0
-    return target, named[::-1]
+
+
+def feature_based_update(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, list[str]]:
+    """The update commit built on two feature commits, as when the build took the feature branch's tip for the base; each project commit as `short subject`."""
+    source, target, _ = feature
+    named = commit_notes_and_login(target)
+    build_on_the_feature_tip(source, target, monkeypatch, "first update")
+    return target, named
 
 
 def remote_branch(remote: Path) -> str:
@@ -82,6 +95,39 @@ def test_update_pr_refuses_an_update_branch_with_project_commits_under_its_updat
         assert f"\n  {line}\n" in printed
     assert STEP.findall(printed)[-1] == update_runner.UPDATE_COMMAND
     assert remote_branch(feature[2]) == ""
+    assert gh.calls == []
+
+
+def test_update_pr_refuses_an_update_branch_built_on_a_feature_branch_that_took_its_own_update(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, target, remote = feature
+    gates = target / "hard-eng.gates.json"
+    gates.write_text(
+        json.dumps({**json.loads(gates.read_text()), "shipping": default_policy()})
+    )
+    commit(target, "Add the shipping policy")
+    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    git(target, "fetch", "-q", "origin")
+    apply_first_update(feature, monkeypatch)
+    git(target, "merge", "-q", "--ff-only", BRANCH)
+    git(target, "branch", "-D", BRANCH)
+    named = commit_notes_and_login(target)
+    git(target, "push", "-q", "--no-verify", "origin", "feature/work")
+    build_on_the_feature_tip(source, target, monkeypatch, "second update")
+    git(target, "branch", "-f", "main", "origin/main")
+    based_on_main = target.parent / "main-checkout"
+    git(target, "worktree", "add", "-q", str(based_on_main), "main")
+    capsys.readouterr()
+    assert publish(based_on_main, monkeypatch) == 1
+    printed = capsys.readouterr().out
+    assert f"{BRANCH} holds commits under its update commit" in printed
+    for line in named:
+        assert f"\n  {line}\n" in printed
+    assert remote_branch(remote) == ""
     assert gh.calls == []
 
 
