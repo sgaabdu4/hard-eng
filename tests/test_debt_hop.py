@@ -398,7 +398,10 @@ def test_a_mark_that_equals_the_base_record_beside_a_fix_is_recorded_by_adopt(
     merge_checked(project, "update2", "integration")
 
 
-def test_a_branch_that_merges_its_marked_base_records_the_mark(project: Path) -> None:
+def test_a_branch_that_merges_its_marked_base_records_the_mark(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(debt_change, "default_branch_base", lambda root: "integration")
     first_sync(project, plain=False)
     git(project, "switch", "-qc", "feature", "integration")
     todos(project, 7)
