@@ -32,6 +32,7 @@ from plans import (
     validate_plan,
 )
 from project_files import (
+    DEPENDENCY_MANIFEST_FILES,
     GIT_LISTING,
     KEPT,
     MCP_FILES,
@@ -330,41 +331,6 @@ def update_needs_no_plan(
         return False
     print("Plan: only files the verified Hard Eng update wrote; no plan needed.")
     return True
-
-
-DEPENDENCY_MANIFEST_FILES = frozenset(
-    {
-        "package.json",
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "bun.lock",
-        "bun.lockb",
-        "pyproject.toml",
-        "uv.lock",
-        "poetry.lock",
-        "Pipfile",
-        "Pipfile.lock",
-        "setup.cfg",
-        "pubspec.yaml",
-        "pubspec.lock",
-        "deno.json",
-        "deno.jsonc",
-        "deno.lock",
-        "Cargo.toml",
-        "Cargo.lock",
-        "go.mod",
-        "go.sum",
-        "Package.swift",
-        "Package.resolved",
-        "Podfile",
-        "Podfile.lock",
-        "Gemfile",
-        "Gemfile.lock",
-        "composer.json",
-        "composer.lock",
-    }
-)
 
 
 def _is_dependency_file(path: PurePosixPath) -> bool:
