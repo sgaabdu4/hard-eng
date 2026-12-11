@@ -35,6 +35,10 @@ Content identity: a blob id names the bytes, so a rename (`git mv`) or a branch 
 
 Blockers: None.
 Handoff: Approval
+
+Review declined: .hooks/generated_marks.py:183 two clean paths can share a blob id while their checkout bytes differ, as with a `working-tree-encoding` UTF-16 copy of a UTF-8 file :: a niche case: it needs the same content tracked at two paths with different checkout filters and a count at the 1000-line edge; the owner's standing goal says to ignore niche cases in challenges, and an exact fix would need a read of every file again
+Review declined: .hooks/generated_marks.py:139 .hooks/project_files.py:154 tests/test_line_counts.py:44 a generator that rewrites a file with the same bytes leaves stale index stat data, so `--modified` tags it and each check reads it again :: the verdict stays exact, and only those files fall back to the read that every file got before this change; the next `git status`, `git add` or commit refreshes the index; a fix would need new stored stat data, which the review rules refuse
+Review declined: .hooks/change_size.py:942 the requirement-test lookup refactor is not part of the length change :: the `types` gate of the Stop hook reported this empty map on a file this branch changes, and AGENTS.md says to repair every code finding in its own commit; the refactor is that repair, commit `The plan test lookup reads requirement tests only when the plan names requirements`
 Authority: Autonomous: the coordinator's builder brief of 2026-12-11 asks for this change; the stop line is a steady-state gain under 50 ms on the 8,000-file fixture or a new process start on a hook path.
 
 ## Acceptance + steps
@@ -44,7 +48,8 @@ Authority: Autonomous: the coordinator's builder brief of 2026-12-11 asks for th
 - [ ] An edited file, a racy same-second edit of the same size and a new untracked file are read again and judged on their new text → `tests/test_line_counts.py::test_an_edit_is_counted_again`, `tests/test_line_counts.py::test_a_same_second_edit_of_the_same_size_is_counted_again`, `tests/test_line_counts.py::test_a_new_untracked_file_is_counted`
 - [ ] A rename and a branch switch give the right verdict → `tests/test_line_counts.py::test_a_rename_and_a_branch_switch_keep_the_verdict`
 - [ ] A new linked work tree, as pre-push makes, reuses the shared counts → `tests/test_line_counts.py::test_a_new_linked_work_tree_reuses_the_shared_counts`
-- [ ] The store keeps only the blobs of the current listing, and a damaged store falls back to reads → `tests/test_line_counts.py::test_the_store_drops_unlisted_blobs`, `tests/test_line_counts.py::test_a_damaged_store_reads_every_file`
+- [ ] The store keeps only the blobs of the current listing, and a damaged store (odd words, bytes that are not UTF-8, a negative count) falls back to reads → `tests/test_line_counts.py::test_the_store_drops_unlisted_blobs`, `tests/test_line_counts.py::test_a_damaged_store_reads_every_file`
+- [ ] A cold run reads each blob once, also when two paths hold it → `tests/test_line_counts.py::test_a_cold_run_reads_each_blob_once`
 - [ ] Every reader of the listing text still gets plain names for untracked files → `tests/test_line_counts.py::test_listing_readers_get_untracked_names`
 - [ ] `hook_work.py` on an installed project: session and pre-push file opens and process starts, base against head → N/A — a measure, not a test: the hook counts go in Verification
 - [ ] Warm and cold time of the rule on an 8,000-file fixture, before and after → N/A — a measure, not a test: the times go in Verification
