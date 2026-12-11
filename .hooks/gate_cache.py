@@ -592,7 +592,7 @@ def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> li
     stop = command.index("--", start) if "--" in command[start:] else len(command)
     if (
         not run.complete
-        or sum(len(part) + 1 for part in includes) > MAX_EXCLUDE_BYTES
+        or sum(len(part.encode()) + 1 for part in includes) > MAX_EXCLUDE_BYTES
         or any(part.startswith("--include") for part in command[start:stop])
     ):
         return command

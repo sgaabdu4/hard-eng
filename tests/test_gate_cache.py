@@ -883,3 +883,13 @@ def test_a_config_given_with_its_short_flag_is_a_rule_source_not_a_target(
     for _ in range(2):
         assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
     assert len(semgrep.scans) == 1
+
+
+def test_past_the_exclude_limit_the_include_list_counts_bytes_not_characters(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / ("é" * 150 + ".py")).write_text("E = 1\n")
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert not any(part.startswith("--include") for part in semgrep.scans[-1])
