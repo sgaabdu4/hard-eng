@@ -463,10 +463,12 @@ class SemgrepRun:
 
 
 def ignore_files(paths: list[Path], top: Path) -> dict[str, str | None]:
-    """The hash of each Semgrep ignore file and of each file that one of its `:include` lines names, None for a named file that is missing: they decide which files the scan reads."""
+    """The hash of each ignore file and of each file that an `:include` line of a `.semgrepignore` names, None for a named file that is missing: they decide which files the scan reads. Git reads the same line in a `.gitignore` as a pattern."""
     found: dict[str, str | None] = {}
     for path in paths:
         found[os.path.relpath(path, top)] = file_digest(path)
+        if path.name != SEMGREP_IGNORES[0]:
+            continue
         for line in path.read_text(errors="replace").splitlines():
             if line.startswith(":include "):
                 named = path.parent / line.removeprefix(":include ").strip()
