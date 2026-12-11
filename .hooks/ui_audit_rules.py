@@ -939,11 +939,13 @@ def design_hits(
 ) -> list[str]:
     """The font and faint text findings of the added lines against DESIGN.md; a file that the token rules already read is not opened again."""
     from ui_rules import UNOWNED
+    from ui_tokens import TOKEN_READER_SUFFIXES
 
     marked = {
         name: {number for number, text in lines}
         for name, lines in candidates.items()
-        if not name.startswith(UNOWNED)
+        if name.endswith(TOKEN_READER_SUFFIXES)
+        and not name.startswith(UNOWNED)
         and not is_test_path(PurePosixPath(name))
         and any(has_mark(text) for _, text in lines)
     }
