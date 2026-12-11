@@ -4,6 +4,8 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from ui_exempt import COMMENT
+
 BASE_ELEMENTS = ("button", "input", "select", "textarea", "dialog")
 _NAMES = "|".join(BASE_ELEMENTS)
 BASE_ELEMENT = re.compile(rf"<({_NAMES})\b|createElement\(\s*(['\"])({_NAMES})\2")
@@ -50,10 +52,29 @@ DART_PART = re.compile(
     r"^class\s+([A-Z]\w*)(?:<[^>]+>)?\s+extends\s+\w*Widget\b", re.MULTILINE
 )
 FILE_PARTS = (".vue", ".svelte", ".astro")
+NATIVE_PART_FILES = (".swift", ".kt")
+SWIFT_PART = re.compile(
+    r"^(?:(?:public|internal|open|package)[ \t]+)?struct[ \t]+([A-Z]\w*)"
+    r"(?:<[^{\n]*?>)?[ \t]*:[^{\n]*\bView\b",
+    re.MULTILINE,
+)
+KOTLIN_PART = re.compile(
+    r"^(?P<notes>(?:@[\w.]+(?:\([^()]*\))?\s+)+)"
+    r"(?P<mods>(?:(?:public|internal|private|inline)[ \t]+)*)"
+    r"fun[ \t]+(?:<[^<>\n]*>[ \t]+)?(?P<name>[A-Z]\w*)[ \t]*\(",
+    re.MULTILINE,
+)
+COMPOSABLE = re.compile(r"@Composable\b")
+PREVIEW = re.compile(r"@Preview\w*")
 
 
 JSX_TAG = re.compile(r"<([A-Z]\w*)")
 CALL = re.compile(r"(?<![\w$.])([A-Z]\w*)(?:<[^<>()]*>)?(?:\.\w+)?\s*\(")
+NATIVE_CALL = re.compile(
+    r"(?<![\w$.])(?<!struct\s)(?<!class\s)(?<!extension\s)(?<!enum\s)(?<!object\s)"
+    r"([A-Z]\w*)(?:<[^<>()]*>)?(?:\.\w+)?\s*[({]"
+)
+RENDERS = {"web": JSX_TAG, "Dart": CALL, "Swift": NATIVE_CALL, "Kotlin": NATIVE_CALL}
 
 
 def _declarations(name: str) -> re.Pattern[str] | None:
@@ -63,7 +84,30 @@ def _declarations(name: str) -> re.Pattern[str] | None:
         return SCRIPT_EXPORT
     if name.endswith(".dart"):
         return DART_PART
+    if name.endswith(".swift"):
+        return SWIFT_PART
+    if name.endswith(".kt"):
+        return KOTLIN_PART
     return None
+
+
+def _code(text: str) -> str:
+    return COMMENT.sub(lambda hit: '""' if hit["string"] else "", text)
+
+
+def _declared(name: str, code: str) -> list[tuple[str, int]]:
+    pattern = _declarations(name)
+    if pattern is None:
+        return []
+    if pattern is KOTLIN_PART:
+        return [
+            (hit["name"], hit.start())
+            for hit in pattern.finditer(code)
+            if COMPOSABLE.search(hit["notes"])
+            and not PREVIEW.search(hit["notes"])
+            and "private" not in hit["mods"]
+        ]
+    return [(hit[1], hit.start()) for hit in pattern.finditer(code)]
 
 
 def library_parts(name: str, text: str) -> list[str]:
@@ -71,11 +115,11 @@ def library_parts(name: str, text: str) -> list[str]:
         return []
     if name.endswith(FILE_PARTS):
         return [name.rsplit("/", 1)[-1].rsplit(".", 1)[0]]
-    pattern = _declarations(name)
-    return pattern.findall(text) if pattern else []
+    code = _code(text) if name.endswith(NATIVE_PART_FILES) else text
+    return [part for part, _ in _declared(name, code)]
 
 
-LANGUAGES = {".dart": "Dart"}
+LANGUAGES = {".dart": "Dart", ".swift": "Swift", ".kt": "Kotlin"}
 
 
 def parts_by_language(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
@@ -123,18 +167,15 @@ def _role_holders(parts: dict[str, list[str]]) -> list[tuple[str, str, list[str]
 
 
 def _file_renders(name: str, text: str, render: re.Pattern[str]) -> dict[str, set[str]]:
-    from ui_exempt import COMMENT
-
-    code = COMMENT.sub(lambda hit: '""' if hit["string"] else "", text)
-    pattern = _declarations(name)
-    hits = list(pattern.finditer(code)) if pattern else []
+    code = _code(text)
+    hits = _declared(name, code)
     if len(hits) < 2:
         names = set(render.findall(code))
         return {part: names for part in library_parts(name, text)}
-    cuts = [0, *(hit.start() for hit in hits[1:]), len(code)]
+    cuts = [0, *(start for _, start in hits[1:]), len(code)]
     found: dict[str, set[str]] = {}
-    for index, hit in enumerate(hits):
-        found.setdefault(hit[1], set()).update(
+    for index, (part, _) in enumerate(hits):
+        found.setdefault(part, set()).update(
             render.findall(code, cuts[index], cuts[index + 1])
         )
     return found
@@ -143,7 +184,7 @@ def _file_renders(name: str, text: str, render: re.Pattern[str]) -> dict[str, se
 def _role_findings(
     language: str, parts: dict[str, list[str]], files: dict[str, str]
 ) -> list[str]:
-    render = JSX_TAG if language == "web" else CALL
+    render = RENDERS[language]
     file_renders: dict[str, dict[str, set[str]]] = {}
 
     def builds_on(part: str, holders: set[str]) -> bool:
