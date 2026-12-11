@@ -118,6 +118,22 @@ def test_the_faint_text_rule_uses_the_text_that_the_token_rules_hold(
     assert any("3.53:1" in hit for hit in hits)
 
 
+def test_a_file_with_no_font_or_faint_text_mark_is_not_analysed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HE-UI-SOURCE: the whole-project check visits every UI file, so a file that holds no mark returns before any exemption or comment work."""
+    import ui_exempt
+
+    def refusing(*args: Any) -> str:
+        raise AssertionError("analysed a file with no mark")
+
+    monkeypatch.setattr(ui_exempt, "exemption", refusing)
+    design = ui_audit_rules.read_design(DESIGN)
+    assert design is not None
+    text = 'export const Card = () => <p className="text-sm text-ink">Hi</p>;\n'
+    assert ui_audit_rules.design_file_findings("src/Card.tsx", text, design) == []
+
+
 def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
     """HE-UI-SOURCE: only the spellings that the font rule reads send a line to the design check."""
     assert comments.UI_TOKEN_MARK.search("const fontSize = scale.body;") is None
