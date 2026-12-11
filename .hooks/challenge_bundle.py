@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from challenge import FINDING_START, undotted
+from challenge import FINDING_START, store, undotted
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
@@ -25,6 +26,17 @@ def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
         return []
     lines = reviews[0][2].splitlines()
     return [found[1] for line in lines if (found := FINDING_START.match(line))]
+
+
+def open_head(
+    root: Path, reviews: list[tuple[str, str, str]], common: Path | None
+) -> str:
+    """The commit of the newest review that was not a closing round, or "" when every one was."""
+    for commit, _, _ in reviews:
+        path = store(root, commit, common=common).with_suffix(".json")
+        if not json.loads(path.read_text()).get("closing"):
+            return commit
+    return ""
 
 
 def closing_scope(

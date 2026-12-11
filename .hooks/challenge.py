@@ -610,7 +610,7 @@ def prompt_for(
     branch: str | None = None,
 ) -> str:
     """The review prompt with the prepared bundle, earlier reviews, and plan decisions since `branch`, the branch point, fenced in; prints what it passed."""
-    from challenge_bundle import closing_scope, open_bundle
+    from challenge_bundle import closing_scope, open_bundle, open_head
 
     reviews = earlier_reviews(root, revision, common)
     texts = changed_plan_texts(root, branch or point, revision)
@@ -627,7 +627,7 @@ def prompt_for(
             kept >= 1 and len(reviews[0][2].encode()) <= REVIEW_BYTES
         )
         if reviews and whole:
-            last = reviews[0][0]
+            last = open_head(root, reviews[:kept], common) or point
         bundle = open_bundle(
             root, _bundle_start(root, point, last, revision), revision, texts
         )
