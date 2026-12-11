@@ -76,14 +76,13 @@ def gate_config(root: Path) -> GateConfig:
     return config
 
 
-def add_package_groups(root: Path, config: GateConfig) -> None:
-    """Give each supported package that has no group the group a first install gives it."""
-    from gate_config import dart_test_support, package_manifests, repository_files
+def add_package_groups(root: Path, config: GateConfig, files: list[Path]) -> None:
+    from gate_config import dart_test_support, package_manifests
 
     declared = {(str(Path(g["path"])), g.get("language")) for g in config["packages"]}
     missing = {
         (path, language)
-        for path, language in package_manifests(root, repository_files(root))
+        for path, language in package_manifests(root, files)
         if (path, language) not in declared
         and (path, None) not in declared
         and not dart_test_support(path, language, config["packages"])
@@ -134,11 +133,14 @@ def configure_hooks(root: Path, changes: dict[str, str]) -> list[str]:
 
 
 def configure_mcp(
-    root: Path, changes: dict[str, str], services: list[str] | None = None
+    root: Path,
+    changes: dict[str, str],
+    services: list[str] | None = None,
+    files: list[Path] | None = None,
 ) -> list[str]:
     from mcp_setup import configure_mcp as configure
 
-    retired = configure(root, changes, services)
+    retired = configure(root, changes, services, files)
     name = ".codex/config.toml"
     text = changes.get(name) or (
         (root / name).read_text() if (root / name).is_file() else ""
@@ -516,10 +518,12 @@ def configure_shellcheck(
     config: GateConfig,
     retired: tuple[str, ...] = (),
     changes: dict[str, str] | None = None,
+    files: list[Path] | None = None,
 ) -> None:
     import project_setup
     from gate_config import repository_files
 
+    files = repository_files(root) if files is None else files
     planned = [
         name
         for name, text in sorted((changes or {}).items())
@@ -544,7 +548,6 @@ def configure_shellcheck(
         gate["command"] = command
     kept = [gate for gate in existing if gate in config["shared"]]
     if kept:
-        files = repository_files(root)
         unlisted = project_setup.unlisted_shell_scripts(root, files, kept)
         listed = {part for gate in kept for part in gate["command"]}
         if all(
@@ -556,7 +559,7 @@ def configure_shellcheck(
             name for name in dict.fromkeys(unlisted) if name not in retired
         )
         return
-    found = project_setup.project_shell_scripts(root, repository_files(root))
+    found = project_setup.project_shell_scripts(root, files)
     scripts = [str(path.relative_to(root)) for path in found]
     scripts = [name for name in dict.fromkeys(scripts + planned) if name not in retired]
     if scripts:
@@ -570,7 +573,9 @@ def configure_shellcheck(
         )
 
 
-def configure_deployment(root: Path, config: GateConfig) -> None:
+def configure_deployment(
+    root: Path, config: GateConfig, files: list[Path] | None = None
+) -> None:
     from gate_config import repository_files
     from project_setup import is_deployment_file
 
@@ -585,7 +590,7 @@ def configure_deployment(root: Path, config: GateConfig) -> None:
     ):
         return
     command = ["trivy", "config", "--exit-code", "1", "--format", "json", "."]
-    for path in repository_files(root):
+    for path in repository_files(root) if files is None else files:
         if is_deployment_file(path):
             config["shared"].append(
                 {
@@ -610,10 +615,6 @@ STACK_SKILLS = {
     "supabase-backend": "Supabase",
     "trello-coordinator": "Trello",
 }
-
-
-def unused_skills(services: list[str]) -> set[str]:
-    return {skill for skill, service in STACK_SKILLS.items() if service not in services}
 
 
 def scaffold_changes(
@@ -782,21 +783,21 @@ def plan_install(
     if Path(git_root).resolve() != root:
         raise ValueError("Run setup from the target Git repository root")
     from agent_hooks import configure_instructions, integrated_services
+    from gate_config import json_file, parse_config, repository_files
     from mcp_setup import retire_appwrite_cli
 
     retired = retire_appwrite_cli(root, SOURCE, previous)
-    services = integrated_services(root)
-    unused = unused_skills(services)
+    services = integrated_services(root, files := repository_files(root))
+    unused = {skill for skill, name in STACK_SKILLS.items() if name not in services}
     changes = scaffold_changes(root, previous, unused, replace)
     retired += configure_instructions(root, SOURCE, previous, changes)
     retired += configure_hooks(root, changes)
     from update import local_settings, old_generation
 
     local_settings(root)
-    retired += old_generation(root, changes) + configure_mcp(root, changes, services)
+    retired += old_generation(root, changes)
+    retired += configure_mcp(root, changes, services, files)
     configure_ignores(root, changes)
-    from gate_config import json_file, parse_config
-
     install_record(root, unused, changes)
     generated = (
         retired_config(root)
@@ -812,8 +813,8 @@ def plan_install(
     )
     from swift_setup import add_swift_groups
 
-    add_swift_groups(root, config)
-    add_package_groups(root, config)
+    add_swift_groups(root, config, files)
+    add_package_groups(root, config, files)
     if previous is None:
         from ui_whole import add_ui_library
 
@@ -845,8 +846,8 @@ def plan_install(
 
     retired += configure_github_ci(root, SOURCE, config, changes)
     configure_workflows(root, config)
-    configure_shellcheck(root, config, tuple(retired), changes)
-    configure_deployment(root, config)
+    configure_shellcheck(root, config, tuple(retired), changes, files)
+    configure_deployment(root, config, files)
     if "hard-eng.gates.json" in changes or config != json.loads(
         (root / "hard-eng.gates.json").read_text()
     ):

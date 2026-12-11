@@ -229,9 +229,11 @@ def watched_inputs(root: Path, app: Path, path: str) -> list[str]:
     return [*map(str, files), *local_plugin_folders(root, app, path)]
 
 
-def add_swift_groups(root: Path, config: GateConfig) -> None:
+def add_swift_groups(
+    root: Path, config: GateConfig, files: list[Path] | None = None
+) -> None:
     """Add a group for each Swift platform folder the configuration lacks."""
-    projects = swift_projects(root)
+    projects = swift_projects(root, files)
     stale = {
         group["path"]
         for group in config["packages"]
