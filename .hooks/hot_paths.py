@@ -282,11 +282,12 @@ def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present 
 
 
 def reads_unlisted(directory: Path, names: list[str], command: list[str]) -> bool:
-    """Whether the scan reads a file that Git does not list in the folder: it scans ignored files, reaches outside the folder or names a target that Git does not list."""
+    """Whether the scan may read a file that Git does not list in the folder: its arguments follow no `scan` word, it scans ignored files, reaches outside the folder or names a target that Git does not list."""
     found = _semgrep_scan_args(command, directory)
     base = directory.resolve()
     return (
-        found.no_git_ignore
+        not _semgrep_scan_index(command)
+        or found.no_git_ignore
         or any(
             not (base / target).resolve().is_relative_to(base)
             for target in found.targets
@@ -497,6 +498,7 @@ SEMGREP_VALUE_OPTIONS = frozenset(
     {
         "--config",
         "-c",
+        "-f",
         "--jobs",
         "-j",
         "--output",
@@ -619,7 +621,7 @@ def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
         )
         value = args[index + 1] if take_next else value
         index += 2 if take_next else 1
-        if flag in {"--config", "-c"}:
+        if flag in {"--config", "-c", "-f"}:
             configs.add(_normalize_semgrep_config(value, directory))
         elif flag == "--exclude-rule":
             excluded_rules.add(value)

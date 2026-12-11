@@ -479,7 +479,7 @@ def semgrep_plan(
     root: Path, group: Group, command: list[str], directory: Path
 ) -> Cached | None:
     from gate_schedule import semgrep_args_start
-    from hot_paths import git_prefix
+    from hot_paths import git_prefix, reads_unlisted
 
     start = semgrep_args_start(command)
     launcher = semgrep_launcher(command, start) if start else None
@@ -501,6 +501,8 @@ def semgrep_plan(
         if name.startswith("SEMGREP_")
     )
     files, complete = listed_files(directory)
+    if reads_unlisted(directory, list(files), command):
+        return None
     top = root.resolve()
     ignores = ignore_files(
         [
@@ -558,8 +560,8 @@ def semgrep_plan(
 
 
 def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> list[str]:
-    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest one with content, so the report still holds a scan of source. Past the byte limit, the scan names that file and each listed file not yet passed with an anchored include instead, when each listed name is a file or a link, the scan reads no file that Git does not list and has no include of its own, which Semgrep would join; it leaves out a file that an earlier scan was offered and did not scan, with the same bytes and rules."""
-    from hot_paths import glob_literal, reads_unlisted
+    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest one with content, so the report still holds a scan of source. Past the byte limit, the scan names that file and each listed file not yet passed with an anchored include instead, when each listed name is a file or a link and the scan has no include of its own, which Semgrep would join; it leaves out a file that an earlier scan was offered and did not scan, with the same bytes and rules."""
+    from hot_paths import glob_literal
 
     known = {
         name for name, (sha, _) in run.files.items() if sha in run.known.get(name, [])
@@ -590,7 +592,6 @@ def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> li
     stop = command.index("--", start) if "--" in command[start:] else len(command)
     if (
         not run.complete
-        or reads_unlisted(run.directory, list(run.files), command)
         or sum(len(part) + 1 for part in includes) > MAX_EXCLUDE_BYTES
         or any(part.startswith("--include") for part in command[start:stop])
     ):
