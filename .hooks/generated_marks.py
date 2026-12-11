@@ -1,12 +1,13 @@
 """The one owner of which files `linguist-generated` or `linguist-vendored` marks hide: an exact path with a folder, a fixed generator suffix, or a folder that is a byte copy of a judged package; never a catch-all."""
 
+import os
 import re
 import subprocess
 import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, git_folder
 
 GENERATED_KEYS = {"linguist-generated", "linguist-vendored"}
 PROOFS: dict[tuple[Path, str], str | None] = {}
@@ -130,10 +131,12 @@ def listed_with_blobs(root: Path) -> list[str]:
         [
             *GIT_LISTING,
             "ls-files",
+            "-v",
             "-s",
             "-z",
             "--cached",
             "--others",
+            "--modified",
             "--exclude-standard",
         ],
         cwd=root,
@@ -143,9 +146,76 @@ def listed_with_blobs(root: Path) -> list[str]:
     if root.resolve() == top:
         LISTINGS[top] = listed
         INDEXES.pop(top, None)
-    return sorted(
-        {entry.partition("\t")[2] or entry for entry in listed.split("\0")} - {""}
-    )
+    return sorted({entry_name(entry) for entry in listed.split("\0")} - {""})
+
+
+def entry_name(entry: str) -> str:
+    """The path of one `ls-files -s -z` entry: after the `? ` tag of an untracked file, else after the tab."""
+    return entry[2:] if entry.startswith("? ") else entry.partition("\t")[2]
+
+
+def clean_blobs(listed: str) -> dict[str, str]:
+    """Each tracked path whose working copy Git found equal to the index, with its blob id: a lone `H` entry at stage 0; a changed, assume-unchanged, skip-worktree or unmerged path is left out."""
+    blobs: dict[str, str] = {}
+    changed: set[str] = set()
+    for entry in listed.split("\0"):
+        meta, _, path = entry.partition("\t")
+        if meta.startswith("H ") and meta.endswith(" 0"):
+            blobs[path] = meta.split()[2]
+        else:
+            changed.add(path)
+    return {path: blob for path, blob in blobs.items() if path not in changed}
+
+
+def line_counts(root: Path, sized: list[tuple[Path, str]]) -> list[tuple[str, int]]:
+    """The physical line count of each file. A file that Git found equal to the index reuses the count stored for its blob id in the work tree's own Git folder; every other file is read. The store keeps only the blobs counted now."""
+    top = repository_top(root)
+    listed = LISTINGS.get(top) if root.resolve() == top else None
+    try:
+        folder = git_folder(top) if listed is not None else None
+    except (OSError, IndexError):
+        folder = None
+    store = folder / "hard-eng" / "line-counts" if folder and folder.is_dir() else None
+    blobs = clean_blobs(listed) if store and listed is not None else {}
+    known = stored_counts(store) if store else {}
+    kept: dict[str, int] = {}
+    counts = []
+    for path, name in sized:
+        blob = blobs.get(name)
+        lines = known.get(blob) if blob else None
+        if lines is None:
+            lines = len(path.read_bytes().splitlines())
+        if blob:
+            kept[blob] = lines
+        counts.append((name, lines))
+    if store and kept != known:
+        write_counts(store, kept)
+    return counts
+
+
+def stored_counts(store: Path) -> dict[str, int]:
+    """The `<blob id> <lines>` lines of the store; nothing when it is missing or a line is damaged."""
+    try:
+        text = store.read_text()
+    except OSError:
+        return {}
+    counts: dict[str, int] = {}
+    for line in text.splitlines():
+        blob, _, lines = line.partition(" ")
+        if not lines.isdigit():
+            return {}
+        counts[blob] = int(lines)
+    return counts
+
+
+def write_counts(store: Path, counts: dict[str, int]) -> None:
+    part = store.with_name(f"{store.name}.{os.getpid()}")
+    try:
+        store.parent.mkdir(exist_ok=True)
+        part.write_text("".join(f"{blob} {lines}\n" for blob, lines in counts.items()))
+        part.replace(store)
+    except OSError:
+        part.unlink(missing_ok=True)
 
 
 def tracked_index(top: Path) -> dict[str, str]:
@@ -160,9 +230,9 @@ def tracked_index(top: Path) -> dict[str, str]:
                 check=False,
             ).stdout.decode(errors="replace")
         INDEXES[top] = {
-            path: meta.split()[1]
+            path: meta.split()[-2]
             for meta, _, path in (entry.partition("\t") for entry in listed.split("\0"))
-            if path
+            if path and not meta.startswith("? ")
         }
     return INDEXES[top]
 

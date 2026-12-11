@@ -398,7 +398,7 @@ def _queries_supabase(text: str) -> bool:
 
 def _schema_names(root: Path, appwrite: bool, supabase: bool) -> list[str]:
     """Schema file names; the Appwrite configs come from the listing that the check already holds, else from the Git index."""
-    from generated_marks import LISTINGS, repository_top
+    from generated_marks import LISTINGS, entry_name, repository_top
     from project_files import GIT_LISTING
 
     top = repository_top(root)
@@ -407,8 +407,7 @@ def _schema_names(root: Path, appwrite: bool, supabase: bool) -> list[str]:
         name
         for entry in (listed.split("\0") if appwrite and listed is not None else ())
         if entry.endswith(APPWRITE_ENDS)
-        and (name := entry.partition("\t")[2] or entry).rpartition("/")[2]
-        in APPWRITE_CONFIGS
+        and (name := entry_name(entry)).rpartition("/")[2] in APPWRITE_CONFIGS
     ]
     appwrite = appwrite and listed is None
     lookups = [["ls-files", "-z", "--cached", "--", *APPWRITE_SPECS]] * appwrite

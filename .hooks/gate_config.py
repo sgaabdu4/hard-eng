@@ -16,7 +16,7 @@ from dependency_graph import (
     readers_above,
     shared_only,
 )
-from generated_marks import LISTED, generated_sources, listed_with_blobs
+from generated_marks import LISTED, generated_sources, line_counts, listed_with_blobs
 from project_files import (
     GIT_LISTING,
     biome_formatters,
@@ -263,14 +263,13 @@ def validate_file_sizes(
             raise ValueError(
                 "File-size exceptions require an exact existing file, reason and evidence"
             )
-    generated = generated_sources(root, names)
-    failures = []
-    for path, name in sized:
-        if name in generated or name in exceptions:
-            continue
-        lines = len(path.read_bytes().splitlines())
-        if lines > 1000:
-            failures.append(f"{name}: {lines} lines")
+    skipped = {*generated_sources(root, names), *exceptions}
+    kept = [(path, name) for path, name in sized if name not in skipped]
+    failures = [
+        f"{name}: {lines} lines"
+        for name, lines in line_counts(root, kept)
+        if lines > 1000
+    ]
     if failures:
         raise ValueError(
             "HE-FILE-LENGTH: Handwritten files exceed 1000 physical lines: "
