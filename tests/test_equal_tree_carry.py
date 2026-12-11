@@ -17,6 +17,7 @@ from conftest import commit, git
 from project_files import keeping
 from test_challenge_carry import asked, carries, reviewed
 from test_look import (
+    PNG,
     good_answer,
     install_agent,
     look_project,
@@ -25,7 +26,7 @@ from test_look import (
     run_look,
 )
 from test_look_ends import branch_off
-from test_look_full_read import look_problem_at, unsent_log
+from test_look_full_read import look_problem_at, passes_of, unsent_log
 from test_quick_dart_analysis import write_parts
 
 project = pytest.fixture(look_project)
@@ -178,6 +179,22 @@ def test_a_read_carried_across_an_amend_carries_to_a_squash_of_the_amended_tree(
     assert not log.exists()
     assert look_problem_at(project, images, new) is None
     assert old != amended
+
+
+def test_a_carry_adds_no_head_when_the_head_holds_a_later_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images, old = read_on_feature(tmp_path, project)
+    git(project, "commit", "-q", "--amend", "-m", "amended")
+    amended = git(project, "rev-parse", "HEAD")
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images, extra=["--all"])
+    images[1].write_bytes(PNG + b"changed" * 4)
+    (project / "notes.txt").write_text("the second screen changes\n")
+    commit(project, "the second screen changes")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "claude", images)
+    assert passes_of(record)[0] == [old, amended]
 
 
 def test_a_squash_that_changes_one_byte_reads_the_pictures_again(
