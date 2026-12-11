@@ -2,7 +2,7 @@
 
 import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -58,11 +58,12 @@ def judged(
     report: str,
     holds: list[JsonObject],
     directory: Path | None = None,
+    now: datetime | None = None,
 ) -> None:
     path = root / "freshness.report"
     path.write_text(report)
     gate = freshness_gate(tool, holds)
-    validate_freshness(path, gate, Registry(RECORDS), directory=directory or root)
+    validate_freshness(path, gate, Registry(RECORDS), now, directory=directory or root)
 
 
 def named(root: Path, base: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,7 +104,8 @@ def test_a_dated_check_keeps_todays_date_for_holds(
     until: str | None,
 ) -> None:
     base = dated_base(tmp_path, monkeypatch)
-    later = str(datetime.now(UTC).date() + timedelta(days=10))
+    today = moment("2026-12-11T00:00:00+00:00")
+    later = str(today.date() + timedelta(days=10))
     holds: list[JsonObject] = [
         {"package": name, "version": version, "reason": "wait", "until": later}
         for name, version in zip(("httpx", "pytest"), targets, strict=True)
@@ -111,11 +113,11 @@ def test_a_dated_check_keeps_todays_date_for_holds(
     with keeping("references"):
         named(tmp_path, base, monkeypatch)
         if until is None:
-            judged(tmp_path, "uv", fixture("uv-tree.txt"), holds)
+            judged(tmp_path, "uv", fixture("uv-tree.txt"), holds, now=today)
             return
         holds[0]["until"] = until
         with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.0"):
-            judged(tmp_path, "uv", fixture("uv-tree.txt"), holds)
+            judged(tmp_path, "uv", fixture("uv-tree.txt"), holds, now=today)
 
 
 def watched_git(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
