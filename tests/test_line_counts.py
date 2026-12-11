@@ -272,3 +272,16 @@ def test_a_ci_job_judges_any_checkout_from_disk(
     assert LISTINGS and not [words for words in LISTINGS if "--modified" in words]
     assert "small.py: 1001 lines" in run(repository)
     assert store_of(repository).read_bytes() == saved
+
+
+def test_a_snapshot_inside_a_ci_job_saves_no_count(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run(repository)
+    saved = store_of(repository).read_bytes()
+    monkeypatch.setenv("GITLAB_CI", "true")
+    monkeypatch.setenv(ONE_COMMIT, str(repository.resolve()))
+    (repository / "small.py").write_text("x\n" * 1001)
+    assert len(opened_sources(repository)) == 2
+    assert "small.py: 1001 lines" in run(repository)
+    assert store_of(repository).read_bytes() == saved
