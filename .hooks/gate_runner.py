@@ -36,10 +36,9 @@ from dart_boundaries import (
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
-from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
-from project_files import KEPT, keeping, problem_note, stop_keeping
+from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
 from python_setup import (
     leave_out_tests,
     require_import_contract,

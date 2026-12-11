@@ -75,6 +75,14 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 
 
+def is_gitlab_ci() -> bool:
+    return os.environ.get("GITLAB_CI") == "true"
+
+
+def is_ci_env() -> bool:
+    return os.environ.get("GITHUB_ACTIONS") == "true" or is_gitlab_ci()
+
+
 def git_folder(root: Path) -> Path:
     """The work tree's own Git folder: `.git`, or the folder that its `gitdir:` line names."""
     folder = root / ".git"

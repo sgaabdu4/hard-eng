@@ -515,7 +515,7 @@ def leaves_full_check_to_ci(
     root: Path, quick: bool, full: bool, shard: str | None
 ) -> bool:
     """True for a local whole check when the remote base tip says CI runs the full check; the lookup runs last."""
-    from forge import is_ci_env
+    from project_files import is_ci_env
 
     if quick or full or shard or is_ci_env() or os.environ.get("CI"):
         return False
