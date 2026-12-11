@@ -1,0 +1,48 @@
+# The length rule reads only content it has not counted
+
+Status: Ready
+
+## Outcome + scope
+
+HE-FILE-LENGTH counts lines only for content that it has not counted before. A file whose working copy matches the Git index reuses the line count stored for its blob id. A modified, untracked, unmerged, assume-unchanged or skip-worktree file is read from disk, as today. In a tree with no change since the last run, the rule opens no sized source file. The same files pass or fail as before, with the same message. Non-goals: the `lstat` filter of `regular_files`, the generated-file and exception rules, and the 1000-line limit.
+
+## Sources + coverage
+
+Sources: the coordinator's builder brief of 2026-12-11. Measured there: in a large private project (8,050 sized files, 1.49 M lines) the rule spent 200 to 240 ms warm and about 1 s cold on reads at each session start, pre-push and check. In `hook_work.py` about 400 of the session's ~530 file opens were this read, so each new hook module added one open and failed "counts head <= base".
+
+## Repository context
+
+Owners: `.hooks/generated_marks.py` (`listed_with_blobs`, `tracked_index`, `LISTINGS`: the one Git listing of the check); `.hooks/gate_config.py` (`validate_file_sizes`); `.hooks/env_config.py` (`_cached_repo_names`) and `.hooks/backend_queries.py` (`_schema_names`) also read `LISTINGS`.
+Evidence: the listing is one `git ls-files -s -z --cached --others --exclude-standard`. Adding `-v --modified` tags each entry (`H` clean, `C` changed or deleted, `?` untracked, lowercase for assume-unchanged, `S` skip-worktree, `M` unmerged) in the same process. On an 8,050-file fixture the tagged call costs about 16 ms more in Git; the reads cost about 240 ms warm.
+Single source: one entry parser in `generated_marks` serves all four readers of the listing text, which today repeat `entry.partition("\t")[2] or entry`.
+Store: one plain text file of `<blob id> <line count>` lines in the work tree's own Git dir (`.git/hard-eng/line-counts`, or `<common dir>/worktrees/<name>/hard-eng/line-counts` for a linked work tree), so work trees on other commits do not prune each other's counts. It is found from the `.git` folder or file with no process. It is written only when its set of blobs changes, through a temporary file and `os.replace`, and it keeps only the blobs of the current listing. No `.git` found, an unreadable record or a listing of a subfolder → every file is read, as today. No in-process cache, no new import, no new process start, no new regex.
+Content identity: a blob id names the bytes, so a rename (`git mv`) or a branch switch that keeps the bytes reuses the count, and one that changes them gives a new blob id or a `C` tag. A racy same-second edit is Git's own racy-index case: `--modified` compares content for an entry whose mtime is not older than the index.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous: the coordinator's builder brief of 2026-12-11 asks for this change; the stop line is a steady-state gain under 50 ms on the 8,000-file fixture or a new process start on a hook path.
+
+## Acceptance + steps
+
+- [ ] A second run on an unchanged tree opens no sized source file → `tests/test_line_counts.py::test_an_unchanged_tree_opens_no_sized_source_on_the_second_run`
+- [ ] A committed, clean file over 1000 lines still fails on the second run, with the same message → `tests/test_line_counts.py::test_a_stored_count_over_the_limit_still_fails`
+- [ ] An edited file, a racy same-second edit of the same size and a new untracked file are read again and judged on their new text → `tests/test_line_counts.py::test_an_edit_is_counted_again`, `tests/test_line_counts.py::test_a_same_second_edit_of_the_same_size_is_counted_again`, `tests/test_line_counts.py::test_a_new_untracked_file_is_counted`
+- [ ] A rename and a branch switch give the right verdict → `tests/test_line_counts.py::test_a_rename_and_a_branch_switch_keep_the_verdict`
+- [ ] The store keeps only the blobs of the current listing, and a damaged store falls back to reads → `tests/test_line_counts.py::test_the_store_drops_unlisted_blobs`, `tests/test_line_counts.py::test_a_damaged_store_reads_every_file`
+- [ ] Every reader of the listing text still gets plain names for untracked files → `tests/test_line_counts.py::test_listing_readers_get_untracked_names`
+- [ ] `hook_work.py` on the cite-or-die case: session and pre-push file opens and process starts, base against head → Verification
+- [ ] Warm and cold time of the rule on an 8,000-file fixture, before and after → Verification
+
+Steps:
+
+1. Commit this plan.
+2. Add the red tests and see them fail on `origin/develop` code.
+3. Tag the listing, add the shared entry parser and the count store in `generated_marks`, and use them in `validate_file_sizes`. Run the focused tests.
+4. Run the static gates, Semgrep `performance.yaml` on the changed hook files, `hook_work.py` and the fixture timings.
+5. Up to 2 `challenge --local` rounds.
+
+## Verification
+
+Pending.
