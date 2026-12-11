@@ -462,11 +462,10 @@ def lookup_failure(
 
 
 def update_base(root: Path) -> str:
-    from shipping import load_policy
+    from shipping import default_branch_base
 
-    policy = load_policy(root, required=False)
-    if policy:
-        return policy["base"]
+    if base := default_branch_base(root):
+        return base
     if (
         subprocess.run(
             ["git", "remote", "get-url", "origin"],

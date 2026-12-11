@@ -87,17 +87,10 @@ def ancestor(root: Path, commit: str, base: str) -> bool:
 
 def marked_branch(root: Path) -> str:
     """The branch whose PR records an update's waiting mark: the shipping base the updater opens its PR into, else the remote's default branch as this clone last saw it; the plan step makes no network call."""
-    from shipping import ShippingError, load_policy
-
-    try:
-        policy = load_policy(root, required=False)
-    except ShippingError:
-        policy = None
-    if policy:
-        return policy["base"]
     from plans import origin_default
+    from shipping import default_branch_base
 
-    return origin_default(root) or "main"
+    return default_branch_base(root) or origin_default(root) or "main"
 
 
 class Waiting(ValueError):
@@ -109,16 +102,13 @@ def foreign(root: Path, base: str, record: Record | None) -> bool:
     if record is None or not record.pending:
         return False
     from project_files import keep
-    from shipping import ShippingError, pushed_policy, reading_newer_policy_keys
+    from shipping import committed_base
 
-    def branch() -> str:
-        try:
-            with reading_newer_policy_keys():
-                return pushed_policy(root, base)["base"]
-        except ShippingError:
-            return ""
-
-    named = keep("references", ("base branch", str(root), base), branch)
+    named = keep(
+        "references",
+        ("base branch", str(root), base),
+        lambda: committed_base(root, base),
+    )
     return bool(named) and named != record.pending
 
 
