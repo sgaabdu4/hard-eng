@@ -146,69 +146,74 @@ def listed_with_blobs(root: Path) -> list[str]:
     if root.resolve() == top:
         LISTINGS[top] = listed
         INDEXES.pop(top, None)
-    return sorted({entry_name(entry) for entry in listed.split("\0")} - {""})
+    return sorted(listed_paths(listed))
 
 
-def entry_name(entry: str) -> str:
-    """The path of one `ls-files -s -z` entry: after the `? ` tag of an untracked file, else after the tab."""
-    return entry[2:] if entry.startswith("? ") else entry.partition("\t")[2]
+def listed_paths(listed: str) -> set[str]:
+    """The paths of a tagged `ls-files -v -s -z` listing: after the `? ` tag of an untracked file, else after the tab."""
+    return {
+        entry[2:] if entry[:2] == "? " else entry.partition("\t")[2]
+        for entry in listed.split("\0")
+    } - {""}
 
 
 def clean_blobs(listed: str) -> dict[str, str]:
     """Each tracked path whose working copy Git found equal to the index, with its blob id: a lone `H` entry at stage 0; a changed, assume-unchanged, skip-worktree or unmerged path is left out."""
-    blobs: dict[str, str] = {}
-    changed: set[str] = set()
-    for entry in listed.split("\0"):
-        meta, _, path = entry.partition("\t")
-        if meta.startswith("H ") and meta.endswith(" 0"):
-            blobs[path] = meta.split()[2]
-        else:
-            changed.add(path)
-    return {path: blob for path, blob in blobs.items() if path not in changed}
+    entries = [entry.partition("\t") for entry in listed.split("\0")]
+    changed = {
+        path for meta, _, path in entries if meta[:2] != "H " or meta[-2:] != " 0"
+    }
+    return {path: meta[9:-2] for meta, _, path in entries if path not in changed}
 
 
-def line_counts(root: Path, sized: list[tuple[Path, str]]) -> list[tuple[str, int]]:
-    """The physical line count of each file. A file that Git found equal to the index reuses the count stored for its blob id in the work tree's own Git folder; every other file is read. The store keeps only the blobs counted now."""
+def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
+    """The physical line count of each file. A file that Git found equal to the index reuses the count stored for its blob id under the Git common folder; every other file is read. The store keeps only the blobs counted now."""
     top = repository_top(root)
     listed = LISTINGS.get(top) if root.resolve() == top else None
-    try:
-        folder = git_folder(top) if listed is not None else None
-    except (OSError, IndexError):
-        folder = None
-    store = folder / "hard-eng" / "line-counts" if folder and folder.is_dir() else None
+    store = count_store(top) if listed is not None else None
     blobs = clean_blobs(listed) if store and listed is not None else {}
     known = stored_counts(store) if store else {}
-    kept: dict[str, int] = {}
-    counts = []
+    kept: dict[str, str] = {}
+    counts: dict[str, int] = {}
     for path, name in sized:
-        blob = blobs.get(name)
-        lines = known.get(blob) if blob else None
-        if lines is None:
+        blob = ""
+        try:
+            blob = blobs[name]
+            stored = known[blob]
+            lines = int(stored)
+        except (KeyError, ValueError):
             lines = len(path.read_bytes().splitlines())
+            stored = str(lines)
         if blob:
-            kept[blob] = lines
-        counts.append((name, lines))
+            kept[blob] = stored
+        counts[name] = lines
     if store and kept != known:
         write_counts(store, kept)
     return counts
 
 
-def stored_counts(store: Path) -> dict[str, int]:
-    """The `<blob id> <lines>` lines of the store; nothing when it is missing or a line is damaged."""
+def count_store(top: Path) -> Path | None:
+    """The line-count record under the Git common folder, which every work tree of the repository shares; None when the top holds no Git folder."""
     try:
-        text = store.read_text()
+        folder = git_folder(top)
+        common = folder / "commondir"
+        if common.is_file():
+            folder = folder / common.read_text().strip()
+    except (OSError, IndexError):
+        return None
+    return folder / "hard-eng" / "line-counts" if folder.is_dir() else None
+
+
+def stored_counts(store: Path) -> dict[str, str]:
+    """The `<blob id> <lines>` pairs of the store; nothing when it is missing or holds an odd number of words."""
+    try:
+        words = store.read_text().split()
     except OSError:
         return {}
-    counts: dict[str, int] = {}
-    for line in text.splitlines():
-        blob, _, lines = line.partition(" ")
-        if not lines.isdigit():
-            return {}
-        counts[blob] = int(lines)
-    return counts
+    return dict(zip(words[::2], words[1::2])) if len(words) % 2 == 0 else {}
 
 
-def write_counts(store: Path, counts: dict[str, int]) -> None:
+def write_counts(store: Path, counts: dict[str, str]) -> None:
     part = store.with_name(f"{store.name}.{os.getpid()}")
     try:
         store.parent.mkdir(exist_ok=True)

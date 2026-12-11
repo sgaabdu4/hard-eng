@@ -165,3 +165,14 @@ def test_listing_readers_get_untracked_names(repository: Path) -> None:
     assert "appwrite.json" not in generated_marks.tracked_index(top)
     assert "appwrite.json" in (env_config._cached_repo_names(repository, set()) or [])
     assert backend_queries._schema_names(repository, True, False) == ["appwrite.json"]
+
+
+def test_a_new_linked_work_tree_reuses_the_shared_counts(
+    repository: Path, tmp_path: Path
+) -> None:
+    run(repository)
+    linked = tmp_path / "linked"
+    git(repository, "worktree", "add", "-q", "--detach", str(linked))
+    assert opened_sources(linked) == []
+    assert ".hooks/big.py: 1001 lines" in run(linked)
+    assert not (repository / ".git/worktrees/linked/hard-eng").exists()
