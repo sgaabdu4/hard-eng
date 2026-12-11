@@ -1,6 +1,6 @@
 # A killed tidy leaves at most one scratch folder, and the next tidy removes it
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -30,7 +30,7 @@ Authority: Autonomous — the owner's message of 11 Dec 2026 "So fix it pls from
 
 - [x] A tidy that a signal stops leaves one scratch folder, which the next tidy removes → `tests/test_tidy_safety.py::test_a_killed_tidy_leaves_one_scratch_folder_that_the_next_tidy_removes`: failed before the fix (two killed tidies left two folders in temp), passes after it.
 - [x] A tidy that ends by itself still leaves no scratch folder and writes no object into the repository → `tests/test_tidy_safety.py::test_tidy_writes_no_objects_into_the_repository_and_leaves_no_scratch_folder`: passes before and after.
-- [ ] Hook work stays equal → N/A — a measurement, not a test: `hook_work.py --base origin/develop` on an installed project.
+- [x] Hook work stays equal → N/A — a measurement, not a test: `hook_work.py --base origin/develop` on an installed project, head dcb4384f9 (run 15): pre-push, session and guard count no more work than base, and CPU stays inside the control band; the tidy runs after the update, outside the measured hooks.
 
 ## Baseline + execution
 
@@ -48,11 +48,11 @@ N/A — no visible UI; a background tidy.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the tidy tests and the Complete check.
+Result: Passed
+Evidence: 2026-12-11, head dcb4384f9: the 16 test files that use `stale_updates`, `tidy_guards` or `worktree_cleanup`: 309 passed.
 E2E: N/A — a background tidy, proved by tests that run it on real Git repositories.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending.
+Retro: escaped bug from #1132: the tidy safety test proved only a tidy that ends by itself; the new case kills a tidy and fails on the revision with the bug.
 Delivery target: Merge
 Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
