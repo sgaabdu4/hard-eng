@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import challenge
+import pytest
 from conftest import commit, git
 
 FINDINGS = "app.py:1 must fix — the value is wrong\nVERDICT: findings"
@@ -22,6 +23,21 @@ def test_a_round_after_new_code_is_open(branch: Path) -> None:
     (branch / "extra.py").write_text("value = 5\n")
     later = commit(branch, "new code")
     assert CLOSING not in challenge.prompt_for(branch, point, later)
+
+
+def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
+    branch: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    point = reviewed_with_findings(branch)
+    opened = git(branch, "rev-parse", "HEAD")
+    (branch / "app.py").write_text("value = 3\n")
+    fixed = commit(branch, "fix")
+    challenge.save(branch, (fixed, point), "codex", ("clean", "VERDICT: clean"))
+    (branch / "extra.py").write_text("value = 5\n")
+    later = commit(branch, "new code")
+    capsys.readouterr()
+    challenge.prompt_for(branch, point, later)
+    assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
 
 
 def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> None:
