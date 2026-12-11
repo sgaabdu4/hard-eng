@@ -835,9 +835,7 @@ def checked_session(
             ).strip()
         base, head = session_scope(root, base, recorded)
         current = dirty_files(root, base, others)
-        names = [
-            name for name, digest in current.items() if before.get(name) != digest
-        ]
+        names = [name for name, digest in current.items() if before.get(name) != digest]
         seen.append((base, names))
         notice, unfinished = planning_feedback(root, set(names))
         if unfinished:
