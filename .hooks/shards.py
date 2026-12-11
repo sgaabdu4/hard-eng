@@ -68,7 +68,7 @@ SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
 RECORD_STEP = "      - name: Restore the record of passed gates\n"
 SAVE_STEP = "      - name: Save the record of passed gates\n"
-STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
+STEP_END = re.compile(r"^(?! {8}|$)", re.MULTILINE)
 DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1"
 HEADER = "  hard-eng:\n    name: hard-eng\n"
 CHECKS_HEADER = "  checks:\n    name: hard-eng-checks\n"
@@ -863,7 +863,7 @@ def without_record(text: str) -> str:
 
 
 def step_end(text: str, start: int) -> int:
-    """Where the step whose lines begin at `start` ends: the first line with less indent, or the end of the text."""
+    """Where the step whose lines begin at `start` ends: the first line with text and less indent, or the end of the text."""
     found = STEP_END.search(text, start)
     return found.start() if found else len(text)
 
