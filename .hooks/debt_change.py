@@ -97,15 +97,24 @@ def committed_base(root: Path, revision: str) -> str:
 
 
 def default_branch_base(root: Path) -> str:
-    """The shipping base that the default branch's committed gates file names, read from this clone's `origin/<default branch>` with no network call, never from the working tree; empty when the clone saw no default branch or that file holds no policy."""
+    """The shipping base that the default branch's committed gates file names, else that branch's name, read from this clone's `origin/<default branch>` with no network call, never from the working tree; empty when the clone has no `origin/HEAD` or it names a branch that a prune removed."""
     from plans import origin_default
 
-    default = origin_default(root)
-    return committed_base(root, f"origin/{default}") if default else ""
+    if not (default := origin_default(root)):
+        return ""
+    if base := committed_base(root, f"origin/{default}"):
+        return base
+    kept = subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/{default}"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    return default if kept.returncode == 0 else ""
 
 
 def recorded_default(root: Path, default: str) -> str:
-    """The base that the remote's `default` branch names, in a clone with no `origin/HEAD`: fetch that branch and record it, as `git clone` does, so the debt mark reads the same policy."""
+    """The base that the remote's `default` branch names, in a clone with no `origin/HEAD` or a dangling one: fetch that branch and record it, as `git clone` does, so the debt mark reads the same policy."""
     from update_runner import fetch_base
 
     fetch_base(root, default)
@@ -120,9 +129,7 @@ def recorded_default(root: Path, default: str) -> str:
 
 def marked_branch(root: Path) -> str:
     """The branch whose PR records an update's waiting mark: the shipping base the updater opens its PR into, else the remote's default branch as this clone last saw it; the plan step makes no network call."""
-    from plans import origin_default
-
-    return default_branch_base(root) or origin_default(root) or "main"
+    return default_branch_base(root) or "main"
 
 
 class Waiting(ValueError):
