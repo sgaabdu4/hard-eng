@@ -47,7 +47,7 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
 - [x] Any line that gates running at the same time print stands on its own line, and text with no newline is kept → `tests/test_check_output_lines.py::test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines`
-- [ ] A Dart report with a raw JSON line whose `type` or `result` is an object still gives the failing test's summary → `tests/test_dart_test_report.py::test_a_raw_line_with_an_object_type_keeps_the_summary`
+- [x] A Dart report with a raw JSON line whose `type` or `result` is an object still gives the failing test's summary → `tests/test_dart_test_report.py::test_a_raw_line_with_an_object_type_keeps_the_summary`
 - [x] A gate's `OUTPUT` header, its log and its Dart test summary reach the terminal in one write, so another gate's `CHECK` line cannot cut the Stop hook's failure summary → `tests/test_check_output_lines.py::test_a_gate_output_block_reaches_the_terminal_in_one_write`
 
 ## Baseline + execution
