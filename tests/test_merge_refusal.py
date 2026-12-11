@@ -178,6 +178,8 @@ REFUSED = [
     'echo "$(echo hi # )\ngh pr merge 12)"',
     'x=a; echo "$(echo ${x%)} ; gh pr merge 12)"',
     "cat <<EOF\n\\\"'$(gh pr merge 12)'\\\"\nEOF",
+    'gh api --hostname github.com "$EP" --input body.json',
+    'gh api --input body.json "$EP"',
 ]
 ALLOWED = [
     "gh pr view 12",

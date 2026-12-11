@@ -499,7 +499,8 @@ def gh_problem(arguments: list[str], later: list[str]) -> str | None:
             index += 1
         index += 1
     read = reads_only(arguments + later, positionals)
-    checked = positionals[:1] if read else positionals[:2]
+    width = 1 if read else len(positionals) if positionals[:1] == ["api"] else 2
+    checked = positionals[:width]
     if any(UNSAFE.search(PLACEHOLDER.sub("", word)) for word in checked):
         return "a `gh` command word that a shell expands cannot be read."
     if positionals[:1] == ["pr"] and "merge" in positionals[1:]:
