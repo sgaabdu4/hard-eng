@@ -65,3 +65,16 @@ def test_a_one_piece_key_is_named_beside_a_switch_off_in_the_same_change(
         validate_suppressions(root, "HEAD")
     assert f"{name}:2 adds {pattern!r}" in str(error.value)
     assert f"{name}:3 adds a secret value in one piece" in str(error.value)
+
+
+def test_a_change_with_no_added_line_loads_no_key_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import secret_text
+
+    root = switch_root(tmp_path, "tests/test_a.py", "ok = 1\n")
+    (root / "tests/__init__.py").write_text("")
+    monkeypatch.setattr(
+        secret_text, "one_piece_keys", lambda *_: pytest.fail("the key scan ran")
+    )
+    validate_suppressions(root, "HEAD")
