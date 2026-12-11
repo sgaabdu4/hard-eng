@@ -445,25 +445,6 @@ def switch_off_refusal(found: list[str]) -> str:
     return f"{SWITCH_OFF_HEADER} " + "; ".join(found)
 
 
-KEY_HEADER = 'A changed line holds a provider secret value in one piece, which GitHub push protection refuses even when it is fake; write it in parts, such as "sk_" + "live_" + "...":'
-KEY_LENGTH = 20
-
-
-def one_piece_keys(added: dict[str, list[tuple[int, str]]]) -> list[str]:
-    from secret_text import SECRET_VALUE_RE
-
-    quoted = re.compile(r"(?<=[\"'`])" + SECRET_VALUE_RE.pattern[1:] + r"[\w.+/=-]*")
-    found: list[str] = []
-    for name, lines in added.items():
-        text = "\n".join([line for _, line in lines])
-        found += [
-            f"{name}:{lines[text.count(chr(10), 0, hit.start())][0]} adds a secret value in one piece"
-            for hit in quoted.finditer(text)
-            if len(hit[0]) >= KEY_LENGTH
-        ]
-    return found
-
-
 def diff_base(root: Path, base: str) -> tuple[str, bool]:
     head = subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
@@ -993,8 +974,10 @@ def validate_suppressions(
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
-    if added and (keys := one_piece_keys(added)):
-        refusals.append("\n".join([KEY_HEADER, *(f"  {key}" for key in keys)]))
+    if added:
+        from secret_text import one_piece_keys
+
+        refusals += one_piece_keys(added)
     if full:
         from whole_project import whole_blocks
 
