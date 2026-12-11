@@ -38,10 +38,6 @@ _IN_FLIGHT: dict[str, threading.Event] = {}
 CLI_TOKEN: list[str] = []
 
 
-def judge_at(root: Path, base: str) -> None:
-    keep("references", ("freshness base",), lambda: (root, base))
-
-
 def judged_moment() -> datetime | None:
     root, base = keep("references", ("freshness base",), lambda: (Path(), ""))
     if not base:
