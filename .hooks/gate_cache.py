@@ -186,11 +186,10 @@ def cached_command(
             PART_RUNS.add(gate_key(group, gate, None))
         return cache.command
     DECISION.hit = True
-    from gate_schedule import say
-
-    say(
+    print(
         f"PASS {gate['name']} (inputs unchanged since a passing run, cache key "
-        f"{cache.key}; elapsed {time.monotonic() - started:.3f}s) @ {group['path']}"
+        f"{cache.key}; elapsed {time.monotonic() - started:.3f}s) @ {group['path']}",
+        flush=True,
     )
     return None
 

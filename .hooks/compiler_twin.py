@@ -137,12 +137,11 @@ def reusing(
     def reuse(group: Group, gate: Gate) -> bool:
         if not same(group, strict, gate):
             return run(group, gate)
-        from gate_schedule import say
-
-        say(f"CHECK {group['path']}/{gate['name']}")
-        say(
+        print(f"CHECK {group['path']}/{gate['name']}", flush=True)
+        print(
             f"{'FAIL' if failed else 'PASS'} {gate['name']} (same compiler and flags as "
-            f"{strict['name']}; elapsed 0.000s) @ {group['path']}"
+            f"{strict['name']}; elapsed 0.000s) @ {group['path']}",
+            flush=True,
         )
         if failed and on_failed is not None:
             on_failed(group, gate)
