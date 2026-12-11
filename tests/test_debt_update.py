@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType
 
 import change_size
+import debt
 import debt_update
 import pytest
 import update
@@ -354,10 +355,18 @@ def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_
     found = "print('a.py:1:1: F1 bad'); raise SystemExit(1)"
     changed = [sys.executable, "-c", found]
     base = gate_update(runner, tmp_path, monkeypatch, "print('clean')", changed)
+    assert debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {})) == 0
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     with pytest.raises(ValueError, match="records no old finding of ./lint"):
         debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {}))
+    monkeypatch.delenv("GITHUB_ACTIONS")
     assert runner.adopt(update=True) == 0
-    commit(tmp_path, "Record the old findings")
+    record = debt.load_record(tmp_path)
+    assert record is not None
+    assert "./lint" in record.gates
+    git(tmp_path, "add", "-A", "--", DEBT_FILE)
+    git(tmp_path, "commit", "-q", "--amend", "--no-edit", "--only", "--", DEBT_FILE)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert runner.adopt(judged=base) == 0
 
 
