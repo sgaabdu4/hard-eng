@@ -503,6 +503,7 @@ def freshness_plan(
     root: Path, gate: Gate, command: list[str], directory: Path
 ) -> Cached | None:
     """A uv freshness verdict is fixed for one UTC day by its manifests, lockfile, settings, index variables and tool."""
+    from freshness import judged_moment
     from gate_config import listed_names
     from tool_setup import release_cutoff
 
@@ -539,7 +540,7 @@ def freshness_plan(
         above,
         settings,
         environment,
-        release_cutoff(),
+        release_cutoff(judged_moment(directory)),
         today(),
         file_digest(Path(binary)),
         verdict_code(),
