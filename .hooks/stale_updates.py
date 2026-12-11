@@ -222,7 +222,7 @@ class Tidy:
         try:
             base = update_base(root)
             tip = fetch_tip(root, base)
-        except (OSError, ValueError, subprocess.SubprocessError, TidyStop) as error:
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise TidyStop(f"fetch of the base branch failed: {error}") from error
         origin_url = tidy_git(root, "config", "--get", "remote.origin.url").strip()
         gitlab_target: tuple[str, str] | None = None
