@@ -29,6 +29,8 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faults and make the checks deterministic.
 
+Review declined: .hooks/browser.py:582 .hooks/browser.py:591 tests/test_browser.py:972 a failed `session list` in the launcher race now skips the session cap for that one call instead of stopping on a decode error :: every failed listing already skipped the cap before this change (the JSON read returns at :591); the race is rare, the step's own run then reports agent-browser's message, and the direct start with #974 removes the race; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10).
+
 ## Acceptance + steps
 
 - [x] Binary agent-browser output gives an agent-browser message, not a decode error → `tests/test_browser.py::test_binary_tool_output_names_the_tool`: failed first with the issue's exact message ("can't decode byte 0xcf in position 4"), passes after the fix.
