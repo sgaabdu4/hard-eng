@@ -27,9 +27,12 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faults; client threads first.
 
+Review declined: .hooks/look_passes.py:85 skip the stamp when the old read has the tree of the carry head :: the stamp then counts exactly where the old read counts, through the same tree; a skip adds a git tree lookup and changes no result.
+
 ## Acceptance + steps
 
 - [x] A read carried across an amend carries to a squash of the amended tree → `tests/test_equal_tree_carry.py::test_a_read_carried_across_an_amend_carries_to_a_squash_of_the_amended_tree`: failed before the fix (the squash look sent both pictures), passes after it.
+- [x] A carry adds no head when the head holds a later read, so an old reflog read cannot move past a later branch point → `tests/test_equal_tree_carry.py::test_a_carry_adds_no_head_when_the_head_holds_a_later_read`: failed before review round 1's fix (the carry added its head), passes after it.
 - [x] A fold keeps the reads of unchanged pictures, now with the folded head as a pass → `tests/test_look_full_read.py::test_a_fold_keeps_the_reads_of_unchanged_pictures_and_a_branch_reset_does_not`: passes.
 - [x] Ship ready still asks for `look --all` when its point is later than the point of `look` → `tests/test_look_full_read.py::test_ship_ready_names_look_all_when_only_one_of_the_short_images_is_held_back`: unchanged, passes.
 
