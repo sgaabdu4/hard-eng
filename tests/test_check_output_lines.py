@@ -6,6 +6,7 @@ from types import ModuleType
 from typing import override
 
 import pytest
+import reports
 from conftest import configure
 from gate_config import Gate, Group
 
@@ -66,9 +67,14 @@ def test_a_gate_output_block_reaches_the_terminal_in_one_write(
     configure(tmp_path, [dict(check) for check in checks])
     shown = Writes()
     monkeypatch.setattr(sys, "stdout", shown)
+
+    def summary(*_arguments: object) -> str:
+        return "1 test failed"
+
+    monkeypatch.setattr(reports, "dart_test_failure", summary)
     runner.run_gates([{"path": ".", "checks": checks}], 60, None)
     assert [call for call in shown.calls if "OUTPUT " in call] == [
-        "OUTPUT ./noisy\nboom\n"
+        "OUTPUT ./noisy\nboom\n1 test failed\n"
     ]
 
 
