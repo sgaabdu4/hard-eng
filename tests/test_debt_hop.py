@@ -402,7 +402,7 @@ def test_a_branch_that_merges_its_marked_base_records_the_mark(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        debt_change, "default_branch_base", mock.Mock(return_value="integration")
+        debt_change, "default_branch", mock.Mock(return_value=("main", "integration"))
     )
     first_sync(project, plain=False)
     git(project, "switch", "-qc", "feature", "integration")
