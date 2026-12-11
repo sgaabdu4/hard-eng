@@ -1,10 +1,10 @@
 # Freshness judges releases at the merge base day, so one commit on one base gets one answer
 
-Status: Complete
+Status: Build
 
 ## Outcome + scope
 
-A check with a base judges freshness at the commit time of the merge base of HEAD and that base, so one commit on one base gets one answer, and a release newer than the base does not block a PR. Holds keep today's date. The passing line names the merge base day it counted from. A check with no base, or with no merge base, keeps today's clock; so do the bump command, Bun and Poetry. Non-goals: the two-day wait, the bump command and the hold format.
+A check with a base judges freshness at the commit time of the merge base of HEAD and that base, so one commit on one base gets one answer, and a release newer than the base does not block a PR. Today's clock judges first: a pass under it is a pass at any earlier moment, so it reads no merge base, starts no Git process and is the only pass the gate store keeps. Only a package stale under today's clock is judged again at the merge base, in the check's repository root. Holds keep today's date. The passing line names the merge base day only when that day decided. A check with no base, or with no merge base, keeps today's clock; so do the bump command, Bun and Poetry. Non-goals: the two-day wait, the bump command and the hold format.
 
 ## Sources + coverage
 
@@ -21,19 +21,27 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `freshness.validate_freshness` judges the report; `tool_setup.release_cutoff` floors a moment to its cutoff; `gate_runner.check` names the base; `gate_cache.freshness_plan` keys a kept uv verdict.
+Owners: `freshness.validate_freshness` judges the report; `tool_setup.release_cutoff` floors a moment to its cutoff; `gate_runner.before_gates` names the base and the root; `gate_cache.settle` keeps a passing verdict.
 Same cause: the day floor in `release_cutoff` gave one answer per day; this gives one answer per base.
-Single source: `freshness.judged_moment` gives the one dated moment to the verdict, the pub dry-run check and the cache key.
+Single source: `freshness.judged_moment` gives the one dated moment to the verdict and to the pub dry-run check.
 ## Decisions + authorization
 
 Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: make checks deterministic, so the same commit gets the same answer.
 
+Review declined: .hooks/gate_cache.py:189 name the cutoff day in a cached pass line :: the store now keeps only a pass under today's clock, which the key's day already fixes, and a pass that the merge base decided is never kept, so a hit replays the same day's answer as before this change.
+
 ## Acceptance + steps
 
 - [x] A check with a base judges freshness at its merge base day and names that day → `tests/test_freshness_cutoff.py::test_a_check_with_a_base_judges_freshness_at_its_merge_base_day`: failed before the fix (target 0.28.1, today's clock), passes after it; it also fails when `before_gates` does not name the base.
+- [ ] The merge base, not the base tip, sets the day → `tests/test_freshness_cutoff.py::test_a_check_with_a_base_judges_freshness_at_its_merge_base_day` with a base branch whose tip is dated a day after the merge base: it fails when the tip's day is read.
 - [x] A dated check keeps today's date for holds → `tests/test_freshness_cutoff.py::test_a_dated_check_keeps_todays_date_for_holds`: failed before the fix, passes after it.
+- [ ] A hold on today's target still passes a dated check → `tests/test_freshness_cutoff.py::test_a_dated_check_keeps_todays_date_for_holds` with a hold on 0.28.1: fails before this step.
+- [ ] A pass under today's clock starts no Git process → `tests/test_freshness_cutoff.py::test_a_pass_under_todays_clock_starts_no_git_process`: fails before this step.
+- [ ] A gate in a nested repository judges at the merge base of the check's root → `tests/test_freshness_cutoff.py::test_a_gate_in_a_nested_repository_judges_at_the_root_merge_base`: fails before this step.
+- [ ] A pass that the merge base decided is not kept in the gate store → `tests/test_freshness_cutoff.py::test_a_pass_the_merge_base_decided_is_not_kept`: fails before this step.
+- [ ] Push hook work stays equal → `hook_work.py --entry pre-push` on an installed project whose push runs a freshness gate: head counts no more than base.
 
 ## Baseline + execution
 
@@ -43,7 +51,7 @@ Execution: The task owner, this session.
 
 ## Risks + recovery
 
-A merge base older than its release dates lets a project trail its newest releases until the base moves; the first PR after the move does the bump as baseline repair. A hold names one version; when the dated target is an older release than today's, a hold on today's target no longer matches, and the check asks for the older release or a hold on it. Undo: revert the commits.
+A merge base older than its release dates lets a project trail its newest releases until the base moves; the first PR after the move does the bump as baseline repair. A local update push names the last pushed tip as its base, so a later push is judged at that commit's day, not at the branch point; CI judges at the PR base. Undo: revert the commits.
 
 ## ux_reference
 
@@ -51,8 +59,8 @@ N/A — no visible UI; a gate's verdict date changes.
 
 ## Verification
 
-Result: Passed
-Evidence: The 41 test files that name freshness or the gate cache: 1,571 passed before the statement-count move; after it, `tests/test_freshness.py` and `tests/test_freshness_cutoff.py`: 64 passed.
+Result: Pending
+Evidence: Review round 1 reworked the design; the tests and checks run again after the rework.
 E2E: N/A — a gate verdict, proved by tests of the step that `check` runs before its gates and of the verdict itself.
 Real service: N/A — the tests use a recorded registry; no outside service is called.
 AI calls: N/A — no AI call.
