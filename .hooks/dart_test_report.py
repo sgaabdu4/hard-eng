@@ -38,7 +38,7 @@ def failure_summary(path: Path) -> str | None:
         events = dart_events(path)
     except (OSError, ValueError):
         return None
-    if not any(event.get("type") in {"testStart", "testDone"} for event in events):
+    if not any(event.get("type") in ("testStart", "testDone") for event in events):
         return unstructured_reason(path)
     return test_failure(events)
 
@@ -59,10 +59,10 @@ def test_failure(events: list[JsonObject]) -> str | None:
         identifier = event.get("testID")
         if type(identifier) is not int:
             continue
-        if event.get("type") == "testDone" and event.get("result") in {
+        if event.get("type") == "testDone" and event.get("result") in (
             "failure",
             "error",
-        }:
+        ):
             failures.append(identifier)
         if event.get("type") == "print" and isinstance(event.get("message"), str):
             prints.setdefault(identifier, []).append(event["message"])
