@@ -40,6 +40,23 @@ def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
     assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
 
 
+def test_an_open_round_after_long_closing_rounds_focuses_from_the_last_open_round(
+    branch: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    point = reviewed_with_findings(branch)
+    opened = git(branch, "rev-parse", "HEAD")
+    long = FINDINGS.replace("\n", "\n" + "x" * (challenge.REVIEW_BYTES - 100) + "\n")
+    for value in range(3, 6):
+        (branch / "app.py").write_text(f"value = {value}\n")
+        fixed = commit(branch, "fix")
+        challenge.save(branch, (fixed, point), "codex", ("findings", long))
+    (branch / "extra.py").write_text("value = 9\n")
+    later = commit(branch, "new code")
+    capsys.readouterr()
+    challenge.prompt_for(branch, point, later)
+    assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
+
+
 def test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files(
     branch: Path,
 ) -> None:
