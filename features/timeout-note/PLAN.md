@@ -1,0 +1,57 @@
+# A gate stopped at its limit names its recent passes and its command
+
+Status: Complete
+
+## Outcome + scope
+
+When a gate stops at its time limit, `check` prints one more line under the FAIL line: the gate's recent passing times, when it has any, and the exact command that runs the gate alone in its package folder. So an agent sees at once whether the gate is slow under load or hung, and how to rerun it. Non-goals: the optional automatic rerun of the issue, any load reading, and a change to the limit.
+
+## Sources + coverage
+
+Sources: hard-eng issue #1049, read in full (it has no comments).
+Reviewer: N/A — one source; its first suggestion point is the acceptance line below, and the optional rerun is left out.
+Deliverables: None
+
+- The time-limit message gives the last passing time and the command to rerun the gate alone: In scope — A gate that stops at its limit names its recent passing times and the command that runs it alone
+- Optionally rerun the gate once: Out — Authority: Autonomous — the owner's standing order of 10 Dec, "DO NOT OVERENGINEER"; a rerun adds a second run path for one message.
+
+## Repository context
+
+Owners: `gate_times` keeps each gate's passing times and its limit; `gate_runner.run_limited_gate` prints the FAIL line.
+Same cause: N/A — no earlier fix of this cause.
+Single source: the note reads the same times file that sets the limit.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issues; deterministic facts for agents in place of guesswork.
+
+## Acceptance + steps
+
+- [ ] A gate that stops at its limit names its recent passing times and the command that runs it alone → `tests/test_gate_speed.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Pending
+Execution: The task owner, this session.
+
+## Risks + recovery
+
+N/A — one printed line is added on a time-out; no gate result changes. Undo: revert the commits.
+
+## ux_reference
+
+N/A — no visible UI; a command's output gains a line.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — a command's printed line, proved by a test of the real `check` entry.
+Real service: N/A — no outside service is called.
+AI calls: N/A — no AI call.
+Retro: Pending
+Delivery target: Merge
+Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
