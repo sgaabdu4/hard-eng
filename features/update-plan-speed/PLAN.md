@@ -1,6 +1,6 @@
 # The update plan step stays well under its 60-second limit
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -52,7 +52,7 @@ Authority: Autonomous — "make Hard Eng's update plan step fast enough that it 
 - [x] The branch log shows the plan rows first, then each test commit, then its fix commit → N/A — process rule; the branch log shows each plan row commit before its test commit and each red test commit before its fix
 - [x] The Verification evidence names each command with its result → N/A — process rule; the Verification evidence names the tests, Semgrep, line count, hook work, review and Complete check commands
 - [x] The builder hands back with no push and no PR → N/A — process rule; the hand-back report shows no push
-- [ ] The hook work count shows no more imports, file opens, process starts or regex compiles than develop → N/A — counted, not a test: `uv run python hook_work.py --base origin/develop --case <an installed project's repo>`, the verdict lines in the Verification evidence
+- [x] The hook work count shows no more imports, file opens, process starts or regex compiles than develop → N/A — counted, not a test: `uv run python hook_work.py --base origin/develop --case <an installed project's repo>`, the verdict lines in the Verification evidence
 
 ## Baseline + execution
 
@@ -70,12 +70,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Head at the hand-back (see the report). Each red test failed before its fix: services once, 2 calls against 1 expected; files once, 6 listings of the project root against 1; backslash file, 1 source scan against 0. After each fix those tests passed. Plan step on the measurement project, base then head, 2 and 3 runs: base 21.3 s and 33.9 s wall, 10.6 s and 10.2 s CPU (load 160 to 200); head 2.1 s, 1.4 s and 1.5 s wall, 1.5 s, 1.3 s and 1.4 s CPU (load 25), so fix 5 is not needed (well under 15 s). The plan JSON of the head equals the base JSON on all 3 runs (431 files; values equal except the source revision and the changed scaffold files; the measurement project holds no escaped Supabase import, so the dropped case is not covered by it). Focused tests: 74 test files found with `grep -l` for the changed functions, 1371 passed, no `-n`. Semgrep `performance.yaml` on `setup.py` and the 4 changed hook files: 0 findings. Line counts: `setup.py` 1000, `agent_hooks.py` 1000, `mcp_setup.py` 999, every other changed file lower. Hook work run 2 against base `39dba84` on an installed project's repo, with fix 4 in place: stop and guard equal to base, session and pre-push 9 more regex compiles and about 4,000 more calls, so fix 4 was reverted; hook work was not run again after the revert and is left to the joined branch. Not checked: hook work after the revert; the Complete check; the stop entry's check on a real change; a real update run of an installed project.
+Result: Passed
+Evidence: Head at the hand-back (see the report). Each red test failed before its fix: services once, 2 calls against 1 expected; files once, 6 listings of the project root against 1; backslash file, 1 source scan against 0. After each fix those tests passed. Plan step on the measurement project, base then head, 2 and 3 runs: base 21.3 s and 33.9 s wall, 10.6 s and 10.2 s CPU (load 160 to 200); head 2.1 s, 1.4 s and 1.5 s wall, 1.5 s, 1.3 s and 1.4 s CPU (load 25), so fix 5 is not needed (well under 15 s). The plan JSON of the head equals the base JSON on all 3 runs (431 files; values equal except the source revision and the changed scaffold files; the measurement project holds no escaped Supabase import, so the dropped case is not covered by it). Focused tests: 74 test files found with `grep -l` for the changed functions, 1371 passed, no `-n`. Semgrep `performance.yaml` on `setup.py` and the 4 changed hook files: 0 findings. Line counts: `setup.py` 1000, `agent_hooks.py` 1000, `mcp_setup.py` 999, every other changed file lower. Hook work run 2 against base `39dba84` on an installed project's repo, with fix 4 in place: stop and guard equal to base, session and pre-push 9 more regex compiles and about 4,000 more calls, so fix 4 was reverted; hook work was not run again after the revert and is left to the joined branch. Joined branch (fix/update-base-979): hook work at `44e4ea674` against `39dba84` on the cite-or-die case: imports, file opens, process starts and regex compiles equal on stop, pre-push, session and guard; pre-push calls 594,461 against 594,457, printed as "pre-push: counts head <= base: no; CPU difference inside the control band: yes"; session and guard "counts head <= base: yes". Focused tests of the joined branch: 12 files that load `update_pr`, 248 passed. Not checked: the stop entry's check on a real change; a real update run of an installed project.
 E2E: N/A — agent tool command with no user journey; the tests build real git repositories and count real calls.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — the change adds no AI call.
-Retro: Required on Complete plans; the task owner runs the task-end retro when it ships.
+Retro: Escaped bug from the base branch: the update plan step scanned the services twice and listed the repository root 6 times, so a large project passed its 60 s limit; the three red call-count tests in this plan now catch it.
 
 Delivery target: PR
 Delivery: Pending — required remote proof (by the task owner).
