@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-The background tidy keeps its scratch Git repository at one fixed place in the repository's Git folder, `hard-eng-tidy-scratch`, and makes it again at each start under `hard-eng-tidy.lock`. A tidy that a signal stops leaves that folder; the next tidy of the same repository removes it before it makes a new one, so a repository holds at most one. Before this, each tidy made a new `hard-eng-tidy-*` folder in the system temp folder, 58 to 100 MB each, and a killed tidy left it there until the 24-hour temp sweep (`stale_updates.sweep_temporary`): one project left 95 in one day, about 7 GB. Non-goals: what kills the tidy (not known); the scratch of the worktree step and of ship cleanup, which are made only when a merge test needs them and showed no leak; and the `tidy` name in the 24-hour sweep, which stays because projects on older revisions still leave such folders in the shared temp folder.
+The background tidy keeps its scratch Git repository at one fixed place in the repository's Git folder, `hard-eng-tidy-scratch`, and makes it again at each start under `hard-eng-tidy.lock`; every tidy that holds the lock removes it at its end, also one that stops before it opens. A tidy that a signal stops leaves that folder; the next tidy of the same repository removes it before it makes a new one, so a repository holds at most one. Before this, each tidy made a new `hard-eng-tidy-*` folder in the system temp folder, 58 to 100 MB each, and a killed tidy left it there until the 24-hour temp sweep (`stale_updates.sweep_temporary`): one project left 95 in one day, about 7 GB. Non-goals: what kills the tidy (not known); the scratch of the worktree step and of ship cleanup, which are made only when a merge test needs them and showed no leak; and the `tidy` name in the 24-hour sweep, which stays because projects on older revisions still leave such folders in the shared temp folder.
 
 ## Sources + coverage
 
@@ -28,7 +28,7 @@ Authority: Autonomous — the owner's message of 11 Dec 2026 "So fix it pls from
 
 ## Acceptance + steps
 
-- [x] A tidy that a signal stops leaves one scratch folder, which the next tidy removes → `tests/test_tidy_safety.py::test_a_killed_tidy_leaves_one_scratch_folder_that_the_next_tidy_removes`: failed before the fix (two killed tidies left two folders in temp), passes after it.
+- [x] A tidy that a signal stops leaves one scratch folder, which the next tidy removes → `tests/test_tidy_safety.py::test_a_killed_tidy_leaves_one_scratch_folder_that_the_next_tidy_removes`: failed before the fix (two killed tidies left two folders in temp), passes after it; a marker shows the second killed run made a new scratch, and the last tidy removes the scratch even when it cannot reach the remote (it failed while only an opened tidy removed it).
 - [x] A tidy that ends by itself still leaves no scratch folder and writes no object into the repository → `tests/test_tidy_safety.py::test_tidy_writes_no_objects_into_the_repository_and_leaves_no_scratch_folder`: passes before and after.
 - [x] Hook work stays equal → N/A — a measurement, not a test: `hook_work.py --base origin/develop` on an installed project, head dcb4384f9 (run 15): pre-push, session and guard count no more work than base, and CPU stays inside the control band; the tidy runs after the update, outside the measured hooks.
 

@@ -762,7 +762,8 @@ def tidy(root: Path, forced: bool = False) -> None:
     from update_runner import LOG_FILE, RESULT_FILE, TIDY_LOG, exclusive
 
     removed: Counter[str] = Counter()
-    with (common_dir(root) / "hard-eng-tidy.lock").open("a") as handle:
+    common = common_dir(root)
+    with (common / "hard-eng-tidy.lock").open("a") as handle:
         if not exclusive(handle):
             note("skipped: another tidy is running")
             return
@@ -776,12 +777,12 @@ def tidy(root: Path, forced: bool = False) -> None:
                 f"stopped for this repository, what is not yet removed is kept: {error}"
             )
         finally:
+            shutil.rmtree(common / SCRATCH, ignore_errors=True)
             if opened is not None:
-                shutil.rmtree(opened.scratch, ignore_errors=True)
                 with suppress(OSError):
-                    (opened.common / ANSWERS).write_text(json.dumps(opened.answers))
+                    (common / ANSWERS).write_text(json.dumps(opened.answers))
     if removed:
-        logged = common_dir(root) / TIDY_LOG if forced else LOG_FILE
+        logged = common / TIDY_LOG if forced else LOG_FILE
         result = root / RESULT_FILE
         result.parent.mkdir(parents=True, exist_ok=True)
         counts = ", ".join(

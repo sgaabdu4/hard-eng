@@ -174,14 +174,11 @@ stale_updates.tidy(Path(sys.argv[1]))
 
 
 def test_a_killed_tidy_leaves_one_scratch_folder_that_the_next_tidy_removes(
-    primary: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    own_temporary: Path,
+    primary: Path, tmp_path: Path, own_temporary: Path
 ) -> None:
-    fake_gh(tmp_path, monkeypatch, {"open": {}})
     session = linked(primary, "session")
     hooks = {"PYTHONPATH": str(SOURCE / ".hooks")}
+    scratch = primary / ".git/hard-eng-tidy-scratch"
     for _ in range(2):
         killed = subprocess.run(
             [sys.executable, "-c", KILLED_TIDY, str(session)],
@@ -190,11 +187,13 @@ def test_a_killed_tidy_leaves_one_scratch_folder_that_the_next_tidy_removes(
             timeout=120,
         )
         assert killed.returncode == 9
-    scratch = primary / ".git/hard-eng-tidy-scratch"
+        assert not (scratch / "left").exists()
+        (scratch / "left").write_text("from the killed run\n")
     assert [
         *own_temporary.glob("hard-eng-tidy-*"),
         *scratch.parent.glob(scratch.name),
     ] == [scratch]
+    git(primary, "remote", "set-url", "origin", str(tmp_path / "offline"))
     tidy(session)
     assert not list(own_temporary.glob("hard-eng-tidy-*"))
     assert not scratch.exists()
