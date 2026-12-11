@@ -387,9 +387,9 @@ def branch_commits(
     return generated_commits(listing or [])
 
 
-def project_commits(commits: list[tuple[str, str, list[str]]]) -> list[str]:
-    """The commits that are not generated and sit under the newest generated update commit, newest first, as `short subject`; the update's own fixes sit above that commit, and an older update commit among the project commits hides none of them."""
-    newest = max(
+def newest_generated(commits: list[tuple[str, str, list[str]]]) -> int:
+    """The place of the newest generated update commit in a listing, oldest first; the length when it holds none."""
+    return max(
         (
             n
             for n, (_, subject, files) in enumerate(commits)
@@ -397,9 +397,13 @@ def project_commits(commits: list[tuple[str, str, list[str]]]) -> list[str]:
         ),
         default=len(commits),
     )
+
+
+def project_commits(commits: list[tuple[str, str, list[str]]]) -> list[str]:
+    """The commits that are not generated and sit under the newest generated update commit, newest first, as `short subject`; the update's own fixes sit above that commit, and an older update commit among the project commits hides none of them."""
     return [
         line[1:]
-        for line, subject, files in reversed(commits[:newest])
+        for line, subject, files in reversed(commits[: newest_generated(commits)])
         if not generated(subject, files)
     ]
 
@@ -425,7 +429,7 @@ def project_commit_note(
         return None
     above = [
         line[1:]
-        for line, subject, files in listed[len(commits) :]
+        for line, subject, files in listed[newest_generated(listed) + 1 :]
         if not generated(subject, files)
     ]
     newest = commits[0].split(" ", 1)[0]
@@ -527,7 +531,7 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     strays = [
         (sha, subject)
         for sha, subject, files in generated_commits(commits)
-        if SOURCE_FILE not in files and subject != REPAIR_SUBJECT
+        if not generated(subject, files)
     ]
     if strays:
         if landed(root, f"origin/{base}", remote):
