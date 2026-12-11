@@ -102,6 +102,19 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
     return None
 
 
+def records_yes(sections: dict[str, str], name: str) -> bool:
+    """A `Proposal` row that names `name` and holds a person's yes."""
+    for line in sections.get(SECTION, "").splitlines():
+        row = line.strip()
+        if row.startswith(("- ", "* ", "+ ")) and name in row:
+            proposal, mark, answer = row.partition(": Proposal — ")[2].rpartition(
+                "; yes — "
+            )
+            if mark and proposal.strip() and decided(answer):
+                return True
+    return False
+
+
 def standing_words(plan: Path) -> str:
     """The person's standing words that the project records: its agent rules and its decision records."""
     root = next(

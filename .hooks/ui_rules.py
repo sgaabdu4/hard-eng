@@ -44,7 +44,8 @@ TRANSITION_STEP = (
     "or transition: opacity 150ms"
 )
 COLOUR_STEP = (
-    "Use a colour of the theme, or add the colour to a theme or token file "
+    "Use a colour of the theme. A colour that no theme holds changes DESIGN.md: ask the person "
+    "and record their yes in a plan row first, then add it to a theme or token file "
     "(a folder or file named theme, token, color, colour or palette, or tailwind.config.*)"
 )
 TOKEN_STEP = (
