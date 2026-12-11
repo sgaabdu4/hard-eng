@@ -33,7 +33,7 @@ from process_group import (
     policy_at,
     report_gate_edits,
 )
-from project_files import keeping
+from project_files import TOOL_OWNER, keeping
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
@@ -60,7 +60,7 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tool_setup import DART_CACHE, TOOL_OWNER
+from tool_setup import DART_CACHE
 from update import freshness_notice
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
