@@ -627,7 +627,7 @@ def prompt_for(
             kept >= 1 and len(reviews[0][2].encode()) <= REVIEW_BYTES
         )
         if reviews and whole:
-            last = open_head(root, reviews[:kept], common) or point
+            last = open_head(root, reviews, common) or point
         bundle = open_bundle(
             root, _bundle_start(root, point, last, revision), revision, texts
         )
