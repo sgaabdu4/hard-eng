@@ -418,10 +418,18 @@ def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | N
         return None
 
 
-def lock_and_pass(root: Path) -> tuple[bool, tuple[str, str, int] | None]:
-    """Whether another check holds this checkout's lock, and the fresh full pass of the record beside it."""
+def lock_and_pass(root: Path) -> tuple[bool, tuple[str, str, int] | None, str]:
+    """Whether another check holds this checkout's lock, the fresh full pass of the record beside it, and the lock's path; each check opens the lock, which marks its change time."""
     with check_lock_file(root) as (lock, held):
-        return held, fresh_pass(Path(lock.name).with_name(PASSED_FILE))
+        return held, fresh_pass(Path(lock.name).with_name(PASSED_FILE)), lock.name
+
+
+def lock_time(lock: object) -> int | None:
+    """The check lock's change time; a check run since a kept Stop failure moves it."""
+    try:
+        return os.stat(lock).st_mtime_ns if isinstance(lock, str) else None
+    except OSError:
+        return None
 
 
 def covering_minutes(

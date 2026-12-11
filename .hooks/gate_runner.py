@@ -610,11 +610,18 @@ def run_limited_gate(
         subprocess.TimeoutExpired,
         subprocess.CalledProcessError,
     ) as error:
-        unrun = gate_times.run_not_finished(error, group, gate, related_base)
-        text = str(error) if unrun else remember(group, gate, str(error))
+        shown, note = gate_times.stopped_at_limit(
+            ROOT, group, gate, related_base, error
+        )
+        text = (
+            str(shown)
+            if gate_times.run_not_finished(shown, group, gate, related_base)
+            else remember(group, gate, str(shown))
+        )
         print(
             f"FAIL {gate['name']}: {text}; "
             f"elapsed {time.monotonic() - started:.3f}s; limit {timeout:g}s per command @ {group['path']}"
+            + (f"\n{note}" if note else "")
         )
         return True
 
@@ -775,7 +782,7 @@ def check(
             ROOT, base, groups, int(started)
         )
         failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
-        plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
+        plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:
             from shards import mark_shard

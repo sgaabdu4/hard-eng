@@ -801,3 +801,52 @@ def test_stop_shows_the_quick_check_line_for_a_small_change_when_the_base_holds_
     message = str(small_edit_after_plan(repository, plan, own_plan=False))
     assert "quick checks passed" in message
     assert "planning checks passed" not in message
+
+
+@pytest.mark.parametrize(
+    ("printed", "kept"),
+    [
+        ("FAIL lint (exit 1; elapsed 0.1s; limit 600s per command) @ .", True),
+        ("Hard Eng: No module named 'yaml'", False),
+    ],
+)
+def test_a_stop_with_no_new_edit_after_a_failing_check_reuses_its_gate_findings(
+    repository: Path, printed: str, kept: bool
+) -> None:
+    runs = install_check(repository, f"print({printed!r})\nraise SystemExit(1)\n")
+    payload: JsonObject = {"session_id": "red"}
+    assert agent_hooks.record_session(repository, payload)
+    (repository / "work.py").write_text("value = 1\n")
+    first = agent_hooks.completion(repository, payload)
+    sightings = (repository / ".hard-eng/failures.json").read_text()
+    again = agent_hooks.completion(repository, payload)
+    assert first["decision"] == again["decision"] == "block"
+    assert runs.read_text().count("run") == (1 if kept else 2)
+    assert ("not rerun" in str(again["reason"])) is kept
+    if kept:
+        assert "FAIL lint" in str(again["reason"])
+        assert (repository / ".hard-eng/failures.json").read_text() == sightings
+    (repository / "work.py").write_text("value = 2\n")
+    agent_hooks.completion(repository, payload)
+    assert runs.read_text().count("run") == (2 if kept else 3)
+
+
+def test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again(
+    repository: Path,
+) -> None:
+    failing = "FAIL lint (exit 1; elapsed 0.1s; limit 600s per command) @ ."
+    used = repository.parent / "argv.txt"
+    script = f"import sys\nopen({str(used)!r}, 'w').write(' '.join(sys.argv[1:]))\n"
+    runs = install_check(
+        repository, f"{script}print({failing!r})\nraise SystemExit(1)\n"
+    )
+    payload: JsonObject = {"session_id": "rerun"}
+    assert agent_hooks.record_session(repository, payload)
+    (repository / "work.py").write_text("value = 1\n")
+    agent_hooks.completion(repository, payload)
+    kept = agent_hooks.completion(repository, payload)
+    with process_group.check_lock_file(repository):
+        pass
+    agent_hooks.completion(repository, payload)
+    assert runs.read_text().count("run") == 2
+    assert f"`python3 .hooks/hard-eng.py {used.read_text()}`" in str(kept["reason"])
