@@ -1,6 +1,6 @@
 # A changed line with a one-piece provider key is refused before the push
 
-Status: Build
+Status: Complete
 
 ## Outcome + scope
 
@@ -53,8 +53,8 @@ N/A — no visible UI; a changed-line text rule.
 
 ## Verification
 
-Result: Pending
-Evidence: Not run yet.
+Result: Passed
+Evidence: 2026-12-11, head dfb33708b: `tests/test_key_literals.py`, `tests/test_release_push_trigger.py`, `tests/test_ci_setup.py` and the two other test files that name the command guard or the secret text rules: 338 passed.
 E2E: N/A — a text rule, proved by tests that run the quick and the full check on a real Git repository.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.

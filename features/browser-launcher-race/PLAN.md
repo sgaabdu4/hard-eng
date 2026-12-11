@@ -1,6 +1,6 @@
 # A browser tool fault names agent-browser, not a bare decode error
 
-Status: Build
+Status: Complete
 
 ## Outcome + scope
 
@@ -51,7 +51,7 @@ N/A — no visible UI; how a browser command starts agent-browser.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: `tests/test_browser.py`, `tests/test_browser_engine.py` and `tests/test_tool_pins.py`: 80 passed. A fresh install in an empty tool folder: the bin entry stayed `agent-browser.js` after a run under Hard Eng's Bun `node`, and became the native program after one run under real Node.
 E2E: N/A — the read of tool output; the race itself was not reproduced.
 Real service: N/A — no outside service is called.

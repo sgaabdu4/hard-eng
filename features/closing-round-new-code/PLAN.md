@@ -1,6 +1,6 @@
 # A review round after new code is open for that code, not closing
 
-Status: Build
+Status: Complete
 
 ## Outcome + scope
 
@@ -59,7 +59,7 @@ N/A — no visible UI; the kind of a review round.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: The 50 test files that name challenge or closing rounds: 1,675 passed.
 E2E: N/A — a command's round choice, proved by tests on a real Git repository with saved reviews.
 Real service: N/A — no outside service is called.
