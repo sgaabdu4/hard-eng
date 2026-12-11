@@ -9,6 +9,7 @@ import challenge
 import challenge_host
 import look
 import look_branch
+import look_passes
 import look_records
 import push_text
 import pytest
@@ -317,3 +318,14 @@ def test_a_look_read_carries_to_its_rebase_merged_copy_on_the_base(
     record = run_look(project, "claude", images)
     assert record["outcome"] == "clean"
     assert log.exists() is read
+
+
+def test_a_read_whose_copy_is_at_the_given_branch_point_does_not_count(
+    tmp_path: Path, project: Path
+) -> None:
+    _, old = read_on_feature(tmp_path, project)
+    landed(project, "new branch")
+    point = git(project, "rev-parse", "origin/main")
+    git(project, "update-ref", "refs/remotes/origin/main", f"{point}~1")
+    head = git(project, "rev-parse", "HEAD")
+    assert look_passes.counted(project, head, point, [old]) == 0
