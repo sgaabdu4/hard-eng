@@ -12,6 +12,11 @@ Journeys: N/A — no product user journey; these are agent tool commands.
 Sources: issues #1161 and #1162, read in full
 Reviewer: N/A — two issues, read in full
 Deliverables: None
+Review declined: .hooks/challenge.py:954 a feature branch pushed by name from a main checkout, and the carry kinds other than plan-only at pre-push and ship :: the push by name gets today's refusal, as before this change; each other carry is the same deterministic step that `challenge` runs with no model call, and before this change the push refused until the agent ran `challenge` for that same record; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10)
+Review declined: .hooks/update_runner.py:762 .hooks/update_pr.py:859 an old update built on main in a clone with no origin/HEAD, and its open PR into main :: needs a clone with no origin/HEAD (0 of 14 project clones on this Mac) that already built an update with the old code; the publish guard names its project commits, and the wrong-base PRs seen on 11 Dec were closed by hand; same goal quote
+Review declined: .hooks/debt_change.py:114 .hooks/update_runner.py:492 a second fetch of one ref, and the origin/HEAD write outside update preparation :: both run once per clone and only when origin/HEAD is missing; the write is the ref that `git clone` sets and changes no project file
+Review declined: .hooks/ship_status.py:94 `ship --status` writes the carried record :: the record is the one `challenge` writes for the same commit; writing it changes no verdict
+Review declined: .hooks/gate_schedule.py:970 the output lock on the dependency-setup notice :: the lock is re-entrant and free there; one path for every status line keeps the rule simple
 
 - #1161, every status print of a gate thread takes the same lock: In scope — Gates that run at the same time print each status on its own line
 - #1161, the lock holds only the write, not the work that builds the line: In scope — Gates that run at the same time print each status on its own line
@@ -36,8 +41,8 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] Gates that run at the same time print each status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base → `tests/test_update_base.py::test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base`
 - [x] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
-- [ ] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
-- [ ] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
+- [x] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
+- [x] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
 
 ## Baseline + execution
 
