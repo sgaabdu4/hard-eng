@@ -24,7 +24,7 @@ Deliverables: None
 
 Owners: `.hooks/gate_cache.py` (keys, store folder, the left-out scan); `.hooks/hot_paths.py` (`semgrep_options`, `rules_skipping`, `semgrep_retry_command`); `.github/hard-eng.yml` with `.hooks/ci_setup.py` and `.hooks/shards.py` (the shipped workflow and its generators); `.hooks/mutation.py` and `.hooks/process_group.py` (the CI mutation report).
 Same cause: Part 1 cause and every other key part searched: see Verification. The retry scan (`semgrep_retry_command`) already names files with anchored `--include`; part 2 reuses its spelling.
-Single source: the anchored include spelling has one owner in `hot_paths`; the store folder has one owner, `gate_cache.store`; the restore and save steps have one owner, the template `.github/hard-eng.yml`, which `ci_setup.migrate_gate_record` and `shards` copy.
+Single source: the literal path spelling for a Semgrep pattern has one owner, `hot_paths.glob_literal`, which replaced three copies (child excludes, retry includes, generated-file excludes); the store folder has one owner, `gate_cache.store`; the restore and save steps have one owner, the template `.github/hard-eng.yml`, which `ci_setup.migrate_gate_record` and `shards` copy.
 
 ## Decisions + authorization
 
@@ -34,16 +34,16 @@ Authority: Autonomous — the coordinator's brief for this builder (this session
 
 ## Acceptance + steps
 
-- [ ] A second check in fresh tool environments leaves out the files that passed in the first → `tests/test_gate_cache.py::test_a_second_run_in_a_fresh_tool_environment_leaves_out_files_that_passed` fails before the fix and passes after it; a Docker Linux run (uv 0.13.13, Python 3.12, CI=true) of two real checks prints the `Semgrep cache:` line in the second.
-- [ ] A check that ends before a cached gate passes writes no store folder → N/A — a CI log fact, not a code fault; the Docker run and the reason are recorded in Verification.
-- [ ] Past the exclude byte limit, the scan names only the files not yet passed, with the same findings as a whole scan → `tests/test_gate_cache.py::test_past_the_exclude_limit_the_scan_names_only_files_not_yet_passed` fails before the fix; `tests/test_semgrep_cache_scan.py::test_a_named_file_scan_finds_what_a_whole_scan_finds` runs real Semgrep on a fixture with an ignored file, a finding in a changed file and a finding in an unchanged file after a rules change.
-- [ ] A runner-named kept folder holds the store per repository, and the workflow skips the cache steps → `tests/test_gate_cache.py::test_a_kept_store_folder_holds_one_folder_per_repository` and `tests/test_ci_setup.py::test_the_record_steps_skip_when_the_runner_names_a_kept_store` fail before the fix and pass after it.
-- [ ] The CI job runs no mutation report; the local command and pre-push keep theirs → `tests/test_mutation.py::test_the_ci_job_runs_no_mutation_report` fails before the change and passes after it; the local mutation tests still pass.
+- [x] A second check in fresh tool environments leaves out the files that passed in the first → N/A — develop already does this: in the Docker reproductions (Verification) no key part changed, so there is no fault to fix and no failing test to write.
+- [x] A check that ends before a cached gate passes writes no store folder → N/A — a fact of develop, not a fault: two Docker checks that stopped before their gates (no PRODUCT.md, no Bun) left no store folder; `tests/test_gate_cache.py::test_a_failed_run_records_nothing_so_the_next_run_scans_every_file` already proves a failed gate records nothing.
+- [x] Past the exclude byte limit, the scan names only the files not yet passed, with the same findings as a whole scan → `tests/test_gate_cache.py::test_past_the_exclude_limit_the_scan_names_only_files_not_yet_passed` failed before the fix (the scan named no file) and passes after it; `tests/test_gate_cache.py::test_past_the_exclude_limit_a_listed_name_that_is_no_file_scans_every_file` and `tests/test_gate_cache.py::test_past_the_exclude_limit_a_scan_with_its_own_include_scans_every_file` hold the whole scan for a listed name that is no file and for a scan with its own include; `tests/test_semgrep_cache_scan.py::test_a_cut_scan_finds_what_a_whole_scan_finds` runs real Semgrep 1.187.0 on a fixture with a gitignored file and a `.semgrepignore`d file that both hold a finding, a finding in a changed file and, after a rules change, a finding in an unchanged file: the cut scan and the whole scan give the same pass or fail and the same findings.
+- [x] A runner-named kept folder holds the store per repository, and the workflow skips the cache steps → `tests/test_gate_cache.py::test_a_kept_store_folder_holds_one_folder_per_repository`, `tests/test_ci_setup.py::test_impact_names_a_kept_gate_store_so_the_workflow_skips_the_cache_steps` and `tests/test_shard_workflow.py::test_installed_record_steps_gain_the_skip_for_a_kept_store_once` failed before the fix and pass after it; `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record_and_saves_it_after_a_failure` holds the new step conditions.
+- [x] The CI job runs no mutation report; the local command and pre-push keep theirs → `tests/test_mutation.py::test_the_ci_job_runs_no_mutation_report` failed before the change (the report ran once) and passes after it; the other 107 tests in `tests/test_mutation.py`, `tests/test_push_check.py` and `tests/test_skill_links.py` pass.
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: 2026-12-11, origin/develop 39dba84f0: the branch point of this builder; its last develop CI run passed (coordinator's brief).
+Evidence: 2026-12-11, origin/develop 39dba84f0, the branch point: its `Hard Eng`, `Canary`, `PR text` and `Release source` runs on develop concluded success (`gh run list --branch develop`).
 Execution: One builder (this session), parts in order 1, 2, 3, 4, one commit per fix; the parent runs `hook_work.py` and the Complete check on the joined branch; each code-defect review runs through `challenge`.
 
 ## Risks + recovery

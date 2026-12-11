@@ -29,10 +29,11 @@ if TYPE_CHECKING:
 
 SOURCE = Path(__file__).resolve().parents[1]
 WORKFLOW_TEMPLATE = SOURCE / ".github/hard-eng.yml"
-# Local fixture commands must not inherit the hosting workflow's event.
+# Local fixture commands must not inherit the hosting workflow's event or its kept gate store.
 os.environ.pop("GITHUB_ACTIONS", None)
 os.environ.pop("GITHUB_EVENT_NAME", None)
 os.environ.pop("GITHUB_EVENT_PATH", None)
+os.environ.pop("HARD_ENG_GATE_STORE", None)
 SEAL = Path(tempfile.mkdtemp(prefix=f"hard-eng-seal-{os.getpid()}-"))
 atexit.register(shutil.rmtree, SEAL, ignore_errors=True)
 # Fixture repositories must not take signing, hooks, branch names or a guessed commit name from the developer.

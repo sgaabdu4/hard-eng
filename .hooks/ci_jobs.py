@@ -268,6 +268,10 @@ def impact_outputs(
     print(f"apple={str(has_swift(selected)).lower()}")
     if bun := bootstrap_bun(tools):
         print(f"bun={bun}")
+    from gate_cache import STORE_VARIABLE
+
+    if os.environ.get(STORE_VARIABLE):
+        print("gate_store=kept")
     return 0
 
 

@@ -29,6 +29,7 @@ CONFIG_FLAGS = frozenset({"--config", "-c", "-f"})
 JOB_FLAGS = frozenset({"--jobs", "-j"})
 UNNAMED_SCOPE = ("--pro", "--project-root", "--baseline-commit")
 MAX_EXCLUDE_BYTES = 200_000
+STORE_VARIABLE = "HARD_ENG_GATE_STORE"
 MAX_AGE_SECONDS = 14 * 86400
 KEPT_VERSIONS = 8
 SITE = (
@@ -74,6 +75,19 @@ def file_digest(path: Path) -> str:
 
 
 def store(root: Path) -> Path:
+    """The repository's folder in the kept folder that the runner names in HARD_ENG_GATE_STORE, so a new pull request reads what earlier ones passed; else a folder in the repository's own Git folder. The origin address names the repository, without a scheme or sign-in part."""
+    if kept := os.environ.get(STORE_VARIABLE):
+        origin = subprocess.run(
+            ["git", "config", "--get", "remote.origin.url"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if origin:
+            name = (origin.partition("://")[2] or origin).rpartition("@")[2]
+            name = name.removesuffix("/").removesuffix(".git")
+            return Path(kept) / digest(name)[:16] / "gate-cache"
     common = subprocess.check_output(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd=root,
