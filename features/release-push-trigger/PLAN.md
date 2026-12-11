@@ -18,9 +18,9 @@ Deliverables: None
 - Add a test that passes each printed command through `merge_guard`: In scope — The printed ruleset command passes the command guard
 - Setup writes both branches in the push trigger when the default branch differs: In scope — Setup and update add the default branch to the push trigger
 - An update adds the missing branch to an installed generated trigger block: In scope — Setup and update add the default branch to the push trigger
-- The push run on the default branch reuses the release PR's checks: In scope — Setup and update add the default branch to the push trigger; the workflow's merged-PR path already proves a base push by its PR, and Hard Eng's own release pushes to main pass through it
+- The push run on the default branch reuses the release PR's checks, since the workflow's merged-PR path already proves a base push by its PR and Hard Eng's own release pushes to main pass through it: In scope — Setup and update add the default branch to the push trigger
 - The delivered stage passes for a release once that push run passes: In scope — Setup and update add the default branch to the push trigger
-- The release route must not skip the delivered wait: In scope — unchanged; the wait now finds a run
+- The release route must not skip the delivered wait, which is unchanged and now finds a run: In scope — Setup and update add the default branch to the push trigger
 
 ## Repository context
 

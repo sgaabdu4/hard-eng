@@ -12,10 +12,10 @@ Sources: hard-eng issue #1130 (no comments), read in full
 Reviewer: N/A — one source.
 Deliverables: None
 
-- Find the decode site: In scope — the agent-browser output read in `run_tool` and `limit_sessions`; Bun running a native file prints "1 | " and then the file's first bytes, and a thin arm64 native file starts with 0xcf
-- Fix the cause: Later — with #974: Hard Eng starts the native program directly, so no run reads the entry and each call saves about 18 ms (22.9 ms through the Bun launcher, 4.4 ms direct); it copies the launcher's lookup, so it needs the real-tool comparison on each platform, and it changes the old-version cleanup
+- Find the decode site, the output read in `run_tool` and `limit_sessions`: In scope — Binary agent-browser output gives an agent-browser message, not a decode error
+- Fix the cause: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); ships with #974: Hard Eng starts the native program directly, so no run reads the entry and each call saves about 18 ms (22.9 ms through the Bun launcher, 4.4 ms direct); it copies the launcher's lookup, so it needs the real-tool comparison on each platform, and it changes the old-version cleanup
 - Make a later decode fault traceable: In scope — Binary agent-browser output gives an agent-browser message, not a decode error
-- Test: the real cause as a failing test first: In scope — the decode test fails first with the issue's exact message
+- Test: the real cause as a failing test first: In scope — failed first with the issue's exact message
 
 ## Repository context
 
