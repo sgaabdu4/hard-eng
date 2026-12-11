@@ -8,7 +8,7 @@ A check with a base judges freshness at the commit time of the merge base of HEA
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1147, read in full (it has no comments).
+Sources: hard-eng issue #1147 (no comments), read in full
 Reviewer: N/A — one source.
 Deliverables: None
 

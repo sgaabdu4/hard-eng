@@ -8,7 +8,7 @@ Status: Complete
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1093, read in full, with its 2 comments.
+Sources: hard-eng issue #1093 with its 2 comments, read in full
 Reviewer: N/A — one source.
 Deliverables: None
 
