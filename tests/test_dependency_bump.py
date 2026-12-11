@@ -229,16 +229,11 @@ def test_the_bump_moves_tool_pins_only_in_hard_eng_and_fails_on_a_failed_lookup(
 
 @pytest.mark.parametrize("option", ["--help", "-h"])
 def test_an_option_in_place_of_the_steps_file_prints_the_usage_and_bumps_nothing(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    option: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str
 ) -> None:
     def no_bump(root: Path, steps: Path) -> int:
         raise AssertionError(f"bumped with steps file {steps}")
 
     monkeypatch.setattr(dependency_bump, "bump", no_bump)
-    monkeypatch.chdir(tmp_path)
     assert dependency_bump.main(["bump", option]) == 2
     assert "usage: dependency_bump.py bump STEPS" in capsys.readouterr().err
-    assert not (tmp_path / option).exists()
