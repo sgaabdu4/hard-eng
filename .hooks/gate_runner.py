@@ -775,7 +775,7 @@ def check(
             ROOT, base, groups, int(started)
         )
         failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
-        plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
+        plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:
             from shards import mark_shard

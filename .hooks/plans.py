@@ -20,6 +20,10 @@ SMALL_SIZE = "Size: small ("
 QUICK_PASS = (
     "Hard Eng: quick checks passed; the full check runs the tests and the other gates."
 )
+STATIC_PASS = (
+    "Hard Eng: static checks passed; the quick check runs format, lint and types, "
+    "and the full check runs the tests."
+)
 LABEL_FILLER = str.maketrans("", "", "_+/ ")
 NOT_APPLICABLE_PROOF = re.compile(r"\bN/A — \S")
 NOT_APPLICABLE_WORD = re.compile(r"(?i)\bN/A\b")
@@ -129,7 +133,11 @@ def is_documentation(path: Path, owner_language: str | None = None) -> bool:
 
 
 def report_stage(
-    failed: bool, stage: str | None, gates: list[str], quick: bool = False
+    failed: bool,
+    stage: str | None,
+    gates: list[str],
+    quick: bool = False,
+    static: bool = False,
 ) -> None:
     if failed:
         where = f" in {', '.join(sorted(gates))}" if gates else ""
@@ -138,6 +146,8 @@ def report_stage(
         print(
             "Hard Eng: planning checks passed — ready for build within the authorized scope."
         )
+    elif stage == "Complete" and static:
+        print(STATIC_PASS)
     elif stage == "Complete" and quick:
         print(QUICK_PASS)
     elif stage == "Complete":
