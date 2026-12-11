@@ -235,7 +235,7 @@ for (const el of els) {
   const items = (kids.get(el) || NONE).map((k) => ({ k, t: firstTextOf(k) })).filter((x) => x.t).sort((a, z) => a.t.top - z.t.top);
   let group = [], bottom = -Infinity;
   const flush = () => {
-    if (group.length > 1) for (const { k, t } of group) lineRows.push({ at: gist(k), base: px1(t.top + fontOf(t.s).ascent), top: px1(t.top), bottom: px1(t.bottom), group: gist(el) });
+    if (group.length > 1) for (const { k, t } of group) if (lineRows.length < AL.line_rows) lineRows.push({ at: gist(k), base: px1(t.top + fontOf(t.s).ascent), top: px1(t.top), bottom: px1(t.bottom), group: gist(el) });
     group = [];
   };
   for (const it of items) {

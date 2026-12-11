@@ -52,6 +52,27 @@ def test_texts_of_different_sizes_keep_their_different_baselines(
     assert gap > 10
 
 
+def test_a_table_row_with_a_plain_value_and_a_button_value_records_a_line(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<table><tbody><tr><td>Static 12</td>"
+        f"<td>{BUTTON.format('Open 7')}</td></tr></tbody></table>"
+    )
+    by_name = {
+        item["at"]: item
+        for item in lines_of(measure_html(tmp_path, site, browser, body))
+    }
+    assert set(by_name) == {"Static 12", "Open 7"}
+    assert (
+        abs(
+            cast(float, by_name["Static 12"]["base"])
+            - cast(float, by_name["Open 7"]["base"])
+        )
+        <= 1
+    )
+
+
 def test_one_grid_with_hundreds_of_cells_records_at_most_the_line_limit(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:

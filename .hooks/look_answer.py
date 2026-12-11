@@ -30,6 +30,7 @@ DOC_HEADING = re.compile(r"(?m)^### (?:DESIGN|UI-LIBRARY)\.md$")
 QUOTE = re.compile(r"[\"“]([^\"”]+)[\"”]")
 CITE_MIN = 8
 CLAIM_NOTES = {
+    "line": "Start the note with the claim, such as `higher than Count`, only when you claim that the text sits higher or lower, or is taller or shorter, than named texts of its row; code disproves a false claim",
     "radius": "Start the note with the claim, such as `square corners`, only when you claim that the corners are square; any other note is judgement",
     "align": "Start the note with the claim, such as `centred`, only when you claim that the text is centred; write `not centred` when you claim that it is not. Code only disproves a false claim: a Design system item still quotes the DESIGN.md words it breaks",
     "gap": "Start the note with the claim, such as `chips touch`, only when you claim that the neighbours touch; any other note is judgement",
@@ -247,6 +248,14 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
     from ui_measure import MEASURED_KINDS
 
     held = keys.get(item.frame, {})
+    if shown := one_part_comparison(
+        item.element, item.note, held.get(OWN_KIND, frozenset())
+    ):
+        return (
+            f"not done: `{item.text}` compares two values that belong to one element, `{item.element}`, "
+            f"which draws {shown}. They are its own sides, not two parts or two screens. "
+            f"Name the second part with its own key, or drop the item: {line}"
+        )
     if item.kind in MEASURED_KINDS:
         if item.element in held.get(item.kind, ()):
             return None
@@ -270,14 +279,6 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
         "far", f"{item.element} {item.note}"
     ):
         return f"not done: `{item.text}` states a far claim, and the control it names has {NO_REACH}: {line}"
-    if shown := one_part_comparison(
-        item.element, item.note, held.get(OWN_KIND, frozenset())
-    ):
-        return (
-            f"not done: `{item.text}` compares two values that belong to one element, `{item.element}`, "
-            f"which draws {shown}. They are its own sides, not two parts or two screens. "
-            f"Name the second part with its own key, or drop the item: {line}"
-        )
     return None
 
 

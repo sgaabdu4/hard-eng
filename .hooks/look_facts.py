@@ -20,6 +20,7 @@ COMPARISON = re.compile(
 )
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 TRIGGER = {
+    "line": re.compile(r"(?i)\b(?:higher|lower|taller|shorter)\s+than\b"),
     "radius": re.compile(r"(?i)\b(?:square|squared|sharp)\b"),
     "align": re.compile(
         r"(?i)\b(?:not\s+cent(?:red|ered)|uncent(?:red|ered)|off[- ]cent(?:re|er)(?:d)?|cent(?:red|ered))\b"
@@ -495,8 +496,10 @@ def one_part_comparison(element: str, note: str, owned: frozenset[str]) -> str |
     if not found:
         return None
     wanted = {float(found[1]), float(found[2])}
-    for entry in sorted(owned):
-        key, _, shown = entry.partition(OWN_SEPARATOR)
+    held = sorted(entry.partition(OWN_SEPARATOR) for entry in owned)
+    if any(key != element and key in note for key, _, _ in held):
+        return None
+    for key, _, shown in held:
         if key == element and wanted <= {float(n) for n in NUMBER.findall(shown)}:
             return shown
     return None
@@ -526,7 +529,13 @@ def claim_in(
     """The kind, key and claim word of the first claim form in the text that names the exact key of a measured element of that kind."""
     for kind in TRIGGER:
         if word := claim_word(kind, text):
-            for key in sorted(keys.get(kind, ()), key=len, reverse=True):
+            for key in sorted(
+                keys.get(kind, ()),
+                key=lambda each: (
+                    not text.lower().startswith(each.lower()),
+                    -len(each),
+                ),
+            ):
                 if re.search(rf"(?<!\w){re.escape(key)}(?!\w)", text, re.IGNORECASE):
                     return kind, key, word
     return None
