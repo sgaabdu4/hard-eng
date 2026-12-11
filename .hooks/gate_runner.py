@@ -404,13 +404,14 @@ def remembered_output(
     result: subprocess.CompletedProcess[bytes] | None,
     log: IO[str],
 ) -> str:
-    """The text of a gate log, with the step to take first when a Dart analysis lacks generated files."""
+    """The text of a gate log, ended on a line boundary so the next status starts its own line, with the step to take first when a Dart analysis lacks generated files."""
     from process_group import generated_files_note
 
     log.seek(0)
     text = log.read()
     note = generated_files_note(command, result.returncode, text) if result else ""
-    return note + remember(group, gate, text)
+    text = note + remember(group, gate, text)
+    return text if text.endswith("\n") or not text else f"{text}\n"
 
 
 def prepared_command(
@@ -510,7 +511,7 @@ def run_limited_gate(
             return False
         from reports import (
             SCANNERS,
-            emit_dart_test_failure,
+            dart_test_failure,
             judge_test_reports,
             related_command,
             scanner_result,
@@ -573,12 +574,14 @@ def run_limited_gate(
                         report_path if scanner == "semgrep" and not capture else None,
                     )
             finally:
+                summary = dart_test_failure(result, tests, kind, report_path)
                 with output_lock:
-                    print(f"OUTPUT {group['path']}/{gate['name']}", flush=True)
                     sys.stdout.write(
-                        remembered_output(group, gate, command, result, log)
+                        f"OUTPUT {group['path']}/{gate['name']}\n"
+                        + remembered_output(group, gate, command, result, log)
+                        + (f"{summary}\n" if summary else "")
                     )
-                    emit_dart_test_failure(result, tests, kind, report_path)
+                    sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
         shard_reports(group, gate)
         unfixed = False

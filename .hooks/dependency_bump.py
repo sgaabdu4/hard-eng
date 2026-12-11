@@ -147,7 +147,7 @@ def bump(root: Path, steps: Path) -> int:
 
 def main(argv: list[str]) -> int:
     root = Path(__file__).resolve().parents[1]
-    if argv[:1] == ["bump"] and len(argv) == 2:
+    if argv[:1] == ["bump"] and len(argv) == 2 and not argv[1].startswith("-"):
         return bump(root, Path(argv[1]))
     print("usage: dependency_bump.py bump STEPS", file=sys.stderr)
     return 2

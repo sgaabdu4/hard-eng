@@ -47,15 +47,20 @@ def test_the_update_base_and_the_debt_mark_come_from_the_default_branchs_committ
     assert marked_branch(self_based_clone) == "main"
 
 
+def ship_default_to_develop(root: Path) -> None:
+    """The default branch's pushed policy now ships to develop; the work branch is checked out again."""
+    git(root, "switch", "-q", "main")
+    (root / "hard-eng.gates.json").write_text(gates_naming("develop"))
+    commit(root, "Ship to develop")
+    git(root, "push", "-q", "--no-verify", "origin", "main")
+    git(root, "fetch", "-q", "origin")
+    git(root, "switch", "-q", "feature/work")
+
+
 def test_the_update_base_follows_a_default_branch_whose_policy_ships_elsewhere(
     self_based_clone: Path,
 ) -> None:
-    git(self_based_clone, "switch", "-q", "main")
-    (self_based_clone / "hard-eng.gates.json").write_text(gates_naming("develop"))
-    commit(self_based_clone, "Ship to develop")
-    git(self_based_clone, "push", "-q", "--no-verify", "origin", "main")
-    git(self_based_clone, "fetch", "-q", "origin")
-    git(self_based_clone, "switch", "-q", "feature/work")
+    ship_default_to_develop(self_based_clone)
     assert update_runner.update_base(self_based_clone) == "develop"
     assert marked_branch(self_based_clone) == "develop"
 
@@ -83,6 +88,15 @@ def test_a_clone_with_no_origin_head_falls_back_to_the_remote_default(
     git(self_based_clone, "remote", "set-head", "origin", "--delete")
     assert update_runner.update_base(self_based_clone) == "main"
     assert marked_branch(self_based_clone) == "main"
+
+
+def test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base(
+    self_based_clone: Path,
+) -> None:
+    ship_default_to_develop(self_based_clone)
+    git(self_based_clone, "remote", "set-head", "origin", "--delete")
+    assert update_runner.update_base(self_based_clone) == "develop"
+    assert marked_branch(self_based_clone) == "develop"
 
 
 def test_an_update_built_in_a_self_based_feature_checkout_is_built_on_the_base_tip(

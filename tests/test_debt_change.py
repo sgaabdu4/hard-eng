@@ -47,13 +47,18 @@ def test_an_ordinary_change_cannot_add_the_debt_file(project: Path) -> None:
         debt.require_shrink(project, base)
 
 
-def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(project: Path) -> None:
+@pytest.mark.parametrize("note", [False, True])
+def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(
+    project: Path, note: bool
+) -> None:
     manifest = project / "package.json"
     manifest.write_text('{"dependencies": {"left-pad": "1.0.0"}}\n')
     adopted(project)
     main = commit(project, "Update Hard Eng")
     git(project, "switch", "-qc", "bump")
     manifest.write_text('{"dependencies": {"left-pad": "1.0.1"}}\n')
+    if note:
+        (project / "README.md").write_text("# Renamed\n")
     commit(project, "bump left-pad")
     debt.require_shrink(project, main)
     assert debt.record(project, [], set(), {}) == 0

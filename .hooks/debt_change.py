@@ -96,19 +96,32 @@ def committed_base(root: Path, revision: str) -> str:
         return ""
 
 
-def default_branch_base(root: Path) -> str:
-    """The shipping base that the default branch's committed gates file names, read from this clone's `origin/<default branch>` with no network call, never from the working tree; empty when the clone saw no default branch or that file holds no policy."""
+def default_branch(root: Path) -> tuple[str, str]:
+    """The remote's default branch as this clone last saw it, and the shipping base its committed gates file names, read from this clone's `origin/<default branch>` with no network call, never from the working tree; each empty when unknown."""
     from plans import origin_default
 
     default = origin_default(root)
-    return committed_base(root, f"origin/{default}") if default else ""
+    return default, committed_base(root, f"origin/{default}") if default else ""
+
+
+def recorded_default(root: Path, default: str) -> str:
+    """The base that the remote's `default` branch names, in a clone with no `origin/HEAD`: fetch that branch and record it, as `git clone` does, so the debt mark reads the same policy."""
+    from update_runner import fetch_base
+
+    fetch_base(root, default)
+    subprocess.run(
+        ["git", "remote", "set-head", "origin", default],
+        cwd=root,
+        capture_output=True,
+        check=True,
+    )
+    return default_branch(root)[1] or default
 
 
 def marked_branch(root: Path) -> str:
     """The branch whose PR records an update's waiting mark: the shipping base the updater opens its PR into, else the remote's default branch as this clone last saw it; the plan step makes no network call."""
-    from plans import origin_default
-
-    return default_branch_base(root) or origin_default(root) or "main"
+    seen, base = default_branch(root)
+    return base or seen or "main"
 
 
 class Waiting(ValueError):
@@ -289,12 +302,12 @@ def beside_other_work(
 
 
 def dependency_bump(root: Path, base: str) -> bool:
-    """A change that moves only dependency versions or pins keeps each schedule and owes no tenth, as a sole Hard Eng update does."""
-    from change_size import bump_only
+    """A change that moves only dependency versions or pins, alone or beside root documentation, keeps each schedule and owes no tenth, as a sole Hard Eng update does."""
+    from change_size import bump_with_notes
     from gate_config import changed_files
 
     names = changed_files(root, base)
-    return names is not None and bump_only(root, base, names - {DEBT_FILE})
+    return names is not None and bump_with_notes(root, base, names)
 
 
 def unchanged_growth(

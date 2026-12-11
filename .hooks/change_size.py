@@ -32,6 +32,7 @@ from plans import (
     validate_plan,
 )
 from project_files import (
+    DEPENDENCY_MANIFEST_FILES,
     GIT_LISTING,
     KEPT,
     MCP_FILES,
@@ -332,41 +333,6 @@ def update_needs_no_plan(
     return True
 
 
-DEPENDENCY_MANIFEST_FILES = frozenset(
-    {
-        "package.json",
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "bun.lock",
-        "bun.lockb",
-        "pyproject.toml",
-        "uv.lock",
-        "poetry.lock",
-        "Pipfile",
-        "Pipfile.lock",
-        "setup.cfg",
-        "pubspec.yaml",
-        "pubspec.lock",
-        "deno.json",
-        "deno.jsonc",
-        "deno.lock",
-        "Cargo.toml",
-        "Cargo.lock",
-        "go.mod",
-        "go.sum",
-        "Package.swift",
-        "Package.resolved",
-        "Podfile",
-        "Podfile.lock",
-        "Gemfile",
-        "Gemfile.lock",
-        "composer.json",
-        "composer.lock",
-    }
-)
-
-
 def _is_dependency_file(path: PurePosixPath) -> bool:
     if PROTECTED_DIRECTORIES.intersection(path.parts[:-1]):
         return False
@@ -390,20 +356,37 @@ def _bump_candidate(name: str) -> bool:
     )
 
 
-def bump_only(root: Path, base: str, changed: set[str]) -> bool:
-    """The change moves only dependency versions or pins, judged by path first, then by content."""
-    if not changed or not all(_bump_candidate(name) for name in changed):
+def _bump_note(name: str) -> bool:
+    """Root Markdown that the size rule counts as documentation, such as a README; a plan or a rule file keeps its own check."""
+    path = Path(name)
+    return (
+        path.parent == Path(".")
+        and is_documentation(path)
+        and not is_plan_path(path)
+        and path.name not in PROTECTED_NAMES
+    )
+
+
+def bump_with_notes(root: Path, base: str, changed: set[str]) -> bool:
+    """The change moves only dependency versions or pins, beside root notes and the debt file: judged by path first, stopping at the first other path, then by content."""
+    bumped = set()
+    for name in changed:
+        if _bump_candidate(name):
+            bumped.add(name)
+        elif name != DEBT_FILE and not _bump_note(name):
+            return False
+    if not bumped:
         return False
     from dependency_versions import versions_only
 
-    return versions_only(root, base, changed)
+    return versions_only(root, base, bumped)
 
 
 def dependency_bump_needs_no_plan(
-    root: Path, base: str | None, changed: set[str], explicit_stage: bool
+    root: Path, base: str | None, changed: set[str]
 ) -> bool:
-    """A change of only dependency versions or pins needs no plan, whoever made it; every CI gate still runs on it."""
-    if explicit_stage or base is None or not bump_only(root, base, changed):
+    """A change of only dependency versions or pins, alone or beside root documentation, needs no plan, whoever made it and at any stage; every CI gate still runs on it."""
+    if base is None or not bump_with_notes(root, base, changed):
         return False
     print("Plan: only dependency versions or pins changed; no plan needed.")
     return True

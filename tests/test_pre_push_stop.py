@@ -118,7 +118,7 @@ def gate_output_after(
     invalid: bool,
     stopped: bool = True,
 ) -> str:
-    """Run one gate whose check exits by `code`, with a stop that lands after its output was written."""
+    """Run one gate whose check exits by `code`, with a stop that lands after its command ended."""
 
     def stop(*_arguments: object) -> None:
         process_group.STOP_SIGNAL[:] = [signal.SIGTERM]
@@ -130,7 +130,7 @@ def gate_output_after(
     if invalid:
         monkeypatch.setattr(reports, "validate_scanner_log", refuse)
     if stopped:
-        monkeypatch.setattr(reports, "emit_dart_test_failure", stop)
+        monkeypatch.setattr(reports, "dart_test_failure", stop)
     check = {"name": "scan", "command": [sys.executable, "-c", code]}
     group = {"path": ".", "checks": [check]}
     try:

@@ -462,11 +462,12 @@ def lookup_failure(
 
 
 def update_base(root: Path) -> str:
-    from debt_change import default_branch_base
+    from debt_change import default_branch, recorded_default
 
-    if base := default_branch_base(root):
+    seen, base = default_branch(root)
+    if base:
         return base
-    if (
+    if not seen and (
         subprocess.run(
             ["git", "remote", "get-url", "origin"],
             cwd=root,
@@ -488,7 +489,8 @@ def update_base(root: Path) -> str:
         raise lookup_failure(found)
     for line in found.stdout.splitlines():
         if line.startswith("ref: refs/heads/"):
-            return line.partition("\t")[0].removeprefix("ref: refs/heads/")
+            default = line.partition("\t")[0].removeprefix("ref: refs/heads/")
+            return default if seen else recorded_default(root, default)
     return "main"
 
 

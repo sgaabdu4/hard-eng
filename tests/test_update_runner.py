@@ -529,13 +529,19 @@ def test_an_update_refuses_a_local_file_where_it_needs_a_folder(
     assert "not retried" in (target / update_runner.RESULT_FILE).read_text()
 
 
+@pytest.mark.parametrize("seen", ["absent", "stale", "pruned"])
 def test_an_update_without_a_shipping_policy_uses_the_remote_default_branch(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, seen: str
 ) -> None:
     target = pushed_release(release, monkeypatch)
     remote = target.parent / "origin.git"
+    if seen != "absent":
+        git(target, "fetch", "-q", "origin")
+        git(target, "remote", "set-head", "origin", "main")
     git(remote, "branch", "-m", "main", "master")
     git(remote, "symbolic-ref", "HEAD", "refs/heads/master")
+    if seen == "pruned":
+        git(target, "fetch", "-q", "--prune", "origin")
     assert update_runner.apply_update(target) == 0
     result = (target / update_runner.RESULT_FILE).read_text()
     assert "ready on" in result
