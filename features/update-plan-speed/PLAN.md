@@ -1,0 +1,79 @@
+# The update plan step stays well under its 60-second limit
+
+Status: Ready
+
+## Outcome + scope
+
+The plan step of a Hard Eng update (`setup.py <candidate> --plan --previous-source <previous>`) runs the service scan once and the file inventory once, and skips the slow source scan for a file that cannot import Supabase. A large installed project under load then stays well under the 60-second limit, which is not raised. Non-goals: the limit in `update.py`; any in-process cache; the speed of `check`, `session` or other hook entries.
+Journeys: N/A — no product user journey; this is an agent tool command.
+
+## Sources + coverage
+
+Sources: the task owner's brief, one message, read in full
+Reviewer: N/A — one source, read in full
+Deliverables: None
+
+- Fix 1, `plan_install` computes the services once and passes them to `unused_skills` and `configure_mcp`: In scope — A plan run computes the integrated services once
+- Fix 2, the repository file list is built once per plan run and passed to its users, no cache: In scope — A plan run lists the repository files once
+- Fix 3, make the Supabase source scan cheap for a file that cannot import Supabase: In scope — A file with a backslash and no Supabase name skips the source scan
+- Fix 3, read why the backslash rule exists before changing it: Proposal — the rule only serves an import path that is written with escapes, such as `"@supabase/supabase-js"`, so the clause in `uses_supabase` goes and that case is a stated limit, as the brief allows; yes — user, "If it only serves escaped import paths, drop it, which removes a niche case." (the task owner's brief)
+- Fix 4, compile the `integrated_services` patterns once at module level: In scope — The service scan passes no pattern text to `re` for each file
+- Fix 5, only if the plan step is still over about 15 s: In scope — The plan step stays under about 15 s on the measurement project, or fix 5 removes the repeated work in `swift_projects` and `marionette_server`
+- Results stay equal, the plan JSON before and after is the same: In scope — The plan JSON is equal before and after, except the source revision and the changed scaffold files
+- Record the before and after times, at least 2 runs each side: In scope — The Verification evidence lists the runs of each side
+- Each fix has a plan row committed before its code, then a failing test, then the fix, one commit each: In scope — The branch log shows the plan rows first, then each test commit, then its fix commit
+- The gates: tests of each changed module, Semgrep performance rules, 1000-line limit, `hook_work.py`, `challenge --local` rounds, and the Complete check: In scope — The Verification evidence names each command with its result
+- No push, no PR; the task owner ships: In scope — The builder hands back with no push and no PR
+- The hook work count of the hook entries: In scope — The hook work count shows no more imports, file opens, process starts or regex compiles than develop
+
+## Repository context
+
+Owners: `setup.py` (`plan_install`, `unused_skills`, `configure_mcp`, `configure_shellcheck`, `configure_deployment`, `add_package_groups`, `gate_config`); `.hooks/agent_hooks.py` (`integrated_services`); `.hooks/mcp_setup.py` (`configure_mcp`, `detected_servers`, `marionette_server`); `.hooks/swift_setup.py` (`swift_projects`); `.hooks/project_setup.py` (`adapt_packages`); `.hooks/supabase_setup.py` (`uses_supabase`); `.hooks/gate_config.py` (`repository_files`).
+Same cause: the file inventory and the service scan each run in many functions that each take the project root, so each call repeats the work. This change passes the value down from `plan_install` and keeps each new parameter optional, so every other caller works as before.
+Single source: the service list has one owner, `integrated_services`, called once in `plan_install`; the file list has one owner, `repository_files`, called once in `plan_install` for the project root. Calls for another root (a skill folder, the scaffold source) stay. The backslash rule is the only copy of the escaped-import case.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — "make Hard Eng's update plan step fast enough that it stays well under its 60-second limit on a large project under load" (the task owner's brief)
+
+## Acceptance + steps
+
+- [ ] A plan run computes the integrated services once → `tests/performance/test_setup_scaling.py::test_a_plan_run_computes_the_services_once`
+- [ ] A plan run lists the repository files once → `tests/performance/test_setup_scaling.py::test_a_plan_run_lists_the_repository_files_once`
+- [ ] A file with a backslash and no Supabase name skips the source scan (the escaped-import case is dropped, see the Proposal row) → `tests/test_supabase_setup.py::test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan`
+- [ ] The service scan passes no pattern text to `re` for each file → `tests/performance/test_setup_scaling.py::test_the_service_scan_passes_no_pattern_text_to_re`
+- [ ] The plan step stays under about 15 s on the measurement project, or fix 5 removes the repeated work in `swift_projects` and `marionette_server` → N/A — counted, not a test: the plan step time on the measurement project, in the Verification evidence
+- [ ] The plan JSON is equal before and after, except the source revision and the changed scaffold files → N/A — counted, not a test: a compare script on the plan JSON of one installed measurement project, run at the base and at the head
+- [ ] The Verification evidence lists the runs of each side → N/A — process rule; the Verification evidence gives at least 2 runs at the base and at the head
+- [ ] The branch log shows the plan rows first, then each test commit, then its fix commit → N/A — process rule; the branch log shows each plan row commit before its test commit and each red test commit before its fix
+- [ ] The Verification evidence names each command with its result → N/A — process rule; the Verification evidence names the tests, Semgrep, line count, hook work, review and Complete check commands
+- [ ] The builder hands back with no push and no PR → N/A — process rule; the hand-back report shows no push
+- [ ] The hook work count shows no more imports, file opens, process starts or regex compiles than develop → N/A — counted, not a test: `uv run python hook_work.py --base origin/develop --case <an installed project's repo>`, the verdict lines in the Verification evidence
+
+## Baseline + execution
+
+Result: Passed
+Evidence: Base develop `39dba84f0`. `check --base origin/develop --plan-stage Draft` on the starting code: exit 0 (no package reads this change, so the secret scans ran: `secrets-files` and `secrets-history` passed). Measurement project: a generated installed project with 21,712 tracked files (1,500 TypeScript sources with backslashes, 100 Dart, 100 Python, a Flutter app with an Xcode project and Swift, a Supabase and a Sentry import, a shell script and a Dockerfile), with an older revision of Hard Eng installed; the plan runs as `update.py` runs it. Base time, 2 runs under a load of 160 to 200: 21.3 s and 33.9 s wall, 10.6 s and 10.2 s CPU. cProfile of the base on that project: `integrated_services` 2 calls, 136 s of 171 s; `_slash_imports_supabase` 3,002 calls, 84 s; `repository_files` 9 calls, 25 s; `swift_projects` 16 s; `marionette_server` 5.4 s.
+Execution: one builder; the order is fix 1, 2, 3, 4, then fix 5 only if the plan step is still over about 15 s; each fix is a plan row commit, a red test commit and a fix commit; each code-defect review runs through `challenge --local`.
+
+## Risks + recovery
+
+The inventory passed down may differ from a new call if a plan step writes into the tree between two calls. `plan_install` writes nothing; it fills the `changes` map. Dropping the backslash rule makes a project whose only Supabase import is written with escapes miss its Supabase integration; the case is a stated limit. Recovery: revert the fix commit.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — agent tool command with no user journey; the tests build real git repositories and count real calls.
+Real service: N/A — the change calls no outside service.
+AI calls: N/A — the change adds no AI call.
+Retro: Required on Complete plans; the task owner runs the task-end retro when it ships.
+
+Delivery target: PR
+Delivery: Pending — required remote proof (by the task owner).
