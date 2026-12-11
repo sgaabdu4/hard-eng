@@ -525,17 +525,12 @@ def test_dart_workflow_uses_packaged_scanner_without_rust(
     assert "rust@latest" not in workflow
 
 
-def test_workflow_runs_once_per_change(tmp_path: Path) -> None:
-    """A PR must not run the same check twice; only default-branch pushes run."""
-    template = yaml.safe_load(WORKFLOW_TEMPLATE.read_text())
-    triggers = template.get("on", template.get(True))
-    assert "pull_request" in triggers
-    assert triggers["push"] == {"branches": ["main", "develop"]}
+def generated_ci(root: Path, base: str) -> tuple[GateConfig, dict[str, str]]:
     config: GateConfig = {
         "packages": [],
         "shared": [],
         "shipping": {
-            "base": "trunk",
+            "base": base,
             "checks": ["hard-eng"],
             "ui_paths": [],
             "ci_seconds": 120,
@@ -543,9 +538,19 @@ def test_workflow_runs_once_per_change(tmp_path: Path) -> None:
             "delivery": [],
         },
     }
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    (root / "hard-eng.gates.json").write_text(json.dumps(config))
     changes: dict[str, str] = {}
-    configure_ci(tmp_path, SOURCE, config, changes)
+    configure_ci(root, SOURCE, config, changes)
+    return config, changes
+
+
+def test_workflow_runs_once_per_change(tmp_path: Path) -> None:
+    """A PR must not run the same check twice; only default-branch pushes run."""
+    template = yaml.safe_load(WORKFLOW_TEMPLATE.read_text())
+    triggers = template.get("on", template.get(True))
+    assert "pull_request" in triggers
+    assert triggers["push"] == {"branches": ["main", "develop"]}
+    _, changes = generated_ci(tmp_path, "trunk")
     generated = yaml.safe_load(changes[".github/workflows/hard-eng.yml"])
     assert generated.get("on", generated.get(True))["push"] == {"branches": ["trunk"]}
 
