@@ -974,7 +974,7 @@ def validate_suppressions(
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
-    if added:
+    if any(added.values()):
         from secret_text import one_piece_keys
 
         refusals += one_piece_keys(added, UNOWNED)

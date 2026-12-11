@@ -37,6 +37,7 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 - [x] The full check refuses it too → `tests/test_key_literals.py::test_the_full_check_refuses_a_one_piece_key`: failed before the rule, passes after it.
 - [x] A first push against the empty tree is scanned too → `tests/test_key_literals.py::test_a_first_push_against_the_empty_tree_refuses_a_one_piece_key`: failed while the scan ran only in the changed-line block, passes after it.
 - [x] A key is named beside another refusal of the same change → `tests/test_key_literals.py::test_a_one_piece_key_is_named_beside_a_switch_off_in_the_same_change`: failed while the scan ran after the shared refusal, passes after it.
+- [x] A change with no added line loads no key scan, even with a new empty file → `tests/test_key_literals.py::test_a_change_with_no_added_line_loads_no_key_scan`: failed while an empty new file counted as an added line, passes after it.
 - [x] The rule adds no import, process or pattern compile to a push with no changed line → N/A — a measurement, not a test: `hook_work.py --base origin/develop` on an installed project, head 25890db: all four entries count no more than base, and CPU stays inside the control band. A first run found `comments.py` over the 1,000-line limit, which stopped the hooks early; the rule then moved to `secret_text.py`.
 
 ## Baseline + execution
