@@ -276,9 +276,12 @@ def test_look_prepare_passes_the_one_plan_that_its_route_groups_name(
     clear_ci(monkeypatch)
     fake_browser(tmp_path, monkeypatch)
     given: list[list[str]] = []
-    monkeypatch.setattr(
-        look, "look_command", lambda _root, argv: given.append(argv) or 0
-    )
+
+    def looked(_root: Path, argv: list[str]) -> int:
+        given.append(argv)
+        return 0
+
+    monkeypatch.setattr(look, "look_command", looked)
     assert look.look_main(root, ["prepare", "--url", "http://127.0.0.1:9"]) == 0
     assert given and given[0][:2] == ["--plan", "PLAN.md"]
 
@@ -289,6 +292,10 @@ def test_look_prepare_keeps_the_query_of_the_base_url(
     root = web_change_repo(tmp_path / "work")
     clear_ci(monkeypatch)
     opened = fake_browser(tmp_path, monkeypatch)
-    monkeypatch.setattr(look, "look_command", lambda _root, _argv: 0)
+
+    def looked(_root: Path, _argv: list[str]) -> int:
+        return 0
+
+    monkeypatch.setattr(look, "look_command", looked)
     look.look_main(root, ["prepare", "--url", "http://127.0.0.1:9/?view=main"])
     assert opened == ["http://127.0.0.1:9/account?view=main"]
