@@ -783,7 +783,7 @@ def check(
         failed |= verify_plan and change_size.plan_skips(
             ROOT, base, groups, int(started)
         )
-        failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
+        failed |= not quick and ci_duties(ROOT, base)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:

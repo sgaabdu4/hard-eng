@@ -524,7 +524,7 @@ def push_checks(
     passed: bool,
     target: str | None = None,
 ) -> int:
-    """The checks of one pushed revision; CI runs the full check and the mutation report when the base leaves them there, so only the commit secret scan stays."""
+    """The checks of one pushed revision; CI runs the full check when the base leaves it there, so only the commit secret scan stays."""
     if ci:
         scan = ["check", "--commit-secrets", *(["--base", base] if base else [])]
         named = {PUSH_TARGET: target} if target and target != base else {}

@@ -936,7 +936,7 @@ def test_a_failed_base_lookup_in_ci_leaves_the_check_unchanged(
         base = commit(root, "base without a usable policy")
     monkeypatch.setenv("CI", "true")
     assert ci_owns_checks(root, base) is False
-    assert ci_duties(root, base, [], False, Mock()) is False
+    assert ci_duties(root, base) is False
 
 
 def test_left_to_ci_push_lists_every_failed_record_in_one_refusal(
