@@ -284,7 +284,8 @@ CHECK_WORK = re.compile(
     r"(?i)\b(?:double[- ]check|re-?verify|re-?check) your "
     r"(?:work|answers?|output|response|solution|reasoning)\b"
 )
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+SENTENCE_END = re.compile(r"(?i)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+")
+EMPHASIS = re.compile(r"(?<!\w)[*_]+(?=\w)|(?<=\w)[*_]+(?!\w)")
 RETIREMENT_WORDS = re.compile(r"(?i)\b(?:retired|deprecated)\b")
 RETIRED_MODEL = re.compile(
     rf"(?<![\w.-])(?:{'|'.join(map(re.escape, RETIRED_MODEL_IDS))})(?![\w@-]|:\d|\.\w)"
@@ -305,9 +306,9 @@ def line_forms(line: str) -> list[str]:
     count = len(BOOSTERS.findall(prose))
     if count > 1 and not line.lstrip().startswith(("#", "|")):
         forms.append(f"{count} capital boosters on one line (boosters)")
-    plain = prose.replace("*", "")
+    plain = EMPHASIS.sub("", prose)
     forms += [label for pattern, label in PROSE_FORMS if pattern.search(plain)]
-    for sentence in SENTENCE_END.split(CODE_SPAN.sub("`span`", line)):
+    for sentence in SENTENCE_END.split(EMPHASIS.sub("", CODE_SPAN.sub("`span`", line))):
         if "`span`" not in sentence and (found := CHECK_WORK.search(sentence)):
             forms.append(f'"{found[0]}" with no named check (check your work)')
     if model := retired_model(line):
