@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from urllib.parse import ParseResult, parse_qsl, urlparse
 
-from gate_config import JsonObject, nonproduction_source, repository_files
+from gate_config import JsonObject, nonproduction_source
 from project_files import read_project_file, resolve_file_url
 from source_scan import SLASH, blank_spans, scanned_spans, unescape_js_string
 from supabase_rls import (
@@ -22,10 +22,8 @@ from supabase_rls import (
 
 __all__ = [
     "RLS_AUTH_HEADER",
-    "STACK_SKILLS",
     "SUPABASE_CLOUD_MCP_URL",
     "deno_aliases_for",
-    "integrated_services",
     "is_supabase_config",
     "reject_unsafe_supabase_mcp",
     "supabase_cloud_host",
@@ -37,22 +35,6 @@ __all__ = [
     "uses_supabase",
 ]
 
-SERVICES = {
-    "Sentry": re.compile(
-        r"(?:from\s+['\"]@sentry/|require\(['\"]@sentry/|import\s+sentry_sdk|from\s+sentry_sdk\b|package:sentry(?:_flutter)?/)"
-    ),
-    "Appwrite": re.compile(
-        r"(?:from\s+['\"](?:node-)?appwrite['\"]|require\(['\"](?:node-)?appwrite['\"]|from\s+appwrite\b|import\s+appwrite\b|package:(?:dart_)?appwrite/)"
-    ),
-    "Dart": re.compile(r"\b(?:import|export)\s+['\"](?:dart:|package:)"),
-}
-STACK_SKILLS = {
-    "appwrite-backend": "Appwrite",
-    "building-flutter-apps": "Dart",
-    "gitlab": "GitLab",
-    "supabase-backend": "Supabase",
-    "trello-coordinator": "Trello",
-}
 SUPABASE_CLOUD_MCP_URL = "https://mcp.supabase.com/mcp"
 SUPABASE_CONFIG_NAMES = frozenset({"config.toml", "config.jsonc"})
 SUPABASE_PROJECT_REF = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -339,38 +321,6 @@ def uses_supabase(
     return SUPABASE_JS_IMPORT.search(source) is not None or _python_imports_supabase(
         source
     )
-
-
-def integrated_services(root: Path, files: list[Path] | None = None) -> list[str]:
-    from forge import detect_forge
-    from source_scan import JAVASCRIPT
-
-    suffixes = {".py", ".dart", *JAVASCRIPT}
-    files = repository_files(root) if files is None else files
-    scopes = supabase_deno_alias_scopes(root, files)
-    found = {"Trello"} if (root / "trello.json").is_file() else set()
-    if detect_forge(root) == "gitlab":
-        found.add("GitLab")
-    for path in files:
-        relative = path.relative_to(root)
-        if nonproduction_source(relative) or {".agents", ".claude", ".hooks"} & set(
-            relative.parts
-        ):
-            continue
-        if path.name == "pubspec.yaml":
-            found.add("Dart")
-        if path.name in {"appwrite.json", "appwrite.config.json"}:
-            found.add("Appwrite")
-        if is_supabase_config(relative):
-            found.add("Supabase")
-        if path.suffix in suffixes:
-            source = path.read_text(errors="replace")
-            found.update(
-                name for name, pattern in SERVICES.items() if pattern.search(source)
-            )
-            if uses_supabase(source, path.suffix, deno_aliases_for(path, scopes)):
-                found.add("Supabase")
-    return sorted(found)
 
 
 def _valid_cloud_param(key: str, value: str) -> bool:

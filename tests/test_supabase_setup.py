@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 
+import agent_hooks
 import change_size
 import pytest
 import supabase_setup
@@ -37,7 +38,7 @@ def test_non_supabase_repo_installs_no_supabase_files_or_mcp(
 
     installer.install(tmp_path)
 
-    assert "Supabase" not in supabase_setup.integrated_services(tmp_path)
+    assert "Supabase" not in agent_hooks.integrated_services(tmp_path)
     assert not (tmp_path / ".agents/skills/supabase-backend").exists()
     assert not (tmp_path / ".claude/skills/supabase-backend").exists()
     assert not (tmp_path / ".mcp.json").exists()
@@ -82,7 +83,7 @@ def test_supabase_detection_and_skill_install(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content)
 
-    assert "Supabase" in supabase_setup.integrated_services(tmp_path)
+    assert "Supabase" in agent_hooks.integrated_services(tmp_path)
     if relative == "supabase/config.toml":
         installer.install(tmp_path)
         assert "MCP setup pending: Supabase needs the project target" in (
@@ -407,7 +408,7 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
     (alias_repo / "src").mkdir()
     (alias_repo / "src/mod.ts").write_text('import { createClient } from "sb";\n')
     commit(alias_repo, "alias")
-    assert "Supabase" in supabase_setup.integrated_services(alias_repo)
+    assert "Supabase" in agent_hooks.integrated_services(alias_repo)
 
     (repo / "supabase/migrations/001.sql").write_text(good_sql)
     assert hot_paths.sql_rls_results(repo, None) == []
@@ -471,7 +472,7 @@ def test_supabase_round4_custom_domain_scoped_aliases_and_legacy_alias_mcp(
         'import { x } from "db";\nexport const y = x;\n'
     )
     commit(scoped, "scoped")
-    assert "Supabase" not in supabase_setup.integrated_services(scoped)
+    assert "Supabase" not in agent_hooks.integrated_services(scoped)
 
     ext_map = tmp_path / "ext-import-map"
     init(ext_map)
@@ -484,7 +485,7 @@ def test_supabase_round4_custom_domain_scoped_aliases_and_legacy_alias_mcp(
     (ext_map / "src").mkdir()
     (ext_map / "src/mod.ts").write_text('import { createClient } from "sb";\n')
     commit(ext_map, "ext")
-    assert "Supabase" in supabase_setup.integrated_services(ext_map)
+    assert "Supabase" in agent_hooks.integrated_services(ext_map)
 
     doc = (
         SOURCE / ".agents/skills/supabase-backend/references/deploy-and-mcp.md"
@@ -563,7 +564,7 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
         'import { x } from "client";\nexport const y = x;\n'
     )
     commit(override, "override")
-    assert "Supabase" not in supabase_setup.integrated_services(override)
+    assert "Supabase" not in agent_hooks.integrated_services(override)
 
     _clear_supabase_env(monkeypatch)
     monkeypatch.setenv("SUPABASE_PROJECT_REF", "abcdefghijklmnopqrst")
@@ -588,7 +589,7 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
         'import { x } from "client";\nexport const y = x;\n'
     )
     commit(exact_scope, "exact")
-    assert "Supabase" not in supabase_setup.integrated_services(exact_scope)
+    assert "Supabase" not in agent_hooks.integrated_services(exact_scope)
 
 
 def test_supabase_round8_null_imports_subpath_and_do_block_rls(tmp_path: Path) -> None:
@@ -611,7 +612,7 @@ def test_supabase_round8_null_imports_subpath_and_do_block_rls(tmp_path: Path) -
         'import { x } from "client";\nexport const y = x;\n'
     )
     commit(inactive_map, "inactive")
-    assert "Supabase" not in supabase_setup.integrated_services(inactive_map)
+    assert "Supabase" not in agent_hooks.integrated_services(inactive_map)
 
     null_map = tmp_path / "null-imports-map"
     init(null_map)
@@ -624,7 +625,7 @@ def test_supabase_round8_null_imports_subpath_and_do_block_rls(tmp_path: Path) -
     (null_map / "src").mkdir()
     (null_map / "src/main.ts").write_text('import { createClient } from "sb";\n')
     commit(null_map, "null-imp")
-    assert "Supabase" in supabase_setup.integrated_services(null_map)
+    assert "Supabase" in agent_hooks.integrated_services(null_map)
 
     subpath_local = tmp_path / "subpath-local"
     init(subpath_local)
@@ -642,7 +643,7 @@ def test_supabase_round8_null_imports_subpath_and_do_block_rls(tmp_path: Path) -
     (subpath_local / "src").mkdir()
     (subpath_local / "src/main.ts").write_text('import type { Row } from "db/types";\n')
     commit(subpath_local, "subpath")
-    assert "Supabase" not in supabase_setup.integrated_services(subpath_local)
+    assert "Supabase" not in agent_hooks.integrated_services(subpath_local)
 
     do_bad = (
         "DO $policy$\n"
@@ -671,7 +672,7 @@ def test_supabase_round9_subpath_scope_priority_and_dynamic_execute_rls(
         'import { corsHeaders } from "npm:@supabase/supabase-js/cors";\nexport { corsHeaders };\n'
     )
     commit(unversioned, "unversioned")
-    assert "Supabase" in supabase_setup.integrated_services(unversioned)
+    assert "Supabase" in agent_hooks.integrated_services(unversioned)
 
     aliased = tmp_path / "aliased-subpath"
     init(aliased)
@@ -683,7 +684,7 @@ def test_supabase_round9_subpath_scope_priority_and_dynamic_execute_rls(
         'import { corsHeaders } from "db/cors";\nexport { corsHeaders };\n'
     )
     commit(aliased, "aliased")
-    assert "Supabase" in supabase_setup.integrated_services(aliased)
+    assert "Supabase" in agent_hooks.integrated_services(aliased)
 
     scoped_prefix = tmp_path / "scoped-prefix-override"
     init(scoped_prefix)
@@ -701,7 +702,7 @@ def test_supabase_round9_subpath_scope_priority_and_dynamic_execute_rls(
         'import type { Row } from "db/types";\nexport type { Row };\n'
     )
     commit(scoped_prefix, "scoped-prefix")
-    assert "Supabase" not in supabase_setup.integrated_services(scoped_prefix)
+    assert "Supabase" not in agent_hooks.integrated_services(scoped_prefix)
 
     exec_dollar = (
         "DO $migration$\n"
@@ -797,7 +798,7 @@ def test_supabase_round10_rls_type_col_from_col_dynamic_format_prefix_and_mcp_id
         'import { corsHeaders } from "sdk/api/cors";\nexport { corsHeaders };\n'
     )
     commit(longer_pkg, "longer")
-    assert "Supabase" in supabase_setup.integrated_services(longer_pkg)
+    assert "Supabase" in agent_hooks.integrated_services(longer_pkg)
 
     _clear_supabase_env(monkeypatch)
     idempotent = tmp_path / "codex-mcp-rerun"
@@ -890,7 +891,7 @@ def test_supabase_round11_schema_qualified_rls_format_args_comments_and_relative
         'import { createClient } from /* SDK */ "npm:@supabase/supabase-js@2.100.0";\nexport { createClient };\n'
     )
     commit(comment_imp, "comment")
-    assert "Supabase" in supabase_setup.integrated_services(comment_imp)
+    assert "Supabase" in agent_hooks.integrated_services(comment_imp)
 
     rel_py = tmp_path / "rel-py"
     init(rel_py)
@@ -898,7 +899,7 @@ def test_supabase_round11_schema_qualified_rls_format_args_comments_and_relative
     (rel_py / "pkg/supabase.py").write_text("def create_client():\n    return None\n")
     (rel_py / "pkg/app.py").write_text("from .supabase import create_client\n")
     commit(rel_py, "rel-py")
-    assert "Supabase" not in supabase_setup.integrated_services(rel_py)
+    assert "Supabase" not in agent_hooks.integrated_services(rel_py)
 
 
 def test_supabase_round12_chronological_ddl_whole_project_parity_file_scope_and_width_format(
@@ -967,7 +968,7 @@ def test_supabase_round12_chronological_ddl_whole_project_parity_file_scope_and_
         'import { createClient } from "client";\nexport { createClient };\n'
     )
     commit(file_scope, "scope")
-    assert "Supabase" in supabase_setup.integrated_services(file_scope)
+    assert "Supabase" in agent_hooks.integrated_services(file_scope)
 
 
 def test_supabase_url_validation_parses_each_url_once(
