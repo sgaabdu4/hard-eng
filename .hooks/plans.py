@@ -773,6 +773,14 @@ def _point(root: Path) -> str | None:
     return None
 
 
+def design_edit_refusals(root: Path, changed: set[str], empty: bool) -> list[str]:
+    if empty or "DESIGN.md" not in changed:
+        return []
+    from design_edit import refusals
+
+    return refusals(root, changed)
+
+
 def plan_stages(
     root: Path, applicable: list[Path], scope: tuple[set[str], str], asks_size: bool
 ) -> dict[Path, str]:

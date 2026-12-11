@@ -317,7 +317,7 @@ def full_check(root: Path) -> subprocess.CompletedProcess[str]:
 def test_raw_button_to_library_journey_end_to_end(
     tmp_path: Path, completed_plan: str
 ) -> None:
-    """HE-UI-SOURCE: in a sealed copy the real full check refuses a screen with a raw button and a hex colour, and passes once the button is a library part, the colour a token and the index written."""
+    """HE-UI-SOURCE: in a sealed copy the real full check refuses a screen with a raw button and a hex colour, and passes once the button is a library part, the colour a token, the index written and the DESIGN.md change has a recorded yes."""
     root = build(tmp_path, "web-fixed")
     shutil.copytree(
         Path(__file__).parents[1] / ".hooks",
@@ -375,6 +375,17 @@ def test_raw_button_to_library_journey_end_to_end(
     index = root / "UI-LIBRARY.md"
     index.write_text(
         index.read_text().replace("- `Action` — ", "- `Action` — a plain action")
+    )
+    without_yes = full_check(root)
+    assert without_yes.returncode != 0
+    assert "record their yes" in without_yes.stdout + without_yes.stderr
+    (root / "PLAN.md").write_text(
+        completed_plan.replace(
+            "Sources: N/A — the request is the only source.\n",
+            "Sources: the owner's chat, read in full\nReviewer: N/A — one source.\n"
+            "Deliverables: None\n\n- DESIGN.md accent colour: Proposal — add an accent "
+            "colour; yes — user, chat of 11 December\n",
+        )
     )
     passed = full_check(root)
     assert passed.returncode == 0, passed.stdout + passed.stderr
