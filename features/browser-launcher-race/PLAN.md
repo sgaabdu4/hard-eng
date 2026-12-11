@@ -31,8 +31,8 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 
 ## Acceptance + steps
 
-- [ ] A first agent-browser run links the native program inside the install lock → `tests/test_browser.py::test_ensure_tool_links_the_native_program_before_any_run`: fails before the fix.
-- [ ] Binary agent-browser output gives an agent-browser message, not a decode error → `tests/test_browser.py::test_binary_tool_output_names_the_tool`: fails before the fix.
+- [x] A first agent-browser run links the native program inside the install lock → `tests/test_browser_launcher.py::test_ensure_tool_links_the_native_program_before_any_run`: failed first (the entry still pointed at the script), passes after the fix.
+- [x] Binary agent-browser output gives an agent-browser message, not a decode error → `tests/test_browser_launcher.py::test_binary_tool_output_names_the_tool`: failed first with the issue's exact message ("can't decode byte 0xcf in position 4"), passes after the fix.
 
 ## Baseline + execution
 
@@ -51,7 +51,7 @@ N/A — no visible UI; how a browser command starts agent-browser.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the browser tests.
+Evidence: 16 test files that name the browser engine, `ensure_tool`, `run_tool` or `limit_sessions`: 275 passed. The real-browser files `test_ui_quality.py`, `test_browser_hover.py` and `test_browser_fixed_bars.py`: 86 passed. Semgrep on `browser.py` and `browser_engine.py`: 0 findings.
 E2E: N/A — the race needs two runs at the first use of a new install; the tests prove the link is made under the lock with a fake launcher.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model runs.
