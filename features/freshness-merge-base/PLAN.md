@@ -1,6 +1,6 @@
 # Freshness judges releases at the merge base day, so one commit on one base gets one answer
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -32,8 +32,8 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: make checks deter
 
 ## Acceptance + steps
 
-- [ ] A check with a base judges freshness at its merge base day and names that day → `tests/test_freshness_cutoff.py::test_a_check_with_a_base_judges_freshness_at_its_merge_base_day`
-- [ ] A dated check keeps today's date for holds → `tests/test_freshness_cutoff.py::test_a_dated_check_keeps_todays_date_for_holds`
+- [x] A check with a base judges freshness at its merge base day and names that day → `tests/test_freshness_cutoff.py::test_a_check_with_a_base_judges_freshness_at_its_merge_base_day`: failed before the fix (target 0.28.1, today's clock), passes after it; it also fails when `before_gates` does not name the base.
+- [x] A dated check keeps today's date for holds → `tests/test_freshness_cutoff.py::test_a_dated_check_keeps_todays_date_for_holds`: failed before the fix, passes after it.
 
 ## Baseline + execution
 
@@ -43,7 +43,7 @@ Execution: The task owner, this session.
 
 ## Risks + recovery
 
-A merge base older than its release dates lets a project trail its newest releases until the base moves; the first PR after the move does the bump as baseline repair. Undo: revert the commits.
+A merge base older than its release dates lets a project trail its newest releases until the base moves; the first PR after the move does the bump as baseline repair. A hold names one version; when the dated target is an older release than today's, a hold on today's target no longer matches, and the check asks for the older release or a hold on it. Undo: revert the commits.
 
 ## ux_reference
 
@@ -51,11 +51,11 @@ N/A — no visible UI; a gate's verdict date changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
-E2E: N/A — a gate verdict, proved by a test of the real `check` entry.
+Result: Passed
+Evidence: The 41 test files that name freshness or the gate cache: 1,571 passed before the statement-count move; after it, `tests/test_freshness.py` and `tests/test_freshness_cutoff.py`: 64 passed.
+E2E: N/A — a gate verdict, proved by tests of the step that `check` runs before its gates and of the verdict itself.
 Real service: N/A — the tests use a recorded registry; no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: no repeat failure; a client PR failed freshness on a release newer than its base, which this removes.
 Delivery target: Merge
 Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
