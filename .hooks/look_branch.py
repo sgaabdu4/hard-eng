@@ -101,17 +101,23 @@ def tree_twins(
     if not wanted:
         return set()
     known = commit_trees(root, wanted, head)
+    bound = own_point(root, head) if point is None else point
     trees = keep(
-        "run", ("branch trees", str(root), head, point), lambda: _trees(root, head, point)
+        "run",
+        ("branch trees", str(root), head, bound),
+        lambda: _trees(root, head, bound),
     )
     return {commit for commit in wanted if known[commit] in trees}
 
 
-def _trees(root: Path, head: str, point: str | None) -> frozenset[str]:
-    if point is None:
-        from look_passes import branch_point
+def own_point(root: Path, head: str) -> str:
+    """The branch point of `head` (see `look_passes.branch_point`), asked one time for each run."""
+    from look_passes import branch_point
 
-        point = branch_point(root, head)
+    return keep("run", ("point", str(root), head), lambda: branch_point(root, head))
+
+
+def _trees(root: Path, head: str, point: str) -> frozenset[str]:
     span = [head, f"^{point}"] if point else [head]
     return frozenset(git_text(root, "log", "--format=%T", *span).split())
 
