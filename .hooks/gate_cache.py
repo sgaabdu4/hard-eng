@@ -577,7 +577,7 @@ def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> li
     excludes = [f"--exclude=/{prefix}{name}" for _, name in passed if name != kept]
     if not kept or not excludes:
         return command
-    if sum(len(part) + 1 for part in excludes) <= MAX_EXCLUDE_BYTES:
+    if sum(len(part.encode()) + 1 for part in excludes) <= MAX_EXCLUDE_BYTES:
         run.offered = run.files.keys() - {name for _, name in passed if name != kept}
         print(
             f"Semgrep cache: {len(excludes)} of {len(run.files)} listed files passed before "
