@@ -944,12 +944,14 @@ def checked_review(
     point: str | None = None,
     verdict: tuple[bool, str] | None = None,
 ) -> str | dict[str, str] | None:
-    """The stored review of a big change, or the line for one that was not done; raises when its review is missing."""
+    """The stored review of a big change, or the line for one that was not done; a clean review carries as `challenge` would carry it; raises when its review is missing."""
+    from challenge_carry import carried
+
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
     path = store(root, revision).with_suffix(".json")
-    if not path.is_file():
+    if not path.is_file() and not carried(root, revision):
         raise ValueError(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
