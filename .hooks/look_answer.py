@@ -4,7 +4,14 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from look_facts import GROUPED_KIND, claim_in, claim_word, decided_by_code
+from look_facts import (
+    GROUPED_KIND,
+    OWN_KIND,
+    claim_in,
+    claim_word,
+    decided_by_code,
+    one_part_comparison,
+)
 from plans import split_rule_line, usability_lines, usability_rules
 from ui_measure import NO_REACH_CONTROLS
 
@@ -263,6 +270,14 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
         "far", f"{item.element} {item.note}"
     ):
         return f"not done: `{item.text}` states a far claim, and the control it names has {NO_REACH}: {line}"
+    if shown := one_part_comparison(
+        item.element, item.note, held.get(OWN_KIND, frozenset())
+    ):
+        return (
+            f"not done: `{item.text}` compares two values that belong to one element, `{item.element}`, "
+            f"which draws {shown}. They are its own sides, not two parts or two screens. "
+            f"Name the second part with its own key, or drop the item: {line}"
+        )
     return None
 
 
