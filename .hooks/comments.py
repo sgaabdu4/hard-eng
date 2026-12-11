@@ -981,8 +981,7 @@ def validate_suppressions(
     if full:
         from whole_project import whole_blocks
 
-        blocks = whole_blocks(root, changed, added, point)
-        refusals += ["\n".join(blocks)] if blocks else []
+        refusals += whole_blocks(root, changed, added, point)
     if refusals:
         from debt import RuleFindings
 
