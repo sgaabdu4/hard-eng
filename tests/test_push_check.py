@@ -28,6 +28,7 @@ from conftest import (
     init,
     record_challenge,
 )
+from project_files import keeping
 from push_text import PUSH_TARGET
 from shipping import ShippingError, ShippingPolicy
 from test_push_text_checks import push_check, work_branch
@@ -985,5 +986,6 @@ def test_a_full_check_prints_the_commit_warning_near_the_cap(
     for number in range(80):
         git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
     monkeypatch.setattr(runner, "ROOT", repository)
-    runner.before_gates([], False, None)
+    with keeping("references"):
+        runner.before_gates([], False, None)
     assert "this branch has 80 commits" in capsys.readouterr().out

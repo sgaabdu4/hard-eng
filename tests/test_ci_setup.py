@@ -19,7 +19,7 @@ from ci_setup import (
     impact_tools,
     workflow_tools,
 )
-from conftest import WORKFLOW_TEMPLATE, commit, load_module, use_installed_mise
+from conftest import WORKFLOW_TEMPLATE, commit, git, load_module, use_installed_mise
 from gate_config import GateConfig, Group, parse_config
 from shards import without_record
 from shipping import ShippingError, ShippingPolicy
@@ -525,17 +525,12 @@ def test_dart_workflow_uses_packaged_scanner_without_rust(
     assert "rust@latest" not in workflow
 
 
-def test_workflow_runs_once_per_change(tmp_path: Path) -> None:
-    """A PR must not run the same check twice; only default-branch pushes run."""
-    template = yaml.safe_load(WORKFLOW_TEMPLATE.read_text())
-    triggers = template.get("on", template.get(True))
-    assert "pull_request" in triggers
-    assert triggers["push"] == {"branches": ["main", "develop"]}
+def generated_ci(root: Path, base: str) -> tuple[GateConfig, dict[str, str]]:
     config: GateConfig = {
         "packages": [],
         "shared": [],
         "shipping": {
-            "base": "trunk",
+            "base": base,
             "checks": ["hard-eng"],
             "ui_paths": [],
             "ci_seconds": 120,
@@ -543,9 +538,19 @@ def test_workflow_runs_once_per_change(tmp_path: Path) -> None:
             "delivery": [],
         },
     }
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    (root / "hard-eng.gates.json").write_text(json.dumps(config))
     changes: dict[str, str] = {}
-    configure_ci(tmp_path, SOURCE, config, changes)
+    configure_ci(root, SOURCE, config, changes)
+    return config, changes
+
+
+def test_workflow_runs_once_per_change(tmp_path: Path) -> None:
+    """A PR must not run the same check twice; only default-branch pushes run."""
+    template = yaml.safe_load(WORKFLOW_TEMPLATE.read_text())
+    triggers = template.get("on", template.get(True))
+    assert "pull_request" in triggers
+    assert triggers["push"] == {"branches": ["main", "develop"]}
+    _, changes = generated_ci(tmp_path, "trunk")
     generated = yaml.safe_load(changes[".github/workflows/hard-eng.yml"])
     assert generated.get("on", generated.get(True))["push"] == {"branches": ["trunk"]}
 
@@ -562,23 +567,17 @@ def test_workflow_call_base_input_feeds_check() -> None:
     assert "github.event.before" in checks["env"]["BASE_SHA"]
 
 
-OLD_TRIGGERS = (
-    "on:\n  push:\n    branches-ignore:\n      - 'feature/**'\n  pull_request:\n"
-)
-OLD_BASE = "BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}"
-
-
 def test_generated_triggers_migrate_with_customizations(tmp_path: Path) -> None:
-    """Installed copies move to single runs plus workflow_call; custom triggers stay."""
+    """An installed generated trigger gains the default branch and keeps project notes; a custom trigger stays."""
+    git(tmp_path, "init", "-q")
+    git(
+        tmp_path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"
+    )
     template = WORKFLOW_TEMPLATE.read_text()
-    new_triggers = template[
-        template.index("on:\n") : template.index("\n\npermissions:") + 1
-    ]
-    new_base = next(line for line in template.splitlines() if "BASE_SHA:" in line)
     old = "# Project-owned note\n" + template.replace(
-        new_triggers, OLD_TRIGGERS, 1
-    ).replace(new_base.strip(), OLD_BASE, 1)
-    assert "pull_request:\n\npermissions:" in old, "installed shape"
+        "      - develop\n", "", 1
+    ).replace("      - main\n", "      - trunk\n", 1)
+    assert "      - trunk\n  pull_request:\n" in old, "installed shape"
     path = tmp_path / ".github/workflows/hard-eng.yml"
     path.parent.mkdir(parents=True)
     path.write_text(old)
@@ -599,14 +598,12 @@ def test_generated_triggers_migrate_with_customizations(tmp_path: Path) -> None:
     migrated = changes[str(path.relative_to(tmp_path))]
     assert migrated == "# Project-owned note\n" + template.replace(
         "      - develop\n", "", 1
-    ).replace("      - main\n", "      - trunk\n", 1)
+    ).replace("      - main\n", "      - trunk\n      - main\n", 1)
     path.write_text(migrated)
     changes.clear()
     configure_ci(tmp_path, SOURCE, config, changes)
     assert changes == {}
-    custom = old.replace(
-        "branches-ignore:\n      - 'feature/**'", "branches:\n      - develop"
-    )
+    custom = old.replace("      - trunk\n", "      - trunk\n      - 'release/**'\n", 1)
     path.write_text(custom)
     configure_ci(tmp_path, SOURCE, config, changes)
     assert changes == {}

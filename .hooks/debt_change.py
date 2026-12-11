@@ -95,14 +95,9 @@ def marked_branch(root: Path) -> str:
         policy = None
     if policy:
         return policy["base"]
-    seen = subprocess.run(
-        ["git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    return seen.removeprefix("origin/") or "main"
+    from plans import origin_default
+
+    return origin_default(root) or "main"
 
 
 class Waiting(ValueError):

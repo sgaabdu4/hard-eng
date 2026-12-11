@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import challenge
+import challenge_bundle
 import challenge_carry
 import challenge_host
 import challenge_label
@@ -124,7 +125,9 @@ def test_a_same_model_review_of_a_big_change_is_not_an_earlier_review_for_the_ne
     (branch / "extra.py").write_text("value = 5\n")
     second = commit(branch, "fix")
     assert challenge.earlier_reviews(branch, second) == []
-    assert challenge.closing_points(challenge.earlier_reviews(branch, second)) == []
+    assert (
+        challenge_bundle.closing_points(challenge.earlier_reviews(branch, second)) == []
+    )
     assert challenge.covered_point(branch, first, second) == (first, None)
 
 

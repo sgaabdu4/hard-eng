@@ -1,0 +1,92 @@
+"""A review round after new code is open for that code, not closing (#1093)."""
+
+from pathlib import Path
+
+import challenge
+import pytest
+from conftest import commit, git
+
+FINDINGS = "app.py:1 must fix — the value is wrong\nVERDICT: findings"
+CLOSING = "This is a closing round."
+
+
+def reviewed_with_findings(branch: Path) -> str:
+    (branch / "app.py").write_text("value = 2\n")
+    head = commit(branch, "change")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("findings", FINDINGS))
+    return point
+
+
+def test_a_round_after_new_code_is_open(branch: Path) -> None:
+    point = reviewed_with_findings(branch)
+    (branch / "extra.py").write_text("value = 5\n")
+    later = commit(branch, "new code")
+    assert CLOSING not in challenge.prompt_for(branch, point, later)
+
+
+def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
+    branch: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    point = reviewed_with_findings(branch)
+    opened = git(branch, "rev-parse", "HEAD")
+    (branch / "app.py").write_text("value = 3\n")
+    fixed = commit(branch, "fix")
+    challenge.save(branch, (fixed, point), "codex", ("clean", "VERDICT: clean"))
+    (branch / "extra.py").write_text("value = 5\n")
+    later = commit(branch, "new code")
+    capsys.readouterr()
+    challenge.prompt_for(branch, point, later)
+    assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
+
+
+def test_an_open_round_after_long_closing_rounds_focuses_from_the_last_open_round(
+    branch: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    point = reviewed_with_findings(branch)
+    opened = git(branch, "rev-parse", "HEAD")
+    long = FINDINGS.replace("\n", "\n" + "x" * (challenge.REVIEW_BYTES - 100) + "\n")
+    for value in range(3, 6):
+        (branch / "app.py").write_text(f"value = {value}\n")
+        fixed = commit(branch, "fix")
+        challenge.save(branch, (fixed, point), "codex", ("findings", long))
+    (branch / "extra.py").write_text("value = 9\n")
+    later = commit(branch, "new code")
+    capsys.readouterr()
+    challenge.prompt_for(branch, point, later)
+    assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
+
+
+def test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files(
+    branch: Path,
+) -> None:
+    point = reviewed_with_findings(branch)
+    (branch / "app.py").write_text("value = 3\n")
+    fixed = commit(branch, "fix")
+    challenge.save(branch, (fixed, point), "codex", ("clean", "VERDICT: clean"))
+    (branch / "billing.py").write_text("value = 5\n")
+    later = commit(branch, "new code")
+    start, _ = challenge.covered_point(branch, None, later)
+    prompt = challenge.prompt_for(branch, start or point, later)
+    assert f"`git diff --name-only {point} {later}`" in prompt
+
+
+def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> None:
+    point = reviewed_with_findings(branch)
+    (branch / "app.py").write_text("value = 3\n")
+    (branch / "tests").mkdir()
+    (branch / "tests/test_app.py").write_text("def test_value():\n    assert True\n")
+    (branch / "features/fix").mkdir(parents=True)
+    (branch / "features/fix/PLAN.md").write_text("# Fix\n")
+    later = commit(branch, "fix")
+    assert CLOSING in challenge.prompt_for(branch, point, later)
+
+
+def test_a_round_after_moving_uncited_code_into_tests_is_open(branch: Path) -> None:
+    (branch / "helper.py").write_text("def helper():\n    return 1\n")
+    point = reviewed_with_findings(branch)
+    (branch / "tests").mkdir()
+    git(branch, "mv", "helper.py", "tests/helper.py")
+    (branch / "app.py").write_text("value = 3\n")
+    later = commit(branch, "fix")
+    assert CLOSING not in challenge.prompt_for(branch, point, later)

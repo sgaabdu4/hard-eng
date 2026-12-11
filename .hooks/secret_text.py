@@ -106,7 +106,7 @@ METADATA_SUFFIXES = frozenset(
 AUTH_WRAPPER_RE = re.compile(r"^(?:Bearer|Basic|Token)\s+(\S+)$", re.IGNORECASE)
 
 SECRET_VALUE_RE = re.compile(
-    r"^(?:sk_(?:live|test)_|rk_(?:live|test)_|whsec_|sb_secret_|sbp_|gh[pousr]_|"
+    r"(?:sk_(?:live|test)_|rk_(?:live|test)_|whsec_|sb_secret_|sbp_|gh[pousr]_|"
     r"github_pat_|glpat-|gloas-|glrt-|xox[bpas]-|(?:AKIA|ASIA)[0-9A-Z]{16}|"
     r"SG\.[A-Za-z0-9_-]{10,}|re_[A-Za-z0-9_-]{16,}|"
     r"-----BEGIN\s+(?:[A-Z0-9 ]+\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----)"
@@ -271,7 +271,7 @@ def is_jwt_token(text: str) -> bool:
 
 
 def _token_is_secret(text: str, *, allow_google_key: bool = False) -> bool:
-    if SECRET_VALUE_RE.search(text) or is_jwt_token(text):
+    if SECRET_VALUE_RE.match(text) or is_jwt_token(text):
         return True
     if (match := AUTH_WRAPPER_RE.match(text)) and len(match.group(1)) >= 8:
         return True
@@ -335,3 +335,43 @@ def is_secret_value(value: object, key_path: KeyPath = ()) -> bool:
     return scheme is not None and _url_query_has_secret(
         text, allow_google_key=allow_google_key
     )
+
+
+KEY_HEADER = 'A changed line holds a provider secret value in one piece, which GitHub push protection refuses even when it is fake; write it in parts, such as "sk_" + "live_" + "...":'
+KEY_LENGTH = 20
+KEY_TAIL = frozenset("_.+/=-")
+
+
+def one_piece_at(line: str, start: int) -> bool:
+    """A provider value of at least KEY_LENGTH characters starts at `start`; a quoted private key header alone holds no key."""
+    hit = SECRET_VALUE_RE.match(line, start)
+    if hit is None or hit[0].startswith("-"):
+        return False
+    end = hit.end()
+    while end < len(line) and (line[end].isalnum() or line[end] in KEY_TAIL):
+        end += 1
+    return end - start >= KEY_LENGTH
+
+
+def quote_places(line: str) -> list[int]:
+    places: list[int] = []
+    for quote in "\"'`":
+        at = line.find(quote)
+        while at != -1:
+            places.append(at + 1)
+            at = line.find(quote, at + 1)
+    return places
+
+
+def one_piece_keys(
+    added: dict[str, list[tuple[int, str]]], unowned: tuple[str, ...]
+) -> list[str]:
+    """The refusal of each changed line outside the `unowned` folders that holds a quoted provider value in one piece, named by its place, never its words."""
+    found = [
+        f"  {name}:{number} adds a secret value in one piece"
+        for name, lines in added.items()
+        if not name.startswith(unowned)
+        for number, line in lines
+        if any(one_piece_at(line, at) for at in quote_places(line))
+    ]
+    return ["\n".join([KEY_HEADER, *found])] if found else []

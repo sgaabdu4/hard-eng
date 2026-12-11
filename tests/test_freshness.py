@@ -8,6 +8,7 @@ import sys
 import threading
 import urllib.error
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
@@ -198,7 +199,7 @@ def test_flutter_waits_while_only_a_young_release_unblocks_the_upgrade(
             PUB + "riverpod_generator": fixture("pub-riverpod_generator.json"),
         }
     )
-    waiting = pub_waiting("flutter", tmp_path, registry, moment(now))
+    waiting = partial(pub_waiting, "flutter", tmp_path, registry)
     gate = freshness_gate("flutter")
     if message == "waits":
         validate_freshness(path, gate, registry, moment(now), waiting)
@@ -937,7 +938,7 @@ def test_the_bun_release_age_check_runs_in_the_gates_workspace_mode(
     gate["command"] = ["bun", "outdated", "-r"]
     waiting = freshness_waiting(gate, tmp_path)
     assert waiting is not None
-    waiting("typescript")
+    waiting(moment("2026-12-11T00:00:00+00:00"))("typescript")
     assert seen.read_text().startswith("update -r --latest typescript")
 
 

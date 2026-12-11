@@ -149,8 +149,7 @@ def test_re_review_and_host_output_guard_against_synthetic_chaining(
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
     assert "Review declined:" in capsys.readouterr().out
-    (branch / "extra.py").write_text("value = 4\n")
-    commit(branch, "repair")
+    repair(branch)
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
@@ -792,6 +791,12 @@ def test_a_timed_out_reviewer_leaves_no_process_behind(
 FINDING = "src/a.py:3 breaks when the list is empty\nVERDICT: findings"
 
 
+def repair(branch: Path, value: int = 4) -> str:
+    (branch / "src").mkdir(exist_ok=True)
+    (branch / "src/a.py").write_text(f"value = {value}\n")
+    return commit(branch, f"repair {value}")
+
+
 def prompt_of(log: Path) -> str:
     return json.loads(log.read_text())["argv"][-1]
 
@@ -810,8 +815,7 @@ def test_a_later_run_gets_the_earlier_findings_and_focuses_on_the_new_commits(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reviewed = first_review(branch, tmp_path, monkeypatch)
-    (branch / "extra.py").write_text("value = 4\n")
-    head = commit(branch, "repair")
+    head = repair(branch)
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
@@ -924,8 +928,7 @@ def rerun_after_repair(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> tuple[str, str]:
     first_review(branch, tmp_path, monkeypatch, first)
-    (branch / "extra.py").write_text("value = 4\n")
-    head = commit(branch, "repair")
+    head = repair(branch)
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     return head, prompt_of(log)

@@ -1,0 +1,102 @@
+"""A changed line that holds a provider secret value in one piece is refused before the push."""
+
+from pathlib import Path
+from typing import NoReturn
+
+import pytest
+from comments import validate_rules, validate_suppressions
+from switch_off_forms import SWITCHES
+from test_comments import switch_root
+
+KEY = "sk_" + "live_" + "51HabcdefGHIJKLmnopQRSTuvwxYZ0123"
+LINES = {
+    "tests/test_a.py": 'secret = found({"apiSecret": "' + KEY + '"})\n',
+    "config/app.yaml": "stripe: '" + KEY + "'\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(LINES))
+def test_a_changed_line_with_a_one_piece_key_is_refused(
+    tmp_path: Path, name: str
+) -> None:
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    (root / name).write_text("ok = 1\n" + LINES[name])
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, "HEAD")
+    message = str(error.value)
+    assert f"{name}:2 adds a secret value in one piece" in message
+    assert '"sk_" + "live_" + "..."' in message
+    assert KEY not in message
+
+
+def test_a_split_value_and_a_bare_prefix_pass(tmp_path: Path) -> None:
+    root = switch_root(tmp_path, "tests/test_a.py", "ok = 1\n")
+    split = 'secret = "sk_" + "live_" + "51HabcdefGHIJKLmnopQRSTuvwxYZ0123"\n'
+    (root / "tests/test_a.py").write_text("ok = 1\n" + split)
+    (root / "README.md").write_text(
+        "fixture\nA Stripe live key starts with `sk_live_`.\n"
+    )
+    validate_suppressions(root, "HEAD")
+
+
+def test_the_full_check_refuses_a_one_piece_key(tmp_path: Path) -> None:
+    name = "tests/test_a.py"
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    (root / name).write_text("ok = 1\n" + LINES[name])
+    with pytest.raises(ValueError, match=rf"{name}:2 adds a secret value in one piece"):
+        validate_rules(root, "HEAD", True, True)
+
+
+def test_a_first_push_against_the_empty_tree_refuses_a_one_piece_key(
+    tmp_path: Path,
+) -> None:
+    name = "config/app.yaml"
+    root = switch_root(tmp_path, name, "ok: 1\n" + LINES[name])
+    with pytest.raises(ValueError, match=rf"{name}:2 adds a secret value in one piece"):
+        validate_suppressions(root, "0" * 40)
+
+
+def test_a_one_piece_key_is_named_beside_a_switch_off_in_the_same_change(
+    tmp_path: Path,
+) -> None:
+    name, switch, pattern = SWITCHES[0]
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    (root / name).write_text("ok = 1\n" + switch + LINES["tests/test_a.py"])
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, "HEAD")
+    assert f"{name}:2 adds {pattern!r}" in str(error.value)
+    assert f"{name}:3 adds a secret value in one piece" in str(error.value)
+
+
+def test_a_change_with_no_added_line_loads_no_key_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import secret_text
+
+    root = switch_root(tmp_path, "tests/test_a.py", "ok = 1\n")
+    (root / "tests/__init__.py").write_text("")
+
+    def scanned(*_: object) -> NoReturn:
+        pytest.fail("the key scan ran")
+
+    monkeypatch.setattr(secret_text, "one_piece_keys", scanned)
+    validate_suppressions(root, "HEAD")
+
+
+def test_a_quoted_private_key_header_alone_passes(tmp_path: Path) -> None:
+    name = "tests/test_pem.py"
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    header = "-----BEGIN " + "PRIVATE KEY-----"
+    (root / name).write_text(f"ok = 1\nstarts = text.startswith('{header}')\n")
+    validate_suppressions(root, "HEAD")
+
+
+def test_the_key_scan_compiles_no_pattern(monkeypatch: pytest.MonkeyPatch) -> None:
+    import secret_text
+
+    def compiled(*_: object) -> NoReturn:
+        pytest.fail("the key scan compiled a pattern")
+
+    monkeypatch.setattr(secret_text.re, "compile", compiled)
+    added = {"config/app.yaml": [(2, "stripe: '" + KEY + "'")]}
+    assert "config/app.yaml:2" in "".join(secret_text.one_piece_keys(added, ()))

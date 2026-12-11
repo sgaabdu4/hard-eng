@@ -499,21 +499,18 @@ def gh_problem(arguments: list[str], later: list[str]) -> str | None:
             index += 1
         index += 1
     read = reads_only(arguments + later, positionals)
-    checked = positionals[:1] if read else positionals[:2]
+    width = 1 if read else len(positionals) if positionals[:1] == ["api"] else 2
+    checked = positionals[:width]
     if any(UNSAFE.search(PLACEHOLDER.sub("", word)) for word in checked):
         return "a `gh` command word that a shell expands cannot be read."
     if positionals[:1] == ["pr"] and "merge" in positionals[1:]:
         return PLAIN_REASON
     if positionals[:1] == ["api"]:
-        opaque = any(
+        hidden = any(
             word == "--input" or word.startswith("--input=") or "=@" in word
             for word in arguments
-        )
-        opaque = (
-            opaque
-            or positionals[1:2] == ["graphql"]
-            and any("$" in value for value in field_values(arguments))
-        )
+        ) or any("$" in value for value in field_values(arguments))
+        opaque = hidden and any("graphql" in word.lower() for word in positionals[1:])
         if opaque or words_of(arguments) & API_WORDS:
             return "a `gh api` call that merges, or that reads its query from a file, must go through ship."
     if positionals[:1] == ["alias"] and positionals[1:2] not in (["list"], ["delete"]):

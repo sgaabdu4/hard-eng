@@ -579,6 +579,7 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
         env=checkout_space(folder, session),
         capture_output=True,
         text=True,
+        errors="replace",
         check=False,
         timeout=STEP_TIMEOUT,
     )
@@ -613,6 +614,7 @@ def run_tool(
         input=text,
         capture_output=True,
         text=True,
+        errors="replace",
         check=False,
         timeout=STEP_TIMEOUT,
     )

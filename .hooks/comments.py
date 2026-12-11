@@ -974,11 +974,14 @@ def validate_suppressions(
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
+    if any(added.values()):
+        from secret_text import one_piece_keys
+
+        refusals += one_piece_keys(added, UNOWNED)
     if full:
         from whole_project import whole_blocks
 
-        if blocks := whole_blocks(root, changed, added, point):
-            refusals.append("\n".join(blocks))
+        refusals += whole_blocks(root, changed, added, point)
     if refusals:
         from debt import RuleFindings
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 from gate_config import Gate, JsonObject
-from project_files import KEPT, keeping, parallel_map
+from project_files import KEPT, keep, keeping, parallel_map
 from tool_setup import RELEASE_AGE_SECONDS, release_cutoff
 
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
@@ -29,11 +29,43 @@ HOLD_KEYS = {"package", "version", "reason", "until"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 Fetch = Callable[[str], object]
 Stale = tuple[str, str, str]
+type Waiting = Callable[[datetime], Callable[[str], bool]]
 
 
 _FETCH_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, threading.Event] = {}
 CLI_TOKEN: list[str] = []
+
+
+def judged_moment() -> datetime | None:
+    root, base = keep("references", ("freshness base",), lambda: (Path(), ""))
+    if not base:
+        return None
+    return keep(
+        "references", ("freshness moment", base), lambda: base_moment(root, base)
+    )
+
+
+def base_moment(root: Path, base: str) -> datetime | None:
+    found = subprocess.run(
+        ["git", "merge-base", "--end-of-options", "HEAD", base],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if found.returncode:
+        return None
+    stamp = subprocess.run(
+        ["git", "log", "-1", "--format=%ct", "--end-of-options", found.stdout.strip()],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if stamp.returncode or not stamp.stdout.strip().isdigit():
+        return None
+    return datetime.fromtimestamp(int(stamp.stdout), UTC)
 
 
 def cutoff_moment(now: datetime | None = None) -> datetime:
@@ -333,13 +365,27 @@ def stale_dependencies(
 LIVE_CLOCK_TOOLS = {"bun", "poetry"}
 
 
-def age_words(tool: str, now: datetime) -> tuple[str, str]:
+def not_waiting(
+    stale: list[Stale], waiting: Waiting | None, moment: datetime, young: str
+) -> list[Stale]:
+    """The stale packages whose upgrade waits on no dependency release that is too young at `moment`; prints each one that does."""
+    if waiting is None or not stale:
+        return stale
+    ready = waiting(moment)
+    early = [item for item in stale if ready(item[0])]
+    for name, _, target in early:
+        print(f"{name} {target} needs a dependency {young}")
+    return [item for item in stale if item not in early]
+
+
+def age_words(tool: str, now: datetime, dated: bool = False) -> tuple[str, str]:
     """How a message names the age that the verdict used: the live two days for Bun and Poetry, the day-floored cutoff for the rest."""
     if tool in LIVE_CLOCK_TOOLS:
         return "that is not 2 days old yet", "at least 2 days old"
+    day = f"the UTC day of the merge base, {now:%Y-%m-%d}" if dated else "the UTC day"
     cutoff = (
         f"{cutoff_moment(now):%Y-%m-%d %H:%M} UTC "
-        "(the two-day cutoff counted from the start of the UTC day)"
+        f"(the two-day cutoff counted from the start of {day})"
     )
     return f"released after {cutoff}", f"dated at or before {cutoff}"
 
@@ -402,12 +448,13 @@ def pub_waiting(
     return waiting
 
 
-def freshness_waiting(gate: Gate, directory: Path) -> Callable[[str], bool] | None:
+def freshness_waiting(gate: Gate, directory: Path) -> Waiting | None:
     tool = Path(gate["command"][0]).name
     if tool == "bun":
-        return bun_waiting(directory, "-r" in gate["command"])
+        recursive = "-r" in gate["command"]
+        return lambda _moment: bun_waiting(directory, recursive)
     if tool in {"dart", "flutter"}:
-        return pub_waiting(tool, directory, fetch_json, datetime.now(UTC))
+        return lambda moment: pub_waiting(tool, directory, fetch_json, moment)
     return None
 
 
@@ -486,37 +533,55 @@ def failure_text(
     return "; ".join(f"{n} {c} → {t}" for n, c, t in stale) + f". {step}"
 
 
+def outdated(
+    tool: str,
+    path: Path,
+    fetch: Fetch,
+    when: tuple[datetime, date],
+    directory: Path,
+    holds: list[JsonObject],
+) -> list[Stale]:
+    try:
+        stale = stale_dependencies(tool, path.read_text(), fetch, when[0], directory)
+    except OSError as error:
+        raise ValueError(f"Registry unreachable: {error}") from error
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise ValueError(f"{tool} output is unreadable: {error!r}") from error
+    if tool == "poetry":
+        from poetry_freshness import poetry_targets
+
+        stale = poetry_targets(directory, stale)
+    return [item for item in stale if not held(item, holds, when[1])]
+
+
 def validate_freshness(
     path: Path,
     gate: Gate,
     fetch: Fetch = fetch_json,
     now: datetime | None = None,
-    waiting: Callable[[str], bool] | None = None,
+    waiting: Waiting | None = None,
     directory: Path = Path(),
 ) -> None:
-    now = now or datetime.now(UTC)
+    today = now or datetime.now(UTC)
     tool = Path(gate["command"][0]).name
+    holds: list[JsonObject] = gate.get("holds", [])
     with keeping("freshness"):
-        try:
-            stale = stale_dependencies(tool, path.read_text(), fetch, now, directory)
-        except OSError as error:
-            raise ValueError(f"Registry unreachable: {error}") from error
-        except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise ValueError(f"{tool} output is unreadable: {error!r}") from error
-        if tool == "poetry":
-            from poetry_freshness import poetry_targets
+        stale = outdated(tool, path, fetch, (today, today.date()), directory, holds)
+        words = age_words(tool, today)
+        stale = not_waiting(stale, waiting, today, words[0])
+        dated = judged_moment() if stale and tool not in LIVE_CLOCK_TOOLS else None
+        if dated:
+            from gate_cache import not_kept
 
-            stale = poetry_targets(directory, stale)
-        holds: list[JsonObject] = gate.get("holds", [])
-        stale = [item for item in stale if not held(item, holds, now.date())]
-        if waiting is not None:
-            early = [item for item in stale if waiting(item[0])]
-            for name, _, target in early:
-                print(f"{name} {target} needs a dependency {age_words(tool, now)[0]}")
-            stale = [item for item in stale if item not in early]
+            not_kept()
+            names = {item[0] for item in stale}
+            again = outdated(tool, path, fetch, (dated, today.date()), directory, holds)
+            words = age_words(tool, dated, True)
+            stale = [item for item in again if item[0] in names]
+            stale = not_waiting(stale, waiting, dated, words[0])
     if stale:
         from dependency_bump import OUTDATED, repair_commands
 
         message = OUTDATED + failure_text(tool, gate, path, directory, stale)
         raise ValueError(message + (BUMP_HINT if repair_commands(message) else ""))
-    print(f"Every direct dependency is on its newest release {age_words(tool, now)[1]}")
+    print(f"Every direct dependency is on its newest release {words[1]}")

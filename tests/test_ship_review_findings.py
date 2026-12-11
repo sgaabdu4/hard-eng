@@ -10,7 +10,7 @@ import pytest
 import ship_actions
 from conftest import commit, fake_cli, git
 from ship_record import record_ship
-from test_challenge import big, record_of, shipment
+from test_challenge import big, record_of, repair, shipment
 
 TWO_FINDINGS = (
     "src/a.py:3 breaks when empty\n- `src/b.py:9` leaks a file\nVERDICT: findings"
@@ -110,8 +110,7 @@ def test_a_review_fix_after_findings_needs_a_new_review_of_the_head(
 ) -> None:
     big(branch)
     review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
-    (branch / "extra.py").write_text("value = 4\n")
-    head = commit(branch, "repair")
+    head = repair(branch)
     with pytest.raises(ValueError, match=head):
         challenge.shipping_note(branch, head)
     head = review_with(branch, tmp_path, monkeypatch, "VERDICT: clean")
@@ -408,7 +407,7 @@ def test_a_closing_round_gets_the_decision_lines_too(
     big(branch)
     decision_plan(branch, "one primary action — maintainer: keep it (chat)")
     review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
-    (branch / "later.py").write_text("value = 1\n")
+    (branch / "later.md").write_text("A later note.\n")
     head = commit(branch, "later")
     point = git(branch, "merge-base", "HEAD", "main")
     prompt = challenge.prompt_for(branch, point, head)

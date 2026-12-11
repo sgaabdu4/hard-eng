@@ -210,6 +210,11 @@ def settle(failed: bool) -> None:
         record(failed)
 
 
+def not_kept() -> None:
+    """Keep this thread's gate pass out of the store: its verdict read the merge base, which the key does not hold."""
+    DECISION.record = None
+
+
 def failed_on_time_outs() -> None:
     """Mark this thread's gate run as failed only on named time-outs, which the report check finds after the exit code and the log passed."""
     DECISION.late = True

@@ -962,3 +962,13 @@ def test_skills_point_to_the_command() -> None:
 
     assert f"close after {int(browser.IDLE_MS) // 60000} minutes" in e2e
     assert f"at most {browser.MAX_SESSIONS}" in e2e
+
+
+def test_binary_tool_output_names_the_tool(tmp_path: Path, browser: ModuleType) -> None:
+    tool = tmp_path / "agent-browser"
+    tool.write_text("#!/bin/sh\nprintf '1 | \\317\\372\\355\\376' >&2\nexit 1\n")
+    tool.chmod(0o755)
+    folder = browser.output_folder(tmp_path)
+    browser.limit_sessions(str(tool), folder, "s")
+    with pytest.raises(ValueError, match=re.escape("agent-browser failed: 1 | ")):
+        browser.require(browser.run_tool(str(tool), folder, "s", "open", "x"))

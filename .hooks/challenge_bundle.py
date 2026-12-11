@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
+from challenge import FINDING_START, store, undotted
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from comments import _diff_header_paths
-from plans import SECTION_HEADING, is_plan_path
+from plans import SECTION_HEADING, _is_test, is_plan_path
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
@@ -16,6 +18,47 @@ CLOSING_DIFF_BYTES = 20_000
 CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
+
+
+def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
+    """The file:line of each finding line of the newest earlier review, when it ended with findings that name a file and line."""
+    if not reviews or not reviews[0][2].rstrip().endswith("VERDICT: findings"):
+        return []
+    lines = reviews[0][2].splitlines()
+    return [found[1] for line in lines if (found := FINDING_START.match(line))]
+
+
+def open_head(
+    root: Path, reviews: list[tuple[str, str, str]], common: Path | None
+) -> str:
+    """The commit of the newest review that was not a closing round, or "" when every one was."""
+    for commit, _, _ in reviews:
+        path = store(root, commit, common=common).with_suffix(".json")
+        if not json.loads(path.read_text()).get("closing"):
+            return commit
+    return ""
+
+
+def closing_scope(
+    root: Path, reviews: list[tuple[str, str, str]], revision: str
+) -> list[str]:
+    """The points of a closing round, which may only report them again: the last review's, when every code file changed since it is one it cited. Other code, or a change Git cannot read, needs an open round (#1093)."""
+    if not (points := closing_points(reviews)):
+        return []
+    listed = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", reviews[0][0], revision],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    cited = {undotted(root, point).rpartition(":")[0] for point in points}
+    code = {
+        name
+        for name in listed.stdout.split("\0")
+        if name and not name.endswith(".md") and not _is_test(PurePosixPath(name))
+    }
+    return points if listed.returncode == 0 and code <= cited else []
 
 
 def _clip_lines(text: str, limit: int, note: str = "") -> str:

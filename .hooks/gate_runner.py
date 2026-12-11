@@ -39,7 +39,7 @@ from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
-from project_files import keeping, problem_note, stop_keeping
+from project_files import KEPT, keeping, problem_note, stop_keeping
 from python_setup import (
     leave_out_tests,
     require_import_contract,
@@ -818,7 +818,8 @@ def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> N
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
-    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs."""
+    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs; every check names its root and base to the freshness verdicts."""
+    KEPT["references"][("freshness base",)] = (ROOT, base or "")
     CHANGED_DART.clear()
     if not quick:
         import change_size

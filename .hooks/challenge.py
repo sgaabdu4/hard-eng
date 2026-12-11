@@ -499,14 +499,6 @@ def newest_decisions(declined: list[str]) -> list[str]:
     return declined
 
 
-def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
-    """The file:line of each finding line of the newest earlier review, when it ended with findings that name a file and line; the next round is then a closing round, which may only report points under these again."""
-    if not reviews or not reviews[0][2].rstrip().endswith("VERDICT: findings"):
-        return []
-    lines = reviews[0][2].splitlines()
-    return [found[1] for line in lines if (found := FINDING_START.match(line))]
-
-
 def _cited_places(root: Path, points: list[str]) -> list[tuple[str, int]]:
     places: list[tuple[str, int]] = []
     for raw in points:
@@ -528,6 +520,7 @@ def closing_prompt(
         CLOSING_EXCERPT_BYTES,
         PROMPT_LIMIT_BYTES,
         closing_bundle,
+        closing_points,
     )
 
     commit, reviewer, text = last
@@ -617,12 +610,12 @@ def prompt_for(
     branch: str | None = None,
 ) -> str:
     """The review prompt with the prepared bundle, earlier reviews, and plan decisions since `branch`, the branch point, fenced in; prints what it passed."""
-    from challenge_bundle import open_bundle
+    from challenge_bundle import closing_scope, open_bundle, open_head
 
     reviews = earlier_reviews(root, revision, common)
     texts = changed_plan_texts(root, branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
-    if closing_points(reviews):
+    if closing_scope(root, reviews, revision):
         return closing_prompt(root, (point, revision), reviews[0], declined)
     prompt = PROMPT.format(point=point, revision=revision)
     last = point
@@ -634,7 +627,7 @@ def prompt_for(
             kept >= 1 and len(reviews[0][2].encode()) <= REVIEW_BYTES
         )
         if reviews and whole:
-            last = reviews[0][0]
+            last = open_head(root, reviews, common) or point
         bundle = open_bundle(
             root, _bundle_start(root, point, last, revision), revision, texts
         )
@@ -830,8 +823,11 @@ def save(
     revision, covers = reviewed
     outcome, output = result
     done = not outcome.startswith("not done")
+    from challenge_bundle import closing_scope
+
     common = common or common_dir(root)
-    closing = closing_points(earlier_reviews(root, revision, common)) if done else []
+    reviews = earlier_reviews(root, revision, common) if done else []
+    closing = closing_scope(root, reviews, revision)
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)
