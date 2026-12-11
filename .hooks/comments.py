@@ -55,7 +55,6 @@ FONT_MARKS = ("font-family", "font-[", "fontFamily", "GoogleFonts", "font/google
 UI_TOKEN_MARK = re.compile(
     r"text-|bg-|border-|ring-|fill-|stroke-|@theme|@font-face|--text-|font-weight|@import"
 )
-UI_TOKEN_SUFFIXES = UI_SUFFIXES[:-1]
 TEST_ATTRIBUTE = re.compile(r"@(?:Test|Suite)\s*\(")
 DIFF_HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))?")
 WALL_SUFFIXES = (".tsx", ".jsx", "hard-eng.gates.json")
@@ -804,11 +803,12 @@ def security_switch_offs(
 def ui_candidate(name: str, text: str) -> bool:
     if PurePosixPath(name).name == "DESIGN.md":
         return any(m in text for m in ("Weight", "weight", "--text-"))
+    web = name.endswith(UI_SUFFIXES[:-1])
     return (
         ("transition" in text and "all" in text)
-        or any(mark in text for mark in UI_MARKS + FONT_MARKS)
+        or any(mark in text for mark in UI_MARKS + (FONT_MARKS if web else ()))
         or (name.endswith((".tsx", ".jsx")) and "key" in text)
-        or (name.endswith(UI_TOKEN_SUFFIXES) and bool(UI_TOKEN_MARK.search(text)))
+        or (web and bool(UI_TOKEN_MARK.search(text)))
     )
 
 
