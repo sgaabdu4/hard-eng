@@ -716,18 +716,29 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
         return returncode, text if returncode == 0 else failure_summary(text)
 
 
-def last_pass(state: Path | None) -> JsonValue:
+def last_check(state: Path | None) -> JsonObject:
+    """The session state, which keeps what the last passing check and the last failing check saw."""
     if state is None or not state.exists():
-        return None
+        return {}
     saved = json.loads(state.read_text())
-    return saved.get("verified") if isinstance(saved, dict) else None
+    return saved if isinstance(saved, dict) else {}
 
 
-def remember_pass(state: Path | None, verified: JsonObject) -> None:
-    """Record what the last passing check saw, so an unchanged turn need not rerun it."""
+def remember(state: Path | None, key: str, value: JsonValue) -> None:
+    """Record what the last check saw under `key`, so an unchanged turn need not rerun it."""
     if state is not None and state.exists():
         saved = json.loads(state.read_text())
-        state.write_text(json.dumps({**saved, "verified": verified}))
+        state.write_text(json.dumps({**saved, key: value}))
+
+
+def failed_block(output: str, notes: str) -> JsonObject:
+    return {
+        "decision": "block",
+        "reason": output.rstrip("\n")
+        + notes
+        + "\n\nVerification failed; don't claim done. Fix every finding (unrelated too) as its own commit, then reverify. Edits/commits not allowed → report + stop. "
+        + learning_context("failed verification"),
+    }
 
 
 def saved_session(state: Path | None) -> tuple[str, JsonObject]:
@@ -883,12 +894,19 @@ def checked_changes(
         "files": dict(current),
         "building": building,
     }
-    if last_pass(state) == verified:
+    saved = last_check(state)
+    if saved.get("verified") == verified:
         return with_freshness(
             root,
             {
                 "systemMessage": "Hard Eng: unchanged since last passing check; not rerun."
             },
+        )
+    failed = saved.get("failed")
+    if isinstance(failed, dict) and failed.get("verified") == verified:
+        return failed_block(
+            str(failed.get("output")),
+            "\nHard Eng: unchanged since the last failing check; not rerun.",
         )
     held, passed = lock_and_pass(root)
     if held:
@@ -910,20 +928,15 @@ def checked_changes(
             # A session that began outside this project passes once, then compares later turns.
             state.parent.mkdir(parents=True, exist_ok=True)
             state.write_text(json.dumps({"base": base, "dirty": {}}))
-        remember_pass(state, verified)
+        remember(state, "verified", verified)
         if decisions:
             return {"decision": "block", "reason": decisions.strip()}
         return with_freshness(root, passed_notice(building, notice, agent, output))
     from failures import repeat_note
 
-    return {
-        "decision": "block",
-        "reason": output.rstrip("\n")
-        + decisions
-        + repeat_note(root, output)
-        + "\n\nVerification failed; don't claim done. Fix every finding (unrelated too) as its own commit, then reverify. Edits/commits not allowed → report + stop. "
-        + learning_context("failed verification"),
-    }
+    if output.startswith("Failed gates: "):
+        remember(state, "failed", {"verified": verified, "output": output})
+    return failed_block(output, decisions + repeat_note(root, output))
 
 
 def handle_event(root: Path, event: str, agent: str) -> int:
