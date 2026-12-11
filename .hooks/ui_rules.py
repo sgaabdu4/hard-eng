@@ -49,7 +49,8 @@ COLOUR_STEP = (
     "(a folder or file named theme, token, color, colour or palette, or tailwind.config.*)"
 )
 TOKEN_STEP = (
-    "Use an existing @theme colour token or define --color-<name> in a CSS @theme block"
+    "Use an existing @theme colour token. A colour that no token holds changes DESIGN.md: "
+    "ask the person and record their yes in a plan row first, then define --color-<name> in a CSS @theme block"
 )
 MARKUP_TOKEN_SUFFIXES = (".tsx", ".jsx", ".html", ".vue", ".svelte", ".astro")
 SCRIPT_TOKEN_SUFFIXES = (".ts", ".js")
@@ -941,6 +942,7 @@ def ui_findings(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> lis
     live: dict[Path, list[tuple[str, int, str]]] = {}
     caused: dict[Path, set[str]] = {}
     found: dict[str, list[str]] = {}
+    texts: dict[str, str] = {}
     for name, lines in candidates.items():
         theme: ThemeTokens | None = None
         file_text: str | None = None
@@ -966,7 +968,7 @@ def ui_findings(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> lis
                 and (theme is not None or name.endswith(JSX_SUFFIXES))
                 and (root / name).is_file()
             ):
-                file_text = (root / name).read_text(errors="replace")
+                file_text = texts[name] = (root / name).read_text(errors="replace")
         items = line_findings(name, lines, theme, file_text)
         if (
             package in outside
@@ -989,6 +991,5 @@ def ui_findings(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> lis
         item for name in sorted(found) if name not in skipped for item in found[name]
     ]
     imports = _outside_findings(root, outside, live, caused, candidates, skipped)
-    return list(
-        dict.fromkeys([*imports, *hits, *audit_findings(root, candidates, css_entries)])
-    )
+    audited = audit_findings(root, candidates, css_entries, texts)
+    return list(dict.fromkeys([*imports, *hits, *audited]))

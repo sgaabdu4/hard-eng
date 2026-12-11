@@ -59,9 +59,13 @@ def asked(blockers: str, text: str) -> bool:
     return bool(words) and words in blockers
 
 
-def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
+def row_status(row: str) -> tuple[int, str]:
     marks = [(row.find(f": {status} — "), status) for status in STATUSES]
-    at, status = min((mark for mark in marks if mark[0] > 0), default=(0, ""))
+    return min((mark for mark in marks if mark[0] > 0), default=(0, ""))
+
+
+def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
+    at, status = row_status(row)
     rest = row[at + len(status) + 5 :].strip()
     name = f"row '{row[:60]}'"
     if not status:
@@ -106,10 +110,9 @@ def records_yes(sections: dict[str, str], name: str) -> bool:
     """A `Proposal` row that names `name` and holds a person's yes."""
     for line in sections.get(SECTION, "").splitlines():
         row = line.strip()
-        if row.startswith(("- ", "* ", "+ ")) and name in row:
-            proposal, mark, answer = row.partition(": Proposal — ")[2].rpartition(
-                "; yes — "
-            )
+        at, status = row_status(row)
+        if row.startswith(("- ", "* ", "+ ")) and name in row and status == "Proposal":
+            proposal, mark, answer = row[at + len(status) + 5 :].rpartition("; yes — ")
             if mark and proposal.strip() and decided(answer):
                 return True
     return False
@@ -124,7 +127,8 @@ EDIT_REFUSAL = (
 
 
 def edit_refusals(root: Path, changed: set[str]) -> list[str]:
-    """The refusal of a change to DESIGN.md in a project whose token rules read it (one that lists `ui_paths`), unless a plan changed in the same branch records the person's yes."""
+    """The refusal of a change to DESIGN.md in a project whose token rules read it (one that lists `ui_paths`), unless a plan changed in the same branch records the person's yes; a push judges the range since the last push, so the plans are read over the whole branch."""
+    from gate_config import changed_files
     from shipping import ShippingError, load_policy
 
     try:
@@ -133,7 +137,8 @@ def edit_refusals(root: Path, changed: set[str]) -> list[str]:
         return []
     if policy is None or not policy["ui_paths"]:
         return []
-    for name in sorted(changed):
+    point = plans.default_branch_point(root)
+    for name in sorted(changed | ((point and changed_files(root, point)) or set())):
         path = root / name
         if plans.is_plan_path(Path(name)) and path.is_file():
             sections, _ = plans._parse_sections(
