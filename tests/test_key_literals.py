@@ -1,0 +1,45 @@
+"""A changed line that holds a provider secret value in one piece is refused before the push."""
+
+from pathlib import Path
+
+import pytest
+from comments import validate_rules, validate_suppressions
+from test_comments import switch_root
+
+KEY = "sk_" + "live_" + "51HabcdefGHIJKLmnopQRSTuvwxYZ0123"
+LINES = {
+    "tests/test_a.py": 'secret = found({"apiSecret": "' + KEY + '"})\n',
+    "config/app.yaml": "stripe: '" + KEY + "'\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(LINES))
+def test_a_changed_line_with_a_one_piece_key_is_refused(
+    tmp_path: Path, name: str
+) -> None:
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    (root / name).write_text("ok = 1\n" + LINES[name])
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, "HEAD")
+    message = str(error.value)
+    assert f"{name}:2 adds a secret value in one piece" in message
+    assert '"sk_" + "live_" + "..."' in message
+    assert KEY not in message
+
+
+def test_a_split_value_and_a_bare_prefix_pass(tmp_path: Path) -> None:
+    root = switch_root(tmp_path, "tests/test_a.py", "ok = 1\n")
+    split = 'secret = "sk_" + "live_" + "51HabcdefGHIJKLmnopQRSTuvwxYZ0123"\n'
+    (root / "tests/test_a.py").write_text("ok = 1\n" + split)
+    (root / "README.md").write_text(
+        "fixture\nA Stripe live key starts with `sk_live_`.\n"
+    )
+    validate_suppressions(root, "HEAD")
+
+
+def test_the_full_check_refuses_a_one_piece_key(tmp_path: Path) -> None:
+    name = "tests/test_a.py"
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    (root / name).write_text("ok = 1\n" + LINES[name])
+    with pytest.raises(ValueError, match=rf"{name}:2 adds a secret value in one piece"):
+        validate_rules(root, "HEAD", True, True)
