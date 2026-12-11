@@ -197,6 +197,23 @@ def test_a_carry_adds_no_head_when_the_head_holds_a_later_read(
     assert passes_of(record)[0] == [old, amended]
 
 
+def test_an_older_ancestor_read_does_not_hide_a_newer_read_that_an_amend_left_out(
+    tmp_path: Path, project: Path
+) -> None:
+    images, _ = read_on_feature(tmp_path, project)
+    next_head(project)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images, extra=["--all"])
+    (project / "notes.txt").write_text("a note after the second read\n")
+    git(project, "add", "notes.txt")
+    git(project, "commit", "-q", "--amend", "-m", "amended")
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    run_look(project, "claude", images)
+    joined(project)
+    run_look(project, "claude", images)
+    assert not log.exists()
+
+
 def test_a_squash_that_changes_one_byte_reads_the_pictures_again(
     tmp_path: Path, project: Path
 ) -> None:
