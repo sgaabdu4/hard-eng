@@ -68,7 +68,6 @@ SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
 RECORD_STEP = "      - name: Restore the record of passed gates\n"
 SAVE_STEP = "      - name: Save the record of passed gates\n"
-KEPT_STORE = " && steps.impact.outputs.gate_store != 'kept'"
 STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
 DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1"
 HEADER = "  hard-eng:\n    name: hard-eng\n"
@@ -860,18 +859,6 @@ def without_record(text: str) -> str:
     for step in (RECORD_STEP, SAVE_STEP):
         if (start := text.find(step)) >= 0:
             text = text[:start] + text[step_end(text, start + len(step)) :]
-    return text
-
-
-def with_store_skip(text: str) -> str:
-    """Each record step, as the project has it, also skips when the runner names a kept gate store."""
-    for step in (RECORD_STEP, SAVE_STEP):
-        start = text.find(step) + len(step)
-        end = step_end(text, start)
-        found = text.find("        if: ", start, end)
-        line = text.find("\n", found)
-        if found >= 0 and KEPT_STORE not in text[found:line]:
-            text = text[:line] + KEPT_STORE + text[line:]
     return text
 
 

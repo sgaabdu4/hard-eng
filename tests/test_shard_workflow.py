@@ -839,3 +839,28 @@ def test_the_shards_that_ci_runs_split_evenly() -> None:
         "run's shard reports to take new times"
     )
     assert min(loads) > 0.9 * mean
+
+
+def test_every_record_step_gains_the_skip_inside_its_own_condition() -> None:
+    from ci_jobs import with_store_skip
+
+    def step(name: str, condition: str | None) -> str:
+        line = f"        if: {condition}\n" if condition else ""
+        return (
+            f"      - name: {name} the record of passed gates\n{line}        uses: x\n"
+        )
+
+    skip = "steps.impact.outputs.gate_store != 'kept'"
+    before = (
+        step("Restore", "a == 'b'")
+        + step("Save", "always() # save on failure")
+        + step("Restore", "${{ a || b }}")
+        + step("Save", None)
+    )
+    assert with_store_skip(before) == (
+        step("Restore", f"a == 'b' && {skip}")
+        + step("Save", f"always() && {skip} # save on failure")
+        + step("Restore", f"${{{{ (a || b) && {skip} }}}}")
+        + step("Save", skip)
+    )
+    assert with_store_skip(with_store_skip(before)) == with_store_skip(before)
