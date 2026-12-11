@@ -31,13 +31,16 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faults; every change gets an open review.
 
+Review declined: .hooks/challenge_bundle.py:49 .hooks/challenge_carry.py:266 a submodule set to `ignore = all` whose pin changes in a fix-only follow-up is left out of the changed-file listing, so the round stays closing :: it needs both that submodule setting and a pin bump inside a review fix; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10).
+
 ## Acceptance + steps
 
 - [x] A round after a code file the last review never cited is open → `tests/test_challenge_closing_scope.py::test_a_round_after_new_code_is_open`: failed before the fix, passes after it.
 - [x] A round after fixes to the cited files stays closing → `tests/test_challenge_closing_scope.py::test_a_round_after_fixes_to_the_cited_files_stays_closing`: passes. Nine older tests made their "repair" in a file the review never cited; they now fix the cited file through one `repair` helper, and still prove the closing round.
 - [x] An open round after a closing round starts its focus at the last open round → `tests/test_challenge_closing_scope.py::test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round`: failed first (focus at the closing round head), then 268 challenge tests and 465 prompt reader tests passed; Semgrep 0 findings.
 
-- [x] The challenge reference states when a round is closing and where an open round's focus starts → agent question case `closing-round-scope` with `--judge`: PASS on Claude and on Codex; the Writing Great Skills Reader's points were fixed first.
+- [x] A plain round after a clean closing round lists the files fixed before it → `tests/test_challenge_closing_scope.py::test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files`: failed first (the range started at the clean closing round's commit), passes after `clean_start` skips a closing record.
+- [x] The challenge reference states when a round is closing → agent question case `closing-round-scope` with `--judge`: PASS on Claude and on Codex; the Writing Great Skills Reader's points were fixed first.
 
 ## Baseline + execution
 
