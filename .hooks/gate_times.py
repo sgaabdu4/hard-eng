@@ -109,6 +109,23 @@ def gate_peaks(
     return peak
 
 
+def timeout_note(root: Path, group: Group, gate: Gate, related_base: str | None) -> str:
+    """The line under the FAIL line of a gate that stopped at its limit: its recent passing times and the command that runs it alone."""
+    import shlex
+
+    try:
+        times = json.loads(gate_times(root).read_text())
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        times = None
+    passes, _ = passing_times(times, gate_key(group, gate, related_base))
+    took = ", ".join(f"{seconds:.1f}s" for seconds in passes)
+    return (
+        f"Hard Eng: {gate['name']} stopped at its limit"
+        + (f"; recent passes took {took}" if took else "; no recent pass is recorded")
+        + f"; run it alone: `{shlex.join(gate['command'])}` in {group['path']}"
+    )
+
+
 def gate_limit(root: Path, key: str, budget: float) -> float:
     """A hung gate stops at three times its slowest recent pass; one that timed out gets the budget."""
     try:
