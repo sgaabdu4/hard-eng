@@ -6,8 +6,7 @@ from types import ModuleType
 from typing import override
 
 import pytest
-import reports
-from conftest import configure
+from conftest import configure, gate
 from gate_config import Gate, Group
 
 NAMES = [f"quick-{number}" for number in range(6)]
@@ -61,21 +60,31 @@ class Writes(io.StringIO):
 def test_a_gate_output_block_reaches_the_terminal_in_one_write(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    checks: list[Gate] = [
-        {"name": "noisy", "command": [sys.executable, "-c", "print('boom')"]}
-    ]
-    configure(tmp_path, [dict(check) for check in checks])
+    (runner.ROOT / "lib").mkdir()
+    (runner.ROOT / "lib" / "fixture.dart").write_text("void main() {}\n")
+    events = (
+        '{"type":"testStart","test":{"id":1,"name":"rejects malformed input"}}\n'
+        '{"type":"error","testID":1,"error":"Expected valid input"}\n'
+        '{"type":"testDone","testID":1,"result":"failure"}'
+    )
+    check = gate(
+        "tests",
+        f"import sys;print({events!r});sys.stderr.write('boom\\n');raise SystemExit(1)",
+        role="tests",
+        report={
+            "type": "dart-tests",
+            "tests": "coverage/tests.jsonl",
+            "coverage": "coverage/lcov.info",
+        },
+    )
+    configure(tmp_path, [check])
     shown = Writes()
     monkeypatch.setattr(sys, "stdout", shown)
-
-    def summary(*_arguments: object) -> str:
-        return "1 test failed"
-
-    monkeypatch.setattr(reports, "dart_test_failure", summary)
-    runner.run_gates([{"path": ".", "checks": checks}], 60, None)
-    assert [call for call in shown.calls if "OUTPUT " in call] == [
-        "OUTPUT ./noisy\nboom\n1 test failed\n"
-    ]
+    group = {"path": ".", "language": "dart", "sources": ["lib"], "checks": [check]}
+    runner.run_gates([group], 60, None)
+    [block] = [call for call in shown.calls if "OUTPUT " in call]
+    assert block.startswith("OUTPUT ./tests\nboom\n")
+    assert "Dart test failure: rejects malformed input: Expected valid input" in block
 
 
 def test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines(
