@@ -8,7 +8,17 @@ HE-FILE-LENGTH counts lines only for content that it has not counted before. A f
 
 ## Sources + coverage
 
-Sources: the coordinator's builder brief of 2026-12-11. Measured there: in a large private project (8,050 sized files, 1.49 M lines) the rule spent 200 to 240 ms warm and about 1 s cold on reads at each session start, pre-push and check. In `hook_work.py` about 400 of the session's ~530 file opens were this read, so each new hook module added one open and failed "counts head <= base".
+Sources: the coordinator's builder brief of 2026-12-11, read in full.
+Evidence from the brief: measured in a large private project (8,050 sized files, 1.49 M lines) the rule spent 200 to 240 ms warm and about 1 s cold on reads at each session start, pre-push and check. In `hook_work.py` about 400 of the session's ~530 file opens were this read, so each new hook module added one open and failed "counts head <= base".
+- An unchanged tree opens no source file in the length rule: In scope — A second run on an unchanged tree opens no sized source file
+- The verdict stays exact after an edit, a racy same-second write and a new file: In scope — An edited file, a racy same-second edit of the same size and a new untracked file are read again
+- The verdict stays exact after a rename and a checkout: In scope — A rename and a branch switch give the right verdict
+- Hard Eng's own repository still fails on a hook file over 1000 lines: In scope — A committed, clean file over 1000 lines still fails on the second run
+- Counts keyed by content identity, stored on disk under the Git folder with an atomic replace, small, unlisted blobs dropped: In scope — The store keeps only the blobs of the current listing
+- No in-process cache, no new process start, import or regex on a hook path: In scope — `hook_work.py` on an installed project
+- Hook counts, base against head, for session and pre-push: In scope — `hook_work.py` on an installed project
+- Warm and cold time on an 8,000-file fixture: In scope — Warm and cold time of the rule on an 8,000-file fixture
+- Stop and report if the steady gain is under 50 ms or a hook path needs a new process: In scope — Warm and cold time of the rule on an 8,000-file fixture
 Reviewer: N/A — one source.
 Deliverables: None
 
@@ -35,7 +45,7 @@ Authority: Autonomous: the coordinator's builder brief of 2026-12-11 asks for th
 - [ ] A rename and a branch switch give the right verdict → `tests/test_line_counts.py::test_a_rename_and_a_branch_switch_keep_the_verdict`
 - [ ] The store keeps only the blobs of the current listing, and a damaged store falls back to reads → `tests/test_line_counts.py::test_the_store_drops_unlisted_blobs`, `tests/test_line_counts.py::test_a_damaged_store_reads_every_file`
 - [ ] Every reader of the listing text still gets plain names for untracked files → `tests/test_line_counts.py::test_listing_readers_get_untracked_names`
-- [ ] `hook_work.py` on the cite-or-die case: session and pre-push file opens and process starts, base against head → N/A — a measure, not a test: the hook counts go in Verification
+- [ ] `hook_work.py` on an installed project: session and pre-push file opens and process starts, base against head → N/A — a measure, not a test: the hook counts go in Verification
 - [ ] Warm and cold time of the rule on an 8,000-file fixture, before and after → N/A — a measure, not a test: the times go in Verification
 
 Steps:
