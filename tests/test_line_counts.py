@@ -170,7 +170,7 @@ def test_a_damaged_store_reads_every_file(repository: Path, damage: bytes) -> No
     store_of(repository).write_bytes(
         damage.replace(b"{big}", blobs["big"]).replace(b"{small}", blobs["small"])
     )
-    assert len(opened_sources(repository)) >= 1
+    assert len(opened_sources(repository)) == 2
     assert "big.py: 1001 lines" in run(repository)
 
 
@@ -208,10 +208,9 @@ def test_a_new_linked_work_tree_reuses_the_shared_counts(
     assert not (repository / ".git/worktrees/linked/hard-eng").exists()
 
 
-@pytest.mark.parametrize("mark", ["snapshot", "github", "gitlab"])
-def test_a_one_commit_checkout_lists_without_the_work_tree_compare(
+def one_commit_checkout(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mark: str
-) -> None:
+) -> Path:
     run(repository)
     (repository / "added.py").write_text("x\n" * 3)
     commit(repository, "Add a file")
@@ -225,8 +224,29 @@ def test_a_one_commit_checkout_lists_without_the_work_tree_compare(
     }
     for name, value in marks[mark].items():
         monkeypatch.setenv(name, value)
+    return checkout
+
+
+def test_a_pre_push_snapshot_reads_only_blobs_with_no_saved_count(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = one_commit_checkout(repository, tmp_path, monkeypatch, "snapshot")
     assert [Path(path).name for path in opened_sources(checkout)] == ["added.py"]
     assert LISTINGS and not [words for words in LISTINGS if "--modified" in words]
+    assert ".hooks/big.py: 1001 lines" in run(checkout)
+
+
+@pytest.mark.parametrize("mark", ["github", "gitlab"])
+def test_a_ci_job_checkout_reads_its_files_and_saves_no_count(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mark: str
+) -> None:
+    checkout = one_commit_checkout(repository, tmp_path, monkeypatch, mark)
+    saved = store_of(repository).read_bytes()
+    (checkout / ".hooks/big.py").write_text("line\n" * 900)
+    assert len(opened_sources(checkout)) == 3
+    assert LISTINGS and not [words for words in LISTINGS if "--modified" in words]
+    assert store_of(repository).read_bytes() == saved
+    git(checkout, "checkout", "--", ".hooks/big.py")
     assert ".hooks/big.py: 1001 lines" in run(checkout)
 
 

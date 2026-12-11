@@ -128,7 +128,8 @@ def reset() -> None:
 def listed_with_blobs(root: Path) -> list[str]:
     """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing. Outside a one-commit checkout, `--modified` tags each tracked file that differs from the index."""
     top = repository_top(root)
-    compare = [] if one_commit_checkout(top) else ["--modified"]
+    one_commit = pre_push_snapshot(top) or ci_job_checkout(top)
+    compare = [] if one_commit else ["--modified"]
     listed = subprocess.check_output(
         [
             *GIT_LISTING,
@@ -150,10 +151,13 @@ def listed_with_blobs(root: Path) -> list[str]:
     return sorted(listed_paths(listed))
 
 
-def one_commit_checkout(top: Path) -> bool:
-    """Hard Eng's own pre-push snapshot or the job checkout of GitHub Actions or GitLab CI: a fresh checkout of one commit, whose tracked files equal the index, so the listing skips the work tree compare that would hash every racily clean file."""
-    if os.environ.get(TOOL_OWNER, "").partition(os.pathsep)[0] == str(top):
-        return True
+def pre_push_snapshot(top: Path) -> bool:
+    """Hard Eng's own pre-push snapshot: a fresh checkout of one commit whose tracked files equal the index, so the listing skips the work tree compare that would hash every racily clean file."""
+    return os.environ.get(TOOL_OWNER, "").partition(os.pathsep)[0] == str(top)
+
+
+def ci_job_checkout(top: Path) -> bool:
+    """The job checkout of GitHub Actions or GitLab CI: a fresh checkout of one commit, so the listing skips the work tree compare; its store starts empty and a workflow step may edit tracked files, so it saves no count."""
     workspaces = [
         Path(workspace).resolve()
         for workspace in (
@@ -190,7 +194,9 @@ def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
     """The physical line count of each file. A file that Git found equal to the index reuses the count stored for its blob id under the Git common folder; every other file is read. The store keeps only the blobs counted now."""
     top = repository_top(root)
     listed = LISTINGS.get(top) if root.resolve() == top else None
-    store = count_store(top) if listed is not None else None
+    store = None
+    if listed is not None and not ci_job_checkout(top):
+        store = count_store(top)
     blobs: dict[str, str] = {}
     known: dict[str, str] = {}
     if store and listed is not None:
@@ -204,7 +210,7 @@ def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
             stored = kept[blob] if blob in kept else known[blob]
         except KeyError:
             stored = ""
-        if stored.isdecimal():
+        if stored:
             lines = int(stored)
         else:
             lines = len(path.read_bytes().splitlines())
@@ -230,12 +236,15 @@ def count_store(top: Path) -> Path | None:
 
 
 def stored_counts(store: Path) -> dict[str, str]:
-    """The `<blob id> <lines>` pairs of the store; nothing when it is missing, is not UTF-8 or holds an odd number of words."""
+    """The `<blob id> <lines>` pairs of the store; nothing when it is missing, is not UTF-8, holds an odd number of words or any count that is not a whole number."""
     try:
         words = store.read_text().split()
     except (OSError, ValueError):
         return {}
-    return dict(zip(words[::2], words[1::2])) if len(words) % 2 == 0 else {}
+    counts = words[1::2]
+    if len(words) % 2 or not all(map(str.isdecimal, counts)):
+        return {}
+    return dict(zip(words[::2], counts))
 
 
 def write_counts(store: Path, counts: dict[str, str]) -> None:
