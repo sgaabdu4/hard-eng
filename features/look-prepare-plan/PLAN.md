@@ -8,7 +8,7 @@ Status: Complete
 
 ## Sources + coverage
 
-Sources: a client report of two `look prepare` faults (no `--plan` given to `look`; a base URL with a query string captured the wrong page), read in full.
+Sources: a client report of two `look prepare` faults (no plan given to look, and a base URL query that captured the wrong page), read in full.
 Reviewer: N/A — one source; the two faults are the acceptance lines below.
 Deliverables: None
 
