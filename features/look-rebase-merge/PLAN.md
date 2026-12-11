@@ -38,7 +38,7 @@ Review declined: .hooks/look_branch.py:133 .hooks/look_ends.py:109 .hooks/look_e
 - [x] A new branch whose only match is at its branch point reads the pictures again → `tests/test_equal_tree_carry.py::test_a_look_read_carries_to_its_rebase_merged_copy_on_the_base`, the new branch row.
 - [x] A squash with an equal tree still carries a clean look → `tests/test_equal_tree_carry.py::test_a_clean_look_carries_to_a_squash_with_an_equal_tree`
 - [x] A read whose copy is at the branch point that the caller gives does not count → `tests/test_equal_tree_carry.py::test_a_read_whose_copy_is_at_the_given_branch_point_does_not_count`: failed before the fix of review round 1, passes after it.
-- [ ] A release head reads the trees of its history one time for each look run → `tests/test_equal_tree_carry.py::test_a_release_head_reads_its_history_trees_once`
+- [x] A release head reads the trees of its history one time for each look run → `tests/test_equal_tree_carry.py::test_a_release_head_reads_its_history_trees_once`: two reads before the fix, one after it.
 
 ## Baseline + execution
 
@@ -57,7 +57,7 @@ N/A — no visible UI; look's count of earlier reads changes.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_equal_tree_carry.py` 22 passed. The 93 test files that read the changed modules, with the Stop and problem tests: 2629 passed, exit 0. Review round 1 (Codex) had 4 findings: 3 fixed (the pass count bounds the tree match by the caller's branch point; ship ready keeps the run answers of git across its image checks; the Stop check hands on the name list with no join and no split) and 1 declined above. Hook work count on an installed project: at the look fix, pre-push, session and guard equal to develop; after the review fixes (same tree as c3a1899fd), stop 1,219,610 calls against 1,219,716 on develop; no added imports, file opens, process starts or regex compiles.
+Evidence: `tests/test_equal_tree_carry.py` 22 passed. The 93 test files that read the changed modules, with the Stop and problem tests: 2629 passed, exit 0. Review round 1 (Codex) had 4 findings: 3 fixed (the pass count bounds the tree match by the caller's branch point; ship ready keeps the run answers of git across its image checks; the Stop check hands on the name list with no join and no split) and 1 declined above. The full-branch Codex round at `96d93b814` found two history reads for one release head; fixed after a failing test (`tests/test_equal_tree_carry.py::test_a_release_head_reads_its_history_trees_once`). The 144 test files that read a changed module of the branch: 4733 passed. Hook work count on an installed project at `ef10b5ef6`: Stop 1,219,610 calls against 1,219,716 on develop; pre-push, session and guard equal to develop; no added imports, file opens, process starts or regex compiles.
 E2E: N/A — no user journey; look's count of earlier reads, proved with a fake reviewer.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the tests use a fake reviewer.
