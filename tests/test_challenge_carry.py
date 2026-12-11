@@ -304,6 +304,19 @@ def test_a_carried_review_counts_for_the_push_and_ship_names_where_it_came_from(
     )
 
 
+def test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round(
+    branch: Path,
+) -> None:
+    old = reviewed(branch)
+    (branch / "PLAN.md").write_text("# Plan\n\nEvidence: the last round was clean.\n")
+    head = commit(branch, "Plan: evidence")
+    note = challenge.shipping_note(branch, head, verdict=(False, "big"))
+    assert (
+        note
+        == f"Independent review by codex, carried from {old[:12]} across plan/docs-only commits: clean"
+    )
+
+
 def test_the_round_after_a_carry_passes_the_earlier_review_text_once(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
