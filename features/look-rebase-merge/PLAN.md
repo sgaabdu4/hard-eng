@@ -38,6 +38,7 @@ Review declined: .hooks/look_branch.py:133 .hooks/look_ends.py:109 .hooks/look_e
 - [x] A new branch whose only match is at its branch point reads the pictures again → `tests/test_equal_tree_carry.py::test_a_look_read_carries_to_its_rebase_merged_copy_on_the_base`, the new branch row.
 - [x] A squash with an equal tree still carries a clean look → `tests/test_equal_tree_carry.py::test_a_clean_look_carries_to_a_squash_with_an_equal_tree`
 - [x] A read whose copy is at the branch point that the caller gives does not count → `tests/test_equal_tree_carry.py::test_a_read_whose_copy_is_at_the_given_branch_point_does_not_count`: failed before the fix of review round 1, passes after it.
+- [ ] A release head reads the trees of its history one time for each look run → `tests/test_equal_tree_carry.py::test_a_release_head_reads_its_history_trees_once`
 
 ## Baseline + execution
 
