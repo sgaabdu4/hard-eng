@@ -91,6 +91,7 @@ SELECT 1 FROM jsonb_array_elements(coalesce(auth.jwt() -> 'amr', '[]'::jsonb)) e
 SELECT jsonb_array_elements_text(coalesce(settings -> 'roles', '[]'::jsonb)) FROM users;
 select coalesce(array_agg(n.key order by n.key), '{}') from jsonb_each(to_jsonb(new)) n
 join jsonb_each(to_jsonb(old)) o on o.key = n.key where n.value is distinct from o.value;
+SELECT n.key FROM jsonb_each(to_jsonb(NEW.*)) n JOIN json_each(to_json(OLD)) o USING (key);
 -- ruleid: json-column
 SELECT 1 FROM jsonb_each(to_jsonb(NEW.settings)) n;
 -- ruleid: json-column
