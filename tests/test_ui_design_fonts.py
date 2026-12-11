@@ -148,7 +148,7 @@ def test_a_design_md_that_names_no_family_judges_no_font(tmp_path: Path) -> None
 def test_the_design_md_values_are_read_as_yaml_reads_them(tmp_path: Path) -> None:
     """HE-UI-SOURCE: a comment after a family, and a quoted colour key, are not part of the name."""
     design = (
-        "---\ncolors:\n  \"ink\": '#2B3A55'\n\n# a note\n  paper: '#FFFFFF'\n"
+        "---\ncolors:\n  \"ink\": '#2B3A55'\n\n# a note\n  paper: '#FFFFFF' # was #DDDDDD\n"
         "typography:\n  body:\n    fontFamily: Source Serif # body copy\n---\n"
     )
     root = project(tmp_path, {}, design)

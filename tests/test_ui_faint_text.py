@@ -45,6 +45,7 @@ READS = {
     "line-height": '<p className="text-ink text-sm/6">Hi</p>;\n',
     "solid": '<p className="text-sm text-ink">Hi</p>;\n',
     "size-in-another-list": '<p className="text-sm"><b className="text-ink/60">Hi</b></p>;\n',
+    "ternary": '<p className={compact ? "text-sm text-ink" : "text-lg text-ink/60"}>Hi</p>;\n',
     "html-comment": '<!-- <p className="text-sm text-ink/40">Hi</p> -->\n',
 }
 PALE = DESIGN.replace("#2B3A55", "#999999")
@@ -99,23 +100,30 @@ def test_a_fully_opaque_utility_is_not_faint_text(tmp_path: Path) -> None:
     assert "src/Card.tsx" in validate_suppressions(root, "HEAD")
 
 
-def test_the_faint_text_rule_uses_the_text_that_the_token_rules_hold(
+def test_the_quick_check_hands_the_text_that_the_token_rules_hold_to_the_faint_text_rule(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """HE-UI-SOURCE: a page file that the token rules already read is not opened again for the faint text rule."""
     root = project(tmp_path, {})
-    line = '<p className="text-sm text-ink/60">Hi</p>;\n'
-    original = Path.read_text
+    add(root, "src/Card.tsx", '<p className="text-sm text-ink/70">Hi</p>;\n')
+    seen: list[set[str]] = []
+    original = ui_audit_rules.design_hits
 
-    def refusing(self: Path, *args: Any, **named: Any) -> str:
-        assert self.name != "Card.tsx"
-        return original(self, *args, **named)
+    def spy(
+        base: Path, candidates: dict[str, list[tuple[int, str]]], texts: dict[str, str]
+    ) -> list[str]:
+        seen.append(set(texts))
+        return original(base, candidates, texts)
 
-    monkeypatch.setattr(Path, "read_text", refusing)
-    hits = ui_audit_rules.design_hits(
-        root, {"src/Card.tsx": [(1, line)]}, {"src/Card.tsx": line}
-    )
-    assert any("3.53:1" in hit for hit in hits)
+    monkeypatch.setattr(ui_audit_rules, "design_hits", spy)
+    validate_suppressions(root, "HEAD")
+    assert seen == [{"src/Card.tsx"}]
+
+
+def test_only_the_google_font_import_marks_a_whole_file() -> None:
+    """HE-UI-SOURCE: a local font import is outside the font rule, so it does not send a file to the whole-project analysis."""
+    assert ui_audit_rules.has_mark('import { Lato } from "next/font/google";')
+    assert not ui_audit_rules.has_mark('import local from "next/font/local";')
 
 
 def test_a_file_with_no_font_or_faint_text_mark_is_not_analysed(
@@ -137,7 +145,9 @@ def test_a_file_with_no_font_or_faint_text_mark_is_not_analysed(
 def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
     """HE-UI-SOURCE: only the spellings that the font rule reads send a line to the design check."""
     assert comments.UI_TOKEN_MARK.search("const fontSize = scale.body;") is None
+    assert comments.UI_TOKEN_MARK.search('<b className="font-bold">') is None
     for line in (
+        "font-weight: 600",
         "font-family: x",
         "fontFamily: 'x'",
         "GoogleFonts.lato()",
