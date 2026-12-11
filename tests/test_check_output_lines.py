@@ -3,6 +3,7 @@ import sys
 import time
 from pathlib import Path
 from types import ModuleType
+from typing import override
 
 import pytest
 from conftest import configure
@@ -15,6 +16,7 @@ NO_NEWLINE = "import sys; sys.stdout.write('done')"
 class SlowOutput(io.StringIO):
     """A terminal that takes a moment for each write, as a busy runner's log does."""
 
+    @override
     def write(self, text: str) -> int:
         time.sleep(0.005)
         return super().write(text)
