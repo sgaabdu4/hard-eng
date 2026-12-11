@@ -80,6 +80,8 @@ def test_two_native_frames_that_do_not_render_each_other_give_one_role_finding(
     kotlin_named_only = kotlin_view(
         "WidePage", 'Text("AppPage(")', "// wraps AppPage { child } later\n"
     )
+    example = 'Text("""\nAppPage(title: "x")\n""")'
+    member = "Text(AppPage.title(for: 1))"
     for case, language, files, parts in (
         (
             "swift",
@@ -87,6 +89,42 @@ def test_two_native_frames_that_do_not_render_each_other_give_one_role_finding(
             {
                 f"{SWIFT}AppPage.swift": swift_view("AppPage"),
                 f"{SWIFT}WidePage.swift": swift_view("WidePage"),
+            },
+            ("AppPage", "WidePage"),
+        ),
+        (
+            "swift multiline example",
+            "Swift",
+            {
+                f"{SWIFT}AppPage.swift": swift_view("AppPage"),
+                f"{SWIFT}WidePage.swift": swift_view("WidePage", example),
+            },
+            ("AppPage", "WidePage"),
+        ),
+        (
+            "swift member call",
+            "Swift",
+            {
+                f"{SWIFT}AppPage.swift": swift_view("AppPage"),
+                f"{SWIFT}WidePage.swift": swift_view("WidePage", member),
+            },
+            ("AppPage", "WidePage"),
+        ),
+        (
+            "kotlin multiline example",
+            "Kotlin",
+            {
+                f"{KOTLIN}AppPage.kt": kotlin_view("AppPage"),
+                f"{KOTLIN}WidePage.kt": kotlin_view("WidePage", example),
+            },
+            ("AppPage", "WidePage"),
+        ),
+        (
+            "kotlin member call",
+            "Kotlin",
+            {
+                f"{KOTLIN}AppPage.kt": kotlin_view("AppPage"),
+                f"{KOTLIN}WidePage.kt": kotlin_view("WidePage", member),
             },
             ("AppPage", "WidePage"),
         ),
@@ -129,12 +167,18 @@ def test_a_native_page_that_renders_the_frame_gives_no_role_finding(
 ) -> None:
     """HE-UI-SOURCE (#1035): a Swift view built on the frame by a constructor call or a trailing closure, and a Kotlin composable built on it by a call or a trailing lambda, is a page built on the frame, not a second frame; a chain of pages gives none."""
     cases: dict[str, dict[str, str]] = {}
-    for body in ('AppPage(title: "x")', 'AppPage { Text("x") }', "AppPage<Int>()"):
+    qualified = 'DesignSystem.AppPage { Text("x") }'
+    for body in (
+        'AppPage(title: "x")',
+        'AppPage { Text("x") }',
+        "AppPage<Int>()",
+        qualified,
+    ):
         cases[f"swift {body}"] = {
             f"{SWIFT}AppPage.swift": swift_view("AppPage"),
             f"{SWIFT}NoticePage.swift": swift_view("NoticePage", body),
         }
-    for body in ('AppPage(title = "x")', 'AppPage { Text("x") }', "AppPage.wide()"):
+    for body in ('AppPage(title = "x")', 'AppPage { Text("x") }', qualified):
         cases[f"kotlin {body}"] = {
             f"{KOTLIN}AppPage.kt": kotlin_view("AppPage"),
             f"{KOTLIN}NoticePage.kt": kotlin_view("NoticePage", body),
@@ -152,7 +196,7 @@ def test_a_native_page_that_renders_the_frame_gives_no_role_finding(
         assert pass_lines(repo, files, "page frame") == [], case
 
 
-def test_the_index_lists_each_swift_view_and_kotlin_composable(repo: Path) -> None:
+def test_the_index_lists_each_swift_view_and_kotlin_composable() -> None:
     """HE-UI-SOURCE (#1035): UI-LIBRARY.md has a row for each Swift view and each Kotlin composable that the library holds, and a missing row is a finding."""
     for case, library, files, parts in (
         (
@@ -186,6 +230,28 @@ def test_the_index_lists_each_swift_view_and_kotlin_composable(repo: Path) -> No
         ], case
 
 
+def test_attributes_on_the_declaration_line_do_not_hide_a_part() -> None:
+    """HE-UI-SOURCE (#1035): a Swift view with attributes before `struct` on its line, and a Kotlin composable with a second annotation that holds a nested call, are still library parts."""
+    swift = (
+        "import SwiftUI\n\n@MainActor struct Isolated: View {\n    var body: some View { EmptyView() }\n}\n"
+        "\n@available(iOS 16, *) public struct Gated: View {\n    var body: some View { EmptyView() }\n}\n"
+    )
+    kotlin = (
+        '@Composable\n@Deprecated("Use NewCard", ReplaceWith("NewCard()"))\nfun OldCard() {\n}\n'
+        '\n@Composable @Deprecated("Use B", ReplaceWith("B()")) fun OldBadge() {\n}\n'
+    )
+    for case, library, files, parts in (
+        ("swift", SWIFT_LIBRARY, {f"{SWIFT}Views.swift": swift}, ["Gated", "Isolated"]),
+        (
+            "kotlin",
+            KOTLIN_LIBRARY,
+            {f"{KOTLIN}Cards.kt": kotlin},
+            ["OldBadge", "OldCard"],
+        ),
+    ):
+        assert expected_index(files, library) == {library[0]: parts}, case
+
+
 def test_swift_and_kotlin_are_judged_apart(repo: Path) -> None:
     """HE-UI-SOURCE (#1035): an iOS view and an Android composable can never be one part, so a role held once in each gives no role finding, and one name in both gives no name finding."""
     files = {
@@ -207,6 +273,8 @@ def test_private_views_previews_and_names_in_comments_are_not_parts() -> None:
         + "\nfileprivate struct AlsoHidden: View {\n    var body: some View { EmptyView() }\n}\n"
         + "\nstruct Style: ViewModifier {\n    func body(content: Content) -> some View { content }\n}\n"
         + "\nstruct Model: Codable {\n    var id: Int\n}\n"
+        + "\nstruct CardItem<Content>: Identifiable where Content: View {\n    var id: Int\n}\n"
+        + "\nstruct Row<Content: View>: Identifiable {\n    var id: Int\n}\n"
         + "\nextension Shown {\n    struct Nested: View {\n        var body: some View { EmptyView() }\n    }\n}\n"
         + '\n// struct Ghost: View {\n/* struct Phantom: View { */\nlet note = "struct Spirit: View {"\n'
     )
