@@ -807,7 +807,7 @@ def validate_plans(
     # Unrelated open plans must not block a verified Hard Eng update branch or a dependency version bump.
     if update_needs_no_plan(
         root, base, changed, explicit_stage
-    ) or dependency_bump_needs_no_plan(root, base, changed, explicit_stage):
+    ) or dependency_bump_needs_no_plan(root, base, changed):
         return stage
     changed, paths, applicable = judged_plans(root, base, changed)
     unchanged_plan_test_problem(
