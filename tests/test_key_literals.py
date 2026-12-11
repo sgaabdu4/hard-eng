@@ -81,3 +81,14 @@ def test_a_change_with_no_added_line_loads_no_key_scan(
 
     monkeypatch.setattr(secret_text, "one_piece_keys", scanned)
     validate_suppressions(root, "HEAD")
+
+
+def test_the_key_scan_compiles_no_pattern(monkeypatch: pytest.MonkeyPatch) -> None:
+    import secret_text
+
+    def compiled(*_: object) -> NoReturn:
+        pytest.fail("the key scan compiled a pattern")
+
+    monkeypatch.setattr(secret_text.re, "compile", compiled)
+    added = {"config/app.yaml": [(2, "stripe: '" + KEY + "'")]}
+    assert "config/app.yaml:2" in "".join(secret_text.one_piece_keys(added, ()))
