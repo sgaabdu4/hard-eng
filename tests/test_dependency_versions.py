@@ -12,7 +12,7 @@ import pytest
 import ship_actions
 import tool_pins
 from conftest import SOURCE, commit, git, init
-from gate_config import SOURCE_FILE
+from gate_config import DEBT_FILE, SOURCE_FILE
 from test_push_check import project, push_input, stub_snapshot, update_line
 from test_push_text_checks import push_check
 from test_submodule_sync import allow_file_protocol
@@ -213,6 +213,20 @@ def test_a_version_only_bump_needs_no_plan_at_push(
     git(root, "switch", "-qc", "feature")
     commit(root, "bump")
     assert push_check(runner, root, monkeypatch, base=base.strip()) == 0
+
+
+def test_a_bump_that_drops_recorded_findings_needs_no_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, _ = changed_project(tmp_path, BUMPS["npm"])
+    record = root / DEBT_FILE
+    record.write_text('{"version": 1}\n')
+    git(root, "add", DEBT_FILE)
+    git(root, "commit", "-qm", "record", "--", DEBT_FILE)
+    base = git(root, "rev-parse", "HEAD").strip()
+    record.write_text("{}\n")
+    assert plans.validate_plans(root, base=base, stage="Complete") == "Complete"
 
 
 @pytest.mark.parametrize(
