@@ -911,6 +911,28 @@ def test_past_the_exclude_limit_the_include_list_counts_bytes_not_characters(
     assert not any(part.startswith("--include") for part in semgrep.scans[-1])
 
 
+def test_the_exclude_list_limit_counts_bytes_not_characters(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_cache
+
+    wide = {f"{'é' * 60}{number}.py": f"W = {number}\n" for number in range(3)}
+    for name, text in wide.items():
+        (runner.ROOT / name).write_text(text)
+    semgrep.sources = {**SOURCES, **wide}
+    assert not semgrep.run(runner)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    excludes = [part for part in semgrep.scans[-1] if part.startswith("--exclude=/")]
+    characters = sum(len(part) + 1 for part in excludes)
+    assert characters < sum(len(part.encode()) + 1 for part in excludes)
+    monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", characters)
+    (runner.ROOT / "a.py").write_text("A = 3\n")
+    assert not semgrep.run(runner)
+    last = [part for part in semgrep.scans[-1] if part.startswith("--exclude=/")]
+    assert sum(len(part.encode()) + 1 for part in last) <= characters
+
+
 def test_an_include_line_in_a_git_ignore_file_is_a_pattern_not_a_named_file(
     runner: ModuleType, semgrep: Semgrep
 ) -> None:
