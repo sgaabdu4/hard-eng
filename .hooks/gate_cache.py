@@ -387,7 +387,6 @@ class SemgrepRun:
     before: tuple[list[str], dict[str, str]]
     directory: Path
     complete: bool
-    scope: str
     outside: dict[str, str]
     offered: set[str] | None = None
 
@@ -423,8 +422,8 @@ class SemgrepRun:
             if self.current(name) == (sha := self.files[name][0]):
                 outside[name] = sha
         write_entry(
-            self.store / f"outside-{self.scope}.json",
-            {"key": self.scope, "files": outside},
+            self.store / f"outside-{self.rules}.json",
+            {"key": self.rules, "files": outside},
         )
         known = dict(self.known)
         for name in passed & self.files.keys():
@@ -463,6 +462,19 @@ class SemgrepRun:
         }
 
 
+def ignore_files(paths: list[Path], top: Path) -> dict[str, str | None]:
+    """The hash of each Semgrep ignore file and of each file that one of its `:include` lines names, None for a named file that is missing: they decide which files the scan reads."""
+    found: dict[str, str | None] = {}
+    for path in paths:
+        found[os.path.relpath(path, top)] = file_digest(path)
+        for line in path.read_text(errors="replace").splitlines():
+            if line.startswith(":include "):
+                named = path.parent / line.removeprefix(":include ").strip()
+                entry = file_entry(named)
+                found[os.path.relpath(named, top)] = entry[0] if entry else None
+    return found
+
+
 def semgrep_plan(
     root: Path, group: Group, command: list[str], directory: Path
 ) -> Cached | None:
@@ -488,14 +500,23 @@ def semgrep_plan(
         for name, value in os.environ.items()
         if name.startswith("SEMGREP_")
     )
+    files, complete = listed_files(directory)
     top = root.resolve()
-    ignores = {
-        str(path.relative_to(top)): file_digest(path)
-        for folder in directory.resolve().parents
-        if folder.is_relative_to(top)
-        for path in (folder / name for name in SEMGREP_IGNORES)
-        if path.is_file()
-    }
+    ignores = ignore_files(
+        [
+            path
+            for folder in directory.resolve().parents
+            if folder.is_relative_to(top)
+            for path in (folder / name for name in SEMGREP_IGNORES)
+            if path.is_file()
+        ]
+        + [
+            directory.resolve() / name
+            for name in files
+            if Path(name).name in SEMGREP_IGNORES
+        ],
+        top,
+    )
     rules = digest(
         FORMAT,
         "semgrep",
@@ -506,7 +527,6 @@ def semgrep_plan(
         tool,
         environment,
     )
-    files, complete = listed_files(directory)
     whole = digest(rules, verdict_code(), sorted(files.items()))
     folder = store(root)
     if read_entry(folder / f"{whole}.json", whole) is not None:
@@ -514,15 +534,7 @@ def semgrep_plan(
     entry = read_entry(folder / f"files-{rules}.json", rules) or {}
     known = entry.get("files")
     known = known if isinstance(known, dict) else {}
-    scope = digest(
-        rules,
-        sorted(
-            (name, sha)
-            for name, (sha, _) in files.items()
-            if Path(name).name in SEMGREP_IGNORES
-        ),
-    )
-    outside = (read_entry(folder / f"outside-{scope}.json", scope) or {}).get("files")
+    outside = (read_entry(folder / f"outside-{rules}.json", rules) or {}).get("files")
     outside = outside if isinstance(outside, dict) else {}
     run = SemgrepRun(
         folder,
@@ -534,7 +546,6 @@ def semgrep_plan(
         before,
         directory,
         complete,
-        scope,
         outside,
     )
     return Cached(
@@ -547,7 +558,7 @@ def semgrep_plan(
 
 
 def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> list[str]:
-    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest one with content, so the report still holds a scan of source. Past the byte limit, the scan names that file and each listed file not yet passed with an anchored include instead, when each listed name is a file or a link and the scan has no include of its own, which Semgrep would join; it leaves out a file that an earlier scan was offered and did not scan, with the same bytes, rules and ignore files."""
+    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest one with content, so the report still holds a scan of source. Past the byte limit, the scan names that file and each listed file not yet passed with an anchored include instead, when each listed name is a file or a link and the scan has no include of its own, which Semgrep would join; it leaves out a file that an earlier scan was offered and did not scan, with the same bytes and rules."""
     from hot_paths import glob_literal
 
     known = {
