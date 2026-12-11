@@ -30,6 +30,7 @@ from gate_config import (
     validate_file_sizes,
 )
 from shipping import ShippingPolicy, git
+from test_check_output_lines import Writes
 
 
 def test_file_size_boundary_and_narrow_exceptions(
@@ -321,7 +322,7 @@ def test_command_failure_survives_later_pass(
 
 
 def test_dart_test_failure_surfaces_machine_context(
-    runner: ModuleType, capsys: pytest.CaptureFixture[str]
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (runner.ROOT / "lib").mkdir()
     (runner.ROOT / "lib" / "fixture.dart").write_text("void main() {}\n")
@@ -333,7 +334,7 @@ def test_dart_test_failure_surfaces_machine_context(
     )
     check = gate(
         "tests",
-        f"import sys;print({events!r});raise SystemExit(1)",
+        f"import sys;print({events!r});sys.stderr.write('boom\\n');raise SystemExit(1)",
         role="tests",
         report={
             "type": "dart-tests",
@@ -341,14 +342,17 @@ def test_dart_test_failure_surfaces_machine_context(
             "coverage": "coverage/lcov.info",
         },
     )
+    shown = Writes()
+    monkeypatch.setattr(sys, "stdout", shown)
     assert runner.run_gate(
         {"path": ".", "language": "dart", "sources": ["lib"]},
         check,
         5,
         threading.Lock(),
     )
-    output = capsys.readouterr().out
-    assert "Dart test failure: rejects malformed input: Expected valid input" in output
+    [block] = [call for call in shown.calls if "OUTPUT " in call]
+    assert block.startswith("OUTPUT ./tests\nboom\n")
+    assert "Dart test failure: rejects malformed input: Expected valid input" in block
 
 
 def test_missing_command_and_timeout_fail(
