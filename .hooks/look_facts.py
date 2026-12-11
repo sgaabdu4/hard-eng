@@ -12,6 +12,13 @@ FACT_BYTES = 1500
 UNSAFE_IN_KEY = re.compile(r"[;:\[\]`*\"\s]+")
 NO_NAME = "no name"
 GROUPED_KIND = "far-grouped"
+OWN_KIND = "own-values"
+OWN_SEPARATOR = "\x1f"
+OWN_NAMES = ("padding", "gap", "radius", "offset")
+COMPARISON = re.compile(
+    r"(?i)(\d+(?:\.\d+)?)\s*(?:px)?\s*(?:against|vs\.?|versus)\s*(\d+(?:\.\d+)?)"
+)
+NUMBER = re.compile(r"\d+(?:\.\d+)?")
 TRIGGER = {
     "radius": re.compile(r"(?i)\b(?:square|squared|sharp)\b"),
     "align": re.compile(
@@ -453,7 +460,46 @@ def item_keys(measured: dict[str, object]) -> dict[str, frozenset[str]]:
     }
     if _has_reach(measured):
         keys[GROUPED_KIND] = grouped_names(measured)
+    if owned := own_values(measured):
+        keys[OWN_KIND] = owned
     return keys
+
+
+def own_values(measured: dict[str, object]) -> frozenset[str]:
+    """One entry for each measured part: its key, a separator and every length that it draws, with its side for a padding."""
+    sides = measured.get("padding_sides")
+    found: set[str] = set()
+    for key, row in _named(_rows(measured, "parts"), _at):
+        shown: list[str] = []
+        for name in OWN_NAMES:
+            value = row.get(name)
+            if isinstance(value, list) and isinstance(sides, list):
+                shown.append(
+                    f"{name} "
+                    + ", ".join(
+                        f"{side} {_shown(_num(each))}"
+                        for side, each in zip(sides, value, strict=False)
+                        if isinstance(each, int | float)
+                    )
+                )
+            elif isinstance(value, int | float):
+                shown.append(f"{name} {_shown(_num(value))}")
+        if shown:
+            found.add(f"{key}{OWN_SEPARATOR}{', '.join(shown)}")
+    return frozenset(found)
+
+
+def one_part_comparison(element: str, note: str, owned: frozenset[str]) -> str | None:
+    """The lengths of the part `element` when the note compares two numbers (`0 against 24`) that are both among them, so the two values are one part's own and not two parts or two screens; None otherwise."""
+    found = COMPARISON.search(note)
+    if not found:
+        return None
+    wanted = {float(found[1]), float(found[2])}
+    for entry in sorted(owned):
+        key, _, shown = entry.partition(OWN_SEPARATOR)
+        if key == element and wanted <= {float(n) for n in NUMBER.findall(shown)}:
+            return shown
+    return None
 
 
 def claim_word(kind: str, text: str) -> str:
