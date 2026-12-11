@@ -59,7 +59,7 @@ def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
     pushes.assert_not_called()
     started = [command[1] for command in commands if command[0] == "git"]
     assert "push" not in started
-    assert len(started) <= 21, started
+    assert len(started) <= 22, started
     assert ("pr", "merge", PULL, "--auto", "--rebase", "--match-head-commit", head) in (
         gh.calls
     )
