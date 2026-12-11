@@ -40,3 +40,30 @@ def test_gates_that_run_at_once_print_each_status_on_its_own_line(
     assert (
         sorted(line.split()[1] for line in status if line.startswith("PASS ")) == NAMES
     )
+
+
+def test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from gate_schedule import run_checks
+
+    group: Group = {
+        "path": ".",
+        "checks": [
+            {"name": name, "command": ["true"], "parallel": True} for name in NAMES
+        ],
+    }
+    shown = SlowOutput()
+    monkeypatch.setattr(sys, "stdout", shown)
+
+    def run(_group: Group, gate: Gate) -> bool:
+        print(f"DEBT {gate['name']} keeps its recorded findings")
+        sys.stdout.write(f"left {gate['name']}")
+        return False
+
+    assert run_checks([(group, gate) for gate in group["checks"]], run, []) is False
+    assert sys.stdout is shown
+    assert sorted(shown.getvalue().splitlines()) == sorted(
+        [f"DEBT {name} keeps its recorded findings" for name in NAMES]
+        + [f"left {name}" for name in NAMES]
+    )
