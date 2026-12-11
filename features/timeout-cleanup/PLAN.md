@@ -31,8 +31,8 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issu
 
 ## Acceptance + steps
 
-- [x] A cleanup fault after a time-out shows after the time-out line, at the end of its note → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: failed before the fix, passes after it. Review round 1 found that any error chained to a time-out was called a folder fault; the note now says "a second error followed it", and the test failed on the old words.
-- [x] The time-out is recorded in the gate times file though the cleanup failed → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: the record of `./suite` says `timed_out`.
+- [x] A cleanup fault after a time-out shows after the time-out line, at the end of its note → `tests/test_gate_timeouts.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: failed before the fix, passes after it. Review round 1 found that any error chained to a time-out was called a folder fault; the note now says "a second error followed it", and the test failed on the old words.
+- [x] The time-out is recorded in the gate times file though the cleanup failed → `tests/test_gate_timeouts.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: the record of `./suite` says `timed_out`.
 
 ## Baseline + execution
 
@@ -51,7 +51,7 @@ N/A — no visible UI; a command's output changes.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_gate_speed.py` passes. The 166 test files that read a changed module of this branch: 7,173 passed, exit 0. Semgrep with the performance rules and `p/python` on the 6 changed `.hooks` files: no finding.
+Evidence: `tests/test_gate_timeouts.py` passes. The 166 test files that read a changed module of this branch: 7,173 passed, exit 0. Semgrep with the performance rules and `p/python` on the 6 changed `.hooks` files: no finding.
 E2E: N/A — a command's printed lines, proved by a test of the real `check` entry.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
