@@ -1,17 +1,19 @@
 """Checks avoid waiting: packages and scans overlap, hung gates stop early, proven changes skip setup."""
 
+import errno
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, TracebackType
 
 import agent_hooks
 import change_size
@@ -71,6 +73,36 @@ def test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command(
     shown = capsys.readouterr().out
     assert "suite stopped at its limit; recent passes took " in shown
     assert "run it alone: `" in shown and "import time" in shown
+
+
+def test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pass_one_check(runner, tmp_path, monkeypatch)
+    hang_one_check(tmp_path)
+    remove = tempfile.TemporaryDirectory.__exit__
+
+    def stuck(
+        folder: tempfile.TemporaryDirectory[str],
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        remove(folder, kind, error, trace)
+        if kind is not None:
+            raise OSError(errno.ENOTEMPTY, "Directory not empty", folder.name)
+
+    monkeypatch.setattr(tempfile.TemporaryDirectory, "__exit__", stuck)
+    capsys.readouterr()
+    assert runner.check(timeout=120) == 1
+    shown = capsys.readouterr().out
+    assert "suite stopped at its limit" in shown
+    assert shown.index("timed out after") < shown.index("Directory not empty")
+    times = json.loads((tmp_path / ".git/hard-eng-gate-times.json").read_text())
+    assert times["./suite"]["timed_out"] is True
 
 
 def test_the_gate_limit_is_three_times_the_last_passing_time(
