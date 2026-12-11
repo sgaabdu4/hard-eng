@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from flutter_screens import flutter_packages
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
+from ui_design_rules import whole_findings
 from ui_exempt import STRING, code_of, exemption
 from ui_library import (
     BASE_STEP,
@@ -453,6 +454,7 @@ def ui_findings_whole(
         + index_findings(owned, library)
         + mixed_token_note(owned, ui_paths, gaps)
         + gaps
+        + whole_findings(texts, judged, texts.get(DESIGN_NAME))
         + [
             item
             for name in judged
