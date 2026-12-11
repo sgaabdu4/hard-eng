@@ -11,7 +11,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from claude_files import claude_files
-from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
+from gate_config import JsonObject, JsonValue
 from hook_launchers import project_hook
 from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
 
@@ -570,44 +570,6 @@ def completion_notice(agent: str | None, output: str) -> JsonObject:
     if lines and lines[-1].startswith("Hard Eng: ") and " checks passed" in lines[-1]:
         return {"systemMessage": lines[-1]}
     return {}
-
-
-def integrated_services(root: Path, files: list[Path] | None = None) -> list[str]:
-    import supabase_setup as sb
-    from forge import detect_forge
-    from source_scan import JAVASCRIPT
-
-    patterns = {
-        "Sentry": r"(?:from\s+['\"]@sentry/|require\(['\"]@sentry/|import\s+sentry_sdk|from\s+sentry_sdk\b|package:sentry(?:_flutter)?/)",
-        "Appwrite": r"(?:from\s+['\"](?:node-)?appwrite['\"]|require\(['\"](?:node-)?appwrite['\"]|from\s+appwrite\b|import\s+appwrite\b|package:(?:dart_)?appwrite/)",
-        "Dart": r"\b(?:import|export)\s+['\"](?:dart:|package:)",
-    }
-    suffixes = {".py", ".dart", *JAVASCRIPT}
-    files = repository_files(root) if files is None else files
-    scopes = sb.supabase_deno_alias_scopes(root, files)
-    found = {"Trello"} if (root / "trello.json").is_file() else set()
-    if detect_forge(root) == "gitlab":
-        found.add("GitLab")
-    for path in files:
-        relative = path.relative_to(root)
-        if nonproduction_source(relative) or {".agents", ".claude", ".hooks"} & set(
-            relative.parts
-        ):
-            continue
-        if path.name == "pubspec.yaml":
-            found.add("Dart")
-        if path.name in {"appwrite.json", "appwrite.config.json"}:
-            found.add("Appwrite")
-        if sb.is_supabase_config(relative):
-            found.add("Supabase")
-        if path.suffix in suffixes:
-            source = path.read_text(errors="replace")
-            found.update(
-                name for name, pattern in patterns.items() if re.search(pattern, source)
-            )
-            if sb.uses_supabase(source, path.suffix, sb.deno_aliases_for(path, scopes)):
-                found.add("Supabase")
-    return sorted(found)
 
 
 def passed_notice(
