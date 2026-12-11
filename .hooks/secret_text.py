@@ -345,7 +345,7 @@ KEY_TAIL = frozenset("_.+/=-")
 def one_piece_at(line: str, start: int) -> bool:
     """A provider value of at least KEY_LENGTH characters starts at `start`; a quoted private key header alone holds no key."""
     hit = SECRET_VALUE_RE.match(line, start)
-    if hit is None:
+    if hit is None or hit[0].startswith("-"):
         return False
     end = hit.end()
     while end < len(line) and (line[end].isalnum() or line[end] in KEY_TAIL):

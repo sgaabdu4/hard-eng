@@ -83,6 +83,14 @@ def test_a_change_with_no_added_line_loads_no_key_scan(
     validate_suppressions(root, "HEAD")
 
 
+def test_a_quoted_private_key_header_alone_passes(tmp_path: Path) -> None:
+    name = "tests/test_pem.py"
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    header = "-----BEGIN " + "PRIVATE KEY-----"
+    (root / name).write_text(f"ok = 1\nstarts = text.startswith('{header}')\n")
+    validate_suppressions(root, "HEAD")
+
+
 def test_the_key_scan_compiles_no_pattern(monkeypatch: pytest.MonkeyPatch) -> None:
     import secret_text
 
