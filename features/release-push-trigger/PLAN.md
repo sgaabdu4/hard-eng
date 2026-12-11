@@ -1,6 +1,6 @@
 # A release from the base branch into the default branch finishes through ship
 
-Status: Build
+Status: Complete
 
 ## Outcome + scope
 
@@ -56,8 +56,8 @@ N/A — no visible UI; a guard verdict and a workflow trigger.
 
 ## Verification
 
-Result: Pending
-Evidence: Not run yet.
+Result: Passed
+Evidence: 2026-12-11, head dfb33708b: `tests/test_release_push_trigger.py`, `tests/test_key_literals.py`, `tests/test_ci_setup.py` and the two other test files that name the command guard or the secret text rules: 338 passed. The 46 setup, adopt and update test files: 1,706 passed after the September trigger setup left `tests/test_updates.py`.
 E2E: N/A — a guard verdict and a generated file, proved by tests of the guard and of setup on a real Git repository.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.

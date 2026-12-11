@@ -1,6 +1,6 @@
 # Freshness judges releases at the merge base day, so one commit on one base gets one answer
 
-Status: Build
+Status: Complete
 
 ## Outcome + scope
 
@@ -64,7 +64,7 @@ N/A — no visible UI; a gate's verdict date changes.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: After the review round 1 rework: the 42 test files that name freshness, the gate cache or `before_gates`: 1,632 passed. Semgrep with the performance rules and `p/python` on the three changed hook files: no finding.
 E2E: N/A — a gate verdict, proved by tests of the step that `check` runs before its gates and of the verdict itself.
 Real service: N/A — the tests use a recorded registry; no outside service is called.
