@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import Mock
 
 import change_size
@@ -13,6 +14,7 @@ import tool_pins
 from conftest import SOURCE, commit, git, init
 from gate_config import SOURCE_FILE
 from test_push_check import project, push_input, stub_snapshot, update_line
+from test_push_text_checks import push_check
 from test_submodule_sync import allow_file_protocol
 from tool_setup import SHELL_VERSION, TOOL_VERSIONS
 
@@ -197,18 +199,25 @@ def test_a_version_only_bump_needs_no_plan_from_anyone(
     assert plans.validate_plans(root, base=base) == "Complete"
 
 
-@pytest.mark.parametrize("readme", [False, True])
+@pytest.mark.parametrize("notes", [(), ("README.md", "PRODUCT.md", "DESIGN.md")])
 def test_a_version_only_bump_needs_no_plan_at_push(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readme: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: ModuleType,
+    notes: tuple[str, ...],
 ) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     root, base = changed_project(tmp_path, BUMPS["npm"])
-    if readme:
-        (root / "README.md").write_text("# Renamed\n")
-    assert plans.validate_plans(root, base=base, stage="Complete") == "Complete"
+    for name in notes:
+        (root / name).write_text("# Renamed\n")
+    git(root, "switch", "-qc", "feature")
+    commit(root, "bump")
+    assert push_check(runner, root, monkeypatch, base=base.strip()) == 0
 
 
-@pytest.mark.parametrize("beside", ["docs/guide.md", "AGENTS.md", "PLAN.md"])
+@pytest.mark.parametrize(
+    "beside", ["docs/guide.md", "AGENTS.md", "AGENTS.override.md", "PLAN.md"]
+)
 def test_markdown_beside_a_bump_other_than_a_root_note_keeps_the_plan_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, beside: str
 ) -> None:
