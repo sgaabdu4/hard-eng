@@ -696,7 +696,7 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
             check = subprocess.Popen(
                 [
                     sys.executable,
-                    f"{root}/.hooks/hard-eng.py",
+                    str(root) + "/.hooks/hard-eng.py",
                     *check_words(base, building),
                 ],
                 cwd=root,
