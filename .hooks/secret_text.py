@@ -341,11 +341,15 @@ KEY_HEADER = 'A changed line holds a provider secret value in one piece, which G
 KEY_LENGTH = 20
 
 
-def one_piece_keys(added: dict[str, list[tuple[int, str]]]) -> list[str]:
-    """The refusal of each quoted provider value in the changed lines, named by its place, never its words."""
+def one_piece_keys(
+    added: dict[str, list[tuple[int, str]]], unowned: tuple[str, ...]
+) -> list[str]:
+    """The refusal of each quoted provider value in the changed lines outside the `unowned` folders, named by its place, never its words."""
     quoted = re.compile(r"(?<=[\"'`])" + SECRET_VALUE_RE.pattern[1:] + r"[\w.+/=-]*")
     found: list[str] = []
     for name, lines in added.items():
+        if name.startswith(unowned):
+            continue
         text = "\n".join([line for _, line in lines])
         found += [
             f"  {name}:{lines[text.count(chr(10), 0, hit.start())][0]} adds a secret value in one piece"

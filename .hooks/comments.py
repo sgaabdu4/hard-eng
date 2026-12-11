@@ -977,7 +977,7 @@ def validate_suppressions(
     if added:
         from secret_text import one_piece_keys
 
-        refusals += one_piece_keys(added)
+        refusals += one_piece_keys(added, UNOWNED)
     if full:
         from whole_project import whole_blocks
 
