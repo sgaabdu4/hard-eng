@@ -134,8 +134,8 @@ def file_entry(path: Path) -> tuple[str, int] | None:
     return None
 
 
-def listed_files(directory: Path) -> dict[str, tuple[str, int]]:
-    """The content hash and size of every file that Git lists in the folder; a link counts by its target text and the bytes of the file it reaches."""
+def listed_files(directory: Path) -> tuple[dict[str, tuple[str, int]], bool]:
+    """The content hash and size of every file that Git lists in the folder, and whether each listed name is a file or a link; a link counts by its target text and the bytes of the file it reaches."""
     from gate_config import listed_names
     from project_files import parallel_map
 
@@ -143,7 +143,8 @@ def listed_files(directory: Path) -> dict[str, tuple[str, int]]:
         return name, file_entry(directory / name)
 
     found = parallel_map(one, listed_names(directory))
-    return {name: entry for name, entry in found if entry is not None}
+    files = {name: entry for name, entry in found if entry is not None}
+    return files, len(files) == len(found)
 
 
 def plan(
@@ -354,6 +355,7 @@ class SemgrepRun:
     redo: Callable[[], tuple[list[str], dict[str, str]]]
     before: tuple[list[str], dict[str, str]]
     directory: Path
+    complete: bool
 
     def record(self, report: Path | None, failed: bool = False) -> None:
         """Record each file that the scan read in full with the bytes it had before, also when the gate failed only on time-outs; the whole gate when it passed, every scanned file is listed and none was partly read."""
@@ -457,7 +459,7 @@ def semgrep_plan(
         tool,
         environment,
     )
-    files = listed_files(directory)
+    files, complete = listed_files(directory)
     whole = digest(rules, verdict_code(), sorted(files.items()))
     folder = store(root)
     if read_entry(folder / f"{whole}.json", whole) is not None:
@@ -465,7 +467,9 @@ def semgrep_plan(
     entry = read_entry(folder / f"files-{rules}.json", rules) or {}
     known = entry.get("files")
     known = known if isinstance(known, dict) else {}
-    run = SemgrepRun(folder, rules, whole, files, known, redo, before, directory)
+    run = SemgrepRun(
+        folder, rules, whole, files, known, redo, before, directory, complete
+    )
     return Cached(
         whole,
         left_out(command, start, run, git_prefix(directory)),
@@ -476,23 +480,47 @@ def semgrep_plan(
 
 
 def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> list[str]:
-    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest one with content, so the report still holds a scan of source."""
+    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest one with content, so the report still holds a scan of source. Past the byte limit, the scan names that file and each listed file not yet passed with an anchored include instead, when each listed name is a file or a link and the scan has no include of its own, which Semgrep would join."""
+    from hot_paths import glob_literal
+
+    known = {
+        name for name, (sha, _) in run.files.items() if sha in run.known.get(name, [])
+    }
     passed = sorted(
         (size, name)
-        for name, (sha, size) in run.files.items()
-        if SAFE_NAME.fullmatch(name) and sha in run.known.get(name, [])
+        for name, (_, size) in run.files.items()
+        if name in known and SAFE_NAME.fullmatch(name)
     )
     kept = next((name for size, name in passed if size), None)
     excludes = [f"--exclude=/{prefix}{name}" for _, name in passed if name != kept]
-    excludes = excludes if kept else []
-    if not excludes or sum(len(part) + 1 for part in excludes) > MAX_EXCLUDE_BYTES:
+    if not kept or not excludes:
+        return command
+    if sum(len(part) + 1 for part in excludes) <= MAX_EXCLUDE_BYTES:
+        print(
+            f"Semgrep cache: {len(excludes)} of {len(run.files)} listed files passed before "
+            f"with the same rules, tool and bytes (key {run.rules}); this scan leaves them out",
+            flush=True,
+        )
+        return [*command[:start], *excludes, *command[start:]]
+    includes = [
+        f"--include=/{glob_literal(prefix + name)}"
+        for name in sorted(run.files)
+        if name not in known or name == kept
+    ]
+    stop = command.index("--", start) if "--" in command[start:] else len(command)
+    if (
+        not run.complete
+        or sum(len(part) + 1 for part in includes) > MAX_EXCLUDE_BYTES
+        or any(part.startswith("--include") for part in command[start:stop])
+    ):
         return command
     print(
-        f"Semgrep cache: {len(excludes)} of {len(run.files)} listed files passed before "
-        f"with the same rules, tool and bytes (key {run.rules}); this scan leaves them out",
+        f"Semgrep cache: {len(run.files) - len(includes)} of {len(run.files)} listed files "
+        f"passed before with the same rules, tool and bytes (key {run.rules}); this scan "
+        f"names only the other {len(includes)}",
         flush=True,
     )
-    return [*command[:start], *excludes, *command[start:]]
+    return [*command[:start], *includes, *command[start:]]
 
 
 def today() -> str:
