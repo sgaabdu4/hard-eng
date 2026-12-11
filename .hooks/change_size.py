@@ -390,13 +390,25 @@ def _bump_candidate(name: str) -> bool:
     )
 
 
+def _bump_note(name: str) -> bool:
+    """Root Markdown beside a bump, such as a README or changelog line; a plan or a rule file keeps its own check."""
+    path = Path(name)
+    return (
+        path.parent == Path(".")
+        and is_documentation(path)
+        and not is_plan_path(path)
+        and not _is_protected(PurePosixPath(name))
+    )
+
+
 def bump_only(root: Path, base: str, changed: set[str]) -> bool:
     """The change moves only dependency versions or pins, judged by path first, then by content."""
-    if not changed or not all(_bump_candidate(name) for name in changed):
+    names = {name for name in changed if not _bump_note(name)}
+    if not names or not all(_bump_candidate(name) for name in names):
         return False
     from dependency_versions import versions_only
 
-    return versions_only(root, base, changed)
+    return versions_only(root, base, names)
 
 
 def dependency_bump_needs_no_plan(

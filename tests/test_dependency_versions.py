@@ -208,6 +208,18 @@ def test_a_version_only_bump_needs_no_plan_at_push(
     assert plans.validate_plans(root, base=base, stage="Complete") == "Complete"
 
 
+@pytest.mark.parametrize("beside", ["docs/guide.md", "AGENTS.md", "PLAN.md"])
+def test_markdown_beside_a_bump_other_than_a_root_note_keeps_the_plan_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, beside: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = changed_project(tmp_path, BUMPS["npm"])
+    (root / beside).parent.mkdir(exist_ok=True)
+    (root / beside).write_text("# Notes\n")
+    with pytest.raises(ValueError, match="PLAN"):
+        plans.validate_plans(root, base=base, stage="Complete")
+
+
 @pytest.mark.parametrize("miss", NEAR_MISSES)
 def test_a_bump_that_adds_removes_or_touches_more_still_needs_a_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, miss: str
