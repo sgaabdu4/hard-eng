@@ -12,6 +12,8 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 Sources: the task owner's brief, one message, read in full
 Reviewer: N/A — one source, read in full
 Deliverables: None
+Review declined: setup.py:790 setup.py:93 .hooks/project_setup.py:393 .hooks/mcp_setup.py:86 tests/performance/test_setup_scaling.py:58 the update plan still lists the repository again on three rare paths (a package that has a manifest and no gate group, a legacy `families` configuration, and a project that still holds the retired Appwrite guard) :: each path runs once for a project and only in a state a project leaves after one update; the fault was the typical update of an installed project, which lists once now, and a wider change would add parameters through `gate_config`, `adapt_packages` and `retire_appwrite_cli` for no gain in the 60-second case
+Review declined: .hooks/mcp_setup.py:373 setup.py:138 .hooks/mcp_setup.py:625 .hooks/agent_hooks.py:586 .hooks/swift_setup.py:233 setup.py:526 setup.py:593 the optional `services` and `files` arguments keep a fallback that lists again :: about 25 direct test calls and the check, hook and update callers pass only the root, so required arguments would change every caller and test for no change in the update plan; the production path passes both values and the tests count one listing and one scan
 
 - Fix 1, `plan_install` computes the services once and passes them to `unused_skills` and `configure_mcp`: In scope — A plan run computes the integrated services once
 - Fix 2, the repository file list is built once per plan run and passed to its users, no cache: In scope — A plan run lists the repository files once
