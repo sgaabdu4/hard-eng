@@ -1,12 +1,13 @@
 """One commit gets one freshness answer for each UTC day, and for each base."""
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from conftest import commit, git
-from freshness import judge_at, stale_dependencies, validate_freshness
+from freshness import stale_dependencies, validate_freshness
 from gate_config import JsonObject
 from project_files import keeping
 from test_freshness import PYPI, Registry, fixture, freshness_gate, moment
@@ -17,40 +18,62 @@ RECORDS = {
 }
 
 
+BEHIND_TODAY = "demo v0.1.0\n└── httpx v0.28.0 (latest: v0.28.1)\n"
+
+
+def dated_commit(
+    root: Path, name: str, day: str, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    (root / f"{name}.txt").write_text(f"{name}\n")
+    with monkeypatch.context() as dated:
+        dated.setenv("GIT_COMMITTER_DATE", f"2024-12-{day}T12:00:00Z")
+        dated.setenv("GIT_AUTHOR_DATE", f"2024-12-{day}T12:00:00Z")
+        return commit(root, name)
+
+
 def dated_base(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    """A repository whose base commit is dated 8 Dec 2024 at noon UTC, with one later commit on top."""
+    """A head and a base branch that part at a commit of 8 Dec 2024, noon UTC; the base tip is a day later."""
     git(root, "init", "-q")
     git(root, "config", "user.email", "test@example.com")
     git(root, "config", "user.name", "Test")
-    (root / "base.txt").write_text("base\n")
-    with monkeypatch.context() as dated:
-        dated.setenv("GIT_COMMITTER_DATE", "2024-12-08T12:00:00Z")
-        dated.setenv("GIT_AUTHOR_DATE", "2024-12-08T12:00:00Z")
-        base = commit(root, "base")
+    dated_commit(root, "point", "08", monkeypatch)
+    git(root, "switch", "-q", "-c", "base")
+    base = dated_commit(root, "base", "09", monkeypatch)
+    git(root, "switch", "-q", "-")
     (root / "head.txt").write_text("head\n")
     commit(root, "head")
     return base
 
 
-def judged(root: Path, tool: str, report: str, holds: list[JsonObject]) -> None:
+def judged(
+    root: Path,
+    tool: str,
+    report: str,
+    holds: list[JsonObject],
+    directory: Path | None = None,
+) -> None:
     path = root / "freshness.report"
     path.write_text(report)
     gate = freshness_gate(tool, holds)
-    validate_freshness(path, gate, Registry(RECORDS), directory=root)
+    validate_freshness(path, gate, Registry(RECORDS), directory=directory or root)
+
+
+def named(root: Path, base: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import gate_runner
+
+    monkeypatch.setattr(gate_runner, "ROOT", root)
+    gate_runner.before_gates([], True, base)
 
 
 def test_a_check_with_a_base_judges_freshness_at_its_merge_base_day(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import gate_runner
-
     base = dated_base(tmp_path, monkeypatch)
-    monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
     with keeping("references"):
-        gate_runner.before_gates([], True, base)
+        named(tmp_path, base, monkeypatch)
         with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.0"):
             judged(tmp_path, "uv", fixture("uv-tree.txt"), [])
-        judged(tmp_path, "flutter", json.dumps({"packages": []}), [])
+        judged(tmp_path, "uv", BEHIND_TODAY, [])
     assert capsys.readouterr().out == (
         "Every direct dependency is on its newest release dated at or before "
         "2024-12-06 00:00 UTC (the two-day cutoff counted from the start of the "
@@ -58,25 +81,82 @@ def test_a_check_with_a_base_judges_freshness_at_its_merge_base_day(
     )
 
 
-@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize(
+    ("targets", "until"),
+    [
+        (("0.28.0", "8.3.4"), None),
+        (("0.28.1", "9.1.1"), None),
+        (("0.28.0", "8.3.4"), "2024-12-20"),
+    ],
+)
 def test_a_dated_check_keeps_todays_date_for_holds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    targets: tuple[str, str],
+    until: str | None,
 ) -> None:
     base = dated_base(tmp_path, monkeypatch)
-    until = datetime.now(UTC).date() + timedelta(days=10)
+    later = str(datetime.now(UTC).date() + timedelta(days=10))
     holds: list[JsonObject] = [
-        {"package": name, "version": version, "reason": "wait", "until": str(until)}
-        for name, version in (("httpx", "0.28.0"), ("pytest", "8.3.4"))
+        {"package": name, "version": version, "reason": "wait", "until": later}
+        for name, version in zip(("httpx", "pytest"), targets, strict=True)
     ]
-    if not held:
-        holds[0]["until"] = "2024-12-20"
     with keeping("references"):
-        judge_at(base)
-        if held:
+        named(tmp_path, base, monkeypatch)
+        if until is None:
             judged(tmp_path, "uv", fixture("uv-tree.txt"), holds)
             return
+        holds[0]["until"] = until
         with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.0"):
             judged(tmp_path, "uv", fixture("uv-tree.txt"), holds)
+
+
+def test_a_pass_under_todays_clock_starts_no_git_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = dated_base(tmp_path, monkeypatch)
+    started = tmp_path / "git started"
+    fake = tmp_path / "bin/git"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\ntouch '{started}'\nexit 1\n")
+    fake.chmod(0o755)
+    with keeping("references"):
+        named(tmp_path, base, monkeypatch)
+        monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+        judged(tmp_path, "uv", "demo v0.1.0\n└── httpx v0.28.1\n", [])
+    assert not started.exists()
+
+
+def test_a_gate_in_a_nested_repository_judges_at_the_root_merge_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = dated_base(tmp_path, monkeypatch)
+    nested = tmp_path / "package"
+    nested.mkdir()
+    git(nested, "init", "-q")
+    git(nested, "config", "user.email", "test@example.com")
+    git(nested, "config", "user.name", "Test")
+    (nested / "pyproject.toml").write_text("")
+    commit(nested, "nested")
+    with keeping("references"):
+        named(tmp_path, base, monkeypatch)
+        with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.0"):
+            judged(tmp_path, "uv", fixture("uv-tree.txt"), [], nested)
+
+
+def test_a_pass_the_merge_base_decided_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_cache
+
+    base = dated_base(tmp_path, monkeypatch)
+    kept: list[bool] = []
+    with keeping("references"):
+        named(tmp_path, base, monkeypatch)
+        gate_cache.DECISION.record = kept.append
+        judged(tmp_path, "uv", BEHIND_TODAY, [])
+        gate_cache.settle(False)
+    assert kept == []
 
 
 def test_a_release_that_turns_two_days_old_mid_day_keeps_its_verdict_until_utc_midnight() -> (

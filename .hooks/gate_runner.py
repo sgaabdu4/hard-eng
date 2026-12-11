@@ -818,10 +818,10 @@ def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> N
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
-    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs; every check names its base to the freshness verdicts."""
+    """A full check prints the commit note; a quick check with a base names the changed Dart files of its first runs; every check names its root and base to the freshness verdicts."""
     from freshness import judge_at
 
-    judge_at(base or "")
+    judge_at(ROOT, base or "")
     CHANGED_DART.clear()
     if not quick:
         import change_size
