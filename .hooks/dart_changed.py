@@ -105,10 +105,14 @@ def changed_pass(
             flush=True,
         )
         return False
+    timing = (
+        f"; elapsed {time.monotonic() - started:.3f}s; limit {limit:g}s per command"
+        if files
+        else ""
+    )
     print(
-        f"PASS {gate['name']} (changed Dart files only: {len(files)}; elapsed "
-        f"{time.monotonic() - started:.3f}s; limit {limit:g}s per command) @ {path}; "
-        "the full check analyses the package.",
+        f"PASS {gate['name']} (changed Dart files only: {len(files)}{timing}) @ "
+        f"{path}; the full check analyses the package.",
         flush=True,
     )
     return True
