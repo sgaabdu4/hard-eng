@@ -817,7 +817,11 @@ def test_one_pack_served_as_yaml_or_as_json_gives_one_key(
     ]
     keys = []
     for body in bodies:
-        monkeypatch.setattr(gate_cache, "registry_pack", lambda _n, _v, b=body: b)
+
+        def served(_name: str, _version: str, body: bytes = body) -> bytes:
+            return body
+
+        monkeypatch.setattr(gate_cache, "registry_pack", served)
         keys.append(gate_cache.rule_material(["--config", "p/python"], tmp_path, "1"))
     assert keys[0] == keys[1] != keys[2]
 
