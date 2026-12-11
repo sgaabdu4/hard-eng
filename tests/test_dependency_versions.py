@@ -197,6 +197,17 @@ def test_a_version_only_bump_needs_no_plan_from_anyone(
     assert plans.validate_plans(root, base=base) == "Complete"
 
 
+@pytest.mark.parametrize("readme", [False, True])
+def test_a_version_only_bump_needs_no_plan_at_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readme: bool
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = changed_project(tmp_path, BUMPS["npm"])
+    if readme:
+        (root / "README.md").write_text("# Renamed\n")
+    assert plans.validate_plans(root, base=base, stage="Complete") == "Complete"
+
+
 @pytest.mark.parametrize("miss", NEAR_MISSES)
 def test_a_bump_that_adds_removes_or_touches_more_still_needs_a_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, miss: str
