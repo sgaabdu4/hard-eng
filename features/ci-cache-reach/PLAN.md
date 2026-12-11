@@ -13,7 +13,7 @@ Sources: the coordinator's task brief in this session (goal, evidence from 6 PR 
 Reviewer: N/A — one source, read in full by the builder.
 Deliverables: None
 
-- Per-file cut in a second run in a fresh tool environment: In scope — A second check in fresh tool environments leaves out the files that passed in the first
+- Per-file cut in a second run in a fresh tool environment: In scope — A second check leaves out the files that passed in the first, also when the registry serves a rule pack in its other form
 - Why some CI jobs wrote no store folder: In scope — A check that ends before a cached gate passes writes no store folder
 - Scan only the files not yet passed when the exclude list passes its byte limit: In scope — Past the exclude byte limit, the scan names only the files not yet passed, with the same findings as a whole scan
 - Reach for a new PR through a runner-named kept folder: In scope — A runner-named kept folder holds the store per repository, and the workflow skips the cache steps
