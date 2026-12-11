@@ -111,19 +111,44 @@ def test_a_dated_check_keeps_todays_date_for_holds(
             judged(tmp_path, "uv", fixture("uv-tree.txt"), holds)
 
 
+def watched_git(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A git on PATH that only leaves a marker file, which the returned path names."""
+    started = root / "git started"
+    fake = root / "bin/git"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\ntouch '{started}'\nexit 1\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    return started
+
+
 def test_a_pass_under_todays_clock_starts_no_git_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base = dated_base(tmp_path, monkeypatch)
-    started = tmp_path / "git started"
-    fake = tmp_path / "bin/git"
-    fake.parent.mkdir()
-    fake.write_text(f"#!/bin/sh\ntouch '{started}'\nexit 1\n")
-    fake.chmod(0o755)
     with keeping("references"):
         named(tmp_path, base, monkeypatch)
-        monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+        started = watched_git(tmp_path, monkeypatch)
         judged(tmp_path, "uv", "demo v0.1.0\n└── httpx v0.28.1\n", [])
+    assert not started.exists()
+
+
+def test_a_pass_that_a_waiting_dependency_decides_today_starts_no_git_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = dated_base(tmp_path, monkeypatch)
+    path = tmp_path / "freshness.report"
+    path.write_text(BEHIND_TODAY)
+    with keeping("references"):
+        named(tmp_path, base, monkeypatch)
+        started = watched_git(tmp_path, monkeypatch)
+        validate_freshness(
+            path,
+            freshness_gate("uv", []),
+            Registry(RECORDS),
+            waiting=lambda _moment: lambda _name: True,
+            directory=tmp_path,
+        )
     assert not started.exists()
 
 
