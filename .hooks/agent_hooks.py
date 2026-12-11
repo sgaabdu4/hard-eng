@@ -838,7 +838,6 @@ def checked_session(
         names = [
             name for name, digest in current.items() if before.get(name) != digest
         ]
-        changed = "".join([f"{name}\n" for name in names])
         seen.append((base, names))
         notice, unfinished = planning_feedback(root, set(names))
         if unfinished:
@@ -855,7 +854,7 @@ def checked_session(
             )
         tip = None if any(others()) else head
         return checked_changes(
-            root, payload, state, agent, (base, current, changed, notice, tip)
+            root, payload, state, agent, (base, current, names, notice, tip)
         )
     except failures as error:
         return {
@@ -869,7 +868,7 @@ def checked_changes(
     payload: JsonObject,
     state: Path | None,
     agent: str | None,
-    scope: tuple[str, dict[str, str], str, str, str | None],
+    scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
     from plans import QUICK_PASS, SMALL_SIZE, build_in_progress
@@ -879,7 +878,7 @@ def checked_changes(
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
     building = not SHIP_CLAIM.search(last_message(payload)) and build_in_progress(
-        root, set(changed.splitlines())
+        root, set(changed)
     )
     verified: JsonObject = {
         "base": base,
@@ -907,7 +906,7 @@ def checked_changes(
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:
         building, notice = False, QUICK_PASS
-    decisions = show_decisions(root, changed.splitlines(), state)
+    decisions = show_decisions(root, changed, state)
     if returncode == 0:
         if state is not None and not state.exists():
             # A session that began outside this project passes once, then compares later turns.
