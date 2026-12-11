@@ -153,8 +153,8 @@ def test_a_file_with_no_font_or_faint_text_mark_is_not_analysed(
 
 def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
     """HE-UI-SOURCE: only the spellings that the font rule reads send a line to the design check."""
-    assert comments.UI_TOKEN_MARK.search("const fontSize = scale.body;") is None
-    assert comments.UI_TOKEN_MARK.search('<b className="font-bold">') is None
+    assert not comments.ui_candidate("src/a.tsx", "const fontSize = scale.body;")
+    assert not comments.ui_candidate("src/a.tsx", '<b className="font-bold">')
     for line in (
         "font-weight: 600",
         "font-family: x",
@@ -163,8 +163,8 @@ def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
         'from "next/font/google"',
         "p-2 font-['x']",
     ):
-        assert comments.UI_TOKEN_MARK.search(line), line
-    assert comments.UI_TOKEN_MARK.search('from "next/font/local"') is None
+        assert comments.ui_candidate("src/a.tsx", line), line
+    assert not comments.ui_candidate("src/a.tsx", 'from "next/font/local"')
 
 
 def test_the_whole_project_check_lists_old_faint_text_lines(tmp_path: Path) -> None:
