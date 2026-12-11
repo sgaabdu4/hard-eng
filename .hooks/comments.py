@@ -51,8 +51,9 @@ UI_MARKS = (
     "Color(.displayP3",
     "colorLiteral",
 )
+FONT_MARKS = ("font-family", "font-[", "fontFamily", "GoogleFonts", "font/google")
 UI_TOKEN_MARK = re.compile(
-    r"text-|bg-|border-|ring-|fill-|stroke-|@theme|--text-|font-[wf\[]|fontFa|Fonts|font/g|@import"
+    r"text-|bg-|border-|ring-|fill-|stroke-|@theme|@font-face|--text-|font-weight|@import"
 )
 UI_TOKEN_SUFFIXES = UI_SUFFIXES[:-1]
 TEST_ATTRIBUTE = re.compile(r"@(?:Test|Suite)\s*\(")
@@ -805,7 +806,7 @@ def ui_candidate(name: str, text: str) -> bool:
         return any(m in text for m in ("Weight", "weight", "--text-"))
     return (
         ("transition" in text and "all" in text)
-        or any(mark in text for mark in UI_MARKS)
+        or any(mark in text for mark in UI_MARKS + FONT_MARKS)
         or (name.endswith((".tsx", ".jsx")) and "key" in text)
         or (name.endswith(UI_TOKEN_SUFFIXES) and bool(UI_TOKEN_MARK.search(text)))
     )
