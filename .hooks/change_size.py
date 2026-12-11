@@ -376,13 +376,15 @@ def _bump_note(name: str) -> bool:
     )
 
 
+def bump_with_notes(root: Path, base: str, changed: set[str]) -> bool:
+    return bump_only(root, base, {name for name in changed if not _bump_note(name)})
+
+
 def dependency_bump_needs_no_plan(
     root: Path, base: str | None, changed: set[str]
 ) -> bool:
     """A change of only dependency versions or pins, alone or beside root documentation, needs no plan, whoever made it and at any stage; every CI gate still runs on it."""
-    if base is None or not bump_only(
-        root, base, {name for name in changed if not _bump_note(name)}
-    ):
+    if base is None or not bump_with_notes(root, base, changed):
         return False
     print("Plan: only dependency versions or pins changed; no plan needed.")
     return True
