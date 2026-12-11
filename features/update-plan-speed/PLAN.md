@@ -42,7 +42,7 @@ Authority: Autonomous — "make Hard Eng's update plan step fast enough that it 
 
 - [ ] A plan run computes the integrated services once → `tests/performance/test_setup_scaling.py::test_a_plan_run_computes_the_services_once`
 - [ ] A plan run lists the repository files once → `tests/performance/test_setup_scaling.py::test_a_plan_run_lists_the_repository_files_once`
-- [ ] A file with a backslash and no Supabase name skips the source scan (the escaped-import case is dropped, see the Proposal row) → `tests/test_supabase_setup.py::test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan`
+- [ ] A file with a backslash and no Supabase name skips the source scan (the escaped-import case is dropped, see the Proposal row) → `tests/performance/test_setup_scaling.py::test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan`
 - [ ] The service scan passes no pattern text to `re` for each file → `tests/performance/test_setup_scaling.py::test_the_service_scan_passes_no_pattern_text_to_re`
 - [ ] The plan step stays under about 15 s on the measurement project, or fix 5 removes the repeated work in `swift_projects` and `marionette_server` → N/A — counted, not a test: the plan step time on the measurement project, in the Verification evidence
 - [ ] The plan JSON is equal before and after, except the source revision and the changed scaffold files → N/A — counted, not a test: a compare script on the plan JSON of one installed measurement project, run at the base and at the head
