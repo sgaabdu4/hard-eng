@@ -484,12 +484,17 @@ def scratch_git(
 MERGE_REPOSITORY = "merge.git"
 
 
-def make_scratch(root: Path) -> Path:
-    """An empty bare repository that reads the root's objects, where a merge test can write with no setting, attribute or merge driver of the project."""
+def make_scratch(root: Path, place: Path | None = None) -> Path:
+    """An empty bare repository that reads the root's objects, where a merge test can write with no setting, attribute or merge driver of the project; at `place` when given, which a killed earlier run may have left, else in a new temporary folder."""
     objects = tidy_git(
         root, "rev-parse", "--path-format=absolute", "--git-path", "objects"
     ).strip()
-    scratch = Path(tempfile.mkdtemp(prefix="hard-eng-tidy-"))
+    if place is None:
+        scratch = Path(tempfile.mkdtemp(prefix="hard-eng-tidy-"))
+    else:
+        shutil.rmtree(place, ignore_errors=True)
+        place.mkdir()
+        scratch = place
     made = scratch_git(
         scratch, "init", "--bare", "--quiet", "--template=", MERGE_REPOSITORY
     )

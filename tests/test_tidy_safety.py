@@ -2,12 +2,14 @@
 
 import fcntl
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import stale_updates
 import tidy_guards
-from conftest import OLD, age_branch, commit, git
+from conftest import OLD, SOURCE, age_branch, commit, git
 from test_tidy import (
     add_vendor,
     age,
@@ -160,6 +162,42 @@ def test_tidy_writes_no_objects_into_the_repository_and_leaves_no_scratch_folder
     assert "diverged" in branches(primary)
     assert loose_objects(primary) == before
     assert not list(own_temporary.glob("hard-eng-tidy-*"))
+
+
+KILLED_TIDY = """
+import os, sys
+from pathlib import Path
+import stale_updates
+stale_updates.Tidy.run = lambda self: os._exit(9)
+stale_updates.tidy(Path(sys.argv[1]))
+"""
+
+
+def test_a_killed_tidy_leaves_one_scratch_folder_that_the_next_tidy_removes(
+    primary: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    own_temporary: Path,
+) -> None:
+    fake_gh(tmp_path, monkeypatch, {"open": {}})
+    session = linked(primary, "session")
+    hooks = {"PYTHONPATH": str(SOURCE / ".hooks")}
+    for _ in range(2):
+        killed = subprocess.run(
+            [sys.executable, "-c", KILLED_TIDY, str(session)],
+            env=os.environ | hooks,
+            check=False,
+            timeout=120,
+        )
+        assert killed.returncode == 9
+    scratch = primary / ".git/hard-eng-tidy-scratch"
+    assert [
+        *own_temporary.glob("hard-eng-tidy-*"),
+        *scratch.parent.glob(scratch.name),
+    ] == [scratch]
+    tidy(session)
+    assert not list(own_temporary.glob("hard-eng-tidy-*"))
+    assert not scratch.exists()
 
 
 def gh_calls(calls: Path) -> list[str]:
