@@ -817,3 +817,20 @@ def test_one_pack_served_as_yaml_or_as_json_gives_one_key(
         monkeypatch.setattr(gate_cache, "registry_pack", lambda _n, _v, b=body: b)
         keys.append(gate_cache.rule_material(["--config", "p/python"], tmp_path, "1"))
     assert keys[0] == keys[1] != keys[2]
+
+
+@pytest.mark.parametrize("change", ["ignore file", "included ignore file"])
+def test_a_changed_ignore_file_in_the_package_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, change: str
+) -> None:
+    (runner.ROOT / ".semgrepignore").write_text(":include more-ignores\n")
+    (runner.ROOT / "more-ignores").write_text("")
+    assert not semgrep.run(runner)
+    if change == "ignore file":
+        (runner.ROOT / ".semgrepignore").write_text(":include more-ignores\nb.py\n")
+    else:
+        (runner.ROOT / "more-ignores").write_text("b.py\n")
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
