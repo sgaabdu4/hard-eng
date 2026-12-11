@@ -16,19 +16,19 @@ Review declined: .hooks/challenge.py:954 a feature branch pushed by name from a 
 Review declined: .hooks/update_runner.py:762 .hooks/update_pr.py:859 an old update built on main in a clone with no origin/HEAD, and its open PR into main :: needs a clone with no origin/HEAD (0 of 14 project clones on this Mac) that already built an update with the old code; the publish guard names its project commits, and the wrong-base PRs seen on 11 Dec were closed by hand; same goal quote
 Review declined: .hooks/debt_change.py:114 .hooks/update_runner.py:492 a second fetch of one ref, and the origin/HEAD write outside update preparation :: both run once per clone and only when origin/HEAD is missing; the write is the ref that `git clone` sets and changes no project file
 Review declined: .hooks/ship_status.py:94 `ship --status` writes the carried record :: the record is the one `challenge` writes for the same commit; writing it changes no verdict
-Review declined: .hooks/gate_schedule.py:970 the output lock on the dependency-setup notice :: the lock is re-entrant and free there; one path for every status line keeps the rule simple
+Review declined: .hooks/challenge.py:954 a challenge folder that holds only the request file of a first review that never finished, so a later big push reads git for a carry before it refuses :: the reads run only on a push that is refused anyway, and only until the first review in that clone finishes; same goal quote
 
-- #1161, every status print of a gate thread takes the same lock: In scope — Gates that run at the same time print each status on its own line
-- #1161, the lock holds only the write, not the work that builds the line: In scope — Gates that run at the same time print each status on its own line
+- #1161, every line that a gate thread prints, from any module, stands on its own line: In scope — Any line that gates running at the same time print stands on its own line
+- #1161, the writer holds its lock only for the write, not the work that builds the line: In scope — Any line that gates running at the same time print stands on its own line
 - #1162, a clone with no `origin/HEAD` reads it once in the update's fetch step: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
 - #1162, the plan step makes no network call: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
 - Rebuild ledger, a plan-only commit after a clean review is refused at pre-push and needs a `challenge` run that only carries the record: In scope — A plan-only commit after a clean review passes pre-push and ship with no new review round
 
 ## Repository context
 
-Owners: `.hooks/gate_schedule.py` (`run_checks`, the parallel run, and its output lock); `.hooks/gate_runner.py` (`run_gate`, `run_settled`, `run_gates`); `.hooks/compiler_twin.py` (`reusing`); `.hooks/update_runner.py` (the update's fetch step); `.hooks/debt_change.py` (`marked_branch`); `.hooks/challenge.py` (`checked_review`, which pre-push and `ship` read); `.hooks/challenge_carry.py` (`carried`).
-Same cause: `print` writes the text and its newline in two writes, and the status prints of gate threads take no lock, so another thread's write lands between them. The `OUTPUT` block already takes a lock, but a status print without it still splits that block's header from its newline.
-Single source: one lock for the check's output, owned by `gate_schedule`, which runs the gates in threads; one function prints a whole line under it.
+Owners: `.hooks/gate_schedule.py` (`run_checks`, the parallel run); `.hooks/line_output.py` (new: the whole-line writer that `run_checks` puts on stdout while gates run); `.hooks/gate_runner.py` (`run_gate`, `run_settled`, `run_gates`); `.hooks/compiler_twin.py` (`reusing`); `.hooks/update_runner.py` (the update's fetch step); `.hooks/debt_change.py` (`marked_branch`); `.hooks/challenge.py` (`checked_review`, which pre-push and `ship` read); `.hooks/challenge_carry.py` (`carried`).
+Same cause: `print` writes the text and its newline in two writes, and the prints of gate threads take no lock, so another thread's write lands between them. Gate threads print from more than 10 modules (debt, reports, freshness, Semgrep, Fallow, OSV, Deno, Dart), so a lock at each print site misses the next new print.
+Single source: one writer on stdout while `run_checks` runs gates in threads; it holds each thread's text until its line ends and writes whole lines only, so every print in any module stays whole with no change at the print site.
 
 ## Decisions + authorization
 
@@ -43,6 +43,7 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
 - [x] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
+- [ ] Any line that gates running at the same time print stands on its own line, and text with no newline is kept → `tests/test_check_output_lines.py::test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines`
 
 ## Baseline + execution
 
@@ -52,7 +53,7 @@ Execution: the task owner builds it; each fix is a red test commit and then a fi
 
 ## Risks + recovery
 
-A print under the lock waits while another thread writes a gate's `OUTPUT` block, so a status line can appear a little later; the order inside each gate stays. Recovery: revert the fix commit.
+A gate thread's part line waits for its newline, so it appears a little later; the order inside each gate stays, and text left with no newline when the gates end is written with one. Recovery: revert the fix commit.
 
 ## ux_reference
 
