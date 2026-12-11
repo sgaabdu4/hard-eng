@@ -162,6 +162,24 @@ def test_a_clean_look_carries_to_a_squash_with_an_equal_tree(
     assert old != new
 
 
+def test_a_read_carried_across_an_amend_carries_to_a_squash_of_the_amended_tree(
+    tmp_path: Path, project: Path
+) -> None:
+    images, old = read_on_feature(tmp_path, project)
+    (project / "notes.txt").write_text("a note after the read\n")
+    git(project, "add", "notes.txt")
+    git(project, "commit", "-q", "--amend", "--no-edit")
+    amended = git(project, "rev-parse", "HEAD")
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    run_look(project, "claude", images)
+    assert not log.exists()
+    new = joined(project)
+    run_look(project, "claude", images)
+    assert not log.exists()
+    assert look_problem_at(project, images, new) is None
+    assert old != amended
+
+
 def test_a_squash_that_changes_one_byte_reads_the_pictures_again(
     tmp_path: Path, project: Path
 ) -> None:
