@@ -185,14 +185,13 @@ def workflow_triggers(source: Path, base: str, release: str = "") -> tuple[str, 
 
 def migrate_workflow_triggers(root: Path, source: Path, content: str) -> str:
     """Add the default branch to the generated push trigger of a project that releases into it."""
-    from plans import origin_default
     from shipping import load_policy
 
     policy = load_policy(root, required=False)
     if policy is None:
         return content
     _, alone = workflow_triggers(source, policy["base"])
-    _, triggers = workflow_triggers(source, policy["base"], origin_default(root))
+    _, triggers = workflow_triggers(source, policy["base"], forge.release_branch(root))
     return content.replace(alone, triggers, 1)
 
 
@@ -783,7 +782,6 @@ def adapt_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
     from local_stack_setup import add_local_stack_job
-    from plans import origin_default
     from shards import add_fallow_report, split_test_shards
 
     name = ".github/workflows/hard-eng.yml"
@@ -858,7 +856,9 @@ def adapt_ci(
     if "hard-eng" not in checks:
         checks.append("hard-eng")
     tools = workflow_tools(root, config)
-    block, triggers = workflow_triggers(source, policy["base"], origin_default(root))
+    block, triggers = workflow_triggers(
+        source, policy["base"], forge.release_branch(root)
+    )
     rendered = _replace_extra_sdk_tools(
         template_text(source), workflow_extra_tools(root, config)
     )

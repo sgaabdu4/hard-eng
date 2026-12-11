@@ -727,7 +727,7 @@ def _git_output(root: Path, *args: str) -> str:
 
 
 def origin_default(root: Path) -> str:
-    """The remote's default branch as this clone last saw it, else as the CI job's own record names it, since a CI checkout has no origin/HEAD; no network call; empty when neither names one."""
+    """The remote's default branch as this clone last saw it, with no network call; empty when it saw none."""
     seen = subprocess.run(
         ["git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
         cwd=root,
@@ -735,11 +735,7 @@ def origin_default(root: Path) -> str:
         text=True,
         check=False,
     ).stdout.strip()
-    if seen:
-        return seen.removeprefix("origin/")
-    from forge import ci_default_branch
-
-    return ci_default_branch()
+    return seen.removeprefix("origin/")
 
 
 def release_references(root: Path) -> tuple[str, ...]:
