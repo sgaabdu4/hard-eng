@@ -35,7 +35,6 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 
 - [x] A round after a code file the last review never cited is open → `tests/test_challenge_closing_scope.py::test_a_round_after_new_code_is_open`: failed before the fix, passes after it.
 - [x] A round after fixes to the cited files stays closing → `tests/test_challenge_closing_scope.py::test_a_round_after_fixes_to_the_cited_files_stays_closing`: passes. Nine older tests made their "repair" in a file the review never cited; they now fix the cited file through one `repair` helper, and still prove the closing round.
-
 - [x] An open round after a closing round starts its focus at the last open round → `tests/test_challenge_closing_scope.py::test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round`: failed first (focus at the closing round head), then 268 challenge tests and 465 prompt reader tests passed; Semgrep 0 findings.
 
 ## Baseline + execution
