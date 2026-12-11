@@ -451,6 +451,7 @@ def run_settled(
     report_path: Path | None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
+    from gate_schedule import say
     from hot_paths import semgrep_retry_command
     from semgrep_report import SCANS, merge_retry, timed_out
 
@@ -464,10 +465,10 @@ def run_settled(
     ):
         note = f"Semgrep ran out of time on {', '.join(sorted(left))}"
         if scan == SCANS:
-            print(f"{note} in all {SCANS} scans", flush=True)
+            say(f"{note} in all {SCANS} scans")
             break
         scan += 1
-        print(f"{note}; scan {scan} of {SCANS}", flush=True)
+        say(f"{note}; scan {scan} of {SCANS}")
         streams[1].seek(0)
         streams[1].truncate()
         first = report_path.read_text()
@@ -491,8 +492,10 @@ def run_limited_gate(
     groups: list[Group] | None = None,
     related_base: str | None = None,
 ) -> bool:
+    from gate_schedule import say
+
     started = time.monotonic()
-    print(f"CHECK {group['path']}/{gate['name']}", flush=True)
+    say(f"CHECK {group['path']}/{gate['name']}")
     try:
         report_path = coverage_path = None
         directory = ROOT / group["path"]
@@ -504,7 +507,7 @@ def run_limited_gate(
                 if gate.get("role") == "vulnerabilities"
                 else " by selected child checks"
             )
-            print(
+            say(
                 f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s"
             )
             return False
@@ -592,13 +595,12 @@ def run_limited_gate(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
         stop = stopped_note(result.returncode)
-        print(
+        say(
             f"{'PASS' if result.returncode == 0 or unfixed else 'FAIL'} {gate['name']} "
             f"(exit {result.returncode}; elapsed {time.monotonic() - started:.3f}s"
             f"; limit {timeout:g}s per command)"
             f" @ {group['path']}"
-            + (stop or parallel_hint(result.returncode, tests, command, report_path)),
-            flush=True,
+            + (stop or parallel_hint(result.returncode, tests, command, report_path))
         )
         return result.returncode != 0 and not unfixed
     except (
@@ -618,7 +620,7 @@ def run_limited_gate(
             if gate_times.run_not_finished(shown, group, gate, related_base)
             else remember(group, gate, str(shown))
         )
-        print(
+        say(
             f"FAIL {gate['name']}: {text}; "
             f"elapsed {time.monotonic() - started:.3f}s; limit {timeout:g}s per command @ {group['path']}"
             + (f"\n{note}" if note else "")
@@ -663,9 +665,9 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     import gate_memory
     from compiler_twin import same_compiler
     from gate_config import parse_config
-    from gate_schedule import run_checks
+    from gate_schedule import OUTPUT_LOCK, run_checks
 
-    output_lock = threading.Lock()
+    output_lock = OUTPUT_LOCK
     FAILED_GATES.clear()
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
     CONFIGURED[:] = config["packages"]
