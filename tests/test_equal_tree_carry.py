@@ -17,6 +17,7 @@ from conftest import commit, git
 from project_files import keeping
 from test_challenge_carry import asked, carries, reviewed
 from test_look import (
+    PNG,
     good_answer,
     install_agent,
     look_project,
@@ -25,7 +26,7 @@ from test_look import (
     run_look,
 )
 from test_look_ends import branch_off
-from test_look_full_read import look_problem_at, unsent_log
+from test_look_full_read import look_problem_at, passes_of, unsent_log
 from test_quick_dart_analysis import write_parts
 
 project = pytest.fixture(look_project)
@@ -160,6 +161,57 @@ def test_a_clean_look_carries_to_a_squash_with_an_equal_tree(
     assert [item["read"] for item in look.listed_images(record)] == [True, True]
     assert look_problem_at(project, images, new) is None
     assert old != new
+
+
+def test_a_read_carried_across_an_amend_carries_to_a_squash_of_the_amended_tree(
+    tmp_path: Path, project: Path
+) -> None:
+    images, old = read_on_feature(tmp_path, project)
+    (project / "notes.txt").write_text("a note after the read\n")
+    git(project, "add", "notes.txt")
+    git(project, "commit", "-q", "--amend", "--no-edit")
+    amended = git(project, "rev-parse", "HEAD")
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    run_look(project, "claude", images)
+    assert not log.exists()
+    new = joined(project)
+    run_look(project, "claude", images)
+    assert not log.exists()
+    assert look_problem_at(project, images, new) is None
+    assert old != amended
+
+
+def test_a_carry_adds_no_head_when_the_head_holds_a_later_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images, old = read_on_feature(tmp_path, project)
+    git(project, "commit", "-q", "--amend", "-m", "amended")
+    amended = git(project, "rev-parse", "HEAD")
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images, extra=["--all"])
+    images[1].write_bytes(PNG + b"changed" * 4)
+    (project / "notes.txt").write_text("the second screen changes\n")
+    commit(project, "the second screen changes")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "claude", images)
+    assert passes_of(record)[0] == [old, amended]
+
+
+def test_an_older_ancestor_read_does_not_hide_a_newer_read_that_an_amend_left_out(
+    tmp_path: Path, project: Path
+) -> None:
+    images, _ = read_on_feature(tmp_path, project)
+    next_head(project)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images, extra=["--all"])
+    (project / "notes.txt").write_text("a note after the second read\n")
+    git(project, "add", "notes.txt")
+    git(project, "commit", "-q", "--amend", "-m", "amended")
+    log = unsent_log(tmp_path, 2, good_answer(2))
+    run_look(project, "claude", images)
+    joined(project)
+    run_look(project, "claude", images)
+    assert not log.exists()
 
 
 def test_a_squash_that_changes_one_byte_reads_the_pictures_again(
