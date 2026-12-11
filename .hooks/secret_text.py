@@ -357,3 +357,15 @@ def one_piece_keys(
             if len(hit[0]) >= KEY_LENGTH
         ]
     return ["\n".join([KEY_HEADER, *found])] if found else []
+
+
+def refuse_one_piece_keys(
+    added: dict[str, list[tuple[int, str]]],
+    unowned: tuple[str, ...],
+    changed: set[str],
+) -> None:
+    """Refuse the change when a changed line outside the `unowned` folders holds a quoted provider value in one piece."""
+    if found := one_piece_keys(added, unowned):
+        from debt import RuleFindings
+
+        raise RuleFindings("\n".join(found), changed)

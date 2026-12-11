@@ -1,14 +1,13 @@
 """A release from the base branch into the default branch finishes through ship."""
 
-import json
 from pathlib import Path
 
 import merge_guard
 import pytest
 from ci_setup import configure_ci
 from conftest import git
-from gate_config import GateConfig
 from review_bypass import _ruleset_command
+from test_ci_setup import generated_ci
 
 SOURCE = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/hard-eng.yml"
@@ -42,21 +41,7 @@ def test_setup_and_update_add_the_default_branch_to_the_push_trigger(
     git(
         tmp_path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"
     )
-    config: GateConfig = {
-        "packages": [],
-        "shared": [],
-        "shipping": {
-            "base": "develop",
-            "checks": ["hard-eng"],
-            "ui_paths": [],
-            "ci_seconds": 120,
-            "pre_push_seconds": 120,
-            "delivery": [],
-        },
-    }
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-    changes: dict[str, str] = {}
-    configure_ci(tmp_path, SOURCE, config, changes)
+    config, changes = generated_ci(tmp_path, "develop")
     fresh = changes[WORKFLOW]
     assert "  push:\n    branches:\n      - develop\n      - main\n" in fresh
     path = tmp_path / WORKFLOW
