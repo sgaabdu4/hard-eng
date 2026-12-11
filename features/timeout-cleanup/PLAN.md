@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-When a gate stops at its time limit and its temporary folder then fails to go, `check` reports the time-out first: the FAIL line names the time-out, the time-out note follows, and the gate times file records the time-out. The cleanup fault prints on a later line. Non-goals: a new wait for every process of the gate's group, and a change to the limit.
+When a gate stops at its time limit and its temporary folder then fails to go, `check` reports the time-out first: the FAIL line names the time-out, the time-out note follows, and the gate times file records the time-out. The cleanup fault, or any second error after the time-out, shows at the end of the note, so the Stop summary keeps it. Non-goals: a new wait for every process of the gate's group, and a change to the limit.
 
 ## Sources + coverage
 
@@ -13,9 +13,9 @@ Reviewer: N/A — one source; its four suggestion points map to the lines below.
 Deliverables: None
 
 - On a time limit, stop the whole process group, wait for it to end, then remove the folder: Out — Authority: Autonomous — the owner's standing order of 10 Dec, "DO NOT OVERENGINEER"; the runner already kills the whole group and waits for its first process, and no test can force the remaining race.
-- Report the time-out first; a cleanup fault after a time-out is a second line: In scope — A cleanup fault after a time-out prints after the time-out line and its note
+- Report the time-out first; a cleanup fault after a time-out is a second line: In scope — A cleanup fault after a time-out shows after the time-out line, at the end of its note
 - Record the time-out in the gate times file: In scope — The time-out is recorded in the gate times file though the cleanup failed
-- Test: the forced case gives the time-out line and no `Directory not empty` line in its place: In scope — A cleanup fault after a time-out prints after the time-out line and its note
+- Test: the forced case gives the time-out line and no `Directory not empty` line in its place: In scope — A cleanup fault after a time-out shows after the time-out line, at the end of its note
 
 ## Repository context
 
@@ -31,7 +31,7 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issu
 
 ## Acceptance + steps
 
-- [x] A cleanup fault after a time-out prints after the time-out line and its note → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: failed before the fix, passes after it.
+- [x] A cleanup fault after a time-out shows after the time-out line, at the end of its note → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: failed before the fix, passes after it. Review round 1 found that any error chained to a time-out was called a folder fault; the note now says "a second error followed it", and the test failed on the old words.
 - [x] The time-out is recorded in the gate times file though the cleanup failed → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: the record of `./suite` says `timed_out`.
 
 ## Baseline + execution

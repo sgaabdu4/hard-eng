@@ -26,6 +26,10 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issues; verifiable output for agents.
 
+Review declined: .hooks/plans.py:149 tests/test_quick_check.py:517 the static pass line prints only at Complete :: at Ready a static pass prints the true planning line, and at Draft no check kind prints a stage line; the false claim of #1008 is only the Complete line.
+Review declined: .hooks/plan_runs.py:342 move `newer_fields` back to `plans.py` :: `plans.py` was at 999 lines on develop and the static line needs lines under HE-FILE-LENGTH; `plan_runs` is its only user and already calls `plans._collect`.
+Review declined: .hooks/plans.py:24 remove the quick and full check words from the static pass line :: those words name what a static pass did not run, the gap that voided a review round in #1008; the quick pass line uses the same form.
+
 ## Acceptance + steps
 
 - [x] A passing static check says the static checks passed and does not say the quick checks passed → `tests/test_quick_check.py::test_a_passing_static_check_does_not_say_the_quick_checks_passed`: failed before the fix, passes after it.
