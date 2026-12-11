@@ -20,7 +20,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `comments.validate_suppressions` reads the changed lines of the quick and the full check; `secret_text.SECRET_VALUE_RE` holds the provider value forms.
+Owners: `comments.validate_suppressions` reads the changed lines of the quick and the full check; `secret_text` holds the provider value forms and `one_piece_keys`, which keeps `comments.py` under the file length limit.
 Same cause: Gitleaks 8.30.1 skips a fake key whose letters run in order, such as one that holds `abc`; push protection does not.
 Single source: the rule builds its search from `SECRET_VALUE_RE`, which the env config check already uses, so a new provider form reaches both.
 
@@ -32,9 +32,9 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 
 ## Acceptance + steps
 
-- [ ] A changed line with a one-piece provider key is refused, with its place and the split form → `tests/test_key_literals.py::test_a_changed_line_with_a_one_piece_key_is_refused`: fails before the rule.
-- [ ] A split value and a bare prefix pass → `tests/test_key_literals.py::test_a_split_value_and_a_bare_prefix_pass`.
-- [ ] The full check refuses it too → `tests/test_key_literals.py::test_the_full_check_refuses_a_one_piece_key`: fails before the rule.
+- [x] A changed line with a one-piece provider key is refused, with its place and the split form → `tests/test_key_literals.py::test_a_changed_line_with_a_one_piece_key_is_refused`: failed before the rule, passes after it.
+- [x] A split value and a bare prefix pass → `tests/test_key_literals.py::test_a_split_value_and_a_bare_prefix_pass`: passes.
+- [x] The full check refuses it too → `tests/test_key_literals.py::test_the_full_check_refuses_a_one_piece_key`: failed before the rule, passes after it.
 - [ ] The rule adds no import, process or pattern compile to a push with no changed line → `hook_work.py --entry pre-push`: head counts no more than base.
 
 ## Baseline + execution
