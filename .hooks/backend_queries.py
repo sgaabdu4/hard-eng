@@ -405,7 +405,7 @@ def _schema_names(root: Path, appwrite: bool, supabase: bool) -> list[str]:
     listed = LISTINGS.get(top) if top == root.resolve() else None
     names = [
         name
-        for name in sorted(listed_paths(listed) if appwrite and listed else ())
+        for name in (listed_paths(listed) if appwrite and listed else ())
         if name.endswith(APPWRITE_ENDS) and name.rpartition("/")[2] in APPWRITE_CONFIGS
     ]
     appwrite = appwrite and listed is None
