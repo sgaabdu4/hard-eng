@@ -41,6 +41,23 @@ def test_a_plan_run_computes_the_services_once(
     assert scans == 1
 
 
+def test_a_plan_run_lists_the_repository_files_once(
+    installer: ModuleType, installed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed: list[Path] = []
+    inventory = gate_config.regular_files
+
+    def counted(
+        root: Path, names: list[str] | None = None
+    ) -> tuple[list[Path], list[str]]:
+        listed.append(root)
+        return inventory(root, names)
+
+    monkeypatch.setattr(gate_config, "regular_files", counted)
+    installer.plan_install(installed, installer.SOURCE)
+    assert listed.count(installed) == 1
+
+
 def test_package_adaptation_reads_inventory_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
