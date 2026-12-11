@@ -35,13 +35,13 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issu
 - [x] A Stop with no new edit after a failing check blocks with the kept findings and runs no gate → `tests/test_stop_checks.py::test_a_stop_with_no_new_edit_after_a_failing_check_reuses_its_gate_findings`: the gate-findings row ran the check two times before the fix and one time after it.
 - [x] A tool error is not kept, so the next Stop runs the check again → `tests/test_stop_checks.py::test_a_stop_with_no_new_edit_after_a_failing_check_reuses_its_gate_findings`: the tool-error row runs the check on each Stop.
 - [x] An edit after a failing check runs the check again → `tests/test_stop_checks.py::test_a_stop_with_no_new_edit_after_a_failing_check_reuses_its_gate_findings`: the test edits `work.py` after the kept turn and counts one more check run.
-- [ ] A check run after a kept failure, with no edit, makes the next Stop run the check again, and the kept note names that command → `tests/test_stop_checks.py::test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again`
+- [x] A check run after a kept failure, with no edit, makes the next Stop run the check again, and the kept note names that command → `tests/test_stop_checks.py::test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again`: failed before the fix (one check run, not two), passes after it.
 - [x] A kept turn adds no failure sighting → `tests/test_stop_checks.py::test_a_stop_with_no_new_edit_after_a_failing_check_reuses_its_gate_findings`: `.hard-eng/failures.json` is the same before and after the kept turn.
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: 2026-12-11, this branch at 4478ef1f3 (the new test, no fix): the gate-findings row failed (two check runs) and the tool-error row passed.
+Evidence: 2026-12-11, this branch at 4478ef1f3 (the new test, no fix): the gate-findings row failed (two check runs) and the tool-error row passed. At 81a6965b6 (the way-out test, no fix): the test failed; after a manual check the Stop kept the failure and ran no check.
 Execution: The task owner, this session.
 
 ## Risks + recovery

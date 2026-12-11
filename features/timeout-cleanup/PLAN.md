@@ -31,13 +31,13 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issu
 
 ## Acceptance + steps
 
-- [ ] A cleanup fault after a time-out prints after the time-out line and its note → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`
-- [ ] The time-out is recorded in the gate times file though the cleanup failed → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`
+- [x] A cleanup fault after a time-out prints after the time-out line and its note → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: failed before the fix, passes after it.
+- [x] The time-out is recorded in the gate times file though the cleanup failed → `tests/test_gate_speed.py::test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out`: the record of `./suite` says `timed_out`.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 2026-12-11, this branch at 58238c500 (the new test, no fix): the test failed; the FAIL line named only `[Errno 66] Directory not empty`, with no time-out and no time-out note.
 Execution: The task owner, this session.
 
 ## Risks + recovery
