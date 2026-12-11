@@ -449,9 +449,7 @@ def glab_api_items(
 
 
 def ci_default_branch() -> str:
-    """The default branch that GitLab CI names, or that the GitHub Actions event payload records."""
-    if name := os.environ.get("CI_DEFAULT_BRANCH"):
-        return name
+    """The default branch that the GitHub Actions event payload records."""
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         name = event["repository"]["default_branch"]
