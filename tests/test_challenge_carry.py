@@ -934,3 +934,15 @@ def test_a_review_does_not_carry_when_a_rebase_resolved_a_conflict_in_a_file_of_
         check=True,
     )
     assert not carries(branch, monkeypatch, capsys)
+
+
+def test_a_repository_with_no_review_record_refuses_with_no_carry_search(
+    branch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    head = git(branch, "rev-parse", "HEAD")
+    search = Mock(return_value={})
+    monkeypatch.setattr(challenge_carry, "carried", search)
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(branch, head, verdict=(False, "big"))
+    search.assert_not_called()
