@@ -478,11 +478,10 @@ def project_commit_note(
             place = shlex.quote(str(worktree))
             steps.append(f"Free the update branch: `git -C {place} switch --detach`")
         steps.append(f"Delete the local update branch: `git branch -D {UPDATE_BRANCH}`")
-    if pushed:
-        expected = (git_lines(root, "rev-parse", remote) or [remote])[0]
+    if pushed and (expected := git_lines(root, "rev-parse", remote)):
         steps.append(
             "Delete the remote update branch, which closes its PR: "
-            f"`git push --force-with-lease={UPDATE_BRANCH}:{expected} origin --delete {UPDATE_BRANCH}`"
+            f"`git push --force-with-lease={UPDATE_BRANCH}:{expected[0]} origin --delete {UPDATE_BRANCH}`"
         )
     steps.append(
         f"Run `{UPDATE_COMMAND}`. It builds the update from the base branch again and opens a new PR"
