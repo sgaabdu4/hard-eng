@@ -8,7 +8,7 @@ In a project whose base branch differs from its default branch, the release PR f
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1134, read in full (it has no comments).
+Sources: hard-eng issue #1134 (no comments), read in full
 Reviewer: N/A — one source.
 Deliverables: None
 

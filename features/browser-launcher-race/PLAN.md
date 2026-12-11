@@ -8,7 +8,7 @@ Output of agent-browser is read with bad bytes replaced, so a fault names agent-
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1130, read in full; it has no comments.
+Sources: hard-eng issue #1130 (no comments), read in full
 Reviewer: N/A — one source.
 Deliverables: None
 

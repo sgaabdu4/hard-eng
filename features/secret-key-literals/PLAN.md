@@ -8,7 +8,7 @@ A changed line in any project file, tests included, that holds a provider secret
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1128, read in full (it has no comments).
+Sources: hard-eng issue #1128 (no comments), read in full
 Reviewer: N/A — one source.
 Deliverables: None
 
