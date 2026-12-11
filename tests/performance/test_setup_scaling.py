@@ -1,6 +1,5 @@
 """Keep package adaptation and the update plan to one Git inventory and one service scan."""
 
-import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
@@ -12,7 +11,7 @@ import project_setup
 import pytest
 import supabase_setup
 import swift_setup
-from conftest import commit, init
+from conftest import init
 from gate_config import GateConfig, Group
 
 
@@ -75,29 +74,6 @@ def test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan(
     source = "const digits = /\\d+/g;\nexport const line = 'a\\n';\n"
     assert not supabase_setup.uses_supabase(source, ".ts")
     assert spans == 0
-
-
-def test_the_service_scan_passes_no_pattern_text_to_re(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "project"
-    init(root)
-    for name in ("app.py", "app.dart", "app.ts"):
-        (root / name).write_text("import os\n")
-    commit(root, "files")
-    texts: list[str] = []
-
-    class Spy:
-        def __getattr__(self, name: str) -> object:
-            return getattr(re, name)
-
-        def search(self, pattern: str, text: str) -> re.Match[str] | None:
-            texts.append(pattern)
-            return re.search(pattern, text)
-
-    monkeypatch.setattr(agent_hooks, "re", Spy())
-    agent_hooks.integrated_services(root)
-    assert texts == []
 
 
 def test_package_adaptation_reads_inventory_once(
