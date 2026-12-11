@@ -42,7 +42,9 @@ Review declined: .hooks/gate_cache.py:189 name the cutoff day in a cached pass l
 - [x] A pass under today's clock starts no Git process → `tests/test_freshness_cutoff.py::test_a_pass_under_todays_clock_starts_no_git_process`: failed before this step, passes after it.
 - [x] A gate in a nested repository judges at the merge base of the check's root → `tests/test_freshness_cutoff.py::test_a_gate_in_a_nested_repository_judges_at_the_root_merge_base`: failed before this step (target 0.28.1), passes after it.
 - [x] A pass that the merge base decided is not kept in the gate store → `tests/test_freshness_cutoff.py::test_a_pass_the_merge_base_decided_is_not_kept`: failed before this step, passes after it.
-- [x] Push hook work stays equal → `hook_work.py --base origin/develop` on an installed project with local push checks and two freshness gates, head 28409a9df: all four entries count no more than base, and CPU stays inside the control band. Its push copies all stopped at the same step (exit 1), so no freshness gate ran there; the no-Git test above covers that path.
+- [x] Hook work stays equal → `hook_work.py --base origin/develop` on an installed project with local push checks and two freshness gates, final head 94f2b0d3a with all five fixes: pre-push, session and guard count no more calls, imports, file opens, process starts or regex compiles than base, and CPU stays inside the control band; stop found nothing to check. Its push copies all stopped at the same step (exit 1), so no freshness gate ran there; the no-Git test above covers that path. An earlier head made 10 more pre-push calls (the base was named through `keep`) and about 10 more on each load of the module (an eager type alias); both are gone.
+
+- [x] The gates reference states the merge base rule → agent question case `freshness-merge-base` with `--judge`: PASS on Claude and on Codex; the Writing Great Skills Reader's points on the sentence were fixed first, and the file stays under the 36,000-byte reference limit (`tests/test_skill_links.py`).
 
 ## Baseline + execution
 
