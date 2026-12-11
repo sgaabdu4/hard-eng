@@ -1,5 +1,6 @@
 """Order gates and run the gate chains of separate packages at the same time."""
 
+import io
 import os
 import posixpath
 import re
@@ -8,11 +9,10 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, TextIO, override
 
 from dependency_graph import reachable
 from gate_config import Gate, Group
-from line_output import whole_lines
 from process_group import STOPPED, stop_groups
 
 Check = tuple[Group, Gate]
@@ -919,6 +919,28 @@ def action_for(
     )
 
 
+class WholeLines(io.TextIOBase):
+    """Stdout while gates run at once: `print` writes a text and its newline apart, so each thread's text waits for its newline and the target gets whole lines only."""
+
+    def __init__(self, target: TextIO) -> None:
+        self.target = target
+        self.held: dict[int, str] = {}
+
+    @override
+    def write(self, s: str, /) -> int:
+        thread = threading.get_ident()
+        text = self.held.get(thread, "") + s
+        cut = text.rfind("\n") + 1
+        self.held[thread] = text[cut:]
+        if cut:
+            self.target.write(text[:cut])
+        return len(s)
+
+    @override
+    def flush(self) -> None:
+        self.target.flush()
+
+
 def run_checks(
     checks: list[Check],
     run: Callable[[Group, Gate], bool],
@@ -941,8 +963,9 @@ def run_checks(
     finished: set[int] = set()
     broken: set[int] = set()
     failed = False
+    sys.stdout = shown = WholeLines(sys.stdout)
     try:
-        with whole_lines(), ThreadPoolExecutor(max_workers=plan.workers) as pool:
+        with ThreadPoolExecutor(max_workers=plan.workers) as pool:
             try:
                 while waiting or running:
                     for index in admissions(
@@ -970,5 +993,8 @@ def run_checks(
                 stop_groups()
                 raise
     finally:
+        sys.stdout = shown.target
+        if left := "".join(f"{text}\n" for text in shown.held.values() if text):
+            shown.target.write(left)
         STOPPED.clear()
     return failed
