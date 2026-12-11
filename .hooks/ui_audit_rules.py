@@ -714,10 +714,8 @@ def read_design(text: str | None) -> Design | None:
 
 
 def name_key(name: str) -> str:
-    """A family name as the ASCII letters and digits of it; a name that has none is compared as written."""
-    from ui_tokens import plain_name
-
-    return plain_name(name) or name.strip().lower()
+    """A family name as the letters and digits of it, of every script."""
+    return "".join(char for char in name.lower() if char.isalnum())
 
 
 def luminance(colour: tuple[float, ...]) -> float:
@@ -776,7 +774,11 @@ def family_hits(code: str) -> list[tuple[int, str]]:
                 found.append((line_of(code, hit.start()), name.replace("_", " ")))
     for hit in re.finditer(ARBITRARY_FONT, code):
         value = hit[1].removeprefix("family-name:")
-        if ":" not in value and not value.startswith(("var(", "theme(")):
+        if (
+            ":" not in value
+            and not value.isdigit()
+            and not value.startswith(("var(", "theme("))
+        ):
             found.append(
                 (line_of(code, hit.start()), first_family(value.replace("_", " ")))
             )
@@ -802,7 +804,6 @@ def font_findings(
         if (lines is None or number in lines)
         and family
         and not family.startswith(("var(", "env(", "theme(", "$"))
-        and not family.isdigit()
         and not re.search(ICON_FONT, family)
         and (key := name_key(family)) not in GENERIC
         and key not in design.families
@@ -824,7 +825,7 @@ def class_list(line: str, at: int) -> str:
 
 
 def joined(line: str, before: re.Match[str], after: re.Match[str]) -> bool:
-    return not re.search(r"[<>{}]|\w\s*=(?!=)", line[before.end() : after.start()])
+    return not re.search(r"[<>]|\w\s*=(?!=)", line[before.end() : after.start()])
 
 
 def alpha_of(amount: str) -> float:

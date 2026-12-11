@@ -52,7 +52,7 @@ UI_MARKS = (
     "colorLiteral",
 )
 UI_TOKEN_MARK = re.compile(
-    r"text-|bg-|border-|ring-|fill-|stroke-|@theme|--text-|font-|fontFa|Fonts|/font|@import"
+    r"text-|bg-|border-|ring-|fill-|stroke-|@theme|--text-|font-|fontFa|Fonts|font/g|@import"
 )
 UI_TOKEN_SUFFIXES = UI_SUFFIXES[:-1]
 TEST_ATTRIBUTE = re.compile(r"@(?:Test|Suite)\s*\(")
