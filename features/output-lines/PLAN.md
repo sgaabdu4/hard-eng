@@ -26,7 +26,7 @@ Review declined: .hooks/challenge.py:954 a challenge folder that holds only the 
 
 ## Repository context
 
-Owners: `.hooks/gate_schedule.py` (`run_checks`, the parallel run); `.hooks/line_output.py` (new: the whole-line writer that `run_checks` puts on stdout while gates run); `.hooks/gate_runner.py` (`run_gate`, `run_settled`, `run_gates`); `.hooks/compiler_twin.py` (`reusing`); `.hooks/update_runner.py` (the update's fetch step); `.hooks/debt_change.py` (`marked_branch`); `.hooks/challenge.py` (`checked_review`, which pre-push and `ship` read); `.hooks/challenge_carry.py` (`carried`).
+Owners: `.hooks/gate_schedule.py` (`run_checks`, the parallel run, and `WholeLines`, the writer it puts on stdout while gates run; no new hook file, since the session and the gate cache read each one); `.hooks/gate_runner.py` (`run_gate`, `run_settled`, `run_gates`); `.hooks/compiler_twin.py` (`reusing`); `.hooks/update_runner.py` (the update's fetch step); `.hooks/debt_change.py` (`marked_branch`); `.hooks/challenge.py` (`checked_review`, which pre-push and `ship` read); `.hooks/challenge_carry.py` (`carried`).
 Same cause: `print` writes the text and its newline in two writes, and the prints of gate threads take no lock, so another thread's write lands between them. Gate threads print from more than 10 modules (debt, reports, freshness, Semgrep, Fallow, OSV, Deno, Dart), so a lock at each print site misses the next new print.
 Single source: one writer on stdout while `run_checks` runs gates in threads; it holds each thread's text until its line ends and writes whole lines only, so every print in any module stays whole with no change at the print site.
 
