@@ -922,9 +922,10 @@ def plan_tests(root: Path, base: str | None) -> set[str]:
             sections = plan_sections(content, allow_placeholders=True)
             references, requirements = acceptance_tests(sections)
             names.update(name for _, name in references)
-            tests = requirement_tests(root) if requirements else {}
-            for requirement in requirements:
-                names.update(name for _, _, name in tests.get(requirement, []))
+            if requirements:
+                tests = requirement_tests(root)
+                for requirement in requirements:
+                    names.update(name for _, _, name in tests.get(requirement, []))
     return names
 
 
