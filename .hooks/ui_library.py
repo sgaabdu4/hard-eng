@@ -54,12 +54,12 @@ DART_PART = re.compile(
 FILE_PARTS = (".vue", ".svelte", ".astro")
 NATIVE_PART_FILES = (".swift", ".kt")
 SWIFT_PART = re.compile(
-    r"^(?:(?:public|internal|open|package)[ \t]+)?struct[ \t]+([A-Z]\w*)"
-    r"(?:<[^{\n]*?>)?[ \t]*:[^{\n]*\bView\b",
+    r"^(?:@[\w.]+(?:\([^()]*\))?[ \t]+)*(?:(?:public|internal|package)[ \t]+)?"
+    r"struct[ \t]+([A-Z]\w*)(?:<[^{\n]*?>)?[ \t]*:(?:(?!\bwhere\b)[^{\n])*?\bView\b",
     re.MULTILINE,
 )
 KOTLIN_PART = re.compile(
-    r"^(?P<notes>(?:@[\w.]+(?:\([^()]*\))?\s+)+)"
+    r"^(?P<notes>(?:@[\w.]+(?:\((?:[^()]|\([^()]*\))*\))?\s+)+)"
     r"(?P<mods>(?:(?:public|internal|private|inline)[ \t]+)*)"
     r"fun[ \t]+(?:<[^<>\n]*>[ \t]+)?(?P<name>[A-Z]\w*)[ \t]*\(",
     re.MULTILINE,
@@ -71,9 +71,10 @@ PREVIEW = re.compile(r"@Preview\w*")
 JSX_TAG = re.compile(r"<([A-Z]\w*)")
 CALL = re.compile(r"(?<![\w$.])([A-Z]\w*)(?:<[^<>()]*>)?(?:\.\w+)?\s*\(")
 NATIVE_CALL = re.compile(
-    r"(?<![\w$.])(?<!struct\s)(?<!class\s)(?<!extension\s)(?<!enum\s)(?<!object\s)"
-    r"([A-Z]\w*)(?:<[^<>()]*>)?(?:\.\w+)?\s*[({]"
+    r"(?<![\w$])(?<!struct\s)(?<!class\s)(?<!extension\s)(?<!enum\s)(?<!object\s)"
+    r"(?:\w+\.)*([A-Z]\w*)(?:<[^<>()]*>)?\s*[({]"
 )
+MULTILINE_STRING = re.compile(r"\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''")
 RENDERS = {"web": JSX_TAG, "Dart": CALL, "Swift": NATIVE_CALL, "Kotlin": NATIVE_CALL}
 
 
@@ -92,7 +93,9 @@ def _declarations(name: str) -> re.Pattern[str] | None:
 
 
 def _code(text: str) -> str:
-    return COMMENT.sub(lambda hit: '""' if hit["string"] else "", text)
+    return COMMENT.sub(
+        lambda hit: '""' if hit["string"] else "", MULTILINE_STRING.sub('""', text)
+    )
 
 
 def _declared(name: str, code: str) -> list[tuple[str, int]]:
