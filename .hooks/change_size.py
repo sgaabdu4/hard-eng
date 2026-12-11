@@ -356,15 +356,6 @@ def _bump_candidate(name: str) -> bool:
     )
 
 
-def bump_only(root: Path, base: str, changed: set[str]) -> bool:
-    """The change moves only dependency versions or pins, judged by path first, then by content."""
-    if not changed or not all(_bump_candidate(name) for name in changed):
-        return False
-    from dependency_versions import versions_only
-
-    return versions_only(root, base, changed)
-
-
 def _bump_note(name: str) -> bool:
     """Root Markdown that the size rule counts as documentation, such as a README; a plan or a rule file keeps its own check."""
     path = Path(name)
@@ -377,8 +368,18 @@ def _bump_note(name: str) -> bool:
 
 
 def bump_with_notes(root: Path, base: str, changed: set[str]) -> bool:
-    kept = {name for name in changed - {DEBT_FILE} if not _bump_note(name)}
-    return bump_only(root, base, kept)
+    """The change moves only dependency versions or pins, beside root notes and the debt file: judged by path first, stopping at the first other path, then by content."""
+    bumped = set()
+    for name in changed:
+        if _bump_candidate(name):
+            bumped.add(name)
+        elif name != DEBT_FILE and not _bump_note(name):
+            return False
+    if not bumped:
+        return False
+    from dependency_versions import versions_only
+
+    return versions_only(root, base, bumped)
 
 
 def dependency_bump_needs_no_plan(
