@@ -880,10 +880,23 @@ def faint_findings(
     return found
 
 
+def has_mark(text: str) -> bool:
+    return (
+        "font-family" in text
+        or "font-[" in text
+        or "fontFamily" in text
+        or "GoogleFonts" in text
+        or "next/font" in text
+        or ("text-" in text and re.search(r"text-[a-z][\w-]*/[\d\[]", text) is not None)
+    )
+
+
 def design_file_findings(
     name: str, text: str, design: Design, lines: set[int] | None = None
 ) -> list[str]:
     """The font and faint text findings of one UI file; `lines` limits them to the added lines."""
+    if not has_mark(text):
+        return []
     from ui_exempt import exemption
     from ui_rules import is_theme_path
     from ui_tokens import TOKEN_READER_SUFFIXES
@@ -912,9 +925,6 @@ def whole_design_findings(
     ]
 
 
-DESIGN_MARKS = ("font-family", "font-[", "fontFamily", "GoogleFonts", "next/font")
-
-
 def design_hits(
     root: Path, candidates: dict[str, list[tuple[int, str]]], texts: dict[str, str]
 ) -> list[str]:
@@ -926,10 +936,7 @@ def design_hits(
         for name, lines in candidates.items()
         if not name.startswith(UNOWNED)
         and not is_test_path(PurePosixPath(name))
-        and any(
-            ("text-" in text and "/" in text) or any(m in text for m in DESIGN_MARKS)
-            for _, text in lines
-        )
+        and any(has_mark(text) for _, text in lines)
     }
     design_file = root / "DESIGN.md"
     if not marked or not design_file.is_file():
