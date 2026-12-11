@@ -14,7 +14,8 @@ Deliverables: None
 
 - A read on a copy that a rebase merge made counts on the base: In scope — A look read counts at a later head on the base after a rebase merge gives its commit a new ID
 - A copy with other code does not count: In scope — A replayed copy that changes one byte reads the pictures again
-- A match at the branch point does not count: In scope — A new branch whose only match is at its branch point reads the pictures again; A read whose copy is at the branch point that the caller gives does not count
+- A match at the branch point does not count: In scope — A new branch whose only match is at its branch point reads the pictures again
+- A match at the caller's branch point does not count: In scope — A read whose copy is at the branch point that the caller gives does not count
 
 ## Repository context
 
