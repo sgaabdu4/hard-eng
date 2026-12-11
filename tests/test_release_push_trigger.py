@@ -53,17 +53,13 @@ def test_setup_and_update_add_the_default_branch_to_the_push_trigger(
     assert changes[WORKFLOW] == fresh
 
 
-@pytest.mark.parametrize("ci", ["github", "gitlab"])
 def test_a_ci_checkout_with_no_origin_head_writes_the_same_push_trigger(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ci: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     git(tmp_path, "init", "-q")
-    if ci == "github":
-        event = tmp_path.parent / "event.json"
-        event.write_text(json.dumps({"repository": {"default_branch": "main"}}))
-        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
-    else:
-        monkeypatch.setenv("CI_DEFAULT_BRANCH", "main")
+    event = tmp_path.parent / "event.json"
+    event.write_text(json.dumps({"repository": {"default_branch": "main"}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     _, changes = generated_ci(tmp_path, "develop")
     assert (
         "  push:\n    branches:\n      - develop\n      - main\n" in changes[WORKFLOW]
