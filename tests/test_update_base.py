@@ -85,6 +85,20 @@ def test_a_clone_with_no_origin_head_falls_back_to_the_remote_default(
     assert marked_branch(self_based_clone) == "main"
 
 
+def test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base(
+    self_based_clone: Path,
+) -> None:
+    git(self_based_clone, "switch", "-q", "main")
+    (self_based_clone / "hard-eng.gates.json").write_text(gates_naming("develop"))
+    commit(self_based_clone, "Ship to develop")
+    git(self_based_clone, "push", "-q", "--no-verify", "origin", "main")
+    git(self_based_clone, "fetch", "-q", "origin")
+    git(self_based_clone, "switch", "-q", "feature/work")
+    git(self_based_clone, "remote", "set-head", "origin", "--delete")
+    assert update_runner.update_base(self_based_clone) == "develop"
+    assert marked_branch(self_based_clone) == "develop"
+
+
 def test_an_update_built_in_a_self_based_feature_checkout_is_built_on_the_base_tip(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
