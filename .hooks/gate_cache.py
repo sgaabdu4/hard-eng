@@ -596,10 +596,12 @@ def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> li
     ):
         return command
     run.offered = offered
+    passes = len(known - offered)
     print(
-        f"Semgrep cache: {len(run.files) - len(includes)} of {len(run.files)} listed files "
-        f"passed before with the same rules, tool and bytes (key {run.rules}); this scan "
-        f"names only the other {len(includes)}",
+        f"Semgrep cache: {passes} of {len(run.files)} listed files passed before with the "
+        f"same rules, tool and bytes (key {run.rules}), and "
+        f"{len(run.files) - len(offered) - passes} more were offered before and not "
+        f"scanned; this scan names only the other {len(includes)}",
         flush=True,
     )
     return [*command[:start], *includes, *command[start:]]
