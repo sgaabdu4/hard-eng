@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from comments import validate_rules, validate_suppressions
+from switch_off_forms import SWITCHES
 from test_comments import switch_root
 
 KEY = "sk_" + "live_" + "51HabcdefGHIJKLmnopQRSTuvwxYZ0123"
@@ -43,3 +44,24 @@ def test_the_full_check_refuses_a_one_piece_key(tmp_path: Path) -> None:
     (root / name).write_text("ok = 1\n" + LINES[name])
     with pytest.raises(ValueError, match=rf"{name}:2 adds a secret value in one piece"):
         validate_rules(root, "HEAD", True, True)
+
+
+def test_a_first_push_against_the_empty_tree_refuses_a_one_piece_key(
+    tmp_path: Path,
+) -> None:
+    name = "config/app.yaml"
+    root = switch_root(tmp_path, name, "ok: 1\n" + LINES[name])
+    with pytest.raises(ValueError, match=rf"{name}:2 adds a secret value in one piece"):
+        validate_suppressions(root, "0" * 40)
+
+
+def test_a_one_piece_key_is_named_beside_a_switch_off_in_the_same_change(
+    tmp_path: Path,
+) -> None:
+    name, switch, pattern = SWITCHES[0]
+    root = switch_root(tmp_path, name, "ok = 1\n")
+    (root / name).write_text("ok = 1\n" + switch + LINES["tests/test_a.py"])
+    with pytest.raises(ValueError) as error:
+        validate_suppressions(root, "HEAD")
+    assert f"{name}:2 adds {pattern!r}" in str(error.value)
+    assert f"{name}:3 adds a secret value in one piece" in str(error.value)
