@@ -276,29 +276,35 @@ def present_in(directory: Path, reach: Reach) -> Present:
 
 def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present | None:
     """What the scan holds, or None when every rule must stay: it scans ignored files, reaches outside the folder, names a target that Git does not list, or a symlink or nested repository sits in range."""
-    if reach.mixed:
-        return None
-    found = _semgrep_scan_args(command, directory)
-    base = directory.resolve()
-    if found.no_git_ignore or any(
-        not (base / target).resolve().is_relative_to(base) for target in found.targets
-    ):
-        return None
-    if names_unlisted(found.targets, reach):
+    if reach.mixed or reads_unlisted(directory, reach.names, command):
         return None
     return present_in(directory, reach)
 
 
-def names_unlisted(targets: list[str], reach: Reach) -> bool:
+def reads_unlisted(directory: Path, names: list[str], command: list[str]) -> bool:
+    """Whether the scan reads a file that Git does not list in the folder: it scans ignored files, reaches outside the folder or names a target that Git does not list."""
+    found = _semgrep_scan_args(command, directory)
+    base = directory.resolve()
+    return (
+        found.no_git_ignore
+        or any(
+            not (base / target).resolve().is_relative_to(base)
+            for target in found.targets
+        )
+        or names_unlisted(found.targets, names)
+    )
+
+
+def names_unlisted(targets: list[str], names: list[str]) -> bool:
     """Whether the scan names a target that Git does not list, such as an ignored file."""
     named = [os.path.normpath(target) for target in targets]
     if all(target == "." for target in named):
         return False
-    listed = set(reach.names)
+    listed = set(names)
     return any(
         target != "."
         and target not in listed
-        and not any(name.startswith(f"{target}/") for name in reach.names)
+        and not any(name.startswith(f"{target}/") for name in names)
         for target in named
     )
 
@@ -836,7 +842,7 @@ def _semgrep_child_excludes(
         return []
     base = directory.resolve()
     parent = _semgrep_scan_args(gate["command"], base)
-    if names_unlisted(parent.targets, reach):
+    if names_unlisted(parent.targets, reach.names):
         return []
     found = _covered_semgrep_children(root, base, parent, every)
     if not found:

@@ -742,10 +742,11 @@ def test_past_the_exclude_limit_a_listed_name_that_is_no_file_scans_every_file(
     assert semgrep.excluded() == []
 
 
-def test_past_the_exclude_limit_a_scan_with_its_own_include_scans_every_file(
-    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("option", ["--include=*.py", "--no-git-ignore"])
+def test_past_the_exclude_limit_a_scan_with_its_own_include_or_unlisted_reach_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch, option: str
 ) -> None:
-    gate: Gate = {**SECURITY, "command": [*SCAN[:2], "--include=*.py", *SCAN[2:]]}
+    gate: Gate = {**SECURITY, "command": [*SCAN[:2], option, *SCAN[2:]]}
     group: Group = {"path": ".", "checks": [gate]}
 
     def run() -> bool:
@@ -761,9 +762,8 @@ def test_past_the_exclude_limit_a_scan_with_its_own_include_scans_every_file(
     monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", 300)
     (runner.ROOT / "a.py").write_text("A = 2\n")
     assert not run()
-    assert [part for part in semgrep.scans[-1] if part.startswith("--include")] == [
-        "--include=*.py"
-    ]
+    included = [part for part in semgrep.scans[-1] if part.startswith("--include")]
+    assert included == [option][: option.startswith("--include")]
     assert semgrep.excluded() == []
 
 
