@@ -1,6 +1,7 @@
 """The library refusals of the whole-project UI pass name the step that a project takes."""
 
 import shutil
+import subprocess
 from pathlib import Path
 
 from test_ui_single_source import build, library_message, refusal
@@ -211,3 +212,50 @@ def test_a_write_keeps_the_use_line_and_layer_when_a_row_gains_or_loses_its_file
     assert "### organism\n- `Chip` in `src/ui/a/Chip.tsx` — the chip\n" in split, split
     back = index_text(one, library, read_index(split), read_index_layers(split))
     assert back == first, back
+
+
+def test_the_written_index_passes_the_shipped_markdown_formatter(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE (#1021): a project that formats Markdown with `deno fmt` accepts the index that Hard Eng writes: a blank line follows each layer heading and the head text is already wrapped."""
+    from test_deno import _ensure_deno
+
+    web = "export function {0}() {{ return null }}\n"
+    variants = "type Props = {{ variant: 'primary' | 'ghost' }}\nexport function Button(props: Props) {{ return null }}\n"
+    cases = {
+        "four layers": (
+            {
+                f"src/ui/{folder}/{part}.tsx": web.format(part)
+                for folder, part in (
+                    ("atoms", "Dot"),
+                    ("molecules", "LabelRow"),
+                    ("organisms", "Menu"),
+                    ("templates", "Shell"),
+                )
+            },
+            ["src/ui/**"],
+        ),
+        "two entries and named files": (
+            {
+                "src/ui/a/Chip.tsx": web.format("Chip"),
+                "src/ui/b/Chip.tsx": web.format("Chip"),
+                "src/forms/Field.tsx": web.format("Field"),
+            },
+            ["src/ui/**", "src/forms/*"],
+        ),
+        "variants": ({"src/ui/Button.tsx": variants}, ["src/ui/*"]),
+    }
+    deno = _ensure_deno()
+    for case, (texts, library) in cases.items():
+        filled = index_text(texts, library, {}).replace(" — \n", " — a part\n")
+        folder = tmp_path / case.replace(" ", "-")
+        folder.mkdir()
+        (folder / "UI-LIBRARY.md").write_text(filled)
+        result = subprocess.run(
+            [deno, "fmt", "--check", "UI-LIBRARY.md"],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, (case, result.stderr)
