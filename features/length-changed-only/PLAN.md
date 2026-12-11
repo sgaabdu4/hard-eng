@@ -1,6 +1,6 @@
 # The length rule reads only content it has not counted
 
-Status: Ready
+Status: Draft
 
 ## Outcome + scope
 
@@ -33,8 +33,8 @@ Content identity: a blob id names the bytes, so a rename (`git mv`) or a branch 
 
 ## Decisions + authorization
 
-Blockers: None.
-Handoff: Approval
+Blockers: `--modified` makes Git compare the content of every tracked file whose index entry is racily clean. A just-made work tree, as pre-push makes for each push and as a new task work tree is, has all entries racily clean, so Git hashes every tracked byte, binaries too. `hook_work.py` at head 7f42b3ac6 gives pre-push "CPU difference inside the control band: no" (+36.8 ms against a 25.6 ms band). A small repository with 300 MB of tracked binaries costs 120 to 480 ms more CPU in a just-made tree. Resume when the coordinator picks a route: keep the as-built design, use the base behaviour in a just-made tree, or read the index stat data in Python.
+Handoff: Clarification
 
 Review declined: .hooks/generated_marks.py:183 two clean paths can share a blob id while their checkout bytes differ, as with a `working-tree-encoding` UTF-16 copy of a UTF-8 file :: a niche case: it needs the same content tracked at two paths with different checkout filters and a count at the 1000-line edge; the owner's standing goal says to ignore niche cases in challenges, and an exact fix would need a read of every file again
 Review declined: .hooks/generated_marks.py:139 .hooks/project_files.py:154 tests/test_line_counts.py:44 a generator that rewrites a file with the same bytes leaves stale index stat data, so `--modified` tags it and each check reads it again :: the verdict stays exact, and only those files fall back to the read that every file got before this change; the next `git status`, `git add` or commit refreshes the index; a fix would need new stored stat data, which the review rules refuse
@@ -70,7 +70,7 @@ Execution: A landing builder, this session; the coordinator joins and ships.
 
 ## Risks + recovery
 
-A stale index makes `ls-files --modified` compare file content in Git on each call, until the next `git status` or `git add` refreshes it; the reads then move from Python to Git, at about the same cost as before. A fresh clone pays about 45 ms more in Git for its racily clean entries. Work trees share one store, and each run keeps only the blobs that it counted; two work trees on far-apart branches read the files that differ on each turn and rewrite the store. A switch back to an older branch reads the files that differ once more. Undo: revert the commits; the store is a plain file under the Git folder and nothing reads it after a revert.
+A stale or racily clean index makes `ls-files --modified` compare file content in Git on each call, until an index write a second or more after the checkout settles it. Git then hashes every such tracked file, binaries included, so the cost follows the tracked bytes, not the sources: a just-made work tree of a repository with 300 MB of tracked binaries costs 120 to 480 ms more CPU than the base reads. Work trees share one store, and each run keeps only the blobs that it counted; two work trees on far-apart branches read the files that differ on each turn and rewrite the store. A switch back to an older branch reads the files that differ once more. Undo: revert the commits; the store is a plain file under the Git folder and nothing reads it after a revert.
 
 ## ux_reference
 
