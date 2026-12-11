@@ -111,9 +111,14 @@ def records_yes(sections: dict[str, str], name: str) -> bool:
     for line in sections.get(SECTION, "").splitlines():
         row = line.strip()
         at, status = row_status(row)
-        if row.startswith(("- ", "* ", "+ ")) and name in row and status == "Proposal":
+        if row.startswith(("- ", "* ", "+ ")) and status == "Proposal":
             proposal, mark, answer = row[at + len(status) + 5 :].rpartition("; yes — ")
-            if mark and proposal.strip() and decided(answer):
+            if (
+                mark
+                and proposal.strip()
+                and decided(answer)
+                and name in row[:at] + proposal
+            ):
                 return True
     return False
 

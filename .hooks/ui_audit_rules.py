@@ -671,12 +671,12 @@ FAINT_TEXT = re.compile(
     r"(?<![\w/-])text-([a-z][a-z0-9-]*)/(\d+(?:\.\d+)?|\[\d*\.?\d+%?\])(?![\w%.-])"
 )
 FAINT_MARK = re.compile(r"text-[a-z][\w-]*/[\d\[]")
-TEXT_SIZES = frozenset(("xs", "sm", "base", "lg", "xl", *(f"{n}xl" for n in range(10))))
+TEXT_SIZES = frozenset(("xs", "sm", "base", "lg", "xl"))
 SMALL_TEXT = frozenset(("text-xs", "text-sm", "text-base"))
 CLASS_WORD = re.compile(r"[\w:/.\[\]%-]+")
 STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n])*)\1""")
 HTML_COMMENT = re.compile(r"<!--[\s\S]*?-->")
-JOIN_BREAK = re.compile(r"[<>]|\w\s*=(?!=)")
+JOIN_BREAK = re.compile(r"[<>?]|\s:\s|\w\s*=(?!=)")
 WAY_OUT = (
     "Use a font or colour that DESIGN.md already holds, or ask the person "
     "and record their yes in a plan row first (a DESIGN.md change)"
@@ -712,7 +712,11 @@ def read_design(text: str | None) -> Design | None:
                 for part in value.partition(" #")[0].strip("\"'").split(",")
             }
         elif group == "colors" and value:
-            solid = [hue for hue in colours_in(value) if hue.endswith("ff")]
+            solid = [
+                hue
+                for hue in colours_in(value.partition(" #")[0])
+                if hue.endswith("ff")
+            ]
             if solid:
                 colours[plain_name(key)] = solid[0][:6]
     return Design(frozenset(families - GENERIC), colours)
@@ -891,7 +895,7 @@ def has_mark(text: str) -> bool:
         or "font-[" in text
         or "fontFamily" in text
         or "GoogleFonts" in text
-        or "next/font" in text
+        or "next/font/google" in text
         or ("text-" in text and FAINT_MARK.search(text) is not None)
     )
 
