@@ -491,6 +491,10 @@ def prepare(
     check = [sys.executable, ".hooks/hard-eng.py", "check"]
     if kind == "installed":
         base = update_installed(value, revision, work, log)
+        from update_pr import record_waiting
+
+        if not record_waiting(work):
+            raise Failed("recording the old findings failed")
         # The update PR's check can skip gates for a proven update, so every gate runs after it.
         return [
             ("update PR check", [*check, "--base", base]),
