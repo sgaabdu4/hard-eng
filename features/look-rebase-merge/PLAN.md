@@ -8,7 +8,7 @@ A look read stays counted when a rebase merge gives its commit a new ID. Look no
 
 ## Sources + coverage
 
-Sources: a client report of a release PR from the shipping base: look sent 45 of 45 pictures and held back 0, though the feature PR with the same tree held back all 45. Read in full; the record files, the ancestry and the trees were checked.
+Sources: a client report that look on its release PR sent all 45 pictures again while the feature PR with the same tree held back all 45 (with its record files and commit trees), read in full.
 Reviewer: N/A — one source; the cases are the acceptance lines below.
 Deliverables: None
 
