@@ -134,31 +134,13 @@ def test_an_update_names_the_branch_whose_pr_records_its_mark(
 ) -> None:
     if named == "integration":
         shipping = {**default_policy(), "base": named}
-        shared: list[Gate] = []
-        packages: list[Group] = []
-        gates = {
-            "version": 1,
-            "shared": shared,
-            "packages": packages,
-            "shipping": shipping,
-        }
+        gates = {"version": 1, "shared": [], "packages": [], "shipping": shipping}
         (project / "hard-eng.gates.json").write_text(json.dumps(gates))
         commit(project, "The default branch ships to integration")
-        git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
-        git(
-            project,
-            "symbolic-ref",
-            "refs/remotes/origin/HEAD",
-            "refs/remotes/origin/main",
-        )
-    if named == "trunk":
-        git(project, "update-ref", "refs/remotes/origin/trunk", "HEAD")
-        git(
-            project,
-            "symbolic-ref",
-            "refs/remotes/origin/HEAD",
-            "refs/remotes/origin/trunk",
-        )
+    if named != "main":
+        default = f"refs/remotes/origin/{'trunk' if named == 'trunk' else 'main'}"
+        git(project, "update-ref", default, "HEAD")
+        git(project, "symbolic-ref", "refs/remotes/origin/HEAD", default)
     updated(project)
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
     assert record.pending == named
