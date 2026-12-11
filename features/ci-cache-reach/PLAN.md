@@ -1,6 +1,6 @@
 # The Semgrep gate store cuts CI time on pull requests in big projects, and the CI mutation report leaves CI
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -74,7 +74,7 @@ N/A — no visible UI; a CI log line and CI time change.
 
 ## Verification
 
-Result: Pending — the parent runs the Complete gate and ships; this builder ran the focused tests, the static gates the stop check runs, and the speed rules.
+Result: Passed — focused tests, the static gates the stop check runs, and the speed rules; the parent runs the Complete gate and ships.
 Evidence: Rebase: develop gained 90 commits while this branch was built (39dba84f0 to 8ca6c3e5e); one conflict in `tests/conftest.py`, where both sides pop an environment variable, kept both. Focused tests on ec10bacac: 194 files (each test that loads a changed module or names a changed skill, template, reference or plan path, plus `tests/test_semgrep_cache_scan.py`, `tests/test_agent_doc_cases.py` and `tests/test_skill_links.py`) in three parts: 3,056, 2,530 and 3,099 passed; 1 failed, `tests/test_shards.py::test_a_worker_count_in_the_pytest_settings_leaves_the_shard_files_exact`, because the plain run had no pytest-xdist; it fails the same way on develop 8ca6c3e5e and passes with `--with pytest-xdist`, as the tests gate runs it. Types (pyrefly, the gate command) and format pass after their two fixes. `biome ci` on the shipped files passes. Semgrep `performance.yaml` on the changed hook files: 0 findings; `hot-paths`: 0. Part 1 cause: the rules key hashed the raw registry pack, and the registry served `p/python` once as YAML and later as JSON with a `missed` count; the rules are equal; `pack_rules` hashes the parsed rules, and both saved forms of `p/python` and `p/default` give one hash. Second-run time of the security gate in the Docker reproduction (uv 0.13.13, Python 3.12, CI=true): 5,000 sources, develop 27.7 s and 47.3 s, branch 7.9 s and 8.7 s; with 6,000 more notes past the exclude limit, develop 39.0 s, branch 7.2 s (2 of 11,360 files named). Review: round 1 (codex, e5cd11346) and round 2 (codex, 4db777046). Fixes with a failing test first: unlisted reach, `-f`, byte count, `:include` in `.gitignore`, every record step (round 1); no-scan-word cache, impact proven path, quoted and block conditions (round 2). Fixes with no new failing test: the required retry argument (a removed default), the Linux name test (the test itself; it failed with the old count and passes with the new), and the plan text fixes. One decline, above. The format and types fixes came after round 2 and had no review.
 E2E: N/A — a CI gate's speed and log, proved by the Docker two-run reproduction and the tests above.
 Real service: N/A — no outside service is called by the change; the real Semgrep registry is read only by the Docker reproduction.
