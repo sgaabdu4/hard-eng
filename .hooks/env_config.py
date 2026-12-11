@@ -361,8 +361,7 @@ def _is_config_path(name: str) -> bool:
 
 def _cached_repo_names(root: Path, changed: set[str]) -> list[str] | None:
     gm = sys.modules.get("generated_marks")
-    listed = gm.LISTINGS.get(root.resolve()) if gm is not None else None
-    if listed is None:
+    if gm is None or (listed := gm.LISTINGS.get(root.resolve())) is None:
         return None
     all_set = gm.listed_paths(listed)
     if any(name not in all_set and (root / name).exists() for name in changed):
