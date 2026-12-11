@@ -60,6 +60,37 @@ def test_an_item_that_names_no_measured_part_stands() -> None:
     assert outcome == "findings"
 
 
+def test_a_comparison_that_names_another_measured_part_stands() -> None:
+    outcome, _ = judged(
+        "image-1.png: Figure 1 [judgement] draws padding 0 against 24 where Figure 2 draws 24 Fix: use one part."
+    )
+    assert outcome == "findings"
+
+
+def test_a_measured_tag_does_not_skip_the_one_part_refusal() -> None:
+    from test_look_facts import text_fact
+
+    page = values(
+        texts=[text_fact("Figure 1", 14)],
+        parts=PAGE["parts"],
+        padding_sides=PAGE["padding_sides"],
+    )
+    lines = [
+        "- Alignment: Fail — image-1.png: Figure 1 [size] draws padding 0 against 24 on two screens Fix: use one part."
+        if name == "Alignment"
+        else f"- {name}: Pass — ok"
+        for name in judged_rule_names()
+    ]
+    answer = "\n".join([*lines, "Image image-1.png: a panel", "VERDICT: findings"])
+    outcome, _, _ = look_answer.judge(
+        answer,
+        ["image-1.png"],
+        {"image-1.png": True},
+        keys={"image-1.png": look_facts.item_keys(page)},
+    )
+    assert outcome.startswith("not done: ") and "one element" in outcome
+
+
 def test_a_note_with_no_comparison_word_stands() -> None:
     outcome, _ = judged(
         "image-1.png: Figure 1 [judgement] has a right padding of 24 and a left padding of 0 Fix: even them."

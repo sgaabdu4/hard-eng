@@ -52,6 +52,16 @@ def test_texts_of_different_sizes_keep_their_different_baselines(
     assert gap > 10
 
 
+def test_one_grid_with_hundreds_of_cells_records_at_most_the_line_limit(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    cells = "".join(f"<span>Cell {n}</span>" for n in range(300))
+    body = (
+        f"<div style='display:grid;grid-template-columns:repeat(10,1fr)'>{cells}</div>"
+    )
+    assert len(lines_of(measure_html(tmp_path, site, browser, body))) <= 80
+
+
 def test_a_lone_text_and_a_stacked_pair_record_no_line(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
