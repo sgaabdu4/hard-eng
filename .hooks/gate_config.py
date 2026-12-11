@@ -267,7 +267,7 @@ def validate_file_sizes(
     kept = [(path, name) for path, name in sized if name not in skipped]
     failures = [
         f"{name}: {lines} lines"
-        for name, lines in line_counts(root, kept)
+        for name, lines in line_counts(root, kept).items()
         if lines > 1000
     ]
     if failures:
