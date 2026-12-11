@@ -503,19 +503,16 @@ def project_commit_note(
 
 def replaceable_remote(root: Path, base: str) -> tuple[str | None, bool]:
     """The remote update tip to lease against (None after refusing to overwrite someone's fix), and whether a fetch just read it."""
-    tracking = f"+refs/heads/{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}"
-    fetched = subprocess.run(
-        ["git", "fetch", "--quiet", "origin", tracking], cwd=root, check=False
-    )
+    fetched = fetch_update_branch(root)
     remote = f"refs/remotes/origin/{UPDATE_BRANCH}"
     if (
-        fetched.returncode
+        not fetched
         and git_lines(root, "ls-remote", "--heads", "origin", UPDATE_BRANCH) == []
     ):
         git_lines(root, "update-ref", "-d", remote)
         return "", False
     lease = update_lease(root, base, remote)
-    return lease, fetched.returncode == 0
+    return lease, fetched
 
 
 def update_lease(root: Path, base: str, remote: str) -> str | None:
