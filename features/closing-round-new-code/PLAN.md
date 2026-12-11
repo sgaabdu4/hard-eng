@@ -1,0 +1,62 @@
+# A review round after new code is open for that code, not closing
+
+Status: Build
+
+## Outcome + scope
+
+`challenge` runs a closing round only when every code file that changed since the last review is one that review cited. When the change since that review holds another code file, the round is open, so code that no round has opened gets an open review. Plan files, other Markdown files and tests do not make a round open. A change that `git diff` cannot read, such as a review of a commit that a rewrite dropped, also gives an open round. Non-goals: the focus start of an open round and same-model results (#940).
+
+## Sources + coverage
+
+Sources: hard-eng issue #1093, read in full, with its 2 comments.
+Reviewer: N/A — one source.
+Deliverables: None
+
+- When the change since the last open round holds code beyond the fixes for its points, run the next round as open: In scope — A round after a code file the last review never cited is open
+- Proof: the reproduction as a failing test: In scope — A round after a code file the last review never cited is open
+- Near miss: a closing round over fix-only commits: In scope — A round after fixes to the cited files stays closing
+- Start an open round's focus at the head of the last open round: Proposal — not built; with an open round after any uncited code, no code is left outside an open round, which is what the focus start was for; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- The rebase case (comment of 9 Dec): In scope — A round after a code file the last review never cited is open; a rebase brings code that the last review never cited, so the round is open
+- The joined-branches case (comment of 10 Dec): In scope — A round after a code file the last review never cited is open
+
+## Repository context
+
+Owners: `challenge_bundle` prepares the open and closing bundles and now decides which kind a round is; `challenge.prompt_for`, `closing_prompt` and `save` ask it.
+Same cause: `closing_points` read only the last review's verdict, never what changed after it.
+Single source: `challenge_bundle.closing_points` gives the one answer to the prompt and to the saved record.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faults; every change gets an open review.
+
+## Acceptance + steps
+
+- [ ] A round after a code file the last review never cited is open → `tests/test_challenge_closing_scope.py::test_a_round_after_new_code_is_open`: fails before the fix.
+- [ ] A round after fixes to the cited files stays closing → `tests/test_challenge_closing_scope.py::test_a_round_after_fixes_to_the_cited_files_stays_closing`.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: 2026-12-11, origin/develop fce86eb42: release PR 1155 passed all its CI checks, and the Complete check passed on its branch.
+Execution: The task owner, this session.
+
+## Risks + recovery
+
+A round after a rebase is open, which costs one more model review than a closing round. A fix that edits a file the review did not cite, such as a shared helper, makes the round open; the open round reviews the fix again. Undo: revert the commits.
+
+## ux_reference
+
+N/A — no visible UI; the kind of a review round.
+
+## Verification
+
+Result: Pending
+Evidence: Not run yet.
+E2E: N/A — a command's round choice, proved by tests on a real Git repository with saved reviews.
+Real service: N/A — no outside service is called.
+AI calls: N/A — the tests save review records; no model runs.
+Retro: repeat failure, three times (9 and 10 Dec, and this branch on 11 Dec): code added after a review went out with only a closing round; this check removes it.
+Delivery target: Merge
+Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
