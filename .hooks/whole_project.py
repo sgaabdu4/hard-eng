@@ -522,7 +522,7 @@ def workflow_kinds(
 
 
 def whole_scan(changed: set[str] | None) -> bool:
-    from forge import is_ci_env
+    from project_files import is_ci_env
 
     return changed is None or is_ci_env() or bool(os.environ.get("CI"))
 

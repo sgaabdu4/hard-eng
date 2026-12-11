@@ -598,7 +598,7 @@ def shard_scope(shard: str | None) -> str:
 
 
 def merging_in_workflow(shard: str | None) -> bool:
-    from forge import is_ci_env
+    from project_files import is_ci_env
 
     return shard == "merge" and is_ci_env()
 

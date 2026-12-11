@@ -7,7 +7,7 @@ import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from project_files import GIT_LISTING, git_folder
+from project_files import GIT_LISTING, git_folder, is_ci_env
 
 GENERATED_KEYS = {"linguist-generated", "linguist-vendored"}
 ONE_COMMIT = "HARD_ENG_ONE_COMMIT"
@@ -127,9 +127,9 @@ def reset() -> None:
 
 
 def listed_with_blobs(root: Path) -> list[str]:
-    """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing. Outside a one-commit checkout, `--modified` tags each tracked file that differs from the index."""
+    """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing. Outside Hard Eng's pre-push snapshot and a CI job, whose checkouts are fresh, `--modified` tags each tracked file that differs from the index."""
     top = repository_top(root)
-    one_commit = pre_push_snapshot(top) or ci_job()
+    one_commit = pre_push_snapshot(top) or is_ci_env()
     compare = [] if one_commit else ["--modified"]
     listed = subprocess.check_output(
         [
@@ -157,13 +157,6 @@ def pre_push_snapshot(top: Path) -> bool:
     return os.environ.get(ONE_COMMIT) == str(top)
 
 
-def ci_job() -> bool:
-    """A GitHub Actions or GitLab CI job: its checkouts are fresh, so the listing skips the work tree compare; its store starts empty and a workflow step may edit tracked files, so it reads every sized file from disk and saves no count, in whichever folder it checks."""
-    from forge import is_ci_env
-
-    return is_ci_env()
-
-
 def listed_paths(listed: str) -> set[str]:
     """The paths of a tagged `ls-files -v -s -z` listing: after the `? ` tag of an untracked file, else after the tab."""
     return {
@@ -182,11 +175,11 @@ def clean_blobs(listed: str) -> dict[str, str]:
 
 
 def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
-    """The physical line count of each file. A file that Git found equal to the index reuses the count stored for its blob id under the Git common folder; every other file is read. The store keeps only the blobs counted now."""
+    """The physical line count of each file. A file that Git found equal to the index reuses the count stored for its blob id under the Git common folder; every other file is read. The store keeps only the blobs counted now. A CI job reads every file and saves nothing: its store starts empty, and a workflow step may edit tracked files."""
     top = repository_top(root)
     listed = LISTINGS.get(top) if root.resolve() == top else None
     store = None
-    if listed is not None and (pre_push_snapshot(top) or not ci_job()):
+    if listed is not None and (pre_push_snapshot(top) or not is_ci_env()):
         store = count_store(top)
     blobs: dict[str, str] = {}
     known: dict[str, str] = {}
