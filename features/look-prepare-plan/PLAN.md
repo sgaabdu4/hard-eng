@@ -29,14 +29,14 @@ Authority: Autonomous — the owner's standing goal of 10 Dec (deterministic, to
 
 ## Acceptance + steps
 
-- [ ] `look prepare` passes the one plan that its route groups name → `tests/test_look_prepare.py::test_look_prepare_passes_the_one_plan_that_its_route_groups_name`
-- [ ] `look prepare` keeps the query of the base URL after the page → `tests/test_look_prepare.py::test_look_prepare_keeps_the_query_of_the_base_url`
-- [ ] With more than one plan, `look prepare` says that look runs with no plan → `tests/test_look_prepare.py::test_look_prepare_takes_every_missing_capture_and_the_look_so_the_push_check_passes`
+- [x] `look prepare` passes the one plan that its route groups name → `tests/test_look_prepare.py::test_look_prepare_passes_the_one_plan_that_its_route_groups_name`: failed before the fix (the images came first, with no `--plan`), passes after it.
+- [x] `look prepare` keeps the query of the base URL after the page → `tests/test_look_prepare.py::test_look_prepare_keeps_the_query_of_the_base_url`: failed before the fix (the page came after the query), passes after it.
+- [x] With more than one plan, `look prepare` says that look runs with no plan → `tests/test_look_prepare.py::test_look_prepare_takes_every_missing_capture_and_the_look_so_the_push_check_passes`: three plans; the line names all three, and the push check still passes.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 2026-12-11, this branch at 3eb922186 (the new tests, no fix): the three tests failed for the two reported faults; the other ten tests of `tests/test_look_prepare.py` passed.
 Execution: The task owner, this session.
 
 ## Risks + recovery
@@ -49,11 +49,11 @@ N/A — no visible UI; a command's arguments change.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `tests/test_look_prepare.py` 13 passed. The 144 test files that read a changed module of this branch: 4733 passed, exit 0. Semgrep with the performance rules and `p/python` on the 14 changed `.hooks` files: no finding.
 E2E: N/A — no user journey; the tests drive `look prepare` with a fake browser and a fake reviewer.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the tests use a fake reviewer.
-Retro: Pending
+Retro: escaped fault → a client's `look prepare` run read every picture again and captured the wrong page; prevention is this change and its tests.
 Delivery target: Merge
 Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
