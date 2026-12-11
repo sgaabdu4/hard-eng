@@ -29,7 +29,7 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 
 ## Acceptance + steps
 
-- [ ] CI refuses an update PR whose waiting mark records nothing while the update changed a gate, and accepts it once `adopt --update` records the old findings → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
+- [x] CI refuses an update PR whose waiting mark records nothing while the update changed a gate, and accepts it once `adopt --update` records the old findings → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
 
 ## Baseline + execution
 
