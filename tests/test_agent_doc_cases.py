@@ -100,6 +100,8 @@ QUESTION_REFERENCES = {
     "challenge-look-order": "/tmp/project/.agents/skills/code-review/references/challenge.md",
     "readme-look-carry": "/tmp/project/.agents/skills/he-ship/references/checks.md",
     "cleanup-worktree-rules": "/tmp/project/.agents/skills/he-ship/references/cleanup.md",
+    "closing-round-scope": "/tmp/project/.agents/skills/code-review/references/challenge.md",
+    "freshness-merge-base": "/tmp/project/.agents/skills/he/references/gates.md",
 }
 
 
