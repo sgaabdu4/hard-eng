@@ -1,0 +1,167 @@
+"""HE-FILE-LENGTH reads only content that it has not counted before, and its verdict stays exact."""
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import backend_queries
+import env_config
+import generated_marks
+import pytest
+from conftest import commit, git, init
+from gate_config import listed_names, validate_file_sizes
+
+OPENED: list[str] = []
+WATCHING: list[bool] = []
+
+
+def record_opens(event: str, arguments: tuple[object, ...]) -> None:
+    if WATCHING and event == "open":
+        OPENED.append(os.fsdecode(str(arguments[0])))
+
+
+sys.addaudithook(record_opens)
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("template") / "repository"
+    init(root)
+    (root / ".hooks").mkdir()
+    (root / ".hooks/big.py").write_text("line\n" * 1001)
+    (root / "small.py").write_text("aaaaaaaaaa\n" * 100)
+    (root / "notes.txt").write_text("text\n")
+    commit(root, "Add files")
+    return root
+
+
+@pytest.fixture
+def repository(template: Path, tmp_path: Path) -> Path:
+    generated_marks.reset()
+    root = tmp_path / "repository"
+    shutil.copytree(template, root, symlinks=True)
+    git(root, "update-index", "--refresh")
+    return root
+
+
+EXCEPTION = {".hooks/big.py": {"reason": "fixture", "evidence": "exact-file test"}}
+
+
+def run(root: Path, *, exempt: bool = False) -> str:
+    try:
+        validate_file_sizes(root, EXCEPTION if exempt else {})
+    except ValueError as error:
+        return str(error)
+    return ""
+
+
+def opened_sources(root: Path) -> list[str]:
+    WATCHING.append(True)
+    OPENED.clear()
+    try:
+        run(root)
+    finally:
+        WATCHING.clear()
+    resolved = str(root.resolve())
+    return [
+        path
+        for path in OPENED
+        if path.endswith(".py") and (path.startswith((str(root), resolved)))
+    ]
+
+
+def store_of(root: Path) -> Path:
+    return root / ".git/hard-eng/line-counts"
+
+
+def test_an_unchanged_tree_opens_no_sized_source_on_the_second_run(
+    repository: Path,
+) -> None:
+    assert "big.py: 1001 lines" in run(repository)
+    assert opened_sources(repository) == []
+
+
+def test_a_stored_count_over_the_limit_still_fails(repository: Path) -> None:
+    first = run(repository)
+    assert first == run(repository)
+    assert first.startswith(
+        "HE-FILE-LENGTH: Handwritten files exceed 1000 physical lines: .hooks/big.py: 1001 lines."
+    )
+
+
+def test_an_edit_is_counted_again(repository: Path) -> None:
+    assert run(repository, exempt=True) == ""
+    (repository / "small.py").write_text("x\n" * 1001)
+    assert "small.py: 1001 lines" in run(repository, exempt=True)
+    (repository / "small.py").write_text("x\n" * 10)
+    assert run(repository, exempt=True) == ""
+
+
+def test_a_same_second_edit_of_the_same_size_is_counted_again(
+    repository: Path,
+) -> None:
+    git(repository, "config", "core.trustctime", "false")
+    small = repository / "small.py"
+    seen = small.stat()
+    git(repository, "update-index", "--refresh")
+    assert run(repository, exempt=True) == ""
+    small.write_text("\n" * seen.st_size)
+    for path in (small, repository / ".git/index"):
+        os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+    assert f"small.py: {seen.st_size} lines" in run(repository)
+
+
+def test_a_new_untracked_file_is_counted(repository: Path) -> None:
+    assert run(repository, exempt=True) == ""
+    (repository / "new.py").write_text("x\n" * 1001)
+    assert "new.py: 1001 lines" in run(repository)
+
+
+def test_a_rename_and_a_branch_switch_keep_the_verdict(repository: Path) -> None:
+    assert "big.py: 1001 lines" in run(repository)
+    git(repository, "mv", ".hooks/big.py", ".hooks/moved.py")
+    assert opened_sources(repository) == []
+    assert ".hooks/moved.py: 1001 lines" in run(repository)
+    commit(repository, "Move")
+    git(repository, "switch", "-qc", "short")
+    (repository / ".hooks/moved.py").write_text("line\n" * 900)
+    commit(repository, "Shorten")
+    assert run(repository) == ""
+    git(repository, "switch", "-q", "-")
+    assert [Path(path).name for path in opened_sources(repository)] == ["moved.py"]
+    assert ".hooks/moved.py: 1001 lines" in run(repository)
+
+
+def test_the_store_drops_unlisted_blobs(repository: Path) -> None:
+    run(repository)
+    before = store_of(repository).read_text().splitlines()
+    assert len(before) == 2
+    (repository / "small.py").write_text("y\n" * 5)
+    commit(repository, "Change")
+    run(repository)
+    after = store_of(repository).read_text().splitlines()
+    blob = git(repository, "rev-parse", "HEAD:small.py")
+    assert len(after) == 2
+    assert f"{blob} 5" in after
+    assert not set(after) - set(before) - {f"{blob} 5"}
+
+
+def test_a_damaged_store_reads_every_file(repository: Path) -> None:
+    run(repository)
+    store_of(repository).write_text("broken\n")
+    assert len(opened_sources(repository)) == 2
+    assert "big.py: 1001 lines" in run(repository)
+
+
+def test_listing_readers_get_untracked_names(repository: Path) -> None:
+    (repository / "appwrite.json").write_text("{}\n")
+    names = listed_names(repository)
+    assert "appwrite.json" in names
+    assert not [name for name in names if name.startswith("? ")]
+    top = generated_marks.repository_top(repository)
+    blob = git(repository, "rev-parse", "HEAD:small.py")
+    assert generated_marks.tracked_index(top)["small.py"] == blob
+    assert "appwrite.json" not in generated_marks.tracked_index(top)
+    assert "appwrite.json" in (env_config._cached_repo_names(repository, set()) or [])
+    assert backend_queries._schema_names(repository, True, False) == ["appwrite.json"]

@@ -75,6 +75,14 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 
 
+def git_folder(root: Path) -> Path:
+    """The work tree's own Git folder: `.git`, or the folder that its `gitdir:` line names."""
+    folder = root / ".git"
+    if folder.is_file():
+        folder = root / folder.read_text().split("gitdir:", 1)[1].strip()
+    return folder
+
+
 @contextmanager
 def keeping(*scopes: str) -> Generator[None]:
     """Keep what keep() answers in each named scope until the block ends, also on an error."""

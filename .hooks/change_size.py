@@ -38,6 +38,7 @@ from project_files import (
     MCP_FILES,
     PIN_TABLE,
     SKILL_SUBMODULES,
+    git_folder,
     keep,
     keeping,
     parallel_map,
@@ -443,11 +444,8 @@ def _verdict(
 
 def merge_point(root: Path) -> str | None:
     """While a merge is in progress: the merge base of the release reference with both merge parents."""
-    folder = root / ".git"
     try:
-        if folder.is_file():
-            folder = root / folder.read_text().split("gitdir:", 1)[1].strip()
-        merging = (folder / "MERGE_HEAD").is_file()
+        merging = (git_folder(root) / "MERGE_HEAD").is_file()
     except (OSError, IndexError):
         return None
     for reference in release_references(root) if merging else ():
