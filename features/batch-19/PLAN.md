@@ -1,6 +1,6 @@
 # Update branch hygiene, the Bun ignore list and every Journeys line in one run
 
-Status: Complete
+Status: Ready
 Journeys: N/A — no product user journey; these are Hard Eng's own update, gate and plan check commands.
 
 ## Outcome + scope
@@ -91,6 +91,7 @@ Push place: a push from the update branch's worktree runs that worktree's `.hook
 - [x] The note says the branch is not a pure update and must be built again, and leaves the CI cause to the check output → `tests/test_update_pr_hygiene.py::test_the_note_does_not_blame_the_checks_for_the_extra_commits`
 - [x] `replaceable_remote` and the note read the update branch from origin through one function → `tests/test_update_pr_hygiene.py::test_the_lease_and_the_note_fetch_the_update_branch_through_one_function`
 - [x] The printed delete of the remote update branch names the tip it backed up, so a newer tip at the push remote is never deleted → `tests/test_update_pr_hygiene.py::test_the_printed_delete_refuses_a_remote_tip_that_moved_after_the_note`
+- [ ] A CI checkout, which has no origin/HEAD, reads the default branch from the CI job's own record, so setup writes the same push trigger as a local clone and a scaffold-only update is proven in CI (an installed project's update failed CI on 2026-12-11 with "a plan is needed") → `tests/test_release_push_trigger.py::test_a_ci_checkout_with_no_origin_head_writes_the_same_push_trigger`
 - [x] Installed projects give the same update replay, update check and touched gate results on develop and head, or each difference is judged → N/A — real project runs, not a test; the table goes under Verification.
 
 ## Baseline + execution
