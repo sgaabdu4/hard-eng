@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 from gate_config import Gate, JsonObject
-from project_files import KEPT, keeping, parallel_map
+from project_files import KEPT, keep, keeping, parallel_map
 from tool_setup import RELEASE_AGE_SECONDS, release_cutoff
 
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
@@ -34,6 +34,39 @@ Stale = tuple[str, str, str]
 _FETCH_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, threading.Event] = {}
 CLI_TOKEN: list[str] = []
+
+
+def judge_at(base: str) -> None:
+    keep("references", ("freshness base",), lambda: base)
+
+
+def judged_moment(directory: Path) -> datetime | None:
+    base = keep("references", ("freshness base",), str)
+    if not base:
+        return None
+    return keep(
+        "references", ("freshness moment", base), lambda: base_moment(directory, base)
+    )
+
+
+def base_moment(directory: Path, base: str) -> datetime | None:
+    found = subprocess.run(
+        ["git", "merge-base", "--end-of-options", "HEAD", base],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stamp = subprocess.run(
+        ["git", "log", "-1", "--format=%ct", "--end-of-options", found.stdout.strip()],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if found.returncode or stamp.returncode or not stamp.stdout.strip().isdigit():
+        return None
+    return min(datetime.fromtimestamp(int(stamp.stdout), UTC), datetime.now(UTC))
 
 
 def cutoff_moment(now: datetime | None = None) -> datetime:
@@ -333,13 +366,14 @@ def stale_dependencies(
 LIVE_CLOCK_TOOLS = {"bun", "poetry"}
 
 
-def age_words(tool: str, now: datetime) -> tuple[str, str]:
+def age_words(tool: str, now: datetime, dated: bool = False) -> tuple[str, str]:
     """How a message names the age that the verdict used: the live two days for Bun and Poetry, the day-floored cutoff for the rest."""
     if tool in LIVE_CLOCK_TOOLS:
         return "that is not 2 days old yet", "at least 2 days old"
+    day = f"the UTC day of the merge base, {now:%Y-%m-%d}" if dated else "the UTC day"
     cutoff = (
         f"{cutoff_moment(now):%Y-%m-%d %H:%M} UTC "
-        "(the two-day cutoff counted from the start of the UTC day)"
+        f"(the two-day cutoff counted from the start of {day})"
     )
     return f"released after {cutoff}", f"dated at or before {cutoff}"
 
@@ -407,7 +441,8 @@ def freshness_waiting(gate: Gate, directory: Path) -> Callable[[str], bool] | No
     if tool == "bun":
         return bun_waiting(directory, "-r" in gate["command"])
     if tool in {"dart", "flutter"}:
-        return pub_waiting(tool, directory, fetch_json, datetime.now(UTC))
+        moment = judged_moment(directory) or datetime.now(UTC)
+        return pub_waiting(tool, directory, fetch_json, moment)
     return None
 
 
@@ -494,8 +529,10 @@ def validate_freshness(
     waiting: Callable[[str], bool] | None = None,
     directory: Path = Path(),
 ) -> None:
-    now = now or datetime.now(UTC)
+    today = now or datetime.now(UTC)
     tool = Path(gate["command"][0]).name
+    dated = None if tool in LIVE_CLOCK_TOOLS else judged_moment(directory)
+    now = dated or today
     with keeping("freshness"):
         try:
             stale = stale_dependencies(tool, path.read_text(), fetch, now, directory)
@@ -508,15 +545,16 @@ def validate_freshness(
 
             stale = poetry_targets(directory, stale)
         holds: list[JsonObject] = gate.get("holds", [])
-        stale = [item for item in stale if not held(item, holds, now.date())]
+        stale = [item for item in stale if not held(item, holds, today.date())]
+        words = age_words(tool, now, dated is not None)
         if waiting is not None:
             early = [item for item in stale if waiting(item[0])]
             for name, _, target in early:
-                print(f"{name} {target} needs a dependency {age_words(tool, now)[0]}")
+                print(f"{name} {target} needs a dependency {words[0]}")
             stale = [item for item in stale if item not in early]
     if stale:
         from dependency_bump import OUTDATED, repair_commands
 
         message = OUTDATED + failure_text(tool, gate, path, directory, stale)
         raise ValueError(message + (BUMP_HINT if repair_commands(message) else ""))
-    print(f"Every direct dependency is on its newest release {age_words(tool, now)[1]}")
+    print(f"Every direct dependency is on its newest release {words[1]}")
