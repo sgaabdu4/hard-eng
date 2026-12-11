@@ -9,11 +9,14 @@ HE-FILE-LENGTH counts lines only for content that it has not counted before. A f
 ## Sources + coverage
 
 Sources: the coordinator's builder brief of 2026-12-11. Measured there: in a large private project (8,050 sized files, 1.49 M lines) the rule spent 200 to 240 ms warm and about 1 s cold on reads at each session start, pre-push and check. In `hook_work.py` about 400 of the session's ~530 file opens were this read, so each new hook module added one open and failed "counts head <= base".
+Reviewer: N/A — one source.
+Deliverables: None
 
 ## Repository context
 
 Owners: `.hooks/generated_marks.py` (`listed_with_blobs`, `tracked_index`, `LISTINGS`: the one Git listing of the check); `.hooks/gate_config.py` (`validate_file_sizes`); `.hooks/env_config.py` (`_cached_repo_names`) and `.hooks/backend_queries.py` (`_schema_names`) also read `LISTINGS`.
 Evidence: the listing is one `git ls-files -s -z --cached --others --exclude-standard`. Adding `-v --modified` tags each entry (`H` clean, `C` changed or deleted, `?` untracked, lowercase for assume-unchanged, `S` skip-worktree, `M` unmerged) in the same process. On an 8,050-file fixture the tagged call costs about 16 ms more in Git; the reads cost about 240 ms warm.
+Same cause: `validate_file_sizes` read every sized file in full on each call, with no record of what it had counted.
 Single source: one entry parser in `generated_marks` serves all four readers of the listing text, which today repeat `entry.partition("\t")[2] or entry`.
 Store: one plain text file of `<blob id> <line count>` lines in the work tree's own Git dir (`.git/hard-eng/line-counts`, or `<common dir>/worktrees/<name>/hard-eng/line-counts` for a linked work tree), so work trees on other commits do not prune each other's counts. It is found from the `.git` folder or file with no process. It is written only when its set of blobs changes, through a temporary file and `os.replace`, and it keeps only the blobs of the current listing. No `.git` found, an unreadable record or a listing of a subfolder → every file is read, as today. No in-process cache, no new import, no new process start, no new regex.
 Content identity: a blob id names the bytes, so a rename (`git mv`) or a branch switch that keeps the bytes reuses the count, and one that changes them gives a new blob id or a `C` tag. A racy same-second edit is Git's own racy-index case: `--modified` compares content for an entry whose mtime is not older than the index.
@@ -32,8 +35,8 @@ Authority: Autonomous: the coordinator's builder brief of 2026-12-11 asks for th
 - [ ] A rename and a branch switch give the right verdict → `tests/test_line_counts.py::test_a_rename_and_a_branch_switch_keep_the_verdict`
 - [ ] The store keeps only the blobs of the current listing, and a damaged store falls back to reads → `tests/test_line_counts.py::test_the_store_drops_unlisted_blobs`, `tests/test_line_counts.py::test_a_damaged_store_reads_every_file`
 - [ ] Every reader of the listing text still gets plain names for untracked files → `tests/test_line_counts.py::test_listing_readers_get_untracked_names`
-- [ ] `hook_work.py` on the cite-or-die case: session and pre-push file opens and process starts, base against head → Verification
-- [ ] Warm and cold time of the rule on an 8,000-file fixture, before and after → Verification
+- [ ] `hook_work.py` on the cite-or-die case: session and pre-push file opens and process starts, base against head → N/A — a measure, not a test: the hook counts go in Verification
+- [ ] Warm and cold time of the rule on an 8,000-file fixture, before and after → N/A — a measure, not a test: the times go in Verification
 
 Steps:
 
@@ -43,6 +46,23 @@ Steps:
 4. Run the static gates, Semgrep `performance.yaml` on the changed hook files, `hook_work.py` and the fixture timings.
 5. Up to 2 `challenge --local` rounds.
 
+## Baseline + execution
+
+Result: Passed
+Evidence: 2026-12-11, origin/develop 39dba84f0: the `Hard Eng`, `Canary`, `Release source` and `PR text` runs passed.
+Execution: A landing builder, this session; the coordinator joins and ships.
+
+## Risks + recovery
+
+A stale index makes `ls-files --modified` compare file content in Git on each call, until the next `git status` or `git add` refreshes it; the reads then move from Python to Git, at about the same cost as before. A fresh clone pays about 45 ms more in Git for its racily clean entries. A linked work tree keeps its own store, so a switch back to an older branch reads the files that differ once more. Undo: revert the commits; the store is a plain file under the Git folder and nothing reads it after a revert.
+
+## ux_reference
+
+N/A — no visible UI; a check's file reads.
+
 ## Verification
 
-Pending.
+Result: Pending
+Evidence: Pending.
+E2E: N/A — a check's file reads, proved by tests on real Git repositories.
+Real service: N/A — no outside service is called.
