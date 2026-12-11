@@ -93,20 +93,25 @@ def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:
     return {commit for commit in wanted if mine and known[commit] == mine}
 
 
-def tree_twins(root: Path, commits: Iterable[str], head: str) -> set[str]:
-    """The commits among these whose tree is the tree of a commit that `head` holds after its branch point (see `look_passes.branch_point`), or of any commit it holds when it has none: a rebase merge gave the commit a new ID and kept the code."""
+def tree_twins(
+    root: Path, commits: Iterable[str], head: str, point: str | None = None
+) -> set[str]:
+    """The commits among these whose tree is the tree of a commit that `head` holds after `point` (default: its own branch point, see `look_passes.branch_point`), or of any commit it holds when the point is empty: a rebase merge gave the commit a new ID and kept the code."""
     wanted = set(commits)
     if not wanted:
         return set()
     known = commit_trees(root, wanted, head)
-    trees = keep("run", ("branch trees", str(root), head), lambda: _trees(root, head))
+    trees = keep(
+        "run", ("branch trees", str(root), head, point), lambda: _trees(root, head, point)
+    )
     return {commit for commit in wanted if known[commit] in trees}
 
 
-def _trees(root: Path, head: str) -> frozenset[str]:
-    from look_passes import branch_point
+def _trees(root: Path, head: str, point: str | None) -> frozenset[str]:
+    if point is None:
+        from look_passes import branch_point
 
-    point = branch_point(root, head)
+        point = branch_point(root, head)
     span = [head, f"^{point}"] if point else [head]
     return frozenset(git_text(root, "log", "--format=%T", *span).split())
 
@@ -125,9 +130,11 @@ def stored_trees(root: Path) -> dict[str, str]:
     return found
 
 
-def branch_commits(root: Path, commits: Iterable[str], head: str) -> set[str]:
-    """The commits among these that the branch of `head` holds: those that `head` holds, those that the branch pointed at before a rebase (see `branch_heads`), and those with the tree of a commit of the branch (see `tree_twins`)."""
+def branch_commits(
+    root: Path, commits: Iterable[str], head: str, point: str | None = None
+) -> set[str]:
+    """The commits among these that the branch of `head` holds: those that `head` holds, those that the branch pointed at before a rebase (see `branch_heads`), and those with the tree of a commit of the branch after `point` (see `tree_twins`)."""
     wanted = set(commits)
     heads = branch_heads(root, head)
     held = (wanted & heads) | held_by(root, wanted - heads, head)
-    return held | tree_twins(root, wanted - held, head)
+    return held | tree_twins(root, wanted - held, head, point)
