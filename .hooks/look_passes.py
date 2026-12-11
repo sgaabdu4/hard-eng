@@ -78,6 +78,14 @@ def _failing(record: dict[str, object]) -> set[str] | None:
     return failing_images(record) if record.get("outcome") == "findings" else set()
 
 
+def rewritten(root: Path, head: str, passes: list[str]) -> bool:
+    """Whether a pass is an earlier head of this branch that a history rewrite left out of `head`: only the branch's reflog holds it, so a carry adds its own head to keep the read on another branch with the same tree."""
+    from look_branch import branch_heads, held_by
+
+    older = branch_heads(root, head) & set(passes) - {head}
+    return bool(older - held_by(root, older, head))
+
+
 def with_passes(
     root: Path,
     record: dict[str, object],
@@ -95,7 +103,9 @@ def with_passes(
     for item in cast(list[dict[str, object]], record["images"]):
         digest = str(item.get("sha256"))
         if digest not in sent:
-            item["passes"] = entry_passes(base, kept[digest])
+            carried = entry_passes(base, kept[digest])
+            stamp = rewritten(root, head, carried)
+            item["passes"] = [*carried, head] if stamp else carried
             continue
         passes: list[str] = _earlier(records, item)
         if (

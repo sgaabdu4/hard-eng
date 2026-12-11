@@ -682,4 +682,5 @@ def test_a_fold_keeps_the_reads_of_unchanged_pictures_and_a_branch_reset_does_no
         return
     assert sent == ["image-1.png"]
     assert sent_flags(record) == [False, False, True]
-    assert passes_of(record)[:2] == [[read_at], [read_at]]
+    folded = head_of(project)
+    assert passes_of(record)[:2] == [[read_at, folded], [read_at, folded]]
