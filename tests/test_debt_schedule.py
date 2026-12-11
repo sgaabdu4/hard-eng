@@ -143,6 +143,14 @@ def test_an_update_names_the_branch_whose_pr_records_its_mark(
             "shipping": shipping,
         }
         (project / "hard-eng.gates.json").write_text(json.dumps(gates))
+        commit(project, "The default branch ships to integration")
+        git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+        git(
+            project,
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        )
     if named == "trunk":
         git(project, "update-ref", "refs/remotes/origin/trunk", "HEAD")
         git(
