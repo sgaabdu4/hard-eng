@@ -28,12 +28,12 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issu
 
 ## Acceptance + steps
 
-- [ ] A passing static check says the static checks passed and does not say the quick checks passed → `tests/test_quick_check.py::test_a_passing_static_check_does_not_say_the_quick_checks_passed`
+- [x] A passing static check says the static checks passed and does not say the quick checks passed → `tests/test_quick_check.py::test_a_passing_static_check_does_not_say_the_quick_checks_passed`: failed before the fix, passes after it.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 2026-12-11, this branch at cd1355144 (the new test, no fix): the test failed; the line said "quick checks passed".
 Execution: The task owner, this session.
 
 ## Risks + recovery
