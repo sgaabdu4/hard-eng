@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from dependency_graph import reachable
 from gate_config import Gate, Group
+from line_output import whole_lines
 from process_group import STOPPED, stop_groups
 
 Check = tuple[Group, Gate]
@@ -28,21 +29,6 @@ PROC_CGROUP = Path("/proc/self/cgroup")
 PROC_MOUNTINFO = Path("/proc/self/mountinfo")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 MOUNTINFO_ESCAPE = re.compile(r"\\([0-7]{3})")
-OUTPUT_LOCK = threading.RLock()
-
-
-def say(line: str) -> None:
-    """One whole line of check output: `print` writes a text and its newline apart, so gates that run at once would join their lines."""
-    with OUTPUT_LOCK:
-        print(line, flush=True)
-
-
-def replay(text: str) -> None:
-    """A gate's own output, ended on a line boundary so the next status line starts its own line."""
-    with OUTPUT_LOCK:
-        sys.stdout.write(text if text.endswith("\n") or not text else f"{text}\n")
-        sys.stdout.flush()
-
 
 SCAN_ROLES = frozenset(
     {
@@ -382,7 +368,9 @@ def start(
         return run
 
     def blocked(_group: Group, gate: Gate) -> bool:
-        say(f"BLOCKED {gate['name']}: it reads the coverage of {source}, which failed")
+        print(
+            f"BLOCKED {gate['name']}: it reads the coverage of {source}, which failed"
+        )
         return True
 
     return blocked
@@ -954,7 +942,7 @@ def run_checks(
     broken: set[int] = set()
     failed = False
     try:
-        with ThreadPoolExecutor(max_workers=plan.workers) as pool:
+        with whole_lines(), ThreadPoolExecutor(max_workers=plan.workers) as pool:
             try:
                 while waiting or running:
                     for index in admissions(
@@ -974,7 +962,7 @@ def run_checks(
                             failed = True
                             broken.add(index)
                             if ordered[index][1].get("role") == "lockfiles":
-                                say(
+                                print(
                                     "Dependency setup failed; remaining checks were not run."
                                 )
                                 return None
