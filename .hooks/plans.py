@@ -776,9 +776,9 @@ def _point(root: Path) -> str | None:
 def design_edit_refusals(root: Path, changed: set[str], empty: bool) -> list[str]:
     if empty or "DESIGN.md" not in changed:
         return []
-    from design_edit import refusals
+    from plan_coverage import edit_refusals
 
-    return refusals(root, changed)
+    return edit_refusals(root, changed)
 
 
 def plan_stages(
