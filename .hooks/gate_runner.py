@@ -511,7 +511,7 @@ def run_limited_gate(
             return False
         from reports import (
             SCANNERS,
-            emit_dart_test_failure,
+            dart_test_failure,
             judge_test_reports,
             related_command,
             scanner_result,
@@ -574,12 +574,14 @@ def run_limited_gate(
                         report_path if scanner == "semgrep" and not capture else None,
                     )
             finally:
+                summary = dart_test_failure(result, tests, kind, report_path)
                 with output_lock:
-                    print(f"OUTPUT {group['path']}/{gate['name']}", flush=True)
                     sys.stdout.write(
-                        remembered_output(group, gate, command, result, log)
+                        f"OUTPUT {group['path']}/{gate['name']}\n"
+                        + remembered_output(group, gate, command, result, log)
+                        + (f"{summary}\n" if summary else "")
                     )
-                    emit_dart_test_failure(result, tests, kind, report_path)
+                    sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
         shard_reports(group, gate)
         unfixed = False
