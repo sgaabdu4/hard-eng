@@ -48,9 +48,13 @@ def test_closing_the_last_session_removes_the_namespace_folder(
 
 
 def test_the_plain_close_step_removes_the_namespace_folder_and_gives_the_tool_exit_code(
-    closed: tuple[str, Path, Path], browser: ModuleType, tmp_path: Path
+    closed: tuple[str, Path, Path],
+    browser: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, space = closed
+    monkeypatch.chdir(tmp_path)
     assert browser.browser_command(tmp_path, ["--session", "one", "close"]) == 3
     assert not space.exists()
 
