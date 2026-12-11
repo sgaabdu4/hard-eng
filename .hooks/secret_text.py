@@ -335,3 +335,21 @@ def is_secret_value(value: object, key_path: KeyPath = ()) -> bool:
     return scheme is not None and _url_query_has_secret(
         text, allow_google_key=allow_google_key
     )
+
+
+KEY_HEADER = 'A changed line holds a provider secret value in one piece, which GitHub push protection refuses even when it is fake; write it in parts, such as "sk_" + "live_" + "...":'
+KEY_LENGTH = 20
+
+
+def one_piece_keys(added: dict[str, list[tuple[int, str]]]) -> list[str]:
+    """The refusal of each quoted provider value in the changed lines, named by its place, never its words."""
+    quoted = re.compile(r"(?<=[\"'`])" + SECRET_VALUE_RE.pattern[1:] + r"[\w.+/=-]*")
+    found: list[str] = []
+    for name, lines in added.items():
+        text = "\n".join([line for _, line in lines])
+        found += [
+            f"  {name}:{lines[text.count(chr(10), 0, hit.start())][0]} adds a secret value in one piece"
+            for hit in quoted.finditer(text)
+            if len(hit[0]) >= KEY_LENGTH
+        ]
+    return ["\n".join([KEY_HEADER, *found])] if found else []
