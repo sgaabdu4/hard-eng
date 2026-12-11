@@ -633,16 +633,17 @@ def failure_summary(log: str) -> str:
     labels = [f"{n} @ {p}" if named else n for n, p in failures]
     heading = "Failed gates: " + ", ".join(dict.fromkeys(labels)) + "\n"
     name, package = failures[0]
+    name = re.escape(name)
     owner = re.escape(f"{package}/" if package else "") or r"(?:\S*/)?"
-    start = re.search(rf"OUTPUT {owner}{re.escape(name)}[^\n]*\n", log)
+    start = re.search(rf"OUTPUT {owner}{name}[^\n]*\n", log)
     if start is None:
         return heading + bounded(log, tail=True)
     body = log[start.end() :]
     where = f" @ {re.escape(package)}" if package else r"(?: @ \S+)?"
-    finished = re.escape(name) + r"(?: \(exit|:)[^\n]*" + where + r"(?!\S)"
+    finished = name + r"(?: \(exit|:)[^\n]*" + where + r"(?!\S)"
     end = re.search(rf"(?m)^(?:CHECK|OUTPUT) \S*/\S+|(?:PASS|FAIL) {finished}", body)
     cut = end.start() if end else len(body)
-    beyond = rf"(?m)^FAIL {re.escape(name)}{where}: (?:findings beyond|\d+ recorded lines are fixed).*\n(?:  .*\n)*"
+    beyond = rf"(?m)^(?:FAIL {name}{where}: (?:findings beyond|\d+ recorded lines are fixed).*\n(?:  .*\n)*|Hard Eng: {name} stopped at its limit;.*\n)"
     return (
         heading
         + bounded(keep_debt_lines(body[:cut], log))
