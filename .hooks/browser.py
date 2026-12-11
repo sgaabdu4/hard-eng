@@ -651,7 +651,7 @@ def refuse_dead_local_server(url: str) -> None:
     try:
         local = ip_address(host).is_loopback
     except ValueError:
-        local = host == "localhost" or host.endswith(".localhost")
+        local = host == "localhost"
     if not local:
         return
     try:

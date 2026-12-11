@@ -81,12 +81,13 @@ SCROLL_BOX_JS = r"""const shortScrollBox = (el, s) => {
 """
 ROW_CUE_JS = r"""const cueGlyph = /[›»>→⟩❯▸▶]\s*$/;
 const opensOf = (action, row) => {
+  if (action.disabled || action.getAttribute("aria-disabled") === "true") return null;
   const to = (action.getAttribute("aria-controls") || "").split(/\s+/).map((id) => document.getElementById(id)).find((t) => t && !row.contains(t));
   if (to) return "#" + to.id;
   const pop = action.getAttribute("aria-haspopup");
   if (pop && pop !== "false") return pop === "true" ? "menu" : pop;
   const href = action.tagName === "A" ? action.getAttribute("href") : null;
-  if (href && !/^(#|javascript:)/.test(href)) return href;
+  if (href && !/^(#(?![\/!])|javascript:)/.test(href)) return href.split("?")[0];
   return ["aria-pressed", "aria-selected", "aria-current"].some((a) => action.hasAttribute(a) || row.hasAttribute(a)) ? paneBeside(row.parentElement) : null;
 };
 const panes = new Map();
@@ -122,15 +123,18 @@ const showsCue = (action, row) => {
     return rtl ? x < middle : x > middle;
   });
 };
-const bareRows = new Map();
+const openRows = new Map();
 for (const row of ownControls.keys()) {
   const action = actionOf(row);
   const opens = action && row.parentElement ? opensOf(action, row) : null;
-  if (!opens || row.closest(NAVIGATION) || showsCue(action, row)) continue;
-  if (!bareRows.has(row.parentElement)) bareRows.set(row.parentElement, []);
-  bareRows.get(row.parentElement).push({ row, opens });
+  if (!opens || row.closest(NAVIGATION)) continue;
+  if (!openRows.has(row.parentElement)) openRows.set(row.parentElement, []);
+  openRows.get(row.parentElement).push({ row, opens, bare: !showsCue(action, row) });
 }
-for (const list of bareRows.values()) if (list.length > 1 && stacked(list)) found.push({ rule: "row-cue", at: name(list[0].row), opens: list[0].opens });
+for (const list of openRows.values()) {
+  const bare = list.find((r) => r.bare);
+  if (bare && list.length > 1 && stacked(list)) found.push({ rule: "row-cue", at: name(bare.row), opens: bare.opens });
+}
 """
 
 
