@@ -610,6 +610,11 @@ def run_limited_gate(
         subprocess.TimeoutExpired,
         subprocess.CalledProcessError,
     ) as error:
+        cleanup, cause = None, error.__context__
+        while cause is not None and not isinstance(cause, subprocess.TimeoutExpired):
+            cause = cause.__context__
+        if isinstance(cause, subprocess.TimeoutExpired):
+            error, cleanup = cause, error
         unrun = gate_times.run_not_finished(error, group, gate, related_base)
         text = str(error) if unrun else remember(group, gate, str(error))
         print(
@@ -618,6 +623,10 @@ def run_limited_gate(
         )
         if isinstance(error, subprocess.TimeoutExpired):
             print(gate_times.timeout_note(ROOT, group, gate, related_base))
+        if cleanup is not None:
+            print(
+                f"Hard Eng: after the time-out, the gate's temporary folder was not removed: {cleanup}"
+            )
         return True
 
 
