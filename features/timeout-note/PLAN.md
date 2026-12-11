@@ -13,7 +13,7 @@ Reviewer: N/A — one source; its first suggestion point is the acceptance line 
 Deliverables: None
 
 - The time-limit message gives the last passing time and the command to rerun the gate alone: In scope — A gate that stops at its limit names its recent passing times and the command that runs it alone
-- Optionally rerun the gate once: Out — Authority: Autonomous — the owner's standing order of 10 Dec, "DO NOT OVERENGINEER"; a rerun adds a second run path for one message.
+- Optionally rerun the gate once: Proposal — no automatic rerun; a rerun adds a second run path for one message; yes — user, "DO NOT OVERENGINEER" (standing goal of this thread, 2026-12-10)
 
 ## Repository context
 
