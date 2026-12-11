@@ -152,15 +152,21 @@ def listed_with_blobs(root: Path) -> list[str]:
 
 def one_commit_checkout(top: Path) -> bool:
     """Hard Eng's own pre-push snapshot or the job checkout of GitHub Actions or GitLab CI: a fresh checkout of one commit, whose tracked files equal the index, so the listing skips the work tree compare that would hash every racily clean file."""
+    if os.environ.get(TOOL_OWNER, "").partition(os.pathsep)[0] == str(top):
+        return True
+    workspaces = [
+        Path(workspace).resolve()
+        for workspace in (
+            os.environ.get("GITHUB_WORKSPACE"),
+            os.environ.get("CI_PROJECT_DIR"),
+        )
+        if workspace
+    ]
+    if top not in workspaces:
+        return False
     from forge import is_ci_env
 
-    folder = str(top)
-    if os.environ.get(TOOL_OWNER, "").partition(os.pathsep)[0] == folder:
-        return True
-    workspaces = (os.environ.get("GITHUB_WORKSPACE"), os.environ.get("CI_PROJECT_DIR"))
-    return is_ci_env() and any(
-        Path(workspace).resolve() == top for workspace in workspaces if workspace
-    )
+    return is_ci_env()
 
 
 def listed_paths(listed: str) -> set[str]:
