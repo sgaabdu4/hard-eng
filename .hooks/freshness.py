@@ -8,7 +8,6 @@ import threading
 import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -30,7 +29,7 @@ HOLD_KEYS = {"package", "version", "reason", "until"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 Fetch = Callable[[str], object]
 Stale = tuple[str, str, str]
-Waiting = Callable[[datetime], Callable[[str], bool]]
+type Waiting = Callable[[datetime], Callable[[str], bool]]
 
 
 _FETCH_LOCK = threading.Lock()
@@ -442,7 +441,7 @@ def freshness_waiting(gate: Gate, directory: Path) -> Waiting | None:
         recursive = "-r" in gate["command"]
         return lambda _moment: bun_waiting(directory, recursive)
     if tool in {"dart", "flutter"}:
-        return partial(pub_waiting, tool, directory, fetch_json)
+        return lambda moment: pub_waiting(tool, directory, fetch_json, moment)
     return None
 
 
