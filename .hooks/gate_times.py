@@ -109,10 +109,29 @@ def gate_peaks(
     return peak
 
 
-def timeout_note(root: Path, group: Group, gate: Gate, related_base: str | None) -> str:
-    """The line under the FAIL line of a gate that stopped at its limit: its recent passing times and the command that runs it alone."""
+def stopped_at_limit(
+    root: Path, group: Group, gate: Gate, related_base: str | None, error: Exception
+) -> tuple[Exception, str | None]:
+    """The time-out behind the gate's error, which a later error such as a cleanup fault can hide, and the note for under the FAIL line."""
+    cause = error if isinstance(error, subprocess.TimeoutExpired) else error.__context__
+    while cause is not None and not isinstance(cause, subprocess.TimeoutExpired):
+        cause = cause.__context__
+    if not isinstance(cause, subprocess.TimeoutExpired):
+        return error, None
+    note = timeout_note(root, group, gate, related_base, cause.cmd)
+    return (
+        cause,
+        note if cause is error else f"{note}; a second error followed it: {error}",
+    )
+
+
+def timeout_note(
+    root: Path, group: Group, gate: Gate, related_base: str | None, command: object
+) -> str:
+    """The recent passing times of a gate that stopped at its limit, and the command that timed out, to run alone."""
     import shlex
 
+    run = shlex.join(map(str, command)) if isinstance(command, list) else str(command)
     try:
         times = json.loads(gate_times(root).read_text())
     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -122,7 +141,7 @@ def timeout_note(root: Path, group: Group, gate: Gate, related_base: str | None)
     return (
         f"Hard Eng: {gate['name']} stopped at its limit"
         + (f"; recent passes took {took}" if took else "; no recent pass is recorded")
-        + f"; run it alone: `{shlex.join(gate['command'])}` in {group['path']}"
+        + f"; run it alone: `{run}` in {group['path']}"
     )
 
 
