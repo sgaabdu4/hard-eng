@@ -18,6 +18,10 @@ def requirement_text() -> str:
 def test_requirement_text_names_every_kind() -> None:
     """HE-UI-SOURCE names each whole-project kind, the library, the index, the token compare, the coverage rule and the exemptions."""
     text = requirement_text()
+    exempt = read_skill("codebase-design/references/ui.md")
+    assert "as ui.md lists them" in text
+    for word in ("email", "standalone page", "PDF"):
+        assert word in exempt, word
     for word in (
         "whole project",
         "ui_paths",
@@ -29,9 +33,6 @@ def test_requirement_text_names_every_kind() -> None:
         "`<button`",
         "Tailwind default palette",
         "component file",
-        "email",
-        "standalone page",
-        "PDF",
         "generated",
         "no waiver",
     ):
