@@ -30,6 +30,7 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: make checks deterministic, so the same commit gets the same answer.
 
+Review declined: .hooks/freshness.py:53 the two Git starts of a push whose dependency is stale under today's clock :: they run only where develop refuses the push on that same stale package, so base and head do different work for different outcomes; they decide the merge base verdict that #1147 asks for, and a pass under today's clock starts none (`test_a_pass_under_todays_clock_starts_no_git_process`).
 Review declined: .hooks/gate_cache.py:189 name the cutoff day in a cached pass line :: the store now keeps only a pass under today's clock, which the key's day already fixes, and a pass that the merge base decided is never kept, so a hit replays the same day's answer as before this change.
 
 ## Acceptance + steps
