@@ -217,10 +217,10 @@ def one_commit_checkout(
     commit(repository, "Add a file")
     checkout = tmp_path / "checkout"
     git(repository, "worktree", "add", "-q", "--detach", str(checkout))
-    folder = str(checkout.resolve())
+    workspace = str(tmp_path)
     marks = {
-        "github": {"GITHUB_ACTIONS": "true", "GITHUB_WORKSPACE": folder},
-        "gitlab": {"GITLAB_CI": "true", "CI_PROJECT_DIR": folder},
+        "github": {"GITHUB_ACTIONS": "true", "GITHUB_WORKSPACE": workspace},
+        "gitlab": {"GITLAB_CI": "true", "CI_PROJECT_DIR": workspace},
     }
     for name, value in marks[mark].items():
         monkeypatch.setenv(name, value)
@@ -260,13 +260,15 @@ def test_a_ci_job_checkout_reads_its_files_and_saves_no_count(
     assert ".hooks/big.py: 1001 lines" in run(checkout)
 
 
-def test_a_marked_checkout_elsewhere_keeps_the_work_tree_compare(
+def test_a_ci_job_judges_any_checkout_from_disk(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    run(repository)
+    saved = store_of(repository).read_bytes()
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_WORKSPACE", str(repository.parent / "elsewhere"))
-    run(repository)
     (repository / "small.py").write_text("x\n" * 1001)
-    opened_sources(repository)
-    assert [words for words in LISTINGS if "--modified" in words]
+    assert len(opened_sources(repository)) == 2
+    assert LISTINGS and not [words for words in LISTINGS if "--modified" in words]
     assert "small.py: 1001 lines" in run(repository)
+    assert store_of(repository).read_bytes() == saved

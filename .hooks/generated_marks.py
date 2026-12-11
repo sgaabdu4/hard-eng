@@ -129,7 +129,7 @@ def reset() -> None:
 def listed_with_blobs(root: Path) -> list[str]:
     """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing. Outside a one-commit checkout, `--modified` tags each tracked file that differs from the index."""
     top = repository_top(root)
-    one_commit = pre_push_snapshot(top) or ci_job_checkout(top)
+    one_commit = pre_push_snapshot(top) or ci_job()
     compare = [] if one_commit else ["--modified"]
     listed = subprocess.check_output(
         [
@@ -157,18 +157,8 @@ def pre_push_snapshot(top: Path) -> bool:
     return os.environ.get(ONE_COMMIT) == str(top)
 
 
-def ci_job_checkout(top: Path) -> bool:
-    """The job checkout of GitHub Actions or GitLab CI: a fresh checkout of one commit, so the listing skips the work tree compare; its store starts empty and a workflow step may edit tracked files, so it saves no count."""
-    workspaces = [
-        Path(workspace).resolve()
-        for workspace in (
-            os.environ.get("GITHUB_WORKSPACE"),
-            os.environ.get("CI_PROJECT_DIR"),
-        )
-        if workspace
-    ]
-    if top not in workspaces:
-        return False
+def ci_job() -> bool:
+    """A GitHub Actions or GitLab CI job: its checkouts are fresh, so the listing skips the work tree compare; its store starts empty and a workflow step may edit tracked files, so it reads every sized file from disk and saves no count, in whichever folder it checks."""
     from forge import is_ci_env
 
     return is_ci_env()
@@ -196,7 +186,7 @@ def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
     top = repository_top(root)
     listed = LISTINGS.get(top) if root.resolve() == top else None
     store = None
-    if listed is not None and not ci_job_checkout(top):
+    if listed is not None and (pre_push_snapshot(top) or not ci_job()):
         store = count_store(top)
     blobs: dict[str, str] = {}
     known: dict[str, str] = {}
