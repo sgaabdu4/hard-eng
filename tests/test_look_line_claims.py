@@ -24,6 +24,28 @@ def line(item: str) -> str:
     return f"Alignment: Fail — image-1.png: {item} Fix: change it."
 
 
+def test_a_higher_claim_tagged_as_judgement_is_refused_with_the_line_form() -> None:
+    import look_answer
+    from test_look import judged_rule_names
+
+    lines = [
+        "- Alignment: Fail — image-1.png: Static [judgement] higher than Count Fix: align them."
+        if name == "Alignment"
+        else f"- {name}: Pass — ok"
+        for name in judged_rule_names()
+    ]
+    answer = "\n".join([*lines, "Image image-1.png: a row", "VERDICT: findings"])
+    outcome, rules, _ = look_answer.judge(
+        answer,
+        ["image-1.png"],
+        {"image-1.png": True},
+        keys={"image-1.png": look_facts.item_keys(PAGE)},
+    )
+    assert outcome.startswith("not done: ")
+    assert "image-1.png: Static [line] <note>" in outcome
+    assert rules == []
+
+
 def test_a_higher_claim_between_texts_on_one_baseline_is_disproved() -> None:
     held = look_facts.verdict("line", "Static", PAGE, "higher than Count")
     assert held is not None and held[0] is True

@@ -59,6 +59,14 @@ def test_the_plain_close_step_removes_the_namespace_folder_and_gives_the_tool_ex
     assert not space.exists()
 
 
+def test_a_close_after_a_global_json_flag_is_still_a_close(
+    browser: ModuleType,
+) -> None:
+    assert browser.step_verb(["--session", "one", "--json", "close"]) == "close"
+    assert browser.step_verb(["--json", "--session=one", "close"]) == "close"
+    assert browser.step_verb(["--session", "one", "open", "--json"]) == "open"
+
+
 def test_a_folder_with_a_file_beyond_the_closed_session_files_is_kept(
     closed: tuple[str, Path, Path], browser: ModuleType
 ) -> None:

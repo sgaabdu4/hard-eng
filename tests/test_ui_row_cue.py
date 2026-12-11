@@ -71,7 +71,35 @@ def choosing_rows(
 
 
 PLAIN_LINK = "color:inherit;text-decoration:none"
+
+
+def partly_cued_rows() -> str:
+    first, second = opening_rows(CHEVRON, count=3).split("</li>")[:2]
+    bare = opening_rows(count=3).split("</li>")[2]
+    return LIST.format(f"{first}</li>{second}</li>{bare}</li>") + PANE
+
+
 CASES = {
+    "two-of-three-rows-show-a-chevron-and-the-third-shows-none": (
+        partly_cued_rows(),
+        1,
+    ),
+    "rows-with-a-disabled-button-open-nothing": (
+        opening_rows().replace("<button", "<button disabled"),
+        0,
+    ),
+    "rows-with-an-aria-disabled-button-open-nothing": (
+        opening_rows().replace("<button", "<button aria-disabled='true'"),
+        0,
+    ),
+    "rows-are-plain-links-to-hash-routes": (
+        link_rows(PLAIN_LINK).replace("href='/item", "href='#/item"),
+        1,
+    ),
+    "rows-are-plain-links-to-fragments-of-the-page": (
+        link_rows(PLAIN_LINK).replace("href='/item", "href='#item"),
+        0,
+    ),
     "rows-choose-a-record-for-a-pane-beside-them-and-show-no-cue": (choosing_rows(), 1),
     "rows-choose-a-record-and-show-a-chevron": (choosing_rows(CHEVRON), 0),
     "rows-choose-a-record-and-show-a-filled-pill": (choosing_rows(PILL), 0),
@@ -143,3 +171,12 @@ def test_the_finding_names_the_row_and_what_it_opens(
     [finding] = [item for item in record["findings"] if item["rule"] == "row-cue"]
     assert finding["at"].startswith("Item 1")
     assert finding["opens"] == "#pane"
+
+
+def test_a_row_link_names_no_query_or_fragment_in_the_record(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = link_rows(PLAIN_LINK).replace("href='/item", "href='/item?sig=hunter2&x=")
+    counts(tmp_path, site, browser, body)
+    text = (tmp_path / ".hard-eng/browser/rows-1280.json").read_text()
+    assert "row-cue" in text and "hunter2" not in text

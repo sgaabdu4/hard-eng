@@ -99,6 +99,25 @@ def test_a_failed_capture_of_a_page_that_is_not_on_this_machine_is_not_probed(
     assert capsys.readouterr().err == "Hard Eng: the page did not load\n"
 
 
+def test_a_failed_capture_of_a_localhost_subdomain_is_not_probed(
+    tmp_path: Path,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    probed: list[object] = []
+
+    def probe(*args: object, **_: object) -> None:
+        probed.append(args)
+
+    monkeypatch.setattr(socket, "create_connection", probe)
+    stub_capture(browser, monkeypatch, failing)
+    code = capture_code(browser, tmp_path, "http://app.localhost:3000/", "sub")
+    assert code == 1
+    assert probed == []
+    assert capsys.readouterr().err == "Hard Eng: the page did not load\n"
+
+
 def test_a_capture_whose_server_answers_imports_no_address_module_and_opens_no_socket(
     tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
