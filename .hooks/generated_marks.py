@@ -179,7 +179,7 @@ def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
     top = repository_top(root)
     listed = LISTINGS.get(top) if root.resolve() == top else None
     store = None
-    if listed is not None and (pre_push_snapshot(top) or not is_ci_env()):
+    if listed is not None and not is_ci_env():
         store = count_store(top)
     blobs: dict[str, str] = {}
     known: dict[str, str] = {}
