@@ -951,7 +951,7 @@ def checked_review(
     if small:
         return None
     path = store(root, revision).with_suffix(".json")
-    if not path.is_file() and not carried(root, revision):
+    if not path.is_file() and not (path.parent.is_dir() and carried(root, revision)):
         raise ValueError(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
