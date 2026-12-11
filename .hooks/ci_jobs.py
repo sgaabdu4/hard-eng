@@ -275,6 +275,45 @@ def impact_outputs(
     return 0
 
 
+STORE_SKIP = "steps.impact.outputs.gate_store != 'kept'"
+STEP_IF = "        if: "
+
+
+def with_store_skip(text: str) -> str:
+    """Each record step, as the project has it, also skips when `impact` reports a kept gate store."""
+    from shards import RECORD_STEP, SAVE_STEP, step_end
+
+    for step in (RECORD_STEP, SAVE_STEP):
+        start = text.find(step)
+        while start >= 0:
+            body = start + len(step)
+            end = step_end(text, body)
+            text = text[:body] + step_skip(text[body:end]) + text[end:]
+            start = text.find(step, body)
+    return text
+
+
+def step_skip(lines: str) -> str:
+    """The step's lines with the kept-store skip joined to its whole condition, before any comment; a step with no condition gets the skip as its condition."""
+    rows = lines.splitlines(keepends=True)
+    at = next((i for i, row in enumerate(rows) if row.startswith(STEP_IF)), None)
+    if at is None:
+        return f"{STEP_IF}{STORE_SKIP}\n{lines}"
+    condition, mark, comment = rows[at][len(STEP_IF) :].rstrip("\n").partition(" #")
+    condition = condition.rstrip()
+    if STORE_SKIP in condition:
+        return lines
+    wrapped = condition.startswith("${{") and condition.endswith("}}")
+    inner = condition[3:-2].strip() if wrapped else condition
+    joined = (
+        f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
+    )
+    rows[at] = (
+        f"{STEP_IF}{f'${{{{ {joined} }}}}' if wrapped else joined}{mark}{comment}\n"
+    )
+    return "".join(rows)
+
+
 LINUX_RUNNER = "vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest'"
 MACOS_RUNNER = (
     "vars.CI_MACOS_RUNS_ON && fromJSON(vars.CI_MACOS_RUNS_ON) || 'macos-latest'"

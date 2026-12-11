@@ -556,7 +556,8 @@ def migrate_tool_cache(source: Path, content: str) -> str:
 
 def migrate_gate_record(source: Path, content: str) -> str:
     """Give the first check run of a generated workflow the template's record of passed gates: restored before it and saved after it, also after a failure. This is the only place that adds the two steps; a workflow with one of them, or with the old one-step record that saved only after a pass, gets both again, and a workflow with both keeps them with the kept-store skip."""
-    from shards import RECORD_STEP, SAVE_STEP, step_end, with_store_skip, without_record
+    from ci_jobs import with_store_skip
+    from shards import RECORD_STEP, SAVE_STEP, step_end, without_record
 
     template = template_text(source)
     checks = "      - name: Run required checks\n"
