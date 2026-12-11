@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import pytest
-import ui_rules
 import ui_whole
 from comments import validate_suppressions
 from conftest import commit, git, init
@@ -93,8 +92,9 @@ def test_a_proposal_row_with_a_yes_that_names_design_md_lets_the_edit_pass(
         "- Serif face: Proposal — add a serif face; yes — user, chat of 11 December",
         "- DESIGN.md serif face: In scope — A serif face is added",
         "- DESIGN.md serif face: Proposal — add a serif face; yes — the agent, my own note",
+        "- Screenshots: Proposal — add screenshots to the report; yes — user, PR reply under DESIGN.md",
     ],
-    ids=["no-yes", "no-name", "in-scope", "no-person"],
+    ids=["no-yes", "no-name", "in-scope", "no-person", "name-only-in-the-place"],
 )
 def test_a_row_that_is_not_a_recorded_yes_does_not_let_the_edit_pass(
     tmp_path: Path, row: str
@@ -149,7 +149,9 @@ def test_a_typed_colour_names_both_ways_out_in_the_quick_check(tmp_path: Path) -
     root = project(tmp_path)
     (root / "src").mkdir()
     (root / "src/Card.tsx").write_text('const c = "bg-[#123456]";\n')
-    assert "record their yes" in refused(root)
+    message = refused(root)
+    assert "record their yes" in message
+    assert "Use a colour of the theme" in message
 
 
 @pytest.mark.parametrize(
@@ -167,12 +169,6 @@ def test_a_value_in_no_token_names_both_ways_out(line: str) -> None:
     assert whole
     assert all("record their yes" in item for item in whole)
     assert all("token of the design source" in item for item in whole)
-
-
-def test_an_undefined_theme_colour_names_both_ways_out() -> None:
-    """HE-UI-SOURCE: the message of a colour that no @theme block defines also names the ask."""
-    assert "record their yes" in ui_rules.TOKEN_STEP
-    assert "existing @theme colour token" in ui_rules.TOKEN_STEP
 
 
 def test_a_follow_up_design_md_edit_is_covered_by_the_yes_of_the_branch(

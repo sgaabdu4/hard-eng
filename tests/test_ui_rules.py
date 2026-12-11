@@ -524,6 +524,8 @@ def test_undefined_tailwind_theme_token_is_refused(
     message = refused(root)
     assert f"{name}:2:" in message
     assert expected in message
+    assert "existing @theme colour token" in message
+    assert "record their yes" in message
 
 
 def test_multiline_apply_and_script_class_helper_refuse_undefined_tokens(
