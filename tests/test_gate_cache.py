@@ -893,3 +893,17 @@ def test_past_the_exclude_limit_the_include_list_counts_bytes_not_characters(
     (runner.ROOT / "a.py").write_text("A = 2\n")
     assert not semgrep.run(runner)
     assert not any(part.startswith("--include") for part in semgrep.scans[-1])
+
+
+def test_an_include_line_in_a_git_ignore_file_is_a_pattern_not_a_named_file(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    (runner.ROOT / ".gitignore").write_text(":include notes\n")
+    (runner.ROOT / "notes").write_text("one\n")
+    semgrep.sources = {**SOURCES, "notes": "one\n"}
+    assert not semgrep.run(runner)
+    (runner.ROOT / "notes").write_text("two\n")
+    semgrep.sources = {**SOURCES, "notes": "two\n"}
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert semgrep.excluded() == ["--exclude=/c.py"]
