@@ -88,6 +88,10 @@ CASES = {
         opening_rows().replace("<button", "<button disabled"),
         0,
     ),
+    "rows-in-a-disabled-fieldset-open-nothing": (
+        f"<fieldset disabled style='border:0;padding:0;margin:0'>{opening_rows()}</fieldset>",
+        0,
+    ),
     "rows-with-an-aria-disabled-button-open-nothing": (
         opening_rows().replace("<button", "<button aria-disabled='true'"),
         0,
