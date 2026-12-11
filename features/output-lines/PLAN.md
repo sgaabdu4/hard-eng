@@ -9,7 +9,7 @@ Journeys: N/A — no product user journey; these are agent tool commands.
 
 ## Sources + coverage
 
-Sources: issues #1161, #1162 and #1165, read in full; a project retro message of 11 Dec on `dependency_bump.py bump --help`
+Sources: issues #1161, #1162, #1165 and #1167, read in full
 Reviewer: N/A — two issues, read in full
 Deliverables: None
 Review declined: .hooks/challenge.py:954 a feature branch pushed by name from a main checkout, and the carry kinds other than plan-only at pre-push and ship :: the push by name gets today's refusal, as before this change; each other carry is the same deterministic step that `challenge` runs with no model call, and before this change the push refused until the agent ran `challenge` for that same record; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10)
@@ -32,7 +32,7 @@ Review declined: .hooks/plans.py:810 an explicit `Draft` or `Ready` check on a b
 - Rebuild ledger, a plan-only commit after a clean review is refused at pre-push and needs a `challenge` run that only carries the record: In scope — A plan-only commit after a clean review passes pre-push and ship with no new review round
 - Owner, 2026-12-11, on a project thread whose full check failed the JSON column rule on an audit trigger in applied migrations: "issue here": In scope — A JSON function over a trigger's whole row passes the JSON column rule, and the same function over a stored column or a key read still fails
 - Owner, 2026-12-11: "Why does package updates do a full check? We need to do the least amount of checking. Why is there independent review done in that?": In scope — A version-only bump, alone or beside a root README or changelog edit, needs no plan at push
-- Project retro, 2026-12-11: `dependency_bump.py bump --help` read `--help` as the steps file, ran a real bump and wrote a file named `--help`: In scope — `dependency_bump.py bump` with an option in place of the steps file prints the usage and bumps nothing
+- #1167, `dependency_bump.py bump --help` read `--help` as the steps file, ran a real bump and wrote a file named `--help`: In scope — `dependency_bump.py bump` with an option in place of the steps file prints the usage and bumps nothing
 
 ## Repository context
 
@@ -54,7 +54,7 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] A version-only bump, alone or beside a root README or changelog edit, needs no plan at push → `tests/test_dependency_versions.py::test_a_version_only_bump_needs_no_plan_at_push`
 - [x] A JSON function over a trigger's whole row passes the JSON column rule, and the same function over a stored column or a key read still fails → `tests/test_hot_paths.py::test_each_rule_finds_exactly_the_annotated_lines`
 - [x] A bump with a root README beside it keeps each debt schedule and owes no tenth, so a project with old findings needs no `adopt` for it → `tests/test_debt_change.py::test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth`
-- [ ] `dependency_bump.py bump` with an option in place of the steps file prints the usage and bumps nothing → `tests/test_dependency_bump.py::test_an_option_in_place_of_the_steps_file_prints_the_usage_and_bumps_nothing`
+- [x] `dependency_bump.py bump` with an option in place of the steps file prints the usage and bumps nothing → `tests/test_dependency_bump.py::test_an_option_in_place_of_the_steps_file_prints_the_usage_and_bumps_nothing`
 - [x] Nested Markdown, a rule file or a plan beside a bump keeps the plan check → `tests/test_dependency_versions.py::test_markdown_beside_a_bump_other_than_a_root_note_keeps_the_plan_check`
 - [x] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
