@@ -23,11 +23,11 @@ Deliverables: None
 - #890 cases 2 and 3, false refusals: In scope — A heredoc body or a joined comment that only mentions `gh pr edit` passes (#890 cases 2 and 3)
 - #890 hook time: In scope — The PR hook is no slower
 - #889 push runs only the secret scan: In scope — Under "ci" the push runs only the commit secret scan
-- #889 mutation report in the CI tests job: Superseded by features/ci-cache-reach — the CI tests job runs no mutation report
-- #889 `testing.md` points to the CI run: Superseded by features/ci-cache-reach — `testing.md` says to run the mutation command by hand
+- #889 mutation report in the CI tests job: In scope — features/ci-cache-reach removed it, and the CI job now runs none
+- #889 `testing.md` points to the CI run: In scope — `testing.md` says to run the mutation command by hand under `pre_push_checks: "ci"`
 - #889 local run on request: In scope — `mutation --base <ref>` still runs it locally
 - #889 timings: In scope — the local push time and the CI tests job time before and after
-- #889 no extra CI round: In scope — no job or CI round is added
+- #889 no extra CI round: In scope — adds no job or CI round
 - #890 cases go into the real-bash table test: In scope — the real-bash table tests, which run each command through bash with a `gh` function that records its calls
 - Brief build rules (failing test first, static gates, hot paths, first-party list, shard weight, rule-text readers, Complete check): In scope — The brief's build rules
 - #908 all missing items in one refusal, with the `look prepare` command: In scope — One push refusal names every missing route group
