@@ -30,7 +30,7 @@ Review declined: .hooks/challenge.py:954 .hooks/challenge_carry.py:950 .hooks/pu
 ## Repository context
 
 Owners: `.hooks/gate_schedule.py` (`run_checks`, the parallel run, and `WholeLines`, the writer it puts on stdout while gates run; no new hook file, since the session and the gate cache read each one); `.hooks/gate_runner.py` (`run_gate`, `run_settled`, `run_gates`); `.hooks/compiler_twin.py` (`reusing`); `.hooks/update_runner.py` (the update's fetch step); `.hooks/debt_change.py` (`marked_branch`); `.hooks/challenge.py` (`checked_review`, which pre-push and `ship` read); `.hooks/challenge_carry.py` (`carried`).
-Same cause: `print` writes the text and its newline in two writes, and the prints of gate threads take no lock, so another thread's write lands between them. Gate threads print from more than 10 modules (debt, reports, freshness, Semgrep, Fallow, OSV, Deno, Dart), so a lock at each print site misses the next new print.
+Same cause: `print` writes the text and its newline in two writes, and the prints of gate threads take no lock, so another thread's write lands between them. Gate threads print from more than 10 modules (debt, reports, freshness, Semgrep, Fallow, OSV, Deno, Dart), so a lock at each print site misses the next new print. The `OUTPUT` block now reads the Dart test summary before its one write, so a reader fault there would hide the log: the Dart report reader tests `type` and `result` against a set, which raises on an object value; both checks in `.hooks/dart_test_report.py` change.
 Single source: one writer on stdout while `run_checks` runs gates in threads; it holds each thread's text until its line ends and writes whole lines only, so every print in any module stays whole with no change at the print site.
 
 ## Decisions + authorization
@@ -47,6 +47,7 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
 - [x] Any line that gates running at the same time print stands on its own line, and text with no newline is kept → `tests/test_check_output_lines.py::test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines`
+- [ ] A Dart report with a raw JSON line whose `type` or `result` is an object still gives the failing test's summary → `tests/test_dart_test_report.py::test_a_raw_line_with_an_object_type_keeps_the_summary`
 - [x] A gate's `OUTPUT` header, its log and its Dart test summary reach the terminal in one write, so another gate's `CHECK` line cannot cut the Stop hook's failure summary → `tests/test_check_output_lines.py::test_a_gate_output_block_reaches_the_terminal_in_one_write`
 
 ## Baseline + execution
