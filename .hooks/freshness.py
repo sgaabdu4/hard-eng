@@ -8,6 +8,7 @@ import threading
 import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from typing import cast
 
@@ -410,8 +411,26 @@ def bun_waiting(directory: Path, recursive: bool) -> Callable[[str], bool]:
     return waiting
 
 
+def pub_solver(tool: str, directory: Path) -> Callable[[str], str]:
+    """What pub prints when it cannot resolve the upgrade of a package, or nothing when it can; one run per package."""
+
+    @cache
+    def solve(name: str) -> str:
+        done = subprocess.run(
+            [tool, *PUB_UPGRADE, name, "--dry-run"],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+        return "" if done.returncode == 0 else done.stdout + done.stderr
+
+    return solve
+
+
 def pub_waiting(
-    tool: str, directory: Path, fetch: Fetch, now: datetime
+    solve: Callable[[str], str], fetch: Fetch, now: datetime
 ) -> Callable[[str], bool]:
     """A release pub cannot resolve yet, because each pin that blocks it has only younger fixes."""
     cutoff = cutoff_moment(now)
@@ -427,16 +446,8 @@ def pub_waiting(
         )
 
     def waiting(name: str) -> bool:
-        done = subprocess.run(
-            [tool, *PUB_UPGRADE, name, "--dry-run"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=600,
-        )
-        message = done.stdout + done.stderr
-        if done.returncode == 0 or "version solving failed" not in message:
+        message = solve(name)
+        if "version solving failed" not in message:
             return False
         pins = {
             found[1]: found[2]
@@ -454,7 +465,8 @@ def freshness_waiting(gate: Gate, directory: Path) -> Waiting | None:
         recursive = "-r" in gate["command"]
         return lambda _moment: bun_waiting(directory, recursive)
     if tool in {"dart", "flutter"}:
-        return lambda moment: pub_waiting(tool, directory, fetch_json, moment)
+        solve = pub_solver(tool, directory)
+        return lambda moment: pub_waiting(solve, fetch_json, moment)
     return None
 
 

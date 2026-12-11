@@ -7,10 +7,17 @@ from pathlib import Path
 
 import pytest
 from conftest import commit, git
-from freshness import stale_dependencies, validate_freshness
+from freshness import freshness_waiting, stale_dependencies, validate_freshness
 from gate_config import JsonObject
 from project_files import keeping
-from test_freshness import PYPI, Registry, fixture, freshness_gate, moment
+from test_freshness import (
+    PUB_UPGRADE,
+    PYPI,
+    Registry,
+    fixture,
+    freshness_gate,
+    moment,
+)
 
 RECORDS = {
     PYPI + "httpx/json": fixture("pypi-httpx.json"),
@@ -221,3 +228,19 @@ def test_the_passing_summary_names_the_cutoff_that_the_verdict_used(
         "Every direct dependency is on its newest release dated at or before "
         "2026-11-05 00:00 UTC (the two-day cutoff counted from the start of the UTC day)\n"
     )
+
+
+def test_the_pub_solver_runs_once_for_a_package_that_both_cutoffs_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = tmp_path / "bin/flutter"
+    tool.parent.mkdir()
+    seen = tmp_path / "seen.txt"
+    tool.write_text(f'#!/bin/sh\necho "$@" >> {seen}\nexit 0\n')
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tool.parent}:{os.environ['PATH']}")
+    waiting = freshness_waiting(freshness_gate("flutter"), tmp_path)
+    assert waiting is not None
+    for day in ("2026-12-11", "2024-12-08"):
+        assert not waiting(moment(f"{day}T00:00:00+00:00"))("build_runner")
+    assert seen.read_text() == f"{PUB_UPGRADE} build_runner --dry-run\n"

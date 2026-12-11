@@ -15,6 +15,7 @@ from types import ModuleType
 import pytest
 from freshness import (
     freshness_waiting,
+    pub_solver,
     pub_waiting,
     stale_dependencies,
     validate_freshness,
@@ -199,7 +200,7 @@ def test_flutter_waits_while_only_a_young_release_unblocks_the_upgrade(
             PUB + "riverpod_generator": fixture("pub-riverpod_generator.json"),
         }
     )
-    waiting = partial(pub_waiting, "flutter", tmp_path, registry)
+    waiting = partial(pub_waiting, pub_solver("flutter", tmp_path), registry)
     gate = freshness_gate("flutter")
     if message == "waits":
         validate_freshness(path, gate, registry, moment(now), waiting)
