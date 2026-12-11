@@ -40,6 +40,11 @@ FOREIGN = {
         "const s = TextStyle(fontFamily: 'Fancy Display');\n",
     ),
     "google-fonts": ("lib/ui/title.dart", "final s = GoogleFonts.fancyDisplay();\n"),
+    "quoted-key": (
+        "src/Card.tsx",
+        'const s = { "fontFamily": "Fancy Display" };\n',
+    ),
+    "numeric-name": ("src/app.css", 'body { font-family: "3270 Fancy Font"; }\n'),
 }
 PASSING = {
     "design-family": ("src/app.css", 'body { font-family: "Source Serif", serif; }\n'),
@@ -75,6 +80,10 @@ PASSING = {
     "icon-font": (
         "lib/ui/icon.dart",
         "const i = IconData(0xe000, fontFamily: 'MaterialIcons');\n",
+    ),
+    "style-attribute": (
+        "src/page.html",
+        '<p style="font-family: Source Serif">Hi</p>\n',
     ),
     "token-file": ("src/theme/fonts.css", 'body { font-family: "Fancy Display"; }\n'),
     "test-file": ("src/Card.test.tsx", 'const s = { fontFamily: "Fancy Display" };\n'),
@@ -134,6 +143,36 @@ def test_a_design_md_that_names_no_family_judges_no_font(tmp_path: Path) -> None
     name, text = FOREIGN["css"]
     add(root, name, text)
     assert name in validate_suppressions(root, "HEAD")
+
+
+def test_the_design_md_values_are_read_as_yaml_reads_them(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: a comment after a family, and a quoted colour key, are not part of the name."""
+    design = (
+        "---\ncolors:\n  \"ink\": '#2B3A55'\n  paper: '#FFFFFF'\n"
+        "typography:\n  body:\n    fontFamily: Source Serif # body copy\n---\n"
+    )
+    root = project(tmp_path, {}, design)
+    add(
+        root,
+        "src/Card.tsx",
+        '<p className="text-sm text-ink/70" style={{fontFamily: "Source Serif"}}>Hi</p>;\n',
+    )
+    assert "src/Card.tsx" in validate_suppressions(root, "HEAD")
+    add(root, "src/More.tsx", '<p className="text-sm text-ink/60">Hi</p>;\n')
+    with pytest.raises(ValueError, match="3.53:1"):
+        validate_suppressions(root, "HEAD")
+
+
+def test_two_names_that_have_no_latin_letters_are_not_the_same_family(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE: a family name is compared as written when it holds no letter or digit of ASCII."""
+    root = project(tmp_path, {}, DESIGN.replace("Source Serif", "游ゴシック"))
+    add(root, "src/app.css", "body { font-family: 游ゴシック; }\n")
+    assert "src/app.css" in validate_suppressions(root, "HEAD")
+    add(root, "src/other.css", "body { font-family: メイリオ; }\n")
+    with pytest.raises(ValueError, match="メイリオ"):
+        validate_suppressions(root, "HEAD")
 
 
 def findings(tmp_path: Path, files: dict[str, str]) -> list[str]:

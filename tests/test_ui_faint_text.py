@@ -1,8 +1,11 @@
 """HE-UI-SOURCE: a see-through text colour must still read on a background of DESIGN.md."""
 
 from pathlib import Path
+from typing import Any
 
+import comments
 import pytest
+import ui_audit_rules
 import ui_whole
 from comments import validate_suppressions
 from conftest import init
@@ -23,6 +26,11 @@ FAINT = {
     "no-size-40": ('<p className="text-ink/40">Hi</p>;\n', "2.17:1", "3:1"),
     "bracket": ('<p className="text-xs text-ink/[0.4]">Hi</p>;\n', "2.17:1", "4.5:1"),
     "apply": ("p { @apply text-ink/60 text-sm; }\n", "3.53:1", "4.5:1"),
+    "two-strings": (
+        '<p className={cn("text-sm", "text-ink/60")}>Hi</p>;\n',
+        "3.53:1",
+        "4.5:1",
+    ),
 }
 READS = {
     "small-70": '<p className="text-sm text-ink/70">Hi</p>;\n',
@@ -32,7 +40,9 @@ READS = {
     "line-height": '<p className="text-ink text-sm/6">Hi</p>;\n',
     "solid": '<p className="text-sm text-ink">Hi</p>;\n',
     "size-in-another-list": '<p className="text-sm"><b className="text-ink/60">Hi</b></p>;\n',
+    "html-comment": '<!-- <p className="text-sm text-ink/40">Hi</p> -->\n',
 }
+PALE = DESIGN.replace("#2B3A55", "#999999")
 
 
 def refused(root: Path) -> str:
@@ -75,6 +85,45 @@ def test_faint_text_that_reads_on_one_design_md_background_passes(
     root = project(tmp_path, {}, NIGHT)
     add(root, "src/Card.tsx", '<p className="text-sm text-paper/60">Hi</p>;\n')
     assert "src/Card.tsx" in validate_suppressions(root, "HEAD")
+
+
+def test_a_fully_opaque_utility_is_not_faint_text(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: text-ink/100 is a solid colour, so this rule judges only a see-through value."""
+    root = project(tmp_path, {}, PALE)
+    add(root, "src/Card.tsx", '<p className="text-sm text-ink/100">Hi</p>;\n')
+    assert "src/Card.tsx" in validate_suppressions(root, "HEAD")
+
+
+def test_the_faint_text_rule_uses_the_text_that_the_token_rules_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-UI-SOURCE: a page file that the token rules already read is not opened again for the faint text rule."""
+    root = project(tmp_path, {})
+    line = '<p className="text-sm text-ink/60">Hi</p>;\n'
+    original = Path.read_text
+
+    def refusing(self: Path, *args: Any, **named: Any) -> str:
+        assert self.name != "Card.tsx"
+        return original(self, *args, **named)
+
+    monkeypatch.setattr(Path, "read_text", refusing)
+    hits = ui_audit_rules.design_hits(
+        root, {"src/Card.tsx": [(1, line)]}, {"src/Card.tsx": line}
+    )
+    assert any("3.53:1" in hit for hit in hits)
+
+
+def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
+    """HE-UI-SOURCE: only the spellings that the font rule reads send a line to the design check."""
+    assert comments.UI_TOKEN_MARK.search("const fontSize = scale.body;") is None
+    for line in (
+        "font-family: x",
+        "fontFamily: 'x'",
+        "GoogleFonts.lato()",
+        'from "next/font/google"',
+        "p-2 font-['x']",
+    ):
+        assert comments.UI_TOKEN_MARK.search(line), line
 
 
 def test_the_whole_project_check_lists_old_faint_text_lines(tmp_path: Path) -> None:
