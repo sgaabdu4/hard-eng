@@ -32,9 +32,9 @@ Review declined: .hooks/gate_times.py:116 .hooks/gate_times.py:131 pass in the t
 
 ## Acceptance + steps
 
-- [x] A gate that stops at its limit names its recent passing times and the command that runs it alone → `tests/test_gate_speed.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`: failed before the fix, passes after it.
-- [x] The Stop's failure summary keeps the note → `tests/test_gate_speed.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`: failed before review round 1's fix (the summary held only the heading), passes after it.
-- [x] The note names the command that timed out, not the configured one → `tests/test_gate_speed.py::test_a_time_out_note_names_the_command_that_timed_out`: failed before review round 1's fix (the note took no command), passes after it.
+- [x] A gate that stops at its limit names its recent passing times and the command that runs it alone → `tests/test_gate_timeouts.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`: failed before the fix, passes after it.
+- [x] The Stop's failure summary keeps the note → `tests/test_gate_timeouts.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`: failed before review round 1's fix (the summary held only the heading), passes after it.
+- [x] The note names the command that timed out, not the configured one → `tests/test_gate_timeouts.py::test_a_time_out_note_names_the_command_that_timed_out`: failed before review round 1's fix (the note took no command), passes after it.
 
 ## Baseline + execution
 
@@ -53,7 +53,7 @@ N/A — no visible UI; a command's output gains a line.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_gate_speed.py` passes. The 166 test files that read a changed module of this branch: 7,173 passed, exit 0. Semgrep with the performance rules and `p/python` on the 6 changed `.hooks` files: no finding.
+Evidence: `tests/test_gate_timeouts.py` passes. The 166 test files that read a changed module of this branch: 7,173 passed, exit 0. Semgrep with the performance rules and `p/python` on the 6 changed `.hooks` files: no finding.
 E2E: N/A — a command's printed line, proved by a test of the real `check` entry.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
