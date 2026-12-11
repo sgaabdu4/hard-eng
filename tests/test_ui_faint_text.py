@@ -186,6 +186,8 @@ def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
     ):
         assert comments.ui_candidate("src/a.tsx", line), line
     assert not comments.ui_candidate("src/a.tsx", 'from "next/font/local"')
+    swift = "Text(a).font(.custom(fontFamily, size: 16))"
+    assert not comments.ui_candidate("ios/Card.swift", swift)
 
 
 def test_the_whole_project_check_lists_old_faint_text_lines(tmp_path: Path) -> None:
