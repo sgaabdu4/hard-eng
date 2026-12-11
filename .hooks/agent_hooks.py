@@ -891,23 +891,23 @@ def checked_changes(
     )
     verified: JsonObject = {
         "base": base,
-        "files": dict(current),
+        "files": current,
         "building": building,
     }
-    saved = last_check(state)
-    if saved.get("verified") == verified:
-        return with_freshness(
-            root,
-            {
-                "systemMessage": "Hard Eng: unchanged since last passing check; not rerun."
-            },
-        )
-    failed = saved.get("failed")
-    if isinstance(failed, dict) and failed.get("verified") == verified:
-        return failed_block(
-            str(failed.get("output")),
-            "\nHard Eng: unchanged since the last failing check; not rerun.",
-        )
+    if saved := last_check(state):
+        if saved.get("verified") == verified:
+            return with_freshness(
+                root,
+                {
+                    "systemMessage": "Hard Eng: unchanged since last passing check; not rerun."
+                },
+            )
+        failed = saved.get("failed")
+        if isinstance(failed, dict) and failed.get("verified") == verified:
+            return failed_block(
+                str(failed.get("output")),
+                "\nHard Eng: unchanged since the last failing check; not rerun.",
+            )
     held, passed = lock_and_pass(root)
     if held:
         step = "check --plan-stage Ready" if building else "check"
@@ -934,7 +934,7 @@ def checked_changes(
         return with_freshness(root, passed_notice(building, notice, agent, output))
     from failures import repeat_note
 
-    if output.startswith("Failed gates: "):
+    if saved and output.startswith("Failed gates: "):
         remember(state, "failed", {"verified": verified, "output": output})
     return failed_block(output, decisions + repeat_note(root, output))
 
