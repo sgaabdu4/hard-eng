@@ -859,10 +859,10 @@ def test_a_time_out_retry_after_an_include_cut_names_only_the_late_file(
     "command",
     [
         [*SCAN[:2], "--no-git-ignore", *SCAN[2:]],
-        [SCAN[0], *SCAN[2:]],
+        [SCAN[0], "--no-git-ignore", *SCAN[2:]],
         [*SCAN[:-1], "../outside"],
     ],
-    ids=["ignored-files", "no-scan-word", "outside-target"],
+    ids=["ignored-files", "no-scan-word-ignored-files", "outside-target"],
 )
 def test_a_scan_that_reads_files_git_does_not_list_is_never_skipped(
     runner: ModuleType, semgrep: Semgrep, command: list[str]
@@ -872,6 +872,16 @@ def test_a_scan_that_reads_files_git_does_not_list_is_never_skipped(
     for _ in range(2):
         assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
     assert len(semgrep.scans) == 2
+
+
+def test_a_scan_with_no_scan_word_that_reads_only_listed_files_reuses_its_pass(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    gate: Gate = {**SECURITY, "command": [SCAN[0], *SCAN[2:]]}
+    group: Group = {"path": ".", "checks": [gate]}
+    for _ in range(2):
+        assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
+    assert len(semgrep.scans) == 1
 
 
 def test_a_config_given_with_its_short_flag_is_a_rule_source_not_a_target(
