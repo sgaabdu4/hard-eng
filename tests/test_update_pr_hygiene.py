@@ -17,7 +17,7 @@ import source_trees
 import update
 import update_pr
 import update_runner
-from conftest import add_origin, commit, default_policy, git
+from conftest import add_origin, commit, default_policy, git, init
 from test_husky_setup import husky_project
 from test_update_pr import (
     BRANCH,
@@ -201,6 +201,23 @@ def test_update_pr_no_merge_from_a_detached_base_checkout_names_the_project_comm
     assert f"git push origin origin/{BRANCH}:refs/heads/<name>" in printed
     assert remote_branch(remote) == pushed
     assert gh.calls == []
+
+
+def test_the_note_names_each_commit_once_when_an_older_update_commit_sits_among_the_project_commits(
+    tmp_path: Path,
+) -> None:
+    init(tmp_path / "project")
+    listed = [
+        ("-a1 First update", "First update", [update_runner.SOURCE_FILE]),
+        ("-b2 Add the notes page", "Add the notes page", ["notes.txt"]),
+        ("-c3 Fix the login", "Fix the login", ["login.txt"]),
+        ("-d4 Second update", "Second update", [update_runner.SOURCE_FILE]),
+        ("-e5 Fix the update", "Fix the update", ["fix.txt"]),
+    ]
+    note = update_pr.project_commit_note(tmp_path / "project", listed, BRANCH)
+    assert note is not None
+    for subject in ("Add the notes page", "Fix the login", "Fix the update"):
+        assert note.count(subject) == 1
 
 
 def fix_on_a_moved_base(target: Path, remote: Path) -> None:
