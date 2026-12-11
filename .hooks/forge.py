@@ -39,7 +39,7 @@ _GIVEN_UP: list[str] = []
 def valid_project_path(raw: str) -> str | None:
     """Validate an owner/repo or group/subgroup/project path without .git."""
     cleaned = raw.strip("/").removesuffix(".git")
-    parts = cleaned.split("/") if cleaned else []
+    parts: list[str] = cleaned.split("/") if cleaned else []
     if len(parts) < 2:
         return None
     if any(
