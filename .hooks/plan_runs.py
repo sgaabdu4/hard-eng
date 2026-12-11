@@ -339,6 +339,44 @@ def _answer_errors(
     return bad if bad and (age is None or age()) else []
 
 
+def newer_fields(
+    sections: dict[str, str],
+    status: str,
+    *,
+    legacy: bool,
+    changed: bool,
+    age: Callable[[], bool] | None,
+) -> list[str]:
+    """Old Complete plans skip Same cause; Single source and Retro bind only edited plans."""
+    errors: list[str] = []
+    context = sections.get("Repository context", "")
+    if not legacy:
+        if context.strip():
+            plans._collect(
+                errors,
+                lambda: plans.reasoned(
+                    plans.field(context, "Same cause"), "Same cause"
+                ),
+            )
+        if sections.get("Acceptance + steps", "").strip():
+            plans._collect(errors, lambda: plans.acceptance_tests(sections))
+    if not changed:
+        return errors
+    soft: list[str] = []
+    if context.strip():
+        plans._collect(soft, lambda: plans.field(context, "Single source"))
+    if status == "Complete" and sections.get("Verification", "").strip():
+        plans._collect(
+            soft,
+            lambda: plans.reasoned(
+                plans.field(sections["Verification"], "Retro"), "Retro"
+            ),
+        )
+    if soft and (age is None or age()):
+        errors.extend(soft)
+    return errors
+
+
 def active_plan_errors(
     path: Path,
     content: str,
@@ -366,7 +404,7 @@ def active_plan_errors(
         plans.readiness_errors(sections, status, legacy=legacy, age=soft, plan=path)
     )
     errors.extend(
-        plans.newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
+        newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
     errors.extend(_answer_errors(content, changed, soft))
     errors.extend(_journey_errors(path, content, changed, soft))
