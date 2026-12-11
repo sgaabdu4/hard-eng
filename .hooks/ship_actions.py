@@ -18,6 +18,7 @@ from xml.parsers.expat import ExpatError
 
 from challenge import known, shipping_note
 from gate_config import Group
+from generated_marks import ONE_COMMIT
 from merge_landing import (
     SENT,
     authorize_merge,
@@ -33,7 +34,7 @@ from process_group import (
     policy_at,
     report_gate_edits,
 )
-from project_files import TOOL_OWNER, keeping
+from project_files import keeping
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
@@ -60,7 +61,7 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tool_setup import DART_CACHE
+from tool_setup import DART_CACHE, TOOL_OWNER
 from update import freshness_notice
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -375,6 +376,7 @@ def snapshot(
                 [str(checkout.resolve()), str(root.resolve())]
             )
             environment[PUSH_REF] = ref
+            environment[ONE_COMMIT] = str(checkout.resolve())
             dart_cache = str(Path(temporary) / "dart-cache")
             environment[DART_CACHE] = dart_cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache

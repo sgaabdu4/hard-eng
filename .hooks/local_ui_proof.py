@@ -60,7 +60,7 @@ def _shipping_ui(root: Path) -> tuple[list[str], str] | None:
 
 def evidence_root(root: Path) -> Path:
     """The checkout holding local browser and look records; inside a pre-push snapshot, that is its owner."""
-    from project_files import TOOL_OWNER
+    from tool_setup import TOOL_OWNER
 
     snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
     if snapshot and owner and Path(snapshot).resolve() == root.resolve():

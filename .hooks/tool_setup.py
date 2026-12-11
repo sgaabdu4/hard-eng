@@ -19,7 +19,6 @@ from typing import IO
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group, JsonObject
-from project_files import TOOL_OWNER
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
@@ -151,6 +150,7 @@ MISE_PACKAGE = "@jdxcode/mise-{}-{}".format(
 )
 MISE_BINARY = Path("node_modules", MISE_PACKAGE, "bin/mise")
 CHECKOUT = Path(__file__).resolve().parents[1]
+TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
 DART_CACHE = "HARD_ENG_DART_CACHE"
 RESTARTED = "HARD_ENG_RESTARTED"
 VISIBLE_TEMP = Path("/tmp")
