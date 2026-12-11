@@ -235,6 +235,10 @@ def impact_outputs(
             from debt import judged_update
 
             done = not judged_update(root, base)
+    from gate_cache import STORE_VARIABLE
+
+    if os.environ.get(STORE_VARIABLE):
+        print("gate_store=kept")
     if done:
         if shard is not None and shard.isdecimal():
             from shards import mark_shard
@@ -268,10 +272,6 @@ def impact_outputs(
     print(f"apple={str(has_swift(selected)).lower()}")
     if bun := bootstrap_bun(tools):
         print(f"bun={bun}")
-    from gate_cache import STORE_VARIABLE
-
-    if os.environ.get(STORE_VARIABLE):
-        print("gate_store=kept")
     return 0
 
 
