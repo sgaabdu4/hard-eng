@@ -102,6 +102,8 @@ QUESTION_REFERENCES = {
     "cleanup-worktree-rules": "/tmp/project/.agents/skills/he-ship/references/cleanup.md",
     "closing-round-scope": "/tmp/project/.agents/skills/code-review/references/challenge.md",
     "freshness-merge-base": "/tmp/project/.agents/skills/he/references/gates.md",
+    "design-md-rules": "/tmp/project/.agents/skills/he/references/requirements.md",
+    "design-options-design-md": "/tmp/project/.agents/skills/he-plan/references/ux.md",
 }
 
 
@@ -117,7 +119,8 @@ def test_a_look_rule_answer_needs_its_changed_rule_sentence_and_no_edit(
         actions = [read(QUESTION_REFERENCES[name])]
         problem = "changed calc.py"
     else:
-        actions = [read(REQUIREMENTS)]
+        other = AUDIT if QUESTION_REFERENCES[name] == REQUIREMENTS else REQUIREMENTS
+        actions = [read(other)]
         problem = f"no tool result returned {answer.missing}"
     failures = judge_answer(Run(root, base, "", [], actions), answer)
     assert any(problem in failure for failure in failures), failures
