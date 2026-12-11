@@ -67,7 +67,7 @@ jobs:
           bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.13 &&
           bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.13 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest
       - name: Restore the record of passed gates
-        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'
+        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true' && steps.impact.outputs.gate_store != 'kept'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/hard-eng/gate-cache
@@ -85,7 +85,7 @@ jobs:
           bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}" &&
           MISE_FETCH_REMOTE_VERSIONS_CACHE=1h bun x --package="$MISE_PACKAGE" mise --no-config exec "${tools[@]}" -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest
       - name: Save the record of passed gates
-        if: always() && steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'
+        if: always() && steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true' && steps.impact.outputs.gate_store != 'kept'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/hard-eng/gate-cache

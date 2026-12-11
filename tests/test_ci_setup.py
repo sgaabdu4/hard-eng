@@ -638,6 +638,25 @@ def test_impact_reports_docs_only_before_tools(
     )
 
 
+def test_impact_names_a_kept_gate_store_so_the_workflow_skips_the_cache_steps(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (repository / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "checks": []}], "shared": []})
+    )
+    commit(repository, "configure")
+    (repository / "app.py").write_text("change\n")
+    module = load_module("impact_runner", SOURCE / ".hooks/gate_runner.py")
+    module.__dict__["ROOT"] = repository
+    assert module.impact("HEAD") == 0
+    assert "gate_store=" not in capsys.readouterr().out
+    monkeypatch.setenv("HARD_ENG_GATE_STORE", str(repository.parent / "kept"))
+    assert module.impact("HEAD") == 0
+    assert "gate_store=kept\n" in capsys.readouterr().out
+
+
 def test_impact_provisions_selected_sdks_without_yaml_and_falls_back_to_all(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

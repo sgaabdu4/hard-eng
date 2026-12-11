@@ -310,7 +310,7 @@ flowchart LR
 
 - **Merge enforcement:** Require the `hard-eng` check in GitHub rulesets or enable **Pipelines must succeed** on protected GitLab branches (`--no-verify` bypasses local hooks).
 - **Pytest CI sharding:** `"shards": 2..16` splits CI into `hard-eng-checks` (`--shard rest`), parallel `hard-eng-tests` (`--shard N`), and `hard-eng` (`--shard merge`) on GitHub Actions and GitLab CI. On GitHub Actions, shards install Dart only when their tests use Dart.
-- **Self-hosted runners:** Default to `ubuntu-latest` (and `macos-latest` for Swift). Private repos may set `CI_RUNS_ON` or `CI_MACOS_RUNS_ON`; keep both unset in public repos.
+- **Self-hosted runners:** Default to `ubuntu-latest` (and `macos-latest` for Swift). Private repos may set `CI_RUNS_ON` or `CI_MACOS_RUNS_ON`; keep both unset in public repos. A runner that sets `HARD_ENG_GATE_STORE` to a kept folder keeps the record of passed gates there, one folder per repository, so a new PR reuses earlier passes; the workflow then skips its cache steps.
 - **Swift job split:** Flutter repos with custom Swift split into `hard-eng-linux`, `hard-eng-apple` (only when Swift changes), and aggregator `hard-eng`.
 - **Caches & bootstrap:** Workflows pin Bun, reuse pre-exported `MISE_*` and `BUN_INSTALL_CACHE_DIR` caches, install Python scanners in parallel, and require `GITHUB_TOKEN` on `mise` steps.
 - **Stop-hook quick checks:** Run format, lint, types, and current-files Gitleaks (plus install/`generated` when needed). Dart analyzes changed files first and escalates on findings or config/deletion edits.

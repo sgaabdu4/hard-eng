@@ -698,6 +698,7 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
 
 RUNS = (
     "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'"
+    " && steps.impact.outputs.gate_store != 'kept'"
 )
 GATE_RECORDS = [
     (
@@ -767,6 +768,23 @@ def test_an_installed_workflow_with_the_old_record_step_gains_the_restore_and_sa
     assert older != current
     project = installed(tmp_path, older)
     assert rewritten(project, suite_config(shards)) == current
+
+
+@pytest.mark.parametrize("shards", [None, 3])
+def test_installed_record_steps_gain_the_skip_for_a_kept_store_once(
+    tmp_path: Path, shards: int | None
+) -> None:
+    current = generated(tmp_path, SOURCE, suite_config(shards))
+    older = current.replace(" && steps.impact.outputs.gate_store != 'kept'", "")
+    assert older.count("Restore the record") == current.count("Restore the record")
+    assert older != current
+    project = installed(tmp_path, older)
+    once = rewritten(project, suite_config(shards))
+    assert once == current
+    installed(tmp_path, once)
+    changes: dict[str, str] = {}
+    configure_ci(project, SOURCE, suite_config(shards), changes)
+    assert OLD_PATH not in changes
 
 
 def test_an_installed_workflow_without_the_record_gains_it_once(

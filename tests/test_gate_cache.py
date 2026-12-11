@@ -752,3 +752,37 @@ def test_past_the_exclude_limit_a_scan_with_its_own_include_scans_every_file(
         "--include=*.py"
     ]
     assert semgrep.excluded() == []
+
+
+def test_a_kept_store_folder_holds_one_folder_per_repository(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    import subprocess
+
+    import gate_cache
+
+    kept = tmp_path_factory.mktemp("kept")
+    monkeypatch.setenv("HARD_ENG_GATE_STORE", str(kept))
+
+    def origin(root: Path, url: str) -> None:
+        subprocess.run(["git", "remote", "remove", "origin"], cwd=root, check=False)
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=root, check=True)
+
+    origin(runner.ROOT, "https://github.com/owner/project.git")
+    assert not semgrep.run(runner)
+    assert not store(runner.ROOT).exists()
+    assert gate_cache.store(runner.ROOT).parent.parent == kept
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 1
+    other = tmp_path_factory.mktemp("other")
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    origin(other, "https://x-access-token:secret@github.com/owner/project.git/")
+    assert gate_cache.store(other) == gate_cache.store(runner.ROOT)
+    origin(other, "https://github.com/owner/other.git")
+    assert gate_cache.store(other).parent.parent == kept
+    assert gate_cache.store(other) != gate_cache.store(runner.ROOT)
+    subprocess.run(["git", "remote", "remove", "origin"], cwd=other, check=True)
+    assert gate_cache.store(other) == store(other)
