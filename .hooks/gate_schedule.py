@@ -28,6 +28,14 @@ PROC_CGROUP = Path("/proc/self/cgroup")
 PROC_MOUNTINFO = Path("/proc/self/mountinfo")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 MOUNTINFO_ESCAPE = re.compile(r"\\([0-7]{3})")
+OUTPUT_LOCK = threading.RLock()
+
+
+def say(line: str) -> None:
+    """One whole line of check output: `print` writes a text and its newline apart, so gates that run at once would join their lines."""
+    with OUTPUT_LOCK:
+        print(line, flush=True)
+
 
 SCAN_ROLES = frozenset(
     {
@@ -367,9 +375,7 @@ def start(
         return run
 
     def blocked(_group: Group, gate: Gate) -> bool:
-        print(
-            f"BLOCKED {gate['name']}: it reads the coverage of {source}, which failed"
-        )
+        say(f"BLOCKED {gate['name']}: it reads the coverage of {source}, which failed")
         return True
 
     return blocked
@@ -961,7 +967,7 @@ def run_checks(
                             failed = True
                             broken.add(index)
                             if ordered[index][1].get("role") == "lockfiles":
-                                print(
+                                say(
                                     "Dependency setup failed; remaining checks were not run."
                                 )
                                 return None
