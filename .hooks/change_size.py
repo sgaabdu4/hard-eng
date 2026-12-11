@@ -390,32 +390,35 @@ def _bump_candidate(name: str) -> bool:
     )
 
 
+def bump_only(root: Path, base: str, changed: set[str]) -> bool:
+    """The change moves only dependency versions or pins, judged by path first, then by content."""
+    if not changed or not all(_bump_candidate(name) for name in changed):
+        return False
+    from dependency_versions import versions_only
+
+    return versions_only(root, base, changed)
+
+
 def _bump_note(name: str) -> bool:
-    """Root Markdown beside a bump, such as a README or changelog line; a plan or a rule file keeps its own check."""
+    """Root Markdown that the size rule counts as documentation, such as a README; a plan or a rule file keeps its own check."""
     path = Path(name)
     return (
         path.parent == Path(".")
         and is_documentation(path)
         and not is_plan_path(path)
-        and not _is_protected(PurePosixPath(name))
+        and path.name not in PROTECTED_NAMES
     )
-
-
-def bump_only(root: Path, base: str, changed: set[str]) -> bool:
-    """The change moves only dependency versions or pins, judged by path first, then by content."""
-    names = {name for name in changed if not _bump_note(name)}
-    if not names or not all(_bump_candidate(name) for name in names):
-        return False
-    from dependency_versions import versions_only
-
-    return versions_only(root, base, names)
 
 
 def dependency_bump_needs_no_plan(
     root: Path, base: str | None, changed: set[str]
 ) -> bool:
-    """A change of only dependency versions or pins needs no plan, whoever made it and at any stage; every CI gate still runs on it."""
-    if base is None or not bump_only(root, base, changed):
+    """A change of only dependency versions or pins, alone or beside root documentation, needs no plan, whoever made it and at any stage; every CI gate still runs on it."""
+    if base is None or not all(
+        _bump_candidate(name) or _bump_note(name) for name in changed
+    ):
+        return False
+    if not bump_only(root, base, {name for name in changed if not _bump_note(name)}):
         return False
     print("Plan: only dependency versions or pins changed; no plan needed.")
     return True
