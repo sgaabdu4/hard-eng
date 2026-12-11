@@ -899,7 +899,9 @@ def test_past_the_exclude_limit_the_include_list_counts_bytes_not_characters(
     runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     past_the_exclude_limit(runner, semgrep, monkeypatch)
-    (runner.ROOT / ("é" * 150 + ".py")).write_text("E = 1\n")
+    folder = runner.ROOT / ("é" * 100) / ("é" * 100)
+    folder.mkdir(parents=True)
+    (folder / "e.py").write_text("E = 1\n")
     (runner.ROOT / "a.py").write_text("A = 2\n")
     assert not semgrep.run(runner)
     assert not any(part.startswith("--include") for part in semgrep.scans[-1])
