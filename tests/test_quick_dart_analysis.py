@@ -170,7 +170,7 @@ def test_a_quick_check_passes_the_dart_analysis_on_its_changed_files_alone(
     (tmp_path / "notes.md").write_text("A note.\n")
     starts([*DART, "."], quick=True)
     assert not (tmp_path / "trace").exists()
-    assert "(changed Dart files only: 0;" in capsys.readouterr().out
+    assert "PASS types-lint (changed Dart files only: 0) @" in capsys.readouterr().out
 
 
 def test_a_finding_in_a_changed_file_leaves_the_verdict_to_the_package_run(
