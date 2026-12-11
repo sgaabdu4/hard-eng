@@ -581,40 +581,6 @@ def claimed_tests(sections: dict[str, str]) -> dict[str, list[tuple[str, str]]]:
     return found
 
 
-def newer_fields(
-    sections: dict[str, str],
-    status: str,
-    *,
-    legacy: bool,
-    changed: bool,
-    age: Callable[[], bool] | None,
-) -> list[str]:
-    """Old Complete plans skip Same cause; Single source and Retro bind only edited plans."""
-    errors: list[str] = []
-    context = sections.get("Repository context", "")
-    if not legacy:
-        if context.strip():
-            _collect(
-                errors,
-                lambda: reasoned(field(context, "Same cause"), "Same cause"),
-            )
-        if sections.get("Acceptance + steps", "").strip():
-            _collect(errors, lambda: acceptance_tests(sections))
-    if not changed:
-        return errors
-    soft: list[str] = []
-    if context.strip():
-        _collect(soft, lambda: field(context, "Single source"))
-    if status == "Complete" and sections.get("Verification", "").strip():
-        _collect(
-            soft,
-            lambda: reasoned(field(sections["Verification"], "Retro"), "Retro"),
-        )
-    if soft and (age is None or age()):
-        errors.extend(soft)
-    return errors
-
-
 def validate_plan(path: Path, *, changed: bool = True) -> str:
     """Unchanged Complete plans predate later rules such as the E2E field."""
     from plan_runs import active_plan_errors
