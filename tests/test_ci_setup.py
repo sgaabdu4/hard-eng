@@ -655,6 +655,11 @@ def test_impact_names_a_kept_gate_store_so_the_workflow_skips_the_cache_steps(
     monkeypatch.setenv("HARD_ENG_GATE_STORE", str(repository.parent / "kept"))
     assert module.impact("HEAD") == 0
     assert "gate_store=kept\n" in capsys.readouterr().out
+    monkeypatch.setattr(module, "proven_elsewhere", lambda _base, **_: True)
+    assert module.impact("HEAD") == 0
+    assert {"proven=true", "gate_store=kept"} <= set(
+        capsys.readouterr().out.splitlines()
+    )
 
 
 def test_impact_provisions_selected_sdks_without_yaml_and_falls_back_to_all(
