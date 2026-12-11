@@ -52,9 +52,9 @@ UI_MARKS = (
     "colorLiteral",
 )
 UI_TOKEN_MARK = re.compile(
-    r"text-|bg-|border-|ring-|fill-|stroke-|@theme|@font-face|--text-|font-weight|@import"
+    r"text-|bg-|border-|ring-|fill-|stroke-|@theme|@font-face|--text-|font-weight|@import|font-family|font-\[|fontFamily|GoogleFonts|next/font"
 )
-UI_TOKEN_SUFFIXES = UI_SUFFIXES[:-2]
+UI_TOKEN_SUFFIXES = UI_SUFFIXES[:-1]
 TEST_ATTRIBUTE = re.compile(r"@(?:Test|Suite)\s*\(")
 DIFF_HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))?")
 WALL_SUFFIXES = (".tsx", ".jsx", "hard-eng.gates.json")

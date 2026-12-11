@@ -589,7 +589,7 @@ def design_weight_findings(
     return seen
 
 
-def audit_findings(
+def weight_findings(
     root: Path,
     candidates: dict[str, list[tuple[int, str]]],
     css_entries: list[str] | None,
@@ -627,3 +627,44 @@ def audit_findings(
         for package in sorted(packages)
         for hit in design_weight_findings(root, package, css_entries, changed)
     ]
+
+
+DESIGN_MARKS = ("font-family", "font-[", "fontFamily", "GoogleFonts", "next/font")
+
+
+def design_hits(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> list[str]:
+    """The font and faint text findings of the added lines against DESIGN.md; the module that reads DESIGN.md loads only for a line that names a font or a see-through text colour."""
+    from ui_rules import UNOWNED
+
+    marked = {
+        name: {number for number, text in lines}
+        for name, lines in candidates.items()
+        if not name.startswith(UNOWNED)
+        and not is_test_path(PurePosixPath(name))
+        and any(mark in text for _, text in lines for mark in DESIGN_MARKS)
+    }
+    design_file = root / "DESIGN.md"
+    if not marked or not design_file.is_file():
+        return []
+    from ui_design_rules import file_findings, read_design
+
+    design = read_design(design_file.read_text(errors="replace"))
+    found = {
+        name: file_findings(
+            name, (root / name).read_text(errors="replace"), design, numbers
+        )
+        for name, numbers in marked.items()
+        if design is not None and (root / name).is_file()
+    }
+    skipped = generated_sources(root, [name for name, hits in found.items() if hits])
+    return [hit for name, hits in found.items() if name not in skipped for hit in hits]
+
+
+def audit_findings(
+    root: Path,
+    candidates: dict[str, list[tuple[int, str]]],
+    css_entries: list[str] | None,
+) -> list[str]:
+    return design_hits(root, candidates) + weight_findings(
+        root, candidates, css_entries
+    )
