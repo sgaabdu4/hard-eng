@@ -134,7 +134,14 @@ def test_an_update_names_the_branch_whose_pr_records_its_mark(
 ) -> None:
     if named == "integration":
         shipping = {**default_policy(), "base": named}
-        gates = {"version": 1, "shared": [], "packages": [], "shipping": shipping}
+        shared: list[Gate] = []
+        packages: list[Group] = []
+        gates = {
+            "version": 1,
+            "shared": shared,
+            "packages": packages,
+            "shipping": shipping,
+        }
         (project / "hard-eng.gates.json").write_text(json.dumps(gates))
         commit(project, "The default branch ships to integration")
     if named != "main":
