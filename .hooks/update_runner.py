@@ -462,7 +462,7 @@ def lookup_failure(
 
 
 def update_base(root: Path) -> str:
-    from shipping import default_branch_base
+    from debt_change import default_branch_base
 
     if base := default_branch_base(root):
         return base

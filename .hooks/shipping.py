@@ -425,23 +425,6 @@ def pushed_policy(root: Path, revision: str) -> ShippingPolicy:
     return policy
 
 
-def committed_base(root: Path, revision: str) -> str:
-    """The shipping base that the gates file committed at `revision` names; empty when it holds no usable policy."""
-    try:
-        with reading_newer_policy_keys():
-            return pushed_policy(root, revision)["base"]
-    except ShippingError:
-        return ""
-
-
-def default_branch_base(root: Path) -> str:
-    """The shipping base that the default branch's committed gates file names, read from this clone's `origin/<default branch>` with no network call, never from the working tree; empty when the clone saw no default branch or that file holds no policy."""
-    from plans import origin_default
-
-    default = origin_default(root)
-    return committed_base(root, f"origin/{default}") if default else ""
-
-
 def _pull(root: Path, owner: str, name: str, number: int) -> _PullRequest:
     endpoint = f"repos/{owner}/{name}/pulls/{number}"
     value = _json(gh(root, "api", endpoint), "PR query")

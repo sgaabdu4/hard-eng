@@ -85,10 +85,28 @@ def ancestor(root: Path, commit: str, base: str) -> bool:
     ).returncode
 
 
+def committed_base(root: Path, revision: str) -> str:
+    """The shipping base that the gates file committed at `revision` names; empty when it holds no usable policy."""
+    from shipping import ShippingError, pushed_policy, reading_newer_policy_keys
+
+    try:
+        with reading_newer_policy_keys():
+            return pushed_policy(root, revision)["base"]
+    except ShippingError:
+        return ""
+
+
+def default_branch_base(root: Path) -> str:
+    """The shipping base that the default branch's committed gates file names, read from this clone's `origin/<default branch>` with no network call, never from the working tree; empty when the clone saw no default branch or that file holds no policy."""
+    from plans import origin_default
+
+    default = origin_default(root)
+    return committed_base(root, f"origin/{default}") if default else ""
+
+
 def marked_branch(root: Path) -> str:
     """The branch whose PR records an update's waiting mark: the shipping base the updater opens its PR into, else the remote's default branch as this clone last saw it; the plan step makes no network call."""
     from plans import origin_default
-    from shipping import default_branch_base
 
     return default_branch_base(root) or origin_default(root) or "main"
 
@@ -102,7 +120,6 @@ def foreign(root: Path, base: str, record: Record | None) -> bool:
     if record is None or not record.pending:
         return False
     from project_files import keep
-    from shipping import committed_base
 
     named = keep(
         "references",
