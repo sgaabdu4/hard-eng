@@ -319,7 +319,7 @@ def pushes_to_fetch_url(root: Path) -> bool:
 
 
 def generated_commits(lines: list[str]) -> list[tuple[str, str, list[str]]]:
-    """Each commit's hash, subject and changed files from one `git log --name-only` listing."""
+    """Each commit's first field (a hash, or a marked short hash and subject), subject and changed files from one `git log --format=%x01<first>%x1f%s --name-only` listing."""
     commits = []
     for chunk in "\n".join(lines).split("\x01")[1:]:
         header, _, names = chunk.partition("\n")
@@ -364,16 +364,6 @@ def refusal(commits: list[tuple[str, str]]) -> str:
     )
 
 
-def listed_commits(lines: list[str]) -> list[tuple[str, str, list[str]]]:
-    """Each commit's first and second fields and changed files from one `git log --format=%x01<first>%x1f%s --name-only` listing."""
-    commits = []
-    for chunk in "\n".join(lines).split("\x01")[1:]:
-        header, _, names = chunk.partition("\n")
-        first, _, subject = header.partition("\x1f")
-        commits.append((first, subject, names.splitlines()))
-    return commits
-
-
 def generated(subject: str, files: list[str]) -> bool:
     """A commit that the update writes: the one that moves the release marker, or the repair."""
     return SOURCE_FILE in files or subject == REPAIR_SUBJECT
@@ -394,7 +384,7 @@ def branch_commits(
         "--name-only",
         f"{tip}...{branch}",
     )
-    return listed_commits(listing or [])
+    return generated_commits(listing or [])
 
 
 def project_commits(commits: list[tuple[str, str, list[str]]]) -> list[str]:
