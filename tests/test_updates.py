@@ -483,20 +483,9 @@ def test_supported_update_migrates_custom_workflow_pins(
         expected.replace(
             "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
             "fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5",
-        )
-        .replace(
+        ).replace(
             "703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0",
             "c9883cc79df532ad1a7b81bf9ab944ceb090d65c # v2.0.0",
-        )
-        .replace(
-            expected[expected.index("on:\n") : expected.index("\n\npermissions:") + 1],
-            "on:\n  push:\n    branches-ignore:\n      - 'feature/**'\n  pull_request:\n",
-            1,
-        )
-        .replace(
-            "${{ inputs.base_sha || github.event.pull_request.base.sha",
-            "${{ github.event.pull_request.base.sha",
-            1,
         )
     )
     config_path = target / "hard-eng.gates.json"
