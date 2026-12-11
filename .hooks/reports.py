@@ -77,16 +77,6 @@ def dart_test_failure(
     return None
 
 
-def emit_dart_test_failure(
-    result: subprocess.CompletedProcess[bytes] | None,
-    tests: bool,
-    kind: str,
-    path: Path | None,
-) -> None:
-    if summary := dart_test_failure(result, tests, kind, path):
-        print(summary)
-
-
 def quick_groups(
     root: Path,
     groups: list[Group],
