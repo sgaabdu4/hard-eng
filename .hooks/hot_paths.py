@@ -282,11 +282,12 @@ def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present 
 
 
 def reads_unlisted(directory: Path, names: list[str], command: list[str]) -> bool:
-    """Whether the scan may read a file that Git does not list in the folder: its arguments follow no `scan` word, it scans ignored files, reaches outside the folder or names a target that Git does not list."""
-    found = _semgrep_scan_args(command, directory)
+    """Whether the scan may read a file that Git does not list in the folder: its Semgrep call is not found, it scans ignored files, reaches outside the folder or names a target that Git does not list."""
+    start = gate_schedule.semgrep_args_start(command)
+    found = _semgrep_args(command[start:] if start else [], directory)
     base = directory.resolve()
     return (
-        not _semgrep_scan_index(command)
+        not start
         or found.no_git_ignore
         or any(
             not (base / target).resolve().is_relative_to(base)
@@ -595,13 +596,16 @@ def _parse_max_target_bytes(value: str) -> float | None:
 
 def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
     start = _semgrep_scan_index(command)
+    return _semgrep_args(command[start + 1 :] if start else [], directory)
+
+
+def _semgrep_args(args: list[str], directory: Path) -> _SemgrepArgs:
     configs: set[str] = set()
     targets: list[str] = []
     excluded_rules: set[str] = set()
     narrowed = False
     max_target_bytes: float | None = float(SEMGREP_DEFAULT_MAX_TARGET_BYTES)
     no_git_ignore = False
-    args = command[start + 1 :] if start else []
     index = 0
     while index < len(args):
         part = args[index]
