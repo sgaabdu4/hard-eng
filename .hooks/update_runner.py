@@ -462,11 +462,10 @@ def lookup_failure(
 
 
 def update_base(root: Path) -> str:
-    from debt_change import committed_base, recorded_default
-    from plans import origin_default
+    from debt_change import default_branch_base, recorded_default
 
-    if seen := origin_default(root):
-        return committed_base(root, f"origin/{seen}") or seen
+    if base := default_branch_base(root):
+        return base
     if (
         subprocess.run(
             ["git", "remote", "get-url", "origin"],
