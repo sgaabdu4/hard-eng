@@ -890,21 +890,17 @@ def check_command(args: "Namespace") -> int:
 
         return commit_secrets_check(ROOT, args.base)
     drop_git_location()
-    try:
-        return check(
-            base=args.base,
-            plan_stage=args.plan_stage,
-            dependents=not args.without_dependents,
-            related_tests=args.related_tests,
-            quick=args.quick or args.static,
-            languages=language_filter(args),
-            shard=args.shard,
-            static=args.static,
-            full=args.full,
-        )
-    finally:
-        if note := problem_note(ROOT):
-            print(note, end="", flush=True)
+    return check(
+        base=args.base,
+        plan_stage=args.plan_stage,
+        dependents=not args.without_dependents,
+        related_tests=args.related_tests,
+        quick=args.quick or args.static,
+        languages=language_filter(args),
+        shard=args.shard,
+        static=args.static,
+        full=args.full,
+    )
 
 
 def main() -> int:
@@ -984,3 +980,10 @@ def run() -> None:
     ) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         raise SystemExit(1) from error
+    finally:
+        if (
+            sys.argv[1:2] == ["check"]
+            and "--commit-secrets" not in sys.argv
+            and (note := problem_note(ROOT))
+        ):
+            print(note, end="", flush=True)
