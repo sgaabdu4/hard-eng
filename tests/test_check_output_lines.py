@@ -44,6 +44,34 @@ def test_gates_that_run_at_once_print_each_status_on_its_own_line(
     )
 
 
+class Writes(io.StringIO):
+    """A terminal that keeps each write call apart."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+
+    @override
+    def write(self, text: str) -> int:
+        self.calls.append(text)
+        return super().write(text)
+
+
+def test_a_gate_output_block_reaches_the_terminal_in_one_write(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checks: list[Gate] = [
+        {"name": "noisy", "command": [sys.executable, "-c", "print('boom')"]}
+    ]
+    configure(tmp_path, [dict(check) for check in checks])
+    shown = Writes()
+    monkeypatch.setattr(sys, "stdout", shown)
+    runner.run_gates([{"path": ".", "checks": checks}], 60, None)
+    assert [call for call in shown.calls if "OUTPUT " in call] == [
+        "OUTPUT ./noisy\nboom\n"
+    ]
+
+
 def test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
