@@ -262,6 +262,12 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
             )
+        elif changed := sorted(changed_gate_keys(root, base)):
+            from update_runner import UPDATE_BRANCH
+
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed, since an older `update-pr` pushed it with no record step; in the worktree of {UPDATE_BRANCH}, run {UPDATE_ADOPT}, commit {DEBT_FILE}, then run `python3 .hooks/hard-eng.py update-pr` there"
+            )
     else:
         hop = marked_update(root, base)
         held = start
