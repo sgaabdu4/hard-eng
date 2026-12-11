@@ -33,9 +33,9 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 
 ## Acceptance + steps
 
-- [ ] Gates that run at the same time print each status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
-- [ ] An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base → `tests/test_update_base.py::test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base`
-- [ ] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
+- [x] Gates that run at the same time print each status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
+- [x] An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base → `tests/test_update_base.py::test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base`
+- [x] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
 
 ## Baseline + execution
 
