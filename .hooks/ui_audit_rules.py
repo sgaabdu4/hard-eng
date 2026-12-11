@@ -629,20 +629,6 @@ def weight_findings(
     ]
 
 
-FONT_SUFFIXES = (
-    ".css",
-    ".scss",
-    ".less",
-    ".html",
-    ".vue",
-    ".svelte",
-    ".astro",
-    ".jsx",
-    ".tsx",
-    ".js",
-    ".ts",
-    ".dart",
-)
 GENERIC = frozenset(
     (
         "serif",
@@ -667,29 +653,29 @@ GENERIC = frozenset(
         "revert",
     )
 )
-ICON_FONT = re.compile(r"icon|symbols|awesome", re.IGNORECASE)
-FAMILY_LINE = re.compile(r"^\s+fontFamily:\s*(.+?)\s*$")
-GROUP_LINE = re.compile(r"^([\w-]+):")
-ENTRY_LINE = re.compile(r"^\s+([\w-]+):\s*(.+?)\s*$")
-CSS_FAMILY = re.compile(r"(?<![\w-])font-family\s*:\s*([^;{}\n]+)")
-SCRIPT_FAMILY = re.compile(r"""\bfontFamily\s*:\s*(['"`])([^'"`\n]+)\1""")
-NEXT_FONT = re.compile(
-    r"""import\s*\{([^}]*)\}\s*from\s*['"]next/font/google['"]""", re.DOTALL
+ICON_FONT = r"(?i)icon|symbols|awesome"
+FAMILY_LINE = r"^\s+fontFamily:\s*(.+?)\s*$"
+GROUP_LINE = r"^([\w-]+):"
+ENTRY_LINE = r"""^\s+["']?([\w-]+)["']?:\s*(.+?)\s*$"""
+CSS_FAMILY = (
+    r"""(?<![\w-])font-family\s*:\s*([^;{}"'<>\n]+|"[^"\n]*"|'[^'\n]*'[^;{}"'<>\n]*)"""
 )
-ARBITRARY_FONT = re.compile(r"(?<![\w-])font-\[([^\]\s]+)\]")
-GOOGLE_FONT = re.compile(r"\bGoogleFonts\.(\w+)\(")
-GOOGLE_NAMED = re.compile(r"""\bGoogleFonts\.getFont\(\s*['"]([^'"]+)['"]""")
+SCRIPT_FAMILY = r"""\b["']?fontFamily["']?\s*:\s*(['"`])([^'"`\n]+)\1"""
+NEXT_FONT = r"""import\s*\{([^}]*)\}\s*from\s*['"]next/font/google['"]"""
+ARBITRARY_FONT = r"(?<![\w-])font-\[([^\]\s]+)\]"
+GOOGLE_FONT = r"\bGoogleFonts\.(\w+)\("
+GOOGLE_NAMED = r"""\bGoogleFonts\.getFont\(\s*['"]([^'"]+)['"]"""
 GOOGLE_SETTINGS = frozenset(
     ("config", "asMap", "pendingFonts", "getFont", "getTextTheme", "families")
 )
-CAMEL_WORDS = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
-FAINT_TEXT = re.compile(
+CAMEL_WORDS = r"(?<=[a-z0-9])(?=[A-Z])"
+FAINT_TEXT = (
     r"(?<![\w/-])text-([a-z][a-z0-9-]*)/(\d+(?:\.\d+)?|\[\d*\.?\d+%?\])(?![\w%.-])"
 )
-TEXT_SIZE = re.compile(r"(?:xs|sm|base|lg|xl|\dxl)")
+TEXT_SIZE = r"(?:xs|sm|base|lg|xl|\dxl)"
 SMALL_TEXT = frozenset(("text-xs", "text-sm", "text-base"))
-CLASS_WORD = re.compile(r"[\w:/.\[\]%-]+")
-STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n])*)\1""")
+CLASS_WORD = r"[\w:/.\[\]%-]+"
+STRING = r"""(["'`])((?:\\.|(?!\1)[^\\\n])*)\1"""
 WAY_OUT = (
     "Use a font or colour that DESIGN.md already holds, or ask the person "
     "and record their yes in a plan row first (a DESIGN.md change)"
@@ -713,18 +699,25 @@ def read_design(text: str | None) -> Design | None:
     colours: dict[str, str] = {}
     group = ""
     for line in front[1].splitlines():
-        if top := GROUP_LINE.match(line):
+        if top := re.match(GROUP_LINE, line):
             group = top[1]
-        elif family := FAMILY_LINE.match(line):
+        elif family := re.match(FAMILY_LINE, line):
             families |= {
-                plain_name(first_family(part))
-                for part in family[1].strip("\"'").split(",")
+                name_key(first_family(part))
+                for part in family[1].partition(" #")[0].strip("\"'").split(",")
             }
-        elif group == "colors" and (entry := ENTRY_LINE.match(line)):
+        elif group == "colors" and (entry := re.match(ENTRY_LINE, line)):
             solid = [value for value in colours_in(entry[2]) if value.endswith("ff")]
             if solid:
                 colours[plain_name(entry[1])] = solid[0][:6]
     return Design(frozenset(families - GENERIC), colours)
+
+
+def name_key(name: str) -> str:
+    """A family name as the ASCII letters and digits of it; a name that has none is compared as written."""
+    from ui_tokens import plain_name
+
+    return plain_name(name) or name.strip().lower()
 
 
 def luminance(colour: tuple[float, ...]) -> float:
@@ -757,7 +750,11 @@ def blanked(text: str) -> str:
     """The text with each comment cut out and its line breaks kept, so a line number stays true."""
     from ui_exempt import COMMENT
 
-    return COMMENT.sub(lambda hit: hit["string"] or "\n" * hit[0].count("\n"), text)
+    return re.sub(
+        r"<!--[\s\S]*?-->",
+        lambda hit: "\n" * hit[0].count("\n"),
+        COMMENT.sub(lambda hit: hit["string"] or "\n" * hit[0].count("\n"), text),
+    )
 
 
 def family_hits(code: str) -> list[tuple[int, str]]:
@@ -765,33 +762,33 @@ def family_hits(code: str) -> list[tuple[int, str]]:
 
     found = [
         (line_of(code, hit.start()), first_family(hit[1].partition("!")[0]))
-        for hit in CSS_FAMILY.finditer(code)
+        for hit in re.finditer(CSS_FAMILY, code)
     ]
     found += [
         (line_of(code, hit.start()), first_family(hit[2]))
-        for hit in SCRIPT_FAMILY.finditer(code)
+        for hit in re.finditer(SCRIPT_FAMILY, code)
         if "${" not in hit[2]
     ]
-    for hit in NEXT_FONT.finditer(code):
+    for hit in re.finditer(NEXT_FONT, code, re.DOTALL):
         for part in hit[1].split(","):
             name = part.strip().split(" as ")[0].strip()
             if name and not name.startswith("type "):
                 found.append((line_of(code, hit.start()), name.replace("_", " ")))
-    for hit in ARBITRARY_FONT.finditer(code):
+    for hit in re.finditer(ARBITRARY_FONT, code):
         value = hit[1].removeprefix("family-name:")
         if ":" not in value and not value.startswith(("var(", "theme(")):
             found.append(
                 (line_of(code, hit.start()), first_family(value.replace("_", " ")))
             )
-    for hit in GOOGLE_FONT.finditer(code):
+    for hit in re.finditer(GOOGLE_FONT, code):
         name = hit[1].removesuffix("TextTheme")
         if hit[1] not in GOOGLE_SETTINGS:
-            words = CAMEL_WORDS.split(name)
+            words = re.split(CAMEL_WORDS, name)
             found.append(
                 (line_of(code, hit.start()), " ".join(w.capitalize() for w in words))
             )
     found += [
-        (line_of(code, hit.start()), hit[1]) for hit in GOOGLE_NAMED.finditer(code)
+        (line_of(code, hit.start()), hit[1]) for hit in re.finditer(GOOGLE_NAMED, code)
     ]
     return found
 
@@ -799,26 +796,35 @@ def family_hits(code: str) -> list[tuple[int, str]]:
 def font_findings(
     name: str, code: str, design: Design, lines: set[int] | None
 ) -> list[str]:
-    from ui_tokens import plain_name
-
     return [
         f"{name}:{number}: font family {family} is not in DESIGN.md. {WAY_OUT}"
         for number, family in family_hits(code)
         if (lines is None or number in lines)
         and family
         and not family.startswith(("var(", "env(", "theme(", "$"))
-        and not family[0].isdigit()
-        and not ICON_FONT.search(family)
-        and (key := plain_name(family)) not in GENERIC
+        and not family.isdigit()
+        and not re.search(ICON_FONT, family)
+        and (key := name_key(family)) not in GENERIC
         and key not in design.families
     ]
 
 
 def class_list(line: str, at: int) -> str:
-    """The quoted text of the line that holds the position; outside a quote (an `@apply` line) the whole line."""
-    return next(
-        (hit[2] for hit in STRING.finditer(line) if hit.start() <= at < hit.end()), line
-    )
+    """The quoted text of the line that holds the position, with the quotes of the same call (`cn("a", "b")`); outside a quote (an `@apply` line) the whole line."""
+    found = list(re.finditer(STRING, line))
+    here = next((i for i, hit in enumerate(found) if hit.start() <= at < hit.end()), -1)
+    if here < 0:
+        return line
+    low = high = here
+    while low and joined(line, found[low - 1], found[low]):
+        low -= 1
+    while high + 1 < len(found) and joined(line, found[high], found[high + 1]):
+        high += 1
+    return " ".join(hit[2] for hit in found[low : high + 1])
+
+
+def joined(line: str, before: re.Match[str], after: re.Match[str]) -> bool:
+    return not re.search(r"[<>{}]|\w\s*=(?!=)", line[before.end() : after.start()])
 
 
 def alpha_of(amount: str) -> float:
@@ -841,12 +847,16 @@ def faint_findings(
             continue
         if lines is not None and number not in lines:
             continue
-        for hit in FAINT_TEXT.finditer(line):
+        for hit in re.finditer(FAINT_TEXT, line):
             token = plain_name(hit[1])
             alpha = alpha_of(hit[2])
-            if TEXT_SIZE.fullmatch(hit[1]) or token not in design.colours or alpha > 1:
+            if (
+                re.fullmatch(TEXT_SIZE, hit[1])
+                or token not in design.colours
+                or alpha >= 1
+            ):
                 continue
-            classes = CLASS_WORD.findall(class_list(line, hit.start()))
+            classes = re.findall(CLASS_WORD, class_list(line, hit.start()))
             small = any(
                 word.rsplit(":", 1)[-1].split("/")[0] in SMALL_TEXT for word in classes
             )
@@ -875,9 +885,10 @@ def design_file_findings(
     """The font and faint text findings of one UI file; `lines` limits them to the added lines."""
     from ui_exempt import exemption
     from ui_rules import is_theme_path
+    from ui_tokens import TOKEN_READER_SUFFIXES
 
     if (
-        not name.endswith(FONT_SUFFIXES)
+        not name.endswith(TOKEN_READER_SUFFIXES)
         or is_theme_path(name)
         or exemption(name, text) in ("pdf", "email")
     ):
@@ -903,8 +914,10 @@ def whole_design_findings(
 DESIGN_MARKS = ("font-family", "font-[", "fontFamily", "GoogleFonts", "next/font")
 
 
-def design_hits(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> list[str]:
-    """The font and faint text findings of the added lines against DESIGN.md; the module that reads DESIGN.md loads only for a line that names a font or a see-through text colour."""
+def design_hits(
+    root: Path, candidates: dict[str, list[tuple[int, str]]], texts: dict[str, str]
+) -> list[str]:
+    """The font and faint text findings of the added lines against DESIGN.md; a file that the token rules already read is not opened again."""
     from ui_rules import UNOWNED
 
     marked = {
@@ -923,10 +936,13 @@ def design_hits(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> lis
     design = read_design(design_file.read_text(errors="replace"))
     found = {
         name: design_file_findings(
-            name, (root / name).read_text(errors="replace"), design, numbers
+            name,
+            texts[name] if name in texts else (root / name).read_text(errors="replace"),
+            design,
+            numbers,
         )
         for name, numbers in marked.items()
-        if design is not None and (root / name).is_file()
+        if design is not None and (name in texts or (root / name).is_file())
     }
     skipped = generated_sources(root, [name for name, hits in found.items() if hits])
     return [hit for name, hits in found.items() if name not in skipped for hit in hits]
@@ -936,7 +952,8 @@ def audit_findings(
     root: Path,
     candidates: dict[str, list[tuple[int, str]]],
     css_entries: list[str] | None,
+    texts: dict[str, str],
 ) -> list[str]:
-    return design_hits(root, candidates) + weight_findings(
+    return design_hits(root, candidates, texts) + weight_findings(
         root, candidates, css_entries
     )

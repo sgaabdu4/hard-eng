@@ -92,8 +92,9 @@ COLOUR_STEP = (
     "A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first"
 )
 PALETTE_STEP = (
-    "Tailwind's default palette is not a project token: define the project's own colours "
-    "in the theme block, drop the defaults with `@theme { --color-*: initial; }`, "
+    "Tailwind's default palette is not a project token: use a token of the design source. "
+    "A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first, "
+    "then define it in the theme block, drop the defaults with `@theme { --color-*: initial; }`, "
     "and use those names"
 )
 SIZE_STEP = (
