@@ -653,29 +653,30 @@ GENERIC = frozenset(
         "revert",
     )
 )
-ICON_FONT = r"(?i)icon|symbols|awesome"
-FAMILY_LINE = r"^\s+fontFamily:\s*(.+?)\s*$"
-GROUP_LINE = r"^([\w-]+):"
-ENTRY_LINE = r"""^\s+["']?([\w-]+)["']?:\s*(.+?)\s*$"""
-CSS_FAMILY = (
+CSS_FAMILY = re.compile(
     r"""(?<![\w-])font-family\s*:\s*([^;{}"'<>\n]+|"[^"\n]*"|'[^'\n]*'[^;{}"'<>\n]*)"""
 )
-SCRIPT_FAMILY = r"""\b["']?fontFamily["']?\s*:\s*(['"`])([^'"`\n]+)\1"""
-NEXT_FONT = r"""import\s*\{([^}]*)\}\s*from\s*['"]next/font/google['"]"""
-ARBITRARY_FONT = r"(?<![\w-])font-\[([^\]\s]+)\]"
-GOOGLE_FONT = r"\bGoogleFonts\.(\w+)\("
-GOOGLE_NAMED = r"""\bGoogleFonts\.getFont\(\s*['"]([^'"]+)['"]"""
+SCRIPT_FAMILY = re.compile(r"""\b["']?fontFamily["']?\s*:\s*(['"`])([^'"`\n]+)\1""")
+NEXT_FONT = re.compile(
+    r"""import\s*\{([^}]*)\}\s*from\s*['"]next/font/google['"]""", re.DOTALL
+)
+ARBITRARY_FONT = re.compile(r"(?<![\w-])font-\[([^\]\s]+)\]")
+GOOGLE_FONT = re.compile(r"\bGoogleFonts\.(\w+)\(")
+GOOGLE_NAMED = re.compile(r"""\bGoogleFonts\.getFont\(\s*['"]([^'"]+)['"]""")
 GOOGLE_SETTINGS = frozenset(
     ("config", "asMap", "pendingFonts", "getFont", "getTextTheme", "families")
 )
-CAMEL_WORDS = r"(?<=[a-z0-9])(?=[A-Z])"
-FAINT_TEXT = (
+CAMEL_WORDS = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+FAINT_TEXT = re.compile(
     r"(?<![\w/-])text-([a-z][a-z0-9-]*)/(\d+(?:\.\d+)?|\[\d*\.?\d+%?\])(?![\w%.-])"
 )
-TEXT_SIZE = r"(?:xs|sm|base|lg|xl|\dxl)"
+FAINT_MARK = re.compile(r"text-[a-z][\w-]*/[\d\[]")
+TEXT_SIZES = frozenset(("xs", "sm", "base", "lg", "xl", *(f"{n}xl" for n in range(10))))
 SMALL_TEXT = frozenset(("text-xs", "text-sm", "text-base"))
-CLASS_WORD = r"[\w:/.\[\]%-]+"
-STRING = r"""(["'`])((?:\\.|(?!\1)[^\\\n])*)\1"""
+CLASS_WORD = re.compile(r"[\w:/.\[\]%-]+")
+STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n])*)\1""")
+HTML_COMMENT = re.compile(r"<!--[\s\S]*?-->")
+JOIN_BREAK = re.compile(r"[<>]|\w\s*=(?!=)")
 WAY_OUT = (
     "Use a font or colour that DESIGN.md already holds, or ask the person "
     "and record their yes in a plan row first (a DESIGN.md change)"
@@ -699,18 +700,27 @@ def read_design(text: str | None) -> Design | None:
     colours: dict[str, str] = {}
     group = ""
     for line in front[1].splitlines():
-        if top := re.match(GROUP_LINE, line):
-            group = top[1]
-        elif family := re.match(FAMILY_LINE, line):
+        key, colon, value = line.strip().partition(":")
+        key, value = key.strip("\"'"), value.strip()
+        if not colon or key.startswith("#"):
+            continue
+        if line[:1] not in (" ", "\t"):
+            group = key
+        elif key == "fontFamily" and value:
             families |= {
                 name_key(first_family(part))
-                for part in family[1].partition(" #")[0].strip("\"'").split(",")
+                for part in value.partition(" #")[0].strip("\"'").split(",")
             }
-        elif group == "colors" and (entry := re.match(ENTRY_LINE, line)):
-            solid = [value for value in colours_in(entry[2]) if value.endswith("ff")]
+        elif group == "colors" and value:
+            solid = [hue for hue in colours_in(value) if hue.endswith("ff")]
             if solid:
-                colours[plain_name(entry[1])] = solid[0][:6]
+                colours[plain_name(key)] = solid[0][:6]
     return Design(frozenset(families - GENERIC), colours)
+
+
+def is_icon_font(family: str) -> bool:
+    lower = family.lower()
+    return "icon" in lower or "symbols" in lower or "awesome" in lower
 
 
 def name_key(name: str) -> str:
@@ -748,8 +758,7 @@ def blanked(text: str) -> str:
     """The text with each comment cut out and its line breaks kept, so a line number stays true."""
     from ui_exempt import COMMENT
 
-    return re.sub(
-        r"<!--[\s\S]*?-->",
+    return HTML_COMMENT.sub(
         lambda hit: "\n" * hit[0].count("\n"),
         COMMENT.sub(lambda hit: hit["string"] or "\n" * hit[0].count("\n"), text),
     )
@@ -760,19 +769,19 @@ def family_hits(code: str) -> list[tuple[int, str]]:
 
     found = [
         (line_of(code, hit.start()), first_family(hit[1].partition("!")[0]))
-        for hit in re.finditer(CSS_FAMILY, code)
+        for hit in CSS_FAMILY.finditer(code)
     ]
     found += [
         (line_of(code, hit.start()), first_family(hit[2]))
-        for hit in re.finditer(SCRIPT_FAMILY, code)
+        for hit in SCRIPT_FAMILY.finditer(code)
         if "${" not in hit[2]
     ]
-    for hit in re.finditer(NEXT_FONT, code, re.DOTALL):
+    for hit in NEXT_FONT.finditer(code):
         for part in hit[1].split(","):
             name = part.strip().split(" as ")[0].strip()
             if name and not name.startswith("type "):
                 found.append((line_of(code, hit.start()), name.replace("_", " ")))
-    for hit in re.finditer(ARBITRARY_FONT, code):
+    for hit in ARBITRARY_FONT.finditer(code):
         value = hit[1].removeprefix("family-name:")
         if (
             ":" not in value
@@ -782,15 +791,15 @@ def family_hits(code: str) -> list[tuple[int, str]]:
             found.append(
                 (line_of(code, hit.start()), first_family(value.replace("_", " ")))
             )
-    for hit in re.finditer(GOOGLE_FONT, code):
+    for hit in GOOGLE_FONT.finditer(code):
         name = hit[1].removesuffix("TextTheme")
         if hit[1] not in GOOGLE_SETTINGS:
-            words = re.split(CAMEL_WORDS, name)
+            words = CAMEL_WORDS.split(name)
             found.append(
                 (line_of(code, hit.start()), " ".join(w.capitalize() for w in words))
             )
     found += [
-        (line_of(code, hit.start()), hit[1]) for hit in re.finditer(GOOGLE_NAMED, code)
+        (line_of(code, hit.start()), hit[1]) for hit in GOOGLE_NAMED.finditer(code)
     ]
     return found
 
@@ -804,7 +813,7 @@ def font_findings(
         if (lines is None or number in lines)
         and family
         and not family.startswith(("var(", "env(", "theme(", "$"))
-        and not re.search(ICON_FONT, family)
+        and not is_icon_font(family)
         and (key := name_key(family)) not in GENERIC
         and key not in design.families
     ]
@@ -812,7 +821,7 @@ def font_findings(
 
 def class_list(line: str, at: int) -> str:
     """The quoted text of the line that holds the position, with the quotes of the same call (`cn("a", "b")`); outside a quote (an `@apply` line) the whole line."""
-    found = list(re.finditer(STRING, line))
+    found = list(STRING.finditer(line))
     here = next((i for i, hit in enumerate(found) if hit.start() <= at < hit.end()), -1)
     if here < 0:
         return line
@@ -825,7 +834,7 @@ def class_list(line: str, at: int) -> str:
 
 
 def joined(line: str, before: re.Match[str], after: re.Match[str]) -> bool:
-    return not re.search(r"[<>]|\w\s*=(?!=)", line[before.end() : after.start()])
+    return JOIN_BREAK.search(line, before.end(), after.start()) is None
 
 
 def alpha_of(amount: str) -> float:
@@ -848,16 +857,12 @@ def faint_findings(
             continue
         if lines is not None and number not in lines:
             continue
-        for hit in re.finditer(FAINT_TEXT, line):
+        for hit in FAINT_TEXT.finditer(line):
             token = plain_name(hit[1])
             alpha = alpha_of(hit[2])
-            if (
-                re.fullmatch(TEXT_SIZE, hit[1])
-                or token not in design.colours
-                or alpha >= 1
-            ):
+            if hit[1] in TEXT_SIZES or token not in design.colours or alpha >= 1:
                 continue
-            classes = re.findall(CLASS_WORD, class_list(line, hit.start()))
+            classes = CLASS_WORD.findall(class_list(line, hit.start()))
             small = any(
                 word.rsplit(":", 1)[-1].split("/")[0] in SMALL_TEXT for word in classes
             )
@@ -887,7 +892,7 @@ def has_mark(text: str) -> bool:
         or "fontFamily" in text
         or "GoogleFonts" in text
         or "next/font" in text
-        or ("text-" in text and re.search(r"text-[a-z][\w-]*/[\d\[]", text) is not None)
+        or ("text-" in text and FAINT_MARK.search(text) is not None)
     )
 
 
