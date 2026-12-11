@@ -1,10 +1,10 @@
-# Check output keeps one status per line, and an update finds the default branch in a clone with no origin/HEAD
+# Check output keeps one status per line, an update finds its base with no origin/HEAD, and a plan-only commit keeps its review
 
 Status: Draft
 
 ## Outcome + scope
 
-Two fixes. (1) Gates that run at the same time never join their `CHECK`, `PASS`, `FAIL`, `COVERED` or `BLOCKED` lines on one line, so an agent or a log compare that reads one status per line sees every gate (#1161). (2) An update in a clone with no `origin/HEAD` reads the remote's default branch once in its own fetch step, so the debt mark of a project that ships into another branch than the default names that branch (#1162). Non-goals: the text of any status line; other output that a gate's own command writes; the plan step, which stays free of network calls.
+Three fixes. (1) Gates that run at the same time never join their `CHECK`, `PASS`, `FAIL`, `COVERED` or `BLOCKED` lines on one line, so an agent or a log compare that reads one status per line sees every gate (#1161). (2) An update in a clone with no `origin/HEAD` reads the remote's default branch once, fetches it and records it as `origin/HEAD`, as `git clone` does, so the update base and the debt mark of a project that ships into another branch than the default name that branch; before, both took the default branch's name (#1162). (3) Pre-push and `ship` apply the same carry of a clean review across plan or docs commits that `challenge` applies, with no model call, so a plan-only commit after a clean round needs no extra `challenge` run (a false stop counted on 11 Dec). Non-goals: the text of any status line; other output that a gate's own command writes; the plan step, which stays free of network calls.
 Journeys: N/A — no product user journey; these are agent tool commands.
 
 ## Sources + coverage
@@ -17,10 +17,11 @@ Deliverables: None
 - #1161, the lock holds only the write, not the work that builds the line: In scope — Gates that run at the same time print each status on its own line
 - #1162, a clone with no `origin/HEAD` reads it once in the update's fetch step: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
 - #1162, the plan step makes no network call: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
+- Rebuild ledger, a plan-only commit after a clean review is refused at pre-push and needs a `challenge` run that only carries the record: In scope — A plan-only commit after a clean review passes pre-push and ship with no new review round
 
 ## Repository context
 
-Owners: `.hooks/gate_schedule.py` (`run_checks`, the parallel run, and its output lock); `.hooks/gate_runner.py` (`run_gate`, `run_settled`, `run_gates`); `.hooks/compiler_twin.py` (`reusing`); `.hooks/update_runner.py` (the update's fetch step); `.hooks/debt_change.py` (`marked_branch`).
+Owners: `.hooks/gate_schedule.py` (`run_checks`, the parallel run, and its output lock); `.hooks/gate_runner.py` (`run_gate`, `run_settled`, `run_gates`); `.hooks/compiler_twin.py` (`reusing`); `.hooks/update_runner.py` (the update's fetch step); `.hooks/debt_change.py` (`marked_branch`); `.hooks/challenge.py` (`checked_review`, which pre-push and `ship` read); `.hooks/challenge_carry.py` (`carried`).
 Same cause: `print` writes the text and its newline in two writes, and the status prints of gate threads take no lock, so another thread's write lands between them. The `OUTPUT` block already takes a lock, but a status print without it still splits that block's header from its newline.
 Single source: one lock for the check's output, owned by `gate_schedule`, which runs the gates in threads; one function prints a whole line under it.
 
@@ -34,6 +35,7 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 
 - [ ] Gates that run at the same time print each status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [ ] An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base → `tests/test_update_base.py::test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base`
+- [ ] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
 
 ## Baseline + execution
 
