@@ -56,6 +56,34 @@ def parent_problem(root: Path, path: Path, changed: set[str], base: str) -> None
         )
 
 
+class MissingJourneys(ValueError):
+    """A changed plan with no `Journeys:` line; one plan check names every such plan."""
+
+
+def each_stage(
+    paths: list[Path], stage: Callable[[Path], str], note: str
+) -> dict[Path, str]:
+    """The stage of each plan; every plan with no `Journeys:` line is named, and of the other faults only the first; a hook run, which never reads that line, stops at its first fault."""
+    from plan_runs import plan_rules_run
+
+    stages: dict[Path, str] = {}
+    faults: list[str] = []
+    other = False
+    for path in paths:
+        try:
+            stages[path] = stage(path)
+        except ValueError as error:
+            journeys = isinstance(error.__cause__, MissingJourneys)
+            if journeys or not other:
+                faults.append(f"{error}{note}")
+            other = other or not journeys
+            if other and not plan_rules_run():
+                break
+    if faults:
+        raise ValueError("\n".join(faults))
+    return stages
+
+
 def scope_problem(root: Path, path: Path, changed: set[str], base: str) -> None:
     """The checks that read the files the change touches: the Parent line, and with a local stack the `Journeys:` line."""
     from plan_runs import plan_rules_run

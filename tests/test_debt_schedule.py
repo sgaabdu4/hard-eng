@@ -143,14 +143,11 @@ def test_an_update_names_the_branch_whose_pr_records_its_mark(
             "shipping": shipping,
         }
         (project / "hard-eng.gates.json").write_text(json.dumps(gates))
-    if named == "trunk":
-        git(project, "update-ref", "refs/remotes/origin/trunk", "HEAD")
-        git(
-            project,
-            "symbolic-ref",
-            "refs/remotes/origin/HEAD",
-            "refs/remotes/origin/trunk",
-        )
+        commit(project, "The default branch ships to integration")
+    if named != "main":
+        default = f"refs/remotes/origin/{'trunk' if named == 'trunk' else 'main'}"
+        git(project, "update-ref", default, "HEAD")
+        git(project, "symbolic-ref", "refs/remotes/origin/HEAD", default)
     updated(project)
     record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
     assert record.pending == named

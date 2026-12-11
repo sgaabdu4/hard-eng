@@ -1,5 +1,6 @@
 """A release from the base branch into the default branch finishes through ship."""
 
+import json
 from pathlib import Path
 
 import merge_guard
@@ -50,3 +51,16 @@ def test_setup_and_update_add_the_default_branch_to_the_push_trigger(
     changes.clear()
     configure_ci(tmp_path, SOURCE, config, changes)
     assert changes[WORKFLOW] == fresh
+
+
+def test_a_ci_checkout_with_no_origin_head_writes_the_same_push_trigger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(tmp_path, "init", "-q")
+    event = tmp_path.parent / "event.json"
+    event.write_text(json.dumps({"repository": {"default_branch": "main"}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    _, changes = generated_ci(tmp_path, "develop")
+    assert (
+        "  push:\n    branches:\n      - develop\n      - main\n" in changes[WORKFLOW]
+    )

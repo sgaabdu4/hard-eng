@@ -446,3 +446,17 @@ def glab_api_items(
         extra=("--output", "ndjson"),
     )
     return parse_paginated_json(text, description)
+
+
+def release_branch(root: Path) -> str:
+    """The remote's default branch as this clone last saw it, else as the GitHub Actions event payload records it, since a CI checkout has no origin/HEAD; no network call."""
+    from plans import origin_default
+
+    if name := origin_default(root):
+        return name
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        name = event["repository"]["default_branch"]
+    except (KeyError, OSError, TypeError, ValueError):
+        return ""
+    return name if isinstance(name, str) else ""

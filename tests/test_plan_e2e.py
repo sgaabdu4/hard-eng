@@ -349,3 +349,90 @@ def test_a_stop_hook_run_skips_the_stack_plan_rules(repository: Path) -> None:
     assert json.loads(result.stdout) == {
         "systemMessage": "Hard Eng: build in progress; checks pass at Ready. Finish needs Complete + `check --plan-stage Complete`."
     }
+
+
+SKIPS = "Journeys: N/A — admin script only."
+MISSING = "plan needs a `Journeys:` line (or `Journeys: N/A — <reason>`): this app has a local stack and the change touches web/notes.tsx"
+
+
+def _plans_in_one_change(
+    root: Path, monkeypatch: pytest.MonkeyPatch, plans: dict[str, tuple[str, str]]
+) -> None:
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    for name, (row, journeys) in plans.items():
+        _plan(root, row, journeys, folder=f"features/{name}")
+    (root / "hard-eng.gates.json").write_text('{"shipping": {"ui_paths": ["web/**"]}}')
+    (root / "web").mkdir()
+    (root / "web/notes.tsx").write_text("export {};\n")
+
+
+@pytest.mark.parametrize(
+    ("journeys", "named"),
+    [(["", "", ""], "abc"), ([""], "a"), (["", SKIPS, ""], "ac"), ([SKIPS], "")],
+    ids=["three", "one", "two-of-three", "skip-with-reason"],
+)
+def test_one_run_names_every_plan_that_misses_its_journeys_line(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    journeys: list[str],
+    named: str,
+) -> None:
+    from plans import validate_plans
+
+    plans = {name: (E2E_ROW, line) for name, line in zip("abc", journeys)}
+    _plans_in_one_change(repository, monkeypatch, plans)
+    if not named:
+        assert validate_plans(repository, base="HEAD", stage="Ready") == "Ready"
+        return
+    with pytest.raises(ValueError) as error:
+        validate_plans(repository, base="HEAD", stage="Ready")
+    assert str(error.value).splitlines() == [
+        f"features/{name}/PLAN.md: {MISSING}" for name in named
+    ]
+
+
+def test_a_missing_journeys_line_and_another_plan_fault_are_named_in_one_run(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plans
+
+    faults = {"a": (E2E_ROW, ""), "b": (UNIT_ROW, JOURNEY)}
+    _plans_in_one_change(repository, monkeypatch, faults)
+    changed = {"features/a/PLAN.md", "features/b/PLAN.md", "web/notes.tsx"}
+    with pytest.raises(ValueError) as alone:
+        plans.plan_stage(repository, repository / "features/b/PLAN.md", changed, "HEAD")
+    with pytest.raises(ValueError) as error:
+        plans.validate_plans(repository, base="HEAD", stage="Ready")
+    assert str(error.value).splitlines() == [
+        f"features/a/PLAN.md: {MISSING}",
+        str(alone.value),
+    ]
+    (repository / "features/a").rename(repository / "features/c")
+    _plan(repository, UNIT_ROW, JOURNEY, folder="features/d")
+    with pytest.raises(ValueError) as later:
+        plans.validate_plans(repository, base="HEAD", stage="Ready")
+    assert str(later.value).splitlines() == [
+        str(alone.value),
+        f"features/c/PLAN.md: {MISSING}",
+    ]
+
+
+def test_a_hook_run_stops_at_its_first_plan_fault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from plan_parent import each_stage
+
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "stop"])
+    staged: list[Path] = []
+
+    def faulty(path: Path) -> str:
+        staged.append(path)
+        raise ValueError(f"{path}: fault")
+
+    with pytest.raises(ValueError, match="^a: fault$"):
+        each_stage([Path("a"), Path("b")], faulty, "")
+    assert staged == [Path("a")]

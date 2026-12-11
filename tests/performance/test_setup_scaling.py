@@ -1,14 +1,79 @@
-"""Keep package adaptation to one Git inventory regardless of package count."""
+"""Keep package adaptation and the update plan to one Git inventory and one service scan."""
 
 from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import override
 
+import agent_hooks
 import gate_config
 import project_setup
 import pytest
+import supabase_setup
 import swift_setup
+from conftest import init
 from gate_config import GateConfig, Group
+
+
+@pytest.fixture
+def installed(installer: ModuleType, tmp_path: Path) -> Path:
+    root = tmp_path / "installed"
+    init(root)
+    (root / "package.json").write_text('{"private":true}')
+    (root / "bun.lock").write_text('{"lockfileVersion": 1}\n')
+    (root / "app.ts").write_text("export const answer = 42;\n")
+    installer.install(root)
+    return root
+
+
+def test_a_plan_run_computes_the_services_once(
+    installer: ModuleType, installed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scans = 0
+    scan = agent_hooks.integrated_services
+
+    def counted(root: Path, *rest: list[Path]) -> list[str]:
+        nonlocal scans
+        scans += 1
+        return scan(root, *rest)
+
+    monkeypatch.setattr(agent_hooks, "integrated_services", counted)
+    installer.plan_install(installed, installer.SOURCE)
+    assert scans == 1
+
+
+def test_a_plan_run_lists_the_repository_files_once(
+    installer: ModuleType, installed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed: list[Path] = []
+    inventory = gate_config.regular_files
+
+    def counted(
+        root: Path, names: list[str] | None = None
+    ) -> tuple[list[Path], list[str]]:
+        listed.append(root)
+        return inventory(root, names)
+
+    monkeypatch.setattr(gate_config, "regular_files", counted)
+    installer.plan_install(installed, installer.SOURCE)
+    assert listed.count(installed) == 1
+
+
+def test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spans = 0
+    scan = supabase_setup.scanned_spans
+
+    def counted(source: str, suffix: str) -> tuple[tuple[bool, int, int, bool], ...]:
+        nonlocal spans
+        spans += 1
+        return scan(source, suffix)
+
+    monkeypatch.setattr(supabase_setup, "scanned_spans", counted)
+    source = "const digits = /\\d+/g;\nexport const line = 'a\\n';\n"
+    assert not supabase_setup.uses_supabase(source, ".ts")
+    assert spans == 0
 
 
 def test_package_adaptation_reads_inventory_once(

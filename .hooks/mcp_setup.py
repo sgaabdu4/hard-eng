@@ -323,13 +323,13 @@ def sentry_server(root: Path) -> JsonObject | None:
     return None
 
 
-def marionette_server(root: Path) -> JsonObject | None:
+def marionette_server(root: Path, files: list[Path] | None = None) -> JsonObject | None:
     """Register for any Flutter app; pin to the locked package when present."""
     import yaml
 
-    from gate_config import nonproduction_source, repository_files
+    from gate_config import nonproduction_source
 
-    for path in repository_files(root):
+    for path in repository_files(root) if files is None else files:
         relative = path.relative_to(root)
         if path.name != "pubspec.yaml" or nonproduction_source(relative):
             continue
@@ -361,16 +361,16 @@ def marionette_server(root: Path) -> JsonObject | None:
 
 
 def detected_servers(
-    root: Path, services: list[str] | None = None
+    root: Path, services: list[str] | None = None, files: list[Path] | None = None
 ) -> dict[str, JsonObject]:
     from agent_hooks import integrated_services
 
     optional: dict[str, JsonObject | None] = {
         "Dart": {"command": "dart", "args": ["mcp-server"]},
-        "Marionette": marionette_server(root),
+        "Marionette": marionette_server(root, files),
     }
     active = [
-        *(integrated_services(root) if services is None else services),
+        *(integrated_services(root, files) if services is None else services),
         "Marionette",
     ]
     if any(
@@ -619,12 +619,17 @@ def retired_integration_files(root: Path) -> list[str]:
     return retired
 
 
-def configure_mcp(root: Path, changes: dict[str, str]) -> list[str]:
+def configure_mcp(
+    root: Path,
+    changes: dict[str, str],
+    services: list[str] | None = None,
+    files: list[Path] | None = None,
+) -> list[str]:
     from agent_hooks import integrated_services
     from update import contained
 
-    services = integrated_services(root)
-    detected = detected_servers(root, services)
+    services = integrated_services(root, files) if services is None else services
+    detected = detected_servers(root, services, files)
     pending: set[str] = {
         service.lower()
         for service in services

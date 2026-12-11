@@ -572,7 +572,7 @@ def completion_notice(agent: str | None, output: str) -> JsonObject:
     return {}
 
 
-def integrated_services(root: Path) -> list[str]:
+def integrated_services(root: Path, files: list[Path] | None = None) -> list[str]:
     import supabase_setup as sb
     from forge import detect_forge
     from source_scan import JAVASCRIPT
@@ -583,7 +583,7 @@ def integrated_services(root: Path) -> list[str]:
         "Dart": r"\b(?:import|export)\s+['\"](?:dart:|package:)",
     }
     suffixes = {".py", ".dart", *JAVASCRIPT}
-    files = repository_files(root)
+    files = repository_files(root) if files is None else files
     scopes = sb.supabase_deno_alias_scopes(root, files)
     found = {"Trello"} if (root / "trello.json").is_file() else set()
     if detect_forge(root) == "gitlab":

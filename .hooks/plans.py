@@ -777,10 +777,11 @@ def plan_stages(
     root: Path, applicable: list[Path], scope: tuple[set[str], str], asks_size: bool
 ) -> dict[Path, str]:
     """The stage of each plan; a plan that the change does not hold is named as another task's when it fails."""
-    try:
-        return {path: plan_stage(root, path, *scope) for path in applicable}
-    except ValueError as error:
-        raise ValueError(f"{error}{OTHER_PLAN * asks_size}") from error
+    from plan_parent import each_stage
+
+    return each_stage(
+        applicable, lambda path: plan_stage(root, path, *scope), OTHER_PLAN * asks_size
+    )
 
 
 def validate_plans(

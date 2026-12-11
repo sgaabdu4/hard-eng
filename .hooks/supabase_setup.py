@@ -312,11 +312,7 @@ def uses_supabase(
         for key, target in mapping.items()
         if SUPABASE_SPEC.match(target)
     ]
-    if (
-        "supabase" not in source
-        and "\\" not in source
-        and not any(alias in source for alias in sb_keys)
-    ):
+    if "supabase" not in source and not any(alias in source for alias in sb_keys):
         return False
     if suffix == ".py":
         return _python_imports_supabase(source)
