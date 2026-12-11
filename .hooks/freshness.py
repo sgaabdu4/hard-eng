@@ -365,6 +365,19 @@ def stale_dependencies(
 LIVE_CLOCK_TOOLS = {"bun", "poetry"}
 
 
+def not_waiting(
+    stale: list[Stale], waiting: Waiting | None, moment: datetime, young: str
+) -> list[Stale]:
+    """The stale packages whose upgrade waits on no dependency release that is too young at `moment`; prints each one that does."""
+    if waiting is None or not stale:
+        return stale
+    ready = waiting(moment)
+    early = [item for item in stale if ready(item[0])]
+    for name, _, target in early:
+        print(f"{name} {target} needs a dependency {young}")
+    return [item for item in stale if item not in early]
+
+
 def age_words(tool: str, now: datetime, dated: bool = False) -> tuple[str, str]:
     """How a message names the age that the verdict used: the live two days for Bun and Poetry, the day-floored cutoff for the rest."""
     if tool in LIVE_CLOCK_TOOLS:
@@ -554,6 +567,8 @@ def validate_freshness(
     holds: list[JsonObject] = gate.get("holds", [])
     with keeping("freshness"):
         stale = outdated(tool, path, fetch, (today, today.date()), directory, holds)
+        words = age_words(tool, today)
+        stale = not_waiting(stale, waiting, today, words[0])
         dated = judged_moment() if stale and tool not in LIVE_CLOCK_TOOLS else None
         if dated:
             from gate_cache import not_kept
@@ -561,15 +576,9 @@ def validate_freshness(
             not_kept()
             names = {item[0] for item in stale}
             again = outdated(tool, path, fetch, (dated, today.date()), directory, holds)
+            words = age_words(tool, dated, True)
             stale = [item for item in again if item[0] in names]
-        now = dated or today
-        words = age_words(tool, now, dated is not None)
-        if waiting is not None:
-            ready = waiting(now)
-            early = [item for item in stale if ready(item[0])]
-            for name, _, target in early:
-                print(f"{name} {target} needs a dependency {words[0]}")
-            stale = [item for item in stale if item not in early]
+            stale = not_waiting(stale, waiting, dated, words[0])
     if stale:
         from dependency_bump import OUTDATED, repair_commands
 
