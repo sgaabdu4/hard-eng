@@ -76,7 +76,7 @@ def remote_base(root: Path, branch: str | None) -> str | None:
     same_remote = bool(branch) and (
         git(root, "remote", "get-url", "origin").strip() == push_url
     )
-    advertised = (
+    advertised: list[str] = (
         git(root, "ls-remote", "--heads", "origin", reference).split()
         if same_remote
         else []
