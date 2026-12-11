@@ -14,7 +14,7 @@ Deliverables: None
 
 - A read on a copy that a rebase merge made counts on the base: In scope — A look read counts at a later head on the base after a rebase merge gives its commit a new ID
 - A copy with other code does not count: In scope — A replayed copy that changes one byte reads the pictures again
-- A match at the branch point does not count: In scope — A new branch whose only match is at its branch point reads the pictures again
+- A match at the branch point does not count: In scope — A new branch whose only match is at its branch point reads the pictures again; A read whose copy is at the branch point that the caller gives does not count
 
 ## Repository context
 
@@ -28,12 +28,15 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec (deterministic, token-efficient checks in every project) and the order to unblock client threads first.
 
+Review declined: .hooks/look_branch.py:133 .hooks/look_ends.py:109 .hooks/look_ends.py:85 a read that a rebase merge copied makes a later read of the same picture a closing read, so a new judgement item can be left out :: a copied read now counts as an ancestor read counts after a merge commit; the closing-read rule for reads of the branch is unchanged, a head on the base already treats every ancestor read this way, and on a feature branch a copy at or before the branch point does not count.
+
 ## Acceptance + steps
 
 - [x] A look read counts at a later head on the base after a rebase merge gives its commit a new ID → `tests/test_equal_tree_carry.py::test_a_look_read_carries_to_its_rebase_merged_copy_on_the_base`: the release row failed before the fix (the pictures were sent again) and passes after it.
 - [x] A replayed copy that changes one byte reads the pictures again → `tests/test_equal_tree_carry.py::test_a_look_read_carries_to_its_rebase_merged_copy_on_the_base`, the edited row.
 - [x] A new branch whose only match is at its branch point reads the pictures again → `tests/test_equal_tree_carry.py::test_a_look_read_carries_to_its_rebase_merged_copy_on_the_base`, the new branch row.
 - [x] A squash with an equal tree still carries a clean look → `tests/test_equal_tree_carry.py::test_a_clean_look_carries_to_a_squash_with_an_equal_tree`
+- [x] A read whose copy is at the branch point that the caller gives does not count → `tests/test_equal_tree_carry.py::test_a_read_whose_copy_is_at_the_given_branch_point_does_not_count`: failed before the fix of review round 1, passes after it.
 
 ## Baseline + execution
 
@@ -52,7 +55,7 @@ N/A — no visible UI; look's count of earlier reads changes.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_equal_tree_carry.py` 21 passed. The 65 test files that read the look modules: 1382 passed; 2 browser timing tests failed under full parallel load and passed alone (4 passed).
+Evidence: `tests/test_equal_tree_carry.py` 22 passed. The 93 test files that read the changed modules, with the Stop and problem tests: 2629 passed, exit 0. Review round 1 (Codex) had 4 findings: 3 fixed (the pass count bounds the tree match by the caller's branch point; ship ready keeps the run answers of git across its image checks; the Stop check hands on the name list with no join and no split) and 1 declined above. Hook work count on an installed project at 6414d34da: stop 1,219,613 calls against 1,219,716 on develop; pre-push, session and guard equal to develop; no added imports, file opens, process starts or regex compiles.
 E2E: N/A — no user journey; look's count of earlier reads, proved with a fake reviewer.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the tests use a fake reviewer.
