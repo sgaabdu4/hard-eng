@@ -923,7 +923,7 @@ class Described(Protocol):
     def base_ref(self) -> str: ...
 
 
-@keeping("records")
+@keeping("records", "run")
 def ui_evidence(
     root: Path,
     pull: Described,

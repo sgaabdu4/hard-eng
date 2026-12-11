@@ -93,7 +93,7 @@ def prepare(root: Path, argv: list[str]) -> int:
             + ", ".join(f"--route '{route}=<page>'" for route in unset)
         )
     for group, page in pages:
-        url = f"{args.url.rstrip('/')}{page}" if page else args.url
+        url = page_url(args.url, page) if page else args.url
         argv = [
             "capture",
             url,
@@ -113,5 +113,22 @@ def prepare(root: Path, argv: list[str]) -> int:
             )
         if found.drift:
             raise ValueError(f"look prepare: {found.drift}")
+        plans = sorted({plan for group in found.groups for plan in group.plans})
+        if len(plans) > 1:
+            print(
+                f"Hard Eng: look prepare: the route groups name {len(plans)} plans "
+                f"({', '.join(plans)}), so look runs with no plan and no earlier "
+                "verdict carries; to carry one, run `python3 .hooks/hard-eng.py look "
+                "--plan <plan> <images>` on the images of that plan's routes.",
+                flush=True,
+            )
+        scope = ["--plan", plans[0]] if len(plans) == 1 else []
         host = ["--host", args.host] if args.host else []
-        return look_command(root, [*host, *_images(root, found.groups)])
+        return look_command(root, [*scope, *host, *_images(root, found.groups)])
+
+
+def page_url(base: str, page: str) -> str:
+    """The base URL with the page after its path; a query of the base stays at the end."""
+    path, mark, query = base.partition("?")
+    joined = f"{path.rstrip('/')}{page}"
+    return f"{joined}{'&' if '?' in page else '?'}{query}" if mark else joined

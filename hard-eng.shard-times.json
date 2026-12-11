@@ -139,6 +139,7 @@
   "tests/test_husky_setup.py": 48201,
   "tests/test_ignore_file_holes.py": 15295,
   "tests/test_install_ignored_hooks.py": 7181,
+  "tests/test_instruction_text.py": 7059,
   "tests/test_join_merge.py": 332,
   "tests/test_json_layout.py": 7,
   "tests/test_judge_cache.py": 60,
@@ -235,6 +236,7 @@
   "tests/test_pre_push_look.py": 428,
   "tests/test_pre_push_stop.py": 5338,
   "tests/test_previews.py": 265,
+  "tests/test_problems.py": 7158,
   "tests/test_process_group.py": 770,
   "tests/test_project_files.py": 4550,
   "tests/test_proven_copy_judged_once.py": 4642,
@@ -322,6 +324,7 @@
   "tests/test_tidy_end.py": 6531,
   "tests/test_tidy_rules.py": 14970,
   "tests/test_tidy_safety.py": 7023,
+  "tests/test_time_signal.py": 2004,
   "tests/test_tool_environment.py": 1073,
   "tests/test_tool_execution.py": 9448,
   "tests/test_tool_pins.py": 2109,
@@ -399,5 +402,10 @@
   "tests/test_verified_release.py": 13,
   "tests/test_workflow_migration.py": 36,
   "tests/test_workflow_shell.py": 84,
-  "tests/test_worktree_cleanup.py": 3800
+  "tests/test_worktree_background.py": 7834,
+  "tests/test_worktree_cleanup.py": 3800,
+  "tests/test_worktree_forge.py": 8782,
+  "tests/test_worktree_ignored.py": 6082,
+  "tests/test_worktree_merged.py": 7962,
+  "tests/test_worktree_submodules.py": 5096
 }

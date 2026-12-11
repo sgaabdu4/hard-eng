@@ -28,8 +28,9 @@ DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:\s*")
 DEFINITION_END = re.compile(r"""(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*""")
 ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
 ELSEWHERE = re.compile(r"(?!file:)[a-z][a-z0-9+.-]*:|#", re.IGNORECASE)
+RULE_FILES_ID = "HE-LEAN-RULE-FILES"
 RULE_FILES_HEADER = (
-    "HE-LEAN-RULE-FILES: A rule file loads whole into every session: keep the rules for every "
+    f"{RULE_FILES_ID}: A rule file loads whole into every session: keep the rules for every "
     "task, give each topic one route (`<when to read it> → [topic](path)`) and move its detail "
     "to the file that the route links; never suppress it."
 )
@@ -236,3 +237,108 @@ def rule_file_hits(root: Path, names: list[str]) -> list[str]:
         hits += size_hits(name, rule, sizes)
         hits += dead_links(root, name, rule.text, listed)
     return hits
+
+
+INSTRUCTION_HEADER = (
+    f"{RULE_FILES_ID}: An added line of an instruction file holds a form that current "
+    "models over-apply: write the rule plainly, with when it applies and why, or delete the "
+    "line; never suppress it."
+)
+RETIRED_MODEL_SOURCE = (
+    'the "Retired Models" table of the Claude API skill\'s shared/models.md, '
+    "cached 2026-11-03, copied 2026-12-10; Claude Sonnet 4.5 is left out, as Amazon "
+    "Bedrock still serves it"
+)
+RETIRED_MODEL_IDS = (
+    "claude-opus-4-1-20250805",
+    "claude-sonnet-4-20250514",
+    "claude-opus-4-20250514",
+    "claude-3-haiku-20240307",
+    "claude-3-7-sonnet-20250219",
+    "claude-3-5-haiku-20241022",
+    "claude-3-opus-20240229",
+    "claude-3-5-sonnet-20241022",
+    "claude-3-5-sonnet-20240620",
+    "claude-3-sonnet-20240229",
+    "claude-2.1",
+    "claude-2.0",
+)
+BOOSTERS = re.compile(r"\b(?:IMPORTANT|CRITICAL|NEVER|ALWAYS|MUST)\b")
+PROSE_FORMS = (
+    (
+        re.compile(r"(?i)\bthink (?:step by step|step-by-step)\b"),
+        '"think step by step" (step by step)',
+    ),
+    (
+        re.compile(r"</?(?:scratchpad|brainstorm)>"),
+        "a scratchpad or brainstorm tag (tag)",
+    ),
+    (
+        re.compile(
+            r"(?i)(?<!\bnot )(?<!\bdon['’]t )(?<!\bnever )\bshow your reasoning\b"
+        ),
+        '"show your reasoning"',
+    ),
+)
+CHECK_WORK = re.compile(
+    r"(?i)\b(?:double[- ]check|re-?verify|re-?check) your "
+    r"(?:work|answers?|output|response|solution|reasoning)\b"
+)
+SENTENCE_END = re.compile(r"(?i)(?<!\be\.g\.)(?<!\bi\.e\.)(?<=[.!?])\s+")
+EMPHASIS = re.compile(r"(?<!\w)[*_]+(?=\w)|(?<=\w)[*_]+(?!\w)")
+RETIREMENT_WORDS = re.compile(r"(?i)\b(?:retired|deprecated)\b")
+RETIRED_MODEL = re.compile(
+    rf"(?<![\w.-])(?:{'|'.join(map(re.escape, RETIRED_MODEL_IDS))})(?![\w@-]|:\d|\.\w)"
+)
+
+
+def retired_model(line: str) -> str | None:
+    if RETIREMENT_WORDS.search(line):
+        return None
+    found = RETIRED_MODEL.search(line)
+    return found[0] if found else None
+
+
+def line_forms(line: str) -> list[str]:
+    """The over-applied forms of one prose line; a code span quotes a form, so only a model ID counts inside one."""
+    prose = CODE_SPAN.sub("", line)
+    forms: list[str] = []
+    count = len(BOOSTERS.findall(prose))
+    if count > 1 and not line.lstrip().startswith(("#", "|")):
+        forms.append(f"{count} capital boosters on one line (boosters)")
+    plain = EMPHASIS.sub("", prose)
+    forms += [label for pattern, label in PROSE_FORMS if pattern.search(plain)]
+    for sentence in SENTENCE_END.split(EMPHASIS.sub("", CODE_SPAN.sub("`span`", line))):
+        if "`span`" not in sentence and (found := CHECK_WORK.search(sentence)):
+            forms.append(f'"{found[0]}" with no named check (check your work)')
+    if model := retired_model(line):
+        forms.append(
+            f"retired model {model} (retired model; source: {RETIRED_MODEL_SOURCE})"
+        )
+    return forms
+
+
+def instruction_findings(name: str, text: str, lines: set[int] | None) -> list[str]:
+    """`name:line: form` for each over-applied form on the given prose lines, or on every prose line; the whole text gives the fence state."""
+    return [
+        f"{name}:{number}: {form}"
+        for number, line in prose_lines(text)
+        if lines is None or number in lines
+        for form in line_forms(line)
+    ]
+
+
+def instruction_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
+    from generated_marks import generated_sources
+
+    skipped = generated_sources(root, sorted(added))
+    found: list[str] = []
+    for name in sorted(set(added) - skipped):
+        path = root / name
+        if path.is_file() and not path.is_symlink():
+            text = path.read_text(errors="replace")
+            found += instruction_findings(name, text, {n for n, _ in added[name]})
+    if found:
+        raise ValueError(
+            "\n".join([INSTRUCTION_HEADER, *(f"  {hit}" for hit in found)])
+        )

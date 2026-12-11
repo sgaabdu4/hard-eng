@@ -700,7 +700,7 @@ def review(
     )
     from challenge_quiet import WATCH_SECONDS, QuietQuota
 
-    quiet = QuietQuota()
+    quiet, started = QuietQuota(), time.monotonic()
     try:
         with workspace_context as workspace:
             result = run_in_group(
@@ -717,11 +717,15 @@ def review(
     except FileNotFoundError:
         return f"not done: {reviewer} is not installed", ""
     except subprocess.TimeoutExpired:
-        if git_text(root, "rev-parse", "HEAD") != revision:
-            return f"not done: HEAD moved from {revision} during the review", ""
-        return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", ""
+        result = None
+    used = time.monotonic() - started
+    print(f"Review run by {reviewer}: elapsed {used:.0f}s of {TIMEOUT_SECONDS}s")
     if git_text(root, "rev-parse", "HEAD") != revision:
-        return f"not done: HEAD moved from {revision} during the review", result.stdout
+        return f"not done: HEAD moved from {revision} during the review", (
+            result.stdout if result else ""
+        )
+    if result is None:
+        return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", ""
     if result.returncode != 0 or quiet.stopped:
         last = result.stderr.strip().rpartition("\n")[2]
         reason = quiet.reason() or last or "no error output"

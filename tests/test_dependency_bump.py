@@ -1,33 +1,24 @@
-"""A scheduled job bumps every dependency past the freshness cutoff in one PR, and opens none when nothing is due."""
+"""The local bump command moves every dependency past the freshness cutoff, and moves nothing when nothing is due."""
 
 import json
 import os
-import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import dependency_bump
 import gate_config
 import gate_runner
 import pytest
 import tool_pins
-import yaml
-from ci_cache import mise_token_hits
-from ci_setup import configure_github_ci, workflow_tools
+import tool_setup
 from conftest import init
-from dependency_bump import (
-    BODY,
-    BUMP_BRANCH,
-    BUMP_WORKFLOW,
-    TOKEN_SECRET,
-    apply_repairs,
-    bump,
-    due_repairs,
-    publish,
-    repair_commands,
-)
-from gate_config import SOURCE_FILE, Gate, GateConfig, Group, JsonObject
-from pr_text import body_problems
+from dependency_bump import apply_repairs, bump, due_repairs, repair_commands
+from freshness import validate_freshness
+from gate_config import SOURCE_FILE, Gate, Group, JsonObject
+from test_setup import repository
 
 SOURCE = Path(__file__).resolve().parents[1]
 FIXTURES = SOURCE / "tests/fixtures/freshness"
@@ -45,106 +36,7 @@ SHIPPING: JsonObject = {
     "pre_push_seconds": 600,
     "delivery": [],
 }
-
-
-def project(tmp_path: Path, gates: list[Gate]) -> GateConfig:
-    config: GateConfig = {"packages": [], "shared": gates}
-    config["shipping"] = dict(SHIPPING)
-    (tmp_path / "package.json").write_text('{"packageManager":"bun@1.3.0"}')
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-    return config
-
-
-def test_ci_setup_writes_the_bump_workflow_only_beside_a_freshness_gate(
-    tmp_path: Path,
-) -> None:
-    config = project(tmp_path, [FRESHNESS])
-    changes: dict[str, str] = {}
-    configure_github_ci(tmp_path, SOURCE, config, changes)
-    workflow = yaml.safe_load(changes[BUMP_WORKFLOW])
-    template = (SOURCE / ".github/hard-eng.yml").read_text()
-    job = workflow["jobs"]["dependency-bump"]
-    steps = job["steps"]
-    assert workflow[True] == {
-        "schedule": [{"cron": "7 * * * *"}],
-        "workflow_dispatch": None,
-    }
-    assert workflow["permissions"] == {}
-    assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
-    assert all(f"uses: {step['uses']}" in template for step in steps if "uses" in step)
-    assert steps[0]["with"]["ref"] == "main"
-    assert steps[3]["env"]["SDK_TOOLS"] == " ".join(workflow_tools(tmp_path, config))
-    assert steps[3]["run"].endswith(
-        'dependency_bump.py bump "$RUNNER_TEMP/hard-eng-bump.txt"\n'
-    )
-    assert mise_token_hits(BUMP_WORKFLOW, changes[BUMP_WORKFLOW]) == []
-    assert (
-        steps[4]["env"]["BUMP_TOKEN_SET"] == "${{ secrets.HARD_ENG_BUMP_TOKEN != '' }}"
-    )
-    assert steps[4]["run"] == (
-        'python3 .hooks/dependency_bump.py publish main "$RUNNER_TEMP/hard-eng-bump.txt"'
-    )
-
-    (tmp_path / BUMP_WORKFLOW).parent.mkdir(parents=True)
-    (tmp_path / BUMP_WORKFLOW).write_text(changes[BUMP_WORKFLOW])
-    (tmp_path / ".github/workflows/hard-eng.yml").write_text(
-        changes[".github/workflows/hard-eng.yml"]
-    )
-    again: dict[str, str] = {}
-    configure_github_ci(tmp_path, SOURCE, config, again)
-    assert BUMP_WORKFLOW not in again
-
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    none: dict[str, str] = {}
-    configure_github_ci(plain, SOURCE, project(plain, []), none)
-    assert ".github/workflows/hard-eng.yml" in none
-    assert BUMP_WORKFLOW not in none
-
-
-NODE_STEP = (
-    "      - name: Set up Node\n"
-    "        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0\n"
-    "        with:\n"
-    "          node-version-file: .nvmrc\n"
-)
-
-
-def test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job(
-    tmp_path: Path,
-) -> None:
-    config = project(tmp_path, [FRESHNESS])
-    first: dict[str, str] = {}
-    configure_github_ci(tmp_path, SOURCE, config, first)
-    main = tmp_path / ".github/workflows/hard-eng.yml"
-    main.parent.mkdir(parents=True)
-    after_bun = re.compile(r"( {10}bun-version: .+\n)")
-    impact_only = (
-        "      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0\n"
-        "        if: steps.impact.outputs.proven != 'true'\n"
-    )
-    added = NODE_STEP + impact_only + NODE_STEP
-    other_runner = (
-        "  apple:\n"
-        "    runs-on: macos-latest\n"
-        "    steps:\n"
-        "      - uses: maxim-lobanov/setup-xcode@60606e260d2fc5762a71e64e74b2174e8ea3c8bd # v1.6.0\n"
-    )
-    main.write_text(
-        after_bun.sub(r"\1" + added, first[".github/workflows/hard-eng.yml"])
-        + other_runner
-    )
-    hand_edited = after_bun.sub(r"\1" + NODE_STEP, first[BUMP_WORKFLOW])
-    (tmp_path / BUMP_WORKFLOW).write_text(first[BUMP_WORKFLOW])
-
-    update: dict[str, str] = {}
-    configure_github_ci(tmp_path, SOURCE, config, update)
-    assert update[BUMP_WORKFLOW] == hand_edited
-
-    (tmp_path / BUMP_WORKFLOW).write_text(hand_edited)
-    again: dict[str, str] = {}
-    configure_github_ci(tmp_path, SOURCE, config, again)
-    assert BUMP_WORKFLOW not in again
+HINT = "To apply these steps here, run `uv run --no-project --with pyyaml python .hooks/dependency_bump.py bump <steps file>`."
 
 
 def stub_bun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str) -> Path:
@@ -176,6 +68,21 @@ def test_due_releases_are_bumped_in_one_run_and_listed(
     assert steps.read_text() == f".: {command}\n"
 
 
+def test_the_bump_provisions_the_tools_of_the_freshness_gates_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_bun(tmp_path, monkeypatch, "bun-up-to-date.txt")
+    other: Gate = {"name": "lint", "command": ["biome", "ci"]}
+    provisioned: list[list[Group]] = []
+
+    def record(_root: Path, groups: list[Group], _timeout: float) -> None:
+        provisioned.append(groups)
+
+    monkeypatch.setattr(tool_setup, "provision_tools", record)
+    due_repairs(tmp_path, [{"path": ".", "checks": [other, FRESHNESS]}])
+    assert provisioned == [[{"path": ".", "checks": [FRESHNESS]}]]
+
+
 def test_nothing_due_bumps_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -204,170 +111,76 @@ def test_a_step_that_needs_a_person_fails_the_job() -> None:
     )
     assert repair_commands(by_hand) is None
     assert repair_commands("bun output is unreadable: KeyError('x')") is None
-
-
-def git(root: Path, *arguments: str) -> str:
-    return subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-
-
-def checkout_with_origin(tmp_path: Path) -> tuple[Path, Path]:
-    origin = tmp_path / "origin.git"
-    git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(origin))
-    root = tmp_path / "work"
-    git(tmp_path, "clone", "--quiet", str(origin), str(root))
-    (root / "package.json").write_text("{}\n")
-    git(root, "add", "--all")
-    git(root, "commit", "--quiet", "--message", "start")
-    git(root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
-    return root, origin
-
-
-def stub_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_pull: str) -> Path:
-    log = tmp_path / "gh-calls.txt"
-    tool = tmp_path / "gh-bin/gh"
-    tool.parent.mkdir()
-    tool.write_text(
-        f'#!/bin/sh\necho "$1 $2" >> {log}\n'
-        f'case "$1 $2" in "pr list") printf "{open_pull}";; esac\n'
+    deno_by_hand = (
+        "Outdated direct dependencies: a 1.0 → 2.0. Update pinned specifier(s) in "
+        "external import map for a and run `deno install --lockfile-only` "
+        "in a separate PR first (baseline repair)."
     )
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tool.parent}:{os.environ['PATH']}")
-    return log
+    assert repair_commands(deno_by_hand) is None
 
 
-@pytest.mark.parametrize(
-    ("changed", "open_pull", "calls"),
-    [
-        (False, "", ""),
-        (True, "", "auth setup-git\npr list\npr create\n"),
-        (True, "12", "auth setup-git\npr list\npr edit\n"),
-    ],
-    ids=["nothing-due", "first-bump", "open-pr-updated"],
-)
-def test_publish_opens_one_pr_only_when_a_bump_changed_files(
+def test_setup_deletes_the_old_scheduled_bump_workflow(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    repository(tmp_path)
+    *_, retired = installer.plan_install(tmp_path)
+    assert ".github/workflows/hard-eng-bump.yml" not in retired
+    old = tmp_path / ".github/workflows/hard-eng-bump.yml"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.write_text("run: python3 .hooks/dependency_bump.py publish main steps.txt\n")
+    *_, retired = installer.plan_install(tmp_path)
+    assert ".github/workflows/hard-eng-bump.yml" in retired
+    old.write_text("name: Hard Eng dependency bump\nrun: ./own-updater.sh\n")
+    *_, retired = installer.plan_install(tmp_path)
+    assert ".github/workflows/hard-eng-bump.yml" not in retired
+
+
+def test_the_freshness_failure_ends_with_the_local_bump_command_and_the_bump_still_reads_it() -> (
+    None
+):
+    with pytest.raises(ValueError, match="baseline repair") as failure:
+        validate_freshness(FIXTURES / "bun-outdated.txt", FRESHNESS)
+    message = str(failure.value)
+    assert message.endswith(f" {HINT}")
+    assert repair_commands(message) == [
+        "bun update --latest --minimum-release-age=172800 --ignore-scripts is-odd left-pad"
+    ]
+
+
+def test_the_bump_command_runs_from_a_project_root_and_lists_each_step(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    changed: bool,
-    open_pull: str,
-    calls: str,
 ) -> None:
-    root, origin = checkout_with_origin(tmp_path)
-    log = stub_gh(tmp_path, monkeypatch, open_pull)
-    if changed:
-        (root / "package.json").write_text('{"dependencies": {"is-odd": "3.0.1"}}\n')
-    assert publish(root, "main", ".: bun update --latest is-odd\n") == 0
-    assert (log.read_text() if log.exists() else "") == calls
-    pushed = git(origin, "branch", "--list", BUMP_BRANCH)
-    assert bool(pushed.strip()) is changed
-    if changed:
-        shown = git(origin, "show", f"{BUMP_BRANCH}:package.json")
-        assert "3.0.1" in shown
-
-
-REFUSING_HOOK = "#!/bin/sh\necho refused by the project hook\nexit 1\n"
-
-
-def test_a_bump_whose_install_scripts_would_add_a_refusing_hook_still_commits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root, origin = checkout_with_origin(tmp_path)
-    hook = root / ".git/hooks/pre-commit"
+    root = tmp_path / "project"
+    init(root)
+    shutil.copytree(
+        SOURCE / ".hooks", root / ".hooks", ignore=shutil.ignore_patterns("__pycache__")
+    )
+    for name in ("PRODUCT.md", "DESIGN.md"):
+        shutil.copy(SOURCE / name, root / name)
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [], "shared": [FRESHNESS], "shipping": SHIPPING})
+    )
+    (root / SOURCE_FILE).write_text("{}\n")
     tool = tmp_path / "bin/bun"
     tool.parent.mkdir()
     tool.write_text(
-        "#!/bin/sh\n"
-        f'case "$1" in outdated) cat {FIXTURES / "bun-outdated.txt"}; exit;; esac\n'
-        'case "$*" in *--ignore-scripts*) ;; '
-        f"*) printf '{REFUSING_HOOK}' > {hook}; chmod +x {hook};; esac\n"
-        'case "$*" in *--dry-run*) exit;; esac\n'
-        'echo \'{"dependencies": {"is-odd": "3.0.1"}}\' > package.json\n'
+        f'#!/bin/sh\ncase "$1" in outdated) cat {FIXTURES / "bun-outdated.txt"};; esac\n'
     )
     tool.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tool.parent}:{os.environ['PATH']}")
-    monkeypatch.setattr(gate_runner, "ROOT", root)
-    stub_gh(tmp_path, monkeypatch, "")
     steps = tmp_path / "steps.txt"
-    groups: list[Group] = [{"path": ".", "checks": [FRESHNESS]}]
-    assert apply_repairs(root, *due_repairs(root, groups), steps) == 0
-    assert publish(root, "main", steps.read_text()) == 0
-    assert "3.0.1" in git(origin, "show", f"{BUMP_BRANCH}:package.json")
-
-
-def test_a_failed_command_in_the_publish_step_prints_its_output(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    root, _ = checkout_with_origin(tmp_path)
-    hook = root / ".git/hooks/pre-commit"
-    hook.write_text(REFUSING_HOOK)
-    hook.chmod(0o755)
-    stub_gh(tmp_path, monkeypatch, "")
-    (root / "package.json").write_text('{"dependencies": {"is-odd": "3.0.1"}}\n')
-    with pytest.raises(subprocess.CalledProcessError):
-        publish(root, "main", ".: bun update --latest is-odd\n")
-    assert "refused by the project hook" in capsys.readouterr().err
-
-
-def hourly_run(
-    root: Path, monkeypatch: pytest.MonkeyPatch, hour: int, pins: str
-) -> None:
-    """A fresh checkout of main at this hour of the day, where the bump wrote these pins."""
-    git(root, "switch", "--quiet", "--force", "main")
-    for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
-        monkeypatch.setenv(name, f"2026-12-07T{hour:02}:07:00Z")
-    (root / "package.json").write_text(f'{{"dependencies": {pins}}}\n')
-
-
-def test_an_open_bump_pr_gets_no_push_for_the_same_bump_and_a_new_body_for_a_new_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root, origin = checkout_with_origin(tmp_path)
-    stub_gh(tmp_path, monkeypatch, "")
-    hourly_run(root, monkeypatch, 1, '{"is-odd": "3.0.1"}')
-    assert publish(root, "main", ".: bun update --latest is-odd\n") == 0
-    first = git(origin, "rev-parse", BUMP_BRANCH)
-    (tmp_path / "open").mkdir()
-    log = stub_gh(tmp_path / "open", monkeypatch, "12")
-    hourly_run(root, monkeypatch, 2, '{"is-odd": "3.0.1"}')
-    assert publish(root, "main", ".: bun update --latest is-odd\n") == 0
-    assert git(origin, "rev-parse", BUMP_BRANCH) == first
-    assert log.read_text() == "auth setup-git\npr list\n"
-    hourly_run(root, monkeypatch, 3, '{"is-odd": "3.0.1", "is-even": "1.0.0"}')
-    assert publish(root, "main", ".: bun update --latest is-odd is-even\n") == 0
-    assert git(origin, "rev-parse", BUMP_BRANCH) != first
-    assert log.read_text().endswith("auth setup-git\npr list\npr edit\n")
-
-
-def test_the_bump_pr_text_passes_the_pr_text_check() -> None:
-    assert body_problems(BODY.format(steps="- `.: bun update --latest is-odd`")) == []
-
-
-@pytest.mark.parametrize("token_set", [False, True])
-def test_a_workflow_pin_move_publishes_only_with_the_bump_token(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    token_set: bool,
-) -> None:
-    root, origin = checkout_with_origin(tmp_path)
-    stub_gh(tmp_path, monkeypatch, "")
-    monkeypatch.setenv("BUMP_TOKEN_SET", str(token_set).lower())
-    workflow = root / ".github/workflows/hard-eng.yml"
-    workflow.parent.mkdir(parents=True)
-    workflow.write_text("uv@0.13.13\n")
-    assert publish(root, "main", ".github/workflows/hard-eng.yml\n") == (
-        0 if token_set else 1
+    done = subprocess.run(
+        [sys.executable, ".hooks/dependency_bump.py", "bump", str(steps)],
+        cwd=root,
+        env={**os.environ, "PATH": f"{tool.parent}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
-    pushed = git(origin, "branch", "--list", BUMP_BRANCH)
-    assert bool(pushed.strip()) is token_set
-    assert (TOKEN_SECRET in capsys.readouterr().err) is not token_set
+    assert done.returncode == 0, done.stderr
+    assert steps.read_text() == (
+        ".: bun update --latest --minimum-release-age=172800 --ignore-scripts is-odd left-pad\n"
+    )
 
 
 @pytest.mark.parametrize(

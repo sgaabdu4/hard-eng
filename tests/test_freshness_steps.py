@@ -5,6 +5,7 @@ import shlex
 from pathlib import Path
 
 import pytest
+from freshness import BUMP_HINT
 from test_freshness import PYPI, Registry, check, moves, poetry_dry_run
 
 SPLIT_LOCK = (
@@ -109,7 +110,7 @@ def test_the_uv_step_raises_each_entry_in_its_package_and_section(
         ("coverage", "7.17.2"),
         ("httpx", "0.28.1"),
     )
-    assert step.endswith(
+    assert step.removesuffix(BUMP_HINT).endswith(
         ". Run `uv add --package mcp-simple-tool 'anyio>=4.16.0'`, then "
         "`uv add --package mcp-simple-tool --group dev 'pytest>=9.2.0'`, then "
         "`uv add --package mcp --optional cli 'typer>=0.29.1'`, then "
@@ -148,6 +149,7 @@ def test_a_dynamic_dependency_list_gets_the_hand_step(tmp_path: Path) -> None:
         "dependencies, then run `uv lock`."
     ) in step
     assert "uv add --package lib 'jsonschema" not in step
+    assert "dependency_bump" not in step
 
 
 def test_a_single_uv_project_gets_a_command_it_can_run_as_printed(

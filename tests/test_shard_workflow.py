@@ -3,7 +3,7 @@
 import json
 import shutil
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 
 import gate_config
@@ -377,29 +377,6 @@ def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
         ["tests/test_small_slow.py"],
         ["tests/test_big_fast.py", "tests/test_new.py"],
     ]
-
-
-def test_the_committed_weights_name_every_test_file_and_split_the_shards_evenly() -> (
-    None
-):
-    import shards
-
-    config = json.loads(OWN_GATES.read_text())
-    group = config["packages"][0]
-    count = next(gate["shards"] for gate in group["checks"] if "shards" in gate)
-    _, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
-    weights = json.loads((SOURCE / shards.SHARD_TIMES_FILE).read_text())
-    assert sorted(weights) == sorted(sizes), (
-        "Run `python3 .hooks/hard-eng.py shard-times` to add a new file by its "
-        "size and drop a deleted one, or add the folder of a CI run's shard "
-        "reports to take times from it"
-    )
-    loads = [
-        sum(weights[name] for name in part) for part in shards.split(weights, count)
-    ]
-    mean = sum(loads) / count
-    assert max(loads) < 1.1 * mean
-    assert min(loads) > 0.9 * mean
 
 
 def test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has(
@@ -805,3 +782,30 @@ def test_an_installed_workflow_without_the_record_gains_it_once(
     changes: dict[str, str] = {}
     configure_ci(project, SOURCE, suite_config(3), changes)
     assert OLD_PATH not in changes
+
+
+def test_the_shards_that_ci_runs_split_evenly() -> None:
+    import shards
+    from perf_split import performance_paths
+
+    config = json.loads(OWN_GATES.read_text())
+    group = config["packages"][0]
+    count = next(gate["shards"] for gate in group["checks"] if "shards" in gate)
+    _, found = shards.discover_test_files(SOURCE, group, config["packages"])
+    left_out = performance_paths(SOURCE / group["path"], group)
+    sizes = {
+        name: size
+        for name, size in found.items()
+        if not any(PurePosixPath(name).is_relative_to(path) for path in left_out)
+    }
+    assert left_out and len(sizes) < len(found)
+    weights = shards.shard_weights(SOURCE, group, SOURCE, sizes)
+    loads = [
+        sum(weights[name] for name in part) for part in shards.split(weights, count)
+    ]
+    mean = sum(loads) / count
+    assert max(loads) < 1.1 * mean, (
+        "Run `python3 .hooks/hard-eng.py shard-times` with the folder of a CI "
+        "run's shard reports to take new times"
+    )
+    assert min(loads) > 0.9 * mean

@@ -1,6 +1,7 @@
 """Read a project file that a person edits; a syntax error names the file."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -411,3 +412,44 @@ def sized_source(name: str) -> bool:
         return False
     base = name.rpartition("/")[2]
     return base[0] != "." or PurePosixPath(base).suffix in SIZED_SUFFIXES
+
+
+PROBLEMS_FILE = ".hard-eng/problems.jsonl"
+PROBLEMS_HEADER = "Hard Eng: open problems; close each with `python3 .hooks/hard-eng.py problem close <number>`:"
+PROBLEM_KINDS = ("missing-file", "credential", "silent-tool-failure", "blocked")
+CLAUDE_TEXT = (
+    ".claude/rules/",
+    ".claude/commands/",
+    ".claude/agents/",
+    ".claude/output-styles/",
+)
+
+
+def instruction_name(root: Path, name: str) -> bool:
+    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`."""
+    if not name.endswith(".md"):
+        return False
+    base = name.rpartition("/")[2]
+    if base == "SKILL.md" or base.startswith(("AGENTS", "CLAUDE")):
+        return True
+    if name.startswith(CLAUDE_TEXT):
+        return True
+    skill, found, _ = f"/{name}".partition("/references/")
+    return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
+
+
+def instruction_lint(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
+    if lint := {
+        name: lines for name, lines in added.items() if instruction_name(root, name)
+    }:
+        from rule_files import instruction_check
+
+        instruction_check(root, lint)
+
+
+def problem_note(root: Path | str) -> str:
+    if not os.access(f"{root}/{PROBLEMS_FILE}", os.F_OK):
+        return ""
+    from failures import problem_notice
+
+    return problem_notice(Path(root))

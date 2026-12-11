@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -13,15 +15,23 @@ import worktree_cleanup
 from conftest import commit, git, init
 from tool_setup import SHELL_VERSION
 from worktree_cleanup import Ran, apply_plan, plan_tidy, stop_stack, tidy
+from worktree_repos import (
+    NOW,
+    REAL_RUN,
+    idle,
+    land_by_rebase,
+    plan_for,
+    project,
+    why_kept,
+    worktree,
+)
+from worktree_repos import idle as _idle
 
 TASK_NAME = "lsab12cd34"
 MAIN_NAME = "ls00000000"
 SCRIPT = "#!/bin/sh\nsupabase start\n"
 COMPOSE_SCRIPT = "#!/bin/sh\ndocker compose -f appwrite/docker-compose.yml up -d\n"
 DIGEST = "sha256:" + "a" * 64
-NOW = 2_000_000_000.0
-OLD = NOW - 3 * 24 * 3600
-REAL_RUN = worktree_cleanup.run_command
 
 
 class FakeDocker:
@@ -152,12 +162,6 @@ def _land(main: Path, branch: str) -> str:
     return git(main, "rev-parse", "HEAD")
 
 
-def _idle(path: Path, when: float = OLD) -> None:
-    git_dir = Path(git(path, "rev-parse", "--absolute-git-dir"))
-    for mark in (git_dir / "index", git_dir / "logs/HEAD"):
-        os.utime(mark, (when, when))
-
-
 def test_the_task_stack_goes_and_the_main_stack_stays(tmp_path: Path) -> None:
     main = _project(tmp_path)
     task = _worktree(main, "task")
@@ -258,7 +262,9 @@ def test_only_a_merged_idle_clean_worktree_goes(tmp_path: Path) -> None:
     docker.busy = [busy / "sub"]
     docker.stack(TASK_NAME, done)
     plan = plan_tidy(main, base, docker.run, NOW)
-    assert [action.what for action in plan.actions] == [f"merged worktree {done}"]
+    assert sorted(action.what for action in plan.actions) == sorted(
+        f"merged worktree {path}" for path in (done, fresh, detached)
+    )
     reasons = dict(line.split(": ", 1) for line in plan.kept)
     for path, why in [
         (dirty, "uncommitted or ignored work"),
@@ -266,23 +272,21 @@ def test_only_a_merged_idle_clean_worktree_goes(tmp_path: Path) -> None:
         (recent, "last 24 hours"),
         (locked, "locked"),
         (open_work, "not merged"),
-        (fresh, "not merged"),
         (partial, "not merged"),
-        (detached, "no branch"),
     ]:
         assert why in reasons[str(path)]
-    assert plan.actions[0].commands[-1] == ["git", "worktree", "remove", str(done)]
+    gone = next(a for a in plan.actions if a.what == f"merged worktree {done}")
+    assert gone.commands[-1] == ["git", "worktree", "remove", str(done)]
     report = apply_plan(plan, main, docker.run)
-    assert report[0] == f"Cleanup removed merged worktree {done}"
-    assert not done.exists()
+    assert f"Cleanup removed merged worktree {done}" in report
+    assert not any(path.exists() for path in (done, fresh, detached))
     assert not docker.objects["volume"]
     assert all(
-        path.exists()
-        for path in (dirty, busy, recent, locked, open_work, fresh, partial, detached)
+        path.exists() for path in (dirty, busy, recent, locked, open_work, partial)
     )
 
 
-def test_a_worktree_with_submodules_stays_with_its_stack_and_gits_reason(
+def test_a_worktree_with_clean_submodules_goes_with_its_stack(
     tmp_path: Path,
 ) -> None:
     module = tmp_path / "module"
@@ -310,14 +314,17 @@ def test_a_worktree_with_submodules_stays_with_its_stack_and_gits_reason(
     docker.busy = [tmp_path / "elsewhere"]
     docker.stack(TASK_NAME, done)
     plan = plan_tidy(main, base, docker.run, NOW)
-    assert plan.actions == []
-    refusal = "working trees containing submodules cannot be moved or removed"
-    assert f"{done}: git refuses to remove it: {refusal}" in plan.kept
+    assert [action.what for action in plan.actions] == [f"merged worktree {done}"]
+    assert plan.actions[0].commands[-1] == [
+        "git",
+        "worktree",
+        "remove",
+        "--force",
+        str(done),
+    ]
     apply_plan(plan, main, docker.run)
-    assert (done / "part/part.txt").is_file()
-    assert all(
-        len(docker.objects[kind]) == 1 for kind in ("container", "volume", "network")
-    )
+    assert not done.exists()
+    assert all(not docker.objects[kind] for kind in ("container", "volume", "network"))
 
 
 def test_no_lsof_answer_keeps_every_other_worktree(tmp_path: Path) -> None:
@@ -464,3 +471,116 @@ def test_cleanup_keeps_old_browsers_when_the_running_processes_are_unknown(
         "Cleanup kept old browser copies: the running processes could not be listed"
         in capsys.readouterr().out
     )
+
+
+def _merged_task(tmp_path: Path) -> tuple[Path, Path, str]:
+    main = project(tmp_path)
+    task = worktree(main, "task")
+    base = land_by_rebase(main, "task")
+    idle(task)
+    return main, task, base
+
+
+def test_uncommitted_work_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    (task / "notes.txt").write_text("unsaved")
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "it holds uncommitted or ignored work: notes.txt"
+
+
+def test_a_running_process_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    plan = plan_for(main, base, busy=(task / "sub",))
+    assert plan.actions == []
+    assert why_kept(plan, task) == "a running process works in it"
+
+
+HOLD_A_FILE = (
+    "import sys; held = open(sys.argv[1]); print('open', flush=True); sys.stdin.read()"
+)
+
+
+def test_a_process_that_holds_a_file_open_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLD_A_FILE, str(task / "app.txt")],
+        cwd=tmp_path,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "open"
+        plan = plan_tidy(main, base, now=NOW)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert plan.actions == []
+    assert why_kept(plan, task) == "a running process works in it"
+
+
+def test_a_recent_session_keeps_the_worktree(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    marks = task / ".hard-eng/sessions"
+    marks.mkdir(parents=True)
+    (marks / "now.json").write_text("{}")
+    os.utime(marks / "now.json", (NOW - 3600, NOW - 3600))
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "a session used it in the last 24 hours"
+
+
+def test_a_closed_problem_leaves_no_kept_file(tmp_path: Path) -> None:
+    import failures
+
+    main = project(tmp_path, ignore=".hard-eng/\n")
+    task = worktree(main, "task")
+    base = land_by_rebase(main, "task")
+    failures.add_problem(task, "credential", "no signing key")
+    idle(task)
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "it holds uncommitted or ignored work: .hard-eng/"
+    failures.close_problem(task, 1)
+    idle(task)
+    assert [action.what for action in plan_for(main, base).actions] == [
+        f"merged worktree {task}"
+    ]
+
+
+def test_a_locked_worktree_stays(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    git(main, "worktree", "lock", str(task))
+    plan = plan_for(main, base)
+    assert plan.actions == []
+    assert why_kept(plan, task) == "it is locked or gone"
+
+
+def test_the_plan_names_what_stayed_and_why(tmp_path: Path) -> None:
+    main, task, base = _merged_task(tmp_path)
+    open_work = worktree(main, "open")
+    idle(open_work)
+    plan = plan_for(main, base)
+    assert [action.what for action in plan.actions] == [f"merged worktree {task}"]
+    assert plan.kept == [f"{open_work}: its branch is not merged"]
+    lines = apply_plan(plan, main, FakeDocker().run)
+    assert f"Cleanup kept {open_work}: its branch is not merged" in lines
+
+
+def test_the_unattended_sweep_plans_no_image_removal(tmp_path: Path) -> None:
+    main = _project(tmp_path, COMPOSE_SCRIPT)
+    _compose_history(main)
+    task = _worktree(main, "task", change=None)
+    idle(task)
+    docker = FakeDocker()
+    docker.images = [("zzfake/server", "1.6.0", "<none>", "i3")]
+    docker.busy = [tmp_path / "elsewhere"]
+    with_images = plan_tidy(main, "main", docker.run, now=NOW)
+    assert [action.what for action in with_images.actions] == [
+        f"merged worktree {task}",
+        "image zzfake/server:1.6.0 (10MB)",
+    ]
+    sweep = plan_tidy(main, "main", docker.run, now=NOW, images=False)
+    assert [action.what for action in sweep.actions] == [f"merged worktree {task}"]

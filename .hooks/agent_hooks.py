@@ -13,7 +13,7 @@ from pathlib import Path
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from hook_launchers import project_hook
-from project_files import GIT_LISTING, keeping
+from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
@@ -711,6 +711,8 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
             signal.signal(signal.SIGTERM, previous)
         log.seek(0)
         text = log.read().decode("utf-8", errors="replace")
+        if PROBLEMS_HEADER in text:
+            text = text.replace(problem_note(root), "")
         return returncode, text if returncode == 0 else failure_summary(text)
 
 
@@ -797,11 +799,16 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
     from settings_merge import paused_turn
     from turn_text import with_turn_problems
 
-    if (paused := paused_turn(payload)) is not None:
-        return paused
-    seen: list[tuple[str, list[str]]] = []
-    output = checked_session(root, payload, agent, seen)
-    return with_turn_problems(payload, output, root, seen[0] if seen else None)
+    if (output := paused_turn(payload)) == {}:
+        return output
+    if output is None:
+        seen: list[tuple[str, list[str]]] = []
+        output = checked_session(root, payload, agent, seen)
+        output = with_turn_problems(payload, output, root, seen[0] if seen else None)
+    if not (note := problem_note(root)):
+        return output
+    note, shown = note.rstrip("\n"), output.get("systemMessage")
+    return {**output, "systemMessage": f"{shown}\n{note}" if shown else note}
 
 
 def checked_session(
@@ -828,28 +835,24 @@ def checked_session(
             ).strip()
         base, head = session_scope(root, base, recorded)
         current = dirty_files(root, base, others)
-        changed = "".join(
-            f"{name}\n"
-            for name, digest in current.items()
-            if before.get(name) != digest
-        )
-        seen.append((base, changed.splitlines()))
-        notice, unfinished = planning_feedback(root, set(changed.splitlines()))
+        names = [name for name, digest in current.items() if before.get(name) != digest]
+        seen.append((base, names))
+        notice, unfinished = planning_feedback(root, set(names))
         if unfinished:
-            only = planning_only(root, set(changed.splitlines()))
+            only = planning_only(root, set(names))
             held = planning_hold(state, notice, (base, current), only)
             return held if "decision" in held else with_freshness(root, held)
         planning_clear(state)
-        if not changed.strip() and recorded:
+        if not names and recorded:
             return unchanged_notice(root, notice)
-        if notice and planning_only(root, set(changed.splitlines())):
+        if notice and planning_only(root, set(names)):
             return with_freshness(
                 root,
                 {"systemMessage": notice + ". Planning-only; no code checks run."},
             )
         tip = None if any(others()) else head
         return checked_changes(
-            root, payload, state, agent, (base, current, changed, notice, tip)
+            root, payload, state, agent, (base, current, names, notice, tip)
         )
     except failures as error:
         return {
@@ -863,7 +866,7 @@ def checked_changes(
     payload: JsonObject,
     state: Path | None,
     agent: str | None,
-    scope: tuple[str, dict[str, str], str, str, str | None],
+    scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
     from plans import QUICK_PASS, SMALL_SIZE, build_in_progress
@@ -873,7 +876,7 @@ def checked_changes(
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
     building = not SHIP_CLAIM.search(last_message(payload)) and build_in_progress(
-        root, set(changed.splitlines())
+        root, set(changed)
     )
     verified: JsonObject = {
         "base": base,
@@ -901,7 +904,7 @@ def checked_changes(
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:
         building, notice = False, QUICK_PASS
-    decisions = show_decisions(root, changed.splitlines(), state)
+    decisions = show_decisions(root, changed, state)
     if returncode == 0:
         if state is not None and not state.exists():
             # A session that began outside this project passes once, then compares later turns.

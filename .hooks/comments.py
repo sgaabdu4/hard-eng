@@ -15,7 +15,7 @@ from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from plans import default_branch_point
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, instruction_lint
 from source_scan import (
     JAVASCRIPT,
     SLASH,
@@ -989,6 +989,7 @@ def validate_suppressions(
         env_config_quick_check(root, added, changed)
     if not empty:
         ui_source_check(root, added)
+        instruction_lint(root, added)
         if screens:
             text_walls_check(root, point, joins, added, removed)
     return changed

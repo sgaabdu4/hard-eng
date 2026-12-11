@@ -181,7 +181,7 @@ def test_tidy_asks_gh_only_after_every_local_check_passed(
     git(primary, "worktree", "remove", "--force", str(control))
     tidy(primary)
     assert gh_calls(calls) == [
-        "pr list --repo fixture/project --state merged --head control --base main --json headRefOid"
+        "pr list --repo fixture/project --state merged --head control --json headRefOid,baseRefName"
     ]
 
 

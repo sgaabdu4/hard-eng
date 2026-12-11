@@ -70,21 +70,56 @@ def held_by(root: Path, owners: Iterable[str], head: str) -> set[str]:
     return {owner for owner in wanted if known[owner]}
 
 
-def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:
-    """The commits among these whose tree is the tree of `head`: a history rewrite such as a squash kept the code. Git answers first; a look record keeps the tree of its head, so a commit that git has lost can still count."""
-    wanted = set(commits)
-    if not wanted:
-        return set()
+def commit_trees(root: Path, commits: set[str], head: str) -> dict[str, str]:
+    """The tree of each of these commits and of `head`, empty when unknown. Git answers first; a look record keeps the tree of its head, so a commit that git has lost still has one."""
     known: dict[str, str] = keep("run", ("trees", str(root), head), dict)
-    if asking := sorted((wanted | {head}) - known.keys()):
+    if asking := sorted((commits | {head}) - known.keys()):
         from challenge_tree import trees_of
 
         known.update(trees_of(root, asking))
         if lost := [commit for commit in asking if commit not in known]:
             stored = stored_trees(root)
             known.update({commit: stored.get(commit, "") for commit in lost})
+    return known
+
+
+def equal_tree(root: Path, commits: Iterable[str], head: str) -> set[str]:
+    """The commits among these whose tree is the tree of `head`: a history rewrite such as a squash kept the code."""
+    wanted = set(commits)
+    if not wanted:
+        return set()
+    known = commit_trees(root, wanted, head)
     mine = known[head]
     return {commit for commit in wanted if mine and known[commit] == mine}
+
+
+def tree_twins(
+    root: Path, commits: Iterable[str], head: str, point: str | None = None
+) -> set[str]:
+    """The commits among these whose tree is the tree of a commit that `head` holds after `point` (default: its own branch point, see `look_passes.branch_point`), or of any commit it holds when the point is empty: a rebase merge gave the commit a new ID and kept the code."""
+    wanted = set(commits)
+    if not wanted:
+        return set()
+    known = commit_trees(root, wanted, head)
+    bound = own_point(root, head) if point is None else point
+    trees = keep(
+        "run",
+        ("branch trees", str(root), head, bound),
+        lambda: _trees(root, head, bound),
+    )
+    return {commit for commit in wanted if known[commit] in trees}
+
+
+def own_point(root: Path, head: str) -> str:
+    """The branch point of `head` (see `look_passes.branch_point`), asked one time for each run."""
+    from look_passes import branch_point
+
+    return keep("run", ("point", str(root), head), lambda: branch_point(root, head))
+
+
+def _trees(root: Path, head: str, point: str) -> frozenset[str]:
+    span = [head, f"^{point}"] if point else [head]
+    return frozenset(git_text(root, "log", "--format=%T", *span).split())
 
 
 def stored_trees(root: Path) -> dict[str, str]:
@@ -101,9 +136,11 @@ def stored_trees(root: Path) -> dict[str, str]:
     return found
 
 
-def branch_commits(root: Path, commits: Iterable[str], head: str) -> set[str]:
-    """The commits among these that the branch of `head` holds: those that `head` holds, those that the branch pointed at before a rebase (see `branch_heads`), and those with the tree of `head` (see `equal_tree`)."""
+def branch_commits(
+    root: Path, commits: Iterable[str], head: str, point: str | None = None
+) -> set[str]:
+    """The commits among these that the branch of `head` holds: those that `head` holds, those that the branch pointed at before a rebase (see `branch_heads`), and those with the tree of a commit of the branch after `point` (see `tree_twins`)."""
     wanted = set(commits)
     heads = branch_heads(root, head)
     held = (wanted & heads) | held_by(root, wanted - heads, head)
-    return held | equal_tree(root, wanted - held, head)
+    return held | tree_twins(root, wanted - held, head, point)

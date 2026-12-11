@@ -1,4 +1,4 @@
-"""Run native gate commands and handle the three agreed hook events."""
+"""Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it."""
 
 import fcntl
 import os
@@ -39,7 +39,7 @@ from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
-from project_files import keeping, stop_keeping
+from project_files import keeping, problem_note, stop_keeping
 from python_setup import (
     leave_out_tests,
     require_import_contract,
@@ -292,6 +292,7 @@ def run_gate(
             files,
             group["path"],
             partial(passes_alone, group, timeout=limit, groups=groups),
+            limit,
         ):
             return False
     started = time.monotonic()
@@ -593,7 +594,8 @@ def run_limited_gate(
         stop = stopped_note(result.returncode)
         print(
             f"{'PASS' if result.returncode == 0 or unfixed else 'FAIL'} {gate['name']} "
-            f"(exit {result.returncode}; elapsed {time.monotonic() - started:.3f}s)"
+            f"(exit {result.returncode}; elapsed {time.monotonic() - started:.3f}s"
+            f"; limit {timeout:g}s per command)"
             f" @ {group['path']}"
             + (stop or parallel_hint(result.returncode, tests, command, report_path)),
             flush=True,
@@ -612,7 +614,7 @@ def run_limited_gate(
         text = str(error) if unrun else remember(group, gate, str(error))
         print(
             f"FAIL {gate['name']}: {text}; "
-            f"elapsed {time.monotonic() - started:.3f}s @ {group['path']}"
+            f"elapsed {time.monotonic() - started:.3f}s; limit {timeout:g}s per command @ {group['path']}"
         )
         return True
 
@@ -904,6 +906,10 @@ def check_command(args: "Namespace") -> int:
 def main() -> int:
     import argparse
 
+    if sys.argv[1:2] == ["problem"]:
+        from failures import problem_command
+
+        return problem_command(ROOT, sys.argv[2:])
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",
         "--help",
@@ -929,7 +935,7 @@ def main() -> int:
         )
     )
     impacts.add_argument("--base", required=True)
-    from deliver import add_deliver_commands
+    from deliver import DELIVER_COMMANDS, add_deliver_commands
 
     add_deliver_commands(commands.add_parser)
     add_text_commands(commands.add_parser)
@@ -957,30 +963,6 @@ def main() -> int:
     return handle_event(ROOT, args.command, args.agent)
 
 
-DELIVER_COMMANDS = frozenset(
-    {
-        "adopt",
-        "bloat-audit",
-        "bug-audit",
-        "challenge",
-        "env-config",
-        "local-stack",
-        "ship",
-        "gap-issue",
-        "ci-usage",
-        "hot-paths",
-        "live-change",
-        "tool-pins",
-        "shard-times",
-        "pr-text",
-        "text-walls",
-        "ui-library",
-        "e2e-cleanup",
-        "e2e-tag",
-    }
-)
-
-
 def run() -> None:
     """Run the command line; print one `Hard Eng:` line and exit 1 on an error."""
     try:
@@ -998,3 +980,10 @@ def run() -> None:
     ) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         raise SystemExit(1) from error
+    finally:
+        if (
+            sys.argv[1:2] == ["check"]
+            and "--commit-secrets" not in sys.argv
+            and (note := problem_note(ROOT))
+        ):
+            print(note, end="", flush=True)

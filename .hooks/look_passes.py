@@ -29,7 +29,7 @@ def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
         return len(passes)
     from look_branch import branch_commits, held_by
 
-    held = branch_commits(root, wanted, head)
+    held = branch_commits(root, wanted, head, point)
     before = held_by(root, held, point) if point else set()
     return sum(commit in held and commit not in before for commit in passes)
 

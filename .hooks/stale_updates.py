@@ -27,6 +27,7 @@ from tidy_guards import (
     inside,
     locked,
     logged_ids,
+    make_scratch,
     next_build_cache,
     note,
     open_paths,
@@ -37,9 +38,9 @@ from tidy_guards import (
     reflog_time,
     same_place,
     save_commits,
-    scratch_git,
     tidy_git,
     tidy_run,
+    tree_holds,
 )
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
@@ -147,9 +148,9 @@ def remove_stale_candidates(root: Path) -> None:
 
 
 STASH_SUBJECT = re.compile(r"(?:WIP on|On) ([^:]+):")
-MERGE_REPOSITORY = "merge.git"
 ANSWERS = "hard-eng-tidy-gh.json"
 REMOVED = "hard-eng-tidy-removed.log"
+WORKTREE_STAMP = "hard-eng-tidy-worktrees.stamp"
 REMOVED_DAYS = 30
 PROTECTED_BRANCHES = {"main", "master", "develop", "hard-eng/update"}
 OWNED_PREFIXES = ("codex/",)
@@ -203,6 +204,13 @@ class Tidy:
     common: Path
     answers: dict[str, dict[str, float]]
     gitlab_target: tuple[str, str] | None = None
+    forced: bool = False
+    default: str = ""
+
+    @property
+    def lasting(self) -> set[str]:
+        """The branches that hold finished work: the base and the default branch, not every protected name."""
+        return {self.base, self.default}
 
     @classmethod
     def open(cls, root: Path, removed: Counter[str]) -> "Tidy":
@@ -234,18 +242,7 @@ class Tidy:
             root, 120, "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
         )
         named = default.stdout.strip().removeprefix("origin/")
-        objects = tidy_git(
-            root, "rev-parse", "--path-format=absolute", "--git-path", "objects"
-        ).strip()
-        scratch = Path(tempfile.mkdtemp(prefix="hard-eng-tidy-"))
-        made = scratch_git(
-            scratch, "init", "--bare", "--quiet", "--template=", MERGE_REPOSITORY
-        )
-        if made.returncode:
-            raise TidyStop("the scratch repository could not be made")
-        (scratch / MERGE_REPOSITORY / "objects/info/alternates").write_text(
-            f"{objects}\n"
-        )
+        scratch = make_scratch(root)
         common = common_dir(root)
         return cls(
             root,
@@ -260,27 +257,12 @@ class Tidy:
             common,
             load_answers(common / ANSWERS),
             gitlab_target,
+            default=named,
         )
 
     def content_merged(self, head: str) -> bool:
-        """Merging the head into the base tip changes nothing, so the base holds every change.
-
-        The merge runs in an empty repository with no attributes and no merge drivers, so no setting can turn a change into nothing.
-        """
-        done = scratch_git(
-            self.scratch,
-            "merge-tree",
-            "--write-tree",
-            self.tip,
-            head,
-            repository=self.scratch / MERGE_REPOSITORY,
-        )
-        if done.returncode == 1:
-            return False
-        if done.returncode:
-            raise TidyStop(f"`git merge-tree` exited {done.returncode}")
-        tree = tidy_git(self.root, "rev-parse", f"{self.tip}^{{tree}}").strip()
-        return done.stdout.split()[0] == tree
+        """Merging the head into the base tip changes nothing, so the base holds every change."""
+        return tree_holds(self.root, self.scratch, self.tip, head)
 
     def named_commits(self, cwd: Path, refs: list[str], tips: list[str]) -> set[str]:
         """The tips and both commit ids of every line in the logs of the refs; a zero id is no commit."""
@@ -376,8 +358,9 @@ class Tidy:
     def remember(self, kind: str, key: str) -> None:
         self.answers[kind][key] = time.time()
 
-    def pulls(self, state: str, branch: str, field: str) -> list[object] | None:
-        base = ("--base", self.base) if state == "merged" else ()
+    def pulls(
+        self, state: str, branch: str, field: str, commit: bool = False
+    ) -> list[object] | None:
         return tidy_gh(
             self.root,
             "pr",
@@ -386,23 +369,28 @@ class Tidy:
             self.repository or "",
             "--state",
             state,
-            "--head",
+            "--search" if commit else "--head",
             branch,
-            *base,
             "--json",
             field,
         )
 
-    def pr_merged(self, head: str, branch: str | None) -> bool:
-        """gh or glab finds a merged PR/MR with this exact head; a no is remembered for a day."""
-        key = f"{branch}@{head}"
+    def worktree_pr_merged(self, head: str, branch: str | None) -> bool:
+        return self.pr_merged(head, branch, self.lasting)
+
+    def pr_merged(
+        self, head: str, branch: str | None, targets: set[str] | None = None
+    ) -> bool:
+        """gh or glab finds a merged PR/MR with this exact head into the base, or into one of the targets; a no is remembered for a day."""
+        into = targets or {self.base}
+        key = f"{branch}@{head}>{','.join(sorted(into))}"
         if (
-            branch is None
-            or (self.repository is None and self.gitlab_target is None)
+            (self.repository is None and self.gitlab_target is None)
+            or (branch is None and self.gitlab_target is not None)
             or self.fresh("unmerged", key)
         ):
             return False
-        if self.gitlab_target is not None:
+        if branch is not None and self.gitlab_target is not None:
             from gitlab_tools import tidy_gitlab_mrs
 
             mrs = tidy_gitlab_mrs(
@@ -416,9 +404,13 @@ class Tidy:
             if mrs is not None and not found:
                 self.remember("unmerged", key)
             return found
-        pulls = self.pulls("merged", branch, "headRefOid")
+        pulls = self.pulls(
+            "merged", branch or head, "headRefOid,baseRefName", branch is None
+        )
         found = any(
-            isinstance(pull, dict) and pull.get("headRefOid") == head
+            isinstance(pull, dict)
+            and pull.get("headRefOid") == head
+            and pull.get("baseRefName") in into
             for pull in pulls or []
         )
         if pulls is not None and not found:
@@ -744,16 +736,29 @@ class Tidy:
             except ITEM_ERRORS as error:
                 note(f"kept build folder of {record.get('worktree')}: {error}")
 
+    def remove_worktrees(self) -> None:
+        """Merged, clean, idle worktrees go first, so their branches can follow in the same run."""
+        from worktree_cleanup import tidy_worktrees
+
+        stamp = self.common / WORKTREE_STAMP
+        with suppress(FileNotFoundError):
+            if not self.forced and not idle(stamp.stat().st_mtime):
+                return
+        if count := tidy_worktrees(self.root, self.tip, self.worktree_pr_merged):
+            self.removed["worktrees"] += count
+        stamp.touch()
+
     def run(self) -> None:
+        self.remove_worktrees()
         self.remove_branches()
         self.trim_targets()
         expire_rescues(self.root, time.time())
         prune_shared_caches()
 
 
-def tidy(root: Path) -> None:
+def tidy(root: Path, forced: bool = False) -> None:
     """Remove merged idle worktrees and branches and idle cargo build folders. One item that fails is kept and the next goes on; a failure for the whole repository stops it."""
-    from update_runner import LOG_FILE, RESULT_FILE, exclusive
+    from update_runner import LOG_FILE, RESULT_FILE, TIDY_LOG, exclusive
 
     removed: Counter[str] = Counter()
     with (common_dir(root) / "hard-eng-tidy.lock").open("a") as handle:
@@ -763,6 +768,7 @@ def tidy(root: Path) -> None:
         opened: Tidy | None = None
         try:
             opened = Tidy.open(root, removed)
+            opened.forced = forced
             opened.run()
         except ITEM_ERRORS as error:
             note(
@@ -774,13 +780,16 @@ def tidy(root: Path) -> None:
                 with suppress(OSError):
                     (opened.common / ANSWERS).write_text(json.dumps(opened.answers))
     if removed:
+        logged = common_dir(root) / TIDY_LOG if forced else LOG_FILE
         result = root / RESULT_FILE
         result.parent.mkdir(parents=True, exist_ok=True)
         counts = ", ".join(
-            f"{removed[kind]} {kind}" for kind in ("branches", "build folders")
+            f"{removed[kind]} {kind}"
+            for kind in ("branches", "build folders", "worktrees")
+            if kind != "worktrees" or removed[kind]
         )
         with result.open("a") as out:
-            out.write(f"Tidy: removed {counts} ({LOG_FILE}).\n")
+            out.write(f"Tidy: removed {counts} ({logged}).\n")
 
 
 MARKER = "# Hard Eng worktree launcher, local to this checkout"

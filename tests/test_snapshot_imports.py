@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 import dart_boundaries
 import pytest
 import ship_actions
+import worktree_cleanup
 from conftest import commit, init
 from shipping import Shipment, git
 
@@ -48,7 +49,7 @@ def test_an_ignored_file_that_tracked_code_imports_is_linked_into_the_snapshot(
     assert link.resolve() == (root / "lib/firebase_options.dart").resolve()
     assert (checkout / "lib/main.dart").read_text().startswith("import 'package:app/")
     assert not (checkout / "lib/other.dart").exists()
-    assert "!! lib/firebase_options.dart" in ship_actions.placed_by_hard_eng(
+    assert "!! lib/firebase_options.dart" in worktree_cleanup.placed_by_hard_eng(
         root, checkout
     )
     status = git(checkout, "status", "--porcelain", "--ignored=matching")
@@ -91,7 +92,7 @@ def test_the_link_stays_placed_by_hard_eng_after_the_import_is_removed(
     checkout = snapshot_of(root, project(root))
     for name in ("lib/main.dart", "lib/screens/home.dart"):
         (checkout / name).write_text("void main() {}\n")
-    assert "!! lib/firebase_options.dart" in ship_actions.placed_by_hard_eng(
+    assert "!! lib/firebase_options.dart" in worktree_cleanup.placed_by_hard_eng(
         root, checkout
     )
 
@@ -140,7 +141,9 @@ def test_an_ignored_file_alone_in_its_folder_is_linked_with_the_folder_made(
     status = git(
         checkout, "status", "--porcelain", "--untracked-files=all", "--ignored=matching"
     )
-    assert set(status.splitlines()) == ship_actions.placed_by_hard_eng(root, checkout)
+    assert set(status.splitlines()) == worktree_cleanup.placed_by_hard_eng(
+        root, checkout
+    )
     kept_by_cleanup(root, checkout, revision)
 
 
@@ -159,7 +162,9 @@ def test_an_ignored_file_is_linked_when_the_commit_removed_its_folder(
     status = git(
         checkout, "status", "--porcelain", "--untracked-files=all", "--ignored=matching"
     )
-    assert set(status.splitlines()) == ship_actions.placed_by_hard_eng(root, checkout)
+    assert set(status.splitlines()) == worktree_cleanup.placed_by_hard_eng(
+        root, checkout
+    )
     kept_by_cleanup(root, checkout, revision)
 
 
