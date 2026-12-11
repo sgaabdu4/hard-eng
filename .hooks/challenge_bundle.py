@@ -46,7 +46,7 @@ def closing_scope(
     if not (points := closing_points(reviews)):
         return []
     listed = subprocess.run(
-        ["git", "diff", "--name-only", "-z", reviews[0][0], revision],
+        ["git", "diff", "--name-only", "--no-renames", "-z", reviews[0][0], revision],
         cwd=root,
         capture_output=True,
         text=True,

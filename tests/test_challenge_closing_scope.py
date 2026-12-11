@@ -80,3 +80,13 @@ def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> N
     (branch / "features/fix/PLAN.md").write_text("# Fix\n")
     later = commit(branch, "fix")
     assert CLOSING in challenge.prompt_for(branch, point, later)
+
+
+def test_a_round_after_moving_uncited_code_into_tests_is_open(branch: Path) -> None:
+    (branch / "helper.py").write_text("def helper():\n    return 1\n")
+    point = reviewed_with_findings(branch)
+    (branch / "tests").mkdir()
+    git(branch, "mv", "helper.py", "tests/helper.py")
+    (branch / "app.py").write_text("value = 3\n")
+    later = commit(branch, "fix")
+    assert CLOSING not in challenge.prompt_for(branch, point, later)
