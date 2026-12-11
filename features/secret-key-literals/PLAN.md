@@ -29,6 +29,8 @@ Single source: the rule builds its search from `SECRET_VALUE_RE`, which the env 
 Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faults; Hard Eng is strict and catches a fault before the push.
+Review declined: .hooks/comments.py:977 a plain-text fixture marked `-diff` in `.gitattributes` gives no changed lines, so a key in it is not scanned :: every changed-line rule reads the same lines, a text fixture marked as binary is rare, and the full secret scans still read the file; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10).
+Review declined: .hooks/secret_text.py:348 OpenAI project keys (`sk-proj-`) are not among the provider forms :: the rule reuses the forms the env config check already knows, so a new provider form changes both checks in every project and needs its own change with false-positive checks of placeholder values; this plan's source names Stripe keys.
 
 ## Acceptance + steps
 
@@ -38,6 +40,8 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 - [x] A first push against the empty tree is scanned too → `tests/test_key_literals.py::test_a_first_push_against_the_empty_tree_refuses_a_one_piece_key`: failed while the scan ran only in the changed-line block, passes after it.
 - [x] A key is named beside another refusal of the same change → `tests/test_key_literals.py::test_a_one_piece_key_is_named_beside_a_switch_off_in_the_same_change`: failed while the scan ran after the shared refusal, passes after it.
 - [x] A change with no added line loads no key scan, even with a new empty file → `tests/test_key_literals.py::test_a_change_with_no_added_line_loads_no_key_scan`: failed while an empty new file counted as an added line, passes after it.
+- [x] The key scan builds no pattern on a call → `tests/test_key_literals.py::test_the_key_scan_compiles_no_pattern`: failed while the scan built its pattern on each call (HE-HOT-PATH), passes after it.
+- [x] A quoted private key header alone passes → `tests/test_key_literals.py::test_a_quoted_private_key_header_alone_passes`: failed while the header alone counted as a key, passes after it.
 - [x] The rule adds no import, process or pattern compile to a push with no changed line → N/A — a measurement, not a test: `hook_work.py --base origin/develop` on an installed project, head 25890db: all four entries count no more than base, and CPU stays inside the control band. A first run found `comments.py` over the 1,000-line limit, which stopped the hooks early; the rule then moved to `secret_text.py`.
 
 ## Baseline + execution
