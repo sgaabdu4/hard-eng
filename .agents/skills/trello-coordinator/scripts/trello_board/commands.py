@@ -412,10 +412,14 @@ def check_move_args(args: argparse.Namespace) -> None:
         raise TrelloError("A move to testing needs --comment FILE that tags a member")
     if (testing or args.shows) and len(args.shows) != len(args.proof):
         raise TrelloError("Give one --shows per --proof: the change each image shows")
-    if long := [shows for shows in args.shows if len(shows) > NAME_LIMIT]:
+    if long := [
+        f"--shows {place} has {len(shows)}"
+        for place, shows in enumerate(args.shows, 1)
+        if len(shows) > NAME_LIMIT
+    ]:
         raise TrelloError(
-            f"Each --shows text names its picture on Trello, which takes at most {NAME_LIMIT} "
-            f"characters; this one has {len(long[0])}: {long[0][:60]}..."
+            f"Each --shows text names its picture on Trello, which takes at most "
+            f"{NAME_LIMIT} characters: {', '.join(long)}"
         )
     not_images = [n for n in args.proof if Path(n).suffix.lower() not in PROOF_SUFFIXES]
     if not_images:

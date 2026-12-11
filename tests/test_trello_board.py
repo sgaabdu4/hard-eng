@@ -436,7 +436,10 @@ def test_a_move_refuses_a_shows_text_over_the_trello_name_limit(
         *("--comment", str(note), "--dry-run"),
     )
     assert (result.code == 0) == (length == 256)
-    assert ("at most 256 characters" in result.text) == (length == 257)
+    assert ("at most 256 characters: --shows 1 has 257" in result.text) == (
+        length == 257
+    )
+    assert length == 256 or "a" * 60 not in result.text
 
 
 def test_detach_deletes_only_the_named_attachments(project: Project) -> None:
