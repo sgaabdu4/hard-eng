@@ -881,7 +881,7 @@ def checked_changes(
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
     from plans import QUICK_PASS, SMALL_SIZE, build_in_progress
-    from process_group import covering_minutes, lock_and_pass, passed_note
+    from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
     from turn_text import last_message
 
     base, current, changed, notice, tip = scope
@@ -903,12 +903,16 @@ def checked_changes(
                 },
             )
         failed = saved.get("failed")
-        if isinstance(failed, dict) and failed.get("verified") == verified:
+        if (
+            isinstance(failed, dict)
+            and failed.get("verified") == verified
+            and lock_time(failed.get("lock")) == failed.get("at")
+        ):
             return failed_block(
                 str(failed.get("output")),
-                "\nHard Eng: unchanged since the last failing check; not rerun.",
+                "\nHard Eng: unchanged since the last failing check; not rerun. Cause fixed with no file edit → run `python3 .hooks/hard-eng.py check --quick`; the next Stop then checks again.",
             )
-    held, passed = lock_and_pass(root)
+    held, passed, lock = lock_and_pass(root)
     if held:
         step = "check --plan-stage Ready" if building else "check"
         return {
@@ -935,7 +939,16 @@ def checked_changes(
     from failures import repeat_note
 
     if saved and output.startswith("Failed gates: "):
-        remember(state, "failed", {"verified": verified, "output": output})
+        remember(
+            state,
+            "failed",
+            {
+                "verified": verified,
+                "output": output,
+                "lock": lock,
+                "at": lock_time(lock),
+            },
+        )
     return failed_block(output, decisions + repeat_note(root, output))
 
 
