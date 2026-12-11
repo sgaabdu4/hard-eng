@@ -711,7 +711,10 @@ def test_past_the_exclude_limit_the_scan_names_only_files_not_yet_passed(
         "--include=/x\\[1\\].py",
     ]
     assert semgrep.excluded() == []
-    assert "this scan names only the other 3" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "Semgrep cache: 41 of 88 listed files passed before" in printed
+    assert "44 more were offered before and not scanned" in printed
+    assert "this scan names only the other 3" in printed
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
 
