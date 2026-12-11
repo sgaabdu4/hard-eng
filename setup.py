@@ -608,15 +608,6 @@ def configure_deployment(
             return
 
 
-STACK_SKILLS = {
-    "appwrite-backend": "Appwrite",
-    "building-flutter-apps": "Dart",
-    "gitlab": "GitLab",
-    "supabase-backend": "Supabase",
-    "trello-coordinator": "Trello",
-}
-
-
 def scaffold_changes(
     root: Path, previous: Path | None, unused: set[str], replace: bool = False
 ) -> dict[str, str]:
@@ -782,9 +773,10 @@ def plan_install(
     ).strip()
     if Path(git_root).resolve() != root:
         raise ValueError("Run setup from the target Git repository root")
-    from agent_hooks import configure_instructions, integrated_services
+    from agent_hooks import configure_instructions
     from gate_config import json_file, parse_config, repository_files
     from mcp_setup import retire_appwrite_cli
+    from supabase_setup import STACK_SKILLS, integrated_services
 
     retired = retire_appwrite_cli(root, SOURCE, previous)
     services = integrated_services(root, files := repository_files(root))
