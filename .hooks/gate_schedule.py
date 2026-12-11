@@ -37,6 +37,13 @@ def say(line: str) -> None:
         print(line, flush=True)
 
 
+def replay(text: str) -> None:
+    """A gate's own output, ended on a line boundary so the next status line starts its own line."""
+    with OUTPUT_LOCK:
+        sys.stdout.write(text if text.endswith("\n") or not text else f"{text}\n")
+        sys.stdout.flush()
+
+
 SCAN_ROLES = frozenset(
     {
         "secrets-files",
