@@ -915,7 +915,7 @@ def checked_changes(
     )
     verified: JsonObject = {
         "base": base,
-        "files": current,
+        "files": dict(current),
         "building": building,
     }
     if (saved := last_check(state)) and (kept := kept_reply(root, saved, verified)):
