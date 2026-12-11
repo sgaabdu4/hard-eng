@@ -7,7 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 from unittest.mock import DEFAULT, Mock
@@ -91,7 +91,7 @@ def world(
 @pytest.fixture
 def built(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, Path, Path]:
+) -> Iterator[tuple[Path, Path, Path]]:
     """A copy of the world: the shared source, the work checkout with its update branch built, and its origin."""
     target, remote = tmp_path / "target", tmp_path / "origin.git"
     shutil.copytree(world.target, target, symlinks=True)
