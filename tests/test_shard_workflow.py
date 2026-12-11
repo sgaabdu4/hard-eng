@@ -853,6 +853,9 @@ def test_every_record_step_gains_the_skip_inside_its_own_condition() -> None:
     skip = "steps.impact.outputs.gate_store != 'kept'"
     spaced = "      - name: Restore the record of passed gates\n\n        if: {}\n        uses: x\n"
     folded = "      - name: Save the record of passed gates\n        if: >-\n          always() ||\n          a\n        uses: x\n"
+    wrapped = '      - name: Restore the record of passed gates\n        if: "always() &&\n          a"\n        uses: x\n'
+    gap = "      - name: Save the record of passed gates\n        if: >-\n          always() ||\n\n          a\n        uses: x\n"
+    noted = "      - name: Restore the record of passed gates\n      # note\n        if: {}\n        uses: x\n"
     before = (
         step("Restore", "a == 'b'")
         + step("Save", "always() # save on failure")
@@ -862,6 +865,10 @@ def test_every_record_step_gains_the_skip_inside_its_own_condition() -> None:
         + step("Save", "'a == ''b'''")
         + spaced.format("a")
         + folded
+        + wrapped
+        + step("Save", "\"contains(a, ' #b')\"")
+        + gap
+        + noted.format("a")
     )
     assert with_store_skip(before) == (
         step("Restore", f"a == 'b' && {skip}")
@@ -872,5 +879,9 @@ def test_every_record_step_gains_the_skip_inside_its_own_condition() -> None:
         + step("Save", f"\"a == 'b' && {skip}\"")
         + spaced.format(f"a && {skip}")
         + step("Save", f'"(always() || a) && {skip}"')
+        + step("Restore", f'"always() && a && {skip}"')
+        + step("Save", f"\"contains(a, ' #b') && {skip}\"")
+        + step("Save", f'"(always() ||\\na) && {skip}"')
+        + noted.format(f"a && {skip}")
     )
     assert with_store_skip(with_store_skip(before)) == with_store_skip(before)

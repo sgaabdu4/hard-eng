@@ -9,9 +9,12 @@ from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from collections.abc import Callable, Mapping
 from contextlib import redirect_stdout, suppress
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from gate_config import LANGUAGES, GateConfig, Group
+
+if TYPE_CHECKING:
+    from yaml import Node
 
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
 CHECK_BASE_COMMAND = re.compile(
@@ -277,53 +280,67 @@ def impact_outputs(
 
 
 STORE_SKIP = "steps.impact.outputs.gate_store != 'kept'"
-STEP_IF = "        if: "
 
 
 def with_store_skip(text: str) -> str:
-    """Each record step, as the project has it, also skips when `impact` reports a kept gate store."""
-    from shards import RECORD_STEP, SAVE_STEP, step_end
+    """Each record step, as the project has it, also skips when `impact` reports a kept gate store; the YAML parser finds each step and its whole condition, and only that condition changes."""
+    import yaml
 
-    for step in (RECORD_STEP, SAVE_STEP):
-        start = text.find(step)
-        while start >= 0:
-            body = start + len(step)
-            end = step_end(text, body)
-            text = text[:body] + step_skip(text[body:end]) + text[end:]
-            start = text.find(step, body)
+    from shards import RECORD_STEP, SAVE_STEP
+
+    names = {step.partition("name: ")[2].strip() for step in (RECORD_STEP, SAVE_STEP)}
+    try:
+        root = yaml.compose(text)
+    except yaml.YAMLError:
+        return text
+    nodes = [root] if root else []
+    edits: list[tuple[int, int, str]] = []
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, yaml.SequenceNode):
+            nodes.extend(node.value)
+        elif isinstance(node, yaml.MappingNode):
+            nodes.extend(value for _, value in node.value)
+            pairs = {
+                key.value: (key, value)
+                for key, value in node.value
+                if isinstance(key, yaml.ScalarNode)
+            }
+            named = pairs.get("name")
+            if (
+                named
+                and isinstance(named[1], yaml.ScalarNode)
+                and named[1].value in names
+            ):
+                edits.extend(condition_edit(text, named, pairs.get("if")))
+    for start, end, value in sorted(edits, reverse=True):
+        text = text[:start] + value + text[end:]
     return text
 
 
-def step_skip(lines: str) -> str:
-    """The step's lines with the kept-store skip joined to its whole condition, before any comment; a quoted or block condition is read whole and written as one quoted line; a step with no condition gets the skip as its condition."""
-    rows = lines.splitlines(keepends=True)
-    at = next((i for i, row in enumerate(rows) if row.startswith(STEP_IF)), None)
-    if at is None:
-        return f"{STEP_IF}{STORE_SKIP}\n{lines}"
-    condition, mark, comment = rows[at][len(STEP_IF) :].rstrip("\n").partition(" #")
-    condition = condition.rstrip()
-    if STORE_SKIP in condition:
-        return lines
-    quoted = condition.startswith(('"', "'", ">", "|"))
-    if condition.startswith((">", "|")):
-        block = next(
-            (i for i, row in enumerate(rows[at + 1 :]) if not row.startswith(" " * 9)),
-            len(rows) - at - 1,
-        )
-        condition = " ".join(row.strip() for row in rows[at + 1 : at + 1 + block])
-        del rows[at + 1 : at + 1 + block]
-    elif condition.startswith('"'):
-        condition = json.loads(condition)
-    elif condition.startswith("'"):
-        condition = condition[1:-1].replace("''", "'")
+def condition_edit(
+    text: str, named: "tuple[Node, Node]", found: "tuple[Node, Node] | None"
+) -> list[tuple[int, int, str]]:
+    """The one text change that joins the kept-store skip to a step's condition, written in its own style, or quoted when it was quoted or a block; a step with no condition gets the skip as its condition after its name line."""
+    import yaml
+
+    if found is None:
+        line = text.find("\n", named[1].end_mark.index) + 1 or len(text)
+        indent = " " * named[0].start_mark.column
+        return [(line, line, f"{indent}if: {STORE_SKIP}\n")]
+    value = found[1]
+    if not isinstance(value, yaml.ScalarNode) or STORE_SKIP in value.value:
+        return []
+    condition = value.value.strip()
     wrapped = condition.startswith("${{") and condition.endswith("}}")
     inner = condition[3:-2].strip() if wrapped else condition
     joined = (
         f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
     )
-    value = f"${{{{ {joined} }}}}" if wrapped else joined
-    rows[at] = f"{STEP_IF}{json.dumps(value) if quoted else value}{mark}{comment}\n"
-    return "".join(rows)
+    written = f"${{{{ {joined} }}}}" if wrapped else joined
+    start, end = value.start_mark.index, value.end_mark.index
+    tail = text[start:end][len(text[start:end].rstrip()) :]
+    return [(start, end, (json.dumps(written) if value.style else written) + tail)]
 
 
 LINUX_RUNNER = "vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest'"
