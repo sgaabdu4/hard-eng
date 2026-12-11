@@ -534,11 +534,7 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
             return tip[0]
         strays = on_no_other_branch(root, strays)
     if strays:
-        listed = branch_commits(root, f"origin/{base}", remote)
-        print(
-            project_commit_note(root, listed, f"origin/{UPDATE_BRANCH}")
-            or refusal(strays)
-        )
+        print(refusal(strays))
         return None
     from update import revision_follows
 

@@ -196,12 +196,9 @@ def test_update_pr_no_merge_from_a_detached_base_checkout_names_the_project_comm
     capsys.readouterr()
     assert publish(target, monkeypatch, merge=False) == 1
     printed = capsys.readouterr().out
-    assert f"origin/{BRANCH} holds commits under its update commit" in printed
-    for line in named:
-        assert f"\n  {line}\n" in printed
-    *commands, last = STEP.findall(printed)
-    assert last == update_runner.UPDATE_COMMAND
-    assert commands[-1] == f"git push origin --delete {BRANCH}"
+    shown = "; ".join(f"{line[:7]}{line[line.index(' ') :]}" for line in named)
+    assert f"2 commits that sit on no other branch: {shown}." in printed
+    assert f"git push origin origin/{BRANCH}:refs/heads/<name>" in printed
     assert remote_branch(remote) == pushed
     assert gh.calls == []
 
