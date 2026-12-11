@@ -246,6 +246,10 @@ def test_the_written_index_passes_the_shipped_markdown_formatter(
             ["src/ui/**", "src/forms/*"],
         ),
         "variants": ({"src/ui/Button.tsx": variants}, ["src/ui/*"]),
+        "an entry with no part": (
+            {"src/ui/Button.tsx": web.format("Button")},
+            ["src/none/*", "src/ui/*", "src/later/*"],
+        ),
     }
     deno = _ensure_deno()
     for case, (texts, library) in cases.items():
