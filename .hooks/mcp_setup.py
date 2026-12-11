@@ -619,11 +619,13 @@ def retired_integration_files(root: Path) -> list[str]:
     return retired
 
 
-def configure_mcp(root: Path, changes: dict[str, str]) -> list[str]:
+def configure_mcp(
+    root: Path, changes: dict[str, str], services: list[str] | None = None
+) -> list[str]:
     from agent_hooks import integrated_services
     from update import contained
 
-    services = integrated_services(root)
+    services = integrated_services(root) if services is None else services
     detected = detected_servers(root, services)
     pending: set[str] = {
         service.lower()

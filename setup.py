@@ -133,10 +133,12 @@ def configure_hooks(root: Path, changes: dict[str, str]) -> list[str]:
     return retire_copilot_hooks(root, command)
 
 
-def configure_mcp(root: Path, changes: dict[str, str]) -> list[str]:
+def configure_mcp(
+    root: Path, changes: dict[str, str], services: list[str] | None = None
+) -> list[str]:
     from mcp_setup import configure_mcp as configure
 
-    retired = configure(root, changes)
+    retired = configure(root, changes, services)
     name = ".codex/config.toml"
     text = changes.get(name) or (
         (root / name).read_text() if (root / name).is_file() else ""
@@ -610,10 +612,7 @@ STACK_SKILLS = {
 }
 
 
-def unused_skills(root: Path) -> set[str]:
-    from agent_hooks import integrated_services
-
-    services = integrated_services(root)
+def unused_skills(services: list[str]) -> set[str]:
     return {skill for skill, service in STACK_SKILLS.items() if service not in services}
 
 
@@ -782,19 +781,19 @@ def plan_install(
     ).strip()
     if Path(git_root).resolve() != root:
         raise ValueError("Run setup from the target Git repository root")
+    from agent_hooks import configure_instructions, integrated_services
     from mcp_setup import retire_appwrite_cli
 
     retired = retire_appwrite_cli(root, SOURCE, previous)
-    unused = unused_skills(root)
+    services = integrated_services(root)
+    unused = unused_skills(services)
     changes = scaffold_changes(root, previous, unused, replace)
-    from agent_hooks import configure_instructions
-
     retired += configure_instructions(root, SOURCE, previous, changes)
     retired += configure_hooks(root, changes)
     from update import local_settings, old_generation
 
     local_settings(root)
-    retired += old_generation(root, changes) + configure_mcp(root, changes)
+    retired += old_generation(root, changes) + configure_mcp(root, changes, services)
     configure_ignores(root, changes)
     from gate_config import json_file, parse_config
 
