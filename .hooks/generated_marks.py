@@ -181,9 +181,12 @@ def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
         blob = ""
         try:
             blob = blobs[name]
-            stored = known[blob]
+            stored = kept[blob] if blob in kept else known[blob]
+        except KeyError:
+            stored = ""
+        if stored.isdecimal():
             lines = int(stored)
-        except (KeyError, ValueError):
+        else:
             lines = len(path.read_bytes().splitlines())
             stored = str(lines)
         if blob:
@@ -207,10 +210,10 @@ def count_store(top: Path) -> Path | None:
 
 
 def stored_counts(store: Path) -> dict[str, str]:
-    """The `<blob id> <lines>` pairs of the store; nothing when it is missing or holds an odd number of words."""
+    """The `<blob id> <lines>` pairs of the store; nothing when it is missing, is not UTF-8 or holds an odd number of words."""
     try:
         words = store.read_text().split()
-    except OSError:
+    except (OSError, ValueError):
         return {}
     return dict(zip(words[::2], words[1::2])) if len(words) % 2 == 0 else {}
 
