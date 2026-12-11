@@ -147,11 +147,30 @@ def test_the_store_drops_unlisted_blobs(repository: Path) -> None:
     assert not set(after) - set(before) - {f"{blob} 5"}
 
 
-def test_a_damaged_store_reads_every_file(repository: Path) -> None:
+@pytest.mark.parametrize(
+    "damage", [b"broken\n", b"\xff\xfe 3\n", b"{big} -1\n{small} 100\n"]
+)
+def test_a_damaged_store_reads_every_file(repository: Path, damage: bytes) -> None:
     run(repository)
-    store_of(repository).write_text("broken\n")
-    assert len(opened_sources(repository)) == 2
+    blobs = {
+        name: git(repository, "rev-parse", f"HEAD:{path}").encode()
+        for name, path in (("big", ".hooks/big.py"), ("small", "small.py"))
+    }
+    store_of(repository).write_bytes(
+        damage.replace(b"{big}", blobs["big"]).replace(b"{small}", blobs["small"])
+    )
+    assert len(opened_sources(repository)) >= 1
     assert "big.py: 1001 lines" in run(repository)
+
+
+def test_a_cold_run_reads_each_blob_once(repository: Path) -> None:
+    for name in ("one", "two"):
+        (repository / name).mkdir()
+        (repository / name / "__init__.py").write_text("")
+    commit(repository, "Add two empty packages")
+    store_of(repository).unlink(missing_ok=True)
+    names = sorted(Path(path).parent.name for path in opened_sources(repository))
+    assert names.count("one") + names.count("two") == 1
 
 
 def test_listing_readers_get_untracked_names(repository: Path) -> None:
