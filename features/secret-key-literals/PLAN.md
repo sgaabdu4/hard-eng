@@ -4,7 +4,7 @@ Status: Build
 
 ## Outcome + scope
 
-A changed line in any file, tests included, that holds a provider secret value in one piece is refused by the changed-line text rules, in the quick and the full check. The message names the file, the line and the provider prefix, never the value, and shows the split form `"sk_" + "live_" + "..."`. GitHub push protection refuses such a value even when it is fake, after every local check has passed. A value split into parts passes; a line that only names a prefix with no value after it passes. Non-goals: lines that a branch adds and then removes before the push, and old lines.
+A changed line in any project file, tests included, that holds a provider secret value in one quoted piece is refused by the changed-line text rules, in the quick and the full check. Hard Eng's installed folders (`.hooks/`, `.agents/`, `.claude/`) are skipped, as the other changed-line rules skip them. The message names the file and the line, never the value, and shows the split form `"sk_" + "live_" + "..."`. GitHub push protection refuses such a value even when it is fake, after every local check has passed. A value split into parts passes; a line that only names a prefix with no value after it passes. Non-goals: lines that a branch adds and then removes before the push, and old lines.
 
 ## Sources + coverage
 
