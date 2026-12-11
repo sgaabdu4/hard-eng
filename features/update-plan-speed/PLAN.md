@@ -40,16 +40,16 @@ Authority: Autonomous — "make Hard Eng's update plan step fast enough that it 
 
 ## Acceptance + steps
 
-- [ ] A plan run computes the integrated services once → `tests/performance/test_setup_scaling.py::test_a_plan_run_computes_the_services_once`
-- [ ] A plan run lists the repository files once → `tests/performance/test_setup_scaling.py::test_a_plan_run_lists_the_repository_files_once`
-- [ ] A file with a backslash and no Supabase name skips the source scan (the escaped-import case is dropped, see the Proposal row) → `tests/performance/test_setup_scaling.py::test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan`
-- [ ] The service scan passes no pattern text to `re` for each file → N/A — dropped, no code change: the first try (module-level patterns, then moved to `supabase_setup.py`) raised the regex compiles of the stop, session and pre-push hook entries (the hook work run showed 9 more compiles and about 4,000 more calls on session and pre-push), and Python's pattern cache already compiles each text once per run; its red test and fix are reverted on the branch
-- [ ] The plan step stays under about 15 s on the measurement project, or fix 5 removes the repeated work in `swift_projects` and `marionette_server` → N/A — counted, not a test: the plan step time on the measurement project, in the Verification evidence
-- [ ] The plan JSON is equal before and after, except the source revision and the changed scaffold files → N/A — counted, not a test: a compare script on the plan JSON of one installed measurement project, run at the base and at the head
-- [ ] The Verification evidence lists the runs of each side → N/A — process rule; the Verification evidence gives at least 2 runs at the base and at the head
-- [ ] The branch log shows the plan rows first, then each test commit, then its fix commit → N/A — process rule; the branch log shows each plan row commit before its test commit and each red test commit before its fix
-- [ ] The Verification evidence names each command with its result → N/A — process rule; the Verification evidence names the tests, Semgrep, line count, hook work, review and Complete check commands
-- [ ] The builder hands back with no push and no PR → N/A — process rule; the hand-back report shows no push
+- [x] A plan run computes the integrated services once → `tests/performance/test_setup_scaling.py::test_a_plan_run_computes_the_services_once`
+- [x] A plan run lists the repository files once → `tests/performance/test_setup_scaling.py::test_a_plan_run_lists_the_repository_files_once`
+- [x] A file with a backslash and no Supabase name skips the source scan (the escaped-import case is dropped, see the Proposal row) → `tests/performance/test_setup_scaling.py::test_a_file_with_a_backslash_and_no_supabase_name_skips_the_source_scan`
+- [x] The service scan passes no pattern text to `re` for each file → N/A — dropped, no code change: the first try (module-level patterns, then moved to `supabase_setup.py`) raised the regex compiles of the stop, session and pre-push hook entries (the hook work run showed 9 more compiles and about 4,000 more calls on session and pre-push), and Python's pattern cache already compiles each text once per run; its red test and fix are reverted on the branch
+- [x] The plan step stays under about 15 s on the measurement project, or fix 5 removes the repeated work in `swift_projects` and `marionette_server` → N/A — counted, not a test: the plan step time on the measurement project, in the Verification evidence
+- [x] The plan JSON is equal before and after, except the source revision and the changed scaffold files → N/A — counted, not a test: a compare script on the plan JSON of one installed measurement project, run at the base and at the head
+- [x] The Verification evidence lists the runs of each side → N/A — process rule; the Verification evidence gives at least 2 runs at the base and at the head
+- [x] The branch log shows the plan rows first, then each test commit, then its fix commit → N/A — process rule; the branch log shows each plan row commit before its test commit and each red test commit before its fix
+- [x] The Verification evidence names each command with its result → N/A — process rule; the Verification evidence names the tests, Semgrep, line count, hook work, review and Complete check commands
+- [x] The builder hands back with no push and no PR → N/A — process rule; the hand-back report shows no push
 - [ ] The hook work count shows no more imports, file opens, process starts or regex compiles than develop → N/A — counted, not a test: `uv run python hook_work.py --base origin/develop --case <an installed project's repo>`, the verdict lines in the Verification evidence
 
 ## Baseline + execution
@@ -69,7 +69,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Head at the hand-back (see the report). Each red test failed before its fix: services once, 2 calls against 1 expected; files once, 6 listings of the project root against 1; backslash file, 1 source scan against 0. After each fix those tests passed. Plan step on the measurement project, base then head, 2 and 3 runs: base 21.3 s and 33.9 s wall, 10.6 s and 10.2 s CPU (load 160 to 200); head 2.1 s, 1.4 s and 1.5 s wall, 1.5 s, 1.3 s and 1.4 s CPU (load 25), so fix 5 is not needed (well under 15 s). The plan JSON of the head equals the base JSON on all 3 runs (431 files; values equal except the source revision and the changed scaffold files; the measurement project holds no escaped Supabase import, so the dropped case is not covered by it). Focused tests: 74 test files found with `grep -l` for the changed functions, 1371 passed, no `-n`. Semgrep `performance.yaml` on `setup.py` and the 4 changed hook files: 0 findings. Line counts: `setup.py` 1000, `agent_hooks.py` 1000, `mcp_setup.py` 999, every other changed file lower. Hook work run 2 against base `39dba84` on an installed project's repo, with fix 4 in place: stop and guard equal to base, session and pre-push 9 more regex compiles and about 4,000 more calls, so fix 4 was reverted; hook work was not run again after the revert and is left to the joined branch. Not checked: hook work after the revert; the Complete check; the stop entry's check on a real change; a real update run of an installed project.
 E2E: N/A — agent tool command with no user journey; the tests build real git repositories and count real calls.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — the change adds no AI call.
