@@ -58,11 +58,11 @@ N/A — no visible UI; a hook's reply changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `tests/test_stop_checks.py` passes. The 166 test files that read a changed module of this branch: 7,173 passed, exit 0. Semgrep with the performance rules and `p/python` on the 6 changed `.hooks` files: no finding. `hook_work.py --base origin/develop` on an installed project: the Stop hook makes 22 fewer calls than develop; imports, file opens, process starts and regex compiles are equal; pre-push, session and guard pass; CPU is inside the control band.
 E2E: N/A — an agent hook with no product user journey; the test drives the real Stop entry.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: no repeat failure; a pre-merge check found that a kept failure had no way out with no edit, and the way-out test now guards it.
 Delivery target: Merge
 Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
