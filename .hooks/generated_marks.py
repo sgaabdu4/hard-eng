@@ -7,7 +7,7 @@ import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from project_files import GIT_LISTING, git_folder
+from project_files import GIT_LISTING, TOOL_OWNER, git_folder
 
 GENERATED_KEYS = {"linguist-generated", "linguist-vendored"}
 PROOFS: dict[tuple[Path, str], str | None] = {}
@@ -126,7 +126,9 @@ def reset() -> None:
 
 
 def listed_with_blobs(root: Path) -> list[str]:
-    """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing."""
+    """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing. Outside a one-commit checkout, `--modified` tags each tracked file that differs from the index."""
+    top = repository_top(root)
+    compare = [] if one_commit_checkout(top) else ["--modified"]
     listed = subprocess.check_output(
         [
             *GIT_LISTING,
@@ -136,17 +138,29 @@ def listed_with_blobs(root: Path) -> list[str]:
             "-z",
             "--cached",
             "--others",
-            "--modified",
+            *compare,
             "--exclude-standard",
         ],
         cwd=root,
         text=True,
     )
-    top = repository_top(root)
     if root.resolve() == top:
         LISTINGS[top] = listed
         INDEXES.pop(top, None)
     return sorted(listed_paths(listed))
+
+
+def one_commit_checkout(top: Path) -> bool:
+    """Hard Eng's own pre-push snapshot or the job checkout of GitHub Actions or GitLab CI: a fresh checkout of one commit, whose tracked files equal the index, so the listing skips the work tree compare that would hash every racily clean file."""
+    from forge import is_ci_env
+
+    folder = str(top)
+    if os.environ.get(TOOL_OWNER, "").partition(os.pathsep)[0] == folder:
+        return True
+    workspaces = (os.environ.get("GITHUB_WORKSPACE"), os.environ.get("CI_PROJECT_DIR"))
+    return is_ci_env() and any(
+        Path(workspace).resolve() == top for workspace in workspaces if workspace
+    )
 
 
 def listed_paths(listed: str) -> set[str]:

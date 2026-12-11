@@ -13,12 +13,17 @@ from conftest import commit, git, init
 from gate_config import listed_names, validate_file_sizes
 
 OPENED: list[str] = []
+LISTINGS: list[list[str]] = []
 WATCHING: list[bool] = []
 
 
 def record_opens(event: str, arguments: tuple[object, ...]) -> None:
     if WATCHING and event == "open":
         OPENED.append(os.fsdecode(str(arguments[0])))
+    if WATCHING and event == "subprocess.Popen":
+        command = arguments[1]
+        if isinstance(command, list) and "ls-files" in command:
+            LISTINGS.append([str(word) for word in command])
 
 
 sys.addaudithook(record_opens)
@@ -36,8 +41,13 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+ONE_COMMIT_MARKS = ("HARD_ENG_TOOL_OWNER", "GITHUB_ACTIONS", "GITLAB_CI")
+
+
 @pytest.fixture
-def repository(template: Path, tmp_path: Path) -> Path:
+def repository(template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for name in ONE_COMMIT_MARKS:
+        monkeypatch.delenv(name, raising=False)
     generated_marks.reset()
     root = tmp_path / "repository"
     shutil.copytree(template, root, symlinks=True)
@@ -59,6 +69,7 @@ def run(root: Path, *, exempt: bool = False) -> str:
 def opened_sources(root: Path) -> list[str]:
     WATCHING.append(True)
     OPENED.clear()
+    LISTINGS.clear()
     try:
         run(root)
     finally:
@@ -195,3 +206,37 @@ def test_a_new_linked_work_tree_reuses_the_shared_counts(
     assert opened_sources(linked) == []
     assert ".hooks/big.py: 1001 lines" in run(linked)
     assert not (repository / ".git/worktrees/linked/hard-eng").exists()
+
+
+@pytest.mark.parametrize("mark", ["snapshot", "github", "gitlab"])
+def test_a_one_commit_checkout_lists_without_the_work_tree_compare(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mark: str
+) -> None:
+    run(repository)
+    (repository / "added.py").write_text("x\n" * 3)
+    commit(repository, "Add a file")
+    checkout = tmp_path / "checkout"
+    git(repository, "worktree", "add", "-q", "--detach", str(checkout))
+    folder = str(checkout.resolve())
+    marks = {
+        "snapshot": {"HARD_ENG_TOOL_OWNER": f"{folder}{os.pathsep}{repository}"},
+        "github": {"GITHUB_ACTIONS": "true", "GITHUB_WORKSPACE": folder},
+        "gitlab": {"GITLAB_CI": "true", "CI_PROJECT_DIR": folder},
+    }
+    for name, value in marks[mark].items():
+        monkeypatch.setenv(name, value)
+    assert [Path(path).name for path in opened_sources(checkout)] == ["added.py"]
+    assert LISTINGS and not [words for words in LISTINGS if "--modified" in words]
+    assert ".hooks/big.py: 1001 lines" in run(checkout)
+
+
+def test_a_marked_checkout_elsewhere_keeps_the_work_tree_compare(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(repository.parent / "elsewhere"))
+    run(repository)
+    (repository / "small.py").write_text("x\n" * 1001)
+    opened_sources(repository)
+    assert [words for words in LISTINGS if "--modified" in words]
+    assert "small.py: 1001 lines" in run(repository)

@@ -73,6 +73,7 @@ JSONC = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
+TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
 
 
 def git_folder(root: Path) -> Path:
