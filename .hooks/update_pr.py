@@ -398,13 +398,20 @@ def branch_commits(
 
 
 def project_commits(commits: list[tuple[str, str, list[str]]]) -> list[str]:
-    """The commits under the oldest generated update commit, newest first, as `short subject`; the update's own fixes sit above that commit."""
-    under: list[str] = []
-    for line, subject, files in commits:
-        if generated(subject, files):
-            break
-        under.insert(0, line[1:])
-    return under
+    """The commits that are not generated and sit under the newest generated update commit, newest first, as `short subject`; the update's own fixes sit above that commit, and an older update commit among the project commits hides none of them."""
+    newest = max(
+        (
+            n
+            for n, (_, subject, files) in enumerate(commits)
+            if generated(subject, files)
+        ),
+        default=len(commits),
+    )
+    return [
+        line[1:]
+        for line, subject, files in reversed(commits[:newest])
+        if not generated(subject, files)
+    ]
 
 
 def holds(root: Path, commit: str, ref: str) -> bool:
