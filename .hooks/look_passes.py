@@ -79,11 +79,12 @@ def _failing(record: dict[str, object]) -> set[str] | None:
 
 
 def rewritten(root: Path, head: str, passes: list[str]) -> bool:
-    """Whether a pass is an earlier head of this branch that a history rewrite left out of `head`: only the branch's reflog holds it, so a carry adds its own head to keep the read on another branch with the same tree."""
+    """Whether the reads reach `head` only through earlier heads of this branch that a history rewrite left out of it: only the branch's reflog holds them, so a carry adds its own head to keep the read on another branch with the same tree. A read that `head` holds already travels with it, and a stamp would move it past a later branch point."""
     from look_branch import branch_heads, held_by
 
-    older = branch_heads(root, head) & set(passes) - {head}
-    return bool(older - held_by(root, older, head))
+    wanted = set(passes)
+    older = branch_heads(root, head) & wanted
+    return head not in wanted and bool(older) and not held_by(root, wanted, head)
 
 
 def with_passes(
