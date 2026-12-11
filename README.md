@@ -316,7 +316,7 @@ flowchart LR
 - **Stop-hook quick checks:** Run format, lint, types, and current-files Gitleaks (plus install/`generated` when needed). Dart analyzes changed files first and escalates on findings or config/deletion edits.
 - **Fast `pre-push`:** Enforces local `challenge` first, caches remote base lookups in one call, reads `.gitmodules` instead of walking trees, skips absent ADR scans, and runs local-cache `gitleaks` outside CI.
 - **Advisory audits:** `python3 .hooks/hard-eng.py bloat-audit` ranks test-only modules and thin wrappers; `python3 .hooks/hard-eng.py bug-audit` ranks bug-fix hotspots lacking property-based tests.
-- **Mutation reports:** Report-only mutation pass flags untested changed lines after pre-push, or in the CI tests job under `pre_push_checks: "ci"` (`pre_push_mutation_seconds`: 120 s). Run anytime via `python3 .hooks/hard-eng.py mutation --base <ref>`.
+- **Mutation reports:** Report-only mutation pass flags untested changed lines after pre-push checks pass (`pre_push_mutation_seconds`: 120 s); CI runs none. Run anytime via `python3 .hooks/hard-eng.py mutation --base <ref>`.
 - **New worktrees:** Symlinks ignored `.env*`, `.claude/settings.local.json`, and `CLAUDE.local.md`; copies ignored hook folders; initializes submodules.
 
 </details>
@@ -343,7 +343,7 @@ More detail: [gates](.agents/skills/he/references/gates.md) · [testing](.agents
 | **Session start** | Last update status + background update + idle branch and Rust build cleanup. |
 | **Shell / tool hooks** | Blocks foreground sleep polling ([HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll)) and unguarded `gh`/`glab` merges (PreToolUse + Codex rules). Claude Code also adds preview notes to Artifact calls and warns after 3 repeated tool failures. |
 | **Agent stops** | Plan handoff validation + quick checks on this session's edits. |
-| **`git push`** | Blocks direct base pushes and enforces local `challenge` on big `Complete`-plan branches. Runs isolated worktree checks (or, when `pre_push_checks` is `"ci"` on branch and remote base, commit-history secrets, newly pushed plan/text/local `Complete` UI checks, with no mutation report: the CI tests job prints it). |
+| **`git push`** | Blocks direct base pushes and enforces local `challenge` on big `Complete`-plan branches. Runs isolated worktree checks (or, when `pre_push_checks` is `"ci"` on branch and remote base, commit-history secrets, newly pushed plan/text/local `Complete` UI checks, with no mutation report). |
 | **`git worktree add`** | Symlinks ignored local env/settings, copies ignored hook folders, initializes submodules. |
 | **CI (GitHub / GitLab)** | Affected packages, dependents, and shared scans; blocks merges on any failure. |
 

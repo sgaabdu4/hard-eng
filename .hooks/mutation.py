@@ -4,7 +4,6 @@ import ast
 import configparser
 import fnmatch
 import json
-import os
 import re
 import shlex
 import subprocess
@@ -13,7 +12,7 @@ import time
 import tokenize
 import tomllib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from io import StringIO
 from pathlib import Path
@@ -496,9 +495,8 @@ def targets(
     root: Path,
     base: str,
     production: Callable[[Path, Group], set[Path]],
-    packages: Collection[str] | None = None,
 ) -> list[tuple[Group, dict[str, set[int]]]]:
-    """Packages with a supported language, a tests gate and changed production lines; with `packages`, only the packages at those paths."""
+    """Packages with a supported language, a tests gate and changed production lines."""
     command = ["git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color"]
     command += ["--no-ext-diff", "--no-renames", "--diff-filter=AM", base, "--"]
     diff = subprocess.run(command, cwd=root, capture_output=True, text=True, check=True)
@@ -510,7 +508,6 @@ def targets(
             group.get("language") not in ADAPTERS
             or not group.get("sources")
             or not has_tests
-            or (packages is not None and group["path"] not in packages)
         ):
             continue
         directory = (root / group["path"]).resolve()
@@ -529,11 +526,10 @@ def report(
     base: str,
     seconds: float | None,
     production: Callable[[Path, Group], set[Path]],
-    packages: Collection[str] | None = None,
 ) -> int:
     """Print mutation results for each package's changed production lines; never fails."""
     deadline = None if seconds is None else time.monotonic() + seconds
-    selected = targets(root, base, production, packages)
+    selected = targets(root, base, production)
     if selected:
         print(
             "Mutation testing (report only): small deliberate bugs on changed lines "
@@ -570,57 +566,3 @@ def report(
         summary(name, tested, survivors, Path(group["path"]))
     return 0
 
-
-JOB_SETUP_SECONDS = 120
-
-
-def ci_packages(groups: list[Group]) -> set[str]:
-    """The packages whose tests gate this job ran whole: a sharded tests gate counts in its first shard only, and the merge job runs none."""
-    return {
-        group["path"]
-        for group in groups
-        if any(
-            gate.get("role") == "tests" and gate.get("part", "1") == "1"
-            for gate in group["checks"]
-        )
-    }
-
-
-def ci_report(
-    root: Path,
-    base: str | None,
-    groups: list[Group],
-    began: float,
-    production: Callable[[Path, Group], set[Path]],
-) -> None:
-    """When the base policy leaves the checks to CI, the CI job that ran a package's tests gate prints its mutation report, where its dependencies are installed. It never fails the job, and it ends before the job's time limit (`ci_seconds`, less the setup before the check)."""
-    from process_group import policy_at
-
-    held = policy_at(root, base) if base and os.environ.get("CI") else None
-    if (
-        base is None
-        or held is None
-        or held["pre_push_checks"] != "ci"
-        or not held["pre_push_mutation_seconds"]
-        or not (packages := ci_packages(groups))
-    ):
-        return
-    left = held["ci_seconds"] - JOB_SETUP_SECONDS - (time.monotonic() - began)
-    if left <= 0:
-        print(
-            "Mutation testing skipped: too little of the CI job time is left "
-            f"(shipping ci_seconds); run `python3 .hooks/hard-eng.py mutation --base {base}` "
-            "for the result.",
-            flush=True,
-        )
-        return
-    try:
-        report(
-            root,
-            base,
-            min(held["pre_push_mutation_seconds"], left),
-            production,
-            packages,
-        )
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Mutation testing could not run: {error}", flush=True)

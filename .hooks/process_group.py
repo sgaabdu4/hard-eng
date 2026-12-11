@@ -43,7 +43,6 @@ INSTALLED_FILE = "hard-eng-installed"
 PASSED_FILE = "hard-eng-passed"
 PASSED_SECONDS = 1800
 INSTALL_FOLDERS = (".venv", "node_modules", ".dart_tool")
-LOADED = time.monotonic()
 
 
 def drop_git_location() -> None:
@@ -529,20 +528,6 @@ def leaves_full_check_to_ci(
     return policy is not None and base_leaves_checks_to_ci(root, policy)
 
 
-def ci_duties(
-    root: Path,
-    base: str | None,
-    groups: "list[Group]",
-    failed: bool,
-    production: "Callable[[Path, Group], set[Path]]",
-) -> bool:
-    """The CI duties of a project that leaves the push check to CI; True when one fails the job. CI has no other guard against a gate that edits files, so the job gets this one; once the gates pass, it prints the mutation report that the push no longer runs."""
-    if not ci_owns_checks(root, base):
-        return False
-    if report_gate_edits(root):
-        return True
-    if not failed:
-        from mutation import ci_report
-
-        ci_report(root, base, groups, LOADED, production)
-    return False
+def ci_duties(root: Path, base: str | None) -> bool:
+    """True when a project that leaves the push check to CI has a gate that edited files: CI has no other guard against it."""
+    return ci_owns_checks(root, base) and report_gate_edits(root)
