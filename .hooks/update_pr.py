@@ -417,6 +417,20 @@ def fetch_update_branch(root: Path) -> bool:
     return git_lines(root, "fetch", "--quiet", "origin", tracking) is not None
 
 
+def unused_keep_branch(root: Path, wanted: str, tip: str) -> str:
+    """The name for a branch that keeps `tip`: `wanted`, or the first `wanted-2`, `wanted-3`, ... that is free; empty when a branch of one of those names already points to `tip`."""
+    full = (git_lines(root, "rev-parse", "--verify", "--quiet", tip) or [tip])[0]
+    number = 1
+    while True:
+        name = wanted if number == 1 else f"{wanted}-{number}"
+        held = git_lines(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}")
+        if not held:
+            return name
+        if held[0] == full:
+            return ""
+        number += 1
+
+
 def project_commit_note(
     root: Path,
     listed: list[tuple[str, str, list[str]]],
@@ -451,12 +465,14 @@ def project_commit_note(
             other != tip and holds(root, tip, other) for _, other in tips
         ):
             kept[tip] = name
-    steps = [
-        f"Keep every commit of {name} on its own branch: `git branch {branch} {tip}`"
-        for branch, (tip, name) in zip(
-            (KEEP_BRANCH, f"{KEEP_BRANCH}-origin"), kept.items()
-        )
-    ]
+    steps = []
+    for wanted, (tip, name) in zip(
+        (KEEP_BRANCH, f"{KEEP_BRANCH}-origin"), kept.items()
+    ):
+        if branch := unused_keep_branch(root, wanted, tip):
+            steps.append(
+                f"Keep every commit of {name} on its own branch: `git branch {branch} {tip}`"
+            )
     if local:
         if (worktree := branch_worktree(root)) is not None:
             place = shlex.quote(str(worktree))
