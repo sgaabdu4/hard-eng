@@ -377,7 +377,8 @@ def _bump_note(name: str) -> bool:
 
 
 def bump_with_notes(root: Path, base: str, changed: set[str]) -> bool:
-    return bump_only(root, base, {name for name in changed if not _bump_note(name)})
+    kept = {name for name in changed - {DEBT_FILE} if not _bump_note(name)}
+    return bump_only(root, base, kept)
 
 
 def dependency_bump_needs_no_plan(

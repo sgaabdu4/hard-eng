@@ -307,7 +307,7 @@ def dependency_bump(root: Path, base: str) -> bool:
     from gate_config import changed_files
 
     names = changed_files(root, base)
-    return names is not None and bump_with_notes(root, base, names - {DEBT_FILE})
+    return names is not None and bump_with_notes(root, base, names)
 
 
 def unchanged_growth(
