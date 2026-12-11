@@ -279,9 +279,7 @@ def test_a_change_with_a_file_that_holds_no_pin_reads_no_file(
     """Only a change whose every file may hold a pin pays for the read of its old text."""
     read = Mock(return_value=True)
     monkeypatch.setattr(dependency_versions, "versions_only", read)
-    assert not change_size.dependency_bump_needs_no_plan(
-        tmp_path, "HEAD", changed, False
-    )
+    assert not change_size.dependency_bump_needs_no_plan(tmp_path, "HEAD", changed)
     read.assert_not_called()
 
 
