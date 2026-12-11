@@ -259,6 +259,23 @@ def registry_pack(name: str, version: str) -> bytes:
         return response.read()
 
 
+def pack_rules(body: bytes) -> str:
+    """The hash of a registry pack's rules list, which is all that Semgrep runs: the registry's cache serves one pack as YAML or as JSON with a count of missed rules."""
+    try:
+        pack = json.loads(body)
+    except ValueError:
+        import yaml
+
+        try:
+            pack = yaml.load(body, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        except yaml.YAMLError as error:
+            raise ValueError("a registry pack that is neither JSON nor YAML") from error
+    if not isinstance(pack, dict) or not isinstance(pack.get("rules"), list):
+        raise TypeError("a registry pack without a rules list")
+    text = json.dumps(pack["rules"], sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def environment_identity(site: Path, python: str) -> str | None:
     """A hash over the RECORD file of each installed package, which lists the hash of each of its files; None when the folder has none."""
     try:
@@ -350,7 +367,7 @@ def rule_material(
             continue
         value = value if equals else next(values, "")
         if REGISTRY_PACK.fullmatch(value):
-            packs[value] = hashlib.sha256(registry_pack(value, version)).hexdigest()
+            packs[value] = pack_rules(registry_pack(value, version))
             material += ["--config", value, packs[value]]
         else:
             material += ["--config", value, file_digest(directory / value)]

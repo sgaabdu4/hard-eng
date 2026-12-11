@@ -54,7 +54,7 @@ class Semgrep:
         self.unnamed = False
         self.log = "Scan Status\nScan Summary\n"
         self.code = 0
-        self.packs = {"p/python": b"rules one"}
+        self.packs = {"p/python": b"rules: [{id: one}]\n"}
         self.tool = "tool one"
         self.fetched = 0
         self.sources = SOURCES
@@ -329,7 +329,7 @@ def test_a_changed_rule_set_scans_every_file(
 ) -> None:
     assert not semgrep.run(runner)
     if change == "registry pack":
-        semgrep.packs["p/python"] = b"rules two"
+        semgrep.packs["p/python"] = b"rules: [{id: two}]\n"
     else:
         (runner.ROOT / "rules.yml").write_text("rules: [one]\n")
     assert not semgrep.run(runner)
@@ -387,7 +387,7 @@ def test_rules_that_change_during_the_scan_record_nothing(
 ) -> None:
     def moving(name: str, _version: str) -> bytes:
         semgrep.fetched += 1
-        return semgrep.packs[name] + str(semgrep.fetched).encode()
+        return f"rules: [{{id: {name}-{semgrep.fetched}}}]\n".encode()
 
     import gate_cache
 
@@ -799,3 +799,21 @@ def test_a_kept_store_folder_holds_one_folder_per_repository(
     assert gate_cache.store(other) != gate_cache.store(runner.ROOT)
     subprocess.run(["git", "remote", "remove", "origin"], cwd=other, check=True)
     assert gate_cache.store(other) == store(other)
+
+
+def test_one_pack_served_as_yaml_or_as_json_gives_one_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_cache
+
+    rule = {"id": "no-eval", "languages": ["python"], "pattern": "eval(...)"}
+    bodies = [
+        b"rules:\n- id: no-eval\n  languages:\n  - python\n  pattern: eval(...)\n",
+        json.dumps({"rules": [rule], "missed": 923}).encode(),
+        json.dumps({"rules": [{**rule, "pattern": "exec(...)"}]}).encode(),
+    ]
+    keys = []
+    for body in bodies:
+        monkeypatch.setattr(gate_cache, "registry_pack", lambda _n, _v, b=body: b)
+        keys.append(gate_cache.rule_material(["--config", "p/python"], tmp_path, "1"))
+    assert keys[0] == keys[1] != keys[2]
