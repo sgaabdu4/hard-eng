@@ -4,7 +4,7 @@ Status: Build
 
 ## Outcome + scope
 
-`challenge` runs a closing round only when every code file that changed since the last review is one that review cited. When the change since that review holds another code file, the round is open, so code that no round has opened gets an open review. Plan files, other Markdown files and tests do not make a round open. A change that `git diff` cannot read, such as a review of a commit that a rewrite dropped, also gives an open round. Non-goals: the focus start of an open round and same-model results (#940).
+`challenge` runs a closing round only when every code file that changed since the last review is one that review cited. When the change since that review holds another code file, the round is open, so code that no round has opened gets an open review. Plan files, other Markdown files and tests do not make a round open. A change that `git diff` cannot read, such as a review of a commit that a rewrite dropped, also gives an open round. An open round starts its focus at the head of the last open round, not at a closing round's head, since a closing round only checks old points. Non-goal: same-model results (#940).
 
 ## Sources + coverage
 
@@ -15,7 +15,7 @@ Deliverables: None
 - When the change since the last open round holds code beyond the fixes for its points, run the next round as open: In scope — A round after a code file the last review never cited is open
 - Proof: the reproduction as a failing test: In scope — A round after a code file the last review never cited is open
 - Near miss: a closing round over fix-only commits: In scope — A round after fixes to the cited files stays closing
-- Start an open round's focus at the head of the last open round: Proposal — not built; with an open round after any uncited code, no code is left outside an open round, which is what the focus start was for; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- Start an open round's focus at the head of the last open round: In scope — An open round after a closing round starts its focus at the last open round
 - The rebase case (comment of 9 Dec): In scope — A round after a code file the last review never cited is open; a rebase brings code that the last review never cited, so the round is open
 - The joined-branches case (comment of 10 Dec): In scope — A round after a code file the last review never cited is open
 
@@ -35,6 +35,8 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 
 - [x] A round after a code file the last review never cited is open → `tests/test_challenge_closing_scope.py::test_a_round_after_new_code_is_open`: failed before the fix, passes after it.
 - [x] A round after fixes to the cited files stays closing → `tests/test_challenge_closing_scope.py::test_a_round_after_fixes_to_the_cited_files_stays_closing`: passes. Nine older tests made their "repair" in a file the review never cited; they now fix the cited file through one `repair` helper, and still prove the closing round.
+
+- [ ] An open round after a closing round starts its focus at the last open round → `tests/test_challenge_closing_scope.py::test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round`: fails before this step.
 
 ## Baseline + execution
 
