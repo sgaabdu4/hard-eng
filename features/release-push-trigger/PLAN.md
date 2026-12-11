@@ -26,7 +26,7 @@ Deliverables: None
 
 Owners: `merge_guard.gh_problem` refuses a `gh api` call whose body it cannot read; `review_bypass._ruleset_command` prints the ruleset fix; `ci_setup.workflow_triggers` writes the push branches; `adapt_ci` migrates an installed workflow.
 Same cause: `workflow_triggers` keeps only the base branch, from the comment "Only this source repository releases from develop", which no longer holds.
-Single source: the default branch comes from `refs/remotes/origin/HEAD`, as `debt_change` and `worktree_cleanup` read it.
+Single source: `plans.origin_default` reads `refs/remotes/origin/HEAD`; `debt_change` now uses it instead of its own copy.
 
 ## Decisions + authorization
 
@@ -36,9 +36,9 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 
 ## Acceptance + steps
 
-- [ ] The printed ruleset command passes the command guard → `tests/test_release_push_trigger.py::test_the_printed_ruleset_command_passes_the_command_guard`: fails before the fix.
-- [ ] A body for GraphQL or a merge endpoint is still refused → `tests/test_release_push_trigger.py::test_a_hidden_body_for_graphql_or_a_merge_endpoint_is_refused`.
-- [ ] Setup and update add the default branch to the push trigger → `tests/test_release_push_trigger.py::test_setup_and_update_add_the_default_branch_to_the_push_trigger`: fails before the fix.
+- [x] The printed ruleset command passes the command guard → `tests/test_release_push_trigger.py::test_the_printed_ruleset_command_passes_the_command_guard`: failed before the fix, passes after it.
+- [x] A body for GraphQL or a merge endpoint is still refused → `tests/test_release_push_trigger.py::test_a_hidden_body_for_graphql_or_a_merge_endpoint_is_refused`: passes, with the endpoint before or after `--input`.
+- [x] Setup and update add the default branch to the push trigger → `tests/test_release_push_trigger.py::test_setup_and_update_add_the_default_branch_to_the_push_trigger`: failed before the fix, passes after it; `tests/test_ci_setup.py::test_generated_triggers_migrate_with_customizations` keeps a project note and leaves a custom trigger alone.
 
 ## Baseline + execution
 
@@ -48,7 +48,7 @@ Execution: The task owner, this session.
 
 ## Risks + recovery
 
-A clone with no `refs/remotes/origin/HEAD` keeps only the base branch, as now. A push to the default branch starts one more workflow run, which the merged-PR path ends early when the release PR proved the same tree. Undo: revert the commits.
+A clone with no `refs/remotes/origin/HEAD` keeps only the base branch, as now. The trigger migration of September 2026 (`branches-ignore: feature/**`) is removed from the touched function: none of the 34 projects in the real-projects set holds that form, and a project that still did would keep running CI on more branches, not fail. A push to the default branch starts one more workflow run, which the merged-PR path ends early when the release PR proved the same tree. Undo: revert the commits.
 
 ## ux_reference
 
