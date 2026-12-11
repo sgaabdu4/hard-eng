@@ -151,6 +151,7 @@ STASH_SUBJECT = re.compile(r"(?:WIP on|On) ([^:]+):")
 ANSWERS = "hard-eng-tidy-gh.json"
 REMOVED = "hard-eng-tidy-removed.log"
 WORKTREE_STAMP = "hard-eng-tidy-worktrees.stamp"
+SCRATCH = "hard-eng-tidy-scratch"
 REMOVED_DAYS = 30
 PROTECTED_BRANCHES = {"main", "master", "develop", "hard-eng/update"}
 OWNED_PREFIXES = ("codex/",)
@@ -242,8 +243,8 @@ class Tidy:
             root, 120, "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
         )
         named = default.stdout.strip().removeprefix("origin/")
-        scratch = make_scratch(root)
         common = common_dir(root)
+        scratch = make_scratch(root, common / SCRATCH)
         return cls(
             root,
             root.resolve(),
