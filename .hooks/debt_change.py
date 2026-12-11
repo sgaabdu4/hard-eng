@@ -96,12 +96,12 @@ def committed_base(root: Path, revision: str) -> str:
         return ""
 
 
-def default_branch_base(root: Path) -> str:
-    """The shipping base that the default branch's committed gates file names, read from this clone's `origin/<default branch>` with no network call, never from the working tree; empty when the clone saw no default branch or that file holds no policy."""
+def default_branch(root: Path) -> tuple[str, str]:
+    """The remote's default branch as this clone last saw it, and the shipping base its committed gates file names, read from this clone's `origin/<default branch>` with no network call, never from the working tree; each empty when unknown."""
     from plans import origin_default
 
     default = origin_default(root)
-    return committed_base(root, f"origin/{default}") if default else ""
+    return default, committed_base(root, f"origin/{default}") if default else ""
 
 
 def recorded_default(root: Path, default: str) -> str:
@@ -115,14 +115,13 @@ def recorded_default(root: Path, default: str) -> str:
         capture_output=True,
         check=True,
     )
-    return default_branch_base(root) or default
+    return default_branch(root)[1] or default
 
 
 def marked_branch(root: Path) -> str:
     """The branch whose PR records an update's waiting mark: the shipping base the updater opens its PR into, else the remote's default branch as this clone last saw it; the plan step makes no network call."""
-    from plans import origin_default
-
-    return default_branch_base(root) or origin_default(root) or "main"
+    seen, base = default_branch(root)
+    return base or seen or "main"
 
 
 class Waiting(ValueError):

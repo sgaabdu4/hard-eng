@@ -462,11 +462,10 @@ def lookup_failure(
 
 
 def update_base(root: Path) -> str:
-    from debt_change import committed_base, recorded_default
-    from plans import origin_default
+    from debt_change import default_branch, recorded_default
 
-    seen = origin_default(root)
-    if seen and (base := committed_base(root, f"origin/{seen}")):
+    seen, base = default_branch(root)
+    if base:
         return base
     if not seen and (
         subprocess.run(
