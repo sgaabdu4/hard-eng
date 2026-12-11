@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-Issues #888, #890 and #889 are fixed on one branch. `look` tells which screen a picture shows in one place; the PR text hook and the merge guard read ANSI-C quotes, heredocs, quoted substitutions and line joins as bash does; and under `pre_push_checks: "ci"` the push runs only the commit secret scan while the mutation report runs in the CI tests job. Issue #908 joins later: the UI evidence push check names every missing item in one refusal and prints `look prepare`, which takes them all; only a file that can change the screen marks a capture dirty. Non-goals: other look carry rules, the CI workflow layout, and moving gates that CI owns back into the local push (#908 comment 2).
+Issues #888, #890 and #889 are fixed on one branch. `look` tells which screen a picture shows in one place; the PR text hook and the merge guard read ANSI-C quotes, heredocs, quoted substitutions and line joins as bash does; and under `pre_push_checks: "ci"` the push runs only the commit secret scan. Superseded by features/ci-cache-reach: the CI tests job no longer runs the mutation report. Issue #908 joins later: the UI evidence push check names every missing item in one refusal and prints `look prepare`, which takes them all; only a file that can change the screen marks a capture dirty. Non-goals: other look carry rules, the CI workflow layout, and moving gates that CI owns back into the local push (#908 comment 2).
 
 ## Sources + coverage
 
@@ -23,8 +23,8 @@ Deliverables: None
 - #890 cases 2 and 3, false refusals: In scope — A heredoc body or a joined comment that only mentions `gh pr edit` passes (#890 cases 2 and 3)
 - #890 hook time: In scope — The PR hook is no slower
 - #889 push runs only the secret scan: In scope — Under "ci" the push runs only the commit secret scan
-- #889 mutation report in the CI tests job: In scope — The CI tests job prints the mutation report once per package
-- #889 `testing.md` points to the CI run: In scope — `testing.md` points to the survivors in the PR's CI run
+- #889 mutation report in the CI tests job: Superseded by features/ci-cache-reach — the CI tests job runs no mutation report
+- #889 `testing.md` points to the CI run: Superseded by features/ci-cache-reach — `testing.md` says to run the mutation command by hand
 - #889 local run on request: In scope — `mutation --base <ref>` still runs it locally
 - #889 timings: In scope — the local push time and the CI tests job time before and after
 - #889 no extra CI round: In scope — no job or CI round is added
@@ -98,9 +98,9 @@ Authority: The coordinator's builder brief authorizes the build and local commit
   Removed test: tests/test_mutation.py :: test_the_ci_mutation_report_stops_before_the_job_time_limit :: features/ci-cache-reach removed the CI mutation report (3 of 3 measured CI jobs stopped at its limit with no result); test_the_ci_job_runs_no_mutation_report asserts the CI job runs none
 - [x] `mutation --base <ref>` still runs it locally → N/A — the command path is unchanged; a run of `python3 .hooks/hard-eng.py mutation --base HEAD~1 --in-place --seconds 120` on a scratch commit printed the report header, recorded in Verification
 - [x] Measure the local push time and the CI tests job time before and after → N/A — a timing, not a test; measured in Verification
-- [x] The report runs inside `check` in the CI jobs that exist, so no job or CI round is added → `tests/test_mutation.py::test_the_ci_job_prints_the_report_only_after_its_gates_pass_and_edit_nothing` (`check` calls `ci_duties` in place of `ci_edits`; the workflow files are unchanged)
+- [x] Superseded by features/ci-cache-reach: `check` in the CI jobs runs no mutation report, adds no job or CI round, and fails only when a gate edits files → `tests/test_mutation.py::test_the_ci_job_runs_no_mutation_report`
 - [x] The brief's build rules: failing test first for each fix, static gates, hot paths, `look_pictures` in `known_first_party`, a weight for `tests/test_look_pictures.py`, the rule-text readers and the Complete check → N/A — process steps; results in Verification
-- [x] `testing.md` points to the survivors in the PR's CI run → `tests/test_skill_links.py::test_distributed_skill_links_resolve` + `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit` + the Reader check in Verification
+- [x] Superseded by features/ci-cache-reach: `testing.md` says to run the mutation command by hand under `pre_push_checks: "ci"` → `tests/test_skill_links.py::test_distributed_skill_links_resolve` + `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit` + the Reader check in Verification
 - [x] Round 1 review fix, merge guard and PR hook: a substitution inside double quotes, in backticks or in an expanding heredoc is read as bash reads it (ANSI-C quotes, `\)` and `\"` escapes, `case` patterns, `#` comments, backslash line joins), a bare `case` word in a substitution is refused, and a heredoc holding `\"` or ending in `\` is no longer refused falsely → `tests/test_pr_create_check.py::test_the_hook_refuses_each_command_where_bash_runs_a_pr_body_write` (11 new rows) + `tests/test_pr_create_check.py::test_the_hook_passes_each_command_where_bash_runs_no_pr_body_write` (3 new rows) + `tests/test_merge_refusal.py::test_direct_merge_needs_a_passed_ship_record` (8 new `REFUSED` rows) + `tests/test_merge_refusal.py::test_near_misses_and_a_recorded_merge_stay_allowed` (2 new `ALLOWED` rows). Red on the base code: 11 PR hook rows failed (10 refuse rows and one pass row) and 22 merge guard rows failed. Green: 587 passed across `tests/test_pr_create_check.py`, `tests/test_merge_refusal.py` and `tests/test_gitlab_merge_guard.py`
 - [x] Round 1 review fix, the hook is no slower → N/A — a timing, not a test; compiled, interleaved, 60 runs each side, 2 rounds, medians of the quieter round 2 in Verification
 - [x] Round 1 review fix, look picture route: a newer routed finding wins over an older route-less clean record when the picture has no route of its own → `tests/test_look_pictures.py::test_a_newer_routed_finding_wins_over_an_older_route_less_clean_record_for_a_picture_with_no_route`. Red on the base code (False, True), green after; `tests/test_look_pictures.py`, `tests/test_look_facts.py`, `tests/test_look_carry.py` and `tests/test_record_store_shared.py`: 120 passed

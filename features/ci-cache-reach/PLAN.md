@@ -32,7 +32,7 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the coordinator's brief for this builder (this session): parts 1 to 4, one commit per fix, failing test first; no push and no PR.
 
-Review declined: .hooks/gate_cache.py:425 a gate with its own `--include` still hashes the files it did not scan and writes their record, which its include cut never reads :: it costs one hash per unscanned file on a passing run of a rare gate form, and the record is correct; the owner's standing goal says "For challenging ignore stupid niche cases".
+Review declined: .hooks/gate_cache.py:425 a gate with its own `--include` still hashes the files it did not scan and writes their record, which its include cut never reads :: it costs one hash per unscanned file on a passing run of a rare gate form, and the record is correct, so no finding or verdict changes.
 
 ## Acceptance + steps
 
