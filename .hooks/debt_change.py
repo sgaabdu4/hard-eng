@@ -105,12 +105,9 @@ def default_branch_base(root: Path) -> str:
 
 
 def recorded_default(root: Path, default: str) -> str:
-    """The base that the remote's `default` branch names; a clone with no `origin/HEAD` first fetches that branch and records it, as `git clone` does, so the debt mark reads the same policy."""
-    from plans import origin_default
+    """The base that the remote's `default` branch names, in a clone with no `origin/HEAD`: fetch that branch and record it, as `git clone` does, so the debt mark reads the same policy."""
     from update_runner import fetch_base
 
-    if origin_default(root):
-        return default
     fetch_base(root, default)
     subprocess.run(
         ["git", "remote", "set-head", "origin", default],
