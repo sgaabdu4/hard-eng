@@ -238,13 +238,13 @@ def clean_start(
     revision: str | None = None,
     common: Path | None = None,
 ) -> tuple[str | None, str]:
-    """Where a plain `challenge` starts: the newest clean review of this branch when it covers the branch from `point`, or, after a rebase, its commit that holds the same change; else the branch point."""
+    """Where a plain `challenge` starts: the newest clean review of this branch when it was an open round and covers the branch from `point`, or, after a rebase, its commit that holds the same change; else the branch point, since a clean closing round checked only old points."""
     if not any(store(root, "", common=common).glob("*.json")):
         return None, point
     revision = revision or git_text(root, "rev-parse", "HEAD")
     head, record = carry_source(root, revision)
     covers = record.get("covers")
-    if not (head and isinstance(covers, str)):
+    if not (head and isinstance(covers, str)) or record.get("closing"):
         return None, point
     try:
         if covers == point:

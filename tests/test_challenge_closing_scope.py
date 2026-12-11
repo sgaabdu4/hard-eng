@@ -40,6 +40,20 @@ def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
     assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
 
 
+def test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files(
+    branch: Path,
+) -> None:
+    point = reviewed_with_findings(branch)
+    (branch / "app.py").write_text("value = 3\n")
+    fixed = commit(branch, "fix")
+    challenge.save(branch, (fixed, point), "codex", ("clean", "VERDICT: clean"))
+    (branch / "billing.py").write_text("value = 5\n")
+    later = commit(branch, "new code")
+    start, _ = challenge.covered_point(branch, None, later)
+    prompt = challenge.prompt_for(branch, start or point, later)
+    assert f"`git diff --name-only {point} {later}`" in prompt
+
+
 def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> None:
     point = reviewed_with_findings(branch)
     (branch / "app.py").write_text("value = 3\n")
