@@ -32,7 +32,6 @@ from project_setup import (
 )
 from reports import completed_tests
 from shipping import ShippingPolicy
-from supabase_setup import STACK_SKILLS
 
 ROOT_ANALYZER = ["dart", "analyze", "--fatal-infos", "."]
 
@@ -656,7 +655,7 @@ def test_install_preserves_project_and_repeats(
         canonical = entry.parent
         name = canonical.name
         installed = tmp_path / ".agents/skills" / name
-        if name in STACK_SKILLS:
+        if name in installer.STACK_SKILLS:
             assert not installed.exists()
             assert not (tmp_path / ".claude/skills" / name).is_symlink()
             continue

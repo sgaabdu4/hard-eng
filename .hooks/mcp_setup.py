@@ -363,7 +363,7 @@ def marionette_server(root: Path, files: list[Path] | None = None) -> JsonObject
 def detected_servers(
     root: Path, services: list[str] | None = None, files: list[Path] | None = None
 ) -> dict[str, JsonObject]:
-    from supabase_setup import integrated_services
+    from agent_hooks import integrated_services
 
     optional: dict[str, JsonObject | None] = {
         "Dart": {"command": "dart", "args": ["mcp-server"]},
@@ -625,7 +625,7 @@ def configure_mcp(
     services: list[str] | None = None,
     files: list[Path] | None = None,
 ) -> list[str]:
-    from supabase_setup import integrated_services
+    from agent_hooks import integrated_services
     from update import contained
 
     services = integrated_services(root, files) if services is None else services

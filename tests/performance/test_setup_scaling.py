@@ -6,6 +6,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import override
 
+import agent_hooks
 import gate_config
 import project_setup
 import pytest
@@ -30,14 +31,14 @@ def test_a_plan_run_computes_the_services_once(
     installer: ModuleType, installed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scans = 0
-    scan = supabase_setup.integrated_services
+    scan = agent_hooks.integrated_services
 
     def counted(root: Path, *rest: list[Path]) -> list[str]:
         nonlocal scans
         scans += 1
         return scan(root, *rest)
 
-    monkeypatch.setattr(supabase_setup, "integrated_services", counted)
+    monkeypatch.setattr(agent_hooks, "integrated_services", counted)
     installer.plan_install(installed, installer.SOURCE)
     assert scans == 1
 
@@ -94,8 +95,8 @@ def test_the_service_scan_passes_no_pattern_text_to_re(
             texts.append(pattern)
             return re.search(pattern, text)
 
-    monkeypatch.setattr(supabase_setup, "re", Spy())
-    supabase_setup.integrated_services(root)
+    monkeypatch.setattr(agent_hooks, "re", Spy())
+    agent_hooks.integrated_services(root)
     assert texts == []
 
 
