@@ -834,3 +834,19 @@ def test_a_changed_ignore_file_in_the_package_scans_every_file(
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
     assert semgrep.excluded() == []
+
+
+def test_a_time_out_retry_after_an_include_cut_names_only_the_late_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    (runner.ROOT / "e.py").write_text("E = 1\n")
+    semgrep.sources = {**semgrep.sources, "e.py": "E = 1\n"}
+    semgrep.late = {"a.py"}
+    semgrep.run(runner)
+    first, retry = semgrep.scans[1:3]
+    assert "--include=/e.py" in first
+    assert [part for part in retry if part.startswith("--include")] == [
+        "--include=/a.py"
+    ]
