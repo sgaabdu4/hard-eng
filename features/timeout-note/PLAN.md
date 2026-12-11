@@ -29,12 +29,12 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issu
 
 ## Acceptance + steps
 
-- [ ] A gate that stops at its limit names its recent passing times and the command that runs it alone → `tests/test_gate_speed.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`
+- [x] A gate that stops at its limit names its recent passing times and the command that runs it alone → `tests/test_gate_speed.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`: failed before the fix, passes after it.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 2026-12-11, this branch at a27a3c56a (the new test, no fix): the test failed; the FAIL line had no second line.
 Execution: The task owner, this session.
 
 ## Risks + recovery
