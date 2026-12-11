@@ -50,11 +50,11 @@ N/A — no visible UI; a command's pass line changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `tests/test_quick_check.py` passes. The 166 test files that read a changed module of this branch: 7,173 passed, exit 0. Semgrep with the performance rules and `p/python` on the 6 changed `.hooks` files: no finding.
 E2E: N/A — a command's printed line, proved by a test of the real `check` entry.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: no repeat failure; moving `newer_fields` to its only user kept `plans.py` under the line limit.
 Delivery target: Merge
 Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
