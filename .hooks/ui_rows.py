@@ -81,7 +81,7 @@ SCROLL_BOX_JS = r"""const shortScrollBox = (el, s) => {
 """
 ROW_CUE_JS = r"""const cueGlyph = /[›»>→⟩❯▸▶]\s*$/;
 const opensOf = (action, row) => {
-  if (action.disabled || action.getAttribute("aria-disabled") === "true") return null;
+  if (action.matches(":disabled") || action.getAttribute("aria-disabled") === "true") return null;
   const to = (action.getAttribute("aria-controls") || "").split(/\s+/).map((id) => document.getElementById(id)).find((t) => t && !row.contains(t));
   if (to) return "#" + to.id;
   const pop = action.getAttribute("aria-haspopup");
