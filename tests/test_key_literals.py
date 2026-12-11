@@ -1,6 +1,7 @@
 """A changed line that holds a provider secret value in one piece is refused before the push."""
 
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from comments import validate_rules, validate_suppressions
@@ -74,7 +75,9 @@ def test_a_change_with_no_added_line_loads_no_key_scan(
 
     root = switch_root(tmp_path, "tests/test_a.py", "ok = 1\n")
     (root / "tests/__init__.py").write_text("")
-    monkeypatch.setattr(
-        secret_text, "one_piece_keys", lambda *_: pytest.fail("the key scan ran")
-    )
+
+    def scanned(*_: object) -> NoReturn:
+        pytest.fail("the key scan ran")
+
+    monkeypatch.setattr(secret_text, "one_piece_keys", scanned)
     validate_suppressions(root, "HEAD")
