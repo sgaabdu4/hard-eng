@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -315,24 +316,49 @@ def test_the_scaffold_only_check_judges_the_update_record_through_adopt(
     assert runner.proven_elsewhere(base) is True
 
 
+def gate_update(
+    runner: ModuleType,
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    gate: str,
+    changed: list[str] | None,
+) -> str:
+    base = judged_project(root, Record({}, {}, [], "main").text(), gate)
+    if changed is not None:
+        config = json.loads((root / "hard-eng.gates.json").read_text())
+        config["shared"][0]["command"] = changed
+        (root / "hard-eng.gates.json").write_text(json.dumps(config))
+        git(root, "commit", "-qam", "Update Hard Eng", "--amend")
+        made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    return base
+
+
 @pytest.mark.parametrize("moved", [False, True])
 def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved: bool
 ) -> None:
     ran = tmp_path / "ran.txt"
     gate = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
-    judged_project(tmp_path, Record({}, {}, [], "main").text(), gate)
-    if moved:
-        config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
-        config["shared"][0]["command"].append("moved")
-        (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-        git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
-        made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
-    monkeypatch.setattr(update, "verified_revision", answers(True))
-    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    changed = [sys.executable, "-c", gate, "moved"] if moved else None
+    gate_update(runner, tmp_path, monkeypatch, gate, changed)
     assert runner.adopt(update=True) == 0
     assert ran.exists() is moved
     assert not (tmp_path / DEBT_FILE).exists()
+
+
+def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = "print('a.py:1:1: F1 bad'); raise SystemExit(1)"
+    changed = [sys.executable, "-c", found]
+    base = gate_update(runner, tmp_path, monkeypatch, "print('clean')", changed)
+    with pytest.raises(ValueError, match="records no old finding of ./lint"):
+        debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {}))
+    assert runner.adopt(update=True) == 0
+    commit(tmp_path, "Record the old findings")
+    assert runner.adopt(judged=base) == 0
 
 
 def test_adopt_update_rebuilds_a_debt_file_with_merge_conflict_marks(
