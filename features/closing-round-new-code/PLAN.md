@@ -16,7 +16,7 @@ Deliverables: None
 - Proof: the reproduction as a failing test: In scope — A round after a code file the last review never cited is open
 - Near miss: a closing round over fix-only commits: In scope — A round after fixes to the cited files stays closing
 - Start an open round's focus at the head of the last open round: In scope — An open round after a closing round starts its focus at the last open round
-- The rebase case (comment of 9 Dec): In scope — A round after a code file the last review never cited is open; a rebase brings code that the last review never cited, so the round is open
+- The rebase case (comment of 9 Dec), where a rebase brings code that the last review never cited, so the round is open: In scope — A round after a code file the last review never cited is open
 - The joined-branches case (comment of 10 Dec): In scope — A round after a code file the last review never cited is open
 
 ## Repository context
@@ -41,7 +41,7 @@ Review declined: .hooks/challenge_bundle.py:49 .hooks/challenge_carry.py:266 a s
 
 - [x] Long closing reviews that fill the review history do not move an open round's focus back to the branch point → `tests/test_challenge_closing_scope.py::test_an_open_round_after_long_closing_rounds_focuses_from_the_last_open_round`: failed first (focus at the branch point), then 240 challenge tests passed.
 - [x] A plain round after a clean closing round lists the files fixed before it → `tests/test_challenge_closing_scope.py::test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files`: failed first (the range started at the clean closing round's commit), passes after `clean_start` skips a closing record.
-- [x] The challenge reference states when a round is closing → agent question case `closing-round-scope` with `--judge`: PASS on Claude and on Codex; the Writing Great Skills Reader's points were fixed first.
+- [x] The challenge reference states when a round is closing → N/A — an agent judge run, not a test: agent question case `closing-round-scope` with `--judge`: PASS on Claude and on Codex; the Writing Great Skills Reader's points were fixed first.
 
 ## Baseline + execution
 
