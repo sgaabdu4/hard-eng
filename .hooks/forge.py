@@ -446,3 +446,15 @@ def glab_api_items(
         extra=("--output", "ndjson"),
     )
     return parse_paginated_json(text, description)
+
+
+def ci_default_branch() -> str:
+    """The default branch that GitLab CI names, or that the GitHub Actions event payload records."""
+    if name := os.environ.get("CI_DEFAULT_BRANCH"):
+        return name
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        name = event["repository"]["default_branch"]
+    except (KeyError, OSError, TypeError, ValueError):
+        return ""
+    return name if isinstance(name, str) else ""
