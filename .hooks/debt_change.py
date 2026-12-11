@@ -104,12 +104,9 @@ def default_branch_base(root: Path) -> str:
         return ""
     if base := committed_base(root, f"origin/{default}"):
         return base
-    kept = subprocess.run(
-        ["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/{default}"],
-        cwd=root,
-        capture_output=True,
-        check=False,
-    )
+    tracking = f"refs/remotes/origin/{default}"
+    verify = ["git", "rev-parse", "--verify", "-q", tracking]
+    kept = subprocess.run(verify, cwd=root, capture_output=True, check=False)
     return default if kept.returncode == 0 else ""
 
 
