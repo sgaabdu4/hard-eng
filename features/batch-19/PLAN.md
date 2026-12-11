@@ -1,6 +1,6 @@
 # Update branch hygiene, the Bun ignore list and every Journeys line in one run
 
-Status: Complete
+Status: Ready
 Journeys: N/A — no product user journey; these are Hard Eng's own update, gate and plan check commands.
 
 ## Outcome + scope
@@ -90,6 +90,7 @@ Push place: a push from the update branch's worktree runs that worktree's `.hook
 - [x] The note prints no backup step when the keep branch already points to the tip, and an unused numbered name when it points elsewhere → `tests/test_update_pr_hygiene.py::test_the_backup_step_reuses_a_keep_branch_at_the_tip_and_numbers_one_that_points_elsewhere`
 - [x] The note says the branch is not a pure update and must be built again, and leaves the CI cause to the check output → `tests/test_update_pr_hygiene.py::test_the_note_does_not_blame_the_checks_for_the_extra_commits`
 - [x] `replaceable_remote` and the note read the update branch from origin through one function → `tests/test_update_pr_hygiene.py::test_the_lease_and_the_note_fetch_the_update_branch_through_one_function`
+- [ ] The printed delete of the remote update branch names the tip it backed up, so a newer tip at the push remote is never deleted → `tests/test_update_pr_hygiene.py::test_the_printed_delete_refuses_a_remote_tip_that_moved_after_the_note`
 - [x] Installed projects give the same update replay, update check and touched gate results on develop and head, or each difference is judged → N/A — real project runs, not a test; the table goes under Verification.
 
 ## Baseline + execution
@@ -115,7 +116,6 @@ Evidence: Code head `c8fffbb21` on develop `38e253f67`; later commits change onl
 E2E: N/A — Hard Eng commands with no user journey; the tests run the real commands on fixture repositories.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call; the changed code calls git, gh and Bun only.
-Review declined: .hooks/update_pr.py:468 separate push URL :: needs a remote with a different push URL that holds its own fix; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10)
 Review declined: .hooks/update_pr.py:435 rebased local bad update after a push :: needs a rebase of a published bad update branch; the next update-pr refuses safely and names the remote commits; same goal quote
 Review declined: .hooks/debt_change.py:111 default branch not main with no origin/HEAD :: needs a non-main default branch and a clone with no origin/HEAD; `git clone` always sets it; same goal quote
 Review declined: .hooks/perf_split.py:81 `bun --cwd=` gate command :: generated gate groups set each package's directory; a hand-written root gate with --cwd is not a form Hard Eng writes; same goal quote
