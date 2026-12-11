@@ -168,7 +168,13 @@ def _role_findings(
 
 
 INDEX_NAME = "UI-LIBRARY.md"
-INDEX_HEAD = "# UI library\n\nOne section for each library entry of `ui_library`, grouped by atomic layer (`atom`, `molecule`, `organism`, `template`); one row for each part. Written by `python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by hand.\n"
+INDEX_HEAD = (
+    "# UI library\n\n"
+    "One section for each library entry of `ui_library`, grouped by atomic layer\n"
+    "(`atom`, `molecule`, `organism`, `template`); one row for each part. Written by\n"
+    "`python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by\n"
+    "hand.\n"
+)
 INDEX_ROW = re.compile(r"^- `([^`]+)`(?: in `([^`]+)`)? — ?(.*)$")
 INDEX_SECTION = re.compile(r"^## (.+)$")
 INDEX_LAYER = re.compile(r"^### (atom|molecule|organism|template)$")
@@ -268,7 +274,7 @@ def index_text(
             )
             grouped[layer].append(f"- `{part}`{place} — {use}{suffix}\n")
         sections = [
-            f"### {layer}\n{''.join(grouped[layer])}"
+            f"### {layer}\n\n{''.join(grouped[layer])}"
             for layer in LAYERS
             if grouped[layer]
         ]

@@ -128,8 +128,8 @@ def test_a_write_keeps_each_part_layer_when_two_entries_hold_one_part_name() -> 
     from ui_library import read_index, read_index_layers
 
     first = index_text(LABEL_ROWS, SPLIT_LIBRARY, {})
-    assert "### molecule\n- `LabelRow`" in first
-    assert "### organism\n- `LabelRow`" in first
+    assert "### molecule\n\n- `LabelRow`" in first
+    assert "### organism\n\n- `LabelRow`" in first
     again = index_text(
         LABEL_ROWS, SPLIT_LIBRARY, read_index(first), read_index_layers(first)
     )
@@ -206,10 +206,12 @@ def test_a_write_keeps_the_use_line_and_layer_when_a_row_gains_or_loses_its_file
     one = {"src/ui/a/Chip.tsx": "export function Chip() { return null }\n"}
     two = one | {"src/ui/b/Chip.tsx": "export function Chip() { return <b /> }\n"}
     first = index_text(one, library, {}).replace(
-        "### atom\n- `Chip` — \n", "### organism\n- `Chip` — the chip\n"
+        "### atom\n\n- `Chip` — \n", "### organism\n\n- `Chip` — the chip\n"
     )
     split = index_text(two, library, read_index(first), read_index_layers(first))
-    assert "### organism\n- `Chip` in `src/ui/a/Chip.tsx` — the chip\n" in split, split
+    assert (
+        "### organism\n\n- `Chip` in `src/ui/a/Chip.tsx` — the chip\n" in split
+    ), split
     back = index_text(one, library, read_index(split), read_index_layers(split))
     assert back == first, back
 
@@ -247,10 +249,13 @@ def test_the_written_index_passes_the_shipped_markdown_formatter(
     }
     deno = _ensure_deno()
     for case, (texts, library) in cases.items():
-        filled = index_text(texts, library, {}).replace(" — \n", " — a part\n")
+        uses = {
+            entry: dict.fromkeys(rows, "a part")
+            for entry, rows in expected_index(texts, library).items()
+        }
         folder = tmp_path / case.replace(" ", "-")
         folder.mkdir()
-        (folder / "UI-LIBRARY.md").write_text(filled)
+        (folder / "UI-LIBRARY.md").write_text(index_text(texts, library, uses))
         result = subprocess.run(
             [deno, "fmt", "--check", "UI-LIBRARY.md"],
             cwd=folder,
