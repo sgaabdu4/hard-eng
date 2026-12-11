@@ -4,9 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+import ui_rules
 import ui_whole
 from comments import validate_suppressions
-from conftest import commit, init
+from conftest import commit, git, init
 
 POLICY: dict[str, object] = {
     "base": "main",
@@ -143,14 +144,53 @@ def test_the_design_md_refusal_is_not_hidden_by_a_debt_record(
     assert "record their yes" in refused(root, full=True)
 
 
-def test_a_value_in_no_token_names_both_ways_out(tmp_path: Path) -> None:
-    """HE-UI-SOURCE: a typed colour or size says to use a token, or to ask the person, instead of telling the agent to edit DESIGN.md."""
+def test_a_typed_colour_names_both_ways_out_in_the_quick_check(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: the quick check says to use a token, or to ask the person, instead of telling the agent to edit DESIGN.md."""
     root = project(tmp_path)
     (root / "src").mkdir()
-    (root / "src/Card.tsx").write_text('const c = "p-2 bg-[#123456]";\n')
+    (root / "src/Card.tsx").write_text('const c = "bg-[#123456]";\n')
     assert "record their yes" in refused(root)
-    whole = ui_whole.file_findings(
-        "src/Card.tsx", 'const c = "p-2 bg-[#123456]";\n', [], set(), set()
-    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'const c = "p-[13px]";\n',
+        'const c = "bg-[#123456]";\n',
+        'const c = "text-blue-500";\n',
+    ],
+    ids=["size", "colour", "palette"],
+)
+def test_a_value_in_no_token_names_both_ways_out(line: str) -> None:
+    """HE-UI-SOURCE: a typed size or colour and a default palette colour say the same in the whole-project check."""
+    whole = ui_whole.file_findings("src/Card.tsx", line, [], set(), set())
     assert whole
-    assert all("record their yes" in line for line in whole)
+    assert all("record their yes" in item for item in whole)
+
+
+def test_an_undefined_theme_colour_names_both_ways_out() -> None:
+    """HE-UI-SOURCE: the message of a colour that no @theme block defines also names the ask."""
+    assert "record their yes" in ui_rules.TOKEN_STEP
+
+
+def test_a_follow_up_design_md_edit_is_covered_by_the_yes_of_the_branch(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE: a push judges the range since the last push, so the plan that holds the yes is read over the whole branch."""
+    root = project(tmp_path)
+    git(root, "branch", "-M", "main")
+    git(root, "switch", "-c", "task")
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    (root / "PLAN.md").write_text(PLAN.format(row=YES))
+    commit(root, "first edit")
+    (root / "DESIGN.md").write_text(EDITS["a text line"])
+    assert "DESIGN.md" in validate_suppressions(root, "HEAD")
+
+
+def test_a_quoted_proposal_in_an_in_scope_row_is_not_a_yes(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: the status of a row is the first one, so a plan that quotes a Proposal example records no yes."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    row = "- Training notes: In scope — A DESIGN.md example reads `x: Proposal — a; yes — user, chat`"
+    (root / "PLAN.md").write_text(PLAN.format(row=row))
+    assert "record their yes" in refused(root)
