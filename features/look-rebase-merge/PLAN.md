@@ -42,7 +42,7 @@ Review declined: .hooks/look_branch.py:133 .hooks/look_ends.py:109 .hooks/look_e
 ## Baseline + execution
 
 Result: Passed
-Evidence: 2026-12-11, this branch at 34bf9130f (the new test, no fix): the release row failed and the other two rows passed; the other tests of the file passed on develop 784c0b189 in its CI run.
+Evidence: 2026-12-11, this branch at 210542c1f (the new test, no fix): the release row failed and the other two rows passed; the other tests of the file passed on develop 784c0b189 in its CI run.
 Execution: The task owner, this session.
 
 ## Risks + recovery
@@ -56,7 +56,7 @@ N/A — no visible UI; look's count of earlier reads changes.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_equal_tree_carry.py` 22 passed. The 93 test files that read the changed modules, with the Stop and problem tests: 2629 passed, exit 0. Review round 1 (Codex) had 4 findings: 3 fixed (the pass count bounds the tree match by the caller's branch point; ship ready keeps the run answers of git across its image checks; the Stop check hands on the name list with no join and no split) and 1 declined above. Hook work count on an installed project at 6414d34da: stop 1,219,613 calls against 1,219,716 on develop; pre-push, session and guard equal to develop; no added imports, file opens, process starts or regex compiles.
+Evidence: `tests/test_equal_tree_carry.py` 22 passed. The 93 test files that read the changed modules, with the Stop and problem tests: 2629 passed, exit 0. Review round 1 (Codex) had 4 findings: 3 fixed (the pass count bounds the tree match by the caller's branch point; ship ready keeps the run answers of git across its image checks; the Stop check hands on the name list with no join and no split) and 1 declined above. Hook work count on an installed project: at the look fix, pre-push, session and guard equal to develop; after the review fixes (same tree as c3a1899fd), stop 1,219,610 calls against 1,219,716 on develop; no added imports, file opens, process starts or regex compiles.
 E2E: N/A — no user journey; look's count of earlier reads, proved with a fake reviewer.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the tests use a fake reviewer.
