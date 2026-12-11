@@ -109,6 +109,7 @@ def test_look_prepare_takes_every_missing_capture_and_the_look_so_the_push_check
         "http://127.0.0.1:9/settings",
         "http://127.0.0.1:9/c/abc",
     ]
+    assert "the route groups name 3 plans" in capsys.readouterr().out
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
     monkeypatch.setenv("PATH", tools)
     assert push_check(gate_runner, root, monkeypatch) == 0
@@ -266,3 +267,28 @@ def test_look_prepare_takes_a_page_for_a_name_route_with_a_query(
         tmp_path, monkeypatch, root, 3, ("/c/[id]?tab=notes=/c/abc?tab=notes",)
     )
     assert opened == ["http://127.0.0.1:9/c/abc?tab=notes"]
+
+
+def test_look_prepare_passes_the_one_plan_that_its_route_groups_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = web_change_repo(tmp_path / "work")
+    clear_ci(monkeypatch)
+    fake_browser(tmp_path, monkeypatch)
+    given: list[list[str]] = []
+    monkeypatch.setattr(
+        look, "look_command", lambda _root, argv: given.append(argv) or 0
+    )
+    assert look.look_main(root, ["prepare", "--url", "http://127.0.0.1:9"]) == 0
+    assert given and given[0][:2] == ["--plan", "PLAN.md"]
+
+
+def test_look_prepare_keeps_the_query_of_the_base_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = web_change_repo(tmp_path / "work")
+    clear_ci(monkeypatch)
+    opened = fake_browser(tmp_path, monkeypatch)
+    monkeypatch.setattr(look, "look_command", lambda _root, _argv: 0)
+    look.look_main(root, ["prepare", "--url", "http://127.0.0.1:9/?view=main"])
+    assert opened == ["http://127.0.0.1:9/account?view=main"]
