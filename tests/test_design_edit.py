@@ -1,0 +1,156 @@
+"""HE-UI-SOURCE: a change to the project DESIGN.md needs the person's yes in a plan row."""
+
+import json
+from pathlib import Path
+
+import pytest
+import ui_whole
+from comments import validate_suppressions
+from conftest import commit, init
+
+POLICY: dict[str, object] = {
+    "base": "main",
+    "checks": ["hard-eng"],
+    "ui_paths": ["src/**"],
+    "ui_library": ["src/ui/*"],
+    "ci_seconds": 180,
+    "pre_push_seconds": 180,
+    "delivery": [],
+}
+DESIGN = (
+    '---\ncolors:\n  ink: "#2B3A55"\n  paper: "#FFFFFF"\n'
+    "typography:\n  body:\n    fontFamily: Source Serif\n---\n\n"
+    "# Design\n\n## Do's and Don'ts\n\nDo keep the page plain.\n"
+)
+PLAN = (
+    "# Plan\n\n## Sources + coverage\n\nSources: the owner, read in full\n"
+    "Reviewer: N/A — one source.\nDeliverables: None\n\n{row}\n"
+)
+YES = "- DESIGN.md serif face: Proposal — add a serif face; yes — user, chat of 11 December"
+EDITS = {
+    "a text line": DESIGN.replace("keep the page plain", "keep the page calm"),
+    "a colour": DESIGN.replace("#2B3A55", "#2B3A56"),
+    "a deleted line": DESIGN.replace("Do keep the page plain.\n", ""),
+}
+
+
+def project(tmp_path: Path, *, ui: bool = True, plan: str = "") -> Path:
+    root = tmp_path / "repo"
+    root.parent.mkdir(exist_ok=True)
+    init(root)
+    (root / "README.md").write_text("fixture\n")
+    (root / "DESIGN.md").write_text(DESIGN)
+    policy = POLICY if ui else POLICY | {"ui_paths": [], "ui_library": []}
+    (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
+    if plan:
+        (root / "PLAN.md").write_text(plan)
+    commit(root, "baseline")
+    return root
+
+
+def refused(root: Path, *, full: bool = False) -> str:
+    with pytest.raises(ValueError, match="HE-UI-SOURCE") as error:
+        validate_suppressions(root, "HEAD", full=full)
+    return str(error.value)
+
+
+@pytest.mark.parametrize("edit", list(EDITS), ids=list(EDITS))
+def test_a_design_md_edit_with_no_recorded_yes_is_refused(
+    tmp_path: Path, edit: str
+) -> None:
+    """HE-UI-SOURCE: any change to DESIGN.md, text included, fails and names both ways out."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS[edit])
+    message = refused(root)
+    assert "DESIGN.md" in message
+    assert "already holds" in message
+    assert "record their yes" in message
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        YES,
+        "- Serif face: Proposal — add a serif face to DESIGN.md; yes — client (the owner), email of 12 December",
+    ],
+    ids=["item", "text"],
+)
+def test_a_proposal_row_with_a_yes_that_names_design_md_lets_the_edit_pass(
+    tmp_path: Path, row: str
+) -> None:
+    """HE-UI-SOURCE: the recorded yes is a Proposal row of a plan changed in the branch that names DESIGN.md."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    (root / "PLAN.md").write_text(PLAN.format(row=row))
+    assert "DESIGN.md" in validate_suppressions(root, "HEAD")
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "- DESIGN.md serif face: Proposal — add a serif face",
+        "- Serif face: Proposal — add a serif face; yes — user, chat of 11 December",
+        "- DESIGN.md serif face: In scope — A serif face is added",
+        "- DESIGN.md serif face: Proposal — add a serif face; yes — the agent, my own note",
+    ],
+    ids=["no-yes", "no-name", "in-scope", "no-person"],
+)
+def test_a_row_that_is_not_a_recorded_yes_does_not_let_the_edit_pass(
+    tmp_path: Path, row: str
+) -> None:
+    """HE-UI-SOURCE: a row with no yes, no DESIGN.md name, a status other than Proposal or a decider who is no person is refused."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    (root / "PLAN.md").write_text(PLAN.format(row=row))
+    assert "record their yes" in refused(root)
+
+
+def test_a_yes_in_a_plan_that_the_branch_did_not_change_does_not_let_the_edit_pass(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE: an old yes from an earlier branch records no answer for this change."""
+    root = project(tmp_path, plan=PLAN.format(row=YES))
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    assert "record their yes" in refused(root)
+
+
+def test_a_project_whose_token_rules_do_not_read_design_md_is_not_refused(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE: with no ui_paths the token rules read no DESIGN.md, and a change that leaves DESIGN.md alone is not judged by this rule."""
+    root = project(tmp_path, ui=False)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    assert "DESIGN.md" in validate_suppressions(root, "HEAD")
+    other = project(tmp_path / "other")
+    (other / "README.md").write_text("changed\n")
+    assert validate_suppressions(other, "HEAD") == {"README.md"}
+
+
+def test_the_design_md_refusal_is_not_hidden_by_a_debt_record(
+    tmp_path: Path,
+) -> None:
+    """HE-DEBT-SHRINK-ONLY: the debt record holds old whole-project lines of a rule, never a change to DESIGN.md."""
+    root = project(tmp_path)
+    record = {
+        "version": 1,
+        "schedules": [{"total": 1, "prs": 0}],
+        "gates": {},
+        "rules": {"HE-UI-SOURCE": {"src/a.tsx:N: a colour typed in the file": 1}},
+    }
+    (root / "hard-eng.debt.json").write_text(json.dumps(record))
+    commit(root, "record")
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    assert "record their yes" in refused(root, full=True)
+
+
+def test_a_value_in_no_token_names_both_ways_out(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: a typed colour or size says to use a token, or to ask the person, instead of telling the agent to edit DESIGN.md."""
+    root = project(tmp_path)
+    (root / "src").mkdir()
+    (root / "src/Card.tsx").write_text('const c = "p-2 bg-[#123456]";\n')
+    assert "record their yes" in refused(root)
+    whole = ui_whole.file_findings(
+        "src/Card.tsx", 'const c = "p-2 bg-[#123456]";\n', [], set(), set()
+    )
+    assert whole
+    assert all("record their yes" in line for line in whole)
