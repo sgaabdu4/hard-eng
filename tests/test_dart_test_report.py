@@ -43,6 +43,18 @@ def test_a_failing_widget_test_gives_its_reason_and_file(tmp_path: Path) -> None
     assert "from another test" not in summary
 
 
+def test_a_raw_line_with_an_object_type_keeps_the_summary(tmp_path: Path) -> None:
+    raw: list[dict[str, object]] = [
+        {"type": {"kind": "log"}},
+        {"type": "testDone", "testID": 9, "result": {"code": 1}},
+    ]
+    summary = dart_test_report.failure_summary(
+        write(tmp_path / "tests.jsonl", raw + widget_events())
+    )
+    assert summary is not None
+    assert "fail_test.dart:5" in summary
+
+
 def test_a_widget_test_without_a_root_location_uses_its_own(tmp_path: Path) -> None:
     summary = dart_test_report.failure_summary(
         write(tmp_path / "tests.jsonl", widget_events(root=False))
