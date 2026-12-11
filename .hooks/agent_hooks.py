@@ -22,6 +22,7 @@ FAILED_COMMAND_LINE = re.compile(
 )
 
 # The HE Build handoff line, not a quoted or negated mention of it.
+UNCHANGED_PASS = "Hard Eng: unchanged since last passing check; not rerun."
 SHIP_CLAIM = re.compile(r"^[*_ ]*Ready for ship[*_]*\s*[—–-]", re.MULTILINE)
 
 
@@ -671,6 +672,11 @@ def show_decisions(root: Path, names: list[str], state: Path | None) -> str:
     )
 
 
+def check_words(base: str, building: bool) -> list[str]:
+    stage = ["--plan-stage", "Ready"] if building else []
+    return ["check", "--quick", "--base", base, *stage]
+
+
 def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
     import tempfile
 
@@ -690,11 +696,7 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
                 [
                     sys.executable,
                     f"{root}/.hooks/hard-eng.py",
-                    "check",
-                    "--quick",
-                    "--base",
-                    base,
-                    *(["--plan-stage", "Ready"] if building else []),
+                    *check_words(base, building),
                 ],
                 cwd=root,
                 stdout=log,
@@ -729,6 +731,27 @@ def remember(state: Path | None, key: str, value: JsonValue) -> None:
     if state is not None and state.exists():
         saved = json.loads(state.read_text())
         state.write_text(json.dumps({**saved, key: value}))
+
+
+def kept_reply(
+    root: Path, saved: JsonObject, verified: JsonObject
+) -> JsonObject | None:
+    from process_group import lock_time
+
+    if saved.get("verified") == verified:
+        return with_freshness(root, {"systemMessage": UNCHANGED_PASS})
+    failed = saved.get("failed")
+    if not (
+        isinstance(failed, dict)
+        and failed.get("verified") == verified
+        and lock_time(failed.get("lock")) == failed.get("at")
+    ):
+        return None
+    rerun = " ".join(check_words(str(verified["base"]), verified["building"] is True))
+    return failed_block(
+        str(failed.get("output")),
+        f"\nHard Eng: unchanged since the last failing check; not rerun. Cause fixed with no file edit → run `python3 .hooks/hard-eng.py {rerun}`; the next Stop then checks again.",
+    )
 
 
 def failed_block(output: str, notes: str) -> JsonObject:
@@ -894,24 +917,8 @@ def checked_changes(
         "files": current,
         "building": building,
     }
-    if saved := last_check(state):
-        if saved.get("verified") == verified:
-            return with_freshness(
-                root,
-                {
-                    "systemMessage": "Hard Eng: unchanged since last passing check; not rerun."
-                },
-            )
-        failed = saved.get("failed")
-        if (
-            isinstance(failed, dict)
-            and failed.get("verified") == verified
-            and lock_time(failed.get("lock")) == failed.get("at")
-        ):
-            return failed_block(
-                str(failed.get("output")),
-                "\nHard Eng: unchanged since the last failing check; not rerun. Cause fixed with no file edit → run `python3 .hooks/hard-eng.py check --quick`; the next Stop then checks again.",
-            )
+    if (saved := last_check(state)) and (kept := kept_reply(root, saved, verified)):
+        return kept
     held, passed, lock = lock_and_pass(root)
     if held:
         step = "check --plan-stage Ready" if building else "check"
