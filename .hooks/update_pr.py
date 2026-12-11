@@ -496,7 +496,7 @@ def project_commit_note(
     numbered = "".join(f"\n{number}. {step}." for number, step in enumerate(steps, 1))
     return (
         f"{where} holds commits under its update commit that are not part of the update:{names}\n"
-        "The update PR judges them too, so its checks fail on them, not on the update."
+        "The branch is not a pure update, so it must be built again from the base branch."
         f"{also}\nMove them off the update branch:{numbered}"
     )
 
