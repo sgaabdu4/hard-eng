@@ -7,9 +7,10 @@ import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from project_files import GIT_LISTING, TOOL_OWNER, git_folder
+from project_files import GIT_LISTING, git_folder
 
 GENERATED_KEYS = {"linguist-generated", "linguist-vendored"}
+ONE_COMMIT = "HARD_ENG_ONE_COMMIT"
 PROOFS: dict[tuple[Path, str], str | None] = {}
 SOURCES: dict[tuple[Path, str], str] = {}
 ON_DISK: dict[tuple[Path, str], bool] = {}
@@ -152,8 +153,8 @@ def listed_with_blobs(root: Path) -> list[str]:
 
 
 def pre_push_snapshot(top: Path) -> bool:
-    """Hard Eng's own pre-push snapshot: a fresh checkout of one commit whose tracked files equal the index, so the listing skips the work tree compare that would hash every racily clean file."""
-    return os.environ.get(TOOL_OWNER, "").partition(os.pathsep)[0] == str(top)
+    """Hard Eng's own pre-push snapshot, which names its folder in `ONE_COMMIT`: a fresh checkout of one commit whose tracked files equal the index, so the listing skips the work tree compare that would hash every racily clean file."""
+    return os.environ.get(ONE_COMMIT) == str(top)
 
 
 def ci_job_checkout(top: Path) -> bool:

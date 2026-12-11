@@ -11,6 +11,7 @@ import generated_marks
 import pytest
 from conftest import commit, git, init
 from gate_config import listed_names, validate_file_sizes
+from generated_marks import ONE_COMMIT
 
 OPENED: list[str] = []
 LISTINGS: list[list[str]] = []
@@ -41,7 +42,7 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
-ONE_COMMIT_MARKS = ("HARD_ENG_TOOL_OWNER", "GITHUB_ACTIONS", "GITLAB_CI")
+ONE_COMMIT_MARKS = (ONE_COMMIT, "GITHUB_ACTIONS", "GITLAB_CI")
 
 
 @pytest.fixture
@@ -218,7 +219,6 @@ def one_commit_checkout(
     git(repository, "worktree", "add", "-q", "--detach", str(checkout))
     folder = str(checkout.resolve())
     marks = {
-        "snapshot": {"HARD_ENG_TOOL_OWNER": f"{folder}{os.pathsep}{repository}"},
         "github": {"GITHUB_ACTIONS": "true", "GITHUB_WORKSPACE": folder},
         "gitlab": {"GITLAB_CI": "true", "CI_PROJECT_DIR": folder},
     }
@@ -228,12 +228,22 @@ def one_commit_checkout(
 
 
 def test_a_pre_push_snapshot_reads_only_blobs_with_no_saved_count(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    checkout = one_commit_checkout(repository, tmp_path, monkeypatch, "snapshot")
-    assert [Path(path).name for path in opened_sources(checkout)] == ["added.py"]
-    assert LISTINGS and not [words for words in LISTINGS if "--modified" in words]
-    assert ".hooks/big.py: 1001 lines" in run(checkout)
+    from ship_actions import snapshot, snapshot_environment
+
+    run(repository)
+    (repository / "added.py").write_text("x\n" * 3)
+    commit(repository, "Add a file")
+    environment = snapshot_environment(repository)
+    with snapshot(repository, "HEAD", environment, False) as checkout:
+        assert environment[ONE_COMMIT] == str(checkout.resolve())
+        monkeypatch.setenv(ONE_COMMIT, environment[ONE_COMMIT])
+        opened = [Path(path).name for path in opened_sources(checkout)]
+        assert opened == ["added.py"]
+        assert LISTINGS
+        assert not [words for words in LISTINGS if "--modified" in words]
+        assert ".hooks/big.py: 1001 lines" in run(checkout)
 
 
 @pytest.mark.parametrize("mark", ["github", "gitlab"])
