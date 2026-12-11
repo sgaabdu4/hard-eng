@@ -19,7 +19,7 @@ Review declined: .hooks/ship_status.py:94 `ship --status` writes the carried rec
 Review declined: .hooks/challenge.py:954 a challenge folder that holds only the request file of a first review that never finished, so a later big push reads git for a carry before it refuses :: the reads run only on a push that is refused anyway, and only until the first review in that clone finishes; same goal quote
 
 - #1161, every line that a gate thread prints, from any module, stands on its own line: In scope — Any line that gates running at the same time print stands on its own line
-- #1161, the writer holds its lock only for the write, not the work that builds the line: In scope — Any line that gates running at the same time print stands on its own line
+- #1161, the writer takes no lock: each of its writes to the terminal is one call with whole lines, and every join in the #1161 logs split between two calls, never inside one: In scope — Any line that gates running at the same time print stands on its own line
 - #1162, a clone with no `origin/HEAD` reads it once in the update's fetch step: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
 - #1162, the plan step makes no network call: In scope — An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base
 - Rebuild ledger, a plan-only commit after a clean review is refused at pre-push and needs a `challenge` run that only carries the record: In scope — A plan-only commit after a clean review passes pre-push and ship with no new review round
@@ -43,7 +43,7 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
 - [x] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
-- [ ] Any line that gates running at the same time print stands on its own line, and text with no newline is kept → `tests/test_check_output_lines.py::test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines`
+- [x] Any line that gates running at the same time print stands on its own line, and text with no newline is kept → `tests/test_check_output_lines.py::test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines`
 
 ## Baseline + execution
 
