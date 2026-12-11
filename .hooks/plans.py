@@ -726,6 +726,18 @@ def _git_output(root: Path, *args: str) -> str:
     )
 
 
+def origin_default(root: Path) -> str:
+    """The remote's default branch as this clone last saw it, with no network call; empty when it saw none."""
+    seen = subprocess.run(
+        ["git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return seen.removeprefix("origin/")
+
+
 def release_references(root: Path) -> tuple[str, ...]:
     return keep(
         "references", ("release_references", str(root)), lambda: _references(root)

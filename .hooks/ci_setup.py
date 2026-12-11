@@ -80,11 +80,6 @@ JOB_TIMEOUTS = {
 }
 
 MAINTENANCE_EVENTS = {"schedule", "workflow_dispatch"}
-OLD_TRIGGERS = (
-    "on:\n  push:\n    branches-ignore:\n      - 'feature/**'\n  pull_request:\n"
-)
-OLD_BASE = "${{ github.event.pull_request.base.sha || github.event.before }}"
-NEW_BASE = "${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}"
 TEMPLATE = ".github/hard-eng.yml"
 TEMPLATE_BEFORE_MOVE = ".github/workflows/hard-eng.yml"
 BOOTSTRAP_TOOLS = [f"uv@{TOOL_VERSIONS['uv']}", "python@3.12"]
@@ -179,24 +174,26 @@ def template_text(source: Path) -> str:
     return (path if path.is_file() else source / TEMPLATE_BEFORE_MOVE).read_text()
 
 
-def workflow_triggers(source: Path, base: str) -> tuple[str, str]:
-    """The template trigger block and its copy for the project's base branch."""
+def workflow_triggers(source: Path, base: str, release: str = "") -> tuple[str, str]:
+    """The template trigger block and its copy for the project's base branch, and its default branch when a release PR merges into it."""
     template = template_text(source)
     block = template[template.index("on:\n") : template.index("\n\npermissions:") + 1]
-    # Only this source repository releases from develop.
     project = block.replace("      - develop\n", "", 1)
-    return block, project.replace("      - main\n", f"      - {base}\n", 1)
+    pushed = "".join(f"      - {n}\n" for n in dict.fromkeys((base, release or base)))
+    return block, project.replace("      - main\n", pushed, 1)
 
 
 def migrate_workflow_triggers(root: Path, source: Path, content: str) -> str:
-    """Move generated push/PR triggers to default-branch pushes plus workflow_call."""
+    """Add the default branch to the generated push trigger of a project that releases into it."""
+    from plans import origin_default
     from shipping import load_policy
 
     policy = load_policy(root, required=False)
-    if policy is None or OLD_TRIGGERS not in content:
+    if policy is None:
         return content
-    _, triggers = workflow_triggers(source, policy["base"])
-    return content.replace(OLD_TRIGGERS, triggers, 1).replace(OLD_BASE, NEW_BASE, 1)
+    _, alone = workflow_triggers(source, policy["base"])
+    _, triggers = workflow_triggers(source, policy["base"], origin_default(root))
+    return content.replace(alone, triggers, 1)
 
 
 def workflow_budget(root: Path, content: str) -> str:
@@ -786,6 +783,7 @@ def adapt_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
     from local_stack_setup import add_local_stack_job
+    from plans import origin_default
     from shards import add_fallow_report, split_test_shards
 
     name = ".github/workflows/hard-eng.yml"
@@ -860,7 +858,7 @@ def adapt_ci(
     if "hard-eng" not in checks:
         checks.append("hard-eng")
     tools = workflow_tools(root, config)
-    block, triggers = workflow_triggers(source, policy["base"])
+    block, triggers = workflow_triggers(source, policy["base"], origin_default(root))
     rendered = _replace_extra_sdk_tools(
         template_text(source), workflow_extra_tools(root, config)
     )
