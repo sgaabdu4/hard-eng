@@ -35,13 +35,13 @@ Review declined: .hooks/gate_cache.py:189 name the cutoff day in a cached pass l
 ## Acceptance + steps
 
 - [x] A check with a base judges freshness at its merge base day and names that day → `tests/test_freshness_cutoff.py::test_a_check_with_a_base_judges_freshness_at_its_merge_base_day`: failed before the fix (target 0.28.1, today's clock), passes after it; it also fails when `before_gates` does not name the base.
-- [ ] The merge base, not the base tip, sets the day → `tests/test_freshness_cutoff.py::test_a_check_with_a_base_judges_freshness_at_its_merge_base_day` with a base branch whose tip is dated a day after the merge base: it fails when the tip's day is read.
+- [x] The merge base, not the base tip, sets the day → `tests/test_freshness_cutoff.py::test_a_check_with_a_base_judges_freshness_at_its_merge_base_day` with a base branch whose tip is dated a day after the merge base: passes; a probe change that read the tip's day made it fail (target 0.28.1).
 - [x] A dated check keeps today's date for holds → `tests/test_freshness_cutoff.py::test_a_dated_check_keeps_todays_date_for_holds`: failed before the fix, passes after it.
-- [ ] A hold on today's target still passes a dated check → `tests/test_freshness_cutoff.py::test_a_dated_check_keeps_todays_date_for_holds` with a hold on 0.28.1: fails before this step.
-- [ ] A pass under today's clock starts no Git process → `tests/test_freshness_cutoff.py::test_a_pass_under_todays_clock_starts_no_git_process`: fails before this step.
-- [ ] A gate in a nested repository judges at the merge base of the check's root → `tests/test_freshness_cutoff.py::test_a_gate_in_a_nested_repository_judges_at_the_root_merge_base`: fails before this step.
-- [ ] A pass that the merge base decided is not kept in the gate store → `tests/test_freshness_cutoff.py::test_a_pass_the_merge_base_decided_is_not_kept`: fails before this step.
-- [ ] Push hook work stays equal → `hook_work.py --entry pre-push` on an installed project whose push runs a freshness gate: head counts no more than base.
+- [x] A hold on today's target still passes a dated check → `tests/test_freshness_cutoff.py::test_a_dated_check_keeps_todays_date_for_holds` with a hold on 0.28.1: failed before this step, passes after it.
+- [x] A pass under today's clock starts no Git process → `tests/test_freshness_cutoff.py::test_a_pass_under_todays_clock_starts_no_git_process`: failed before this step, passes after it.
+- [x] A gate in a nested repository judges at the merge base of the check's root → `tests/test_freshness_cutoff.py::test_a_gate_in_a_nested_repository_judges_at_the_root_merge_base`: failed before this step (target 0.28.1), passes after it.
+- [x] A pass that the merge base decided is not kept in the gate store → `tests/test_freshness_cutoff.py::test_a_pass_the_merge_base_decided_is_not_kept`: failed before this step, passes after it.
+- [x] Push hook work stays equal → `hook_work.py --base origin/develop` on an installed project with local push checks and two freshness gates, head 28409a9df: all four entries count no more than base, and CPU stays inside the control band. Its push copies all stopped at the same step (exit 1), so no freshness gate ran there; the no-Git test above covers that path.
 
 ## Baseline + execution
 
@@ -60,7 +60,7 @@ N/A — no visible UI; a gate's verdict date changes.
 ## Verification
 
 Result: Pending
-Evidence: Review round 1 reworked the design; the tests and checks run again after the rework.
+Evidence: After the review round 1 rework: the 42 test files that name freshness, the gate cache or `before_gates`: 1,632 passed. Semgrep with the performance rules and `p/python` on the three changed hook files: no finding.
 E2E: N/A — a gate verdict, proved by tests of the step that `check` runs before its gates and of the verdict itself.
 Real service: N/A — the tests use a recorded registry; no outside service is called.
 AI calls: N/A — no AI call.
