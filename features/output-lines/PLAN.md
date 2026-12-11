@@ -1,6 +1,6 @@
 # Check output keeps one status per line, an update finds its base with no origin/HEAD, and a plan-only commit keeps its review
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -36,11 +36,13 @@ Authority: Autonomous — the owner's standing goal makes Hard Eng's output dete
 - [x] Gates that run at the same time print each status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
 - [x] An update in a clone with no origin/HEAD writes the debt mark for the default branch's committed base → `tests/test_update_base.py::test_an_update_in_a_clone_with_no_origin_head_marks_the_committed_base`
 - [x] A plan-only commit after a clean review passes pre-push and ship with no new review round → `tests/test_challenge_carry.py::test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round`
+- [ ] A gate whose output ends with no newline still leaves the next status on its own line → `tests/test_check_output_lines.py::test_gates_that_run_at_once_print_each_status_on_its_own_line`
+- [ ] A repository with no stored review refuses a big push with no carry search → `tests/test_challenge_carry.py::test_a_repository_with_no_review_record_refuses_with_no_carry_search`
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `check --base origin/develop --plan-stage Draft` on the starting code (develop `8ca6c3e5e` plus this plan): exit 0; no package reads the change, so the secret scans ran and passed.
 Execution: the task owner builds it; each fix is a red test commit and then a fix commit; `hook_work.py` and `challenge --local` run at the end.
 
 ## Risks + recovery
