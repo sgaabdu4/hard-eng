@@ -565,4 +565,3 @@ def report(
             continue
         summary(name, tested, survivors, Path(group["path"]))
     return 0
-
