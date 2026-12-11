@@ -132,10 +132,11 @@ def test_the_design_md_refusal_is_not_hidden_by_a_debt_record(
 ) -> None:
     """HE-DEBT-SHRINK-ONLY: the debt record holds old whole-project lines of a rule, never a change to DESIGN.md."""
     root = project(tmp_path)
+    gates: dict[str, object] = {}
     record = {
         "version": 1,
         "schedules": [{"total": 1, "prs": 0}],
-        "gates": {},
+        "gates": gates,
         "rules": {"HE-UI-SOURCE": {"src/a.tsx:N: a colour typed in the file": 1}},
     }
     (root / "hard-eng.debt.json").write_text(json.dumps(record))

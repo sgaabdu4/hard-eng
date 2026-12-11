@@ -1,7 +1,6 @@
 """HE-UI-SOURCE: a see-through text colour must still read on a background of DESIGN.md."""
 
 from pathlib import Path
-from typing import Any
 
 import comments
 import pytest
@@ -115,9 +114,11 @@ def test_the_quick_check_hands_the_text_that_the_token_rules_hold_to_the_faint_t
         seen.append(set(texts))
         read = Path.read_text
 
-        def refusing(self: Path, *args: Any, **named: Any) -> str:
+        def refusing(
+            self: Path, encoding: str | None = None, errors: str | None = None
+        ) -> str:
             assert self.name != "Card.tsx"
-            return read(self, *args, **named)
+            return read(self, encoding=encoding, errors=errors)
 
         with monkeypatch.context() as patch:
             patch.setattr(Path, "read_text", refusing)
@@ -140,7 +141,7 @@ def test_a_file_with_no_font_or_faint_text_mark_is_not_analysed(
     """HE-UI-SOURCE: the whole-project check visits every UI file, so a file that holds no mark returns before any exemption or comment work."""
     import ui_exempt
 
-    def refusing(*args: Any) -> str:
+    def refusing(name: str, text: str) -> str:
         raise AssertionError("analysed a file with no mark")
 
     monkeypatch.setattr(ui_exempt, "exemption", refusing)
