@@ -78,7 +78,9 @@ def gate_config(root: Path) -> GateConfig:
 
 def add_package_groups(root: Path, config: GateConfig, files: list[Path]) -> None:
     from gate_config import dart_test_support, package_manifests
+    from swift_setup import add_swift_groups
 
+    add_swift_groups(root, config, files)
     declared = {(str(Path(g["path"])), g.get("language")) for g in config["packages"]}
     missing = {
         (path, language)
@@ -811,9 +813,6 @@ def plan_install(
         or (root / "hard-eng.gates.json").read_text(),
         require_impact_review=False,
     )
-    from swift_setup import add_swift_groups
-
-    add_swift_groups(root, config, files)
     add_package_groups(root, config, files)
     if previous is None:
         from ui_whole import add_ui_library
