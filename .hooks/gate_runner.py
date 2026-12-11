@@ -492,7 +492,7 @@ def run_limited_gate(
     groups: list[Group] | None = None,
     related_base: str | None = None,
 ) -> bool:
-    from gate_schedule import say
+    from gate_schedule import replay, say
 
     started = time.monotonic()
     say(f"CHECK {group['path']}/{gate['name']}")
@@ -578,9 +578,7 @@ def run_limited_gate(
             finally:
                 with output_lock:
                     print(f"OUTPUT {group['path']}/{gate['name']}", flush=True)
-                    sys.stdout.write(
-                        remembered_output(group, gate, command, result, log)
-                    )
+                    replay(remembered_output(group, gate, command, result, log))
                     emit_dart_test_failure(result, tests, kind, report_path)
             judge_scanner_log(scanner, log, result.returncode)
         shard_reports(group, gate)
