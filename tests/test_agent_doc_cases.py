@@ -104,6 +104,7 @@ QUESTION_REFERENCES = {
     "freshness-merge-base": "/tmp/project/.agents/skills/he/references/gates.md",
     "design-md-rules": "/tmp/project/.agents/skills/he/references/requirements.md",
     "design-options-design-md": "/tmp/project/.agents/skills/he-plan/references/ux.md",
+    "ci-mutation-report": "/tmp/project/.agents/skills/he/references/workflow.md",
 }
 
 
