@@ -12,6 +12,8 @@ Journeys: N/A — no product user journey; these are agent tool commands.
 Sources: issue #1166, read in full
 Reviewer: N/A — one issue, read in full
 Deliverables: None
+Review declined: .hooks/debt_update.py:269 .hooks/debt.py:643 .hooks/debt_update.py:129 .hooks/debt_update.py:154 a record committed apart from the update commit after a bare mark is judged as the old rule-only hop, so a changed gate that fails in a way the record cannot hold can drop out of the scan :: the message now names `update-pr` in the update worktree, which folds the record into the update commit; the separate commit is the old rule-only path that this change leaves as it was; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10)
+Review declined: .hooks/debt_update.py:265 setup.py:804 .hooks/debt_update.py:80 a base gates file in the retired `families` form fails the gate comparison with a parser error :: 0 of the 34 harness projects hold a `families` form on their base branch, and `adopt --update` parses the base the same way today; same goal quote
 
 - #1166, a merged bare mark leaves the old findings of the gates the update changed unrecorded, so they block later PRs: In scope — CI refuses an update PR whose waiting mark records nothing while the update changed a gate, and accepts it once `adopt --update` records the old findings
 
@@ -30,6 +32,8 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 ## Acceptance + steps
 
 - [x] CI refuses an update PR whose waiting mark records nothing while the update changed a gate, and accepts it once `adopt --update` records the old findings → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
+- [x] The probe runs in CI only, so the local pre-push path starts no new process, and the record that holds the gate's finding is folded into the update commit, as `update-pr` folds it → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
+- [ ] The installed-project canary records the old findings with `update-pr`'s record step before its update PR check → `tests/test_release_canary.py::test_the_installed_canary_records_the_old_findings_before_its_update_pr_check`
 
 ## Baseline + execution
 
