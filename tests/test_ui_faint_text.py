@@ -151,6 +151,27 @@ def test_a_file_with_no_font_or_faint_text_mark_is_not_analysed(
     assert ui_audit_rules.design_file_findings("src/Card.tsx", text, design) == []
 
 
+def test_a_swift_edit_with_a_font_word_opens_no_file_for_the_design_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-UI-SOURCE: the font rule reads no Swift, so a Swift line with a font word opens neither DESIGN.md nor the source."""
+    root = project(tmp_path, {})
+    add(root, "ios/Card.swift", "Text(a).font(.custom(fontFamily, size: 16))\n")
+    original = Path.read_text
+
+    def refusing(
+        self: Path, encoding: str | None = None, errors: str | None = None
+    ) -> str:
+        raise AssertionError(f"opened {self.name}")
+
+    monkeypatch.setattr(Path, "read_text", refusing)
+    candidates = {
+        "ios/Card.swift": [(1, "Text(a).font(.custom(fontFamily, size: 16))")]
+    }
+    assert ui_audit_rules.design_hits(root, candidates, {}) == []
+    monkeypatch.setattr(Path, "read_text", original)
+
+
 def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
     """HE-UI-SOURCE: only the spellings that the font rule reads send a line to the design check."""
     assert not comments.ui_candidate("src/a.tsx", "const fontSize = scale.body;")
