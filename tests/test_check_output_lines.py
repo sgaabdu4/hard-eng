@@ -60,12 +60,16 @@ def test_plain_prints_of_gates_that_run_at_once_stand_on_their_own_lines(
 
     def run(_group: Group, gate: Gate) -> bool:
         print(f"DEBT {gate['name']} keeps its recorded findings")
-        sys.stdout.write(f"left {gate['name']}")
+        return False
+
+    def leave(_group: Group, _gate: Gate) -> bool:
+        sys.stdout.write("left with no newline")
         return False
 
     assert run_checks([(group, gate) for gate in group["checks"]], run, []) is False
+    assert run_checks([(group, group["checks"][0])], leave, []) is False
     assert sys.stdout is shown
     assert sorted(shown.getvalue().splitlines()) == sorted(
         [f"DEBT {name} keeps its recorded findings" for name in NAMES]
-        + [f"left {name}" for name in NAMES]
+        + ["left with no newline"]
     )
