@@ -1,6 +1,7 @@
 """`release_canary.py`: which releases need a try on installed projects, and what it publishes."""
 
 import fcntl
+import io
 import json
 import os
 import re
@@ -980,3 +981,25 @@ def test_a_crash_of_the_old_updater_shows_its_error_text_in_the_failure_and_the_
     ):
         release_canary.update_to("a" * 40, tmp_path / "source", work, log)
     assert "the old updater broke here" in log_path.read_text()
+
+
+def test_the_installed_canary_records_the_old_findings_before_its_update_pr_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import update_pr
+
+    recorded: list[Path] = []
+
+    def record(root: Path) -> bool:
+        recorded.append(root)
+        return True
+
+    monkeypatch.setattr(release_canary, "update_installed", Mock(return_value="base"))
+    monkeypatch.setattr(update_pr, "record_waiting", record)
+    target = ("installed", "o/a")
+    checks = release_canary.prepare(target, "a" * 40, tmp_path, tmp_path, io.StringIO())
+    assert recorded == [tmp_path]
+    assert checks[0][0] == "update PR check"
+    monkeypatch.setattr(update_pr, "record_waiting", Mock(return_value=False))
+    with pytest.raises(release_canary.Failed, match="old findings"):
+        release_canary.prepare(target, "a" * 40, tmp_path, tmp_path, io.StringIO())
