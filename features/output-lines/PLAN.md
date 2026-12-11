@@ -1,6 +1,6 @@
 # Check output keeps one status per line, an update finds its base with no origin/HEAD, and a plan-only commit keeps its review
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -66,8 +66,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Code head `b69da0e08` on develop `8ca6c3e5e`. Red then green: the plain-print test failed 3 of 3 runs on `c8838b254` (joined lines) and passed 3 of 3 after the writer; the `OUTPUT` block test failed on `25f5e4cfa` (header and log in two writes) and passes on `96e0a935f`; the Dart report test failed on `21e114413` (`TypeError` at `dart_test_report.py:41`) and passes on `2c5a49e6c`. Tests: the 17 test files that run gates through `run_checks` gave 521 passed on `df608a725`; the 12 test files that read gate output or the Dart summary gave 557 passed on `96e0a935f`; `tests/test_check_output_lines.py` 3 passed and `tests/test_dart_test_report.py` 6 passed on `b69da0e08`. The update-base and carry fixes (`debt_change.py`, `update_runner.py`, `challenge.py`, unchanged since) gave 6, 185, 115 and 765 passed in their own sets. Static: pyrefly on `.hooks` and `tests` gives 0 diagnostics, ruff passes, and Semgrep performance rules give 0 findings on the 5 changed hook files. Hook work at `384c10602` against develop on a real project: pre-push, session and guard counts head <= base yes and CPU inside the control band yes (pre-push calls +7 with noise 10; imports and file opens equal); stop had nothing to check. Review: round 5 clean at `384c10602`; findings of rounds 1 to 4 are fixed or declined above.
 E2E: N/A — Hard Eng commands with no user journey; the tests run the real commands on fixture repositories.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call.
