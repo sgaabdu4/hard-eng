@@ -36,6 +36,11 @@ EXCLUDED_ITEMS = re.compile(r"^( +)exclude:\n( +)(?=- )", re.MULTILINE)
 RULE_CLOCK = "0"
 
 
+def glob_literal(path: str) -> str:
+    """The path as a Semgrep pattern that matches only itself."""
+    return GLOB_SPECIAL.sub(r"\\\g<0>", path)
+
+
 def findings(root: Path, targets: list[str], timeout: float) -> list[dict[str, object]]:
     command = managed_command(
         ["semgrep", "scan", "--config", rules_skipping([], root), "--metrics=off"]
@@ -805,8 +810,8 @@ def _exclude_options(
 ) -> list[str]:
     options: list[str] = []
     for child, suffixes in cuts.items():
-        folder = GLOB_SPECIAL.sub(
-            r"\\\g<0>", prefix + child.relative_to(base).as_posix().rstrip("/") + "/"
+        folder = glob_literal(
+            prefix + child.relative_to(base).as_posix().rstrip("/") + "/"
         )
         if suffixes is None:
             options.append(f"--exclude=/{folder}")
@@ -886,10 +891,7 @@ def semgrep_retry_command(
             prefixes[target.parent] = show_prefix(target.parent)
         if (prefix := prefixes[target.parent]) is None:
             return command
-        includes.append(
-            "--include=/"
-            + GLOB_SPECIAL.sub(lambda found: "\\" + found[0], prefix + target.name)
-        )
+        includes.append("--include=/" + glob_literal(prefix + target.name))
     return [*command[:start], *includes, *command[start:]]
 
 
@@ -921,9 +923,7 @@ def semgrep_options(
         names = reach.names
         unowned = unowned_paths(names, generated_sources(directory, names))
         prefix = git_prefix(directory)
-        skipped = [
-            "/" + GLOB_SPECIAL.sub(r"\\\g<0>", prefix + name) for name in unowned
-        ]
+        skipped = ["/" + glob_literal(prefix + name) for name in unowned]
         installed_list = installed_paths(root)
         child_excludes = _semgrep_child_excludes(
             root, directory, gate, reach, installed_list, prefix, every, selected
