@@ -1,5 +1,6 @@
 """CI jobs for a project with Swift: Linux checks, macOS Swift checks and one required check."""
 
+import json
 import os
 import re
 import subprocess
@@ -294,7 +295,7 @@ def with_store_skip(text: str) -> str:
 
 
 def step_skip(lines: str) -> str:
-    """The step's lines with the kept-store skip joined to its whole condition, before any comment; a step with no condition gets the skip as its condition."""
+    """The step's lines with the kept-store skip joined to its whole condition, before any comment; a quoted or block condition is read whole and written as one quoted line; a step with no condition gets the skip as its condition."""
     rows = lines.splitlines(keepends=True)
     at = next((i for i, row in enumerate(rows) if row.startswith(STEP_IF)), None)
     if at is None:
@@ -303,14 +304,25 @@ def step_skip(lines: str) -> str:
     condition = condition.rstrip()
     if STORE_SKIP in condition:
         return lines
+    quoted = condition.startswith(('"', "'", ">", "|"))
+    if condition.startswith((">", "|")):
+        block = next(
+            (i for i, row in enumerate(rows[at + 1 :]) if not row.startswith(" " * 9)),
+            len(rows) - at - 1,
+        )
+        condition = " ".join(row.strip() for row in rows[at + 1 : at + 1 + block])
+        del rows[at + 1 : at + 1 + block]
+    elif condition.startswith('"'):
+        condition = json.loads(condition)
+    elif condition.startswith("'"):
+        condition = condition[1:-1].replace("''", "'")
     wrapped = condition.startswith("${{") and condition.endswith("}}")
     inner = condition[3:-2].strip() if wrapped else condition
     joined = (
         f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
     )
-    rows[at] = (
-        f"{STEP_IF}{f'${{{{ {joined} }}}}' if wrapped else joined}{mark}{comment}\n"
-    )
+    value = f"${{{{ {joined} }}}}" if wrapped else joined
+    rows[at] = f"{STEP_IF}{json.dumps(value) if quoted else value}{mark}{comment}\n"
     return "".join(rows)
 
 
