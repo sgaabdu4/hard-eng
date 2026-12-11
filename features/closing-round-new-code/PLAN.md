@@ -33,8 +33,8 @@ Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open faul
 
 ## Acceptance + steps
 
-- [ ] A round after a code file the last review never cited is open → `tests/test_challenge_closing_scope.py::test_a_round_after_new_code_is_open`: fails before the fix.
-- [ ] A round after fixes to the cited files stays closing → `tests/test_challenge_closing_scope.py::test_a_round_after_fixes_to_the_cited_files_stays_closing`.
+- [x] A round after a code file the last review never cited is open → `tests/test_challenge_closing_scope.py::test_a_round_after_new_code_is_open`: failed before the fix, passes after it.
+- [x] A round after fixes to the cited files stays closing → `tests/test_challenge_closing_scope.py::test_a_round_after_fixes_to_the_cited_files_stays_closing`: passes. Nine older tests made their "repair" in a file the review never cited; they now fix the cited file through one `repair` helper, and still prove the closing round.
 
 ## Baseline + execution
 
@@ -53,7 +53,7 @@ N/A — no visible UI; the kind of a review round.
 ## Verification
 
 Result: Pending
-Evidence: Not run yet.
+Evidence: The 50 test files that name challenge or closing rounds: 1,675 passed.
 E2E: N/A — a command's round choice, proved by tests on a real Git repository with saved reviews.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the tests save review records; no model runs.
