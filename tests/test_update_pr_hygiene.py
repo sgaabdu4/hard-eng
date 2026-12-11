@@ -220,6 +220,71 @@ def test_the_note_names_each_commit_once_when_an_older_update_commit_sits_among_
         assert note.count(subject) == 1
 
 
+def bad_branch(root: Path) -> tuple[list[tuple[str, str, list[str]]], str, str]:
+    """A local update branch with one project commit under its update commit: the `branch_commits` listing, then the two commits as short hashes."""
+    init(root)
+    (root / "notes.txt").write_text("notes\n")
+    project = git(root, "rev-parse", "--short", commit(root, "Add the notes page"))
+    git(root, "switch", "-qc", BRANCH)
+    marker = root / update_runner.SOURCE_FILE
+    marker.parent.mkdir()
+    marker.write_text('{"revision": "x"}\n')
+    generated = git(root, "rev-parse", "--short", commit(root, "Update Hard Eng"))
+    git(root, "switch", "-q", "-")
+    listed = [
+        (f"-{project} Add the notes page", "Add the notes page", ["notes.txt"]),
+        (
+            f"-{generated} Update Hard Eng",
+            "Update Hard Eng",
+            [update_runner.SOURCE_FILE],
+        ),
+    ]
+    return listed, project, generated
+
+
+@pytest.mark.parametrize("held_at", ["none", "tip", "other"])
+def test_the_backup_step_reuses_a_keep_branch_at_the_tip_and_numbers_one_that_points_elsewhere(
+    tmp_path: Path, held_at: str
+) -> None:
+    keep = update_pr.KEEP_BRANCH
+    listed, project, generated = bad_branch(tmp_path / "project")
+    if held_at != "none":
+        git(
+            tmp_path / "project",
+            "branch",
+            keep,
+            generated if held_at == "tip" else project,
+        )
+    note = update_pr.project_commit_note(tmp_path / "project", listed, BRANCH)
+    assert note is not None
+    taken = {"none": keep, "tip": None, "other": f"{keep}-2"}[held_at]
+    if taken is None:
+        assert f"git branch {keep}" not in note
+    else:
+        assert f"`git branch {taken} {generated}`" in note
+
+
+def test_the_note_does_not_blame_the_checks_for_the_extra_commits(
+    tmp_path: Path,
+) -> None:
+    listed, _, _ = bad_branch(tmp_path / "project")
+    note = update_pr.project_commit_note(tmp_path / "project", listed, BRANCH)
+    assert note is not None
+    assert "checks fail" not in note
+    assert "not a pure update" in note
+
+
+def test_the_lease_and_the_note_fetch_the_update_branch_through_one_function(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    fetch = Mock(return_value=True)
+    monkeypatch.setattr(update_pr, "fetch_update_branch", fetch)
+    assert update_pr.replaceable_remote(root, "main") == ("", True)
+    fetch.assert_called_once_with(root)
+
+
 def fix_on_a_moved_base(target: Path, remote: Path) -> None:
     fix_update_branch(target)
     other = other_checkout(target, remote)
