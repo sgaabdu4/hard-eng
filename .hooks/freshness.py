@@ -8,6 +8,7 @@ import threading
 import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -29,6 +30,7 @@ HOLD_KEYS = {"package", "version", "reason", "until"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 Fetch = Callable[[str], object]
 Stale = tuple[str, str, str]
+Waiting = Callable[[datetime], Callable[[str], bool]]
 
 
 _FETCH_LOCK = threading.Lock()
@@ -36,37 +38,39 @@ _IN_FLIGHT: dict[str, threading.Event] = {}
 CLI_TOKEN: list[str] = []
 
 
-def judge_at(base: str) -> None:
-    keep("references", ("freshness base",), lambda: base)
+def judge_at(root: Path, base: str) -> None:
+    keep("references", ("freshness base",), lambda: (root, base))
 
 
-def judged_moment(directory: Path) -> datetime | None:
-    base = keep("references", ("freshness base",), str)
+def judged_moment() -> datetime | None:
+    root, base = keep("references", ("freshness base",), lambda: (Path(), ""))
     if not base:
         return None
     return keep(
-        "references", ("freshness moment", base), lambda: base_moment(directory, base)
+        "references", ("freshness moment", base), lambda: base_moment(root, base)
     )
 
 
-def base_moment(directory: Path, base: str) -> datetime | None:
+def base_moment(root: Path, base: str) -> datetime | None:
     found = subprocess.run(
         ["git", "merge-base", "--end-of-options", "HEAD", base],
-        cwd=directory,
+        cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
+    if found.returncode:
+        return None
     stamp = subprocess.run(
         ["git", "log", "-1", "--format=%ct", "--end-of-options", found.stdout.strip()],
-        cwd=directory,
+        cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    if found.returncode or stamp.returncode or not stamp.stdout.strip().isdigit():
+    if stamp.returncode or not stamp.stdout.strip().isdigit():
         return None
-    return min(datetime.fromtimestamp(int(stamp.stdout), UTC), datetime.now(UTC))
+    return datetime.fromtimestamp(int(stamp.stdout), UTC)
 
 
 def cutoff_moment(now: datetime | None = None) -> datetime:
@@ -436,13 +440,13 @@ def pub_waiting(
     return waiting
 
 
-def freshness_waiting(gate: Gate, directory: Path) -> Callable[[str], bool] | None:
+def freshness_waiting(gate: Gate, directory: Path) -> Waiting | None:
     tool = Path(gate["command"][0]).name
     if tool == "bun":
-        return bun_waiting(directory, "-r" in gate["command"])
+        recursive = "-r" in gate["command"]
+        return lambda _moment: bun_waiting(directory, recursive)
     if tool in {"dart", "flutter"}:
-        moment = judged_moment(directory) or datetime.now(UTC)
-        return pub_waiting(tool, directory, fetch_json, moment)
+        return partial(pub_waiting, tool, directory, fetch_json)
     return None
 
 
@@ -521,34 +525,53 @@ def failure_text(
     return "; ".join(f"{n} {c} → {t}" for n, c, t in stale) + f". {step}"
 
 
+def outdated(
+    tool: str,
+    path: Path,
+    fetch: Fetch,
+    when: tuple[datetime, date],
+    directory: Path,
+    holds: list[JsonObject],
+) -> list[Stale]:
+    try:
+        stale = stale_dependencies(tool, path.read_text(), fetch, when[0], directory)
+    except OSError as error:
+        raise ValueError(f"Registry unreachable: {error}") from error
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise ValueError(f"{tool} output is unreadable: {error!r}") from error
+    if tool == "poetry":
+        from poetry_freshness import poetry_targets
+
+        stale = poetry_targets(directory, stale)
+    return [item for item in stale if not held(item, holds, when[1])]
+
+
 def validate_freshness(
     path: Path,
     gate: Gate,
     fetch: Fetch = fetch_json,
     now: datetime | None = None,
-    waiting: Callable[[str], bool] | None = None,
+    waiting: Waiting | None = None,
     directory: Path = Path(),
 ) -> None:
     today = now or datetime.now(UTC)
     tool = Path(gate["command"][0]).name
-    dated = None if tool in LIVE_CLOCK_TOOLS else judged_moment(directory)
-    now = dated or today
+    holds: list[JsonObject] = gate.get("holds", [])
     with keeping("freshness"):
-        try:
-            stale = stale_dependencies(tool, path.read_text(), fetch, now, directory)
-        except OSError as error:
-            raise ValueError(f"Registry unreachable: {error}") from error
-        except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise ValueError(f"{tool} output is unreadable: {error!r}") from error
-        if tool == "poetry":
-            from poetry_freshness import poetry_targets
+        stale = outdated(tool, path, fetch, (today, today.date()), directory, holds)
+        dated = judged_moment() if stale and tool not in LIVE_CLOCK_TOOLS else None
+        if dated:
+            from gate_cache import not_kept
 
-            stale = poetry_targets(directory, stale)
-        holds: list[JsonObject] = gate.get("holds", [])
-        stale = [item for item in stale if not held(item, holds, today.date())]
+            not_kept()
+            names = {item[0] for item in stale}
+            again = outdated(tool, path, fetch, (dated, today.date()), directory, holds)
+            stale = [item for item in again if item[0] in names]
+        now = dated or today
         words = age_words(tool, now, dated is not None)
         if waiting is not None:
-            early = [item for item in stale if waiting(item[0])]
+            ready = waiting(now)
+            early = [item for item in stale if ready(item[0])]
             for name, _, target in early:
                 print(f"{name} {target} needs a dependency {words[0]}")
             stale = [item for item in stale if item not in early]
