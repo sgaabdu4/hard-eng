@@ -12,7 +12,7 @@ Sources: hard-eng issue #1068, read in full (it has no comments).
 Reviewer: N/A — one source; its four suggestion points map to the lines below.
 Deliverables: None
 
-- On a time limit, stop the whole process group, wait for it to end, then remove the folder: Out — Authority: Autonomous — the owner's standing order of 10 Dec, "DO NOT OVERENGINEER"; the runner already kills the whole group and waits for its first process, and no test can force the remaining race.
+- On a time limit, stop the whole process group, wait for it to end, then remove the folder: Proposal — no new wait for each process of the group; the runner already kills the whole group and waits for its first process, and no test can force the remaining race; yes — user, "DO NOT OVERENGINEER" (standing goal of this thread, 2026-12-10)
 - Report the time-out first; a cleanup fault after a time-out is a second line: In scope — A cleanup fault after a time-out shows after the time-out line, at the end of its note
 - Record the time-out in the gate times file: In scope — The time-out is recorded in the gate times file though the cleanup failed
 - Test: the forced case gives the time-out line and no `Directory not empty` line in its place: In scope — A cleanup fault after a time-out shows after the time-out line, at the end of its note
