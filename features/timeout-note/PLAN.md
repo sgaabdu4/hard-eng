@@ -27,9 +27,14 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the owner's standing goal of 10 Dec: fix the open issues; deterministic facts for agents in place of guesswork.
 
+Review declined: .hooks/gate_times.py:124 remove the words for a gate with no recorded pass :: they tell a gate that never passed from a slow one, which is what #1049 asks the note to show.
+Review declined: .hooks/gate_times.py:116 .hooks/gate_times.py:131 pass in the times that the limit already read :: the note runs only after a gate stopped at its limit; one small file read after seconds of waiting costs nothing that counts.
+
 ## Acceptance + steps
 
 - [x] A gate that stops at its limit names its recent passing times and the command that runs it alone → `tests/test_gate_speed.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`: failed before the fix, passes after it.
+- [x] The Stop's failure summary keeps the note → `tests/test_gate_speed.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`: failed before review round 1's fix (the summary held only the heading), passes after it.
+- [x] The note names the command that timed out, not the configured one → `tests/test_gate_speed.py::test_a_time_out_note_names_the_command_that_timed_out`: failed before review round 1's fix (the note took no command), passes after it.
 
 ## Baseline + execution
 
