@@ -479,9 +479,10 @@ def project_commit_note(
             steps.append(f"Free the update branch: `git -C {place} switch --detach`")
         steps.append(f"Delete the local update branch: `git branch -D {UPDATE_BRANCH}`")
     if pushed:
+        expected = git_lines(root, "rev-parse", remote)[0]
         steps.append(
             "Delete the remote update branch, which closes its PR: "
-            f"`git push origin --delete {UPDATE_BRANCH}`"
+            f"`git push --force-with-lease={UPDATE_BRANCH}:{expected} origin --delete {UPDATE_BRANCH}`"
         )
     steps.append(
         f"Run `{UPDATE_COMMAND}`. It builds the update from the base branch again and opens a new PR"
