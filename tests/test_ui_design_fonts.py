@@ -175,6 +175,24 @@ def test_two_names_that_have_no_latin_letters_are_not_the_same_family(
         validate_suppressions(root, "HEAD")
 
 
+def test_a_name_that_shares_its_ascii_part_with_a_design_md_family_is_refused(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE: the letters of a name that are not ASCII tell two families apart."""
+    root = project(tmp_path, {}, DESIGN.replace("Source Serif", "BIZ UDPゴシック"))
+    add(root, "src/app.css", "body { font-family: BIZ UDP明朝; }\n")
+    with pytest.raises(ValueError, match="BIZ UDP明朝"):
+        validate_suppressions(root, "HEAD")
+
+
+def test_a_css_family_of_digits_is_judged(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: only a Tailwind font weight is a number that needs no DESIGN.md family; a CSS family named 3270 does."""
+    root = project(tmp_path, {})
+    add(root, "src/app.css", 'body { font-family: "3270", monospace; }\n')
+    with pytest.raises(ValueError, match="font family 3270"):
+        validate_suppressions(root, "HEAD")
+
+
 def findings(tmp_path: Path, files: dict[str, str]) -> list[str]:
     init(tmp_path / "app")
     texts = {"DESIGN.md": DESIGN, **files}

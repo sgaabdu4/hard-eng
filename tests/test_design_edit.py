@@ -166,11 +166,13 @@ def test_a_value_in_no_token_names_both_ways_out(line: str) -> None:
     whole = ui_whole.file_findings("src/Card.tsx", line, [], set(), set())
     assert whole
     assert all("record their yes" in item for item in whole)
+    assert all("token of the design source" in item for item in whole)
 
 
 def test_an_undefined_theme_colour_names_both_ways_out() -> None:
     """HE-UI-SOURCE: the message of a colour that no @theme block defines also names the ask."""
     assert "record their yes" in ui_rules.TOKEN_STEP
+    assert "existing @theme colour token" in ui_rules.TOKEN_STEP
 
 
 def test_a_follow_up_design_md_edit_is_covered_by_the_yes_of_the_branch(

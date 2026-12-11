@@ -26,6 +26,11 @@ FAINT = {
     "no-size-40": ('<p className="text-ink/40">Hi</p>;\n', "2.17:1", "3:1"),
     "bracket": ('<p className="text-xs text-ink/[0.4]">Hi</p>;\n', "2.17:1", "4.5:1"),
     "apply": ("p { @apply text-ink/60 text-sm; }\n", "3.53:1", "4.5:1"),
+    "object-key": (
+        '<p className={cn("text-ink/60", { "text-sm": compact })}>Hi</p>;\n',
+        "3.53:1",
+        "4.5:1",
+    ),
     "two-strings": (
         '<p className={cn("text-sm", "text-ink/60")}>Hi</p>;\n',
         "3.53:1",
@@ -124,6 +129,7 @@ def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
         "p-2 font-['x']",
     ):
         assert comments.UI_TOKEN_MARK.search(line), line
+    assert comments.UI_TOKEN_MARK.search('from "next/font/local"') is None
 
 
 def test_the_whole_project_check_lists_old_faint_text_lines(tmp_path: Path) -> None:
