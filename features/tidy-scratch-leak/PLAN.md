@@ -18,6 +18,7 @@ Deliverables: None
 
 Owners: `tidy_guards.make_scratch` makes the scratch repository; `stale_updates.Tidy.open` calls it under `hard-eng-tidy.lock`, its only caller; `stale_updates.tidy` removes the scratch in its `finally`.
 Same cause: a signal that ends a process skips its cleanup. Searched `.hooks` for temp folders: `gitleaks_scan.py` and `change_size.py` use `TemporaryDirectory` in foreground checks, whose TERM and HUP handlers (`process_group.exit_when_stopped`) exit through the cleanup; `live_change.py` keeps its folder on purpose as the dry-run record; `worktree_cleanup.Scratch` is made only when a worktree needs the merge test. Only the background tidy runs with the default TERM action (`update_runner.run_update`), and only its folder leaked.
+Single source: `make_scratch` stays the one maker of the scratch repository; the background tidy passes it the fixed place, and the worktree step and ship cleanup keep a temporary one.
 Escaped bug: the tidy of #1132 passed every gate. The gate that should have caught it is the tidy safety test, which proved only a tidy that ends by itself; the new case below fails on the revision with the bug.
 
 ## Decisions + authorization
