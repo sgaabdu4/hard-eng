@@ -319,7 +319,9 @@ def index_text(
             for layer in LAYERS
             if grouped[layer]
         ]
-        blocks.append(f"## `{entry}`\n\n" + "\n".join(sections))
+        blocks.append(
+            f"## `{entry}`\n" + "".join(f"\n{section}" for section in sections)
+        )
     return "\n".join(blocks)
 
 

@@ -209,9 +209,9 @@ def test_a_write_keeps_the_use_line_and_layer_when_a_row_gains_or_loses_its_file
         "### atom\n\n- `Chip` — \n", "### organism\n\n- `Chip` — the chip\n"
     )
     split = index_text(two, library, read_index(first), read_index_layers(first))
-    assert (
-        "### organism\n\n- `Chip` in `src/ui/a/Chip.tsx` — the chip\n" in split
-    ), split
+    assert "### organism\n\n- `Chip` in `src/ui/a/Chip.tsx` — the chip\n" in split, (
+        split
+    )
     back = index_text(one, library, read_index(split), read_index_layers(split))
     assert back == first, back
 
@@ -266,5 +266,6 @@ def test_the_written_index_passes_the_shipped_markdown_formatter(
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         assert result.returncode == 0, (case, result.stderr)

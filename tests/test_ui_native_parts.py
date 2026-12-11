@@ -129,12 +129,12 @@ def test_a_native_page_that_renders_the_frame_gives_no_role_finding(
 ) -> None:
     """HE-UI-SOURCE (#1035): a Swift view built on the frame by a constructor call or a trailing closure, and a Kotlin composable built on it by a call or a trailing lambda, is a page built on the frame, not a second frame; a chain of pages gives none."""
     cases: dict[str, dict[str, str]] = {}
-    for body in ('AppPage(title: "x")', "AppPage { Text(\"x\") }", "AppPage<Int>()"):
+    for body in ('AppPage(title: "x")', 'AppPage { Text("x") }', "AppPage<Int>()"):
         cases[f"swift {body}"] = {
             f"{SWIFT}AppPage.swift": swift_view("AppPage"),
             f"{SWIFT}NoticePage.swift": swift_view("NoticePage", body),
         }
-    for body in ('AppPage(title = "x")', "AppPage { Text(\"x\") }", "AppPage.wide()"):
+    for body in ('AppPage(title = "x")', 'AppPage { Text("x") }', "AppPage.wide()"):
         cases[f"kotlin {body}"] = {
             f"{KOTLIN}AppPage.kt": kotlin_view("AppPage"),
             f"{KOTLIN}NoticePage.kt": kotlin_view("NoticePage", body),
