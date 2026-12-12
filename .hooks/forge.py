@@ -523,17 +523,14 @@ def glab_api_items(
 
 
 def release_branch(root: Path) -> str:
-    """The remote's default branch as this clone's origin/HEAD file records it, else as CI records it, since a CI checkout has no origin/HEAD, else as git reads it; no network call."""
-    from plans import origin_default
-
+    """The remote's default branch as this clone's origin/HEAD file records it, else as CI records it, since a CI checkout has no origin/HEAD; no network call and no process start."""
     if name := seen_default(root):
         return name
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         name = event["repository"]["default_branch"]
     except (KeyError, OSError, TypeError, ValueError):
-        gitlab = os.environ.get("CI_DEFAULT_BRANCH", "") if is_gitlab_ci() else ""
-        return gitlab or origin_default(root)
+        return os.environ.get("CI_DEFAULT_BRANCH", "") if is_gitlab_ci() else ""
     return name if isinstance(name, str) else ""
 
 
