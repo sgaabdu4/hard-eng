@@ -27,9 +27,9 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/gate_times.py` owns `STOPPED_AT_LIMIT`, the gates that stopped at their limit in this run, and `stopped`, which reads it for one gate; `.hooks/debt.py` `unjudged` decides which failed gates are not judged, and `record` refuses to write; `.hooks/semgrep_packs.py` `pinned_packs` builds the Semgrep command.
-Same cause: `run_limited_gate` in `.hooks/gate_runner.py` keeps the gate log in its `finally`, so a gate cut at its limit leaves its progress text in `OUTPUTS`, and `settle_gate_time` marks it failed; `debt.recorded_gates` then read that text as findings. `unjudged` now names the stop, so the gate is refused; `record` already refused a first adopt with a refused gate, and now refuses with a record too when a refused gate stopped. In a normal check `debt.judge` reads `unjudged`, so a gate with debt keeps the stop as a failure; a related check's key ends in `@related`, and `settle_gate_time` keeps that failure. Other exits that are not findings are the Later row. Side note cause: a built rules file is named by its pinned hash, so two packs with the same rules gave one path twice, as the log in the issue shows. The `updated_debt` docstring said `adopt` has no time limit, but `adopt` passes `gate_budget` to `run_gates`.
-Single source: whether a gate stopped is read only from `gate_times.STOPPED_AT_LIMIT`, by `gate_times.stopped` for one gate and by `record` for the refused gates; nothing is copied.
+Owners: `.hooks/gate_times.py` owns `STOPPED_AT_LIMIT`, the gates that stopped at their limit in this run; `.hooks/debt.py` `record` decides whether `adopt` writes; `.hooks/semgrep_packs.py` `pinned_packs` builds the Semgrep command.
+Same cause: `run_limited_gate` in `.hooks/gate_runner.py` keeps the gate log in its `finally`, so a gate cut at its limit leaves its progress text in `OUTPUTS`, and `settle_gate_time` marks it failed; `debt.recorded_gates` then read that text as findings. `record` already refused a first adopt with a gate it cannot record; now it also refuses, with or without a record, when a failed gate is in `STOPPED_AT_LIMIT`, before anything is written. A normal check does not change: `settle_gate_time` already fails a stopped gate, a related one too. Other exits that are not findings are the Later row. Side note cause: a built rules file is named by its pinned hash, so two packs with the same rules gave one path twice, as the log in the issue shows. The `updated_debt` docstring said `adopt` has no time limit, but `adopt` passes `gate_budget` to `run_gates`.
+Single source: whether a gate stopped is read only from `gate_times.STOPPED_AT_LIMIT`, by `record`, with the same gate keys as the failed set; nothing is copied.
 
 ## Decisions + authorization
 
@@ -41,18 +41,26 @@ Authority: Autonomous — the coordinator's message: "After #1181 is pushed, tak
 
 - [x] A gate that stops at its time limit adds no line to hard-eng.debt.json → `tests/test_debt_time_limit.py::test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit`
 - [x] A first adopt with a stopped gate fails, names the gate and prints the step to run it alone → `tests/test_debt_time_limit.py::test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit`
-- [x] A record stays byte for byte as it was when a gate stops at its time limit, with and without `--update` → `tests/test_debt_time_limit.py::test_a_record_stays_as_it_is_when_a_gate_stops_at_its_limit`
+- [x] A record stays byte for byte as it was when a gate stops at its time limit → `tests/test_debt_time_limit.py::test_a_record_stays_as_it_is_when_a_gate_stops_at_its_limit`
+- [x] `adopt --update` with a changed gate that stops at its limit fails and leaves the record unchanged → `tests/test_debt_update.py::test_adopt_update_writes_nothing_when_a_changed_gate_stops_at_its_limit`
 - [x] A Semgrep command that names two packs with the same rules passes their rules file once → `tests/test_semgrep_packs.py::test_two_packs_with_the_same_rules_pass_their_rules_file_once`
+- [x] A pack with every rule excluded writes no rules file → `tests/test_semgrep_packs.py::test_a_pack_with_every_rule_excluded_writes_no_rules_file`
+- [x] Regression: a gate cut at its time limit during `adopt` wrote its progress text as debt → `.hooks/debt.py` → `tests/test_debt_time_limit.py::test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit` fails before the change: `adopt` returned 0 and wrote the record
+- [x] Regression: two packs with the same rules passed one rules file twice → `.hooks/semgrep_packs.py` → `tests/test_semgrep_packs.py::test_two_packs_with_the_same_rules_pass_their_rules_file_once` fails before the change: `--config` appeared 2 times
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: The new tests at the test commits, run against develop 6e3f195a8's hooks: 4 failed on behavior (`adopt` returned 0; `record` returned 0 and rewrote the record, with and without `--update`; `--config` appeared 2 times) and the 13 other pack tests passed.
-Execution: one builder; plan, then each failing test, then its fix; the coordinator's second reader read the plan; the code review runs through `challenge`.
+Execution: one builder; plan, then each failing test, then its fix; the coordinator's second reader read the plan; review round 1 ran at 601b89ae1.
 
 ## Risks + recovery
 
-An `adopt` or update on a loaded machine now fails where it wrote a wrong record before, and a real finding of another gate in that run waits for the next run too; the run names the gate and the step to run it alone. Recovery: revert the commits; no change keeps stored state.
+An `adopt` or update on a loaded machine now fails where it wrote a wrong record before, and a real finding of another gate in that run waits for the next run too; the run names the gate and the step to run it alone. The update's `scan_update` then prints "Recording the old findings failed (exit 1)" and pushes nothing. Recovery: revert the commits; no change keeps stored state.
+
+Review declined: .hooks/debt.py:646 .hooks/debt.py:571 a stop can vanish when `settled_run` runs the gates again after a worktree change :: the second run clears `OUTPUTS` and runs every gate in full, so the record comes from that complete run, and a gate that stops again in it is refused
+Review declined: .hooks/gate_runner.py:286 a root package gate and a shared gate with the same name share one stop mark :: the two share one `OUTPUTS` entry and one record key on develop already, for every gate kind; this change adds no new collision
+Review declined: features/debt-time-limit/PLAN.md:68 the Retro line directs a reader :: the plan form asks the retro for lessons; it records what went wrong and directs no review
 
 ## ux_reference
 
@@ -61,7 +69,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: Red then green: the 4 new tests failed against develop's hooks and pass on this branch. Focused run with the tests gate's xdist workers: the `test_debt*` files, gate cache, gate timeouts, gate limits, Semgrep packs, Semgrep rule check, proven copy, shards, shard workflow and basic mode — 564 passed. Ruff, pyrefly and the Semgrep performance rules on the changed hook files: clean.
+Evidence: Red then green: the 4 new tests failed against develop's hooks and pass on this branch. Review round 1 (codex at 601b89ae1): the empty pack file and the update test were repaired with red-first tests (the `adopt --update` test fails on develop's `debt.py`), the stop rule moved from `unjudged` to `record` so a normal check is as before, and three points are declined above. Complete at 601b89ae1 found an autouse fixture that vulture reports as unused and a missing Regression row; both repaired. Focused run with the tests gate's xdist workers: the `test_debt*` files, gate cache, gate timeouts, gate limits, Semgrep packs, Semgrep rule check, proven copy, shards, shard workflow and basic mode — 565 passed after the round 1 repairs. Ruff, pyrefly and the Semgrep performance rules on the changed hook files: clean.
 E2E: N/A — agent tool command with no user journey.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
