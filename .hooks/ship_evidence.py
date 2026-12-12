@@ -156,7 +156,7 @@ def motion_problem(root: Path, changes: Sequence[Change], videos: int) -> str | 
     """A UI change that adds a drag, swipe or animation needs an After video, since stills cannot show it move."""
     if videos:
         return None
-    from ui_drag import motion_files
+    from motion_lines import motion_files
 
     moving = motion_files((c.path, c.patch) for c in changes)
     if moving:

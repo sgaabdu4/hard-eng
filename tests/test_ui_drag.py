@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 from comments import ui_source_check
 from conftest import git
+from motion_lines import motion_files
 from test_quick_dart_analysis import write_parts as write
-from ui_drag import drag_findings, motion_files
+from ui_drag import drag_findings
 
 HAND_DRAG = """export function PhotoList() {
   const [dragging, setDragging] = useState(null);
