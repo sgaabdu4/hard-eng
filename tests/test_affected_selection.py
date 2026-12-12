@@ -607,11 +607,19 @@ def test_a_debt_change_to_a_shared_gate_line_runs_the_shared_group(
 
 
 UV_SYNC: Gate = {"name": "install", "role": "lockfiles", "command": ["uv", "sync"]}
-POD_INSTALL: Gate = {"name": "pods", "role": "lockfiles", "command": ["pod", "install"]}
+POD_INSTALL: Gate = {
+    "name": "pods-locked",
+    "role": "lockfiles",
+    "command": [
+        "sh",
+        "-c",
+        'flutter precache --"$(basename "$PWD")" && pod install --deployment',
+    ],
+}
 SHARED_MYPY: Gate = {
     "name": "legacy",
     "role": "types",
-    "command": ["uv", "run", "mypy"],
+    "command": ["sh", "-c", "cd backend && uv run --no-sync mypy src"],
 }
 
 
@@ -626,8 +634,11 @@ def test_shared_checks_with_no_package_selected_run_each_package_install(
         {"path": "ios", "checks": [POD_INSTALL], "depends_on": []},
         shared,
     ]
-    same = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
-    debt_change(repository, {"b/lint": {"b.py:N bad": 1}} if shared_line else same)
+    if shared_line:
+        debt_change(repository, {"b/lint": {"b.py:N bad": 1}})
+    else:
+        same = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
+        debt_change(repository, same, {"y.py:N holds a TODO marker": 1})
     installs: list[Group] = [
         {"path": path, "checks": [UV_SYNC], "depends_on": []} for path in ("a", "b")
     ]
