@@ -209,7 +209,7 @@ def test_a_page_blank_while_its_requests_are_held_fails(
 def test_each_loading_only_finding_counts_once_for_each_copy() -> None:
     from ui_load_frames import loading_only
 
-    small = {"rule": "tap-size", "at": "Details"}
+    small: dict[str, object] = {"rule": "tap-size", "at": "Details"}
     assert loading_only([small, small, small], [small]) == [
         {**small, "state": "loading"},
         {**small, "state": "loading"},
