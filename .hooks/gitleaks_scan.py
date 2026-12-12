@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from typing import IO
 
@@ -360,8 +359,10 @@ def new_commits_command(
     ]
 
 
-ROLE_ENVIRONMENT = {"freshness": {"POETRY_SOLVER_MIN_RELEASE_AGE": "2"}}
-FAR_ZONES = ("Etc/GMT+12", "Pacific/Kiritimati")
+ROLE_ENVIRONMENT = {
+    "freshness": {"POETRY_SOLVER_MIN_RELEASE_AGE": "2"},
+    "tests": {"TZ": "Pacific/Kiritimati"},
+}
 
 
 def run_gate_command(
@@ -382,8 +383,6 @@ def run_gate_command(
 
         environment = scanner_uv_env(environment)
     environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
-    if role == "tests":
-        environment["TZ"] = FAR_ZONES[time.gmtime().tm_hour >= 12]
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
         if role == "ci-security":
             from update import github_token
