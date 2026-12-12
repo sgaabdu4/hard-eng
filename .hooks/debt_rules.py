@@ -265,8 +265,10 @@ def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
         return rule_lines(tree, None)
 
 
-def ordered_findings(lines: list[str], directory: Path) -> list[str]:
-    """#1042: the findings that name a line the change adds, then the rest, then both counts; as they are when the check names no base."""
+def ordered_findings(
+    lines: list[str], directory: Path, from_root: bool = False
+) -> list[str]:
+    """#1042: the findings that name a line the change adds, then the rest, then both counts; as they are when the check names no base. Paths start at the gate folder, or at the root for a reader that prints them so."""
     kept = KEPT.get("references", {})
     named = cast("tuple[Path, str] | None", kept.get(("freshness base",)))
     if not lines or named is None or not named[1]:
@@ -282,7 +284,8 @@ def ordered_findings(lines: list[str], directory: Path) -> list[str]:
     own: list[str] = []
     rest: list[str] = []
     for line in lines:
-        (own if names_added(line, directory, root, added) else rest).append(line)
+        folder = root if from_root else directory
+        (own if names_added(line, folder, root, added) else rest).append(line)
     count = f"on lines this change adds: {len(own)}; elsewhere: {len(rest)}"
     return [*own, *rest, count]
 
@@ -290,7 +293,7 @@ def ordered_findings(lines: list[str], directory: Path) -> list[str]:
 def names_added(
     line: str, directory: Path, root: Path, added: dict[str, set[int]]
 ) -> bool:
-    """A word `path:line` or `path:first-last` of the finding names a line the change adds; the path is from the gate folder, or from the root as jscpd prints it."""
+    """A word `path:line` or `path:first-last` of the finding names a line the change adds."""
     for word in line.split():
         path, colon, place = word.rpartition(":")
         first, _, last = place.partition("-")
@@ -298,6 +301,6 @@ def names_added(
             continue
         name = os.path.relpath(directory / path, root).replace(os.sep, "/")
         lines = range(int(first), int(last or first) + 1)
-        if any(not added.get(form, set()).isdisjoint(lines) for form in (name, path)):
+        if not added.get(name, set()).isdisjoint(lines):
             return True
     return False
