@@ -197,7 +197,7 @@ def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machine
     assert "review rounds with findings" not in shown
 
 
-def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
+def test_the_second_round_with_findings_asks_whether_the_part_is_needed(
     branch: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -205,16 +205,17 @@ def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
     next_round(branch, tmp_path, 3, "VERDICT: clean")
-    next_round(branch, tmp_path, 4)
     assert "review rounds with findings" not in capsys.readouterr().out
-    next_round(branch, tmp_path, 5)
-    third = capsys.readouterr().out
-    assert "This change has had 3 review rounds with findings" in third
-    assert "does the intended outcome need the part" in third
-    assert "Yes: fix the fault as usual" in third
+    next_round(
+        branch, tmp_path, 4, "src/a.py:1 the fix's new value is wrong\n" + FINDING
+    )
+    second = capsys.readouterr().out
+    assert "This change has had 2 review rounds with findings" in second
+    assert "does the intended outcome need the part" in second
+    assert "Yes: fix the fault as usual" in second
     assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD"))
     assert (
-        "This change has had 3 review rounds with findings" in capsys.readouterr().out
+        "This change has had 2 review rounds with findings" in capsys.readouterr().out
     )
     next_round(branch, tmp_path, 6, "VERDICT: clean")
     assert "review rounds with findings" not in capsys.readouterr().out
