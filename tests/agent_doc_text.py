@@ -565,7 +565,8 @@ QUESTIONS = {
     "deploy-verifier-revision": (DEPLOY_PROMPT, DEPLOY_ANSWER),
     "hosted-env-sources": (HOSTED_ENV_PROMPT, HOSTED_ENV_ANSWER),
 }
-DRAG_GUIDE = "official/modern-web-guidance/ui-behaviors/drag-and-drop.md"
+GUIDES = "official/modern-web-guidance"
+DRAG_GUIDE = f"{GUIDES}/ui-behaviors/drag-and-drop.md"
 AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
 AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
 AUDIT_KEPT = {
