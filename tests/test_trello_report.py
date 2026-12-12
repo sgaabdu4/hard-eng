@@ -200,3 +200,15 @@ def test_thanks_from_a_member_outside_allowed_on_an_old_done_card_is_not_listed(
         comment("c2", 2, "m-pat", "This broke again", 1),
     ]
     assert refs(project.report()["information"]) == {"2"}
+
+
+def test_thanks_after_a_late_comment_on_an_old_done_card_clears_it(
+    project: Project,
+) -> None:
+    project.fake.cards = [make_card(1, "#1 Card", "l-done")]
+    project.fake.actions = [
+        move_action("m1", 1, "l-done", 100),
+        comment("c1", 1, "m-sam", "This broke again", 3),
+        comment("t1", 1, "m-sam", "Thanks, works!", 1),
+    ]
+    assert project.report()["requests"] == []
