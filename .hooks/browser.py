@@ -583,11 +583,10 @@ def shoot_page(
     width: int,
     settle_limit: bool = False,
     tap: bool = False,
-    states: tuple[str, dict[str, tuple[str, bool, list[dict[str, object]]]]]
-    | None = None,
+    loading: tuple[bool, list[dict[str, object]]] | None = None,
     frames: list[dict[str, object]] | None = None,
 ) -> Path:
-    """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the state pages' own findings, keyed under the loaded page's landing place, and the frame findings."""
+    """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
     from browser_notes import pointer_held, session_actions
     from ui_measure import write_record
 
@@ -598,10 +597,11 @@ def shoot_page(
     from ui_scale import design_scale
 
     findings, measured = measure_page(tool, folder, session, design_scale(root))
-    from ui_load_frames import note_missed, state_findings
+    if loading is not None:
+        from ui_load_frames import state_extra
 
-    more, missed = state_findings(*(states or ("", {})), findings)
-    findings += more + (frames or [])
+        findings += state_extra("loading", *loading, findings)
+    findings += frames or []
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     image = folder / f"{name}-{width}.png"
@@ -629,7 +629,7 @@ def shoot_page(
             for stamp, verb in session_actions(folder, session)
             if stamp > loaded_at
         ][-MAX_NOTED_STEPS:]
-        record = write_record(
+        write_record(
             root,
             image,
             width,
@@ -642,7 +642,6 @@ def shoot_page(
             steps=steps,
             settle_limit=settle_limit,
         )
-        note_missed(record, missed, width)
     except ValueError:
         forget([image])
         run_tool(tool, folder, session, "eval", RESTORE_MOVED)
@@ -695,37 +694,22 @@ def capture_page(
     args: argparse.Namespace,
     width: int,
     before: dict[str, object],
-) -> Path:
-    """Measure the page with empty and with failed data replies, then open it with its data requests held and measure it; then release them and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
+) -> tuple[Path, str]:
+    """Open the page with its data requests held and measure it; then release them and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open. It returns the image and where the page landed."""
     from browser_notes import pointer_file
-    from ui_load_frames import (
-        HOLD_ON,
-        RELEASE,
-        empty_and_error,
-        frame_findings,
-        settled,
-    )
-    from ui_scale import design_scale
+    from ui_load_frames import HOLD_ON, RELEASE, frame_findings, settled, state_open
 
     folder = output_folder(root)
-
-    def step(*arguments: str, text: str | None = None) -> str:
-        return require(run_tool(tool, folder, args.session, *arguments, text=text))
-
-    def measure() -> list[dict[str, object]]:
-        return measure_page(tool, folder, args.session, design_scale(root))[0]
-
+    step, measure = tool_steps(tool, root, args)
     step("set", "viewport", str(width), "900")
-    states = empty_and_error(step, measure, args.url)
-    for arguments in (
-        ("eval", HOLD_ON),
-        ("open", args.url),
-        ("wait", "--load", "load"),
-    ):
-        step(*arguments)
-    _, held_blank, held_at, _ = settled(step)
+    held = state_open(step, args.url, ("eval", HOLD_ON), "hold")
+    if held is None:
+        raise ValueError(
+            f"the capture could not hold the page's data requests at width {width}; "
+            f"close session {args.session} and capture again"
+        )
     loading = page_frame(tool, folder, args.session)
-    states["loading"] = (held_at, held_blank, measure())
+    held_found = measure()
     step("eval", RELEASE)
     status, blank, landed, limited = settled(step)
     if status >= 400:
@@ -738,7 +722,7 @@ def capture_page(
             "so no image was kept"
         )
     if args.state:
-        refuse_sign_in_page(root, args, str(landed), width)
+        refuse_sign_in_page(root, args, landed, width)
     if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
@@ -747,7 +731,7 @@ def capture_page(
         )
     frames = frame_findings(before, loading, page_frame(tool, folder, args.session))
     pointer_file(folder, args.session).unlink(missing_ok=True)
-    return shoot_page(
+    image = shoot_page(
         tool,
         root,
         args.session,
@@ -756,9 +740,27 @@ def capture_page(
         width,
         settle_limit=limited,
         tap=True,
-        states=(landed, states),
+        loading=(held[0], held_found),
         frames=frames,
     )
+    return image, landed
+
+
+def tool_steps(
+    tool: str, root: Path, args: argparse.Namespace
+) -> tuple[Callable[..., str], Callable[[], list[dict[str, object]]]]:
+    """A step of the capture's session that fails on a tool error, and the measure of its open page."""
+    from ui_scale import design_scale
+
+    folder = output_folder(root)
+
+    def step(*arguments: str, text: str | None = None) -> str:
+        return require(run_tool(tool, folder, args.session, *arguments, text=text))
+
+    def measure() -> list[dict[str, object]]:
+        return measure_page(tool, folder, args.session, design_scale(root))[0]
+
+    return step, measure
 
 
 def refuse_sign_in_page(
@@ -819,6 +821,8 @@ def refuse_dead_local_server(url: str) -> None:
 
 
 def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
+    from ui_load_frames import add_states, state_pages
+
     images: list[Path] = []
     try:
         if getattr(args, "steps", None):
@@ -828,8 +832,12 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
                 images.append(capture_stepped_page(tool, root, args, width))
             return images
         before = frames_before_code(tool, root, args)
+        places: dict[int, tuple[Path, str]] = {}
         for width in WIDTHS:
-            images.append(capture_page(tool, root, args, width, before[width]))
+            image, landed = capture_page(tool, root, args, width, before[width])
+            images.append(image)
+            places[width] = (image.with_suffix(".json"), landed)
+        add_states(state_pages(*tool_steps(tool, root, args), args.url, WIDTHS), places)
     except BaseException:
         forget(images)
         raise

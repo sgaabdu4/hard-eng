@@ -14,12 +14,16 @@ from test_browser import session
 def stub_capture(
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
-    page: Callable[[str, Path, object, int, object], Path],
+    page: Callable[[str, Path, object, int, object], tuple[Path, str]],
 ) -> None:
     """Replace the tool and its page steps, so a capture runs with no browser."""
+    import ui_load_frames
 
     def no_frames(*_: object) -> dict[int, object]:
         return dict.fromkeys(browser.WIDTHS)
+
+    def no_states(*_: object) -> None:
+        return None
 
     def tool() -> str:
         return "x"
@@ -35,6 +39,8 @@ def stub_capture(
     monkeypatch.setattr(browser, "run_tool", no_run)
     monkeypatch.setattr(browser, "frames_before_code", no_frames)
     monkeypatch.setattr(browser, "capture_page", page)
+    monkeypatch.setattr(ui_load_frames, "state_pages", no_states)
+    monkeypatch.setattr(ui_load_frames, "add_states", no_states)
 
 
 def unused_port() -> int:
@@ -45,7 +51,7 @@ def unused_port() -> int:
 
 def failing(
     _tool: str, _root: Path, _args: object, _width: int, _before: object
-) -> Path:
+) -> tuple[Path, str]:
     raise ValueError("the page did not load")
 
 
@@ -64,8 +70,8 @@ def clean_image(folder: Path, width: int) -> Path:
 
 def one_image(
     _tool: str, root: Path, _args: object, width: int, _before: object
-) -> Path:
-    return clean_image(root, width)
+) -> tuple[Path, str]:
+    return clean_image(root, width), ""
 
 
 def capture_code(browser: ModuleType, folder: Path, url: str, name: str) -> int:
