@@ -24,6 +24,7 @@ REPOSITORY = "semgrep/semgrep-rules"
 VALUE_FLAGS = frozenset({*CONFIG_FLAGS, "--exclude-rule"})
 RULE_SUFFIXES = frozenset({".yaml", ".yml"})
 BUILDING = threading.Lock()
+FETCH_FAILED: dict[str, "PackError"] = {}
 
 Rule = dict[str, object]
 
@@ -147,7 +148,13 @@ def fetched_packs(
 ) -> dict[str, list[Rule]]:
     repository, commit, packs = pinned["repository"], pinned["commit"], pinned["packs"]
     wanted = {rule for name in missing for rule in packs[name]["rules"]}
-    found = commit_rules(repository, commit, wanted)
+    if failed := FETCH_FAILED.get(f"{repository}@{commit}"):
+        raise failed
+    try:
+        found = commit_rules(repository, commit, wanted)
+    except PackError as error:
+        FETCH_FAILED[f"{repository}@{commit}"] = error
+        raise
     built: dict[str, list[Rule]] = {}
     for name in missing:
         rules = [found[rule] for rule in packs[name]["rules"] if rule in found]
