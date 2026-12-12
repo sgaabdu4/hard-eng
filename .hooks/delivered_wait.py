@@ -13,6 +13,7 @@ import shipping
 from gate_config import JsonValue
 from shipping import (
     _SHA,
+    FailedCheck,
     PendingCheck,
     ShippingError,
     ShippingPolicy,
@@ -199,7 +200,26 @@ def _judge(
         )
 
 
-def _state(pending: PendingCheck, base: str) -> str:
+def head_proves(
+    root: Path, merged: str, head: str, head_check: Callable[[], None]
+) -> bool:
+    """True when the merge commit holds the PR head's tree and the PR head passed the check, so a base failure did not come from the PR's content."""
+    if head == merged:
+        return False
+    try:
+        if git(root, "rev-parse", f"{merged}^{{tree}}") != git(
+            root, "rev-parse", f"{head}^{{tree}}"
+        ):
+            return False
+        head_check()
+    except ShippingError:
+        return False
+    return True
+
+
+def _state(pending: PendingCheck | FailedCheck, base: str) -> str:
+    if isinstance(pending, FailedCheck):
+        return f"it failed on the merge commit and no later {base} commit has a run yet"
     if not isinstance(pending, MissingCheck):
         return "not completed"
     if pending.cancelled:
@@ -218,13 +238,31 @@ def wait_for_delivered_checks(
     base: str,
     remote: str,
     check: Callable[[str], None],
+    head_passed: Callable[[], bool],
 ) -> None:
-    """Poll base-branch checks until they pass or ci_seconds ends; a cancelled base run moves on to later base commits."""
+    """Poll base-branch checks until they pass or ci_seconds ends; a cancelled base run, or a failed one the PR head did not cause, moves on to later base commits."""
     deadline = time.monotonic() + limit
     commit, ahead, said = merged, list[str](), ("", "", "")
+    proven: bool | None = None
     while True:
         try:
             return _judge(root, check, commit, merged, base)
+        except FailedCheck as failed:
+            if proven is None:
+                proven = head_passed()
+            if not proven:
+                raise
+            pending = failed
+            ahead = _later(root, commit, base, remote)
+            if ahead and time.monotonic() < deadline:
+                print(
+                    f"Hard Eng: required check {failed.check} failed on {base} commit "
+                    f"{commit[:12]}, which holds the tree of the PR head that passed it; "
+                    f"judging the later {base} commits that contain it.",
+                    flush=True,
+                )
+                commit = ahead.pop(0)
+                continue
         except MissingCheck as missing:
             pending = missing
             if missing.cancelled:
@@ -247,6 +285,8 @@ def wait_for_delivered_checks(
             pending = error
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            if isinstance(pending, FailedCheck):
+                raise pending
             raise PendingCheck(
                 f"{pending}; the time limit of {limit:g} seconds (shipping ci_seconds) "
                 f"ended first on {base} commit {commit}",
