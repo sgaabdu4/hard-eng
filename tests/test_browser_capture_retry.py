@@ -24,7 +24,7 @@ def stubbed(
     """Replace the page steps: each call takes the next reply, an error text or an empty text for an image."""
     widths: list[int] = []
 
-    def page(tool: str, root: Path, args: object, width: int) -> Path:
+    def page(tool: str, root: Path, args: object, width: int, _before: object) -> Path:
         widths.append(width)
         reply = replies.pop(0)
         if reply:
