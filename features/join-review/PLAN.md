@@ -50,6 +50,7 @@ Execution: one builder on `fix/join-review` from origin/develop in its own workt
 Review declined: .hooks/challenge.py:955 a hotfix PR into main whose branch merges develop can pass with no review :: such a branch passes only with no commit of its own, so it holds only develop commits, each reviewed in its own PR; a hotfix holds its own fix commit, which the test refuses.
 Review declined: .hooks/ship_record.py:106 a checkout made with `git init` and fetches has no `origin/HEAD`, so a real join still asks for a review :: the check then asks for a review as it does today, never a false pass; `git clone` writes `origin/HEAD` and a CI checkout names the default branch in its event file.
 Review declined: .hooks/ship_record.py:121 a merge driver set only in the checking clone can rebuild a hand-resolved tree :: a clone-local `ours` driver that matches a hand resolution exactly is rare, and the join PR's CI still runs every gate on the merged tree.
+Review declined: .hooks/ship_record.py:106 a big push with no review starts three Git processes for the join test before its refusal :: the test runs only on a path that already refuses the push or the ship stage, where a join must be told from other work, and that needs Git; every path that passes starts no added process.
 Review declined: .hooks/ship_record.py:121 Git older than 2.38 has no `merge-tree --write-tree` :: the command then fails and the check asks for a review as it does today, never a false pass.
 
 ## ux_reference
