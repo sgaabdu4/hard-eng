@@ -202,6 +202,32 @@ FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
 }
 
 
+EXPECTED = {
+    "registry_without_test": "has no test naming it",
+    "low_coverage": "Line coverage is below 70%",
+    "long_file": "big.py: 1001 lines",
+    "no_performance_suite": "Missing mandatory performance suite",
+    "new_debt_file": "can add hard-eng.debt.json",
+    "comment_block": "a.py:1 holds a 2-line comment block",
+    "rust_lint_allowed": "must not allow lints",
+    "unnamed_markdown": "docs/lost.md:1 is named by no other tracked file",
+    "missing_script": "package.json has no `seed` script",
+    "transition_all": "a transition on every property",
+    "text_wall": "lib/l10n/app_en.arb",
+    "untyped_json": "tsconfig.json omits",
+    "decision_without_scope": "needs an 'Applies to:' line",
+    "foreground_sleep": "waits in the foreground with sleep",
+    "artifact_page": "do not publish a hand-made mock",
+    "hidden_timer": "zero-delay or next-frame call",
+    "too_many_commits": "PR has 101 commits",
+    "unread_source": "is not read in full",
+    "no_real_service_line": "found 0",
+    "full_temp_folder": "Largest: left",
+    "undeclared_environment": "src/app.ts:1 reads",
+    "dead_rule_link": "links docs/missing.md, which is no file",
+}
+
+
 def finding(check: str, arguments: Arguments) -> str:
     """The check's refusal: the text of a ValueError it raises, or what it returns when that is not empty."""
     path, _, name = check.partition("::")
@@ -214,7 +240,7 @@ def finding(check: str, arguments: Arguments) -> str:
 
 
 def unproven(rule: str, check: str, fixture: str, arguments: Arguments) -> str | None:
-    if finding(check, arguments):
+    if EXPECTED[fixture.partition("::")[2]] in finding(check, arguments):
         return None
     return (
         f"{rule}: {fixture} passes {check}; the check does not stop the case it names"
@@ -240,3 +266,8 @@ def test_a_fixture_that_passes_its_check_is_named() -> None:
         f"HE-PR-COMMITS: {fixture} passes {check}; the check does not stop the case it names"
     )
     assert unproven("HE-PR-COMMITS", check, fixture, (101,)) is None
+    debt = "tests/test_rule_proofs.py::new_debt_file"
+    shown = ".hooks/debt_change.py::refuse_new_debt"
+    assert unproven("HE-DEBT-SHRINK-ONLY", shown, debt, (SOURCE, "abc123")) == (
+        f"HE-DEBT-SHRINK-ONLY: {debt} passes {shown}; the check does not stop the case it names"
+    )
