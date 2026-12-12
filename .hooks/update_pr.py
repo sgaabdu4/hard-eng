@@ -418,11 +418,12 @@ def branch_commits(
 
 
 def project_setup_edit(root: Path, base: str, names: set[str]) -> bool:
-    """Whether a commit since base that no update wrote changes a file that setup writes and the release does not install, so the change mixes project work with the update."""
+    """Whether a commit since base that no update wrote changes a file that setup writes and the release does not install, so the change mixes project work with the update; no scan runs when a file setup never writes already makes it mixed, which the update proof finds by path."""
+    from local_edits import setup_may_write
     from update import maybe_installed
 
     rest = {name for name in names if not maybe_installed(name)}
-    if not rest:
+    if not rest or not all(map(setup_may_write, rest)):
         return False
     listing = ["log", "--format=%x01%H%x1f%s", "--name-only", f"{base}..HEAD"]
     return any(
