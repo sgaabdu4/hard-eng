@@ -92,6 +92,7 @@ def test_released_commits_on_the_default_branch_never_count(
     git(repository, "switch", "-qc", "task", "origin/develop")
     add_commits(repository, 101)
     assert change_size.branch_commits(repository, "origin/develop") == 101
+    assert change_size.branch_commits(repository, "origin/missing") is None
 
 
 def test_the_commit_warning_counts_a_merge_commit_as_github_does(
