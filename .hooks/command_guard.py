@@ -206,6 +206,9 @@ class _ShellWords:
                 self.end_word()
                 if letter not in " \t\r":
                     self.end_segment()
+            elif letter == "#" and self.word is None:
+                end = text.find("\n", self.at)
+                self.at = len(text) if end < 0 else end
             else:
                 self.add(letter)
         self.end_word()
@@ -463,7 +466,7 @@ def shared_refusal(
 ) -> dict[str, object] | None:
     """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell; the caller names which ones the command may hold."""
     try:
-        if any(mark in command for mark in ("<<", "$(", "`", "#", "$'")):
+        if any(mark in command for mark in ("<<", "$(", "`", "$'")):
             from merge_guard import command_segments
 
             segments = command_segments(command, fold=False)
