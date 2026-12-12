@@ -213,7 +213,7 @@ def health_report(
     open_items: Callable[[str], list[str]],
     token: str,
 ) -> Obj:
-    """Merged cards left in Doing, the tracker's unresolved total and what was not read; healthy only when none is left, each read worked and nothing is unresolved."""
+    """Merged cards left in Doing, the tracker's unresolved issues and what was not read; healthy only when none is left, each read worked and nothing is unresolved."""
     not_checked: list[Json] = []
     unread = False
     try:
