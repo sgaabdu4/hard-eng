@@ -220,7 +220,7 @@ Proof: check
 
 ## HE-RELEASE-BRANCH
 
-Only the release merge deploys to production: [release flow](integrations.md).
+Only a push to the release branch, a release or hotfix merge, deploys to production or releases to a store: [release flow](integrations.md).
 
 Proof: check
 
