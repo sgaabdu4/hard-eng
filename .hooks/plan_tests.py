@@ -94,6 +94,7 @@ RUST_TEST = (
 
 
 RUNNER_GROUP_MARKS = (" > ", " › ")
+TITLE_CALLS = {"it", "test", "describe"}
 
 
 def names_tests(path: PurePosixPath) -> bool:
@@ -121,7 +122,12 @@ def _group_path_found(text: str, name: str) -> bool:
 
 def _one_template_fits(text: str, name: str) -> bool:
     fits = set()
-    for template in text.split("`")[1::2]:
+    pieces = text.split("`")
+    for before, template in zip(pieces[::2], pieces[1::2], strict=False):
+        words = before.rstrip().removesuffix("(").split()
+        call = words[-1].lstrip("{(;,").split(".")[0] if words else ""
+        if not before.rstrip().endswith("(") or call not in TITLE_CALLS:
+            continue
         if "${" not in template or "\n" in template:
             continue
         parts: list[str] = []
@@ -130,7 +136,7 @@ def _one_template_fits(text: str, name: str) -> bool:
             head, _, rest = rest.partition("${")
             parts.append(head)
             rest = rest.partition("}")[2]
-        if re.fullmatch(".+".join(map(re.escape, [*parts, rest])), name):
+        if re.fullmatch(".*".join(map(re.escape, [*parts, rest])), name):
             fits.add(template)
     return len(fits) == 1
 
