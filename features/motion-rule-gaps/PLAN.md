@@ -50,8 +50,6 @@ Execution: one builder (this session) on fix/motion-rule-gaps.
 A broader motion pattern asks more PRs for a video → the variable form needs `var(--` in an `animation:` value or an `animation-duration:` line, both real motion.
 
 Review declined: .hooks/ui_drag.py:364 an `animation:` value split over several added lines, with each variable on its own line, passes :: every motion pattern reads one added line, as every HE-UI-SOURCE check does; one-line declarations are the form in the fixtures and the replay of 1,839 UI commits. Stated limit.
-Review declined: .hooks/ui_drag.py:18 .hooks/comments.py:707 features/motion-rule-gaps/PLAN.md:40 a new module-level regex adds a compile when the drag module loads :: fixed: the keyframes name is read with string methods, and the change adds no `re.compile` (`git diff c6239c58c -- .hooks/ui_drag.py`).
-
 ## ux_reference
 
 N/A — no screen changes; a ship refusal only.
