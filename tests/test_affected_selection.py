@@ -621,6 +621,11 @@ SHARED_MYPY: Gate = {
     "role": "types",
     "command": ["uv", "run", "--no-sync", "mypy", "src"],
 }
+PUB_GET: Gate = {
+    "name": "pub",
+    "role": "lockfiles",
+    "command": ["flutter", "pub", "get"],
+}
 SHARED_SHELL: Gate = {
     "name": "format",
     "role": "format",
@@ -637,6 +642,7 @@ def test_shared_checks_with_no_package_selected_run_each_package_install(
         {"path": "a", "checks": [UV_SYNC, DEBT_LEGACY], "depends_on": []},
         {"path": "b", "checks": [UV_SYNC], "depends_on": []},
         {"path": "ios", "checks": [POD_INSTALL], "depends_on": []},
+        {"path": "app", "checks": [PUB_GET], "depends_on": []},
         shared,
     ]
     if shared_line:
