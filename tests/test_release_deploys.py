@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import commit, init
+from conftest import commit, default_policy, init
 from debt_rules import never_recorded, rule_key
 from release_deploys import RELEASE_HEADER, release_hits
 from whole_project import validate_whole_project
@@ -315,3 +315,40 @@ def test_the_reader_needs_no_yaml_library(
     monkeypatch.setitem(sys.modules, "yaml", None)
     text = deploy("  push:\n    branches: [develop]\n")
     assert len(release_hits(released, {WORKFLOW: text})) == 1
+
+
+def gates(base: str) -> str:
+    return json.dumps(
+        {"packages": [], "shared": [], "shipping": {**default_policy(), "base": base}}
+    )
+
+
+@pytest.mark.parametrize(
+    ("base", "hits"),
+    [
+        (
+            "main",
+            [
+                f"{WORKFLOW}: job `ship` deploys to production, and `shipping.base` is `main`, "
+                "so each merge releases. Move to the release flow: 1. run `git push origin main:develop`; "
+                "2. on a branch from `develop`, set `shipping.base` to `develop` in hard-eng.gates.json, "
+                "gate each production job on `main`, add the PR check on `main` "
+                "(.agents/skills/he/references/integrations.md, Release flow), and merge it into `develop`; "
+                "3. open a release PR from `develop` into `main` and merge it with `ship --stage merge`"
+            ],
+        ),
+        ("develop", []),
+    ],
+)
+def test_a_production_project_based_on_its_default_branch_fails(
+    released: Path, base: str, hits: list[str]
+) -> None:
+    (released / "hard-eng.gates.json").write_text(gates(base))
+    text = deploy("  push:\n    branches: [main]\n")
+    assert release_hits(released, {WORKFLOW: text}) == hits
+
+
+def test_a_staging_only_project_keeps_its_base_branch(released: Path) -> None:
+    (released / "hard-eng.gates.json").write_text(gates("main"))
+    text = deploy("  push:\n    branches: [main]\n", environment="staging")
+    assert release_hits(released, {WORKFLOW: text}) == []
