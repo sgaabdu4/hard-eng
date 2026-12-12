@@ -16,7 +16,7 @@ Reviewer: `challenge --local`, one first round and one closing round on the delt
 Deliverables: None
 
 - Issue #1232 problem, a page action on the meta row under the title gets a `[far]` fact: In scope — an action on the row directly under the title is grouped when the head wrapper holds nothing below that row
-- Issue #1232 suggestion, a control further down or in a settings row is still judged: In scope — A far switch on the first row of a settings list keeps its fact
+- Issue #1232 suggestion, a control further down or in a settings row is still judged: In scope — A far switch on a settings row under the title keeps its fact
 - Issue #1232 text, the action beside the title already passes: In scope — actions at the right of the title row are grouped
 
 ## Repository context
