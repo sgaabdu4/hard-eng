@@ -123,6 +123,21 @@ def test_an_oversized_reference_splits_at_headings_the_same_way_every_time() -> 
     assert official_skills.split("a.md", small) == {"a.md": small}
 
 
+def test_a_link_to_a_section_that_the_split_moved_follows_it() -> None:
+    half = "a" * (REFERENCE_BYTES // 2)
+    text = (
+        "# Title\n- [Two](#two)\n- [One](#one)\n"
+        f"## One\n{half}\n## Two\n{half}\nBack to [One](#one) and [Two](#two).\n"
+    )
+
+    parts = official_skills.split("references/big.md", text)
+
+    assert "- [Two](big-2.md#two)\n- [One](#one)\n" in parts["references/big.md"]
+    assert "Back to [One](big.md#one) and [Two](#two)." in parts[
+        "references/big-2.md"
+    ]
+
+
 def test_one_section_over_the_limit_stops_the_sync() -> None:
     with pytest.raises(ValueError, match="one section is over"):
         official_skills.split("big.md", "## One\n" + "a" * REFERENCE_BYTES)
