@@ -397,7 +397,7 @@ def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_
     steps = str(refused.value)
     assert "no old finding of ./lint" in steps
     assert (
-        f"`git fetch origin {UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`"
+        f"`git fetch origin +{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`"
         in steps
     )
     assert "in the worktree of" not in steps
