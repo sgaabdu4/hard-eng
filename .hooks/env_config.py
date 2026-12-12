@@ -23,6 +23,7 @@ SCHEMA_SUFFIX = ".schema.json"
 DEPLOYS = " deploys to the "
 HOSTED_ENVS = frozenset({"production", "staging"})
 GITLAB_GLOBALS = frozenset({"default", "include", "stages", "variables", "workflow"})
+WORKFLOW_FILES = "/.github/workflows/*.y*ml"
 SENTRY_STEPS = ".agents/skills/he/references/env-config.md#sentry-project"
 
 
@@ -311,7 +312,7 @@ def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
     deployed: dict[str, str] = {}
     for name, text in sorted(texts.items()):
         gitlab = name == ".gitlab-ci.yml"
-        if not gitlab and not PurePosixPath(name).match(".github/workflows/*.y*ml"):
+        if not gitlab and not PurePosixPath(f"/{name}").match(WORKFLOW_FILES):
             continue
         inside, pending = gitlab, False
         job: str = ""
