@@ -571,10 +571,19 @@ def run_limited_gate(
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
         shard_reports(group, gate)
-        unfixed = False
-        if scanner and report_path is not None:
-            report_args = (gate, report_path, command, directory, timeout)
-            unfixed = scanner_result(result.returncode, scanner, *report_args)
+        unfixed = bool(
+            scanner
+            and report_path is not None
+            and scanner_result(
+                result.returncode,
+                scanner,
+                gate,
+                report_path,
+                command,
+                directory,
+                timeout,
+            )
+        )
         if result.returncode == 0 and coverage_path is not None:
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
