@@ -1,6 +1,6 @@
 # Loading states, step 1: the source check
 
-Status: Ready
+Status: Complete
 Parent: features/loading-states/PLAN.md
 
 ## Outcome + scope
@@ -82,12 +82,12 @@ N/A — no screen change; Hard Eng is a command-line gate.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 2026-12-12 on this branch. `tests/test_ui_loading.py`: 26 passed. The focused set of 78 test files (capture, UI, look and proof tests) at f38ca52fb: 1756 passed in four groups. Read-only run on the 32 local installed checkouts with UI paths at the same code: 240 Loading-text findings, 336 loading branches with no skeleton, 2 hidden frames, at most 4.21 s wall on one project; each difference from the run before was judged by hand (13 new, all true no-data-yet branches; 4 gone, 3 spinners in button parts and 1 value ternary). `hook_work.py --base origin/develop` at 7a01a23: "counts head <= base: yes" and CPU inside the control band for pre-push, session and guard; it is rerun at the final head after the rebase. Semgrep `performance.yaml` on the 9 changed hook files: 0 findings. ruff, ruff format and pyrefly: clean on every changed file. Privacy: the branch diff, its commit messages and the PR text name no local installed project and hold no local path (the only matches are the generic word "capture" and a module name already on develop). Independent review: the closing round at 7439ee7ed raised 1 capture item, declined in the browser-check step.
 E2E: N/A — no user journey; the checks run as Python functions over fixture files.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: (1) The read-only run on installed projects found false findings: compound and negated conditions, `hasPending` names, `pending.prop` reads, a `filter === "pending"` value, a value span read as a shape, a value ternary inside a list and a spinner inside a button part → `tests/test_ui_loading.py::test_review_forms` and `tests/test_ui_loading.py::test_action_states_and_other_fallbacks_are_no_loading_branch`; the run before each PR is the step that found them (Risks row). (2) The first test fixtures copied strings from installed projects → the publication privacy step of `.agents/skills/he-ship/references/checks.md#publication-privacy`; the fixtures now use invented strings and the old commits were squashed. (3) The second and closing independent reviews found missed forms → `tests/test_ui_loading.py::test_review_forms`; the owner is Code Review's review method, which found them. (4) ruff ISC004, a pyrefly bad return and an untyped empty list failed on the changed files → None — the static gates caught each before its commit. (5) A new test's first red run expected one finding where the case also hid the title → None — the red run showed it and the expectation names both findings.
+Retro: (1) The read-only run on installed projects found false findings: compound and negated conditions, `hasPending` names, `pending.prop` reads, a `filter === "pending"` value, a value span read as a shape, a value ternary inside a list and a spinner inside a button part → `tests/test_ui_loading.py::test_review_forms` and `tests/test_ui_loading.py::test_action_states_and_other_fallbacks_are_no_loading_branch`; the run before each PR is the step that found them (Risks row). (2) The first test fixtures copied strings from installed projects → the publication privacy step of `.agents/skills/he-ship/references/checks.md#publication-privacy`; the fixtures now use invented strings and the old commits were squashed. (3) The second and closing independent reviews found missed forms → `tests/test_ui_loading.py::test_review_forms`; the owner is Code Review's review method, which found them. (4) ruff ISC004, a pyrefly bad return and an untyped empty list failed on the changed files → None — the static gates caught each before its commit. (5) A new test's first red run expected one finding where the case also hid the title → None — the red run showed it and the expectation names both findings. (6) The fourth review round raised 22 source forms → `tests/test_ui_loading.py::test_review_forms` for the Shimmer wrapper; the rest were declined with a search of the installed checkouts (0 screen hits each) or as forms the browser check judges at run time; the owner is Code Review's review method.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
