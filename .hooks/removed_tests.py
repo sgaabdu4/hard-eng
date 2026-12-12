@@ -482,6 +482,8 @@ def split_tests(name: str, block: list[tuple[int, str]]) -> list[list[tuple[int,
         if code and function is not None and level <= function:
             function = None
         started = test_start(stripped)
+        if started and started[0] == "class" and level > limit:
+            started = None
         nested = (
             started
             and function is not None
