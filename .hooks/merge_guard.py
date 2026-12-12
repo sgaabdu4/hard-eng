@@ -514,9 +514,9 @@ def sent_words(
             with open(path if path.startswith("/") else f"{cwd}/{path}") as sent:
                 text = sent.read().lower()
             if "\\u" in text:
-                return None
+                text = json.dumps(json.loads(text), ensure_ascii=False)
             words.update(WORD.findall(text))
-        except (OSError, UnicodeError):
+        except (OSError, ValueError):
             return None
     return words
 
