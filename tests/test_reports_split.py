@@ -111,7 +111,7 @@ def test_a_nested_gate_path_never_matches_the_same_path_at_the_root(
     "options",
     [
         ["--threshold", "0"],
-        ["--threshold", "0", "--output", "."],
+        ["--threshold", "0", "--output", "fixtures"],
         ["--threshold", "0", "--ignore", "fixtures"],
     ],
 )
