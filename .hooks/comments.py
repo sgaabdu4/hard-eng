@@ -646,9 +646,7 @@ def split_tests(block: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
     return tests
 
 
-REMOVAL = re.compile(
-    r"^\s*(?:[-*]\s+)?Removed test:\s*(.+?)\s*::\s*(.+?)\s*::\s*(\S.*)$"
-)
+REMOVAL = re.compile(r"^\s*(?:[-*]\s+)?Removed test( file)?:\s*(.+?)\s*::\s*(\S.*)$")
 
 
 TEST_NAME = re.compile(
@@ -666,21 +664,33 @@ def test_name(test: list[tuple[int, str]]) -> str | None:
     return match and (match[1] or match[3])
 
 
-def recorded_removals(added: dict[str, list[tuple[int, str]]]) -> set[tuple[str, str]]:
-    return {
-        (match[1].strip("`"), match[2].strip("`'\""))
-        for name, lines in added.items()
-        if PurePosixPath(name).name == "PLAN.md"
-        for _, text in lines
-        if (match := REMOVAL.match(text))
-    }
+def unquoted(text: str) -> str:
+    return text[1:-1] if len(text) > 1 and text[0] == text[-1] == "`" else text
+
+
+def recorded_removals(
+    root: Path, added: dict[str, list[tuple[int, str]]]
+) -> set[tuple[str, str | None]]:
+    found: set[tuple[str, str | None]] = set()
+    for name, lines in added.items():
+        if PurePosixPath(name).name != "PLAN.md":
+            continue
+        for _, text in lines:
+            if match := REMOVAL.match(text):
+                path, rest = match[2].strip("`"), match[3]
+                if match[1]:
+                    if not os.path.lexists(root / path):
+                        found.add((path, None))
+                elif (cut := rest.find("::", 1)) > 0 and rest[cut + 2 :].strip():
+                    found.add((path, unquoted(rest[:cut].strip())))
+    return found
 
 
 def lost_assertions(
     blocks: list[tuple[str, list[tuple[int, str]]]],
     retired: tuple[set[str], set[str]],
-    recorded: set[tuple[str, str]],
-) -> list[str]:
+    recorded: set[tuple[str, str | None]],
+) -> dict[str, str | None]:
     names, modules = retired
     imported: dict[str, set[str]] = {}
     for name, block in blocks:
@@ -690,15 +700,19 @@ def lost_assertions(
             if IMPORT.search(text) and modules.intersection(WORD.findall(text))
             for word in WORD.findall(text)
         )
-    lost: list[str] = []
+    lost: dict[str, str | None] = {}
     for name, block in blocks:
+        if (name, None) in recorded:
+            continue
         gone = names | imported[name] - SYNTAX
         for test in split_tests(block):
             text = "\n".join(t for _, t in test)
-            if (name, test_name(test)) in recorded:
+            called = test_name(test)
+            if (name, called) in recorded:
                 continue
             if not gone.intersection(WORD.findall(text)):
-                lost += [f"{name}:{n}" for n, _ in assertion_lines(name, test)]
+                label = called and f"{name} :: {called}"
+                lost |= {f"{name}:{n}": label for n, _ in assertion_lines(name, test)}
     return lost
 
 
@@ -822,14 +836,14 @@ def assertion_balance(
     added: dict[str, list[tuple[int, str]]],
     removed: dict[str, list[tuple[int, str]]],
     skipped: set[str],
-) -> tuple[list[str], int]:
+) -> tuple[dict[str, str | None], int]:
     gained = 0
     blocks: list[tuple[str, list[tuple[int, str]]]] = []
     for name in scoped_names(added, removed):
         if name not in skipped and is_test_path(PurePosixPath(name)):
             gained += len(assertion_lines(name, added.get(name, [])))
             blocks += [(name, b) for b in removed_blocks(removed.get(name, []))]
-    recorded = recorded_removals(added)
+    recorded = recorded_removals(root, added)
     lost = lost_assertions(blocks, (set(), set()), recorded)
     if len(lost) > gained:
         lost = lost_assertions(blocks, retired_names(root, removed), recorded)
@@ -848,7 +862,9 @@ def is_ancestor(root: Path, older: str, newer: str) -> bool:
     )
 
 
-def whole_branch_balance(root: Path, point: str) -> tuple[str, list[str], int] | None:
+def whole_branch_balance(
+    root: Path, point: str
+) -> tuple[str, dict[str, str | None], int] | None:
     """The assertion balance from the branch point, when it lies before the judged range."""
     whole = default_branch_point(root)
     if not whole or whole == point or not is_ancestor(root, whole, point):
@@ -941,14 +957,19 @@ def validate_suppressions(
     if len(lost) > gained and base and (whole := whole_branch_balance(root, point)):
         point, lost, gained = whole
     if len(lost) > gained:
+        tests = "; ".join(dict.fromkeys(filter(None, lost.values())))
         found.append(
             f"tests lose {len(lost) - gained} assertion lines net "
             f"({len(lost)} removed, {gained} added) since {point[:12]}; "
             f"removed at {', '.join(lost)}. "
-            "To remove a whole test, add `Removed test: <path> :: <test name> :: "
+            + (f"Lost tests (path :: name): {tests}. " if tests else "")
+            + "To remove a whole test, add `Removed test: <path> :: <test name> :: "
             "<what still proves it or why it is unneeded>` to the plan; the test name "
             "is the function name for a Python test and the text between the quotes "
-            "for it(), test() and testWidgets(). An assertion in a test that stays "
+            "for it(), test() and testWidgets(). For a test file gone at the head, "
+            "add `Removed test file: <path> :: <what still proves it or why it is "
+            "unneeded>`; it covers every test and helper in that file, and a file "
+            "that still exists gets no cover. An assertion in a test that stays "
             "must stay or get an equal check"
         )
     changed = files | added.keys() | removed.keys()
