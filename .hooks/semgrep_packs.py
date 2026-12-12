@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import TypedDict, cast
 
 from hot_paths import PACK_FOLDER as FOLDER
+from hot_paths import RULES
 
-PINS = Path(__file__).with_name("semgrep_packs.json")
+PINS = RULES.with_name("packs.json")
 ARCHIVE = "https://codeload.github.com/{repository}/tar.gz/{commit}"
 REPOSITORY = "semgrep/semgrep-rules"
 CONFIG_FLAGS = frozenset({"--config", "-c", "-f"})
