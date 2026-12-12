@@ -200,6 +200,45 @@ def test_a_fallow_gate_that_exits_zero_with_a_finding_prints_it(
     assert SLOW_LINE in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("exceeded", "source", "static", "passes"),
+    [
+        ("crap", "estimated", True, True),
+        ("crap", "estimated", False, False),
+        ("crap", "istanbul", True, False),
+        ("cyclomatic", "estimated", True, False),
+    ],
+)
+def test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_the_full_check(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exceeded: str,
+    source: str,
+    static: bool,
+    passes: bool,
+) -> None:
+    finding: JsonObject = {**SLOW, "exceeded": exceeded, "coverage_source": source}
+    finding["severity"] = "moderate"
+    report = clean_fallow_report({"findings": [finding]})
+    health = report["health"]
+    assert isinstance(health, dict)
+    summary = health["summary"]
+    assert isinstance(summary, dict)
+    summary |= {"functions_above_threshold": 1, "severity_moderate_count": 1}
+    path = tmp_path / "fallow.json"
+    path.write_text(json.dumps(report))
+    reports.quick_groups(tmp_path, [], static=static)
+    try:
+        result = reports.scanner_result(1, "fallow", NO_GATE, path, [], tmp_path, 1.0)
+    finally:
+        reports.quick_groups(tmp_path, [])
+    out = capsys.readouterr().out
+    note = "Fallow: 1 CRAP findings from estimated coverage are left to the full check"
+    assert result is passes
+    assert (note in out) is passes
+    assert ("scan: src/a.ts:3 complexity route (exceeded" in out) is not passes
+
+
 def test_a_failed_fallow_gate_prints_findings_that_have_no_path_of_their_own(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

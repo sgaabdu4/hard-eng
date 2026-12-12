@@ -16,7 +16,6 @@ from reports import quick_groups
 QUICK_ROLES = ("format", "lint", "types")
 SLOW_ROLES = ("complexity", "dead-code", "custom")
 
-
 def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
     """A skill text that the formatter would change fails the quick check, and not first in CI."""
     shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
