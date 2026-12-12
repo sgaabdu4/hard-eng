@@ -13,11 +13,13 @@ Sources: issue #1168, read in full
 Reviewer: N/A — one issue, read in full
 Deliverables: None
 
-- #1168, `--static` runs no complexity, dead code or duplicate check in a JavaScript project whose Fallow gate reads coverage: In scope — the native Fallow gate runs without its coverage option
+- #1168, `--static` runs no complexity, dead code or duplicate check in a JavaScript project whose Fallow gate reads coverage: In scope — In `--static`, a native Fallow gate that names a coverage file runs without that option
 
 ## Repository context
 
 Owners: `.hooks/gate_schedule.py` (`needs_coverage`, which decides what `--static` leaves out) and `.hooks/reports.py` (`quick_groups`, which builds the `--static` gate list).
+Same cause: `needs_coverage` treated every coverage read as a need, but Fallow needs a coverage file only when one is named, and Dart Decimate needs one whenever its CRAP limit is set.
+Single source: `needs_coverage` stays the one place that decides what `--static` leaves out; `without_coverage` sits beside it.
 Facts: Fallow 3.55 help says coverage "Affects CRAP scores only". On a fixture, Fallow with no coverage file exits 0 with `coverage_model: static_estimated`, and fails a function with 25 branches (exit 1). A named coverage file that is missing exits 2. A stale coverage file that lacks a new function gives that function no false CRAP finding.
 Projects: 25 Fallow gates in 29 projects with a coverage reader are native commands; 9 name a coverage file, 16 read the default file. 55 Dart Decimate gates stay left out.
 Removed: `writes_default_map` and `FALLOW_DEFAULT_MAP` lose their only caller, since a default coverage file no longer keeps a Fallow gate out of `--static`.
