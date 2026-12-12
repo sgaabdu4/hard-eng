@@ -119,6 +119,21 @@ def _group_path_found(text: str, name: str) -> bool:
     return True
 
 
+def _one_template_fits(text: str, name: str) -> bool:
+    fits = set()
+    for template in text.split("`")[1::2]:
+        if "${" not in template or "\n" in template:
+            continue
+        parts, rest = [], template
+        while "${" in rest:
+            head, _, rest = rest.partition("${")
+            parts.append(head)
+            rest = rest.partition("}")[2]
+        if re.fullmatch(".+".join(map(re.escape, [*parts, rest])), name):
+            fits.add(template)
+    return len(fits) == 1
+
+
 def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
     missing = []
     texts: dict[Path, str] = {}
@@ -141,7 +156,8 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
             texts[file] if file in texts else texts.setdefault(file, uncommented(file))
         )
         if not re.search(definition, text) and not (
-            definition is quoted and _group_path_found(text, name)
+            definition is quoted
+            and (_group_path_found(text, name) or _one_template_fits(text, name))
         ):
             missing.append(f"{path}::{name}")
     return missing
