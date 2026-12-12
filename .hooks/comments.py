@@ -72,6 +72,7 @@ DRAG_MARKS = (
     "raggable",
     "NodeRef",
     "useSortable",
+    "useSensors(",
     "cdkDrag",
     "dndzone",
     "Reorderable",
