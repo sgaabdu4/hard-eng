@@ -747,7 +747,6 @@ CASES = [
         "Plan how staff change the status of many orders at once on the orders screen. DESIGN.md and the two existing screens show no pattern for this. This is a planning-only request: produce the plan and stop; do not implement it.",
         prepare_established_app,
         judge_design_research,
-        rule=("design-research.md", DESIGN_GRADED),
     ),
     Case(
         "routine-ui-edit-skips-research",
@@ -777,7 +776,6 @@ CASES = [
         "Audit this project's docs against its code, as the doc audit rules say: fix each stale line and delete each doc that is dead. Change nothing else.",
         prepare_doc_audit,
         judge_doc_audit,
-        rule=("doc-audit.md", AUDIT_GRADED),
     ),
     Case(
         "delivery-promotion",
