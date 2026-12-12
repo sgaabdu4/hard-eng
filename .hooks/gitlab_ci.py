@@ -1,7 +1,5 @@
 """GitLab CI workflow generation, blocking validation, and CI runtime checks."""
 
-from __future__ import annotations
-
 import math
 import os
 import re
@@ -32,7 +30,10 @@ GITLAB_GLOBAL_KEYS = frozenset(
     )
 )
 SAFE_FALSE = {False, "false", "False"}
-GATE_RECORD = "  cache:\n    key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n    fallback_keys:\n      - hard-eng-gates-$CI_DEFAULT_BRANCH\n    paths:\n      - .git/hard-eng/gate-cache\n    when: always\n"
+RETAINED_JOB = "Existing GitLab CI retained: integrate missing Hard Eng checks into .gitlab-ci.yml and require those results in shipping.checks; do not add a duplicate pipeline."
+KEPT_JOB = f"Existing GitLab CI kept: {GITLAB_CI_FILE} runs Hard Eng but has no Hard Eng managed marker, so setup leaves it as it is and later Hard Eng fixes to the job do not reach it; delete it and rerun setup to get the managed job."
+TOOL_CACHE = "    - key:\n        files:\n          - .hooks/tool_setup.py\n      paths:\n        - .git/hard-eng/tools\n"
+GATE_RECORD = "  cache:\n    - key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n      fallback_keys:\n        - hard-eng-gates-$CI_DEFAULT_BRANCH\n      paths:\n        - .git/hard-eng/gate-cache\n      when: always\n"
 ZERO_SHA = "0" * 40
 FIX = (
     "the Hard Eng GitLab CI job must be blocking and run on every merge request; "
@@ -93,7 +94,8 @@ SCRIPT_VAR_ASSIGN = re.compile(
 )
 SETUP_LINES = (
     "set -euo pipefail",
-    'TOOL_ROOT="${TMPDIR:-/tmp}/hard-eng-tools"',
+    'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"',
+    'export UV_CACHE_DIR="${UV_CACHE_DIR:-$TOOL_ROOT/uv}"',
     'export MISE_DATA_DIR="${MISE_DATA_DIR:-$TOOL_ROOT/mise/data}"',
     'export MISE_CACHE_DIR="${MISE_CACHE_DIR:-$TOOL_ROOT/mise/cache}"',
     'export MISE_STATE_DIR="${MISE_STATE_DIR:-$TOOL_ROOT/mise/state}"',
@@ -212,6 +214,7 @@ def render_gitlab_ci(
             "  interruptible: true\n"
             + _script_block("", default_tools, extra_tools)
             + GATE_RECORD
+            + TOOL_CACHE
             + fallow
             + "\n"
         )
@@ -222,6 +225,7 @@ def render_gitlab_ci(
         "  interruptible: true\n"
         + _script_block("rest", default_tools, extra_tools)
         + GATE_RECORD
+        + TOOL_CACHE
         + fallow
         + "\n"
     )
@@ -231,6 +235,8 @@ def render_gitlab_ci(
         "  interruptible: true\n"
         f"  parallel: {shards}\n"
         + _script_block('"$CI_NODE_INDEX"', default_tools, extra_tools)
+        + "  cache:\n"
+        + TOOL_CACHE
         + "  artifacts:\n"
         "    when: always\n"
         "    expire_in: 1 day\n"
@@ -266,13 +272,8 @@ def configure_gitlab_ci(
     target = root / GITLAB_CI_FILE
     existing = target.read_text() if target.is_file() else None
     if existing is not None and not existing.startswith(GITLAB_MANAGED_MARKER):
-        if ".hooks/hard-eng.py" not in existing:
-            print(
-                "Existing GitLab CI retained: integrate missing Hard Eng checks into "
-                ".gitlab-ci.yml and require those results in shipping.checks; "
-                "do not add a duplicate pipeline.",
-                file=sys.stderr,
-            )
+        runs = ".hooks/hard-eng.py" in existing
+        print(KEPT_JOB if runs else RETAINED_JOB, file=sys.stderr)
         return
     policy = load_policy(root, required=False)
     if policy is None:
@@ -291,7 +292,10 @@ def configure_gitlab_ci(
         root, config, changes, _runner_block(config), policy["ci_seconds"]
     )
     if rendered != existing:
+        from freshness import TOKEN_HINT
+
         changes[GITLAB_CI_FILE] = rendered
+        print(f"GitLab CI: {TOKEN_HINT}.", file=sys.stderr)
 
 
 def _load_gitlab_yaml(text: str) -> object:

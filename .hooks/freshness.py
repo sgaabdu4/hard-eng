@@ -35,6 +35,7 @@ type Waiting = Callable[[datetime], Callable[[str], bool]]
 _FETCH_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, threading.Event] = {}
 CLI_TOKEN: list[str] = []
+TOKEN_HINT = "set a read-only GitHub token in the CI variable GITHUB_TOKEN: without one, GitHub allows 60 calls an hour for each address"
 
 
 def judged_moment() -> datetime | None:
@@ -116,6 +117,20 @@ def load_cli_token() -> None:
         CLI_TOKEN.append(found.stdout.strip())
 
 
+def token_hint(url: str, error: Exception) -> Exception:
+    """A GitHub API refusal on a run with no token names the variable that lifts the limit."""
+    import urllib.error
+
+    if (
+        isinstance(error, urllib.error.HTTPError)
+        and error.code == 403
+        and url.startswith("https://api.github.com/")
+        and not github_token()
+    ):
+        return OSError(f"{error}; {TOKEN_HINT}")
+    return error
+
+
 def fetch_json(url: str) -> object:
     import urllib.request
 
@@ -140,9 +155,12 @@ def fetch_json(url: str) -> object:
                 store[key] = (True, payload)
         return payload
     except Exception as error:
+        refusal = token_hint(url, error)
         with _FETCH_LOCK:
             if (store := KEPT.get("freshness")) is not None:
-                store[key] = (False, error)
+                store[key] = (False, refusal)
+        if refusal is not error:
+            raise refusal from error
         raise
     finally:
         with _FETCH_LOCK:
