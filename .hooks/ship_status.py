@@ -131,6 +131,7 @@ def status(root: Path) -> int:
             else "no run of it was timed"
         )
         if step == "look" and NOT_DONE in times:
+            last = last.replace("no run", "no finished run")
             last += f"; its last run that ended not done took {spoken(times[NOT_DONE])}"
         command = COMMANDS.get(step, step)
         print(
