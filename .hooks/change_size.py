@@ -951,8 +951,8 @@ def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) 
 MAX_PR_COMMITS = 100
 WARN_PR_COMMITS = 80
 JOIN_COMMITS = (
-    "Or join neighbour commits on the same base commit: `git diff <old head> <new head>` "
-    "must then print nothing; push with `--force-with-lease` and never pull the old "
+    "Or run `python3 .hooks/hard-eng.py fold`, which joins commits and keeps the tree; "
+    "push with `--force-with-lease` and never pull the old "
     "commits back in."
 )
 
