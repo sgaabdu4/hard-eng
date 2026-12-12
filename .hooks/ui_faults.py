@@ -34,11 +34,12 @@ const lineBoxes = (el, own = false) => {
   }
   return rows;
 };
-const grouped = (el) => lineBoxes(el).length >= 2 || textParts(el).length >= 2;
+const textSize = (el) => { const t = hasText(el) ? el : textParts(el)[0]; return t ? parseFloat(info.get(t).s.fontSize) : 0; };
+const grouped = (el, next) => textParts(el).length >= 2 || (lineBoxes(el).length >= 2 && textSize(el) >= textSize(next));
 for (const h of els) {
   if (!h.matches(HEADING) || !stacked(h) || preview(h)) continue;
   const up = sibling(h, "previousElementSibling"), down = sibling(h, "nextElementSibling");
-  if (!up || !down || up.matches(HEADING) || down.matches(HEADING) || !grouped(up)) continue;
+  if (!up || !down || up.matches(HEADING) || down.matches(HEADING) || !grouped(up, down)) continue;
   const hb = info.get(h).b, above = hb.top - info.get(up).b.bottom, below = info.get(down).b.top - hb.bottom;
   if (above >= -1 && below >= -1 && above <= below + 0.5) report({ rule: "heading-gap", at: gist(h), above: px1(above), below: px1(below) });
 }
@@ -82,7 +83,7 @@ const NOT_CARD = CONTROLS + ",img,svg,video,canvas,picture,pre,code,hr,[role=ale
 const card = memo((el) => {
   const s = info.get(el).s;
   if (el.matches(NOT_CARD) || !(edged(s) || s.boxShadow !== "none") || cornerPx(s, info.get(el).b).every((k) => k.px === 0)) return false;
-  const parts = textParts(el).filter((t) => !t.closest(CONTROLS));
+  const parts = textParts(el).filter((t) => !t.closest(CONTROLS) && !preview(t));
   return parts.length >= 2 || parts.some((t) => t.closest(HEADING));
 });
 for (const el of els) {
