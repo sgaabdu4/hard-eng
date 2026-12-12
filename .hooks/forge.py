@@ -523,14 +523,31 @@ def glab_api_items(
 
 
 def release_branch(root: Path) -> str:
-    """The remote's default branch as this clone last saw it, else as CI records it, since a CI checkout has no origin/HEAD; no network call."""
+    """The remote's default branch as this clone's origin/HEAD file records it, else as CI records it, since a CI checkout has no origin/HEAD, else as git reads it; no network call."""
     from plans import origin_default
 
-    if name := origin_default(root):
+    if name := seen_default(root):
         return name
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         name = event["repository"]["default_branch"]
     except (KeyError, OSError, TypeError, ValueError):
-        return os.environ.get("CI_DEFAULT_BRANCH", "") if is_gitlab_ci() else ""
+        gitlab = os.environ.get("CI_DEFAULT_BRANCH", "") if is_gitlab_ci() else ""
+        return gitlab or origin_default(root)
     return name if isinstance(name, str) else ""
+
+
+def seen_default(root: Path) -> str:
+    """The branch that the clone's `refs/remotes/origin/HEAD` file names, read with no process start; empty when the file is missing."""
+    from project_files import git_folder
+
+    mark = "ref: refs/remotes/origin/"
+    try:
+        folder = git_folder(root)
+        common = folder / "commondir"
+        if common.is_file():
+            folder = folder / common.read_text().strip()
+        head = (folder / "refs/remotes/origin/HEAD").read_text().strip()
+    except (OSError, IndexError):
+        return ""
+    return head.removeprefix(mark) if head.startswith(mark) else ""
