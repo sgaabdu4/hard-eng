@@ -1,0 +1,84 @@
+# Image cards, canvas apps and the Impeller opt-out
+
+Status: Planned
+
+## Outcome + scope
+
+The whole-project UI check treats a local module that only image code imports as image code. The frame log reads a canvas inside an open shadow root, so a Flutter web page is not a blank main area, and the look record says that its frame checks were not checked. The quick check fails a changed Flutter platform file that turns Impeller off. Non-goals: the Flutter journey proof of #1026 (tab revisit and fold-header tests), Dart lints, a path alias or a second import step for image cards, and the `--no-enable-impeller` run flag.
+Journeys: N/A — Hard Eng has no app screens; the changes are in the whole-project check, the browser frame log and the quick check.
+
+## Sources + coverage
+
+Sources: issue #1082, read in full (no comments); issue #1026, read in full (no comments); the coordinator's batch brief of 12 Dec (#1082 and #1026 on one branch from develop), read in full; the coordinator's reply of 12 Dec on the scope note (points 1, 2 and 4 accepted; the shadow-root canvas fix is in this PR), read in full; the common builder brief of 12 Dec, read in full; the Flutter Impeller page (https://docs.flutter.dev/perf/impeller), read in full; Flutter 3.50.2 web engine source `view_embedder/dom_manager.dart` (the scene sits in an open shadow root of `flt-glass-pane`), read in full; `features/capture-C/PLAN.md` rows for #1082, read in full
+Reviewer: pending
+Deliverables: None
+
+- Issue #1082 part 3, a card module that only image code imports is judged as a screen: In scope — Regression: a local module that only image code imports, one relative import away, gets no style prop, box or token-valued typed-value finding
+- Issue #1082 part 3, "tests aside", and the limits of the import step: In scope — A module that a screen also imports, a module two imports away and a module behind a path alias stay judged; a test that imports the module does not count
+- Issue #1082 part 2 and part 3, typed values in route handlers and image code (Later in `features/capture-C/PLAN.md`): Proposal — route handlers and image code keep the email rule: a typed value that matches a token of the token file by value passes, and any other typed value fails, so brand values still come from `DESIGN.md`; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Issue #1082, the exemption list of the rule text: In scope — Rule text: ui.md names route handlers, image code and image cards with the rules they skip
+- Issue #1026 problem 2 and the coordinator's reply, a Flutter web page reads as blank: In scope — Regression: a page whose only content is a canvas in an open shadow root of `flt-glass-pane` is not blank-main
+- Issue #1026 suggestion 2, report "not checked: canvas app", never a pass: In scope — A page whose only content is one canvas over half the viewport or more marks its record, and the look facts say that the frame checks were not checked for a canvas app
+- Issue #1026 problem 3 and suggestion 3, a turned-off Impeller renderer: In scope — Regression: the quick check fails a changed `AndroidManifest.xml` with `io.flutter.embedding.android.EnableImpeller` false, an `Info.plist` with `FLTEnableImpeller` false, a Linux runner that calls `fl_dart_project_set_enable_impeller` with `FALSE` and a Windows runner with `ImpellerSwitch::Disabled`
+- Issue #1026 suggestion 3, near misses and cost: In scope — The value true, an opt-out inside a comment and an unchanged platform file pass; only the changed platform files are read
+- Issue #1026 suggestion 3, the rule text: In scope — Rule text: ui-source.md names the Impeller opt-outs that the quick check fails
+- Flutter Impeller page, `flutter run --no-enable-impeller`: Out of scope — the page names it for debugging only; a release build does not carry it
+- Issue #1026 problem 1 and suggestion 1, the Flutter journey proof: Later — coordinator — develop does not hold #1236, which changes the Flutter screen-file code; the coordinator's reply: "The join will carry #1236 into develop; the join builder remakes it after #1235 merges."
+- Issue #1026 suggestion 4, the Dart lints: Later — coordinator — they belong in flutter_skill_lints, its own repository; the coordinator's reply accepted point 4
+- Common brief, hook cost: In scope — Logic: hook work reads "counts head <= base: yes" for each entry
+
+## Repository context
+
+Owners: `.hooks/ui_exempt.py` (`exemption`, the kinds of non-screen code; the new `image_parts`); `.hooks/ui_whole.py` (`ui_findings_whole` and `file_findings`, the whole-project pass); `.hooks/whole_project.py` (`first_ui_file`); `.hooks/ui_flash.py` (`FRAME_LOG_JS`); `.hooks/ui_measure.py` (`MEASURE_SCRIPT`); `.hooks/look_facts.py` (`measured_text`); `.hooks/comments.py` (`ui_source_check`, the quick check of HE-UI-SOURCE); new `.hooks/flutter_renderer.py` (the Impeller opt-out read); `.agents/skills/codebase-design/references/ui.md`; `.agents/skills/he/references/ui-source.md`.
+Same cause: the image exemption reads one file, as the PDF part did before #1082 part 1; `pdf_scripts` and `local_pdf_part` are the model. The frame log's `seesMedia` and the measure scripts read the light DOM only; the page-open check in `ui_requests.py` already counts a custom element as content, so it passes a Flutter page.
+Single source: the image import forms → `ui_exempt.IMAGE_MODULE` and `import_forms`; the module path forms → `ui_exempt.module_files`; the test path test → `plans._is_test`.
+
+## Decisions + authorization
+
+Blockers: None
+Decision: an image card is found once for each whole-project scan, like `pdf_scripts`; with no `ImageResponse` in any held text it does no work.
+Decision: a canvas app is a page whose judged root has no text, whose visible media are all canvases, and whose largest canvas covers half the viewport or more; open shadow roots one level down are read for media only when the root has no text and no light-DOM media.
+Decision: the Impeller read runs in `ui_source_check`, on the head text of changed files named `AndroidManifest.xml` or `Info.plist`, or ending `.cc` or `.cpp`, and only when the file holds the setting's name.
+Handoff: Approval
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+Hosts: N/A — no host-specific step; the checks run the same under Claude Code and Codex.
+
+## Acceptance + steps
+
+- [ ] Regression: a local module that only image code imports, one relative import away, gets no style prop, box or token-valued typed-value finding → `tests/test_ui_exempt_server_image.py::test_a_card_that_only_image_code_imports_is_image_code`
+- [ ] A module that a screen also imports, a module two imports away and a module behind a path alias stay judged; a test that imports the module does not count → `tests/test_ui_exempt_server_image.py::test_a_card_that_a_screen_imports_is_still_judged`
+- [ ] Route handlers and image code keep the email rule for typed values → `tests/test_ui_exempt_server_image.py::test_server_and_image_code_keep_token_values_only`
+- [ ] Rule text: ui.md names route handlers, image code and image cards with the rules they skip → N/A — rule text; Writing Great Skills Reader pass, `tests/test_skill_links.py` and `biome ci .agents/skills`
+- [ ] Regression: a page whose only content is a canvas in an open shadow root of `flt-glass-pane` is not blank-main → `tests/test_ui_flash_guards.py::test_a_canvas_app_is_not_blank_and_its_frame_checks_are_not_checked`
+- [ ] A page whose only content is one canvas over half the viewport or more marks its record, and the look facts say that the frame checks were not checked for a canvas app → `tests/test_ui_flash_guards.py::test_a_canvas_app_is_not_blank_and_its_frame_checks_are_not_checked`
+- [ ] Regression: the quick check fails a changed `AndroidManifest.xml` with `io.flutter.embedding.android.EnableImpeller` false, an `Info.plist` with `FLTEnableImpeller` false, a Linux runner that calls `fl_dart_project_set_enable_impeller` with `FALSE` and a Windows runner with `ImpellerSwitch::Disabled` → `tests/test_flutter_renderer.py::test_a_changed_platform_file_that_turns_impeller_off_fails`
+- [ ] The value true, an opt-out inside a comment and an unchanged platform file pass; only the changed platform files are read → `tests/test_flutter_renderer.py::test_impeller_left_on_passes`
+- [ ] Rule text: ui-source.md names the Impeller opt-outs that the quick check fails → N/A — rule text; Writing Great Skills Reader pass, `tests/test_skill_links.py` and `biome ci .agents/skills`
+- [ ] Logic: hook work reads "counts head <= base: yes" for each entry → N/A — measured with `hook_work.py --base origin/develop`, recorded in Verification
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Pending
+Execution: one builder in this worktree, branch `feature/ui-source-screens` from `origin/develop` c6239c58c; plan rows, then failing tests, then the fixes; review through `challenge`; Complete with `--base origin/develop`; one PR into develop.
+
+## Risks + recovery
+
+- A screen file that only image code imports by mistake loses its screen checks; it still gets typed-value checks against tokens. Recovery: revert the image-card commit.
+- A web page that draws one large canvas and no text is no longer judged for blank frames; its record says so, so the look does not read it as a pass. Recovery: revert the canvas commit.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — check logic; the canvas test runs the real browser measure.
+Real service: N/A — no service call.
+AI calls: N/A — no AI or paid-media call.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
