@@ -98,6 +98,7 @@ def repository_root(path: Path) -> Path | None:
 
 
 def scanned_by(path: Path, root: Path) -> tuple[Path, list[str]] | None:
+    """The folder and the words of the jscpd gate that wrote the report; an option value among them names no file, so it never matches a copy."""
     config = json.loads((root / "hard-eng.gates.json").read_text())
     for group in config["packages"]:
         folder = root / group["path"]
@@ -109,12 +110,8 @@ def scanned_by(path: Path, root: Path) -> tuple[Path, list[str]] | None:
                 and report
                 and (folder / report["path"]).resolve() == path.resolve()
             ):
-                scanned = command[1:]
-                end = next(
-                    (i for i, argument in enumerate(scanned) if argument[:1] == "-"),
-                    len(scanned),
-                )
-                return folder, scanned[:end]
+                words = command[1:]
+                return folder, [word for word in words if word[:1] != "-"]
     return None
 
 
