@@ -168,13 +168,14 @@ def screen_style_findings(
     exempt_files: set[str],
 ) -> list[str]:
     """Screens inside `ui_paths` and outside `ui_library` hold no styling of their own."""
-    from ui_held import (
+    from ui_raw import STYLE_SUFFIXES
+    from ui_whole import (
+        code_lines,
         held_class_findings,
         imported_class_strings,
+        inside,
         library_class_exports,
     )
-    from ui_raw import STYLE_SUFFIXES
-    from ui_whole import code_lines, inside
 
     allowed_classes = exposed_layout_classes(texts, library)
     exports = library_class_exports(texts, library, allowed_classes)
