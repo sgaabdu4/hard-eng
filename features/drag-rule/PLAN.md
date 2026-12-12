@@ -79,7 +79,7 @@ Decision: rule text = three Drag rows in the Standard patterns table of `ux.md`;
 - [x] Logic: Each broken drag rule is a fault in the judge; a clean drag and an edge-zone scroll are not → `tests/test_ui_drag_probe.py::test_each_broken_rule_is_a_fault`, `tests/test_ui_drag_probe.py::test_a_drag_that_keeps_every_rule_passes`, `tests/test_ui_drag_probe.py::test_scrolling_in_the_edge_zone_is_no_page_jump`
 - [x] Logic: The real broken drag commit is refused → N/A — the commit is in a private project, so no test may hold it: the quick check on its changed files refuses its two hand-written pointer handler lines and a `touch-action` line
 - [ ] Logic: No added hook work → N/A — measured, not tested: `hook_work.py` gives one verdict line per hook entry, each "counts head <= base: yes"
-- [x] Logic: No false finding in installed projects → N/A — the projects are private, so no test may hold them: a read-only scan of 34 installed projects gives 0 findings over 1,984 marked files and 10 real draggable items
+- [x] Logic: No false finding in installed projects → N/A — the projects are private, so no test may hold them: a read-only scan of 34 installed projects gives 0 findings over 1,984 marked files and 10 real draggable items; a replay of the last 150 commits of each (1,839 UI commits, 188 with a drag mark) gives 0 drag refusals, and 33 commits that need a video, each one a real animation (Framer Motion, animation classes, `@keyframes`, Flutter animated widgets) after the first replay's 3 false hits (screen text with "swipe", `animation: none`, an `animation` parameter) were fixed with their own failing cases
 
 ## Baseline + execution
 
