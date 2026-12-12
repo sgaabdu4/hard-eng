@@ -44,6 +44,7 @@ from scan_findings import (
     jscpd_findings,
     performance_budget_findings,
     performance_xcode_findings,
+    read_error,
     semgrep_findings,
     tool_error,
     trivy_findings,
@@ -803,6 +804,8 @@ def scanner_result(
             )
         if not lines and gate.get("report", {}).get("stdout") is True:
             print(f"{gate['name']}: {tool_error(path, directory)}")
+        elif not lines and (problem := read_error(path, directory)):
+            print(f"{gate['name']}: {problem}")
     return False
 
 
