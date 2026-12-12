@@ -100,6 +100,10 @@ CASES = {
         link_rows(PLAIN_LINK).replace("href='/item", "href='#/item"),
         1,
     ),
+    "rows-are-plain-links-to-a-query-of-the-same-page": (
+        link_rows(PLAIN_LINK).replace("href='/item", "href='?order="),
+        1,
+    ),
     "rows-are-plain-links-to-fragments-of-the-page": (
         link_rows(PLAIN_LINK).replace("href='/item", "href='#item"),
         0,
@@ -177,10 +181,19 @@ def test_the_finding_names_the_row_and_what_it_opens(
     assert finding["opens"] == "#pane"
 
 
+@pytest.mark.parametrize(
+    "href",
+    [
+        "/item?sig=hunter2&x=",
+        "/item#access_token=hunter2&x=",
+        "mailto:hunter2@example.com?x=",
+    ],
+    ids=["query", "fragment", "mail-address"],
+)
 def test_a_row_link_names_no_query_or_fragment_in_the_record(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, href: str
 ) -> None:
-    body = link_rows(PLAIN_LINK).replace("href='/item", "href='/item?sig=hunter2&x=")
+    body = link_rows(PLAIN_LINK).replace("href='/item", f"href='{href}")
     counts(tmp_path, site, browser, body)
     text = (tmp_path / ".hard-eng/browser/rows-1280.json").read_text()
     assert "row-cue" in text and "hunter2" not in text
