@@ -81,6 +81,7 @@ Execution: one builder; failing tests first, then the rule, then the rule row an
 - Review declined: tests/agent_rule_cases.py:61 the rule read may come after the spec is written :: every rule case reads the pooled tool results through `missing_rules`; the earlier base run failed only on the read
 - Review declined: tests/agent_rule_cases.py:32 tests/agent_checks.py:534 `rule_failures` copies `missing_rule_failures` :: `agent_checks` imports `agent_rule_cases`, so an import back is circular
 - Review declined: tests/agent_checks.py:787 tests/agent_rule_cases.py:64 the `RULE_CASES` tuple is a second way to list a case :: `tests/agent_checks.py` holds 998 lines, and an inline case passes the 1000-line limit
+- Review declined: tests/agent_rule_cases.py:57 in a spec with no semicolons, `ALERT_CHECK` can run from a `beforeEach` assertion into a later test title that holds the alert text :: the judge grades one agent-written spec for one prompt; that layout needs a second test whose title repeats the alert text, which no run has written; the earlier runs wrote one test with semicolons
 - Review declined: tests/test_real_clock_messages.py:10 the Clock + zone case is outside #924 :: one parametrize row keeps the other cited row honest at no cost
 - A UI library name inside a string after `from` or `import` makes a test count as a UI test. This repository has 0 hits from it.
 - Recovery: revert the rule commits.
