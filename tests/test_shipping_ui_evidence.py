@@ -276,8 +276,11 @@ _ASSET = "https://github.com/user-attachments/assets/{}"
         ("Pictures to follow.", "no `Before:` picture"),
         (f"After: ![a]({_ASSET.format('one')})", "no `Before:` picture"),
         (
-            f"Before: ![a]({_ASSET.format('one')})\nBefore: ![b]({_ASSET.format('two')})\n"
-            f"After: ![c]({_ASSET.format('three')})",
+            (
+                f"Before: ![a]({_ASSET.format('one')})\n"
+                f"Before: ![b]({_ASSET.format('two')})\n"
+                f"After: ![c]({_ASSET.format('three')})"
+            ),
             "differ in number (2 and 1)",
         ),
         (

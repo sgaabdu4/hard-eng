@@ -87,8 +87,10 @@ def _resolve_gitlab_urls(
     return resolved
 
 
-def _local_pictures(body: str, folder: Path) -> tuple[list[str], list[str]]:
+def _local_pictures(body: str, folder: Path | None) -> tuple[list[str], list[str]]:
     """The labelled local picture paths of a body that is not sent yet, read from the folder of the body file; ValueError names the first file that does not exist."""
+    if folder is None:
+        return [], []
     found: list[list[str]] = []
     for pattern in (_LOCAL_BEFORE, _LOCAL_AFTER):
         paths = [str(folder / link) for link in pattern.findall(body)]
@@ -136,7 +138,7 @@ def attachment_urls(
                 "Unchanged UI requires one comparison note and no Before/After attachments"
             )
         return []
-    own_before, own_after = _local_pictures(body, local) if local is not None else ([], [])
+    own_before, own_after = _local_pictures(body, local)
     if gitlab_host is not None:
         before = _resolve_gitlab_urls(
             _GL_BEFORE.findall(body) + _GL_RAW_BEFORE.findall(body),
