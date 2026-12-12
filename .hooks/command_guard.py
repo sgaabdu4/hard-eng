@@ -404,8 +404,23 @@ def short_flag(word: str, letters: str) -> bool:
     return False
 
 
+def flag_values(words: list[str]) -> list[str]:
+    """The words with each field or body value that is attached to its flag split off."""
+    split: list[str] = []
+    for word in words:
+        head, sep, tail = word.partition("=")
+        if sep and head in ("--field", "--raw-field", "--body"):
+            split += [head, tail]
+        elif word[:2] in ("-f", "-F", "-b") and len(word) > 2:
+            split += [word[:2], word[2:]]
+        else:
+            split.append(word)
+    return split
+
+
 def inline_body(words: list[str]) -> bool:
     """Whether a `gh` comment write sets its body in shell text, not from a file."""
+    words = flag_values(words)
     if "api" in words:
         from itertools import pairwise
 
@@ -415,9 +430,7 @@ def inline_body(words: list[str]) -> bool:
             and not (flag in ("-F", "--field") and value.startswith("body=@"))
             for flag, value in pairwise(words)
         )
-    return "comment" in words and any(
-        w in ("--body", "-b") or w.startswith("--body=") for w in words
-    )
+    return "comment" in words and any(w in ("--body", "-b") for w in words)
 
 
 def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | None:
