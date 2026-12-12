@@ -443,12 +443,15 @@ def verify_stage_files_and_checks(
     ):
         raise ShippingError(problem)
     files = delivered_files(root, pull, identity, policy, plan, stage)
-    found = route(root, pull, policy["base"])
-    if policy["ui_paths"] and found != "release":
+    if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":
         _ui_evidence(root, pull, files, policy, plan, merged_sha)
     _stage_checks(root, repository, revision, policy, stage, pull.base_ref, remote)
-    if stage == "ready" and found == "hotfix" and pull.default_branch:
-        hotfix_join(root, policy["base"], pull.default_branch)
+    if (
+        stage == "ready"
+        and pull.base_ref == pull.default_branch
+        and route(root, pull, policy["base"]) == "hotfix"
+    ):
+        hotfix_join(root, policy["base"], pull.base_ref, remote)
 
 
 PLAN_PROBLEM = 3
@@ -456,7 +459,10 @@ JUDGE = (
     "import sys\n"
     "sys.path.insert(0, sys.argv[1])\n"
     "from pathlib import Path\n"
+    "import branch_cache\n"
     "from change_size import judged_stage\n"
+    "branch_cache.passed = lambda key: False\n"
+    "branch_cache.remember = lambda key: None\n"
     "try:\n"
     "    judged_stage(Path.cwd(), sys.argv[2], None, quick=False)\n"
     "except ValueError as error:\n"
@@ -465,11 +471,11 @@ JUDGE = (
 )
 
 
-def _tree(root: Path, ours: str, theirs: str, *options: str) -> list[str]:
+def _merged(root: Path, ours: str, theirs: str) -> list[str]:
     """The merged tree, then the files that conflict, made without the checkout or the shared rerere cache."""
     found = subprocess.run(
         ["git", "-c", "rerere.enabled=false", "merge-tree", "--write-tree"]
-        + ["--name-only", "--no-messages", *options, ours, theirs],
+        + ["--name-only", "--no-messages", ours, theirs],
         cwd=root,
         capture_output=True,
         text=True,
@@ -480,48 +486,39 @@ def _tree(root: Path, ours: str, theirs: str, *options: str) -> list[str]:
     return found.stdout.splitlines()
 
 
-def _joined(root: Path, ours: str, theirs: str) -> tuple[str, list[str]]:
-    """A commit of the merge and its conflicted files; a conflicting part keeps `ours`, since the join ports the change and markers would count as changed lines."""
-    from shipping import git
-
-    tree, *conflicts = _tree(root, ours, theirs)
-    if conflicts:
-        tree = _tree(root, ours, theirs, "-X", "ours")[0]
-    joined = git(root, "commit-tree", tree, "-p", ours, "-p", theirs, "-m", "trial")
-    return joined.strip(), list(dict.fromkeys(conflicts))
-
-
-def hotfix_join(root: Path, base: str, default: str) -> None:
-    """#1221: a hotfix into the default branch meets the base branch's own plan rules on a trial join of the base, the default branch and the head; a conflict is only named, since the join ports it."""
+def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
+    """#1221: the base branch's own plan check, with no stored pass, judges the hotfix's checkout from its branch point; a file that the hotfix conflicts with in a trial join is only named, since the join ports it."""
     from ship_actions import snapshot
-    from shipping import git
+    from shipping import _fetch_remote_base, git
 
-    refs = [f"refs/remotes/origin/{name}" for name in (base, default)]
-    specs = [f"refs/heads/{name}:{ref}" for name, ref in zip((base, default), refs)]
-    git(root, "fetch", "--no-tags", "origin", *specs)
-    landed, _ = _joined(root, *refs)
-    trial, conflicts = _joined(root, landed, "HEAD")
-    if conflicts:
+    develop = _fetch_remote_base(root, base, remote)
+    main = _fetch_remote_base(root, default, remote)
+    tree = _merged(root, develop, main)[0]
+    landed = git(root, "commit-tree", tree, "-p", develop, "-p", main, "-m", "trial")
+    if conflicts := list(dict.fromkeys(_merged(root, landed.strip(), "HEAD")[1:])):
         print(
             f"Hard Eng: this hotfix conflicts with {base} in {', '.join(conflicts)}; "
             "port the change there in the join."
         )
-    with snapshot(root, trial, dict(os.environ), prepare=False) as checkout:
+    point = git(root, "merge-base", "HEAD", main).strip()
+    with snapshot(root, develop, dict(os.environ), prepare=False) as checkout:
         hooks = checkout / ".hooks"
         if not (hooks / "change_size.py").is_file():
-            return
+            raise ShippingError(
+                f"{base} holds no Hard Eng plan check, so this hotfix cannot meet its plan rules"
+            )
         judged = subprocess.run(
-            [sys.executable, "-c", JUDGE, str(hooks), landed],
-            cwd=checkout,
+            [sys.executable, "-c", JUDGE, str(hooks), point],
+            cwd=root,
             capture_output=True,
             text=True,
             check=False,
         )
     if judged.returncode == PLAN_PROBLEM:
         raise ShippingError(
-            f"this hotfix fails {base}'s plan rules on a trial join: {judged.stdout.strip()}"
+            f"this hotfix fails {base}'s plan rules: {judged.stdout.strip()}"
         )
     if judged.returncode:
         raise ShippingError(
-            f"a trial join could not judge this hotfix with {base}'s plan rules: {judged.stderr.strip()}"
+            f"{base}'s plan check could not run on this hotfix; {base} and {default} hold different Hard Eng versions: {judged.stderr.strip()}"
         )
