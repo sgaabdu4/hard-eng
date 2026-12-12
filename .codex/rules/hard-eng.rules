@@ -175,22 +175,22 @@ prefix_rule(
     justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
 )
 prefix_rule(
-    pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "add", ["-A", "--all", "."]],
+    pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "add", ["-A", "--all", ".", "./", "-u", "--update"]],
     decision = "forbidden",
     justification = "Stage named paths: git add <paths>.",
 )
 prefix_rule(
-    pattern = [["env", "command", "xargs", "exec"], ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "add", ["-A", "--all", "."]],
+    pattern = [["env", "command", "xargs", "exec"], ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "add", ["-A", "--all", ".", "./", "-u", "--update"]],
     decision = "forbidden",
     justification = "Stage named paths: git add <paths>.",
 )
 prefix_rule(
-    pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "commit", ["-a", "-am"]],
+    pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "commit", ["-a", "-am", "--all"]],
     decision = "forbidden",
     justification = "Stage named paths: git add <paths>.",
 )
 prefix_rule(
-    pattern = [["env", "command", "xargs", "exec"], ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "commit", ["-a", "-am"]],
+    pattern = [["env", "command", "xargs", "exec"], ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "commit", ["-a", "-am", "--all"]],
     decision = "forbidden",
     justification = "Stage named paths: git add <paths>.",
 )
