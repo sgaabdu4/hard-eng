@@ -97,7 +97,7 @@ def quick_groups(
         {
             **group,
             "checks": [
-                without_coverage(gate) if static else gate
+                without_coverage(gate, root / group["path"]) if static else gate
                 for gate in group["checks"]
                 if gate.get("role") in roles
                 or (
