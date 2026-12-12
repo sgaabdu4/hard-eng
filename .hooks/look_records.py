@@ -770,6 +770,13 @@ def measure_verdict(
     where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
     texts = b"".join(path.read_bytes() for path in sorted(path for path, _ in found))
     shown = f"{where} (record {sha256(texts)[:12]})"
+    if canvas := [
+        str(record["image"])
+        for _, record in found
+        if isinstance(values := record.get("measured"), dict)
+        and values.get("canvas_app") is True
+    ]:
+        shown += f"; frame checks not checked: canvas app in {', '.join(canvas)}"
     if not flagged:
         return "Pass", f"0 findings at {shown}"
     count = sum(len(cast(list[object], record["findings"])) for record in flagged)
