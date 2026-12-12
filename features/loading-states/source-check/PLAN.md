@@ -79,7 +79,7 @@ Evidence: Pending
 E2E: N/A — no user journey; the checks run as Python functions over fixture files.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) The read-only run on installed projects found false findings: compound and negated conditions, `hasPending` names, `pending.prop` reads, a `filter === "pending"` value, a value span read as a shape, a value ternary inside a list and a spinner inside a button part → `tests/test_ui_loading.py::test_review_forms` and `tests/test_ui_loading.py::test_action_states_and_other_fallbacks_are_no_loading_branch`; the run before each PR is the step that found them (Risks row). (2) The first test fixtures copied strings from installed projects → the publication privacy step of `.agents/skills/he-ship/references/checks.md#publication-privacy`; the fixtures now use invented strings and the old commits were squashed. (3) The second and closing independent reviews found missed forms → `tests/test_ui_loading.py::test_review_forms`; the owner is Code Review's review method, which found them. (4) ruff ISC004, a pyrefly bad return and an untyped empty list failed on the changed files → None — the static gates caught each before its commit. (5) A new test's first red run expected one finding where the case also hid the title → None — the red run showed it and the expectation names both findings.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
