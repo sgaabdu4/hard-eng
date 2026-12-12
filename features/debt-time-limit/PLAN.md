@@ -1,32 +1,35 @@
 # A gate that stops at its time limit records no debt
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
-When a gate stops at its time limit during `adopt` or an update, the debt step records the gate's own progress text as old findings, and the next CI check fails HE-DEBT-SHRINK-ONLY (#1195). Now a gate that stops at its limit is not judged: a first `adopt` writes no record and names the gate, and a record that exists keeps that gate's lines unchanged. A gate beside it that fails with a real finding is still judged. Side note of #1195: two Semgrep packs with the same pinned rules no longer pass one rules file twice. Non-goals: reading debt only from a findings report for every tool; an automatic retry of a stopped gate.
+When a gate stops at its time limit during `adopt` or an update, the debt step records the gate's own progress text as old findings, and the next CI check fails HE-DEBT-SHRINK-ONLY (#1195). Now `adopt` and `adopt --update` write nothing when a gate stopped at its limit: they fail and name the gate, the run prints the step to run that gate alone, and `hard-eng.debt.json` stays as it was, whether or not a record exists. Side note of #1195: two Semgrep packs with the same pinned rules no longer pass one rules file twice. Non-goals: reading debt only from a findings report for every tool; an automatic retry of a stopped gate; other exits that are not findings (Later row below).
 Journeys: N/A — no product user journey; this is an agent tool command.
 
 ## Sources + coverage
 
 Sources: hard-eng issue #1195, read in full; the coordinator's message that queued #1195 after #1181, read in full; the coordinator's rule while the Mac is busy, "a gate that stops at its time limit is not a finding; rerun that gate alone, and never commit hard-eng.debt.json after a time-limit stop", read in full.
-Reviewer: Pending — the coordinator starts the second reader at the plan's first commit.
+Reviewer: second reader (Opus), started with only #1195, the two coordinator messages and this plan — 13 findings, all repaired: rows for the Problem, "or exits for any reason other than its findings", "rerun that gate alone" and the merge target; the Proposal now says why `adopt` refuses to write instead of keeping the stopped gate's lines in a rewritten record; the overclaims "is still recorded", "counted change" and "which suggestion 1 covers" are gone; the unsourced "No real finding is lost" row is gone; the never-commit rule now maps to an unchanged file; Same cause names the side note's cause, the other exits and the `@related` key; a test for `--update` was added.
 Deliverables: None
 
+- #1195 Problem, "the debt step records the gate's own progress output as old findings": In scope — A gate that stops at its time limit adds no line to hard-eng.debt.json
 - #1195 suggestion 1, "A gate that stops at its limit ... records no debt": In scope — A gate that stops at its time limit adds no line to hard-eng.debt.json
-- #1195 suggestion 1, "The update or adopt fails with the timeout line, or retries that gate once, as the normal check does": Proposal — a first `adopt` fails before it writes and names the stopped gate, after the run's own line with the step to run that gate alone; a record that exists keeps the gate's lines unchanged; no automatic retry, since the normal check does not retry a stopped gate either; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
-- #1195 suggestion 2, "Debt is read only from the gate's findings output (for Semgrep, the JSON report), never from its console text": Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); it changes how the debt of every tool is read, while a full run prints the same console lines each time, so only a run cut short differs, which suggestion 1 covers
+- #1195 suggestion 1, "or exits for any reason other than its findings": Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); a run stopped by a signal raises `KeyboardInterrupt` before anything is recorded (`.hooks/process_group.py:107`), and a gate that cannot start is refused at a first adopt already (`tests/test_debt.py:168`); a tool that crashes and prints a trace is the change of suggestion 2
+- #1195 suggestion 1, "The update or adopt fails with the timeout line, or retries that gate once, as the normal check does": Proposal — `adopt` and `adopt --update` fail before they write whenever a gate stopped at its limit, with or without a record, and name the gate after the run's own "stopped at its limit; run it alone" line; a record is not rewritten with the stopped gate's old lines kept, because a rewritten file is a change to commit, which the coordinator's rule forbids after a stop; no automatic retry, since the normal check does not retry a gate that stops at its limit either (its only retry is Semgrep's own per-file retry); yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- #1195 suggestion 2, "Debt is read only from the gate's findings output (for Semgrep, the JSON report), never from its console text": Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); it changes how the debt of every tool is read; this change stops only the case the issue saw, a gate cut at its limit
 - #1195 suggestion 3, "A test: a timed-out security gate adds no entry to hard-eng.debt.json": In scope — A gate that stops at its time limit adds no line to hard-eng.debt.json
 - #1195 side note, "the same `--config` pack path is passed twice in one Semgrep command line": In scope — A Semgrep command that names two packs with the same rules passes their rules file once
-- Coordinator rule, "a gate that stops at its time limit is not a finding": In scope — A counted change whose gate stops at its time limit keeps that gate's recorded lines unchanged
-- Coordinator rule, "never commit hard-eng.debt.json after a time-limit stop": In scope — A gate that stops at its time limit adds no line to hard-eng.debt.json
-- No real finding is lost beside a stopped gate: In scope — A gate that fails with a real finding beside a stopped gate is still recorded
+- Coordinator rule, "a gate that stops at its time limit is not a finding": In scope — A gate that stops at its time limit adds no line to hard-eng.debt.json
+- Coordinator rule, "rerun that gate alone": In scope — A first adopt with a stopped gate fails, names the gate and prints the step to run it alone
+- Coordinator rule, "never commit hard-eng.debt.json after a time-limit stop": In scope — A record stays byte for byte as it was when a gate stops at its time limit
+- Coordinator, "Do not merge or watch the PR": Proposal — `Delivery target: Merge` stays, and the coordinator merges, as for #1181; this builder opens the PR and does not watch or merge it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 
 ## Repository context
 
-Owners: `.hooks/gate_times.py` owns `STOPPED_AT_LIMIT`, the gates that stopped at their limit in this run; `.hooks/debt.py` `unjudged` and `held` decide which failed gates are not judged and keep their lines; `.hooks/semgrep_packs.py` `pinned_packs` builds the Semgrep command.
-Same cause: `run_limited_gate` in `.hooks/gate_runner.py` keeps the gate log in its `finally`, so a gate cut at its limit leaves its progress text in `OUTPUTS`, and `settle_gate_time` marks it failed; `debt.recorded_gates` then read that text as findings. `unjudged` already refused a Semgrep scan that was not made in full, and `held` kept the old lines only for that case, so the fix joins the time-limit stop to both. `debt.judge` reads `unjudged` too, so a normal check of a gate with debt keeps the stop as a failure. The `updated_debt` docstring said `adopt` has no time limit, but `adopt` passes `gate_budget` to `run_gates`.
-Single source: whether a gate stopped at its limit is read from `gate_times.STOPPED_AT_LIMIT` through one helper beside it; nothing is copied.
+Owners: `.hooks/gate_times.py` owns `STOPPED_AT_LIMIT`, the gates that stopped at their limit in this run, and `stopped`, which reads it for one gate; `.hooks/debt.py` `unjudged` decides which failed gates are not judged, and `record` refuses to write; `.hooks/semgrep_packs.py` `pinned_packs` builds the Semgrep command.
+Same cause: `run_limited_gate` in `.hooks/gate_runner.py` keeps the gate log in its `finally`, so a gate cut at its limit leaves its progress text in `OUTPUTS`, and `settle_gate_time` marks it failed; `debt.recorded_gates` then read that text as findings. `unjudged` now names the stop, so the gate is refused; `record` already refused a first adopt with a refused gate, and now refuses with a record too when a refused gate stopped. In a normal check `debt.judge` reads `unjudged`, so a gate with debt keeps the stop as a failure; a related check's key ends in `@related`, and `settle_gate_time` keeps that failure. Other exits that are not findings are the Later row. Side note cause: a built rules file is named by its pinned hash, so two packs with the same rules gave one path twice, as the log in the issue shows. The `updated_debt` docstring said `adopt` has no time limit, but `adopt` passes `gate_budget` to `run_gates`.
+Single source: whether a gate stopped is read only from `gate_times.STOPPED_AT_LIMIT`, by `gate_times.stopped` for one gate and by `record` for the refused gates; nothing is copied.
 
 ## Decisions + authorization
 
@@ -36,20 +39,20 @@ Authority: Autonomous — the coordinator's message: "After #1181 is pushed, tak
 
 ## Acceptance + steps
 
-- [ ] A gate that stops at its time limit adds no line to hard-eng.debt.json → `tests/test_debt_time_limit.py`
-- [ ] A counted change whose gate stops at its time limit keeps that gate's recorded lines unchanged → `tests/test_debt_time_limit.py`
-- [ ] A gate that fails with a real finding beside a stopped gate is still recorded → `tests/test_debt_time_limit.py`
-- [ ] A Semgrep command that names two packs with the same rules passes their rules file once → `tests/test_semgrep_packs.py`
+- [x] A gate that stops at its time limit adds no line to hard-eng.debt.json → `tests/test_debt_time_limit.py::test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit`
+- [x] A first adopt with a stopped gate fails, names the gate and prints the step to run it alone → `tests/test_debt_time_limit.py::test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit`
+- [x] A record stays byte for byte as it was when a gate stops at its time limit, with and without `--update` → `tests/test_debt_time_limit.py::test_a_record_stays_as_it_is_when_a_gate_stops_at_its_limit`
+- [x] A Semgrep command that names two packs with the same rules passes their rules file once → `tests/test_semgrep_packs.py::test_two_packs_with_the_same_rules_pass_their_rules_file_once`
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
-Execution: one builder; plan, then each failing test, then its fix.
+Result: Passed
+Evidence: The new tests at the test commits, run against develop 6e3f195a8's hooks: 4 failed on behavior (`adopt` returned 0; `record` returned 0 and rewrote the record, with and without `--update`; `--config` appeared 2 times) and the 13 other pack tests passed.
+Execution: one builder; plan, then each failing test, then its fix; the coordinator's second reader read the plan; the code review runs through `challenge`.
 
 ## Risks + recovery
 
-A first `adopt` on a loaded machine now fails where it wrote a wrong record before; the run names the gate and the step to run it alone. Recovery: revert the commits; no change keeps stored state.
+An `adopt` or update on a loaded machine now fails where it wrote a wrong record before, and a real finding of another gate in that run waits for the next run too; the run names the gate and the step to run it alone. Recovery: revert the commits; no change keeps stored state.
 
 ## ux_reference
 
@@ -57,12 +60,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red then green: the 4 new tests failed against develop's hooks and pass on this branch. Focused run with the tests gate's xdist workers: the `test_debt*` files, gate cache, gate timeouts, gate limits, Semgrep packs, Semgrep rule check, proven copy, shards, shard workflow and basic mode — 564 passed. Ruff, pyrefly and the Semgrep performance rules on the changed hook files: clean.
 E2E: N/A — agent tool command with no user journey.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) The first fix kept a stopped gate's lines in a rewritten record; the second reader showed that a rewritten file is still a change to commit after a stop, so `record` now refuses to write. Check a fix against each rule in the sources, not only against the issue's test. (2) A test left a gate in the module's stop set and changed the next test; an autouse fixture now resets it. (3) A plain `uv run pytest` lacks the xdist plugin that the tests gate adds, so a shard test failed on `-n`; run focused tests with the gate's `--with` plugins. Escaped bug (HE Learn): the tests gate had no case of `adopt` with a gate cut at its limit; the new tests fail on develop and now guard it.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
