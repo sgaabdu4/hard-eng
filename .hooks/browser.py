@@ -544,7 +544,13 @@ def measure_page(
 
 
 def shoot_page(
-    tool: str, root: Path, session: str, rings: list[str], name: str, width: int
+    tool: str,
+    root: Path,
+    session: str,
+    rings: list[str],
+    name: str,
+    width: int,
+    settle_limit: bool = False,
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record."""
     from browser_notes import pointer_held, session_actions
@@ -591,6 +597,7 @@ def shoot_page(
             image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
             viewport_height=int(viewport_height),
             steps=steps,
+            settle_limit=settle_limit,
         )
     except ValueError:
         forget([image])
@@ -625,11 +632,60 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
     ]
     for step in steps:
         require(run_tool(tool, folder, args.session, *step))
-    require(
+    reply = require(
         run_tool(tool, folder, args.session, "eval", "--stdin", text=settle_script())
     )
+    status, blank, landed, limited = json.loads(json.loads(reply))
+    if status >= 400:
+        raise ValueError(
+            f"the page answered HTTP {status} at width {width}, so no image was kept"
+        )
+    if blank:
+        raise ValueError(
+            f"the page is blank at width {width}: it shows no text and draws nothing, "
+            "so no image was kept"
+        )
+    if args.state:
+        refuse_sign_in_page(root, args, str(landed), width)
+    if limited:
+        print(
+            f"browser: the page was still busy when the settle limit ended at width {width}; "
+            "its record marks it",
+            file=sys.stderr,
+        )
     pointer_file(folder, args.session).unlink(missing_ok=True)
-    return shoot_page(tool, root, args.session, args.ring, args.name, width)
+    return shoot_page(
+        tool, root, args.session, args.ring, args.name, width, settle_limit=limited
+    )
+
+
+def refuse_sign_in_page(
+    root: Path, args: argparse.Namespace, landed: str, width: int
+) -> None:
+    """With a saved sign-in, landing on its role's sign-in page means the sign-in no longer works; `signin` names the state file after its role, and only the origin and path are compared, since a redirect adds a query."""
+    from urllib.parse import urlsplit
+
+    role = Path(args.state).stem
+    try:
+        text = (root / "hard-eng.gates.json").read_text()
+    except OSError:
+        return
+    login = (
+        browser_roles(parse_config(text, require_impact_review=False))
+        .get(role, {})
+        .get("url")
+    )
+
+    def place(url: str) -> tuple[str, str, str]:
+        parts = urlsplit(url)
+        return parts.scheme, parts.netloc, parts.path.rstrip("/")
+
+    if login and place(landed) == place(login) != place(args.url):
+        raise ValueError(
+            f"the page went to the {role} sign-in page {login} at width {width}: "
+            f"the saved sign-in no longer works; run `hard-eng.py browser signin {role}` "
+            "again, so no image was kept"
+        )
 
 
 def forget(images: list[Path]) -> None:
