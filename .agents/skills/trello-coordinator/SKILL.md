@@ -43,4 +43,4 @@ flowchart LR
 - Product rule first: before agreeing to a change, find the app rule and its reason. Works as designed → reply with the rule, the reason, what they can do instead and who decides; change logic only on the owner's yes. Declined stays declined unless the owner reverses it.
 - Confused person or too many steps = app defect → [simplify loop](references/run.md#simplify), never only an answer.
 - Cards hold no apologies, secrets, client data, server names, paths or other projects; facts, cause and next step only.
-- Testing = whole card built, live and proven by images that show the change itself.
+- Testing = whole card built, live and proven by images that show the change itself. A drag, swipe or animation needs a video (`.mp4` or `.webm`) of it moving on the test site.
