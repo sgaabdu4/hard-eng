@@ -34,6 +34,7 @@ Hosts: ship runs in every host.
 - [ ] A hotfix whose plan fails develop's plan rules is refused at ship ready with the plan's problem → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, in `.hooks/ship_scope.py`
 - [ ] A hotfix whose file conflicts with develop passes ship ready and prints the conflicted file → `tests/test_hotfix_join.py::test_a_hotfix_that_meets_the_base_branch_plan_rules_passes_and_names_a_conflict`, for a code file and for a test file that both branches add to
 - [ ] A develop branch with no Hard Eng plan check refuses the hotfix → `tests/test_hotfix_join.py::test_a_base_branch_with_no_plan_check_refuses_the_hotfix`
+- [ ] An earlier hotfix plan that waits for its join does not refuse this hotfix → `tests/test_hotfix_join.py::test_an_earlier_hotfix_that_waits_for_its_join_does_not_refuse_this_one`
 - [ ] Regression: a hotfix plan with no Regression row passes ship ready and fails only in the join → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, fixed in `.hooks/ship_scope.py`
 
 ## Baseline + execution
@@ -48,6 +49,8 @@ Execution: one builder on `fix/hotfix-develop-rules` beside #1237, in its own wo
 - Develop's code reads the default branch's reference files, such as the UX rule labels, from the hotfix checkout; a rule that needs a reference file only develop holds judges with the default branch's copy until the join.
 
 Review fixed: round 1 of the trial-tree design, .hooks/ship_scope.py:449 the trial loaded the hotfix's own validator, .hooks/ship_scope.py:450 a missing validator passed, .hooks/ship_scope.py:400 an earlier hotfix's plan came into scope, .hooks/ship_scope.py:428 `-X ours` left modify/delete conflicts and needs Git 2.43, .hooks/ship_scope.py:448 the trial lacked submodules, .hooks/ship_scope.py:385 the route lookup ran for every PR; develop's code now judges the prepared hotfix checkout from its branch point, a missing plan check refuses, and the lookup runs only for a PR into the default branch.
+
+Review fixed: round 2, .hooks/ship_scope.py:400 `released_plans` took its point from develop, so an earlier hotfix plan that waits for its join came into scope; develop's check now runs with the default branch as the release point.
 
 Review declined: .hooks/ship_scope.py:459 .hooks/ship_actions.py:874 .hooks/merge_guard.py:103 a refused `ship ready` leaves an earlier passed record for the same head, which the merge guard still accepts :: every ready refusal keeps the earlier record today, such as a new review thread or a failed check, and the record proves only that this same head passed ship ready once; a change to that rule belongs to the ship record, not to the hotfix check.
 
