@@ -963,13 +963,14 @@ def validate_suppressions(
             f"tests lose {len(lost) - gained} assertion lines net "
             f"({len(lost)} removed, {gained} added) since {point[:12]}; "
             f"removed at {', '.join(lost)}. "
-            + (f"Removed named tests: {tests}. " if tests else "")
+            + (f"Lost tests (path :: name): {tests}. " if tests else "")
             + "To remove a whole test, add `Removed test: <path> :: <test name> :: "
             "<what still proves it or why it is unneeded>` to the plan; the test name "
             "is the function name for a Python test and the text between the quotes "
-            "for it(), test() and testWidgets(). For a deleted test file, add "
-            "`Removed test file: <path> :: <why it is unneeded>`; it covers every "
-            "test and helper in that file. An assertion in a test that stays "
+            "for it(), test() and testWidgets(). For a test file gone at the head, "
+            "add `Removed test file: <path> :: <what still proves it or why it is "
+            "unneeded>`; it covers every test and helper in that file, and a file "
+            "that still exists gets no cover. An assertion in a test that stays "
             "must stay or get an equal check"
         )
     changed = files | added.keys() | removed.keys()
