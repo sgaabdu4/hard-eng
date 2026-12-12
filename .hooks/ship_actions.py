@@ -883,7 +883,7 @@ def run(
         from update_runner import start_tidy
 
         try:
-            shipment = merge(target, plan_path, shipment, shipment.method)
+            shipment = merge(target, shipment.plan, shipment, shipment.method)
         finally:
             start_tidy(target)
     if stage == "cleanup":
