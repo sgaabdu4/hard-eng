@@ -422,6 +422,13 @@ def active_plan_errors(
     return errors
 
 
+def ready_gaps(path: Path) -> str:
+    content = path.read_text()
+    sections, errors = plans._parse_sections(content)
+    errors += active_plan_errors(path, content, sections, "Ready", changed=True)
+    return f". As Ready it also needs: {'; '.join(errors)}" if errors else ""
+
+
 def cited_run_errors(path: Path, verification: str) -> list[str]:
     """A Passed E2E line that cites a CI run needs that run to have passed on this commit."""
     try:
