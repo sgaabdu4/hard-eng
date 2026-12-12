@@ -21,7 +21,7 @@ from project_files import replace_file as atomic_replace_file
 from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
 from submodules import update_submodules
 from update_gates import validate_gates
-from update_notices import newer_notice, stale_error
+from update_notices import base_first_note, newer_notice, stale_error
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
@@ -185,6 +185,8 @@ def freshness_notice(root: Path, opened: str | None) -> str | None:
             f"Hard Eng freshness could not be verified: {error}"
         ) from error
     if before is not None:
+        if note := base_first_note(root, before):
+            return note
         raise stale_error(root, before)
     return None if newest is None else newer_notice(root, newest)
 

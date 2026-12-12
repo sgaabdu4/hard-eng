@@ -106,13 +106,56 @@ def judged_runs(entries: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue
     ]
 
 
-def check_state(pull: dict[str, JsonValue], required: list[str] | None = None) -> str:
+def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     rollup = pull.get("statusCheckRollup")
-    entries: list[dict[str, JsonValue]] = []
-    for item in rollup if isinstance(rollup, list) else []:
-        if isinstance(item, dict):
-            entries.append(item)
-    entries = judged_runs(entries)
+    entries = (
+        [item for item in rollup if isinstance(item, dict)]
+        if isinstance(rollup, list)
+        else []
+    )
+    return judged_runs(entries)
+
+
+def base_blocked(root: Path) -> tuple[str, str] | None:
+    """The update PR and its base when every check the PR fails also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
+    from forge import detect_forge
+
+    if detect_forge(root) == "gitlab":
+        return None
+    try:
+        pull = open_pull(root)
+        if pull is None:
+            return None
+        failed = {
+            entry.get("name") or entry.get("context")
+            for entry in rollup_entries(pull)
+            if (entry.get("conclusion") or entry.get("state")) in FAILED
+        }
+        base = update_base(root)
+        tip = fetch_base(root, base)
+        listing = json.loads(
+            gh(
+                root,
+                "api",
+                f"repos/{{owner}}/{{repo}}/commits/{tip}/check-runs?per_page=100",
+            )
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    runs = listing.get("check_runs") if isinstance(listing, dict) else None
+    on_base = {
+        run.get("name")
+        for run in (runs if isinstance(runs, list) else [])
+        if isinstance(run, dict) and str(run.get("conclusion")).upper() in FAILED
+    }
+    url = pull.get("url")
+    if isinstance(url, str) and failed and None not in failed and failed <= on_base:
+        return url, base
+    return None
+
+
+def check_state(pull: dict[str, JsonValue], required: list[str] | None = None) -> str:
+    entries = rollup_entries(pull)
     if any((e.get("conclusion") or e.get("state")) in FAILED for e in entries):
         return "failing"
     named = entries
