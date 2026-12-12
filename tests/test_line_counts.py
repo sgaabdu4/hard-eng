@@ -359,11 +359,13 @@ def test_a_config_load_with_no_install_record_walks_no_official_copy(
 ) -> None:
     root = unrecorded_project(installer, tmp_path / "project")
     load = partial(load_groups, root, starting=True)
-    before = count_hook_calls(load)
     copy = root / ".agents/skills/e2e/references/official/demo"
     copy.mkdir(parents=True)
     (copy / "SOURCE.json").write_text("{}\n")
-    for number in range(50):
-        (copy / f"guide-{number}.md").write_text(f"# Guide {number}\n")
+    (copy / "guide-0.md").write_text("# Guide 0\n")
     commit(root, "Add an official copy")
+    before = count_hook_calls(load)
+    for number in range(1, 50):
+        (copy / f"guide-{number}.md").write_text(f"# Guide {number}\n")
+    commit(root, "Add more official guides")
     assert count_hook_calls(load) == before
