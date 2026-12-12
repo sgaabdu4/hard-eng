@@ -406,3 +406,23 @@ def test_an_import_after_a_blank_line_is_named_at_its_own_line(tmp_path: Path) -
     )
     reindex(root)
     assert f"{name}:3: a screen imports a class string (cardClass)" in refusal(root)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        '  const width = /* compact */ "w-48";',
+        '  const value = "w-48";\n  const t = <i data-v={value} />;',
+    ],
+    ids=["block-comment-before-the-string", "assignment-named-like-an-attribute"],
+)
+def test_a_held_string_after_a_block_comment_or_in_a_variable_named_value_fails(
+    tmp_path: Path, lines: str
+) -> None:
+    root = build(tmp_path, "web-fixed")
+    name = "src/screens/Orders.tsx"
+    (root / name).write_text(
+        f"export const Orders = () => {{\n{lines}\n  return <p>x</p>;\n}};\n"
+    )
+    reindex(root)
+    assert any(HELD in found for found in _screen_lines(root, name))

@@ -293,3 +293,10 @@ def test_private_views_previews_and_names_in_comments_are_not_parts() -> None:
         ("kotlin", KOTLIN_LIBRARY, {f"{KOTLIN}Shown.kt": kotlin}),
     ):
         assert expected_index(files, library) == {library[0]: ["Shown"]}, case
+
+
+def test_a_composable_with_a_receiver_scope_is_a_part() -> None:
+    from ui_library import library_parts
+
+    text = "@Composable\nfun RowScope.ActionButton(onClick: () -> Unit) {\n    Text(1)\n}\n"
+    assert library_parts(f"{KOTLIN}ActionButton.kt", text) == ["ActionButton"]
