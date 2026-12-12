@@ -143,22 +143,14 @@ def held_problem(root: Path, plan: str, text: str, changed: set[str]) -> str | N
 
 def _landed(root: Path, point: str, plan: str) -> bool:
     """A hotfix plan whose `Hotfix:` line the branch point or the default branch's tip holds has landed: a later edit is the follow-up's work, and a join carries it without judging it again."""
+    from change_size import held_text
     from forge import release_branch
 
-    default = f"refs/remotes/origin/{release_branch(root)}"
-    return _holds(root, point, plan) or _holds(root, default, plan)
+    def holds(commit: str) -> bool:
+        text = held_text(root, commit, plan)
+        return text is not None and "\nHotfix:" in f"\n{header(text)}"
 
-
-def _holds(root: Path, commit: str, plan: str) -> bool:
-    blob = f"{commit}:{plan}"
-    found = subprocess.run(
-        ["git", "show", blob],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return not found.returncode and "\nHotfix:" in f"\n{header(found.stdout)}"
+    return holds(point) or holds(f"refs/remotes/origin/{release_branch(root)}")
 
 
 def _is_hotfix(path: Path) -> bool:
