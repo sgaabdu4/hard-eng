@@ -322,3 +322,19 @@ def test_the_hint_reads_an_index_that_the_new_writer_wrote(tmp_path: Path) -> No
     names = [str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()]
     assert default_library(root, names, ["src/**"]) == ["src/ui/**"]
     assert "UI-LIBRARY.md already names src/ui/**" in _without_library(root)
+
+
+def test_script_constants_of_one_name_in_two_library_files_are_no_part_name_finding() -> (
+    None
+):
+    from ui_library import part_findings
+
+    files = {
+        "src/ui/a.ts": 'export const DEFAULT_VARIANT = "primary";\nexport const styles = {};\n',
+        "src/ui/b.ts": 'export const DEFAULT_VARIANT = "ghost";\nexport const styles = {};\n',
+        "src/ui/Chip.tsx": "export function Chip() {\n  return <span />;\n}\n",
+        "src/ui/forms/Chip.tsx": "export function Chip() {\n  return <span />;\n}\n",
+    }
+    assert part_findings(files) == [
+        "UI library: 2 library files hold a part named Chip (src/ui/Chip.tsx, src/ui/forms/Chip.tsx). Merge them into one part or rename one"
+    ]
