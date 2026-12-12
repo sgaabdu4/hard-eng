@@ -502,7 +502,7 @@ def decision(payload: object) -> dict[str, object] | None:
     if not isinstance(payload, dict):
         return None
     tool = payload.get("tool_name")
-    if isinstance(tool, str) and tool.endswith(QUESTION_TOOL):
+    if tool == QUESTION_TOOL:
         return question_refusal(payload)
     if tool != "Bash" and isinstance(tool, str) and tool.endswith(PR_TOOLS):
         return pr_text_refusal(payload)
