@@ -30,6 +30,7 @@ from workflow_blocking import hard_eng_workflow, workflow_hits
 DIRECTIVE_PAIR = re.compile(r"([\w-]+)=(\S*)")
 DISABLED_CALL = re.compile(r"\.disabled\(")
 QUOTE_OR_BACKSLASH = re.compile(r"[\\'\"]")
+FLUTTER_PLATFORM_FILES = ("AndroidManifest.xml", "Info.plist", ".cc", ".cpp")
 UI_SUFFIXES = (".css", ".scss", ".less", ".html", ".vue", ".svelte", ".astro") + (
     ".jsx",
     ".tsx",
@@ -710,6 +711,14 @@ def ui_source_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> None
             raise ValueError(
                 "HE-UI-SOURCE: Added drag code must use a maintained drag library, "
                 "and no list or item may trap page scrolling. " + "; ".join(found)
+            )
+    if platform := [name for name in added if name.endswith(FLUTTER_PLATFORM_FILES)]:
+        from flutter_renderer import impeller_findings
+
+        if found := impeller_findings(root, platform):
+            raise ValueError(
+                "HE-UI-SOURCE: A Flutter app keeps the Impeller renderer on; "
+                "remove the opt-out. " + "; ".join(found)
             )
 
 
