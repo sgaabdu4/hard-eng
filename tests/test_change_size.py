@@ -867,9 +867,9 @@ def test_pre_push_refuses_a_branch_over_the_commit_cap(
     import gitleaks_scan
     import push_text
 
-    monkeypatch.setattr(push_text, "push_text_checks", lambda _root, _base: 0)
-    monkeypatch.setattr(gitleaks_scan, "commit_secret_scan", lambda *_: 0)
-    monkeypatch.setattr(gate_times, "gate_budget", lambda _root: 60.0)
+    monkeypatch.setattr(push_text, "push_text_checks", Mock(return_value=0))
+    monkeypatch.setattr(gitleaks_scan, "commit_secret_scan", Mock(return_value=0))
+    monkeypatch.setattr(gate_times, "gate_budget", Mock(return_value=60.0))
     monkeypatch.delenv(push_text.PUSH_TARGET, raising=False)
     git(repository, "branch", "-M", "main")
     git(repository, "switch", "-qc", "work")
