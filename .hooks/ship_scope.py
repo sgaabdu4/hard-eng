@@ -152,7 +152,9 @@ def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
         raise ShippingError("shipping plan must be inside the repository")
     if not resolved_plan.is_file():
         raise ShippingError(
-            "shipping plan not found in this checkout; check out the PR's head branch"
+            "shipping plan not found in this checkout; before the merge, check out "
+            "the PR's head branch; after it, pull the base branch, which then holds "
+            "the plan"
         )
     try:
         from plans import plan_sections, validate_plan
