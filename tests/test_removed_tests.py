@@ -171,6 +171,18 @@ PYTHON_KEEP = "def test_keeps():\n    assert a() == 1\n"
             False,
         ),
         (
+            "Tests/AppTests/RowTests.swift",
+            (
+                "import XCTest\n\nfinal class RowTests: XCTestCase {\n"
+                "    func testDecodes() throws {\n"
+                "        struct Payload: Decodable {\n            let id: Int\n        }\n"
+                "        XCTAssertEqual(try decode(Payload.self).id, 1)\n    }\n}\n"
+            ),
+            None,
+            ["RowTests"],
+            True,
+        ),
+        (
             "test/a_test.dart",
             dart(
                 KEEP_DART,
