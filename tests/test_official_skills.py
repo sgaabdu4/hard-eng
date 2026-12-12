@@ -213,6 +213,12 @@ def test_each_embedded_folder_records_its_source_and_license() -> None:
         assert re.fullmatch(r"[0-9a-f]{40}", source["commit"])
         assert (folder / "LICENSE").is_file()
         assert not list(folder.rglob("SKILL.md"))
+        fetched = [
+            guide
+            for guide in folder.rglob("*.md")
+            if re.search(r"\b(?:npx|pnpx)\b", guide.read_text())
+        ]
+        assert not fetched, fetched
 
 
 def routed(text: str) -> set[str]:
