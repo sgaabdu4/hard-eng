@@ -552,7 +552,7 @@ def test_a_changed_input_is_named_before_all_images_are_reviewed_again(
         plan.write_text(full_plan("A KPI board with two cards."))
     (project / "notes.txt").write_text(f"{change}\n")
     commit(project, f"change: {change}")
-    if change == "ring boxes":
+    if change in ("ring boxes", "plan wording"):
         box = {"x": 1, "y": 2, "w": 30, "h": 40}
         ui_measure.write_record(project, images[0], 1280, [], "/kpi", ring_boxes=[box])
     install_agent(tmp_path, "claude", 1, good_answer(1))
