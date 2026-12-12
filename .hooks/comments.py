@@ -886,7 +886,7 @@ def validate_suppressions(
         from whole_project import whole_blocks
 
         refusals += whole_blocks(root, changed, added, point)
-    if refusals:
+    if refusals and not full:
         from debt import RuleFindings
 
         raise RuleFindings("\n".join(refusals), changed)
@@ -894,26 +894,28 @@ def validate_suppressions(
         from env_config import env_config_quick_check
 
         env_config_quick_check(root, added, changed)
-    if not empty:
-        late_checks(
-            changed,
-            full,
-            [
-                lambda: ui_source_check(root, added),
-                lambda: instruction_lint(root, added, changed),
-                lambda: (
-                    screens and text_walls_check(root, point, joins, added, removed)
-                ),
-            ],
-        )
+    late_checks(
+        changed,
+        full,
+        []
+        if empty
+        else [
+            lambda: ui_source_check(root, added),
+            lambda: instruction_lint(root, added, changed),
+            lambda: screens and text_walls_check(root, point, joins, added, removed),
+        ],
+        refusals,
+    )
     return changed
 
 
 def late_checks(
-    changed: set[str], full: bool, checks: list[Callable[[], object]]
+    changed: set[str],
+    full: bool,
+    checks: list[Callable[[], object]],
+    found: list[str],
 ) -> None:
-    """The quick check stops at the first refusal; the full check runs every check and raises their refusals together as rule findings, which wait for the gates (#944)."""
-    found: list[str] = []
+    """The quick check stops at the first refusal; the full check runs every check and raises their refusals, after the earlier ones in `found`, together as rule findings, which wait for the gates (#944)."""
     for run in checks:
         try:
             run()
