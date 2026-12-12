@@ -76,6 +76,30 @@ DEPENDENCY_MANIFEST_FILES = frozenset(
         "composer.lock",
     }
 )
+DEPENDENCY_LOCKS = frozenset(
+    {
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+        "uv.lock",
+        "poetry.lock",
+        "Pipfile.lock",
+        "pubspec.lock",
+        "deno.lock",
+        "Cargo.lock",
+        "go.sum",
+        "Package.resolved",
+        "Podfile.lock",
+        "Gemfile.lock",
+        "composer.lock",
+    }
+)
+VERSION_MANIFESTS = frozenset(
+    {"package.json", "pubspec.yaml", "pyproject.toml", "Cargo.toml"}
+)
+VERSION_READ_FILES = DEPENDENCY_LOCKS | VERSION_MANIFESTS
 INSTALL_STEP = "run the project's install to write the file, "
 KINDS = {".toml": "TOML", ".yaml": "YAML", ".yml": "YAML"}
 KEPT: dict[str, dict[tuple[str, ...], object]] = {}

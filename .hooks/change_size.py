@@ -38,6 +38,7 @@ from project_files import (
     MCP_FILES,
     PIN_TABLE,
     SKILL_SUBMODULES,
+    VERSION_READ_FILES,
     git_folder,
     keep,
     keeping,
@@ -97,9 +98,8 @@ def _file_reason(name: str, added: str, removed: str) -> str | None:
     if added == "-":
         return f"it changes the binary file {name}"
     if _is_protected(path := PurePosixPath(name)):
-        from dependency_versions import plan_need
-
-        return f"it changes {name}, which {plan_need(path)}"
+        read = _is_dependency_file(path) and path.name in VERSION_READ_FILES
+        return f"it changes {name}, which {'needs a plan unless only dependency versions change' if read else 'always needs a plan'}"
 
 
 def _branch_change(root: Path, point: str) -> tuple[list[str], list[str], list[str]]:
