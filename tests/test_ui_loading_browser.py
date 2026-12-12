@@ -8,13 +8,17 @@ from types import ModuleType
 
 import pytest
 from test_browser import session
+from ui_capture import PRESS_STYLE
 
 NEW_RULES = {"blank-before-code", "frame-after-code", "frame-moved"}
 STYLE = (
     "body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}"
-    "header{padding:16px 24px;border-bottom:1px solid #ccc}main{padding:24px}"
+    "header{display:flex;align-items:flex-start;gap:16px;min-height:80px;box-sizing:border-box;"
+    "padding:16px 24px;border-bottom:1px solid #ccc}main{padding:24px}"
     "h1{font-size:28px;margin:0 0 16px}p{margin:0 0 12px}"
+    "button{min-height:44px;min-width:120px;font-size:16px}"
     ".bone{height:20px;margin:0 0 12px;background:#e5e5e5}"
+    f"{PRESS_STYLE}"
 )
 HEADER = "<header><nav><p>Garden planner</p></nav></header>"
 MAIN = "<main><h1>Plots</h1><div id=rows>BODY</div></main>"
@@ -87,8 +91,22 @@ APP_SHELL = (
         ),
         (HEADER + MAIN.replace("BODY", BONES), FILL, []),
         (HEADER + MAIN.replace("BODY", ROWS), "", []),
+        (
+            (
+                "<div id=root></div><script>document.getElementById('root').innerHTML = "
+                f"'{HEADER}{MAIN.replace('BODY', BONES)}';</script>"
+            ),
+            FILL,
+            [],
+        ),
     ],
-    ids=["empty-mount-node", "header-from-code", "prerendered-shell", "server-markup"],
+    ids=[
+        "empty-mount-node",
+        "header-from-code",
+        "prerendered-shell",
+        "server-markup",
+        "inline-role-picker",
+    ],
 )
 def test_page_before_its_code_shows_the_frame(
     tmp_path: Path,
@@ -109,9 +127,9 @@ def test_page_before_its_code_shows_the_frame(
     ("script", "expected"),
     [
         (
-            "const header = document.querySelector('header'); header.hidden = true; "
+            "const header = document.querySelector('header'); header.style.display = 'none'; "
             + FILL.replace(
-                "then((rows) => {", "then((rows) => { header.hidden = false;"
+                "then((rows) => {", "then((rows) => { header.style.display = '';"
             ),
             [
                 ("frame-moved", "h1 1"),
@@ -123,9 +141,17 @@ def test_page_before_its_code_shows_the_frame(
             FILL.replace(
                 "then((rows) => {",
                 "then((rows) => { document.querySelector('header').insertAdjacentHTML("
-                "'beforeend', '<p>Signed in as the head gardener</p>');",
+                "'beforeend', '<p style=\"height:96px\">Signed in as the head gardener</p>');",
             ),
             [("frame-moved", "h1 1"), ("frame-moved", "header 1")],
+        ),
+        (
+            FILL.replace(
+                "then((rows) => {",
+                "then((rows) => { document.querySelector('header').insertAdjacentHTML("
+                "'beforeend', '<button>Add plot</button>');",
+            ),
+            [("frame-after-code", "button 1"), ("frame-moved", "button 1")],
         ),
         (
             "document.getElementById('rows').insertAdjacentHTML('beforeend',"
@@ -137,6 +163,7 @@ def test_page_before_its_code_shows_the_frame(
     ids=[
         "header-hidden-while-loading",
         "header-grows-on-data",
+        "action-appears-in-header-row",
         "fault-only-while-loading",
         "steady-frame",
     ],
