@@ -297,7 +297,7 @@ def scripts(**named: str) -> dict[str, str]:
                 }
             ),
             RUN,
-            True,
+            False,
             id="script-chain-flag",
         ),
         pytest.param(
@@ -327,7 +327,7 @@ def scripts(**named: str) -> dict[str, str]:
                 **{"check:fallow": f"{SCAN} --coverage coverage/coverage-final.json"}
             ),
             RUN,
-            True,
+            False,
             id="script-flag",
         ),
         pytest.param(
@@ -349,6 +349,9 @@ def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
     group: Group = {"path": "web", "checks": [{**FALLOW, "command": command}]}
     kept = quick_groups(tmp_path, [group], static=True)[0]["checks"]
     assert (kept == []) is left
+    if kept and command == RUN:
+        assert kept[0]["command"][:3] == ["bun", "x", "fallow"]
+        assert not any(word.startswith("--coverage") for word in kept[0]["command"])
 
 
 def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
