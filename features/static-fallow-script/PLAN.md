@@ -1,10 +1,10 @@
 # `check --static` runs a Bun script's Fallow command without its coverage option
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
-In `check --static`, a Fallow gate that runs `bun run <script>`, whose script runs one Fallow command, runs that Fallow command through `bun x` without its coverage option. The project's own Fallow runs, complexity, dead code and duplicates are checked, and Fallow estimates coverage or reads a coverage file it finds. Before, the release of 12 Dec covered only a native `fallow ...` gate, so a gate run through a package script that names `--coverage` stayed left out, and the project that reported #1168 runs its gate that way. A script gate stays left out when its script cannot be read, runs more than one Fallow command, runs with another package manager, or when Fallow settings name a coverage file. Non-goals: the full check; Dart Decimate.
+In `check --static`, a Fallow gate that runs `bun run <script>`, whose script runs one Fallow command, runs that Fallow command through `bun x` without its coverage option. The project's own Fallow runs, complexity, dead code and duplicates are checked, and Fallow estimates coverage or reads a coverage file it finds. Before, the release of 12 Dec covered only a native `fallow ...` gate, so a gate run through a package script that names `--coverage` stayed left out, and the project that reported #1168 runs its gate that way. A script gate stays left out when its script cannot be read, runs more than one Fallow command, runs with another package manager, or when Fallow settings name a coverage file. In `--static`, a Fallow finding over the CRAP limit alone, scored from estimated coverage, is left to the full check with a printed count; all other findings fail as before. Non-goals: the full check; Dart Decimate.
 Journeys: N/A — no product user journey; this is an agent tool command.
 
 ## Sources + coverage
@@ -31,9 +31,9 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 
 ## Acceptance + steps
 
-- [ ] In `--static`, a Bun script gate that runs one Fallow command runs it through `bun x` without its coverage option, also when the script runs the tests first; a script whose Fallow settings name a coverage file, an unreadable script and a missing script stay left out → `tests/test_quick_check.py::test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file`
+- [x] In `--static`, a Bun script gate that runs one Fallow command runs it through `bun x` without its coverage option, also when the script runs the tests first; a script whose Fallow settings name a coverage file, an unreadable script and a missing script stay left out → `tests/test_quick_check.py::test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file`
 
-- [ ] In `--static`, a Fallow gate passes when its only findings are over the CRAP limit and scored from estimated coverage, and prints how many it left to the full check; a CRAP finding from measured coverage, a cyclomatic finding, and the same report outside `--static` still fail; the Fallow command keeps its words apart from the coverage option, as plain `fallow` refuses `--max-crap` → `tests/test_report_findings.py::test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_the_full_check`, `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage`
+- [x] In `--static`, a Fallow gate passes when its only findings are over the CRAP limit and scored from estimated coverage, and prints how many it left to the full check; a CRAP finding from measured coverage, a cyclomatic finding, and the same report outside `--static` still fail; the Fallow command keeps its words apart from the coverage option, as plain `fallow` refuses `--max-crap` → `tests/test_report_findings.py::test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_the_full_check`, `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage`
 
 ## Baseline + execution
 
@@ -51,9 +51,9 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
-Retro: Pending
+Result: Passed
+Evidence: 20 focused test files picked by the callers of `quick_groups`, `scanner_result` and the Fallow report check, with the React Doctor hook test: 1075 passed, then 432 for the 7 files that the type and complexity repairs reach; both new tests failed first (the estimated case did not pass); the gate's `pyrefly@latest`, `ruff@latest` complexity rules and `vulture@latest` pass; a static run records no check pass, as `clean_start` skips a partial run; Semgrep performance rules on the 4 changed hook files 0 findings; a plain copy of one installed project with these hooks: `check --static` exit 0, its script gate ran `bun x fallow` without coverage (exit 1, 11 findings, all CRAP only from estimated coverage) and passed with the printed count; Fallow 3.53.0, which Hard Eng installs for native gates, gives the same finding fields; the gate pass store covers only security and freshness gates, so no full run reuses a static Fallow pass.
+Retro: (1) Escaped bug: the 12 Dec release judged estimated CRAP scores against the limit in `--static`, so one installed project's static check failed on 11 false findings; the fixture had no function near the limit → `tests/test_report_findings.py::test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_the_full_check` → step: prove a mode change on a plain copy of a real project before push, not only on a fixture. (2) The first fix passed `--max-crap`, which plain `fallow` refuses; the same real run caught it before push.
 E2E: N/A — a Hard Eng command with no user journey; the tests run `quick_groups` on fixture gate lists.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call.
