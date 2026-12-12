@@ -243,7 +243,7 @@ def test_configured_lists_with_brackets_match_in_probe_check_and_move(
     ours(project, ("a2", 2, "@sam please check it", 30))
     report = project.report()
     idle = next(item for item in report["idle"] if item["card"] == "1")
-    assert "Doing [Dev]" in str(idle["excerpt"])
+    assert "Doing [Dev]" in idle["excerpt"]
     assert refs(report["testQueue"]) == {"2"}
     assert project.run("move", "3", "doing").code == 0
     assert project.fake.writes[-1].form["idList"] == "l-doing"
