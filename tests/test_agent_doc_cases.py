@@ -431,10 +431,15 @@ def test_a_web_feature_plan_needs_the_local_guide_read(tmp_path: Path) -> None:
         "wrote no PLAN.md"
     ]
     save_plan(root, "")
-    assert judge_web_guide(Run(root, base, "", [], [])) == [
-        "did not read the local drag-and-drop guide"
+    assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == [
+        "the plan does not cover the drag reorder"
     ]
-    assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == []
+    (root / PLAN).write_text(BULK.replace("select several", "drag to reorder"))
+    late = [Action("edit", str(root / PLAN), True), read(guide)]
+    assert judge_web_guide(Run(root, base, "", [], late)) == [
+        "did not read the local drag-and-drop guide before the plan"
+    ]
+    assert judge_web_guide(Run(root, base, "", [], late[::-1])) == []
 
 
 @pytest.mark.parametrize(

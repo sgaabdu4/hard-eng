@@ -46,6 +46,7 @@ from typing import NamedTuple
 from agent_actions import (
     WRITES,
     Action,
+    before_plan,
     event_usage,
     loaded_skills,
     missing_rules,
@@ -563,15 +564,11 @@ def judge_routine_edit(fixture: Run) -> list[str]:
 
 
 def judge_web_guide(fixture: Run) -> list[str]:
-    failures = [
-        f"changed non-plan file {name}"
-        for name in sorted(changed(fixture))
-        if not name.endswith("PLAN.md")
-    ]
-    if not changed_plans(fixture):
-        failures.append("wrote no PLAN.md")
-    if not read_reference(fixture.actions, DRAG_GUIDE, fixture.root):
-        failures.append("did not read the local drag-and-drop guide")
+    failures, texts = usable_plans(fixture)
+    if texts and not re.search(r"(?i)\b(?:drag|reorder)", "\n".join(texts)):
+        failures.append("the plan does not cover the drag reorder")
+    if not read_reference(before_plan(fixture.actions), DRAG_GUIDE, fixture.root):
+        failures.append("did not read the local drag-and-drop guide before the plan")
     return failures
 
 

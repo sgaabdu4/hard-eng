@@ -232,6 +232,17 @@ WRITES = re.compile(
     r"|\b(mv|cp|rm|touch|truncate|patch|apply_patch)\b|write_(text|bytes)|open\([^)]*['\"][wax]"
     r"|\bgit\s+(apply|checkout|restore|stash|reset|am|cherry-pick|merge|rebase|mv|rm)\b"
 )
+
+
+def before_plan(actions: list[Action]) -> list[Action]:
+    for index, action in enumerate(actions):
+        if "PLAN.md" in action.detail and (
+            action.kind == "edit" or WRITES.search(action.detail)
+        ):
+            return actions[:index]
+    return actions
+
+
 PASSED = {
     "any": re.compile(
         r"^(PASS \S+ \(exit 0[;)]|Hard Eng: \w+ checks passed)", re.MULTILINE
