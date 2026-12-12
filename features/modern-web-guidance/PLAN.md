@@ -40,6 +40,7 @@ Decision: the folder lives under the e2e skill, which `web-resilience.md` belong
 Decision: `SOURCE.json` takes the path `skills/modern-web-guidance/guides`, so the upstream `SKILL.md` and its `npx -y modern-web-guidance@latest` steps never ship.
 Decision: `sync` turns each upstream lookup "(via `npx … retrieve "<id>"`)" into a relative link to the embedded guide and stops on an id with no local guide, so a bump that adds a guide reference fails loudly; it strips `{ #id }` and `{: #id }` heading ids, which GitHub ignores, and points their links at the heading's own slug.
 Decision: `security/client-side-encryption.md` stays out through `drop` in `SOURCE.json`: Gitleaks `generic-api-key` matches the algorithm name `'MLKEM768-X25519'` beside `encapsulateKey` on two lines, and every installed project runs Gitleaks over its tracked files; vendor text cannot change and an ignore entry would be needed in each project. `digital-signatures.md` keeps its bare mention of that guide with no link.
+Decision: he-build gets no link: its `SKILL.md` is at its size limit (`tests/test_look_craft.py` ALWAYS_LOADED), and a builder follows a plan whose UX step (`ux.md`) already reads the guide; E2E and `ui.md` reach the same section.
 Decision: no guide index: folder and file names are the upstream guide ids, and the text gives a `grep -ril` search over the folder.
 
 ## Acceptance + steps

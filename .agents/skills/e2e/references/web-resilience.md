@@ -6,8 +6,8 @@ Apply to web apps and PWAs alongside [E2E](../SKILL.md).
 
 The folder `.agents/skills/e2e/references/official/modern-web-guidance/` holds Chrome's web guides at a pinned commit: native APIs, progressive enhancement, browser support and fallbacks. Before you plan, build or change a web UI feature, read its guide there.
 
-1. Find the guide by its file name in the folders `ui-behaviors/`, `ui-components/`, `ui-atoms/`, `forms/`, `css/` and the others. Examples: reorder a list by dragging is `ui-behaviors/drag-and-drop.md`; move a panel by dragging is `ui-behaviors/drag.md`; a loading state is `ui-components/skeleton.md`; a dialog is `ui-components/dialog.md`.
-2. No file name fits → from the project root, search one word: `grep -ril 'drag' .agents/skills/e2e/references/official/modern-web-guidance`.
+1. List the folder with `ls -R` and find the guide by its file name. Examples: reorder a list by dragging is `ui-behaviors/drag-and-drop.md`; move a panel by dragging is `ui-behaviors/drag.md`; a loading state is `ui-components/skeleton.md`; a dialog is `ui-components/dialog.md`.
+2. No file name fits → from the project root, search one word of the feature: `grep -ril '<word>' .agents/skills/e2e/references/official/modern-web-guidance`.
 3. Also read each area guide that the feature touches: `html/html.md`, `css/css.md`, `js/js.md`, `forms/forms.md`, `accessibility/accessibility.md`, `performance/performance.md`, `security/security.md`, `privacy/privacy.md`.
 
 Use only these local files; never run the upstream `npx` tool.
