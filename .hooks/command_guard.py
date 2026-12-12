@@ -521,7 +521,14 @@ def decision(payload: object) -> dict[str, object] | None:
         return refusal
     if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):
         return refusal
-    if refusal := shared_refusal(command, bare_lower, agy):
+    shared = (
+        "pkill" in bare_lower
+        or "killall" in bare_lower
+        or "pgrep" in bare_lower
+        or "comment" in bare_lower
+        or ("git" in bare_lower and ("add" in bare_lower or "commit" in bare_lower))
+    )
+    if shared and (refusal := shared_refusal(command, bare_lower, agy)):
         return refusal
     if skip_poll or ("sleep" not in command and "select(" not in command):
         return None
