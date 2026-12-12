@@ -280,6 +280,18 @@ def test_a_field_added_into_an_old_draggable_item_fails(tmp_path: Path) -> None:
     assert [item.split(": ", 1)[0] for item in found] == ["src/PhotoRow.tsx:6"]
 
 
+def test_a_sensor_list_without_the_keyboard_sensor_fails(tmp_path: Path) -> None:
+    text = "const sensors = useSensors(\n  useSensor(PointerSensor),\n);\n"
+    found = findings(tmp_path, {"src/PhotoList.tsx": text})
+    assert [item.split(": ", 1)[0] for item in found] == ["src/PhotoList.tsx:1"]
+    assert "KeyboardSensor" in found[0]
+    keyed = text.replace(
+        "useSensor(PointerSensor),",
+        "useSensor(PointerSensor),\n  useSensor(KeyboardSensor, { coordinateGetter }),",
+    )
+    assert findings(tmp_path, {"src/PhotoList.tsx": keyed}) == []
+
+
 def test_removing_a_move_handler_is_not_a_second_finding(tmp_path: Path) -> None:
     text = HAND_DRAG + "handle.removeEventListener('pointermove', move);\n"
     write(tmp_path, {"package.json": package({})})
