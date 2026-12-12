@@ -547,14 +547,19 @@ def skill_targets(text: str, house: bool = True) -> Iterator[tuple[int, str]]:
 
 
 def skill_anchors(text: str) -> set[str]:
-    """GitHub heading slugs, including the -N suffix of repeated headings."""
+    """GitHub heading slugs, including the -N suffix of repeated headings; a line underlined with `=` or `-` is a heading too."""
     heading_line, words_link, not_slug = (skill_patterns()[i] for i in (3, 7, 8))
     slugs: set[str] = set()
     seen: dict[str, int] = {}
+    before = ""
     for _, line, fence in skill_lines(text):
         heading = heading_line.match(line) if fence is None else None
-        if heading:
-            words = words_link.sub(r"\1", heading.group(1).lower())
+        rule = line.strip()
+        under = fence is None and before and rule and set(rule) in ({"="}, {"-"})
+        title = heading.group(1) if heading else before.strip() if under else None
+        before = "" if fence is not None or heading or under else line
+        if title is not None:
+            words = words_link.sub(r"\1", title.lower())
             slug = not_slug.sub("", words).replace(" ", "-")
             count = seen.get(slug, 0)
             seen[slug] = count + 1
@@ -568,7 +573,7 @@ def link_failures(
     """Each link of the skill documents to a path that `exists` refuses, or to a heading that its page lacks."""
     failures: list[str] = []
     for source in documents:
-        text = (root / source).read_text()
+        text = shown_text((root / source).read_text())
         for number, target in skill_targets(text, house):
             location, _, fragment = target.partition("#")
             # Resolve lexically so ../ from a symlinked skill stays under its skills folder.
@@ -579,7 +584,9 @@ def link_failures(
             elif fragment and (not location or resolved.endswith(".md")):
                 if location and not (root / resolved).is_file():
                     continue
-                page = text if not location else (root / resolved).read_text()
+                page = (
+                    text if not location else shown_text((root / resolved).read_text())
+                )
                 if fragment not in skill_anchors(page):
                     failures.append(f"{where}: missing section")
     return failures
@@ -677,7 +684,11 @@ def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]
     if not folders or SOURCE_FILE not in texts:
         return []
     installed = installed_skills(texts)
-    own = sorted(name for name in folders if name.rsplit("/", 1)[-1] not in installed)
+    own = sorted(
+        name
+        for name in folders
+        if name.rsplit("/", 1)[-1] not in installed and f"{name}/SKILL.md" in texts
+    )
     if not own:
         return []
     known = set(names)
