@@ -330,11 +330,12 @@ def gates(base: str) -> str:
 
 MOVE = (
     f"{WORKFLOW}: job `ship` deploys to production, and `shipping.base` is `main`, "
-    "so each merge releases. Move to the release flow: 1. run `git push origin main:develop`; "
-    "2. on a branch from `develop`, set `shipping.base` to `develop` in hard-eng.gates.json, "
-    "gate each production job on `main`, add the PR check on `main` "
-    "(.agents/skills/he/references/integrations.md, Release flow), and merge it into `develop`; "
-    "3. open a release PR from `develop` into `main` and merge it with `ship --stage merge`"
+    "so each merge releases. Move to the release flow: 1. on a branch `hotfix/release-flow` from `main`, "
+    "set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `main`, "
+    "add the PR check on `main` (.agents/skills/he/references/integrations.md, Release flow), "
+    "and merge it into `main`; 2. run `git push origin main:develop`; "
+    "3. merge work into `develop`, then open a release PR from `develop` into `main` "
+    "and merge it with `ship --stage merge`"
 )
 
 
@@ -469,6 +470,17 @@ def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
             [],
         ),
         (
+            "  push:\n    branches: [main]\n  pull_request:\n    types: [closed]\n",
+            "github.event_name == 'push' || github.event.action == 'closed'",
+            ["a pull request"],
+        ),
+        ("  push:\n", "github.ref == vars.RELEASE_REF", []),
+        (
+            "  push:\n    branches: [main, 'release/v[0-9]+']\n",
+            "github.ref == 'refs/heads/release/v12'",
+            ["a push to `release/v12`"],
+        ),
+        (
             "  push:\n    branches: [main, 'release/**']\n",
             "github.ref == 'refs/heads/release/stable'",
             ["a push to `release/stable`"],
@@ -488,6 +500,11 @@ def test_a_github_condition_is_read_as_github_runs_it(
     ("job", "where"),
     [
         ("  only: ['/^main$/']\n", []),
+        (
+            "  rules:\n    - changes: [docs/**/*]\n      when: never\n"
+            + "    - when: on_success\n",
+            ["a push to any branch"],
+        ),
         (
             '  rules:\n    - if: $CI_COMMIT_BRANCH == "develop"\n'
             + "    - if: $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH\n      when: never\n"
