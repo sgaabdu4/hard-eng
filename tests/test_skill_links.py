@@ -16,6 +16,7 @@ from conftest import SOURCE, init, skill_folders
 from doc_checks import skill_lines
 from rule_files import REFERENCE_BYTES, SKILL_BYTES
 from test_setup import repository
+from whole_project import validate_whole_project
 
 
 def skill_paths(root: Path) -> set[str]:
@@ -296,8 +297,10 @@ def test_an_oversized_skill_fails_unless_a_submodule_owns_it(tmp_path: Path) -> 
     (skills / "linked").symlink_to(tmp_path / "submodule/linked")
 
     assert size_failures(tmp_path) == [
-        f".agents/skills/over: SKILL.md has {SKILL_BYTES + 1} bytes; "
-        f"Codex may cut it at {SKILL_BYTES}"
+        (
+            f".agents/skills/over: SKILL.md has {SKILL_BYTES + 1} bytes; "
+            f"Codex may cut it at {SKILL_BYTES}"
+        )
     ]
 
 
@@ -330,8 +333,6 @@ def project_skill(root: Path, folder: str, name: str, text: str) -> None:
 
 
 def full_check_refusal(root: Path) -> str:
-    from whole_project import validate_whole_project
-
     with pytest.raises(ValueError) as refused:
         validate_whole_project(root)
     return str(refused.value)
@@ -342,6 +343,8 @@ def test_a_project_skill_with_a_dead_link_bad_frontmatter_or_size_fails_the_full
 ) -> None:
     root = tmp_path / "project"
     init(root)
+    (root / ".hooks").mkdir()
+    (root / ".hooks/hard-eng-source.json").write_text('{"revision": "a", "skills": []}')
     (root / "docs").mkdir()
     (root / "docs/guide.md").write_text("# Guide\n")
     mine = (
@@ -372,3 +375,5 @@ def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None
     assert ".agents/skills/mine/SKILL.md:5 y.md: missing file" in message
     assert "lost.md" not in message
     assert "skills/he" not in message
+    (root / ".hooks/hard-eng-source.json").unlink()
+    validate_whole_project(root)
