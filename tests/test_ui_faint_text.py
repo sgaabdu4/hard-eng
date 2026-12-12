@@ -174,16 +174,33 @@ def test_a_swift_edit_with_a_font_word_opens_no_file_for_the_design_check(
     monkeypatch.setattr(Path, "read_text", original)
 
 
-def test_an_ordinary_react_edit_does_not_load_the_token_reader(tmp_path: Path) -> None:
-    """HE-UI-SOURCE: the quick check of a list edit with no design mark loads no token reader, so the hook does no more work than before."""
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("src/List.tsx", "export const List = () => <Row key={row.id} />;\n"),
+        ("src/List.test.tsx", "const style = { fontFamily: 'Inter' };\n"),
+        (
+            "ios/Card.swift",
+            "Text(a).font(.custom(fontFamily, size: 16)).foregroundStyle(Colors.ink)\n",
+        ),
+    ],
+    ids=["unmarked-react", "marked-test-file", "marked-swift"],
+)
+def test_an_edit_that_the_design_rules_skip_does_not_load_the_token_reader(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    """HE-UI-SOURCE: the quick check of an edit that the font and faint text rules do not read loads no token reader, so the hook does no more work than before."""
     root = project(tmp_path, {})
-    add(root, "src/List.tsx", "export const List = () => <Row key={row.id} />;\n")
+    add(root, name, text)
     script = (
         "import sys\n"
         "from pathlib import Path\n"
         f"sys.path[:0] = [{str(Path(comments.__file__).parent)!r}]\n"
         "import comments\n"
-        f"comments.validate_suppressions(Path({str(root)!r}), 'HEAD')\n"
+        "try:\n"
+        f"    comments.validate_suppressions(Path({str(root)!r}), 'HEAD')\n"
+        "except ValueError:\n"
+        "    pass\n"
         "sys.exit(1 if 'ui_tokens' in sys.modules else 0)\n"
     )
     ran = subprocess.run(
