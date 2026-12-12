@@ -47,6 +47,8 @@ Execution: one builder on `fix/hotfix-develop-rules` from origin/develop in its 
 
 Review fixed: round 1, .hooks/merge_guard.py:645 a shell pattern in the PR word could expand into merge flags, and .hooks/merge_guard.py:644 the flag-first form passed; the pass form is now the literal PR word, then `--disable-auto`.
 
+Review declined: .hooks/merge_guard.py:645 tests/test_merge_refusal.py:293 a selector such as `backport/pull/12` or `--subject=https://github.com/o/r/pull/12` passes because the PR number pattern checks only the end of the word :: gh's `mergeRun` returns right after it turns auto-merge off when `--disable-auto` is set ("no further action is possible when disabling auto merge"), so such a word merges nothing; only a shell pattern can take the flag away as a value, and a word with `*`, `?` or `[` stays refused.
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.
