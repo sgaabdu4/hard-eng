@@ -1,7 +1,6 @@
 """HE-UI-SOURCE loading states: no Loading text, a skeleton in each loading branch, the static frame outside it."""
 
 import json
-import re
 from collections import Counter
 from pathlib import Path
 
@@ -198,9 +197,217 @@ def kinds_of(found: list[str]) -> Counter[tuple[str, str]]:
 def test_loading_branch_needs_a_skeleton(kind: str) -> None:
     red, fixed = KINDS[kind]
     found = findings(red)
+    places = Counter(line.split(": ", 1)[0] for line in found if NO_SKELETON in line)
+    assert places == Counter(RED_PLACES[kind]), found
     assert {rule for _, rule in kinds_of(found)} == {NO_SKELETON}, found
-    assert all(re.match(r"\S+:\d+: ", line) for line in found), found
     assert findings(fixed) == []
+
+
+RED_PLACES = {
+    "react": ["src/pages/Orders.tsx:8", "src/pages/Orders.tsx:9"],
+    "vue": ["src/views/Orders.vue:4"],
+    "svelte": ["src/routes/Orders.svelte:3"],
+    "next": ["app/orders/loading.tsx:1"],
+    "flutter": ["lib/screens/orders_screen.dart:11"],
+}
+
+REVIEW_FORMS: list[tuple[str, dict[str, str], list[tuple[str, str]]]] = [
+    (
+        "next-loading-file-with-no-loading-word",
+        {
+            "app/orders/loading.tsx": "export default function RouteFallback() {\n  return <Spinner />;\n}\n",
+            "app/plots/loading.js": "export default function PlotsFallback() {\n  return <Spinner />;\n}\n",
+        },
+        [
+            ("app/orders/loading.tsx", NO_SKELETON),
+            ("app/plots/loading.js", NO_SKELETON),
+        ],
+    ),
+    (
+        "suspense-forms",
+        {
+            "src/pages/Beds.tsx": """export function Beds() {
+  return (
+    <main>
+      <React.Suspense fallback={null}><BedRows /></React.Suspense>
+      <Suspense fallback="Please wait"><BedTotals /></Suspense>
+    </main>
+  );
+}
+"""
+        },
+        [("src/pages/Beds.tsx", NO_SKELETON)] * 2,
+    ),
+    (
+        "ternary-arms",
+        {
+            "src/pages/Plots.tsx": """export function Plots({ isLoading, canView }: Props) {
+  return (
+    <main>
+      <h1>Plots</h1>
+      {!isLoading ? <PlotRows /> : <Spinner />}
+      {isLoading && canView ? <Spinner /> : <PlotRows />}
+      {isLoading ? 'Please wait' : <PlotRows />}
+      {isLoading ? <Spinner /> : null}
+      {isLoading && 'Please wait'}
+      {isLoading ? null : <Button>Open plot</Button>}
+    </main>
+  );
+}
+"""
+        },
+        [("src/pages/Plots.tsx", NO_SKELETON)] * 6,
+    ),
+    (
+        "frame-against-the-loaded-arm",
+        {
+            "src/pages/Rows.tsx": """export function Rows({ isLoading }: Props) {
+  if (isLoading) return <PageSkeleton />
+  return <main><header><h1>Rows</h1></header><RowList /></main>
+}
+""",
+            "src/pages/Beds.tsx": """export function Beds({ isLoading }: Props) {
+  if (isLoading) return <main><h1>Beds</h1><BedSkeleton /></main>;
+  return (
+    <main>
+      <nav><BedTabs /></nav>
+      <h1>Beds</h1>
+      <BedList />
+    </main>
+  );
+}
+""",
+            "src/pages/Seeds.tsx": """export function Seeds({ isLoading }: Props) {
+  return isLoading ? <PageSkeleton /> : <main><header><h1>Seeds</h1></header><SeedList /></main>;
+}
+""",
+        },
+        [
+            ("src/pages/Rows.tsx", FRAME),
+            ("src/pages/Beds.tsx", FRAME),
+            ("src/pages/Seeds.tsx", FRAME),
+        ],
+    ),
+    (
+        "vue-and-svelte-forms",
+        {
+            "src/views/Beds.vue": """<template>
+  <div v-if='isLoading' class="spinner" />
+  <div v-else-if="loading" class="h-4 w-24 rounded bg-muted" />
+  <button><span v-if="isPending" class="spinner" />Save</button>
+  <ErrorBoundary><template #fallback><ErrorPanel /></template></ErrorBoundary>
+</template>
+""",
+            "src/routes/Beds.svelte": """{#await beds}
+  {#if cancellable}<button on:click={cancel}>Cancel</button>{/if}
+  <BedSkeleton />
+{:then list}
+  <BedList {list} />
+{/await}
+<button>{#if isPending}<Spinner />{:else}Save{/if}</button>
+""",
+        },
+        [("src/views/Beds.vue", NO_SKELETON)],
+    ),
+    (
+        "skeleton-marks-and-shapes",
+        {
+            "src/pages/Marks.tsx": """export function Marks({ isLoading }: Props) {
+  return (
+    <main>
+      <h1>Marks</h1>
+      {isLoading ? (/* keep the spinner until the skeleton lands */ <Spinner />) : <MarkRows />}
+      {isLoading ? <Spinner className="animate-pulse" /> : <MarkRows />}
+      {isLoading ? <div aria-busy /> : <MarkRows />}
+      {isLoading ? <p>{'Please wait'}</p> : <MarkRows />}
+      {isLoading ? <MarkGhost /> : <MarkRows />}
+    </main>
+  );
+}
+
+function MarkGhost() {
+  const Row = compact ? CompactRow : WideRow;
+  return <Row className="skeleton-row" />;
+}
+"""
+        },
+        [("src/pages/Marks.tsx", NO_SKELETON)] * 4,
+    ),
+    (
+        "wrappers-around-the-frame",
+        {
+            "src/pages/Wrap.tsx": """export function Wrap() {
+  return (
+    <>
+      <Skeleton><header><h1>Wrap</h1></header></Skeleton>
+      <div className="animate-pulse"><header><h1>Wrap</h1></header></div>
+    </>
+  );
+}
+""",
+            "lib/screens/wrap_screen.dart": """class WrapScreen extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Shimmer.fromColors(baseColor: base, highlightColor: light, child: Scaffold(appBar: AppBar()));
+  }
+}
+""",
+        },
+        [
+            ("src/pages/Wrap.tsx", FRAME),
+            ("src/pages/Wrap.tsx", FRAME),
+            ("lib/screens/wrap_screen.dart", FRAME),
+        ],
+    ),
+    (
+        "flutter-state-and-button-returns",
+        {
+            "lib/data/orders_state.dart": """AsyncValue<Orders> combined(Ref ref) {
+  final orders = ref.watch(ordersProvider);
+  if (orders.isLoading) return const AsyncLoading();
+  return switch (orders) {
+    AsyncLoading() => const AsyncLoading(),
+    _ => orders,
+  };
+}
+""",
+            "src/ui/SaveButton.tsx": """export function SaveButton({ isLoading }: Props) {
+  if (isLoading) return <Spinner />;
+  return <Button>Save</Button>;
+}
+""",
+        },
+        [],
+    ),
+    (
+        "text-forms",
+        {
+            "src/pages/Notes.tsx": """export function Notes({ name, status }: Props) {
+  console.debug("Loading orders");
+  const busy = status = "loading";
+  return (
+    <main>
+      <p>{name} is still loading…</p>
+      <p>Use lazy loading… see the caching guide.</p>
+    </main>
+  );
+}
+""",
+            "lib/test/fixtures/app_en.arb": '{\n  "gardenLoading": "Loading the garden…"\n}\n',
+        },
+        [("src/pages/Notes.tsx", TEXT)],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [(files, expected) for _, files, expected in REVIEW_FORMS],
+    ids=[name for name, _, _ in REVIEW_FORMS],
+)
+def test_review_forms(files: dict[str, str], expected: list[tuple[str, str]]) -> None:
+    found = findings(files)
+    assert kinds_of(found) == Counter(expected), found
 
 
 def test_any_skeleton_form_passes_and_nothing_fails() -> None:
