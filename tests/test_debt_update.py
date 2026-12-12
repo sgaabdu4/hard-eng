@@ -357,7 +357,9 @@ def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_
     base = gate_update(runner, tmp_path, monkeypatch, "print('clean')", changed)
     assert debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {})) == 0
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    with pytest.raises(ValueError, match="records no old finding of ./lint"):
+    with pytest.raises(
+        ValueError, match="no old finding of ./lint.*git switch --detach"
+    ):
         debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {}))
     monkeypatch.delenv("GITHUB_ACTIONS")
     assert runner.adopt(update=True) == 0
