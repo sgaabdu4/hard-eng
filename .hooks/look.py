@@ -885,13 +885,14 @@ def record_time(
 
 
 def reviewer_ran(fresh: dict[str, object] | None) -> bool:
-    """A reviewer program ran: it answered, or a problem other than a missing program ended it, such as a time-out."""
+    """A reviewer program ran: it answered, or a problem other than a missing program or a prompt too long to send ended it, such as a time-out."""
     if fresh is None:
         return False
     skipped = cast(list[str], fresh.get("skipped", []))
     problems = [str(fresh.get("outcome", "")), *skipped]
     return "session" in fresh or any(
-        not problem.endswith(" is not installed") for problem in problems
+        not problem.endswith(" is not installed") and " reads at most " not in problem
+        for problem in problems
     )
 
 
