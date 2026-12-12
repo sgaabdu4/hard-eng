@@ -18,6 +18,7 @@ CLOSING_DIFF_BYTES = 20_000
 CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
+CUT_NAMES = 60
 
 
 def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
@@ -124,6 +125,33 @@ def _split_diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
     return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
 
 
+def _cut_note(
+    stat: str, kept: list[tuple[str, str]], room: int, span: tuple[str, str]
+) -> str:
+    """The note for a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out, so the reviewer reads them; the note's own bytes come out of the room."""
+    ends: list[tuple[str, int]] = []
+    offset = len(stat.encode()) + 2 if stat else 0
+    for name, body in kept:
+        offset += len(body.encode())
+        ends.append((name, offset))
+    names: list[str] = []
+    while True:
+        more = len(names) - CUT_NAMES
+        listed = ", ".join(names[:CUT_NAMES]) + (
+            f" and {more} more after them in `git diff --stat` order"
+            if more > 0
+            else ""
+        )
+        note = (
+            f"\n[diff cut at {room} bytes; read `git diff {span[0][:12]} {span[1][:12]} -- <file>` "
+            f"for each file it cuts or leaves out before you answer: {listed}]"
+        )
+        found = [name for name, last in ends if last > room - len(note.encode())]
+        if found == names:
+            return note if names else ""
+        names = found
+
+
 def open_bundle(
     root: Path,
     start: str,
@@ -178,10 +206,12 @@ def open_bundle(
         )
         if raw.strip():
             stat, chunks = _split_diff_sections(raw)
-            non_plan = [body for name, body in chunks if name not in summarized]
-            kept = non_plan or [body for _, body in chunks]
-            combined = "\n\n".join(filter(None, (stat, "".join(kept).strip())))
-            note = f"\n[diff truncated at {diff_room} bytes; inspect remaining files directly if needed]"
+            non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
+            kept = non_plan or chunks
+            combined = "\n\n".join(
+                filter(None, (stat, "".join(body for _, body in kept).strip()))
+            )
+            note = _cut_note(stat, kept, diff_room, (start, revision))
             sections.append(
                 f"Prepared diff ({start[:12]}..{revision[:12]}):\n"
                 + _clip_lines(combined, diff_room, note)
