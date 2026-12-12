@@ -228,15 +228,21 @@ def test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_
     path = tmp_path / "fallow.json"
     path.write_text(json.dumps(report))
     reports.quick_groups(tmp_path, [], static=static)
-    try:
-        result = reports.scanner_result(1, "fallow", NO_GATE, path, [], tmp_path, 1.0)
-    finally:
-        reports.quick_groups(tmp_path, [])
+    result = reports.scanner_result(1, "fallow", NO_GATE, path, [], tmp_path, 1.0)
     out = capsys.readouterr().out
     note = "Fallow: 1 CRAP findings from estimated coverage are left to the full check"
     assert result is passes
     assert (note in out) is passes
     assert ("scan: src/a.ts:3 complexity route (exceeded" in out) is not passes
+
+
+def test_a_static_fallow_run_that_exits_1_and_left_nothing_to_the_full_check_fails(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "fallow.json"
+    path.write_text(json.dumps(clean_fallow_report(None)))
+    reports.quick_groups(tmp_path, [], static=True)
+    assert not reports.scanner_result(1, "fallow", NO_GATE, path, [], tmp_path, 1.0)
 
 
 def test_a_failed_fallow_gate_prints_findings_that_have_no_path_of_their_own(
