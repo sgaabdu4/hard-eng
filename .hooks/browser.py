@@ -583,9 +583,12 @@ def shoot_page(
     width: int,
     settle_limit: bool = False,
     tap: bool = False,
+    loading: list[dict[str, object]] | None = None,
+    frames: list[dict[str, object]] | None = None,
 ) -> Path:
-    """Measure the open page, hide personal data, draw rings and keep an image with its record."""
+    """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's own findings and the frame findings."""
     from browser_notes import pointer_held, session_actions
+    from ui_load_frames import loading_only
     from ui_measure import write_record
 
     folder = output_folder(root)
@@ -595,6 +598,7 @@ def shoot_page(
     from ui_scale import design_scale
 
     findings, measured = measure_page(tool, folder, session, design_scale(root))
+    findings += loading_only(loading or [], findings) + (frames or [])
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     image = folder / f"{name}-{width}.png"
@@ -645,52 +649,95 @@ def shoot_page(
     return image
 
 
-def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) -> Path:
-    """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
-    from browser_notes import pointer_file
-    from browser_states import take_steps
-    from ui_requests import settle_script
+def page_frame(tool: str, folder: Path, session: str) -> dict[str, object]:
+    from ui_load_frames import frame_script
+
+    reply = run_tool(tool, folder, session, "eval", "--stdin", text=frame_script())
+    return json.loads(json.loads(require(reply)))
+
+
+def frames_before_code(
+    tool: str, root: Path, args: argparse.Namespace
+) -> dict[int, dict[str, object]]:
+    """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block."""
+    from ui_load_frames import BLOCK_SCRIPTS
 
     folder = output_folder(root)
-    if args.steps and width != WIDTHS[0]:
-        run_tool(tool, folder, args.session, "close")
-    fresh = width == WIDTHS[0] or args.steps
-    state = ["--state", args.state] if args.state and fresh else []
-    steps = [
-        (*state, "set", "viewport", str(width), "900"),
+    state = ["--state", args.state] if args.state else []
+    for arguments in (
+        (*state, "set", "viewport", str(WIDTHS[0]), "900"),
+        BLOCK_SCRIPTS,
+    ):
+        require(run_tool(tool, folder, args.session, *arguments))
+    frames: dict[int, dict[str, object]] = {}
+    for width in WIDTHS:
+        for arguments in (
+            ("set", "viewport", str(width), "900"),
+            ("open", args.url),
+            ("wait", "--load", "load"),
+        ):
+            require(run_tool(tool, folder, args.session, *arguments))
+        frames[width] = page_frame(tool, folder, args.session)
+        if frames[width]["ran"]:
+            raise ValueError(
+                f"a script file of the page ran at width {width} although the capture blocked "
+                f"script requests, because the browser kept it from an earlier open; close session "
+                f"{args.session} and capture again"
+            )
+    require(run_tool(tool, folder, args.session, "network", "unroute"))
+    return frames
+
+
+def capture_page(
+    tool: str,
+    root: Path,
+    args: argparse.Namespace,
+    width: int,
+    before: dict[str, object],
+) -> Path:
+    """Open the page with its data requests held and measure it; then release them and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
+    from browser_notes import pointer_file
+    from ui_load_frames import HOLD_ON, RELEASE, frame_findings
+    from ui_requests import settle_script
+    from ui_scale import design_scale
+
+    folder = output_folder(root)
+
+    def step(*arguments: str, text: str | None = None) -> str:
+        return require(run_tool(tool, folder, args.session, *arguments, text=text))
+
+    for arguments in (
+        ("set", "viewport", str(width), "900"),
+        ("eval", HOLD_ON),
         ("open", args.url),
         ("wait", "--load", "load"),
-    ]
-    for step in steps:
-        require(run_tool(tool, folder, args.session, *step))
-    limited = False
-    rounds: list[list[list[str]]] = [[], *([args.steps] if args.steps else [])]
-    for taken in rounds:
-        take_steps(tool, folder, args.session, taken)
-        reply = require(
-            run_tool(
-                tool, folder, args.session, "eval", "--stdin", text=settle_script()
-            )
+    ):
+        step(*arguments)
+    step("eval", "--stdin", text=settle_script())
+    loading = page_frame(tool, folder, args.session)
+    held_found, _ = measure_page(tool, folder, args.session, design_scale(root))
+    step("eval", RELEASE)
+    status, blank, landed, limited = json.loads(
+        json.loads(step("eval", "--stdin", text=settle_script()))
+    )
+    if status >= 400:
+        raise ValueError(
+            f"the page answered HTTP {status} at width {width}, so no image was kept"
         )
-        status, blank, landed, busy = json.loads(json.loads(reply))
-        limited = limited or busy
-        if status >= 400:
-            raise ValueError(
-                f"the page answered HTTP {status} at width {width}, so no image was kept"
-            )
-        if blank:
-            raise ValueError(
-                f"the page is blank at width {width}: it shows no text and draws nothing, "
-                "so no image was kept"
-            )
-        if args.state:
-            refuse_sign_in_page(root, args, str(landed), width)
+    if blank:
+        raise ValueError(
+            f"the page is blank at width {width}: it shows no text and draws nothing, "
+            "so no image was kept"
+        )
+    if args.state:
+        refuse_sign_in_page(root, args, str(landed), width)
     if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
             "its record marks it",
             file=sys.stderr,
         )
+    frames = frame_findings(before, loading, page_frame(tool, folder, args.session))
     pointer_file(folder, args.session).unlink(missing_ok=True)
     return shoot_page(
         tool,
@@ -701,6 +748,8 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
         width,
         settle_limit=limited,
         tap=True,
+        loading=held_found,
+        frames=frames,
     )
 
 
@@ -764,8 +813,15 @@ def refuse_dead_local_server(url: str) -> None:
 def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
     images: list[Path] = []
     try:
+        if getattr(args, "steps", None):
+            from browser_states import capture_stepped_page
+
+            for width in WIDTHS:
+                images.append(capture_stepped_page(tool, root, args, width))
+            return images
+        before = frames_before_code(tool, root, args)
         for width in WIDTHS:
-            images.append(capture_page(tool, root, args, width))
+            images.append(capture_page(tool, root, args, width, before[width]))
     except BaseException:
         forget(images)
         raise

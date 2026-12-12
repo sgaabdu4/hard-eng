@@ -9,13 +9,23 @@ PREFETCH_SIGNS = {
     "purpose": "prefetch",
     "sec-purpose": "prefetch",
 }
+HOLD_KEY = "__heHoldAll"
 HOLD_SCRIPT = """(() => {
 if (window.__heHold) return;
 const HOLD = HOLD_MS;
 const SIGNS = SIGNS_JSON;
 const log = [];
+const held = [];
+let holdAll = false;
+try { holdAll = sessionStorage.getItem(HOLD_KEY_JSON) === "1"; sessionStorage.removeItem(HOLD_KEY_JSON); } catch { holdAll = false; }
+const later = (entry, send) => {
+  if (!holdAll) { setTimeout(send, HOLD); return; }
+  entry.held = true;
+  held.push(() => { entry.held = false; setTimeout(send, HOLD); });
+};
 Object.defineProperty(window, "__heHold", { value: HOLD });
 Object.defineProperty(window, "__heRequests", { value: log });
+Object.defineProperty(window, "__heRelease", { value: () => { holdAll = false; for (const send of held.splice(0)) send(); return true; } });
 FRAME_LOG_JS
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
 let serial = 0;
@@ -39,12 +49,12 @@ window.fetch = (input, init) => {
   new Headers(init && init.headers).forEach((value, name) => headers.set(name, value));
   const entry = { start: performance.now(), end: 0, prefetch: prefetching(headers), key: fetchKey(input, init) };
   log.push(entry);
-  return new Promise((resolve, reject) => setTimeout(() => {
+  return new Promise((resolve, reject) => later(entry, () => {
     realFetch(input, init).then(
       (reply) => { entry.end = performance.now(); resolve(reply); },
       (error) => { entry.end = performance.now(); reject(error); },
     );
-  }, HOLD));
+  }));
 };
 const states = new WeakMap();
 const proto = XMLHttpRequest.prototype;
@@ -65,9 +75,16 @@ proto.send = function (body) {
   if (!state || state.sync) return realSend.call(this, body);
   state.entry = { start: performance.now(), end: 0, prefetch: prefetching(state.headers), key: keyOf(state.method, state.url, body) };
   log.push(state.entry);
-  setTimeout(() => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } }, HOLD);
+  later(state.entry, () => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } });
 };
 })()"""
+BLANK_JS = """const body = document.body;
+const painted = (el) => {
+  const box = el.getBoundingClientRect();
+  const s = getComputedStyle(el);
+  return box.width > 0 && box.height > 0 && (s.backgroundImage !== "none" || s.boxShadow !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor));
+};
+const blank = !body || (!body.innerText.trim() && !body.querySelector("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea") && ![...body.querySelectorAll("*")].some((el) => el.localName.includes("-") || painted(el)));"""
 
 SETTLE_SCRIPT = """(async () => {
 const LIMITS = LIMITS_JSON;
@@ -83,18 +100,12 @@ const files = () => performance.getEntriesByType("resource").map((r) => r.respon
 const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), ...shifts.map((s) => s.startTime));
 const inView = (i) => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
 const loading = () => document.fonts.status === "loading" || [...document.images].some((i) => !i.complete && (i.loading !== "lazy" || inView(i)));
-const busy = () => log.some((e) => !e.end) || loading() || performance.now() - last() < LIMITS.action_quiet_ms;
+const busy = () => log.some((e) => !e.end && !e.held) || loading() || performance.now() - last() < LIMITS.action_quiet_ms;
 const stopBy = performance.now() + LIMITS.settle_ms;
 while (busy() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
 const limited = busy();
 if (observer) observer.disconnect();
-const body = document.body;
-const painted = (el) => {
-  const box = el.getBoundingClientRect();
-  const s = getComputedStyle(el);
-  return box.width > 0 && box.height > 0 && (s.backgroundImage !== "none" || s.boxShadow !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor));
-};
-const blank = !body || (!body.innerText.trim() && !body.querySelector("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea") && ![...body.querySelectorAll("*")].some((el) => el.localName.includes("-") || painted(el)));
+BLANK_JS
 const page = performance.getEntriesByType("navigation")[0];
 return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, location.origin + location.pathname, limited]);
 })()"""
@@ -102,12 +113,16 @@ return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, location.orig
 
 def settle_script() -> str:
     """The wait after the load event: until the page's own fetches, images and fonts are done and no load event, file load, request or layout shift came for the quiet window, at most the settle time; a frame's own requests are not in the page's timeline. It returns the page's HTTP status (0 when unknown), whether the page shows nothing, where it landed and whether the settle time ran out."""
-    return SETTLE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
+    return SETTLE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS)).replace(
+        "BLANK_JS", BLANK_JS
+    )
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged."""
-    script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"]))
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; a page opened with the hold key in session storage holds every request until `__heRelease()`."""
+    script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
+        "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
+    )
     from ui_flash import frame_log
 
     script = script.replace(

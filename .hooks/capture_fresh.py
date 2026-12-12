@@ -19,6 +19,7 @@ TAKING_FILES = frozenset(
         ".hooks/ui_axe.py",
         ".hooks/ui_flash.py",
         ".hooks/ui_requests.py",
+        ".hooks/ui_load_frames.py",
         ".hooks/ui_rows.py",
         ".hooks/ui_fold.py",
         ".hooks/ui_shape.py",

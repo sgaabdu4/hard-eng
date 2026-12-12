@@ -85,6 +85,7 @@ FINDING_RULES = {
         ("Design system", "press-style"),
         ("Least effort", "row-cue fold-header"),
         ("States", "blank-main frame-remount page-loading layout-shift"),
+        ("States", "blank-before-code frame-after-code frame-moved"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
         (
             "Widths",
