@@ -10,27 +10,30 @@ Journeys: N/A — no product user journey; setup output, a CI file, a CLI error 
 ## Sources + coverage
 
 Sources: hard-eng issue #970 with its comments, read in full; hard-eng issue #972 with its comments, read in full; hard-eng issue #1010 with its comments, read in full; hard-eng issue #1158 with its comments, read in full; the coordinator's builder brief in this session (four faults, the carry-over note for the `fix/stack-gitlab-pin` branch), read in full
-Reviewer: Pending
+Reviewer: a second reader with only the four issues and this plan found 8 missing items (#970 E2E mode, both backends, the hand-added job; #1010 "signed out" wording, the second glab path; #1158 the coordinator's own comment, an answered comment, images and description edits), 6 rows whose line did not prove them (#972 no-pin case, setup time, #1010 ship and update limit, #1158 snapshot read, the carry-over), 3 lines that cited a source for the builder's own rule (custom script, host name, signed-in failure) and 2 comparisons with no quoted decision; each one is repaired in the rows, lines and Decisions above.
 Deliverables: None
 
-- #970 a managed .gitlab-ci.yml gets no job that runs the start script: In scope — A managed GitLab file gets the local stack job, with `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run
-- #970 the job comes from the same job owner as the GitHub workflow: In scope — A managed GitLab file gets the local stack job, with `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run
-- #970 a project's own GitLab CI file stays unchanged: In scope — A project's own GitLab file stays byte-equal and gets no job
+- #970 a managed .gitlab-ci.yml gets no job that runs the start script in E2E mode: In scope — A managed GitLab file gets the local stack job, which runs `sh scripts/local-stack.sh e2e` and `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run
+- #970 the job comes from the same job owner as the GitHub workflow: In scope — A managed GitLab file gets the local stack job, which runs `sh scripts/local-stack.sh e2e` and `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run
+- #970 a Supabase or Appwrite backend config: In scope — A managed GitLab file gets the local stack job only with a backend config and a start script
+- #970 a project's own GitLab CI file stays unchanged, and that project adds the job by hand: In scope — A project's own GitLab file stays byte-equal and gets no job
 - #970 `local-stack write` says only the GitHub workflow is written: In scope — `local-stack write` writes the job into a managed GitLab file and names both files it writes
-- #972 a project that pins the CLI in mise.toml gets a script that runs that pin: In scope — A new start script runs the mise.toml pin of the backend CLI
-- #972 near miss, a project with no CLI pin keeps Hard Eng's pin: In scope — A new start script runs the mise.toml pin of the backend CLI
+- #972 a project that pins the CLI in mise.toml gets a script that runs that pin: In scope — A new start script runs the mise.toml pin of the backend CLI, else Hard Eng's pin
+- #972 near miss, a project with no CLI pin keeps Hard Eng's pin: In scope — A new start script runs the mise.toml pin of the backend CLI, else Hard Eng's pin
 - #972 setup keeps the two in step on each update: In scope — Setup moves only the generated CLI pin of an existing script, and a custom script stays byte-equal
-- #972 setup time no slower: In scope — Logic: setup and hook work no slower
-- #1010 only the last line of a glab error reaches the agent: In scope — A failed glab call with no token names `GITLAB_TOKEN` and the host
-- #1010 the agent does not learn where glab reads its token: In scope — A failed glab call with no token names `GITLAB_TOKEN` and the host
-- #1010 run `glab auth status` once, only in ship and update commands (brief: "On a glab failure only, run `glab auth status` once"): In scope — `glab auth status` runs once per process, only after a failed glab call, never after a pass
-- #1010 a signed-in failure keeps its own message: In scope — A failed glab call with a token keeps glab's message with no sign-in hint
-- #1158 a member comment on a Done card older than the grace window gets no request: In scope — A new comment on a Done card past the grace window is a request or an information item
-- #1158 compare with the coordinator's last comment (brief: "keep a Done-card comment that is newer than the card's move to Done"): In scope — A new comment on a Done card past the grace window is a request or an information item
-- #1158 thanks-only comments stay filtered: In scope — A thanks-only comment, a comment older than the move, and a move past the grace window stay off the lists
-- #1158 the grace window keeps its job for the other Done-card items: In scope — A thanks-only comment, a comment older than the move, and a move past the grace window stay off the lists
-- #1158 read comment actions for old Done cards if the snapshot lacks them: In scope — A new comment on a Done card past the grace window is a request or an information item
-- Brief, carry the `fix/stack-gitlab-pin` work and re-prove each red test on develop: In scope — A managed GitLab file gets the local stack job, with `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run
+- #972 setup time no slower: In scope — Logic: setup time no slower
+- #1010 only the last line of a glab error reaches the agent: In scope — A failed glab call with no token says that glab has no sign-in and names `GITLAB_TOKEN`, on both glab call paths
+- #1010 say that glab is signed out and name the variable that glab reads: In scope — A failed glab call with no token says that glab has no sign-in and names `GITLAB_TOKEN`, on both glab call paths
+- #1010 run `glab auth status` once (brief: "On a glab failure only, run `glab auth status` once"): In scope — `glab auth status` runs once per process, only after a failed glab call, never after a pass
+- #1010 the check runs only in ship and update commands: In scope — Logic: no hook calls glab, so the hint runs only in commands
+- #1010 a sign-in failure, not other failures, gets the hint: In scope — A failed glab call with a token keeps glab's message with no sign-in hint
+- #1158 a board member comment on a Done card older than the grace window gets no request: In scope — A new member comment on a Done card past the grace window, read through `check`, is a request or an information item
+- #1158 a comment newer than the coordinator's last comment (brief: "keep a Done-card comment that is newer than the card's move to Done"): In scope — A new member comment on a Done card past the grace window, read through `check`, is a request or an information item
+- #1158 read comment actions for old Done cards if the snapshot lacks them: In scope — A new member comment on a Done card past the grace window, read through `check`, is a request or an information item
+- #1158 not the coordinator account: In scope — Past the grace window, a thanks-only comment, our own comment, a comment we answered, a comment older than the move, and a move, image or description edit stay off the lists
+- #1158 thanks-only comments stay filtered: In scope — Past the grace window, a thanks-only comment, our own comment, a comment we answered, a comment older than the move, and a move, image or description edit stay off the lists
+- #1158 the grace window keeps its job for the other Done-card items: In scope — Past the grace window, a thanks-only comment, our own comment, a comment we answered, a comment older than the move, and a move, image or description edit stay off the lists
+- Brief, carry the `fix/stack-gitlab-pin` work and re-prove each red test on develop: In scope — Logic: each carried red test fails on this branch before its fix
 
 ## Repository context
 
@@ -47,20 +50,27 @@ Authority: Autonomous — the coordinator's builder brief in this session: fix #
 Decision: the glab hint runs only after a failed glab call, once per process, not before the first call as #1010 suggests (brief: "On a glab failure only, run `glab auth status` once ... Nothing changes on success").
 Decision: the hint reads glab's `No token found` line on stderr, not the exit code; `glab auth status` also exits 1 for a network failure with a valid token.
 Decision: a Done card with no recorded move counts each new comment after our last comment, as every other open card does; with no move date there is nothing to compare.
+Decision: a Done-card comment must be newer than our last comment, as today (`view.after` holds only those), and newer than the move to Done (brief); #1158's "newer than the coordinator's last comment" alone would list old comments made before the move.
+Decision: the hint names the host beside `GITLAB_TOKEN`, so a project on a self-hosted GitLab knows which host the token is for.
+Decision: setup moves only a generated `bun x <cli>@<version>` call of an existing start script; a script without that call is the project's own and stays byte-equal.
 
 ## Acceptance + steps
 
-- [ ] A managed GitLab file gets the local stack job, with `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run → `tests/test_local_stack_setup.py::test_a_managed_gitlab_file_gets_the_job_and_keeps_it_on_the_next_run`
-- [ ] A project's own GitLab file stays byte-equal and gets no job → `tests/test_local_stack_setup.py::test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script`
-- [ ] `local-stack write` writes the job into a managed GitLab file and names both files it writes → `tests/test_local_stack_setup.py::test_the_write_command_adds_the_job_to_a_managed_gitlab_file`
-- [ ] A new start script runs the mise.toml pin of the backend CLI (#972 Acceptance) → `tests/test_local_stack_setup.py::test_a_new_start_script_runs_the_mise_pin_of_the_backend_cli`
-- [ ] Setup moves only the generated CLI pin of an existing script, and a custom script stays byte-equal (#972 Fix) → `tests/test_local_stack_setup.py::test_setup_moves_only_the_generated_cli_pin_of_an_existing_script`
-- [ ] A failed glab call with no token names `GITLAB_TOKEN` and the host (#1010 Suggestion) → `tests/test_glab_rate_limit.py::test_a_failed_glab_call_with_no_token_names_the_token_variable`
+- [ ] A managed GitLab file gets the local stack job, which runs `sh scripts/local-stack.sh e2e` and `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run (#970 Reproduction step 4) → `tests/test_local_stack_setup.py::test_a_managed_gitlab_file_gets_the_job_and_keeps_it_on_the_next_run`
+- [ ] A managed GitLab file gets the local stack job only with a backend config and a start script (#970 Reproduction step 1) → `tests/test_local_stack_setup.py::test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script`
+- [ ] A project's own GitLab file stays byte-equal and gets no job (#970 Suggestion) → `tests/test_local_stack_setup.py::test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script`
+- [ ] `local-stack write` writes the job into a managed GitLab file and names both files it writes (#970 Reproduction step 3) → `tests/test_local_stack_setup.py::test_the_write_command_adds_the_job_to_a_managed_gitlab_file`
+- [ ] A new start script runs the mise.toml pin of the backend CLI, else Hard Eng's pin (#972 Acceptance), for Supabase and Appwrite → `tests/test_local_stack_setup.py::test_a_new_start_script_runs_the_mise_pin_of_the_backend_cli`
+- [ ] Setup moves only the generated CLI pin of an existing script, and a custom script stays byte-equal (#972 Fix; the custom script is the Decision below) → `tests/test_local_stack_setup.py::test_setup_moves_only_the_generated_cli_pin_of_an_existing_script`
+- [ ] Logic: setup time no slower → N/A — timed: `plan_local_stack` on one project, base and head, in Verification
+- [ ] A failed glab call with no token says that glab has no sign-in and names `GITLAB_TOKEN`, on both glab call paths (#1010 Suggestion) → `tests/test_glab_rate_limit.py::test_a_failed_glab_call_with_no_token_names_the_token_variable`
 - [ ] `glab auth status` runs once per process, only after a failed glab call, never after a pass (brief) → `tests/test_glab_rate_limit.py::test_auth_status_runs_once_and_only_after_a_failure`
-- [ ] A failed glab call with a token keeps glab's message with no sign-in hint → `tests/test_glab_rate_limit.py::test_auth_status_runs_once_and_only_after_a_failure`
-- [ ] A new comment on a Done card past the grace window is a request or an information item (#1158 Problem, brief) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
-- [ ] A thanks-only comment, a comment older than the move, and a move past the grace window stay off the lists (#1158 Suggestion) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
-- [ ] Logic: setup and hook work no slower → N/A — `hook_work.py` counts for pre-push, session and guard, not a test
+- [ ] A failed glab call with a token keeps glab's message with no sign-in hint (#1010 Suggestion: "On a sign-in failure") → `tests/test_glab_rate_limit.py::test_auth_status_runs_once_and_only_after_a_failure`
+- [ ] Logic: no hook calls glab, so the hint runs only in commands → N/A — searched: the guard hook reads glab command text and runs no glab call; every `forge.glab` and `glab_api_bytes` caller is a ship, update, tidy, CI usage or GitLab CI check path
+- [ ] A new member comment on a Done card past the grace window, read through `check`, is a request or an information item (#1158 Problem, brief) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
+- [ ] Past the grace window, a thanks-only comment, our own comment, a comment we answered, a comment older than the move, and a move, image or description edit stay off the lists (#1158 Suggestion) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
+- [ ] Logic: each carried red test fails on this branch before its fix → N/A — commit order and the red runs in Verification
+- [ ] Logic: hook work no higher → N/A — `hook_work.py` counts for pre-push, session and guard, not a test
 
 ## Baseline + execution
 
