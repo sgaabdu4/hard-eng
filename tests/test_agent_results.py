@@ -13,8 +13,9 @@ import pytest
 from agent_actions import Action, claude_actions, rule_files_read
 from agent_checks import CASES, Outcome, main
 from agent_clients import Agent, Client, Ready
-from challenge import delay_path, program_identity
+from challenge import common_dir, delay_path, program_identity
 from conftest import SOURCE, commit, fake_cli, init
+from models import role_config
 
 RULE = ".agents/skills/he/references/rule.md"
 LONG = [f"Rule {n}: " + "a reader must see this whole rule line " * 3 for n in range(4)]
@@ -33,6 +34,18 @@ def test_a_run_lists_a_rule_file_only_when_its_tool_results_returned_whole_lines
     assert rule_files_read(returned(RULE, "\n".join(LONG)), tmp_path) == [RULE]
     cut = "\n".join(line[:60] for line in LONG)
     assert rule_files_read(returned(RULE, cut), tmp_path) == []
+    (tmp_path / SKILL).write_text("\n".join(LONG) + "\n")
+    listed = [Action("command", f"ls {SKILL}", True, SKILL, SKILL)]
+    assert rule_files_read(listed, tmp_path) == []
+
+
+def tool_call(
+    call: str, name: str, given: dict[str, str], content: str
+) -> list[dict[str, object]]:
+    return [
+        {"type": "tool_use", "id": call, "name": name, "input": given},
+        {"type": "tool_result", "tool_use_id": call, "content": content},
+    ]
 
 
 def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> None:
@@ -41,18 +54,17 @@ def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> N
     (tmp_path / SKILL).write_text("# He\n")
     numbered = "\n".join(f"{n}\t{line}" for n, line in enumerate(LONG, 1))
     uses = [
-        {
-            "type": "tool_use",
-            "id": "r",
-            "name": "Read",
-            "input": {"file_path": str(tmp_path / RULE)},
-        },
-        {"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "he"}},
-        {"type": "tool_result", "tool_use_id": "r", "content": numbered},
-        {"type": "tool_result", "tool_use_id": "s", "content": "Launching skill: he"},
+        *tool_call("r", "Read", {"file_path": str(tmp_path / RULE)}, numbered),
+        *tool_call("s", "Skill", {"skill": "he"}, "Launching skill: he"),
     ]
     actions = claude_actions([{"message": {"content": uses}}])
     assert rule_files_read(actions, tmp_path) == [SKILL, RULE]
+    (tmp_path / SKILL).write_text("\n".join(LONG) + "\n")
+    title = tool_call("t", "Read", {"file_path": str(tmp_path / SKILL)}, "1\t# He")
+    assert (
+        rule_files_read(claude_actions([{"message": {"content": title}}]), tmp_path)
+        == []
+    )
 
 
 def test_a_run_fails_a_read_file_that_no_tool_result_returned(tmp_path: Path) -> None:
@@ -62,25 +74,31 @@ def test_a_run_fails_a_read_file_that_no_tool_result_returned(tmp_path: Path) ->
 
         return Client("opus", lambda: Ready("1", None), run, "none")
 
-    case = next(case for case in CASES if case.name == "review-only")._replace(
-        judge=lambda _: []
-    )
+    def unjudged(_: agent_checks.Run) -> list[str]:
+        raise AssertionError
+
+    case = next(case for case in CASES if case.name == "review-only")
     options = Namespace(
         model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
     )
-    options.read = [SKILL]
-    missed = agent_checks.execute(case, client([]), options, tmp_path / "missed")
+    options.read = [f"./{SKILL}"]
+    missed = agent_checks.execute(
+        case._replace(judge=unjudged), client([]), options, tmp_path / "missed"
+    )
     assert (missed.status, missed.reasons) == ("fail", [f"never read {SKILL}"])
     text = (SOURCE / SKILL).read_text()
     seen = agent_checks.execute(
-        case, client(returned(SKILL, text)), options, tmp_path / "seen"
+        case._replace(judge=lambda _: []),
+        client(returned(SKILL, text)),
+        options,
+        tmp_path / "seen",
     )
     assert seen.status == "pass"
 
 
 @pytest.mark.parametrize(
     ("kind", "age", "blocked"),
-    [("quota", 60.0, True), ("quota", 3600.0, False), ("timeout", 60.0, False)],
+    [("quota", 60.0, True), ("quota", 3600.0, False), ("connection", 600.0, False)],
 )
 def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
     tmp_path: Path,
@@ -91,16 +109,32 @@ def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
 ) -> None:
     fake_cli(tmp_path / "bin", "codex")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    path = delay_path(tmp_path / "common")
+    root = tmp_path / "source"
+    init(root)
+    path = delay_path(common_dir(root))
     path.parent.mkdir(parents=True)
     held = {
         "kind": kind,
         "time": time.time() - age,
         "program": program_identity("codex"),
+        "profile": dict(role_config("codex", "reasoning", root)),
     }
     path.write_text(json.dumps({"codex": held}))
-    found = agent_results.quota_blocker(tmp_path / "common", "codex")
+    found = agent_results.quota_blocker(root, "codex")
     assert (found is not None) == blocked
+
+
+def test_a_later_run_reuses_the_newest_sample_of_a_case(tmp_path: Path) -> None:
+    key: dict[str, object] = {"tested_commit": "a", "uncommitted_changes": False}
+    key["source"] = "checkout"
+    rows = [
+        {"case": "review-only", "run": n, "status": status, "evidence": str(n)}
+        for n, status in ((1, "pass"), (2, "fail"))
+    ]
+    (tmp_path / "earlier").mkdir()
+    (tmp_path / "earlier/results.json").write_text(json.dumps({**key, "runs": rows}))
+    found = agent_results.same_runs(tmp_path, key, ["review-only"])
+    assert found["review-only"]["status"] == "fail"
 
 
 def test_a_case_that_ran_on_the_same_clean_tree_is_not_run_again(
