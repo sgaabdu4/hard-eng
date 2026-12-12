@@ -674,7 +674,9 @@ def test_shared_checks_with_no_package_selected_run_each_package_install(
     "command,installed",
     [
         (["sh", "-c", "uv run --no-sync mypy src"], ["a", "b"]),
+        (["sh", "-c", '"uv" run --no-sync mypy src'], ["a", "b"]),
         (["bash", "-c", "flutter analyze"], ["app"]),
+        (["bash", "-c", "# types\nflutter analyze"], ["app"]),
         (["bunx", "eslint", "."], ["web"]),
         (["bun", "x", "tsc", "--noEmit"], ["web"]),
     ],
