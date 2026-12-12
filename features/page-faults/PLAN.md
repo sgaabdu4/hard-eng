@@ -57,6 +57,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] Text that another painted element covers fails; a label that takes no pointer and a link overlay with no paint pass → `tests/test_ui_faults_browser.py::test_text_covered_by_another_element`
 - [x] Text in the first screen of the main region that stays at no opacity or hidden fails; a control, a panel that a control names, a row action shown on hover and a slide beside a shown slide pass → `tests/test_ui_faults_browser.py::test_content_stuck_hidden`
 - [x] An open menu that a card or the window cuts fails; a menu that scrolls inside its own box passes → `tests/test_ui_faults_browser.py::test_a_clipped_menu`
+- [x] Regression: `tests/test_ui_faults_browser.py::test_a_heading_nearer_the_group_above_than_its_content` failed before the fix that added `.hooks/ui_faults.py`
 - [x] A paragraph whose lines hold more characters than `layout.measure`, or 80, fails; a narrow paragraph and a table cell pass → `tests/test_ui_faults_browser.py::test_a_line_too_long`
 - [x] Text whose line touches the left or right edge of the window fails; a full-width band with padded text passes → `tests/test_ui_faults_browser.py::test_text_touching_the_page_edge`
 - [x] A bordered rounded box that holds a heading or two text parts inside another fails; an input, a button, a chip, a picture and a window frame around a preview inside a card pass → `tests/test_ui_faults_browser.py::test_a_card_inside_a_card`
