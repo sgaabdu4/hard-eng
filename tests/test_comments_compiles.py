@@ -1,4 +1,4 @@
-"""#1080: loading `comments` compiles no switch-off pattern and loads no Rust check; the path that reads added code lines compiles them."""
+"""#1080: loading `comments` and choosing the files to scan compile no switch-off pattern and load no Rust check; the path that reads added code lines compiles them."""
 
 import subprocess
 import sys
@@ -17,6 +17,7 @@ def counted(pattern, flags=0):
     return real(pattern, flags)
 _compiler.compile = counted
 import comments
+print(comments.scoped_names({"a.py": [(1, "x")]}, {}))
 names = ("PYTHON_OFF", "SCRIPT_OFF", "DART_OFF", "SWIFT_OFF", "RUST_OFF")
 sources = {getattr(getattr(comments, name), "pattern", getattr(comments, name)) for name in names}
 print(len(sources & set(compiled)), "rust_settings" in sys.modules)
@@ -35,6 +36,7 @@ def test_loading_comments_compiles_no_switch_off_pattern(tmp_path: Path) -> None
         text=True,
         check=True,
     )
-    loaded, found = done.stdout.splitlines()
+    scoped, loaded, found = done.stdout.splitlines()
+    assert scoped == "['a.py']"
     assert loaded == "0 False"
     assert f"a.py:1 adds '{MARK}'" in found
