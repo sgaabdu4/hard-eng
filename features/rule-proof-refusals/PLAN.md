@@ -1,6 +1,6 @@
 # Rule proofs and refusals: checked rules prove they fail, fixes land after their test, PRs open ready, workers do not write cards, project skills and scripts resolve
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -60,23 +60,23 @@ Decision: a script name passes when it is in the nearest `package.json` or in a 
 
 ## Acceptance + steps
 
-- [ ] Each `Proof: check` rule names its check as `path::function` and a fixture, and the check fails that fixture → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture` runs each row of `RULE_PROOFS` and needs a finding; `tests/test_rule_proofs.py::test_a_fixture_that_passes_its_check_is_named` plants a fixture that passes and needs the message `HE-X: <fixture> passes <function>; the check does not stop the case it names`.
-- [ ] A checked rule with no proof row, or a row for a rule that is not checked, fails the registry check → `tests/test_requirements.py::test_a_checked_rule_without_a_proof_row_fails_the_registry`.
-- [ ] A guidance rule with no `No check because:` line fails the registry check → `tests/test_requirements.py::test_a_guidance_rule_without_a_no_check_line_fails_the_registry`; Hard Eng's own four guidance rules gain the line in `.agents/skills/he/references/requirements.md`, and other text of that file gets shorter so that it stays under its limit → `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit`.
-- [ ] A plan whose Same cause line is other than `N/A — <reason>` and that has no `Regression:` row fails → `tests/test_plan_order.py::test_a_fix_plan_without_a_regression_row_fails`, also for a row that names no fixed file; the finding names the plan and the row form.
-- [ ] A regression test added in the same commit as the fix, or later, fails; one added before passes → `tests/test_plan_order.py::test_a_regression_test_added_with_the_fix_fails` (the finding names the test, the commit and the fix) and `tests/test_plan_order.py::test_a_regression_test_added_before_the_fix_passes`, which also counts one history read; the rule text is in `.agents/skills/he-plan/references/branch-checks.md`.
-- [ ] A PR body that does not open with `## Summary` fails the PR text check → `tests/test_pr_text_local.py::test_a_body_that_does_not_open_with_summary_fails`.
-- [ ] The PR create hook refuses `--draft`, `-d` and the host tool's `draft` flag → `tests/test_pr_create_check.py::test_a_draft_pr_is_refused_when_it_opens`.
-- [ ] Ship ready refuses a PR behind its base → `tests/test_review_bypass.py::test_ready_refuses_a_pr_behind_its_base` (already on develop).
-- [ ] Each board write command (`comment`, `move`, `archive`, `new` and the six others) refuses a linked worktree → `tests/test_trello_health.py::test_board_writes_refuse_a_linked_worktree`; the finding says a worker reports to the coordinator; a dry run and the main checkout still pass, and a read command still runs from a linked worktree.
-- [ ] A project's own skill with a dead link, bad frontmatter or a size over the host limit fails the full check → `tests/test_skill_links.py::test_a_project_skill_with_a_dead_link_bad_frontmatter_or_size_fails_the_full_check`, with one skill in each of `.agents/skills`, `.claude/skills` and `.codex/skills`; each finding names the file and line or the skill.
-- [ ] Skills that the source record lists as installed are not read by the full check → `tests/test_skill_links.py::test_installed_hard_eng_skills_are_not_checked_again`.
-- [ ] Hard Eng's own skill link, frontmatter and size tests call the validator in `.hooks/doc_checks.py` → `tests/test_skill_links.py::test_distributed_skill_links_resolve`, `tests/test_skill_links.py::test_distributed_skill_frontmatter_loads` and `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit`.
-- [ ] A core doc that names a missing package script or make target fails the full check → `tests/test_doc_scripts.py::test_a_core_doc_that_names_a_missing_script_or_target_fails`; the finding names the doc, the line, the command and the manifest.
-- [ ] A script in the nearest package, a workspace package or a dependency, and a make target, pass → `tests/test_doc_scripts.py::test_a_core_doc_that_names_a_real_script_or_target_passes`; a name counts only where the real tool finds it: in a manifest above the nearest one it fails, a `.ts` file name passes only for `bun run`, and a bun script file passes → `tests/test_doc_scripts.py::test_a_script_counts_only_in_the_package_that_the_folder_runs`.
-- [ ] Hook work on an installed project shows head at or under base for pre-push, session and guard → N/A — no test can prove it; `uv run python hook_work.py --base origin/develop --case <installed project>` must print `counts head <= base: yes` for each entry, Stop too.
-- [ ] The Summary and draft rules add no regex: both use plain string tests, and a command that does not open a PR loads no PR text module → `tests/test_pr_create_check.py::test_other_commands_load_no_pr_text_module` (already on develop).
-- [ ] The script check gives no false finding in real projects → N/A — no test can prove it; the check runs on Hard Eng's own docs and on the local copies of the installed projects (Python, JS/TS, Dart and Swift), and the real `npm`, `bun`, `yarn` and `make` tools run on the same inputs; the count of inputs and of agreements goes in Verification.
+- [x] Each `Proof: check` rule names its check as `path::function` and a fixture, and the check fails that fixture → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture` runs each row of `RULE_PROOFS` and needs a finding; `tests/test_rule_proofs.py::test_a_fixture_that_passes_its_check_is_named` plants a fixture that passes and needs the message `HE-X: <fixture> passes <function>; the check does not stop the case it names`.
+- [x] A checked rule with no proof row, or a row for a rule that is not checked, fails the registry check → `tests/test_requirements.py::test_a_checked_rule_without_a_proof_row_fails_the_registry`.
+- [x] A guidance rule with no `No check because:` line fails the registry check → `tests/test_requirements.py::test_a_guidance_rule_without_a_no_check_line_fails_the_registry`; Hard Eng's own four guidance rules gain the line in `.agents/skills/he/references/requirements.md`, and other text of that file gets shorter so that it stays under its limit → `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit`.
+- [x] A plan whose Same cause line is other than `N/A — <reason>` and that has no `Regression:` row fails → `tests/test_plan_order.py::test_a_fix_plan_without_a_regression_row_fails`, also for a row that names no fixed file; the finding names the plan and the row form.
+- [x] A regression test added in the same commit as the fix, or later, fails; one added before passes → `tests/test_plan_order.py::test_a_regression_test_added_with_the_fix_fails` (the finding names the test, the commit and the fix) and `tests/test_plan_order.py::test_a_regression_test_added_before_the_fix_passes`, which also counts one history read; the rule text is in `.agents/skills/he-plan/references/branch-checks.md`.
+- [x] A PR body that does not open with `## Summary` fails the PR text check → `tests/test_pr_text_local.py::test_a_body_that_does_not_open_with_summary_fails`.
+- [x] The PR create hook refuses `--draft`, `-d` and the host tool's `draft` flag → `tests/test_pr_create_check.py::test_a_draft_pr_is_refused_when_it_opens`.
+- [x] Ship ready refuses a PR behind its base → `tests/test_review_bypass.py::test_ready_refuses_a_pr_behind_its_base` (already on develop).
+- [x] Each board write command (`comment`, `move`, `archive`, `new` and the six others) refuses a linked worktree → `tests/test_trello_health.py::test_board_writes_refuse_a_linked_worktree`; the finding says a worker reports to the coordinator; a dry run and the main checkout still pass, and a read command still runs from a linked worktree.
+- [x] A project's own skill with a dead link, bad frontmatter or a size over the host limit fails the full check → `tests/test_skill_links.py::test_a_project_skill_with_a_dead_link_bad_frontmatter_or_size_fails_the_full_check`, with one skill in each of `.agents/skills`, `.claude/skills` and `.codex/skills`; each finding names the file and line or the skill.
+- [x] Skills that the source record lists as installed are not read by the full check → `tests/test_skill_links.py::test_installed_hard_eng_skills_are_not_checked_again`.
+- [x] Hard Eng's own skill link, frontmatter and size tests call the validator in `.hooks/doc_checks.py` → `tests/test_skill_links.py::test_distributed_skill_links_resolve`, `tests/test_skill_links.py::test_distributed_skill_frontmatter_loads` and `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit`.
+- [x] A core doc that names a missing package script or make target fails the full check → `tests/test_doc_scripts.py::test_a_core_doc_that_names_a_missing_script_or_target_fails`; the finding names the doc, the line, the command and the manifest.
+- [x] A script in the nearest package, a workspace package or a dependency, and a make target, pass → `tests/test_doc_scripts.py::test_a_core_doc_that_names_a_real_script_or_target_passes`; a name counts only where the real tool finds it: in a manifest above the nearest one it fails, a `.ts` file name passes only for `bun run`, and a bun script file passes → `tests/test_doc_scripts.py::test_a_script_counts_only_in_the_package_that_the_folder_runs`.
+- [x] Hook work on an installed project shows head at or under base for pre-push, session and guard → N/A — no test can prove it; `uv run python hook_work.py --base origin/develop --case <installed project>` must print `counts head <= base: yes` for pre-push, session and guard; Stop prints no verdict when it has nothing to check.
+- [x] The Summary and draft rules add no regex: both use plain string tests, and a command that does not open a PR loads no PR text module → `tests/test_pr_create_check.py::test_other_commands_load_no_pr_text_module` (already on develop).
+- [x] The script check gives no false finding in real projects → N/A — no test can prove it; the check runs on Hard Eng's own docs and on the local copies of the installed projects (Python, JS/TS, Dart and Swift), and the real `npm`, `bun`, `yarn` and `make` tools run on the same inputs; the count of inputs and of agreements goes in Verification.
 
 ## Baseline + execution
 
@@ -94,12 +94,12 @@ N/A — no visible change; only check and hook messages change.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: each acceptance test failed first in its own commit, then passed after its code commit. Focused runs: PR text, create and ship tests 476 pass; Trello 153 pass; plan order 63 pass; registry, proofs, skill and script tests 101 pass; the 22 test files that read the changed rule text 1608 pass, and the 9 that the new Summary and Regression rules broke pass after their fixtures gained a Summary head and a Regression row (`tests/test_shards.py::test_a_worker_count_in_the_pytest_settings_leaves_the_shard_files_exact` needs pytest-xdist, which the local test environment lacks; the gate's environment has it). `check --quick` passes. Semgrep `performance.yaml` on the 6 changed hook files: 0 findings; `hot-paths`: 0. Vulture: the same 13 findings as develop, none in a changed file. Hook work on an installed project: pre-push, session and guard print `counts head <= base: yes`; Stop prints no verdict. Real tools: `npm`, `pnpm`, `yarn`, `bun` and `make` ran on 23 inputs, and the check agrees on all 23. Scan: 97 local checkouts (Python, JS/TS, Dart and Swift) give 0 findings, with 41 named commands read. A Writing Great Skills Reader found 12 unclear or changed sentences; each is reworded.
 E2E: N/A — no user journey; the changed checks run in tests.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: the coverage-row, type, hot-path, Markdown-format, file-length, Codex-size and copied-definition failures were found by the existing checks before push → `None — the existing check caught each one locally`; the Summary and Regression rules broke shared fixtures in test files that the first focused runs left out → the HE Build focused-test step: search `tests/` for every fixture that feeds the changed entry point, as the reader-test search here did; the first script logic disagreed with the real tools → `tests/test_doc_scripts.py::test_a_script_counts_only_in_the_package_that_the_folder_runs`; the reader's 12 text findings → the Writing Great Skills Reader step, which caught them.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.
