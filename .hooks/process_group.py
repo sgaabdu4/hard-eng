@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, NamedTuple
+from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 
 from project_files import clean_tree
 
@@ -183,7 +183,7 @@ def stopped_note(code: int) -> str:
     return f"\nThe check was stopped{cause}, so this gate was ended before it finished."
 
 
-def judge_scanner_log(scanner: str | None, log: IO[str], code: int) -> None:
+def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
     """A gate that the stop killed left no complete log to judge."""
     from reports import validate_scanner_log
 
@@ -191,7 +191,7 @@ def judge_scanner_log(scanner: str | None, log: IO[str], code: int) -> None:
         validate_scanner_log(scanner, log)
 
 
-def complete_log(log: IO[str]) -> bool:
+def complete_log(log: TextIO) -> bool:
     try:
         judge_scanner_log("semgrep", log, 0)
     except ValueError:
