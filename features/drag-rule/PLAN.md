@@ -85,11 +85,18 @@ Decision: rule text = one Drag and reorder row in the Standard patterns table of
 
 Result: Passed
 Evidence: `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Draft < /dev/null` on the starting code plus this plan (develop 9ee369adf): exit 0; no package read the change, secrets-history and secrets-files passed.
-Execution: one builder (this session) on fix/drag-rule; each code-defect review runs through `challenge`, one first round and one closing round.
+Execution: one builder (this session) on fix/drag-rule.
 
 ## Risks + recovery
 
 False findings in installed projects block their work → the read-only scan before review; a false finding narrows the pattern in the same change.
+
+Review declined: .hooks/ui_drag_probe.py:77 .hooks/ui_drag_probe.py:132 a drag overlay with `opacity: 0` keeps its box and counts as following the pointer :: an invisible overlay is a rare page fault that the frame boxes cannot see; the look of the frames is a Later row, and the motion video that ship requires shows it. Stated limit.
+Review declined: .hooks/ui_drag.py:279 .hooks/ui_drag.py:257 .hooks/ui_drag.py:295 a drag mark or field inside a multiline web comment can count :: the drag check uses the same comment-line filter as every other HE-UI-SOURCE check; a commented field inside a draggable row of an installed project was not found in the scan of 34 projects or the replay of 1,839 UI commits. Stated limit.
+Review declined: .hooks/ui_drag.py:315 .hooks/comments.py:54 adding `removeAt` and `insert` beside an old pan handler passes :: the quick check judges added lines; it needs a hand pan handler already in the file, and marking every `removeAt(` line would load the drag module for ordinary list edits. Stated limit.
+Review declined: .hooks/ui_drag.py:302 a second sensor list without the keyboard sensor passes when another list in the file has one :: two dnd-kit sensor lists in one file did not occur in the scan or the replay; the keyboard path is a Drag row rule the review reads. Stated limit.
+Review declined: .hooks/comments.py:707 .hooks/ui_drag.py:297 AGENTS.override.md:17 a marked UI line now imports the drag module and reads its file :: this is the new check's own work, done only for lines with a drag mark; `hook_work.py` on an installed project gives counts head <= base for every hook entry, as the rule asks.
+Review declined: .hooks/comments.py:54 .hooks/comments.py:704 .hooks/ui_drag.py:47 the quick-check marks miss `Draggable(` and `LongPressDraggable(` lines :: disproved: `"raggable"` is a drag mark (`.hooks/comments.py:71`), and it matches both constructors.
 
 ## ux_reference
 
