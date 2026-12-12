@@ -114,6 +114,9 @@ def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
             "fastForward(30_000)",
             "fastForward(\n    30_000, // idle timeout in ms\n  )",
         ),
+        GOOD_SPEC.replace(
+            "fastForward(30_000)", "fastForward(30_000 /* idle timeout (ms) */)"
+        ),
     ],
     ids=[
         "goto-timeout",
@@ -122,6 +125,7 @@ def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
         "product",
         "comment",
         "line-comment",
+        "comment-brackets",
     ],
 )
 def test_an_idle_test_that_moves_the_clock_in_another_written_form_passes(
