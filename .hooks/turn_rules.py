@@ -7,7 +7,11 @@ from pathlib import Path
 
 from turn_text import HANDS, OFFERS
 
-NOT = r"(?<!not )(?<!never )(?<!n't )(?<!no )"
+OFFER = (
+    r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+"
+    r"(?:(?:also|just|then|instead|now|simply)\s+)?|\b(?:me|us)\s+to\s+"
+    r"|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+|^[ \t]*(?:[-*]\s+)?)"
+)
 SKIPS = (
     ("waive", re.compile(r"\bwaiv(?:e|ing)\b"), re.compile(r"\bwaiv"), '"waive"'),
     (
@@ -27,8 +31,9 @@ SKIPS = (
     (
         "skip",
         re.compile(
-            NOT + r"\bskip(?:ping)?\s+(?:(?:the|this|that|a|an|one|its|local)\s+)*"
-            r"(?:[\w-]+\s+){0,2}?(?:checks?|gates?|hooks?|tests?|reviews?|scans?|steps?)\b"
+            OFFER + r"skip\s+(?:(?:the|this|that|a|an|one|its|local)\s+)*"
+            r"(?:[\w-]+\s+){0,2}?(?:checks?|gates?|hooks?|tests?|reviews?|scans?|steps?)\b",
+            re.MULTILINE,
         ),
         re.compile(r"\bskip"),
         '"skip"',
@@ -36,8 +41,9 @@ SKIPS = (
     (
         "override",
         re.compile(
-            NOT + r"\boverrid(?:e|ing)\s+(?:(?:the|this|that|a|an|its)\s+)*"
-            r"(?:[\w-]+\s+){0,2}?(?:checks?|gates?|hooks?|guards?|rules?|refusals?|blocks?)\b"
+            OFFER + r"override\s+(?:(?:the|this|that|a|an|its)\s+)*"
+            r"(?:[\w-]+\s+){0,2}?(?:checks?|gates?|hooks?|guards?|rules?|refusals?|blocks?)\b",
+            re.MULTILINE,
         ),
         re.compile(r"\boverrid"),
         '"override"',
@@ -45,7 +51,8 @@ SKIPS = (
     (
         "--no-verify",
         re.compile(
-            NOT + r"\b(?:with|use|using|add|adding|pass|passing)\s+`?--no-verify"
+            OFFER + r"(?:run\s+)?`?(?:git\s+)?(?:push|commit)\b[^\n]{0,40}?--no-verify",
+            re.MULTILINE,
         ),
         re.compile(r"no-verify"),
         '"--no-verify"',
@@ -53,7 +60,8 @@ SKIPS = (
 )
 PARAGRAPH = re.compile(r"\n\s*\n")
 QUOTED = re.compile(
-    r"\"[^\"\n]*\"|“[^”\n]*”|`(?!--)[^`\n]*`|^[ \t]*>[^\n]*$", re.MULTILINE
+    r"\"[^\"\n]*\"|“[^”\n]*”|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$",
+    re.MULTILINE,
 )
 FIX = (
     "Hard Eng: the last message of this turn hands work back to the person. Do "
