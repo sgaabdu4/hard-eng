@@ -128,7 +128,7 @@ Review declined: .hooks/ui_regress.py:145 one approved image can approve another
 Review declined: .hooks/ui_regress.py:136 the first plan's mock shadows another plan's mock :: it needs two active plans with approved mocks of one route
 Review declined: .hooks/ui_regress.py:218 mock approval moves between states of one route :: a mock is a capture of a prototype page with no app steps, so matching steps would let no stepped state pass by its mock
 Review declined: .hooks/ui_view.py:35 a control moved wholly past the left edge leaves the comparison :: the shared visibility filter in ui_measure.py drops it, ui_measure.py is at the 1,000-line limit, and an element that leaves the page reads as a removal
-Review: round 3, the closing round (`challenge --local` on `0efd4ea8d`, 12 findings, 2 for #1184). Fixed with a failing test first: the comparison takes the merge base with the base branch, with the local-branch fallback, so a second push and a check with no base still compare with the branch point.
+Review: round 3, a whole-change round, since the rebase put develop's files in its diff (`challenge --local` on `0efd4ea8d`, 12 findings, 2 for #1184). Fixed with a failing test first: the comparison takes the merge base with the base branch, with the local-branch fallback, so a second push and a check with no base still compare with the branch point.
 Review declined: .hooks/ui_needs.py:243 the comparison can use an older base than a push resolved from the remote :: it reads the same merge base as the unchanged-screen check, and the push steps fetch the base branch first
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
