@@ -43,7 +43,9 @@ Execution: one builder on `fix/hotfix-develop-rules` from origin/develop in its 
 
 ## Risks + recovery
 
-- A PR word that is not a number or URL, such as a branch name, also passes with `--disable-auto`; that form also merges nothing. Recovery: revert the commit.
+- Only a literal PR number or GitHub PR URL followed by `--disable-auto` passes; a branch name, a shell pattern or the flag first stays refused, so a pattern that the shell expands into merge flags cannot pass. Recovery: revert the commit.
+
+Review fixed: round 1, .hooks/merge_guard.py:645 a shell pattern in the PR word could expand into merge flags, and .hooks/merge_guard.py:644 the flag-first form passed; the pass form is now the literal PR word, then `--disable-auto`.
 
 ## ux_reference
 
