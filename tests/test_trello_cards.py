@@ -1,10 +1,11 @@
 """A card list item for a second card of one client, and a card whose fix waits in an open PR."""
 
 import json
+from pathlib import Path
 
 import pytest
 from test_trello_board import is_listed_as_waiting
-from trello_fakes import CONFIG, Project, make_card
+from trello_fakes import BOARD, CONFIG, Project, ago, make_card
 from trello_fixtures import load_mods, make_project
 
 mods = pytest.fixture(load_mods)
@@ -72,3 +73,233 @@ def test_a_card_whose_fix_waits_in_an_open_pr_is_listed_in_doing_and_testing(
     project: Project, role: str, text: str, listed: bool
 ) -> None:
     assert is_listed_as_waiting(project, role, text) == listed
+
+
+def test_new_refuses_likely_duplicate_unless_overridden_with_reason(
+    project: Project, tmp_path: Path
+) -> None:
+    project.fake.cards = [
+        make_card(11, "#11 Fix login button", "l-doing"),
+        make_card(
+            12,
+            "#12 Fix checkout total",
+            "l-doing",
+            desc="Source: https://sentry.example/issues/42/",
+        ),
+        make_card(
+            13,
+            "#13 Export weekly sales",
+            "l-done",
+            closed=True,
+            dateLastActivity=ago(24 * 5),
+            desc="From https://github.com/acme/web/issues/9",
+        ),
+        make_card(
+            14,
+            "#14 Legacy invoice export",
+            "l-done",
+            closed=True,
+            dateLastActivity=ago(24 * 45),
+            desc="From https://github.com/acme/web/issues/1",
+        ),
+    ]
+    dry = project.run("new", "todo", "Fix the checkout total", "--dry-run")
+    assert dry.code == 1, dry.text
+    want_12 = (
+        "card #12 looks the same: comment there, or pass --not-duplicate-of 12 "
+        "with the reason"
+    )
+    want_13 = (
+        "card #13 looks the same: comment there, or pass --not-duplicate-of 13 "
+        "with the reason"
+    )
+    assert want_12 in str(dry.payload["error"])
+
+    assert project.run("check").code == 0
+    run = ("--run", project.run_id)
+
+    for title, desc_text, expected in (
+        ("Checkout total fix", "", want_12),
+        (
+            "Unrelated crash report",
+            "See https://sentry.example/issues/42 for details.",
+            want_12,
+        ),
+        ("Export weekly sales", "", want_13),
+        (
+            "Another sales task",
+            "Linked to https://github.com/acme/web/issues/9.",
+            want_13,
+        ),
+    ):
+        args = ["new", "todo", title, *run]
+        if desc_text:
+            desc = tmp_path / "dup-desc.txt"
+            desc.write_text(desc_text)
+            args += ["--description-file", str(desc)]
+        refused = project.run(*args)
+        assert refused.code == 1, title
+        assert expected in str(refused.payload["error"])
+    assert project.fake.writes == []
+
+    for bad in (
+        ("new", "todo", "Fix checkout total", "--not-duplicate-of", "12", *run),
+        ("new", "todo", "Fix checkout total", "--reason", "Different flow", *run),
+        (
+            "new",
+            "todo",
+            "Fix checkout total",
+            "--not-duplicate-of",
+            "99",
+            "--reason",
+            "Wrong card",
+            *run,
+        ),
+    ):
+        assert project.run(*bad).code == 1, bad
+    assert project.fake.writes == []
+
+    old_desc = tmp_path / "old-desc.txt"
+    old_desc.write_text("See https://github.com/acme/web/issues/1.")
+    before = len(project.fake.calls)
+    old_ok = project.run(
+        "new",
+        "todo",
+        "Legacy invoice export",
+        "--description-file",
+        str(old_desc),
+        *run,
+    )
+    assert old_ok.code == 0, old_ok.text
+    assert old_ok.payload["card"] == 15
+    assert (
+        sum(
+            1
+            for c in project.fake.calls[before:]
+            if c.path == f"/boards/{BOARD}/cards/all"
+        )
+        == 1
+    )
+
+    before = len(project.fake.calls)
+    overridden = project.run(
+        "new",
+        "todo",
+        "Fix the checkout total",
+        "--not-duplicate-of",
+        "12",
+        "--reason",
+        "Different screen",
+        *run,
+    )
+    assert overridden.code == 0, overridden.text
+    assert overridden.payload["card"] == 16
+    assert (
+        sum(
+            1
+            for c in project.fake.calls[before:]
+            if c.path == f"/boards/{BOARD}/cards/all"
+        )
+        == 1
+    )
+
+    distinct = project.run("new", "todo", "Fix logout button", *run)
+    assert distinct.code == 0, distinct.text
+    assert distinct.payload["card"] == 17
+
+
+def test_new_refuses_description_question_without_tagging_comment(
+    project: Project, tmp_path: Path
+) -> None:
+    project.fake.cards = [make_card(1, "#1 Existing", "l-doing")]
+    desc = tmp_path / "desc.txt"
+    note = tmp_path / "comment.txt"
+
+    desc.write_text("Can Sam confirm the new invoice total?")
+    dry = project.run(
+        "new",
+        "todo",
+        "Confirm invoice layout",
+        "--description-file",
+        str(desc),
+        "--dry-run",
+    )
+    assert dry.code == 1, dry.text
+    assert "@sam" in str(dry.payload["error"]).lower()
+
+    assert project.run("check").code == 0
+    run = ("--run", project.run_id)
+
+    for body, comment_text, missing in (
+        ("Can Sam confirm the new invoice total?", "", "sam"),
+        ("@pat should we hide the old export?", "", "pat"),
+        ("@pat should we hide the old export?", "@sam please check this.", "pat"),
+        ("Can Sam and Pat confirm the totals?", "@sam can you confirm?", "pat"),
+    ):
+        desc.write_text(body)
+        args = ["new", "todo", "Question card", "--description-file", str(desc), *run]
+        if comment_text:
+            note.write_text(comment_text)
+            args += ["--comment", str(note)]
+        refused = project.run(*args)
+        assert refused.code == 1, body
+        assert missing in str(refused.payload["error"]).lower()
+
+    desc.write_text("Can Sam confirm the new invoice total?")
+    note.write_text("@sam call +44 7700 900123 to confirm?")
+    private_comment = project.run(
+        "new",
+        "todo",
+        "Private comment check",
+        "--description-file",
+        str(desc),
+        "--comment",
+        str(note),
+        *run,
+    )
+    assert private_comment.code == 1
+    assert project.fake.writes == []
+
+    for index, safe_desc in enumerate(
+        (
+            "Sam reported the issue yesterday. Should we change the label?",
+            "@sam reported this on https://app.example.test/orders?id=5.",
+            "Should we check the sample total?",
+            "Can the shop owner see the receipt?",
+        ),
+        1,
+    ):
+        desc.write_text(safe_desc)
+        ok = project.run(
+            "new",
+            "todo",
+            f"Safe card {index}",
+            "--description-file",
+            str(desc),
+            *run,
+        )
+        assert ok.code == 0, safe_desc
+
+    desc.write_text("Can Sam confirm the new invoice total?")
+    note.write_text("@sam can you confirm the new invoice total?")
+    wrote = len(project.fake.writes)
+    created = project.run(
+        "new",
+        "todo",
+        "Confirm invoice layout",
+        "--description-file",
+        str(desc),
+        "--comment",
+        str(note),
+        *run,
+    )
+    assert created.code == 0, created.text
+    assert created.payload["addedLabels"] == ["Needs Sam"]
+    assert created.payload["addedMembers"] == ["sam"]
+    assert created.payload["comment"]
+    new_writes = project.fake.writes[wrote:]
+    assert [c.path for c in new_writes[:2]] == [
+        "/cards",
+        "/cards/card-5/actions/comments",
+    ]
+    assert [c.form for c in new_writes[2:]] == [{"value": "lb-sam"}, {"value": "m-sam"}]

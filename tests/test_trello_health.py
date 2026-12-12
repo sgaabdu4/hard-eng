@@ -19,6 +19,7 @@ from trello_fakes import (
     checklist,
     make_card,
     move_action,
+    write_lease,
 )
 from trello_fixtures import (
     load_health,
@@ -533,3 +534,55 @@ def test_check_key_file_permissions_role_names_and_single_gates_read(
     assert any("locked_dir/.env.locked could not be read" in line for line in lines), (
         lines
     )
+
+
+def test_board_writes_require_a_live_run_id_in_the_main_checkout(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worktree = tmp_path / "worktree"
+    git(project.main, "worktree", "add", "-q", str(worktree))
+    for folder in (project.main, worktree):
+        (folder / "note.md").write_text("Done.\n")
+    project.fake.cards = [
+        make_card(1, "#1 Card", "l-doing"),
+        make_card(2, "#2 Other", "l-doing"),
+    ]
+    assert set(WRITES) == set(project.mods.commands.WRITE_COMMANDS)
+    for command, arguments in WRITES.items():
+        want = (
+            f"{command} runs only in the coordinator's run "
+            "(main checkout, live --run id from check); "
+            "a worker reports to the coordinator instead"
+        )
+        refused = project.run(command, *arguments)
+        assert refused.code == 1, command
+        assert str(refused.payload["error"]) == want
+    assert project.fake.calls == []
+
+    assert project.run("check").code == 0
+    run_id = project.run_id
+    assert project.run("comment", "1", "note.md", "--run", "wrong-id").code == 1
+
+    monkeypatch.chdir(worktree)
+    calls = len(project.fake.calls)
+    in_wt = project.run("comment", "1", "note.md", "--run", run_id)
+    assert in_wt.code == 1
+    assert "live --run id from check" in str(in_wt.payload["error"])
+    assert len(project.fake.calls) == calls
+    for allowed in (
+        ("probe",),
+        ("card", "1"),
+        ("download", "1"),
+        ("comment", "1", "note.md", "--dry-run"),
+    ):
+        assert project.run(*allowed).code == 0, allowed
+
+    monkeypatch.chdir(project.main)
+    assert project.run("comment", "1", "note.md", "--run", run_id).code == 0
+
+    write_lease(project, run_id, 31)
+    assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
+
+    write_lease(project, run_id, 1)
+    assert project.finish().payload == {"finished": True}
+    assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
