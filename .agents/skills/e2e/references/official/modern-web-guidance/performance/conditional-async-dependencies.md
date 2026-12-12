@@ -72,3 +72,5 @@ While basic top-level `await` has been supported across major browsers since 202
 
 - **Safari 15–26.6:** As long as you follow the single-entry-point pattern in the previous section so multiple sibling modules do not concurrently import the top-level `await` module, you can safely rely on top-level `await` without an additional fallback.
 - **Legacy browsers (pre-2021):** If your application must support browsers without any top-level `await` support, avoid top-level `await` and wrap your conditional `import()` orchestration in a standard `async` function or `.then()` promise chain.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

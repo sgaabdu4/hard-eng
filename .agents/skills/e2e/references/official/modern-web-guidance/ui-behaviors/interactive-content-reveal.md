@@ -129,3 +129,5 @@ For browsers that do not support CSS masking at all:
 
 1. **Prefixed property:** Use the `-webkit-mask-image` prefixed property for broader browser support.
 2. **Progressive Enhancement:** Design the base state of the UI to be fully functional and legible without the reveal effect. This is useful when the effect is only adds visual flair, and not a requirement for reading content.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

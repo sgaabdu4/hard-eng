@@ -143,3 +143,5 @@ Browsers that do not support this property will ignore it and use their default 
 
 Baseline status for Masks: Widely available. It's been Baseline since 2023-12-07.
 Supported by: Chrome 120 (Dec 2023), Edge 120 (Dec 2023), Firefox 53 (Apr 2017), and Safari 15.4 (Mar 2022).
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

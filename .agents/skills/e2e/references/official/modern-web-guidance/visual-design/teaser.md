@@ -107,3 +107,5 @@ Supported by: Chrome 76 (Jul 2019), Edge 79 (Jan 2020), Firefox 103 (Jul 2022), 
 The blur is progressive enhancement: without `backdrop-filter`, the text is not blurred but still fades out. No fallback is needed.
 
 `backdrop-filter` does not apply SVG filter references (`url(…)`) in Safari and Firefox, so an SVG-based blur renders no blur at all there.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

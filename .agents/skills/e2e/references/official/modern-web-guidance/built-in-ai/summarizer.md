@@ -178,3 +178,5 @@ Then verify:
 ### Summarizer checks
 
 - **Input budget and output language:** Check `summarizer.inputQuota` and `summarizer.measureInputUsage()` on long articles. Confirm inputs over `inputQuota` are chunked, truncated, or rejected with a clear message when `QuotaExceededError` is thrown, and that the summary container sets `lang` when `outputLanguage` differs from the page language.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

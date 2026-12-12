@@ -530,3 +530,5 @@ if ('modelContext' in document) {
 ```
 
 `'modelContext' in document` does not guarantee `waitForToolsUntil()` exists, so call it with optional chaining. Without it, tools still register, but agents may read them before registration finishes.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

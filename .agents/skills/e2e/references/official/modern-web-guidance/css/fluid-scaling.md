@@ -80,3 +80,5 @@ If container queries are not supported by the browser, you should provide a fall
 ```
 
 This fallback ensures that the text still scales, but it will be based on the screen width rather than the component's width. This should be tested to verify it works in your use case.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

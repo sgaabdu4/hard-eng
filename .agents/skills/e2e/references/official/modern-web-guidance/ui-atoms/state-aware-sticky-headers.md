@@ -151,3 +151,5 @@ document.querySelectorAll('.sticky-container').forEach((container) => {
 ```
 
 _Note: This generic IntersectionObserver pattern can also be used as a polyfill for the `scroll-state(scrollable)` query._
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -14,3 +14,5 @@ This guide implements the stack as:
 This approach is preferred over JavaScript-driven `transform` animations because the snap mechanism gives the user direct gestural control of the panel's position (their finger drives it, not a tween) and matches the interaction patterns users expect from native mobile apps.
 
 Continued in [stack-drill-down-2.md](stack-drill-down-2.md).
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

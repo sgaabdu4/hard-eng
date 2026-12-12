@@ -40,3 +40,5 @@ Specific passkey and WebAuthn implementation details are mapped to the following
 -   **Quick Sign-Ins**: `quick-sign-ins` ([guide](quick-sign-ins.md)) — Contextual in-place sign-ins with local passkeys and saved passwords before page navigation.
 -   **Passkey Management**: `passkey-management` ([guide](passkey-management.md)) — Syncing lists, renames, and deletions with password managers.
 -   **Passkey Reauthentication**: `passkey-reauthentication` ([guide](passkey-reauthentication.md)) — Re-verifying returning signed-in users for sensitive steps.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

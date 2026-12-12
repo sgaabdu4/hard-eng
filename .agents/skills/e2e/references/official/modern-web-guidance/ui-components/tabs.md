@@ -381,3 +381,5 @@ scroller.prepend(start);
 scroller.append(end);
 // Observe them as above, with the default threshold, using !isIntersecting instead of intersectionRatio < 1
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -193,3 +193,5 @@ export async function queryLnaPermissionSafe(permissionName) {
   }
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

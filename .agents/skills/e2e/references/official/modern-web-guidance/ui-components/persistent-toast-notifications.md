@@ -207,3 +207,5 @@ Instead, gate `inset: auto` and `margin: 0` inside `@supports` for the specific 
 #### transition-behavior
 
 - **Guidance:** If transition-behavior is not supported, use JavaScript to add animation via classes as the toast element transitions in and out.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

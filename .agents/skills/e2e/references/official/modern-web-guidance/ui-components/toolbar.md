@@ -292,3 +292,5 @@ menu.addEventListener('toggle', ({ newState }) => {
   menu.style.left = `${Math.max(0, Math.min(t.right - m.width, innerWidth - m.width))}px`;
 });
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

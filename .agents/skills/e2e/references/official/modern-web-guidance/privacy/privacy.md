@@ -272,3 +272,5 @@ Empower users to exercise their rights over their personal data.
 
 -   **DON'T** make the deletion process difficult or require users to contact support if sign-up was automated.
 -   **DON'T** retaliate against users who exercise their data rights by denying access to non-dependent services.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

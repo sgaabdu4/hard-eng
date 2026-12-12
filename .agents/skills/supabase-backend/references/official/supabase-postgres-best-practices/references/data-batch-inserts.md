@@ -53,3 +53,5 @@ copy events (user_id, action) from stdin with (format csv);
 ```
 
 Reference: [COPY](https://www.postgresql.org/docs/current/sql-copy.html)
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

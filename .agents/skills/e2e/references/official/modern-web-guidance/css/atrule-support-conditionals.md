@@ -144,3 +144,5 @@ Unless this is within your support target, **ONLY** use `@supports (at-rule())` 
 To conditionally apply CSS based on support for at-rules that shipped before this feature, use [the guidance in the section above](#detecting-support-for-at-rules-when-supports-at-rule-isnt-appropriate).
 
 To detect support for the `@supports at-rule()` feature _itself_, you can use an at-rule that is guaranteed to exist in all browsers that support `@supports at-rule()`, such as `@supports at-rule(@media) { ... }`.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

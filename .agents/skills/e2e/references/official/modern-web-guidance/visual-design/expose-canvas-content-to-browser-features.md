@@ -421,3 +421,5 @@ npm install three-html-render
 ```
 
 2. Run the `installHtmlInCanvasPolyfill()` method to translate HTML-in-Canvas.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

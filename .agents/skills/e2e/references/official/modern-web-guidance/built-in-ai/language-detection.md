@@ -112,3 +112,5 @@ Then verify:
 ### Language Detector checks
 
 - **Input budget and confidence:** Check `detector.inputQuota` and `detector.measureInputUsage()` on large inputs so `QuotaExceededError` is avoided or caught. Confirm short or single-word inputs with low `confidence` don't mislabel content or set an inaccurate `lang` attribute.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

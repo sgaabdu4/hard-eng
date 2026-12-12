@@ -350,3 +350,5 @@ Supported by: Chrome 93 (Aug 2021), Edge 93 (Sep 2021), Firefox 92 (Sep 2021), a
 
 The `accent-color` property is progressive enhancement.
 Browsers that do not support this property will ignore it and use their default UI colors.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

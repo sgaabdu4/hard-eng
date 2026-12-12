@@ -193,3 +193,5 @@ Unsupported in: Firefox and Safari.
 ```
 
 - The trail remains fully functional; only borders and outlines differ.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -44,3 +44,5 @@ WebMCP is currently in early preview in Chromium-based browsers (e.g., Chrome, E
 - **Required Version**: Chromium `146.0.7672.0` or higher.
 - **Activation**: Requires enabling the flag `chrome://flags/#enable-webmcp-testing` or `edge://flags/#enable-webmcp-testing`.
 - **Specification**: Evolving [Draft Community Group specification](https://webmachinelearning.github.io/webmcp/); not yet a standards-track recommendation.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -141,3 +141,5 @@ For this use-case specifically, the following script applies the fallback for br
   }
 </script>
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

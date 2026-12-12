@@ -122,3 +122,5 @@ Supported by: Chrome 109 (Jan 2023) and Edge 109 (Jan 2023).
 Unsupported in: Firefox and Safari.
 
 However, speculative loading is a progressive enhancement. It is perfectly safe to use as an enhancement, and is highly recommended given the potential performance benefits. If a browser does not support speculation rules, it will simply ignore them.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -74,3 +74,5 @@ If you are using custom properties to define colors, these will cascade to the l
   }
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

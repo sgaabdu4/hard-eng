@@ -138,3 +138,5 @@ To reduce cognitive load, the "system" option should also display what the curre
 
 - Icon, e.g. a sun icon at the bottom right of the system icon
 - Text, e.g. "System (Currently light)"
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -22,6 +22,7 @@ DROPPED = frozenset({"CHANGELOG.md", "_contributing.md", "_template.md"})
 FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})")
 SAME_PAGE = re.compile(r"\]\(#([^)\s]+)\)")
 HEADING_ID = re.compile(r"^(#{1,6} .*?)[ \t]*\{:? *#([\w-]+) *\}[ \t]*$", re.MULTILINE)
+NOTICE = "Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits."
 LOOKUP = re.compile(r' ?\(via `(?:npx|pnpx) [^`]*? retrieve "([^"]+)"`\)')
 
 
@@ -201,10 +202,12 @@ def split_oversized(folder: Path) -> None:
     from rule_files import REFERENCE_BYTES
 
     for document in sorted(folder.rglob("*.md")):
-        if document.stat().st_size > REFERENCE_BYTES:
+        if document.stat().st_size > REFERENCE_BYTES - 200:
             name = document.relative_to(folder).as_posix()
             for part, text in split(name, document.read_text()).items():
                 (folder / part).write_text(text)
+    for document in sorted(folder.rglob("*.md")):
+        document.write_text(f"{document.read_text()}\n{NOTICE}\n")
 
 
 def sync(
