@@ -296,12 +296,16 @@ def test_an_action_on_the_row_under_the_page_title_is_grouped(
     )
     _, marked, _ = reach_of(tmp_path, site, browser, "input", page)
     assert marked == ["Add a visit", "Help"], marked
-    for tag in ("form", "article"):
+    for name, opening, tag in (
+        ("form", "form", "form"),
+        ("card", "article", "article"),
+        ("region", "div role=region aria-label=Visits", "div"),
+    ):
         page = HEAD_BLOCK.replace(
             "<div class=bar style='width:1200px'><span>12",
-            f"<{tag} class=bar style='width:1200px'><span>12",
+            f"<{opening} class=bar style='width:1200px'><span>12",
         ).replace(f"{action}</div>", f"{action}</{tag}>")
-        _, marked, far = reach_of(tmp_path, site, browser, tag, page)
+        _, marked, far = reach_of(tmp_path, site, browser, name, page)
         assert marked == ["Help"], marked
         assert far["Add a visit"] is False
 
