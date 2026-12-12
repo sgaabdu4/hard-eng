@@ -205,14 +205,13 @@ def evidence_field(content: str, name: str) -> str:
 
 
 def _answers(line: str, marker: re.Match[str]) -> bool:
-    head = line[: marker.start()].rstrip(" `*_")
     after = line[marker.end() :].lstrip("`*_")
-    bare = head.lstrip(" -*+")
     if NOT_APPLICABLE_REASON_SEPARATOR.match(after):
         return False
-    if not bare or bare[0] + bare[-1] == "[]" or head.endswith((":", ";", "|", "→")):
+    head = line[: marker.start()].rstrip(" `*_")
+    if not (bare := head.lstrip(" -*+")) or head.endswith((":", ";", "|", "→", "->")):
         return True
-    return head.endswith("->") or after.strip(" `*_") in {"", ".", "!", "?"}
+    return bare[0] + bare[-1] == "[]" or after.strip(" `*_") in {"", ".", "!", "?"}
 
 
 def _parse_sections(
@@ -552,10 +551,9 @@ def touched_since_update(path: Path) -> bool:
             return True
         updated, *parents = _git_output(*log, "--", f":/{SOURCE_FILE}").split() or [""]
         after = ("--no-merges", "--ancestry-path", f"{updated}..HEAD", "--", path.name)
-        written = parents and _git_output(*log, *after).strip()
+        return not parents or bool(_git_output(*log, *after).strip())
     except (subprocess.CalledProcessError, OSError):
         return True
-    return not parents or bool(written)
 
 
 def reasoned(value: str, name: str) -> None:
