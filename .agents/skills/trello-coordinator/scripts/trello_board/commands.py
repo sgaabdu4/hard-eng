@@ -846,6 +846,9 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         return claim.takeover(place, secrets, config.every_minutes)
     if args.command != "check":
         if args.command in WRITE_COMMANDS and not args.dry_run:
+            health.main_checkout_only(
+                place, args.command, "a worker reports to the coordinator instead"
+            )
             claim.require(place)
         return refusal_aware(args, place, secrets, config, "")
     health.refuse_stale_checkout(place)

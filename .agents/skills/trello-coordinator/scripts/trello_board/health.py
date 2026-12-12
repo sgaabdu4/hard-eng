@@ -34,13 +34,16 @@ def base_branch(root: Path) -> str:
     return head.stdout.strip().removeprefix("origin/") if head.returncode == 0 else ""
 
 
-def refuse_stale_checkout(place: Place) -> None:
-    """`check` runs only in the main checkout, with `.hooks` at least as new as the base branch's."""
+def main_checkout_only(place: Place, command: str, then: str) -> None:
     if place.root.resolve() != place.main.resolve():
         raise TrelloError(
-            f"check runs only in the main checkout, not in a worktree; "
-            f"start the coordinator in {place.main}"
+            f"{command} runs only in the main checkout, not in a worktree; {then}"
         )
+
+
+def refuse_stale_checkout(place: Place) -> None:
+    """`check` runs only in the main checkout, with `.hooks` at least as new as the base branch's."""
+    main_checkout_only(place, "check", f"start the coordinator in {place.main}")
     base = base_branch(place.root)
     if not base:
         return
