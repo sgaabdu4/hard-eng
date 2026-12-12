@@ -766,10 +766,14 @@ def test_a_pre_push_clone_keeps_the_source_marker_of_the_case(
     case = case_repository(tmp_path)
     git(case, "switch", "-q", "develop")
     (case / ".hooks").mkdir()
-    (case / hook_work.SOURCE_MARKER).write_text('{"revision": "case"}\n')
+    record = '{"revision": "case", "skills": ["kept"]}\n'
+    (case / hook_work.SOURCE_MARKER).write_text(record)
     head = commit(case, "install")
     tree, clone = tmp_path / "tree", tmp_path / "clone"
     hook_work.extract_tree(source, base, tree)
+    for skill in ("kept", "left"):
+        (tree / ".agents/skills" / skill).mkdir(parents=True)
+        (tree / ".agents/skills" / skill / "SKILL.md").write_text(f"# {skill}\n")
     hook_work.build_clone(
         case,
         tree,
@@ -782,7 +786,9 @@ def test_a_pre_push_clone_keeps_the_source_marker_of_the_case(
     )
     marker = clone / hook_work.SOURCE_MARKER
     assert marker.is_file() is kept
-    assert not kept or marker.read_text() == '{"revision": "case"}\n'
+    assert not kept or marker.read_text() == record
+    assert (clone / ".agents/skills/kept/SKILL.md").is_file()
+    assert (clone / ".agents/skills/left").exists() is not kept
 
 
 def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds(
@@ -852,15 +858,21 @@ def test_a_submodule_skill_is_filled_from_the_source_checkout(tmp_path: Path) ->
     assert list(tree.rglob("gate.sh")) == []
 
 
-def test_a_missing_submodule_commit_names_the_fetch_that_gets_it(
-    tmp_path: Path,
+@pytest.mark.parametrize("initialized", [True, False])
+def test_a_missing_submodule_commit_names_the_step_that_gets_it(
+    tmp_path: Path, initialized: bool
 ) -> None:
     source, _, _ = hooks_repository(tmp_path)
+    folder = source if initialized else source / ".agents/skill-sources/empty"
+    folder.mkdir(parents=True, exist_ok=True)
     missing = "1" * 40
-    with pytest.raises(
-        ValueError, match=re.escape(f"git -C {source} fetch origin {missing}")
-    ):
-        hook_work.unpack(source, f"{missing}:skills/x", [], tmp_path / "tree")
+    step = (
+        f"git -C {folder} fetch origin {missing}"
+        if initialized
+        else "git submodule update --init"
+    )
+    with pytest.raises(ValueError, match=re.escape(step)):
+        hook_work.unpack(folder, f"{missing}:skills/x", [], tmp_path / "tree")
 
 
 def temp_folders(folder: Path) -> list[Path]:
