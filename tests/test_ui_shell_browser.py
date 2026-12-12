@@ -1,0 +1,74 @@
+"""`browser capture` and `browser measure` wait while the page shows its early shell (#1201): the shell's small text is a fault that only a read of the shell finds."""
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from test_browser import plain_step, session
+
+SHELL_PAGE = (
+    "<!doctype html><html lang=en><title>Orders</title>"
+    "<style>body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}"
+    "main{padding:24px}h1,p{margin:0 0 16px}</style><body>"
+    "<main id=root MARK><p style=font-size:9px>Early shell</p></main>"
+    "<script>TAKE_OVER</script></body></html>"
+)
+TAKE_OVER = (
+    "setTimeout(() => { const root = document.getElementById('root');"
+    " root.innerHTML = '<h1>Orders</h1><p>Three orders wait.</p>';"
+    " root.removeAttribute('data-early-shell'); }, 1500);"
+)
+
+
+def write_page(tmp_path: Path, mark: str, script: str) -> None:
+    page = SHELL_PAGE.replace("MARK", mark).replace("TAKE_OVER", script)
+    (tmp_path / "pages/orders.html").write_text(page)
+
+
+def rules(tmp_path: Path, name: str) -> list[list[str]]:
+    records = sorted((tmp_path / ".hard-eng/browser").glob(f"{name}-*.json"))
+    return [
+        [str(item["rule"]) for item in json.loads(record.read_text())["findings"]]
+        for record in records
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mark", "found"),
+    [
+        pytest.param("data-early-shell", [], id="the-app-is-read"),
+        pytest.param("", ["text-size"], id="no-mark-no-wait"),
+    ],
+)
+def test_capture_and_measure_wait_for_the_app(
+    tmp_path: Path, site: str, browser: ModuleType, mark: str, found: list[str]
+) -> None:
+    write_page(tmp_path, mark, TAKE_OVER)
+    url = f"{site}/orders.html"
+    assert (
+        browser.browser_command(tmp_path, ["capture", url, "--session", session()]) == 0
+    )
+    assert rules(tmp_path, "capture") == [found] * 3
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "390", "900")
+    plain_step(tmp_path, name, "open", url)
+    assert (
+        browser.browser_command(
+            tmp_path, ["measure", "--session", name, "--name", "open"]
+        )
+        == 0
+    )
+    assert rules(tmp_path, "open") == [found]
+
+
+def test_a_page_that_keeps_its_shell_keeps_no_image(
+    tmp_path: Path, site: str, browser: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_page(tmp_path, "data-early-shell", "")
+    url = f"{site}/orders.html"
+    assert (
+        browser.browser_command(tmp_path, ["capture", url, "--session", session()]) != 0
+    )
+    assert "still shows its early shell" in capsys.readouterr().err
+    assert not list((tmp_path / ".hard-eng/browser").glob("capture-*.png"))

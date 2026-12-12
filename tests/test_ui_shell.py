@@ -1,0 +1,167 @@
+"""HE-UI-SOURCE early shell: the HTML entry of a client-rendered web app shows its frame before the code runs (#1201 Rule 3)."""
+
+import json
+from pathlib import Path
+
+import pytest
+from conftest import commit, init
+from debt import DEBT_FILE
+from debt_rules import rule_lines
+from ui_shell import BLANK_ENTRY, shell_findings
+from whole_project import validate_whole_project, whole_blocks
+
+VITE = """<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8" /><title>Orders</title></head>
+  <body>
+    MOUNT
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+"""
+FLUTTER = """<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>orders</title></head>
+<body>
+  MOUNT
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
+"""
+SHELL = "<header data-early-shell><h1>Orders</h1></header>"
+KINDS = {
+    "react": (
+        "index.html",
+        VITE,
+        '<div id="root"></div>',
+        f'<div id="root">{SHELL}</div>',
+    ),
+    "vue": (
+        "index.html",
+        VITE,
+        "<div id=app>\n    </div>",
+        f"<div id=app>{SHELL}</div>",
+    ),
+    "svelte": (
+        "index.html",
+        VITE,
+        "<div id='app'><!-- the app mounts here --></div>",
+        f"<div id='app'>{SHELL}</div>",
+    ),
+    "flutter": ("web/index.html", FLUTTER, "", SHELL),
+}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_entry_that_shows_nothing_fails(kind: str) -> None:
+    name, page, empty, shell = KINDS[kind]
+    assert shell_findings({name: page.replace("MOUNT", empty)}) == [
+        f"{name}:4: {BLANK_ENTRY}"
+    ]
+    assert shell_findings({name: page.replace("MOUNT", shell)}) == []
+
+
+EMPTY_REACT = VITE.replace("MOUNT", '<div id="root"></div>')
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "index.html": VITE.replace(
+                    "MOUNT", '<div id="app"><!--ssr-outlet--></div>'
+                )
+            },
+            id="server-outlet",
+        ),
+        pytest.param(
+            {"index.html": VITE.replace("MOUNT", "<div id=app><!--app-html--></div>")},
+            id="server-outlet-app-html",
+        ),
+        pytest.param(
+            {
+                "index.html": EMPTY_REACT,
+                "package.json": json.dumps(
+                    {"devDependencies": {"vite-react-ssg": "1.0.0"}}
+                ),
+            },
+            id="prerender-tool",
+        ),
+        pytest.param(
+            {
+                "web/index.html": EMPTY_REACT,
+                "web/package.json": json.dumps(
+                    {"dependencies": {"vite-ssg": "28.0.0"}}
+                ),
+            },
+            id="prerender-tool-in-the-package-folder",
+        ),
+        pytest.param(
+            {
+                "app/page.tsx": "export default function Page() { return <h1>Orders</h1>; }\n"
+            },
+            id="next-app-with-no-entry",
+        ),
+        pytest.param({"public/index.html": EMPTY_REACT}, id="public-folder"),
+        pytest.param({"tests/fixtures/index.html": EMPTY_REACT}, id="test-page"),
+        pytest.param({"dist/index.html": EMPTY_REACT}, id="build-output"),
+        pytest.param(
+            {"docs/index.html": "<!doctype html><body><div id=root></div></body>\n"},
+            id="no-app-script",
+        ),
+    ],
+)
+def test_rendered_and_plain_pages_pass(files: dict[str, str]) -> None:
+    assert shell_findings(files) == []
+
+
+def react_project(tmp_path: Path) -> Path:
+    root = tmp_path / "app"
+    init(root)
+    files = {
+        "index.html": EMPTY_REACT,
+        "src/main.tsx": "export const App = () => <h1>Orders</h1>;\n",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    policy: dict[str, object] = {
+        "base": "main",
+        "checks": ["hard-eng"],
+        "ui_paths": ["src/**"],
+        "ui_library": [],
+        "ci_seconds": 180,
+        "pre_push_seconds": 180,
+        "delivery": [],
+    }
+    (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
+    return root
+
+
+def test_old_shell_findings_are_recorded_and_an_added_one_still_fails(
+    tmp_path: Path,
+) -> None:
+    root = react_project(tmp_path)
+    with pytest.raises(ValueError) as error:
+        validate_whole_project(root)
+    assert f"index.html:4: {BLANK_ENTRY}" in str(error.value)
+    rules = rule_lines(root, None)
+    total = sum(sum(lines.values()) for lines in rules.values())
+    (root / DEBT_FILE).write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "gates": {},
+                "rules": {key: dict(lines) for key, lines in rules.items()},
+                "schedules": [{"total": total, "prs": 0}],
+            }
+        )
+    )
+    commit(root, "record old findings")
+    assert not any(BLANK_ENTRY in block for block in whole_blocks(root))
+    (root / "admin.html").write_text(EMPTY_REACT)
+    lines: list[tuple[int, str]] = list(enumerate(EMPTY_REACT.splitlines(), start=1))
+    added = {"admin.html": lines}
+    blocks = whole_blocks(root, {"admin.html"}, added)
+    assert any(f"admin.html:4: {BLANK_ENTRY}" in block for block in blocks), blocks
