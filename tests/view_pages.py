@@ -28,6 +28,11 @@ CSS = (
 )
 
 
+CHART = (
+    "<li class=msg><svg role=img aria-label=Trend width=240 height=160 viewBox='0 0 240 160'>"
+    "<rect width=240 height=160 fill=#c9d6ea /></svg>"
+    "<div class=acts><button type=button>Save</button><button type=button>Share</button></div></li>"
+)
 TOAST = "<p class=toast role=status>Saved</p>"
 TOAST_CSS = ".toast{position:fixed;right:0;bottom:0;width:1040px;padding:24px;background:#1d1d1f;color:#fff}"
 
@@ -41,11 +46,12 @@ def chat(
     style: str = "",
     top_picture: bool = False,
     toast: bool = False,
+    chart: bool = False,
 ) -> str:
-    """The chat screen: `before` notes, the picture with its two buttons, then `after` notes; `stacked` puts the header actions under the title, `labels` adds that many labelled fields to the composer, `style` adds CSS, `top_picture` adds a second picture first and `toast` adds a fixed bar at the bottom."""
+    """The chat screen: `before` notes, the picture with its two buttons, then `after` notes; `stacked` puts the header actions under the title, `labels` adds that many labelled fields to the composer, `style` adds CSS, `top_picture` adds a second picture first, `toast` adds a fixed bar at the bottom and `chart` draws the picture as an inline chart."""
     rows = PICTURE if top_picture else ""
     rows += "".join(ROW.format(n=n) for n in range(1, before + 1))
-    rows += PICTURE
+    rows += CHART if chart else PICTURE
     rows += "".join(ROW.format(n=n) for n in range(before + 1, before + after + 1))
     fields = "".join(
         f"<label for=f{n}>Field {n}</label><input id=f{n}>"

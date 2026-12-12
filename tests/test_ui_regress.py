@@ -38,6 +38,8 @@ def captures(
     *,
     commit: str = "",
     findings: list[dict[str, object]] | None = None,
+    route: str = "/account",
+    steps: list[str] | None = None,
 ) -> bytes:
     """Write a capture set with these view facts by width; `commit` makes it a capture of that commit from a clean tree."""
     folder = root / ".hard-eng/browser"
@@ -47,7 +49,7 @@ def captures(
         image.write_bytes(f"{name}-{width}".encode())
         measured: dict[str, object] | None = {"view": view} if view else None
         path = ui_measure.write_record(
-            root, image, width, findings or [], "/account", measured=measured
+            root, image, width, findings or [], route, measured=measured, steps=steps
         )
         if commit:
             data = json.loads(path.read_text())
@@ -162,7 +164,7 @@ def test_a_cut_at_a_width_the_mock_does_not_cover_fails(
     found = problem(root)
     assert f"IMG at {WIDTHS[0]} px" in found and "IMG at 1280 px" not in found
     assert (
-        "the approved mock .hard-eng/browser/mock-1280.png has a measure record only at 1280 px"
+        "the approved mock .hard-eng/browser/mock-1280.png has measure records only of /account at 1280 px"
         in found
     )
 
@@ -179,3 +181,86 @@ def test_a_new_clip_finding_at_the_head_is_refused(
     ]
     captures(root, "after", every(WHOLE), findings=clipped)
     assert "has findings (clipped-control)" in problem(root)
+
+
+def test_every_clean_capture_set_of_a_route_group_is_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), every(WHOLE))
+    captures(root, "other", {**every(WHOLE), 1280: CUT})
+    assert "IMG at 1280 px" in problem(root)
+
+
+def test_the_base_capture_named_for_the_head_set_wins_over_a_newer_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, {**every(WHOLE), 1280: CUT}, every(WHOLE))
+    base = git(root, "rev-parse", "origin/main").strip()
+    captures(root, "other-state", every(CUT), commit=base)
+    for width in WIDTHS:
+        os.utime(root / f".hard-eng/browser/after-base-{width}.json", (1, 1))
+    assert "IMG at 1280 px" in problem(root)
+
+
+def test_a_responsive_mock_covers_each_width_of_its_capture_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = mock_screen(tmp_path, {**every(WHOLE), 390: CUT, 1280: CUT})
+    captures(root, "mock", {390: CUT, 1280: CUT})
+    assert problem(root) == ""
+
+
+def test_a_mock_of_another_route_does_not_pass_a_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = mock_screen(tmp_path, {**every(WHOLE), 1280: CUT})
+    captures(root, "mock", {1280: CUT}, route="/settings")
+    assert "IMG at 1280 px" in problem(root)
+
+
+def test_a_cut_that_the_mock_shows_does_not_hide_a_new_cover() -> None:
+    from ui_regress import worse_lines
+
+    covered = {
+        "window": [1280, 900],
+        "items": [["Save", 0, 264, 552, 88, 44, "Note 1", "Saved"]],
+    }
+    whole = {"window": [1280, 900], "items": [["Save", 0, 264, 552, 88, 44, "", ""]]}
+    cut = {
+        "window": [1280, 900],
+        "items": [["Save", 0, 264, 552, 88, 44, "Note 1", ""]],
+    }
+    lines = worse_lines(
+        {"width": 1280, "measured": {"view": whole}},
+        {"width": 1280, "measured": {"view": covered}},
+        {"width": 1280, "measured": {"view": cut}},
+    )
+    assert [line.split(": ", 1)[1].split(" (")[0] for line in lines] == [
+        "uncovered at the base"
+    ]
+
+
+def test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    captures(root, "after", every(WHOLE), steps=["click"])
+    found = problem(root)
+    assert "take the same steps (click)" in found and "browser measure" in found
+
+
+def test_a_local_base_branch_with_no_remote_ref_still_compares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, {**every(WHOLE), 1280: CUT}, every(WHOLE))
+    git(root, "update-ref", "-d", "refs/remotes/origin/main")
+    found = local_ui_proof.local_ui_proof_problem(root, "main") or ""
+    assert "IMG at 1280 px" in found

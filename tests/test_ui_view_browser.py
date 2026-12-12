@@ -122,3 +122,35 @@ def test_a_repeated_label_whose_count_changes_is_not_paired(
     assert old.items["Save", 0][1] == "" and new.items["Save", 0][1] != ""
     assert (old.counts["Save"], new.counts["Save"]) == (2, 1)
     assert not {"IMG", "Save", "Share"} & keys(worse_lines(before, after))
+
+
+def test_an_inline_chart_that_the_list_cuts_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines, _ = worse(
+        tmp_path,
+        site,
+        browser,
+        chat(chart=True),
+        chat(chart=True, stacked=True, labels=3),
+    )
+    assert "Trend" in keys(lines)
+
+
+def test_a_fixed_button_inside_a_moved_clipping_panel_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_regress import worse_lines
+
+    page = (
+        "<h1>Plan</h1><div class=panel style='height:{h}px'>"
+        "<button type=button class=go>Go</button></div>"
+    )
+    css = (
+        ".panel{position:relative;transform:translate(0);overflow:hidden;border:1px solid #9ca3af}"
+        ".go{position:fixed;top:96px;left:16px;min-width:88px;min-height:44px}.go:active{background:#e5e7eb}"
+    )
+    before = measure_html(tmp_path, site, browser, page.format(h=200), css, name="base")
+    after = measure_html(tmp_path, site, browser, page.format(h=120), css, name="head")
+    go = next(line for line in worse_lines(before, after) if line.startswith("Go "))
+    assert " and cut by the box " in go
