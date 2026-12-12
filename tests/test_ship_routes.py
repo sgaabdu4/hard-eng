@@ -21,6 +21,7 @@ from test_shipping import (
     _fixture,
     _patch_gh,
     _pull,
+    patch_remote_tip,
 )
 
 
@@ -61,6 +62,7 @@ def _ship(
     fake = FakeGitHub(pull, [_check(git(fixture.root, "rev-parse", "HEAD"))])
     fake.comparison = {"behind_by": behind}
     _patch_gh(monkeypatch, fake)
+    patch_remote_tip(monkeypatch, git(fixture.root, "rev-parse", "HEAD"))
     return shipping.verify(fixture.root, plan, _PR_URL, "ready")
 
 
@@ -151,6 +153,7 @@ def test_a_hotfix_passes_ship_with_a_merge_commit_and_keeps_its_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture = develop_policy(tmp_path, "hotfix/repair")
+    _origin_refs(fixture, "parent")
     pull = _route_pull(fixture, "hotfix/repair", "main", 3)
     pull["rebaseable"] = False
     shipment = _ship(monkeypatch, fixture, pull, plan=fixture.plan)
