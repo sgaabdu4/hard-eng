@@ -955,6 +955,7 @@ def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) 
 
 
 MAX_PR_COMMITS = 100
+RELEASED_IF_KNOWN = "--glob=refs/remotes/origin/HEA[D]"
 WARN_PR_COMMITS = 80
 JOIN_COMMITS = (
     "Or join neighbour commits on the same base commit: `git diff <old head> <new head>` "
@@ -980,7 +981,11 @@ def branch_commits(root: Path, base: str | None = None) -> int | None:
     if point is None:
         return None
     try:
-        return int(_git_output(root, "rev-list", "--count", f"{point}..HEAD"))
+        return int(
+            _git_output(
+                root, "rev-list", "--count", "HEAD", "--not", point, RELEASED_IF_KNOWN
+            )
+        )
     except (subprocess.CalledProcessError, OSError, ValueError):
         return None
 
