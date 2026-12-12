@@ -313,23 +313,26 @@ def _ci_file(name: str) -> bool:
 
 
 def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
-    """Each hosted environment a CI job deploys to, with the file and job that deploy there."""
-    from ci_jobs import parse_workflows, workflow_jobs
-
-    ci = {n: t for n, t in sorted(texts.items()) if _ci_file(n) and "environment" in t}
+    """Each hosted environment a CI job deploys to, with the file and job that deploy there; read by indent, as the CI gate job has no YAML library."""
     deployed: dict[str, str] = {}
-    for name, doc in parse_workflows(ci).items():
-        jobs = doc if name == ".gitlab-ci.yml" else workflow_jobs(doc)
-        for job_id, job in jobs.items() if isinstance(jobs, dict) else ():
-            target = job.get("environment") if isinstance(job, dict) else None
-            if isinstance(target, dict):
-                target = target.get("name")
-            if not isinstance(target, str):
-                continue
-            words = "".join(c if c.isalpha() else " " for c in target.lower()).split()
+    for name, text in sorted(texts.items()):
+        top, job, pending = 0 if name == ".gitlab-ci.yml" else 2, "", False
+        for line in (
+            text.split("\n") if _ci_file(name) and "environment" in text else ()
+        ):
+            key, _, value = line.split(" #")[0].strip().partition(":")
+            depth, found = len(line) - len(line.lstrip()), ""
+            if depth == top and key and not key.startswith("#"):
+                job, pending = key, False
+            elif job and depth == top + 2:
+                pending = key == "environment" and not value.strip()
+                found = value if key == "environment" else ""
+            elif pending and depth == top + 4 and key == "name":
+                found = value
+            words = "".join(c if c.isalpha() else " " for c in found.lower()).split()
             for env in HOSTED_ENVS:
                 if env in words:
-                    deployed.setdefault(env, f"{name}: job `{job_id}`")
+                    deployed.setdefault(env, f"{name}: job `{job}`")
     return deployed
 
 
@@ -346,10 +349,12 @@ def _deploy_findings(deployed: dict[str, str], parsed: dict[str, FlatEnv]) -> li
 def sentry_notice(root: Path) -> str | None:
     """Setup's notice for a deploying project whose deployed environment files hold no Sentry DSN."""
     from env_config_values import flatten_json
-    from whole_project import listed_names, text_files
 
-    names = listed_names(root)
-    deployed = deploy_environments(text_files(root, [n for n in names if _ci_file(n)]))
+    files = [*(root / ".github/workflows").glob("*.y*ml"), root / ".gitlab-ci.yml"]
+    ci = [path for path in files if path.is_file()]
+    deployed = deploy_environments(
+        {p.relative_to(root).as_posix(): p.read_text() for p in ci}
+    )
     parsed: dict[str, FlatEnv] = {}
     for env in deployed:
         data, _ = load_env_json_file(root, f"{ENV_DIR}/{env}.json")
