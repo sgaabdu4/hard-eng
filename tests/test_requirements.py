@@ -20,7 +20,8 @@ COVERAGE = (
     "Tests must cover at least seventy percent of executable lines in every package.\n\n"
     "Proof: check\n"
 )
-STYLE = f"## {STYLE_ID} — Plain output\n\nReplies use plain words.\n\nProof: guidance\n"
+NO_CHECK = "No check because: a check cannot tell a plain word from a hard one."
+STYLE = f"## {STYLE_ID} — Plain output\n\nReplies use plain words.\n\n{NO_CHECK}\n\nProof: guidance\n"
 ENFORCER = f'raise ValueError("Coverage is too low ({COVERAGE_ID})")\n'
 PYTHON_TEST = f'def test_low_coverage_fails() -> None:\n    """{COVERAGE_ID}: low coverage fails."""\n'
 
@@ -182,4 +183,39 @@ def test_a_registry_heading_with_a_malformed_id_is_refused(
         tmp_path, registry=COVERAGE + STYLE + f"## {heading} — Odd\n\nText.\n"
     )
     with pytest.raises(ValueError, match=f"{heading} is not a valid requirement ID"):
+        validate_requirements(root)
+
+
+NEW_ID = f"{HE}-NEW-CHECK"
+NEW_RULE = f"## {NEW_ID} — New\n\nA new rule that a check holds.\n\nProof: check\n"
+
+
+def test_a_checked_rule_without_a_proof_row_fails_the_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import requirement_registry
+
+    root = proven(
+        tmp_path,
+        registry=COVERAGE + STYLE + NEW_RULE,
+        **{
+            ".hooks/new.py": f'raise ValueError("{NEW_ID}")\n',
+            "tests/test_new.py": f'def test_new() -> None:\n    """{NEW_ID}: fails."""\n',
+        },
+    )
+    with pytest.raises(ValueError, match=f"{NEW_ID} names no check and no fixture"):
+        validate_requirements(root)
+    row = (".hooks/new.py::new", "tests/test_rule_proofs.py::new")
+    monkeypatch.setitem(requirement_registry.RULE_PROOFS, NEW_ID, row)
+    validate_requirements(root)
+    monkeypatch.setitem(requirement_registry.RULE_PROOFS, STYLE_ID, row)
+    with pytest.raises(ValueError, match=f"{STYLE_ID} is not a checked rule"):
+        validate_requirements(root)
+
+
+def test_a_guidance_rule_without_a_no_check_line_fails_the_registry(
+    tmp_path: Path,
+) -> None:
+    root = proven(tmp_path, registry=COVERAGE + STYLE.replace(f"{NO_CHECK}\n\n", ""))
+    with pytest.raises(ValueError, match=f"{STYLE_ID} needs a `No check because:"):
         validate_requirements(root)
