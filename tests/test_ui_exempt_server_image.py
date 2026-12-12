@@ -160,10 +160,15 @@ def image_route(module: str) -> dict[str, str]:
     }
 
 
-def test_a_card_that_only_image_code_imports_is_image_code(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "module", ["../components/metadata/shareCard", "@/components/metadata/shareCard"]
+)
+def test_a_card_that_only_image_code_imports_is_image_code(
+    tmp_path: Path, module: str
+) -> None:
     files = (
         TOKENS
-        | image_route("../components/metadata/shareCard")
+        | image_route(module)
         | {
             CARD: CARD_TEXT,
             "components/metadata/shareCard.test.tsx": (
@@ -190,7 +195,30 @@ CARD_STAYS_JUDGED = {
             "export const Frame = () => <ShareCard />;\n"
         )
     },
-    "behind-a-path-alias": image_route("@/components/metadata/shareCard"),
+    "a-screen-imports-it-by-alias": image_route("../components/metadata/shareCard")
+    | {
+        "app/page.tsx": (
+            'import { ShareCard } from "@/components/metadata/shareCard";\n'
+            "export default () => <ShareCard />;\n"
+        )
+    },
+    "a-screen-imports-it-through-an-index": image_route(
+        "../components/metadata/shareCard"
+    )
+    | {
+        "components/metadata/index.ts": 'export { ShareCard } from "./shareCard";\n',
+        "app/page.tsx": (
+            'import { ShareCard } from "../components/metadata";\n'
+            "export default () => <ShareCard />;\n"
+        ),
+    },
+    "a-screen-loads-it-late": image_route("../components/metadata/shareCard")
+    | {
+        "app/page.tsx": (
+            'const ShareCard = dynamic(() => import("../components/metadata/shareCard"));\n'
+            "export default () => <ShareCard />;\n"
+        )
+    },
 }
 
 
@@ -206,9 +234,23 @@ def test_server_and_image_code_keep_token_values_only(tmp_path: Path) -> None:
     files = TOKENS | {
         "app/api/notify/route.ts": "export const POST = () => new Response('<td style=\"padding:0px;color:#111111\">Hi</td>');\n",
         "app/api/mail/route.ts": "export const POST = () => new Response('<td style=\"color:#123456\">Hi</td>');\n",
+        "app/opengraph-image.tsx": (
+            'import { ImageResponse } from "next/og";\n'
+            "export default () => new ImageResponse(<div style={{ color: '#111111' }}>Hi</div>);\n"
+        ),
+        "app/twitter-image.tsx": (
+            'import { ImageResponse } from "next/og";\n'
+            "export default () => new ImageResponse(<div style={{ color: '#123456' }}>Hi</div>);\n"
+        ),
     }
     root = project(tmp_path, files)
     assert screen_findings(root, "app/api/notify/route.ts") == []
+    assert screen_findings(root, "app/opengraph-image.tsx") == []
+    assert [
+        line.strip() for line in screen_findings(root, "app/twitter-image.tsx")
+    ] == [
+        "app/twitter-image.tsx:2: a colour typed in the file (#123456). Use a token of the design source (a custom property or a theme colour). A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first"
+    ]
     assert [
         line.strip() for line in screen_findings(root, "app/api/mail/route.ts")
     ] == [
