@@ -1,6 +1,7 @@
 """The browser drag probe: a frame log that a real mouse drag fills, and the judge that reads it."""
 
 import json
+import re
 from itertools import pairwise
 from typing import TypedDict
 
@@ -11,6 +12,7 @@ class Frame(TypedDict):
     down: bool
     pointer: Box | None
     scroll: float
+    page: float
     head: Box | None
     moving: list[Box]
     sibs: list[Box]
@@ -37,6 +39,8 @@ class Log(TypedDict):
     start: Start
     frames: list[Frame]
     changes: int
+    native: bool
+    order: list[int]
 
 
 STEPS = 20
@@ -46,8 +50,9 @@ ITEM_SHARE = 0.25
 TILE_SHARE = 0.5
 SETTLE_FRAMES = 40
 LOG_JS = r"""(() => {
-const item = document.querySelector(ITEM), to = document.querySelector(TO);
-if (!item || !to) return JSON.stringify({ missing: !item ? ITEM : TO });
+const item = document.querySelector(__ITEM__), to = document.querySelector(__TO__);
+const grip = item && (__HANDLE__ === null ? item : item.querySelector(__HANDLE__));
+if (!item || !to || !grip) return JSON.stringify({ missing: !item ? __ITEM__ : !to ? __TO__ : __HANDLE__ });
 const list = item.parentElement;
 let scroller = document.scrollingElement;
 for (let n = list; n && n !== document.body; n = n.parentElement) {
@@ -56,40 +61,66 @@ for (let n = list; n && n !== document.body; n = n.parentElement) {
 }
 const head = document.querySelector("header, h1");
 const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+const centre = (r) => [r[0] + r[2] / 2, r[1] + r[3] / 2];
 const siblings = [...list.children].filter((el) => el !== item);
-const start = box(item);
+const start = box(item), from = centre(box(grip)), aim = box(to);
+const target = [aim[0] + from[0] - start[0], aim[1] + from[1] - start[1]];
+if (target[0] < 0 || target[1] < 0 || target[0] > innerWidth || target[1] > innerHeight)
+  return JSON.stringify({ offscreen: __TO__ });
 const view = scroller === document.scrollingElement ? [0, 0, innerWidth, innerHeight] : box(scroller);
+const media = [...item.querySelectorAll("img, video, canvas")]
+  .some((el) => { const r = el.getBoundingClientRect(); return r.width * r.height >= start[2] * start[3] / 2; });
+const text = item.textContent;
 const log = {
   start: { item: start, head: head && box(head), list: box(list), scroll: scroller.scrollTop, view,
-    overflow: scroller.scrollHeight > scroller.clientHeight + 1, viewport: innerHeight,
-    reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, image: !!item.querySelector("img") },
-  frames: [], changes: 0,
+    overflow: list.scrollHeight > list.clientHeight + 1 || list.getBoundingClientRect().height > view[3],
+    viewport: innerHeight, reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, image: media },
+  frames: [], changes: 0, native: false, order: [[...list.children].indexOf(item), -1],
 };
-let pointer = null, down = false;
-const at = (e) => { if (e.isTrusted) pointer = [e.clientX, e.clientY]; };
-addEventListener("pointermove", at, true);
-addEventListener("pointerdown", (e) => { at(e); if (e.isTrusted) down = true; }, true);
-addEventListener("pointerup", (e) => { at(e); if (e.isTrusted) down = false; }, true);
-new MutationObserver((records) => { if (down) log.changes += records.length; })
-  .observe(list, { subtree: true, childList: true, attributes: true });
+let pointer = null, down = false, ticking = true;
+const at = (e) => { if (e.isTrusted && (e.clientX || e.clientY)) pointer = [e.clientX, e.clientY]; };
+const on = {
+  pointermove: at, dragover: at, drag: at,
+  pointerdown: (e) => { at(e); if (e.isTrusted) down = true; },
+  pointerup: (e) => { at(e); if (e.isTrusted) down = false; },
+  dragstart: (e) => { if (e.isTrusted) log.native = true; },
+  dragend: (e) => { if (e.isTrusted) down = false; },
+};
+for (const [type, run] of Object.entries(on)) addEventListener(type, run, true);
+const watch = new MutationObserver((records) => {
+  if (down) log.changes += records.filter((r) => r.addedNodes.length).length;
+});
+watch.observe(list, { subtree: true, childList: true });
 const near = (r) => Math.abs(r.width - start[2]) < 2 && Math.abs(r.height - start[3]) < 2;
+const ours = (a) => { const t = a.effect && a.effect.target; return !!t && (list.contains(t) || near(t.getBoundingClientRect())); };
 const tick = () => {
+  if (!ticking) return;
   const moving = [...document.querySelectorAll("body *")]
     .filter((el) => !siblings.includes(el) && near(el.getBoundingClientRect())).map(box);
-  log.frames.push({ down, pointer, scroll: scroller.scrollTop, head: head && box(head), moving,
-    sibs: siblings.map(box), anims: document.getAnimations().filter((a) => a.playState === "running").length });
+  log.frames.push({ down, pointer, scroll: scroller.scrollTop, page: scrollY, head: head && box(head), moving,
+    sibs: siblings.map(box), anims: document.getAnimations().filter((a) => a.playState === "running" && ours(a)).length });
   if (log.frames.length < 3000) requestAnimationFrame(tick);
 };
 requestAnimationFrame(tick);
-Object.defineProperty(window, "__heDrag", { value: log, configurable: true });
-const centre = (r) => [r[0] + r[2] / 2, r[1] + r[3] / 2];
-return JSON.stringify({ from: centre(start), to: centre(box(to)) });
+const finish = () => {
+  ticking = false;
+  watch.disconnect();
+  for (const [type, run] of Object.entries(on)) removeEventListener(type, run, true);
+  delete window.__heDrag;
+  log.order[1] = item.isConnected ? [...item.parentElement.children].indexOf(item)
+    : [...list.children].findIndex((el) => el.textContent === text);
+  return log;
+};
+Object.defineProperty(window, "__heDrag", { value: finish, configurable: true });
+return JSON.stringify({ from, to: target });
 })()"""
-READ_JS = "JSON.stringify(window.__heDrag || null)"
+READ_JS = "JSON.stringify(window.__heDrag ? window.__heDrag() : null)"
+PLACEHOLDER = re.compile(r"__(ITEM|TO|HANDLE)__")
 
 
-def log_script(item: str, to: str) -> str:
-    return LOG_JS.replace("ITEM", json.dumps(item)).replace("TO", json.dumps(to))
+def log_script(item: str, to: str, handle: str | None = None) -> str:
+    values = {"ITEM": item, "TO": to, "HANDLE": handle}
+    return PLACEHOLDER.sub(lambda found: json.dumps(values[found[1]]), LOG_JS)
 
 
 def path(start: list[float], end: list[float]) -> list[tuple[int, int]]:
@@ -123,16 +154,31 @@ def _in_edge(y: float, view: list[float], item_height: float) -> bool:
 
 def _followed(
     frames: list[Frame], offset: list[float]
-) -> tuple[int, int, list[float] | None]:
-    """How many held frames keep a box at the grab offset from the pointer, of how many, and the box that followed last."""
+) -> tuple[int, list[tuple[Frame, Box]]]:
+    """How many held frames there are, and each one with the box it kept at the grab offset from the pointer."""
     held = [(f, p) for f in frames if f["down"] and (p := f["pointer"])][3:]
-    kept, last = 0, None
+    kept: list[tuple[Frame, Box]] = []
     for frame, pointer in held:
         x, y = pointer[0] - offset[0], pointer[1] - offset[1]
         best = min(frame["moving"], key=lambda b: _shift(b, [x, y]), default=None)
         if best is not None and _shift(best, [x, y]) <= DRIFT_PX:
-            kept, last = kept + 1, best
-    return kept, len(held), last
+            kept.append((frame, best))
+    return len(held), kept
+
+
+def _jumped(a: Frame, b: Frame, start: Start) -> bool:
+    """The page or the list scrolled between two frames while the held pointer was away from that scroller's edge."""
+    pointer = b["pointer"]
+    if not b["down"] or not pointer:
+        return False
+    page = [0.0, 0.0, 0.0, start["viewport"]]
+    return (
+        abs(b["page"] - a["page"]) > 1
+        and not _in_edge(pointer[1], page, start["item"][3])
+    ) or (
+        abs(b["scroll"] - a["scroll"]) > 1
+        and not _in_edge(pointer[1], start["view"], start["item"][3])
+    )
 
 
 def drag_faults(log: Log) -> list[str]:
@@ -157,34 +203,35 @@ def drag_faults(log: Log) -> list[str]:
     if grabbed is None:
         return [*faults, "no held pointer frame was logged; the drag did not start"]
     offset = [grabbed[0] - item[0], grabbed[1] - item[1]]
-    for frame in frames:
-        pointer = frame["pointer"]
-        if not frame["down"] or not pointer:
-            continue
-        if abs(frame["scroll"] - start["scroll"]) > 1 and not _in_edge(
-            pointer[1], start["view"], item[3]
-        ):
-            faults.append(
-                "the page scrolled while the pointer was away from the edge (a page jump)"
-            )
-            break
-    still = [f for f in frames if abs(f["scroll"] - start["scroll"]) <= 1]
-    if start["head"] and any(
-        f["head"] and _shift(f["head"], start["head"]) > 1 for f in still
+    pairs = list(pairwise(frames))
+    if any(_jumped(a, b, start) for a, b in pairs):
+        faults.append(
+            "the page scrolled while the pointer was away from the edge (a page jump)"
+        )
+    if any(
+        a["head"]
+        and b["head"]
+        and abs(b["page"] - a["page"]) <= 1
+        and abs(b["scroll"] - a["scroll"]) <= 1
+        and _shift(a["head"], b["head"]) > 1
+        for a, b in pairs
     ):
         faults.append("the page header or title moved during the drag")
-    kept, held, last = _followed(frames, offset)
-    if held and kept < (1 - DRIFT_SHARE) * held:
-        faults.append(
-            f"the item left the pointer in {held - kept} of {held} held frames "
-            f"(more than {DRIFT_PX} px from where it was grabbed)"
-        )
-    if (
-        start["head"]
-        and last is not None
-        and any(f["head"] and _overlap(last, f["head"]) for f in still)
-    ):
-        faults.append("the dragged item covered the page header or title")
+    if not log["native"]:
+        held, kept = _followed(frames, offset)
+        if held and len(kept) < (1 - DRIFT_SHARE) * held:
+            faults.append(
+                f"the item left the pointer in {held - len(kept)} of {held} held frames "
+                f"(more than {DRIFT_PX} px from where it was grabbed)"
+            )
+        if any(f["head"] and _overlap(b, f["head"]) for f, b in kept):
+            faults.append("the dragged item covered the page header or title")
+    still = [
+        f
+        for f in frames
+        if abs(f["scroll"] - start["scroll"]) <= 1
+        and abs(f["page"] - frames[0]["page"]) <= 1
+    ]
     made_room = log["changes"] > 0 or any(
         f["down"]
         and any(_shift(b, s) > 1 for b, s in zip(f["sibs"], frames[0]["sibs"]))
@@ -200,12 +247,16 @@ def drag_faults(log: Log) -> list[str]:
         ),
         None,
     )
-    if released is not None:
+    if released is None:
+        faults.append("no release was logged; the drag never dropped")
+    else:
         after = frames[released : released + SETTLE_FRAMES]
         steps = sum(a["moving"] != b["moving"] for a, b in pairwise(after))
         animated = any(f["anims"] for f in after) or steps > 1
-        if start["reduced"] and any(f["anims"] for f in after):
+        if start["reduced"] and animated:
             faults.append("the drop animates under prefers-reduced-motion: reduce")
         elif not start["reduced"] and not animated:
             faults.append("the drop jumps into place with no animation")
+    if log["order"][0] == log["order"][1]:
+        faults.append("the drop left the item in its old place")
     return faults

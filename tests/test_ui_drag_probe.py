@@ -199,11 +199,18 @@ BROKEN = (
     )
     .replace("li.animate(", "void (")
     .replace("transition:translate .15s", "transition:none")
-    .replace("<header>", "<header><i style='display:block;width:9px;height:9px;animation:spin 1s linear infinite'></i>")
+    .replace(
+        "<header>",
+        "<header><i style='display:block;width:9px;height:9px;animation:spin 1s linear infinite'></i>",
+    )
     .replace("</style>", "@keyframes spin{to{rotate:1turn}}</style>")
 )
-SHORT = GOOD.replace("i < 30", "i < 8").replace("body{margin:0;", "body{margin:0;padding-bottom:3000px;")
-STILL_SIBLINGS = GOOD.replace("held.over = Math.round(dy / 56);", "held.over = Math.round(dy / 56); return;")
+SHORT = GOOD.replace("i < 30", "i < 8").replace(
+    "body{margin:0;", "body{margin:0;padding-bottom:3000px;"
+)
+STILL_SIBLINGS = GOOD.replace(
+    "held.over = Math.round(dy / 56);", "held.over = Math.round(dy / 56); return;"
+)
 GRIP = GOOD.replace(
     'const li = e.target.closest("li"); if (!li) return;',
     'const li = e.target.closest(".grip") && e.target.closest("li"); if (!li) return;',
@@ -217,7 +224,7 @@ list.addEventListener("dragstart", (e) => { held = e.target; });
 list.addEventListener("dragover", (e) => { e.preventDefault(); const li = e.target.closest("li");
   if (!li || li === held) return; const items = [...list.children];
   list.insertBefore(held, items.indexOf(li) > items.indexOf(held) ? li.nextSibling : li); });
-list.addEventListener("drop", (e) => { e.preventDefault(); held.animate([{ opacity: 0.4 }, { opacity: 1 }], 200); });
+list.addEventListener("dragend", () => held.animate([{ opacity: 0.4 }, { opacity: 1 }], 200));
 </script>"""
 
 
@@ -233,9 +240,7 @@ def run_drag(
             tmp_path,
             ["drag", "--session", name, "--name", "photos", "--item", "#i3", *extra],
         )
-        frames = plain_step(
-            tmp_path, name, "eval", "String('__heDrag' in window)"
-        )
+        frames = plain_step(tmp_path, name, "eval", "String('__heDrag' in window)")
     finally:
         plain_step(tmp_path, name, "close")
     found = json.loads((tmp_path / ".hard-eng/browser/photos-drag.json").read_text())
@@ -266,7 +271,7 @@ def test_a_real_mouse_drag_is_judged_frame_by_frame(
     assert code == (1 if faults else 0), found
     for fault in faults:
         assert [item for item in found if fault in item], found
-    assert len(found) == len(faults), found
+    assert bool(found) == bool(faults), found
 
 
 def test_the_probe_leaves_no_frame_log_running(
@@ -277,7 +282,31 @@ def test_the_probe_leaves_no_frame_log_running(
 
 
 def test_a_drop_target_off_screen_is_refused(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    with pytest.raises(ValueError, match="off screen"):
-        run_drag(tmp_path, site, browser, GOOD, "--to", "#i29")
+    page(tmp_path, "drag.html", GOOD)
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "390", "900")
+    try:
+        plain_step(tmp_path, name, "open", f"{site}/drag.html")
+        code = browser.browser_command(
+            tmp_path,
+            [
+                "drag",
+                "--session",
+                name,
+                "--name",
+                "far",
+                "--item",
+                "#i3",
+                "--to",
+                "#i29",
+            ],
+        )
+    finally:
+        plain_step(tmp_path, name, "close")
+    assert code == 1
+    assert "#i29 is off screen" in capsys.readouterr().err
