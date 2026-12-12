@@ -17,7 +17,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/untrusted_input.py` (`TYPING_RULES`, `validate_biome_typing`, beside `CAST_RULE` and `strict_typing_rules`); `.hooks/deno_guards.py` (`_validate_non_deno_command`, the per-gate command check that `gate_config.validate_gate` reaches for every language); `.hooks/deno_test_guards.py` (the old Deno-only check, removed).
+Owners: `.hooks/untrusted_input.py` (`TYPING_RULES`, keyed by the package language with its display name, and `validate_biome_typing`, beside `CAST_RULE` and `strict_typing_rules`); `.hooks/deno_guards.py` (`validate_deno_command`, the per-gate command check that `gate_config.validate_gate` reaches for every language; it checks a typing-style gate before it splits on a `deno` executable, so `deno task biome lint src` cannot skip the check); `.hooks/deno_test_guards.py` (the old Deno-only check, removed); `.agents/skills/he/references/gates.md` (a Bun script no longer passes for a JavaScript `typing-style` gate).
 Same cause: N/A — a missing check, not a fault in existing code: the Deno typing guard was never applied to JavaScript.
 Single source: `untrusted_input.TYPING_RULES` names the rules each language's typing-style gate must keep; the test reads the JavaScript template, so the table and the template cannot drift apart unseen.
 
@@ -31,7 +31,7 @@ Authority: Autonomous — the coordinator's task: "Give JavaScript typing-style 
 
 - [x] A JavaScript typing-style gate keeps every template rule, the warnings flag and the whole-package target → `tests/test_untrusted_input.py::test_a_javascript_typing_style_gate_keeps_every_template_rule`
 
-Estimated commits: 3 (the plan, the red test, the shared check).
+Estimated commits: 6 (the plan, the red test, the shared check, the review red case, its fix, the plan evidence).
 
 ## Baseline + execution
 
@@ -50,7 +50,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_untrusted_input.py`, `tests/test_deno_jscpd.py`, `tests/test_deno_guards.py` and `tests/test_typing_gate_migration.py`: 118 passed. `tests/test_tool_execution.py`, `tests/test_gate_tools.py` and `tests/test_runner.py`: one failure, a gate-tools fixture whose typing gate was a bare `biome lint`; the fixture now reads the template command, and `tests/test_gate_tools.py` passes (44 passed); the other two files had 187 passing tests. AGENTS.override.md asks for the new-project flows when check refuses a state it accepted before: each `release_canary.install_new` flow runs `setup.sh`, which writes the template command, so none reaches the refusal. The review, hook work and the Complete check run on the head of this plan; their results are in the PR.
+Evidence: `tests/test_untrusted_input.py`, `tests/test_deno_jscpd.py`, `tests/test_deno_guards.py` and `tests/test_typing_gate_migration.py`: 118 passed. `tests/test_tool_execution.py`, `tests/test_gate_tools.py` and `tests/test_runner.py`: one failure, a gate-tools fixture whose typing gate was a bare `biome lint`; the fixture now reads the template command, and `tests/test_gate_tools.py` passes (44 passed); the other two files had 187 passing tests. AGENTS.override.md asks for the new-project flows when check refuses a state it accepted before: each `release_canary.install_new` flow runs `setup.sh`, which writes the template command, so none reaches the refusal. Review round 1 found three faults, all fixed: a JavaScript typing gate run through `deno task` skipped the check (red case `deno task biome lint src` gave "DID NOT RAISE", scratch log `red-2.log`, now refused); the gates guide still said a Bun script passes; the language lookup ran for every gate role. The review, hook work and the Complete check run on the head of this plan; their results are in the PR.
 E2E: N/A — a gate configuration check with no user journey; the test runs the real `gate_config.validate_gate` on the real template command.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — the change adds no AI call.
