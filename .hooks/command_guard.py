@@ -357,7 +357,10 @@ def gate_skip_refusal(
 KILL_STEP = "Kill refused: killing by name can stop other agents' processes: stop the process you started, by its PID or session."
 STAGE_STEP = "Staging refused: stage named paths: `git add <paths>`."
 COMMENT_STEP = "Comment refused: write the comment from a file: `--input <file>` or `-F body=@<file>`."
-LEADS = frozenset(("sudo", "env", "xargs", "nohup", "exec", "command", "time"))
+LEADS = frozenset(
+    ("sudo", "env", "xargs", "nohup", "exec", "command", "time", "!", "{", "(")
+    + ("if", "then", "else", "elif", "do", "while", "until")
+)
 KILLERS = frozenset(("pkill", "killall"))
 BLANKET_ADDS = frozenset(("-A", "--all", "."))
 VALUE_FLAGS = frozenset(("-m", "-F", "-c", "-C", "-t", "--message", "--file"))
@@ -365,8 +368,10 @@ FIELD_FLAGS = frozenset(("-f", "-F", "--field", "--raw-field"))
 
 
 def lead_word(words: list[str]) -> str:
-    """The program a simple command runs, past `sudo`, `xargs` and other leads, their flags and variable settings."""
-    for word in words:
+    """The program a simple command runs, past `sudo`, `xargs`, shell control words and other leads, their flags and variable settings; none for a `command -v` lookup."""
+    for at, word in enumerate(words):
+        if word == "command" and words[at + 1 : at + 2] in (["-v"], ["-V"]):
+            return ""
         if word not in LEADS and word[:1] != "-" and "=" not in word:
             return word.rsplit("/", 1)[-1]
     return ""
@@ -413,8 +418,10 @@ def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | No
     comments = "gh" in bare and "comment" in bare and ("body" in bare or " -b" in bare)
     if not (kills or stages or comments):
         return None
+    from merge_guard import command_segments
+
     try:
-        segments = shell_segments(command.replace("\\\n", ""))
+        segments = command_segments(command, fold=False)
     except ValueError:
         return None
     leads = {lead_word(words) for words in segments}
