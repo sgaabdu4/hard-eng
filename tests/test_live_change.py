@@ -414,8 +414,8 @@ def test_the_command_word_reader_loads_no_production_module() -> None:
 
 
 def test_the_guard_hint_words_cover_every_scan_trigger() -> None:
-    from env_config_names import ENV_DIR, PRODUCTION, PRODUCTION_DOTENVS
     from command_words import MANAGERS as SCRIPT_MANAGERS
+    from env_config_names import ENV_DIR, PRODUCTION, PRODUCTION_DOTENVS
     from production_scan import MANAGERS, PRODUCTION_MARK
 
     assert MANAGERS == SCRIPT_MANAGERS
