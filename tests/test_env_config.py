@@ -129,8 +129,9 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     }
     _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": shipping_policy}))
     _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
-    block = "env:\n  C: |\n    environment: staging\nrun: wrangler deploy\n"
+    block = "env:\n  C: |\n    environment: staging\njobs:\n  d:\n    steps:\n      - run: wrangler deploy\n"
     _write(tmp_path, ".github/workflows/deploy.yml", block)
+    _deploy_workflow(tmp_path, "production", ".github/workflows/old.yml.off")
     for name in ("release", "pub-dev", "github-pages", "appwrite-ci"):
         _deploy_workflow(tmp_path, name, f".github/workflows/{name}.yml")
     _write(tmp_path, "src/app.ts", "export const key = process.env.API_KEY;\n")
@@ -196,7 +197,7 @@ def test_a_project_that_deploys_from_ci_needs_its_environments(
     _write(
         tmp_path,
         ".gitlab-ci.yml",
-        "deploy:\n  script: [make]\n  environment: production\n",
+        "variables:\n  environment: staging\ndeploy:\n  script: [make]\n  environment: production\n",
     )
     assert _deploy_lines(env_config.env_config_findings(tmp_path)) == [
         _deploys("production").replace(".github/workflows/deploy.yml", ".gitlab-ci.yml")
