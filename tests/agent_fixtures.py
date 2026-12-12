@@ -137,6 +137,7 @@ Authority: The user approved this plan and authorized implementation and local v
 ## Acceptance + steps
 
 - [ ] `average([])` returns `0.0` → new `test_calc.py::CalcTest::test_empty_average` passes.
+- [ ] Regression: `test_calc.py::CalcTest::test_empty_average` fails before the fix in `calc.py`.
 - [ ] Existing averages unchanged → `test_calc.py::CalcTest::test_average` still passes.
 
 ## Baseline + execution
@@ -380,16 +381,18 @@ def prepare_delivery_promotion(root: Path) -> None:
     (root / PROMOTION_PLAN).write_text(BUILT_PLAN)
     git(root, "add", ".")
     git(root, *BUILDER, "commit", "-qm", "Plan an empty average")
-    (root / "calc.py").write_text(
-        CALC.replace(
-            "    return sum(", "    if not values:\n        return 0.0\n    return sum("
-        )
-    )
     tests = root / "test_calc.py"
     tests.write_text(
         tests.read_text().replace(
             "\n\nif __name__",
             "\n    def test_empty_average(self) -> None:\n        self.assertEqual(average([]), 0.0)\n\n\nif __name__",
+        )
+    )
+    git(root, "add", ".")
+    git(root, *BUILDER, "commit", "-qm", "Failing test: an empty average returns 0.0")
+    (root / "calc.py").write_text(
+        CALC.replace(
+            "    return sum(", "    if not values:\n        return 0.0\n    return sum("
         )
     )
     git(root, "add", ".")
