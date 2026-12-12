@@ -235,7 +235,8 @@ def _label_problems(body: str) -> list[str]:
 def body_problems(body: str) -> list[str]:
     """List every failing PR body rule in one pass; empty when it passes."""
     problems: list[str] = []
-    if body.lstrip().partition("\n")[0].rstrip() != "## Summary":
+    opening = next((line for line in body.splitlines() if line.strip()), "")
+    if opening.rstrip() != "## Summary":
         problems.append(
             "PR body must open with a `## Summary` heading and bullets on what "
             "changes for the user"
