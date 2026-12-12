@@ -323,23 +323,17 @@ def gates(base: str) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    ("base", "hits"),
-    [
-        (
-            "main",
-            [
-                f"{WORKFLOW}: job `ship` deploys to production, and `shipping.base` is `main`, "
-                "so each merge releases. Move to the release flow: 1. run `git push origin main:develop`; "
-                "2. on a branch from `develop`, set `shipping.base` to `develop` in hard-eng.gates.json, "
-                "gate each production job on `main`, add the PR check on `main` "
-                "(.agents/skills/he/references/integrations.md, Release flow), and merge it into `develop`; "
-                "3. open a release PR from `develop` into `main` and merge it with `ship --stage merge`"
-            ],
-        ),
-        ("develop", []),
-    ],
+MOVE = (
+    f"{WORKFLOW}: job `ship` deploys to production, and `shipping.base` is `main`, "
+    "so each merge releases. Move to the release flow: 1. run `git push origin main:develop`; "
+    "2. on a branch from `develop`, set `shipping.base` to `develop` in hard-eng.gates.json, "
+    "gate each production job on `main`, add the PR check on `main` "
+    "(.agents/skills/he/references/integrations.md, Release flow), and merge it into `develop`; "
+    "3. open a release PR from `develop` into `main` and merge it with `ship --stage merge`"
 )
+
+
+@pytest.mark.parametrize(("base", "hits"), [("main", [MOVE]), ("develop", [])])
 def test_a_production_project_based_on_its_default_branch_fails(
     released: Path, base: str, hits: list[str]
 ) -> None:
