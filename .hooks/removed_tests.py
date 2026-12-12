@@ -356,7 +356,7 @@ def bound_name(text: str, start: int) -> str | None:
         value = awaited
     word = word_end(text, value)
     if (
-        text[value : value + 1] == "("
+        text[value : value + 1] in ("(", "<")
         or text[value:word] == "function"
         or (word > value and text.startswith("=>", space_end(text, word)))
     ):
