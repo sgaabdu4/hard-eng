@@ -580,6 +580,10 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
     """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI pin to its owner."""
     import sys
 
+    from env_config import sentry_notice
+
+    if notice := sentry_notice(root, _ci_texts(root)):
+        print(notice, file=sys.stderr)
     backends = local_stack_backends(root)
     if not backends or SCRIPT in changes:
         return

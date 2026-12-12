@@ -13,13 +13,18 @@ if TYPE_CHECKING:
 
 ENV_DIR = "environments"
 ENV_CONFIG_HEADER = (
-    "HE-ENV-CONFIG: A project that declares environments keeps non-secret settings per environment in "
+    "HE-ENV-CONFIG: A project that declares environments or deploys from CI keeps non-secret settings per environment in "
     "environments/<name>.json (local always, plus each declared environment), "
     "keeps secrets out of Git, and reads environment values through declared config owners; "
     "fix the cause, never suppress it."
 )
 ENV_NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 SCHEMA_SUFFIX = ".schema.json"
+DEPLOYS = " deploys to the "
+HOSTED_ENVS = frozenset({"production", "staging"})
+GITLAB_GLOBALS = frozenset({"default", "include", "stages", "variables", "workflow"})
+WORKFLOW_FILES = "/.github/workflows/*.y*ml"
+SENTRY_STEPS = ".agents/skills/he/references/env-config.md#sentry-project"
 
 
 def _bad_policy(message: str) -> NoReturn:
@@ -302,6 +307,61 @@ def required_environments(
     return required, staging
 
 
+def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
+    """Each hosted environment a CI job deploys to, with the file and job that deploy there; read by indent, as the CI gate job has no YAML library."""
+    deployed: dict[str, str] = {}
+    for name, text in sorted(texts.items()):
+        gitlab = name == ".gitlab-ci.yml"
+        if not gitlab and not PurePosixPath(f"/{name}").match(WORKFLOW_FILES):
+            continue
+        inside, pending = gitlab, False
+        job: str = ""
+        jobs_at, keys_at = 0 if gitlab else -1, -1
+        for line in text.split("\n") if "environment" in text else ():
+            key, _, value = line.split(" #")[0].strip().partition(":")
+            depth, found = len(line) - len(line.lstrip()), ""
+            if not key or key.startswith("#"):
+                continue
+            if depth == 0 and not gitlab:
+                inside, jobs_at, job = key == "jobs", -1, ""
+            elif inside and depth == (jobs_at := depth if jobs_at < 0 else jobs_at):
+                job, keys_at, pending = "" if key in GITLAB_GLOBALS else key, -1, False
+            elif job and depth == (keys_at := depth if keys_at < 0 else keys_at):
+                pending = key == "environment" and not value.strip()
+                found = value if key == "environment" else ""
+            elif job and pending and key == "name":
+                found = value
+            words = "".join(c if c.isalpha() else " " for c in found.lower()).split()
+            for env in HOSTED_ENVS.intersection(words):
+                deployed.setdefault(env, f"{name}: job `{job}`")
+    return deployed
+
+
+def _deploy_findings(deployed: dict[str, str], parsed: dict[str, FlatEnv]) -> list[str]:
+    from env_config_parity import sentry_findings
+
+    return [
+        f'{where}{DEPLOYS}{env} environment, so {ENV_DIR}/{env}.json must hold a Sentry DSN tagged "{env}"'
+        for env, where in sorted(deployed.items())
+        if env not in parsed or sentry_findings({env: parsed[env]})
+    ]
+
+
+def sentry_notice(root: Path, ci_texts: dict[str, str]) -> str | None:
+    """Setup's notice for a deploying project whose deployed environment files hold no Sentry DSN."""
+    from env_config_values import flatten_json
+
+    deployed = deploy_environments(ci_texts)
+    parsed: dict[str, FlatEnv] = {}
+    for env in deployed:
+        data, _ = load_env_json_file(root, f"{ENV_DIR}/{env}.json")
+        if data is not None:
+            parsed[env] = flatten_json(data)
+    if gaps := _deploy_findings(deployed, parsed):
+        return f"Sentry setup pending: {'; '.join(gaps)}. Create the Sentry project and read its DSN: {SENTRY_STEPS}"
+    return None
+
+
 def env_config_findings(
     root: Path,
     names: list[str] | None = None,
@@ -319,9 +379,11 @@ def env_config_findings(
     active, declared, owners, early = activation_state(root, all_names)
     if early:
         return early
-    if not active:
+    deployed = deploy_environments(all_texts) if stack else {}
+    if not active and not deployed:
         return []
     required, staging = required_environments(root, declared)
+    required.extend(env for env in sorted(deployed) if env not in required)
     findings: list[str] = []
     if declared is not None and staging is not None and "staging" not in declared:
         findings.append(
@@ -330,6 +392,7 @@ def env_config_findings(
     parsed, file_errors = validate_env_files(
         root, all_names, all_texts, required, declared
     )
+    findings.extend(_deploy_findings(deployed, parsed))
     findings.extend(file_errors)
     dotenv_envs = sorted(
         set(required)
@@ -445,7 +508,7 @@ def env_config_command(root: Path) -> int:
             )
         )
         return 1
-    if not active:
+    if not active and not deploy_environments(texts):
         print(
             "HE-ENV-CONFIG: inactive (no environments/ files and no shipping.environments)."
         )
