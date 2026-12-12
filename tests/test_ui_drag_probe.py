@@ -1,4 +1,4 @@
-"""The browser drag probe: a real mouse drag over each frame, judged against the drag rows of ux.md."""
+"""The browser drag probe: a real mouse drag over each frame, judged against the Drag row of ux.md."""
 
 import json
 from pathlib import Path

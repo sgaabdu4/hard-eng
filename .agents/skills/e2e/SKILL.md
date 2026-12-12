@@ -44,7 +44,7 @@ OS-owned dialogs → platform control beyond the app tree. Browser exploration �
 
 ## Visual proof and completion
 
-- Capture the smallest useful evidence set. Ordinary regression work needs no video. A change that adds or changes a drag, swipe or animation needs a video of it moving on the deployed test site, for its look review, its PR After and its Testing move; `ship` refuses stills alone. Drive a drag with real pointer steps over realistic data that overflows the screen. When screenshots or video are requested or needed, inspect the delivered media and confirm its subject, required steps and final state. PR evidence form (red ring, video) = [PR text](../he-ship/references/checks.md#pr-text).
+- Capture the smallest useful evidence set. Ordinary regression work needs no video. When screenshots or video are requested or needed, inspect the delivered media and confirm its subject, required steps and final state. PR evidence form (red ring, video) = [PR text](../he-ship/references/checks.md#pr-text).
 - Recorded proof follows the selected route's owner; backend readback + repeatable journey assertions stay here and media checks alone cannot prove acceptance. Captures outside an owned pipeline → existing artifacts + direct inspection; do not invent a compatible report.
 - Keep secrets and personal data out of artifacts. Show requested evidence to the user; keep test artifacts local unless the user allows them as repository assets.
 - Report tested surfaces, outcomes and exact gaps separately. Assertions, persisted state, deployment identity and visual evidence prove different things. An unavailable device, account, real-service run or unreviewed artifact remains unproven.
