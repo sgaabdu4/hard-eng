@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import stale_updates
 import tidy_guards
-from conftest import OLD, SOURCE, age_branch, commit, git, init
+from conftest import OLD, SOURCE, add_origin, age_branch, commit, git, init
 from test_tidy import (
     add_vendor,
     age,
@@ -225,13 +225,23 @@ def test_two_repositories_never_share_a_tidy_scratch_folder(
         timeout=120,
     )
     assert killed.returncode == 9
-    other = tmp_path / "other"
+    other = tmp_path / "elsewhere/other"
+    other.parent.mkdir()
     init(other)
     (other / "a.txt").write_text("a\n")
     commit(other, "start")
+    add_origin(other)
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_TIDY, str(other)],
+        env=os.environ | {"PYTHONPATH": str(SOURCE / ".hooks")},
+        check=False,
+        timeout=120,
+    )
+    assert killed.returncode == 9
+    mine, theirs = (root / ".git" / stale_updates.SCRATCH for root in (primary, other))
+    assert mine.is_dir() and theirs.is_dir()
     tidy(other)
-    assert (primary / ".git" / stale_updates.SCRATCH).is_dir()
-    assert not (other / ".git" / stale_updates.SCRATCH).exists()
+    assert mine.is_dir() and not theirs.exists()
 
 
 def gh_calls(calls: Path) -> list[str]:
