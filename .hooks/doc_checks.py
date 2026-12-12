@@ -52,12 +52,12 @@ PATH_TOKEN = re.compile(r"(?:[\w./-]|\([\w.-]+\)|\[{1,2}[\w.-]+\]{1,2})+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
-RUNNERS = frozenset({"npm", "pnpm", "bun", "yarn"})
+# `yarn run` and `bun run` also start a package program, whose name no tracked file holds.
+RUNNERS = frozenset({"npm", "pnpm"})
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 NAME_LETTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-@"
 )
-SCRIPT_FILES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx")
 SKILL_HEADER = (
     "HE-LIVING-DOCS: A project's own skill links only files and sections that exist, "
     "and has frontmatter that hosts load: fix the skill; "
@@ -402,27 +402,18 @@ def named_commands(span: str) -> list[tuple[str, str]]:
             name, command = words[index + 1 : index + 2], "make"
         else:
             continue
-        plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
-        if plain and not (word == "bun" and name[0].endswith(SCRIPT_FILES)):
+        if name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-.":
             found.append((command, name[0]))
     return found
 
 
-def _package_names(text: str, runner: str) -> set[str] | None:
+def _package_scripts(text: str) -> set[str] | None:
     try:
         manifest = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(manifest, dict):
-        return None
-    fields = ("scripts", "dependencies", "devDependencies")
-    kept = fields if runner in ("yarn run", "bun run") else fields[:1]
-    return {
-        key
-        for field in kept
-        if isinstance(found := manifest.get(field), dict)
-        for key in found
-    }
+    scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
+    return set(scripts) if isinstance(scripts, dict) else set()
 
 
 def _make_targets(text: str) -> set[str] | None:
@@ -465,14 +456,10 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
         files = MAKEFILES if command == "make" else frozenset({"package.json"})
         near = _reached(manifests, files, folder)
         known = [
-            _make_targets(texts[m])
-            if command == "make"
-            else _package_names(texts[m], command)
+            _make_targets(texts[m]) if command == "make" else _package_scripts(texts[m])
             for m in near
         ]
         if not near or any(found is None or name in found for found in known):
-            continue
-        if command == "bun run" and _bun_file(texts, name, folder, near[0]):
             continue
         kind = "target" if command == "make" else "script"
         hits.append(
@@ -497,15 +484,6 @@ def _reached(manifests: list[str], files: frozenset[str], folder: str) -> list[s
     ]
     nearest = max(above, key=lambda name: len(posixpath.dirname(name)), default=None)
     return ([nearest] if nearest else []) + below
-
-
-def _bun_file(texts: dict[str, str], name: str, folder: str, manifest: str) -> bool:
-    """`bun run <name>` also runs a script file of that name, such as `seed.ts`."""
-    return any(
-        posixpath.join(where, name + suffix) in texts
-        for where in (folder, posixpath.dirname(manifest))
-        for suffix in SCRIPT_FILES
-    )
 
 
 def skill_patterns() -> tuple[re.Pattern[str], ...]:
