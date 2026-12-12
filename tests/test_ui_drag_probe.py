@@ -60,7 +60,7 @@ def good_log() -> Log:
         "frames": frames,
         "changes": 0,
         "native": False,
-        "order": [3, 7],
+        "order": [3, 7, 7],
     }
 
 
@@ -131,8 +131,14 @@ def test_an_item_that_covers_the_header_mid_drag_is_a_fault() -> None:
 
 def test_a_drop_that_leaves_the_item_in_place_is_a_fault() -> None:
     log = good_log()
-    log["order"] = [3, 3]
+    log["order"] = [3, 3, 7]
     assert [item for item in drag_faults(log) if "old place" in item]
+
+
+def test_a_drop_one_slot_off_the_target_is_a_fault() -> None:
+    log = good_log()
+    log["order"] = [3, 6, 7]
+    assert [item for item in drag_faults(log) if "not the target" in item]
 
 
 def test_a_script_drop_animation_under_reduced_motion_is_a_fault() -> None:
@@ -281,11 +287,13 @@ def test_the_probe_leaves_no_frame_log_running(
     assert json.loads(running) == "false"
 
 
-def test_a_drop_target_off_screen_is_refused(
+@pytest.mark.parametrize("target", ["#i29", "#i14"], ids=["off screen", "edge zone"])
+def test_a_drop_target_off_screen_or_at_its_edge_is_refused(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     capsys: pytest.CaptureFixture[str],
+    target: str,
 ) -> None:
     page(tmp_path, "drag.html", GOOD)
     name = session()
@@ -303,10 +311,10 @@ def test_a_drop_target_off_screen_is_refused(
                 "--item",
                 "#i3",
                 "--to",
-                "#i29",
+                target,
             ],
         )
     finally:
         plain_step(tmp_path, name, "close")
     assert code == 1
-    assert "#i29 is off screen" in capsys.readouterr().err
+    assert f"{target} is off screen or at its edge" in capsys.readouterr().err
