@@ -183,9 +183,7 @@ def _jumped(a: Frame, b: Frame, start: Start) -> bool:
     )
 
 
-def drag_faults(log: Log) -> list[str]:
-    """Each way the logged drag breaks the Drag row of ux.md; empty when it passes."""
-    start, frames = log["start"], log["frames"]
+def _start_faults(start: Start) -> list[str]:
     item = start["item"]
     faults = []
     if not start["overflow"]:
@@ -201,10 +199,14 @@ def drag_faults(log: Log) -> list[str]:
         faults.append(
             "a media item spans most of the list width; reorder media as a grid of tiles"
         )
-    grabbed = next((p for f in frames if f["down"] and (p := f["pointer"])), None)
-    if grabbed is None:
-        return [*faults, "no held pointer frame was logged; the drag did not start"]
+    return faults
+
+
+def _held_faults(log: Log, grabbed: Box) -> list[str]:
+    start, frames = log["start"], log["frames"]
+    item = start["item"]
     offset = [grabbed[0] - item[0], grabbed[1] - item[1]]
+    faults = []
     pairs = list(pairwise(frames))
     if any(_jumped(a, b, start) for a, b in pairs):
         faults.append(
@@ -228,19 +230,27 @@ def drag_faults(log: Log) -> list[str]:
             )
         if any(f["head"] and _overlap(b, f["head"]) for f, b in kept):
             faults.append("the dragged item covered the page header or title")
+    return faults
+
+
+def _room_made(log: Log) -> bool:
+    start, frames = log["start"], log["frames"]
     still = [
         f
         for f in frames
         if abs(f["scroll"] - start["scroll"]) <= 1
         and abs(f["page"] - frames[0]["page"]) <= 1
     ]
-    made_room = log["changes"] > 0 or any(
+    return log["changes"] > 0 or any(
         f["down"]
         and any(_shift(b, s) > 1 for b, s in zip(f["sibs"], frames[0]["sibs"]))
         for f in still
     )
-    if not made_room:
-        faults.append("no frame showed siblings making room or a drop marker")
+
+
+def _drop_faults(log: Log) -> list[str]:
+    start, frames = log["start"], log["frames"]
+    faults = []
     released = next(
         (
             i
@@ -267,3 +277,16 @@ def drag_faults(log: Log) -> list[str]:
             f"the drop put the item at place {now}, not the target's place {aim}"
         )
     return faults
+
+
+def drag_faults(log: Log) -> list[str]:
+    """Each way the logged drag breaks the Drag row of ux.md; empty when it passes."""
+    faults = _start_faults(log["start"])
+    frames = log["frames"]
+    grabbed = next((p for f in frames if f["down"] and (p := f["pointer"])), None)
+    if grabbed is None:
+        return [*faults, "no held pointer frame was logged; the drag did not start"]
+    faults += _held_faults(log, grabbed)
+    if not _room_made(log):
+        faults.append("no frame showed siblings making room or a drop marker")
+    return faults + _drop_faults(log)
