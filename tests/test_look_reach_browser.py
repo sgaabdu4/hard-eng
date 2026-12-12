@@ -218,3 +218,23 @@ def test_a_native_select_is_named_by_its_label_and_not_by_its_options(
     reached = sorted(item["at"] for item in measured["reach"])
     assert reached == ["Bedrooms", "Colour", "Property type", "Sort order"], reached
     assert {fact.key for fact in reach_facts(measured)} >= {"Property type"}
+
+
+TITLE_ROW = (
+    "<!doctype html><html lang=en><title>Title row</title>"
+    f"{STYLE}<body><main>"
+    "<div class=bar><h1>Units</h1><div class=end>"
+    f"<button style='{BUTTON}'>Export</button><button style='{BUTTON}'>New unit</button>"
+    "</div></div>"
+    "<form><h2>Contact</h2><div class=bar style='width:1200px'><span>Email</span>"
+    f"<button style='{BUTTON}'>Verify email</button></div></form>"
+    "</main></body>"
+)
+
+
+def test_actions_at_the_right_of_the_page_title_row_are_a_page_bar(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, far = reach_of(tmp_path, site, browser, "title", TITLE_ROW)
+    assert marked == ["Export", "New unit"], marked
+    assert far["Verify email"] is False
