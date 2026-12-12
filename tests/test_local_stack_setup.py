@@ -919,13 +919,22 @@ def test_the_cli_pin_reads_toml_literal_strings(
     assert local_stack_setup.cli_version(tmp_path, backend) == "3.0.1"
 
 
-def test_setup_keeps_a_direct_cli_call_in_a_custom_script(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "call",
+    [
+        "bun x appwrite-cli@28.19.0 push all --force",
+        'appwrite_cli() { bun x appwrite-cli@28.19.0 "$@"; }',
+    ],
+)
+def test_setup_keeps_a_direct_cli_call_in_a_custom_script(
+    tmp_path: Path, call: str
+) -> None:
     import local_stack_setup
     from local_stack_layout import SCRIPT
 
     _project(tmp_path, "appwrite.config.json")
     _write(tmp_path, "mise.toml", '[tools]\n"npm:appwrite-cli" = "20.0.1"\n')
-    _write(tmp_path, SCRIPT, "#!/bin/sh\nbun x appwrite-cli@28.19.0 push all --force\n")
+    _write(tmp_path, SCRIPT, f"#!/bin/sh\n{call}\n")
     changes: dict[str, str] = {}
     local_stack_setup.plan_local_stack(tmp_path, changes)
     assert changes == {}
