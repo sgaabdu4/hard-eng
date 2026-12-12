@@ -3,7 +3,6 @@
 import json
 import os
 import sys
-import time
 from argparse import Namespace
 from pathlib import Path
 
@@ -110,9 +109,10 @@ def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
     init(root)
     path = delay_path(common_dir(root))
     path.parent.mkdir(parents=True)
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
     held = {
         "kind": kind,
-        "time": time.time() - age,
+        "time": 1_000_000.0 - age,
         "program": program_identity("codex"),
         "profile": dict(
             role_config("codex", "reasoning", root, trusted_ref=trusted_base_ref(root))
