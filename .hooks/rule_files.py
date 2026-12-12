@@ -17,6 +17,10 @@ INSTALLED_NAMES = ("AGENTS.md", "AGENTS.override.md")
 OWN_BYTES = 8000
 # Codex reads 32 KiB of instruction files (project_doc_max_bytes) and drops the rest without a message.
 CODEX_BYTES = 32768
+# Codex's skills extension cuts an invoked skill after 8,000 bytes (ext/skills/src/render.rs).
+SKILL_BYTES = 8000
+# Codex 0.166 cuts the middle from one tool output near 40,000 bytes; line numbers add to a read.
+REFERENCE_BYTES = 36000
 INSTALLED = re.compile(
     rb"<!-- hard-eng:start -->\r?\n.*?\r?\n<!-- hard-eng:end -->(?:\r?\n|\Z)", re.DOTALL
 )

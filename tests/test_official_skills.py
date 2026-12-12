@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import SOURCE, commit, git, seed_repo
+from rule_files import REFERENCE_BYTES
 
 import official_skills
 
@@ -95,7 +96,7 @@ def test_bump_moves_the_recorded_commit_to_the_upstream_head(tmp_path: Path) -> 
 
 
 def test_an_oversized_reference_splits_at_headings_the_same_way_every_time() -> None:
-    limit = official_skills.REFERENCE_BYTES
+    limit = REFERENCE_BYTES
     fenced = "```bash\n## a shell comment, not a heading\n```\n"
     text = (
         "# Title\n"
@@ -124,9 +125,7 @@ def test_an_oversized_reference_splits_at_headings_the_same_way_every_time() -> 
 
 def test_one_section_over_the_limit_stops_the_sync() -> None:
     with pytest.raises(ValueError, match="one section is over"):
-        official_skills.split(
-            "big.md", "## One\n" + "a" * official_skills.REFERENCE_BYTES
-        )
+        official_skills.split("big.md", "## One\n" + "a" * REFERENCE_BYTES)
 
 
 def test_a_linked_skill_syncs_in_its_own_repository(tmp_path: Path) -> None:
