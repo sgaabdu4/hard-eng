@@ -678,10 +678,11 @@ def test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit(
     (page / "index.html").write_text(
         "<!doctype html><html lang=en><title>Account</title><body><p>Hello</p></body>"
     )
-    code = browser.browser_command(
-        root, ["capture", f"{site}/account/", "--session", session(), "--name", "after"]
-    )
-    assert code == 0
+    git(root, "switch", "--quiet", "--detach", "origin/main")
+    taken = ["capture", f"{site}/account/", "--session", session()]
+    assert browser.browser_command(root, [*taken, "--name", "after-base"]) == 0
+    git(root, "switch", "--quiet", "-")
+    assert browser.browser_command(root, [*taken, "--name", "after"]) == 0
     image = (root / ".hard-eng/browser/after-390.png").read_bytes()
     write_look(root, git(root, "rev-parse", "HEAD"), image)
     (root / "tests").mkdir()
