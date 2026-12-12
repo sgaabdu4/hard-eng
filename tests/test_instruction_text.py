@@ -144,6 +144,20 @@ def test_the_file_set(tmp_path: Path) -> None:
     )
 
 
+def test_an_official_copy_that_the_sync_rebuilds_is_not_an_instruction_file(
+    tmp_path: Path,
+) -> None:
+    guide = ".agents/skills/e2e/references/official/demo/css/grid.md"
+    for name in (".agents/skills/e2e/SKILL.md", guide):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("text\n")
+    assert instruction_name(tmp_path, guide)
+    (tmp_path / ".agents/skills/e2e/references/official/demo/SOURCE.json").write_text(
+        "{}\n"
+    )
+    assert not instruction_name(tmp_path, guide)
+
+
 def instruction_repo(
     tmp_path: Path, old: str, files: dict[str, str] | None = None
 ) -> Path:
