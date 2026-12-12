@@ -76,6 +76,7 @@ def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         raise AssertionError("the registry was read")
 
     monkeypatch.setattr(semgrep_packs, "PINS", pins)
+    monkeypatch.setattr(semgrep_packs, "FETCH_FAILED", {})
     monkeypatch.setattr(semgrep_packs, "archive", fake_archive)
     monkeypatch.setattr(gate_cache, "registry_pack", no_registry)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
@@ -260,3 +261,20 @@ def test_a_pin_changed_at_the_same_commit_fetches_once(
     command = scanned(tmp_path, SCAN)
     assert json.loads(config_of(command).read_text())["rules"] == rules
     assert len(pinned) == 2
+
+
+def test_a_failed_fetch_fails_the_other_gates_of_the_check_without_a_new_fetch(
+    tmp_path: Path, pinned: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under a lasting outage, sibling gates do not each wait out their own download time-out; the next check tries again."""
+    tries: list[str] = []
+
+    def down(repository: str, commit: str) -> bytes:
+        tries.append(f"{repository}@{commit}")
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(semgrep_packs, "archive", down)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="timed out"):
+            scanned(tmp_path, SCAN)
+    assert tries == ["semgrep/semgrep-rules@0123"]
