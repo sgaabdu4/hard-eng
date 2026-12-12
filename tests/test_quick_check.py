@@ -16,6 +16,7 @@ from reports import quick_groups
 QUICK_ROLES = ("format", "lint", "types")
 SLOW_ROLES = ("complexity", "dead-code", "custom")
 
+
 def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
     """A skill text that the formatter would change fails the quick check, and not first in CI."""
     shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
@@ -349,7 +350,7 @@ def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
     kept = quick_groups(tmp_path, [group], static=True)[0]["checks"]
     assert (kept == []) is left
     if kept and command == RUN:
-        assert kept[0]["command"][:3] == ["bun", "x", "fallow"]
+        assert kept[0]["command"][:1] == ["fallow"]
         assert not any(word.startswith("--coverage") for word in kept[0]["command"])
 
 
