@@ -343,7 +343,7 @@ def test_other_commands_load_no_pr_text_module() -> None:
 import sys
 sys.path.insert(0, {str(SOURCE / ".hooks")!r})
 import polling
-for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests"):
+for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests", "git submodule update --init", "git commit -m 'update the create step'"):
     polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
 print(*(name in sys.modules for name in ("pr_text", "pr_create_check", "merge_guard")))
 """

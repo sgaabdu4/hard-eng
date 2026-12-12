@@ -87,6 +87,10 @@ def _resolve_gitlab_urls(
     return resolved
 
 
+def local_picture_links(body: str) -> list[str]:
+    return _LOCAL_BEFORE.findall(body) + _LOCAL_AFTER.findall(body)
+
+
 def _local_pictures(body: str, folder: Path | None) -> tuple[list[str], list[str]]:
     """The labelled local picture paths of a body that is not sent yet, read from the folder of the body file; ValueError names the first file that does not exist."""
     if folder is None:
@@ -159,12 +163,13 @@ def attachment_urls(
     fault = _picture_fault(before, after, urls)
     if fault:
         upload_hint = (
-            "Before the MR exists, put a local picture path after each label in the description file; it counts for `pr-text --body-file` and the create hook. "
-            "Once the MR exists, upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
+            "Before the MR exists, a local picture path after each label counts for `pr-text --body-file`, but `glab mr create` does not upload it. "
+            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
             "and place the returned `/uploads/...` links under `Before:`/`After:` with "
             "`glab mr update <iid> --description-file <body.md>` (`glab mr update --attach` appends unlabelled links at the end) "
             if gitlab_host is not None
-            else "Before the PR exists, put a local picture path after each label in the body file; it counts for `pr-text --body-file` and the create hook. "
+            else "Before the PR exists, put a local picture path after each label in the body file; it counts for `pr-text --body-file`, "
+            "and for `gh pr create` when the command names the same file with `--attach`. "
             "Once the PR exists, upload with `gh pr edit <url> --body-file <body.md> --attach <before> --attach <after>` "
         )
         raise ValueError(
