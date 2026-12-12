@@ -28,6 +28,7 @@ from gitlab_tools import (
 )
 from shipping import (
     _SHA,
+    FailedCheck,
     PendingCheck,
     Shipment,
     ShippingError,
@@ -386,7 +387,7 @@ def _verify_job_result(
             f"required check was skipped; gate its steps, not the job: {name}"
         )
     if status != "success":
-        raise ShippingError(f"required check is not successful: {name}")
+        raise FailedCheck(name)
     duration = _job_duration(job, name)
     if duration < 0 or duration > budget:
         raise ShippingError(f"required check is outside the CI budget: {name}")
@@ -444,10 +445,11 @@ def _stage_gitlab_checks(
     branch: str,
     mr_iid: int,
     remote: str,
+    head: str,
 ) -> None:
     if stage != "delivered":
         return gitlab_checks(root, host, project, revision, policy, mr_iid=mr_iid)
-    from delivered_wait import wait_for_delivered_checks
+    from delivered_wait import head_proves, wait_for_delivered_checks
 
     wait_for_delivered_checks(
         root,
@@ -457,6 +459,12 @@ def _stage_gitlab_checks(
         remote,
         lambda commit: gitlab_checks(
             root, host, project, commit, policy, push_only=True, branch=branch
+        ),
+        lambda: head_proves(
+            root,
+            revision,
+            head,
+            lambda: gitlab_checks(root, host, project, head, policy, mr_iid=mr_iid),
         ),
     )
 
@@ -767,6 +775,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
             pull.base_ref,
             iid,
             origin_url,
+            pull.head_sha,
         )
         if stage == "delivered" and target == "Deploy":
             from delivered_wait import delivery

@@ -70,6 +70,14 @@ class PendingCheck(ShippingError):
         self.check = check
 
 
+class FailedCheck(ShippingError):
+    """A required check ended without success."""
+
+    def __init__(self, check: str) -> None:
+        super().__init__(f"required check is not successful: {check}")
+        self.check = check
+
+
 class NotOpen(ShippingError):
     """The ready proof refused a request that is not open; it keeps the request it read."""
 
@@ -690,38 +698,12 @@ def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None
             f"required check was skipped; gate its steps, not the job: {name}"
         )
     if run.get("conclusion") != "success":
-        raise ShippingError(f"required check is not successful: {name}")
+        raise FailedCheck(name)
     started = _timestamp(run.get("started_at"), f"check {name}")
     completed = _timestamp(run.get("completed_at"), f"check {name}")
     duration = completed - started
     if duration < 0 or duration > budget:
         raise ShippingError(f"required check is outside the CI budget: {name}")
-
-
-def _stage_checks(
-    root: Path,
-    repository: str,
-    revision: str,
-    policy: ShippingPolicy,
-    stage: str,
-    branch: str,
-    remote: str,
-) -> None:
-    """Ready judges the PR head at once; delivered waits while a base check is not done."""
-    if stage != "delivered":
-        return _checks(root, repository, revision, policy, True)
-    from delivered_wait import wait_for_delivered_checks
-
-    wait_for_delivered_checks(
-        root,
-        policy["ci_seconds"],
-        revision,
-        branch,
-        remote,
-        lambda commit: _checks(
-            root, repository, commit, policy, True, push_only=True, branch=branch
-        ),
-    )
 
 
 def passed_branch_point(root: Path) -> str | None:

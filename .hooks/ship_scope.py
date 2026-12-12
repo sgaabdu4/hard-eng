@@ -18,11 +18,11 @@ from shipping import (
     Shipment,
     ShippingError,
     ShippingPolicy,
+    _checks,
     _compare,
     _complete_nodes,
     _graphql_pull,
     _PullRequest,
-    _stage_checks,
     load_policy,
     merge_settings,
 )
@@ -613,6 +613,39 @@ def _ui_evidence(
         raise ShippingError(str(error)) from error
 
 
+def _stage_checks(
+    root: Path,
+    repository: str,
+    revision: str,
+    policy: ShippingPolicy,
+    stage: str,
+    branch: str,
+    remote: str,
+    head: str,
+) -> None:
+    """Ready judges the PR head at once; delivered waits while a base check is not done."""
+    if stage != "delivered":
+        return _checks(root, repository, revision, policy, True)
+    from delivered_wait import head_proves, wait_for_delivered_checks
+
+    wait_for_delivered_checks(
+        root,
+        policy["ci_seconds"],
+        revision,
+        branch,
+        remote,
+        lambda commit: _checks(
+            root, repository, commit, policy, True, push_only=True, branch=branch
+        ),
+        lambda: head_proves(
+            root,
+            revision,
+            head,
+            lambda: _checks(root, repository, head, policy, True),
+        ),
+    )
+
+
 def verify_stage_files_and_checks(
     root: Path,
     pull: _PullRequest,
@@ -635,7 +668,9 @@ def verify_stage_files_and_checks(
     files = delivered_files(root, pull, identity, policy, plan, stage)
     if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":
         _ui_evidence(root, pull, files, policy, plan, merged_sha)
-    _stage_checks(root, repository, revision, policy, stage, pull.base_ref, remote)
+    _stage_checks(
+        root, repository, revision, policy, stage, pull.base_ref, remote, pull.head_sha
+    )
     if (
         stage == "ready"
         and pull.base_ref == pull.default_branch
