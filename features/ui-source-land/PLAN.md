@@ -260,6 +260,8 @@ Review declined: .hooks/ui_whole.py:757 a comment that repeats an exempt attribu
 Review declined: .hooks/ci_cache.py:880 `step_line` keeps its own span read when no map is given :: no result changes; each scan passes its map, so the read never runs in a hook
 Review declined: tests/test_workflow_step_lines.py:129 the folded-step test uses a job key with a space :: test input only; the key is read the same way as a valid one, and the test still fails on the code before its fix
 Review declined: tests/test_ui_exempt_kinds.py:157 the Dart screen control leaves `pw` unbound :: test input only; the screen rules read text, not a Dart build, so binding `pw` changes no result
+Review after the rebase onto `6e3f195a8` (`challenge` by codex at `a84c68239`, findings): one point, declined under the same rule.
+Review declined: .hooks/ui_whole.py:458 .hooks/ui_atomic.py:189 a screen action module with no JSX that imports a local PDF helper takes the PDF exemption, so a held class string in it passes :: niche and a missed finding only: the exemption comes from develop's capture batch, and it needs a JSX-free screen module that holds a class string and calls a PDF helper; no checkout of the comparison has one
 E2E: N/A — no user journey; the tests drive the whole-project UI pass and the workflow rules.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the change adds no AI call.
