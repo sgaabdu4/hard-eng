@@ -588,7 +588,7 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
         new = old
         for backend in backends:
             package = CLI_PINS[backend][2]
-            wrapper = rf'(?m)^(\w+\(\) \{{ (?:HOME="\$PWD/\.local-stack" )?bun x {package}@){EXACT}( "\$@"; \}})$'
+            wrapper = rf'(?m)^({backend.lower()}\(\) \{{ (?:HOME="\$PWD/\.local-stack" )?bun x {package}@){EXACT}( "\$@"; \}})$'
             new = re.sub(wrapper, rf"\g<1>{cli_version(root, backend)}\g<2>", new)
         if new != old:
             changes[SCRIPT] = new
