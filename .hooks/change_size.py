@@ -94,12 +94,12 @@ def _is_protected(path: PurePosixPath) -> bool:
 
 
 def _file_reason(name: str, added: str, removed: str) -> str | None:
-    path = PurePosixPath(name)
     if added == "-":
         return f"it changes the binary file {name}"
-    if _is_protected(path):
-        return f"it changes {name}, which always needs a plan"
-    return None
+    if not _is_protected(path := PurePosixPath(name)):
+        return None
+    need = "needs a plan unless only dependency versions change"
+    return f"it changes {name}, which {need if _is_dependency_file(path) else 'always needs a plan'}"
 
 
 def _branch_change(root: Path, point: str) -> tuple[list[str], list[str], list[str]]:
