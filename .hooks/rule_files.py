@@ -336,10 +336,12 @@ def instruction_findings(name: str, text: str, lines: set[int] | None) -> list[s
     ]
 
 
-def instruction_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
+def instruction_check(
+    root: Path, added: dict[str, list[tuple[int, str]]], skills: list[str]
+) -> None:
     from generated_marks import generated_sources
 
-    skipped = generated_sources(root, sorted(added))
+    skipped = generated_sources(root, sorted({*added, *skills}))
     found: list[str] = []
     over: list[str] = []
     for name in sorted(set(added) - skipped):
@@ -347,7 +349,10 @@ def instruction_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> No
         if path.is_file() and not path.is_symlink():
             text = path.read_text(errors="replace")
             found += instruction_findings(name, text, {n for n, _ in added[name]})
-            over += skill_size(root, name, len(text.encode()))
+    for name in sorted(set(skills) - skipped):
+        path = root / name
+        if path.is_file() and not path.is_symlink():
+            over += skill_size(root, name, path.stat().st_size)
     blocks = [(INSTRUCTION_HEADER, found), (SKILL_SIZE_HEADER, over)]
     if refusal := [
         line
