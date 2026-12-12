@@ -37,7 +37,7 @@ def test_a_session_opened_with_the_old_hold_script_is_refused(
 
 ROWS = "".join(f"<p>Unit {n}B rent paid on time</p>" for n in range(12))
 SPA_STYLE = (
-    "body{margin:0;font:16px sans-serif}"
+    "body{margin:0;padding:0 16px;font:16px sans-serif}"
     "button{min-height:44px;min-width:120px;font-size:16px}"
     f"{PRESS_STYLE}"
 )
@@ -459,7 +459,7 @@ def test_press_style_reads_active_rules_as_a_phone_does(
 ) -> None:
     (tmp_path / "pages/press.html").write_text(
         "<!doctype html><html lang=en><title>Press</title>"
-        "<style>body{margin:0;font:16px sans-serif}button,[role=button]{display:block;min-height:44px;min-width:120px}</style>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}button,[role=button]{display:block;min-height:44px;min-width:120px}</style>"
         f"<body><main><h1 style='font-size:24px;font-weight:700'>Press</h1>{PRESS_PAGE}</main></body>"
     )
     name = session()

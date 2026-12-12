@@ -78,7 +78,7 @@ def test_the_measure_flags_what_the_limits_and_the_exemption_leave(
 ) -> None:
     (tmp_path / "pages/tap.html").write_text(
         "<!doctype html><html lang=en><title>Tap</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
     found = capture(browser, tmp_path, site, "tap")
     assert found == {width: expected.get(width, Counter()) for width in WIDTHS}
