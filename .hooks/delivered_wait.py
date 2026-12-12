@@ -32,7 +32,7 @@ class MissingCheck(PendingCheck):
     def __init__(
         self,
         check: str,
-        runs: Sequence[tuple[str, bool, bool]] = (),
+        runs: Sequence[tuple[str, bool, bool]],
         *,
         stopped: bool = False,
     ) -> None:
