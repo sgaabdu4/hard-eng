@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
 
-NO_BASE_SCREEN = re.compile(r"(?m)^Surface: *(?:New|Mock) — ")
+NO_BASE_SCREEN = re.compile(r"(?m)^Surface: *New — ")
 KEEP = (
     "Keep each element as whole and as uncovered as the base shows it, or show the change in the plan's "
     "approved mock (`Proposed:`, a `browser measure` capture at each width that changes)"
@@ -199,7 +199,7 @@ def regress_problem(
     groups: Sequence[tuple[str, Sequence[str]]],
     plans: Mapping[str, str],
 ) -> str | None:
-    """For each route group, given as its capture name and plan names, the head capture against the base capture of the same screen; a plan whose Surface is New or Mock has no base screen, and a head capture with no view facts has nothing to compare."""
+    """For each route group, given as its capture name and plan names, the head capture against the base capture of the same screen; a plan whose Surface is New has no base screen, and a head capture with no view facts has nothing to compare."""
     from browser import WIDTHS
     from ui_proof import browser_record_files, merge_base
 
