@@ -21,6 +21,7 @@ CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
 
 UNCHANGED_PASS = "Hard Eng: unchanged since last passing check; not rerun."
 NEWER_CHECK = "Hard Eng: a check that started after your last edit holds this checkout's lock, so it checks these changes. Read its exit notice + fix its findings. Don't claim done before it passes."
+ASKS_COMPLETE = "; this check requires Complete"
 SHIP_CLAIM = re.compile(r"^[*_ ]*Ready for ship[*_]*\s*[—–-]", re.MULTILINE)
 
 
@@ -913,11 +914,8 @@ def checked_changes(
 
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
-    building = (
-        None
-        if SHIP_CLAIM.search(last_message(payload))
-        else stop_stage(root, set(changed))
-    )
+    shipping = SHIP_CLAIM.search(last_message(payload))
+    building = None if shipping else stop_stage(root, set(changed))
     verified: JsonObject = {
         "base": base,
         "files": dict(current),
@@ -937,6 +935,9 @@ def checked_changes(
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
         returncode, output = run_check(root, base, building)
+        lower = returncode and not (shipping or building) and ASKS_COMPLETE in output
+        if lower and (building := stop_stage(root, set(changed), history=True)):
+            returncode, output = run_check(root, base, building)
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:

@@ -1,6 +1,5 @@
 """The stage at which a Stop judges the unfinished plans: HE Build keeps a plan Ready until its final gate, a Ready plan may wait on an outside issue or PR, and a branch may hold plans unchanged from the commit it was made from."""
 
-import re
 import subprocess
 from pathlib import Path
 
@@ -13,10 +12,6 @@ from plans import (
     plan_files,
     plan_sections,
     plan_status,
-)
-
-OUTSIDE = re.compile(
-    r"(?<![\w&/])#\d+\b|https://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d+"
 )
 
 
@@ -38,19 +33,37 @@ def waits_outside(text: str) -> bool:
     return (
         header_status(text) == "Ready"
         and bool(open_lines)
-        and all(OUTSIDE.search(line) for line in open_lines)
+        and all(names_outside(line) for line in open_lines)
+    )
+
+
+def names_outside(line: str) -> bool:
+    return any(part[:1].isdigit() for part in line.split("#")[1:]) or (
+        "github.com/" in line and ("/issues/" in line or "/pull/" in line)
     )
 
 
 def inherited(root: Path, paths: list[Path]) -> set[Path]:
-    """The plans whose text the branch's creation commit already held; none when git keeps no record of that commit."""
-    from challenge import branch_reflog, git_text
+    """The plans whose text the commit that made this branch already held; none when git keeps no record of it, or when the branch was made from a copy of itself."""
+    from challenge import RESETS, git_text
 
-    made = branch_reflog(root)
-    if not made or not made[-1][1]:
+    branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
+    log = git_text(root, "reflog", "--format=%H%x00%gs", "refs/heads/" + branch)
+    made = next(
+        (
+            entry.split("\0")
+            for entry in log.splitlines()
+            if entry.partition("\0")[2].startswith(RESETS)
+        ),
+        None,
+    )
+    if made is None:
+        return set()
+    start = made[1].rpartition(" ")[2]
+    if start == branch or start.endswith("/" + branch):
         return set()
     names = [str(path.relative_to(root)) for path in paths]
-    held = git_text(root, "ls-tree", "-z", made[-1][0], "--", *names).split("\0")
+    held = git_text(root, "ls-tree", "-z", made[0], "--", *names).split("\0")
     blobs = {
         name: meta.split()[2]
         for meta, _, name in (entry.partition("\t") for entry in held if entry)
@@ -63,8 +76,8 @@ def inherited(root: Path, paths: list[Path]) -> set[Path]:
     }
 
 
-def stop_stage(root: Path, changed: set[str]) -> str | None:
-    """The lowest stage of the unfinished plans when each is mid-build, waits outside or came unchanged with the branch; None asks for Complete. The reflog is read only when the text alone asks for Complete."""
+def stop_stage(root: Path, changed: set[str], history: bool = False) -> str | None:
+    """The lowest stage of the unfinished plans when each is mid-build, waits outside or, with `history`, came unchanged with the branch; None asks for Complete."""
     paths = plan_files(root)
     selected = [path for path in paths if str(path.relative_to(root)) in changed]
     try:
@@ -79,7 +92,7 @@ def stop_stage(root: Path, changed: set[str]) -> str | None:
             for path, text in active.items()
             if not (building(text) or waits_outside(text))
         ]
-        if not active or (rest and set(rest) - inherited(root, rest)):
+        if not active or (rest and (not history or set(rest) - inherited(root, rest))):
             return None
         return min(map(header_status, active.values()), key=STAGES.index)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
