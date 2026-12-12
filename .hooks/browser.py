@@ -32,8 +32,9 @@ USAGE = (
     "and a measured record for each image. "
     "browser measure --session S --name NAME [--ring SELECTOR]: the same for the open "
     "session's page at its current width. "
-    "browser drag --session S --name NAME --item SELECTOR --to SELECTOR: drag the item to the "
-    "target with real mouse steps and judge every frame against the Drag row of ux.md. "
+    "browser drag --session S --name NAME --item SELECTOR --to SELECTOR [--handle SELECTOR]: "
+    "drag the item, by its handle when given, to the on-screen target with real mouse steps "
+    "and judge every frame against the Drag row of ux.md. "
     "browser signin <role> --session S: save a session file for a role of hard-eng.gates.json. "
     "Every step needs its own --session; close --all is refused."
 )
