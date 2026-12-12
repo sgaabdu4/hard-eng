@@ -3,7 +3,8 @@
 import re
 
 FAILED_COMMAND_LINE = re.compile(
-    r"FAIL (\S+?)(?: \(exit \d+;|: [^\n]*; elapsed)(?:[^\n]*? @ (\S+))?"
+    r"FAIL (\S+?)(?: \(exit \d+;|: (?:[^\n]|\n(?!(?:PASS|FAIL|OUTPUT|CHECK) ))*?; elapsed)"
+    r"(?:[^\n]*? @ (\S+))?"
 )
 DEBT_FAILED = re.compile(r"(?m)^FAIL (\S+) @ (\S+): ")
 
@@ -35,13 +36,10 @@ def failure_summary(log: str) -> str:
     from debt import bounded, keep_debt_lines
 
     found = [*FAILED_COMMAND_LINE.finditer(log), *DEBT_FAILED.finditer(log)]
-    failures = [
-        f
-        for f in dict.fromkeys(
-            (m[1], m[2] or "") for m in sorted(found, key=lambda m: m.start())
-        )
-        if f"\nDEBT {f[0]} @ {f[1]}:" not in log
-    ]
+    results: dict[tuple[str, str], str] = {}
+    for result in sorted(found, key=lambda m: m.start()):
+        results.setdefault((result[1], result[2] or ""), reason(log, result))
+    failures = [f for f in results if f"\nDEBT {f[0]} @ {f[1]}:" not in log]
     if not failures:
         return bounded(log, tail=True)
     named = {p for _, p in failures} - {".", ""}
@@ -55,7 +53,8 @@ def failure_summary(log: str) -> str:
     others = [
         f"{label}:\n" + "".join(f"  {line}\n" for line in lines)
         for (gate, package), label in dict(zip(failures, labels, strict=True)).items()
-        if (gate, package) != failures[0] and (lines := first_lines(log, gate, package))
+        if (gate, package) != failures[0]
+        and (lines := first_lines(log, gate, package, results[gate, package]))
     ]
     return (
         heading
@@ -65,13 +64,18 @@ def failure_summary(log: str) -> str:
     )
 
 
-def first_lines(log: str, name: str, package: str) -> list[str]:
-    """The gate's reason line, then its first output lines, each cut short."""
-    where = rf" @ {re.escape(package)}" if package else ""
-    reason = re.findall(
-        rf"(?m)^FAIL {re.escape(name)}(?:{where}: .*|: .*{where})$", log
-    )
+def reason(log: str, result: re.Match[str]) -> str:
+    """A result that gives its reason in words, to the end of its line; an exit code gives none."""
+    if result[0].startswith(f"FAIL {result[1]} (exit"):
+        return ""
+    end = log.find("\n", result.end())
+    return log[result.start() : end if end >= 0 else len(log)]
+
+
+def first_lines(log: str, name: str, package: str, why: str) -> list[str]:
+    """The gate's reason, then its first output lines, without terminal codes and each cut short."""
+    from debt import ANSI
+
     shown = gate_output(log, name, package)
-    lines = shown[0].splitlines() if shown else []
-    kept = [*reason[:1], *(line for line in lines if line.strip())]
-    return [line[:LINE_LIMIT] for line in kept[:FIRST_LINES]]
+    lines = ANSI.sub("", f"{why}\n{shown[0] if shown else ''}").splitlines()
+    return [line[:LINE_LIMIT] for line in lines if line.strip()][:FIRST_LINES]
