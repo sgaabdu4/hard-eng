@@ -20,9 +20,11 @@ const stacked = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
 const sibling = (el, step) => { for (let n = el[step]; n; n = n[step]) if (info.has(n)) return stacked(n) ? n : null; return null; };
 const textParts = (el) => [...el.querySelectorAll("*")].filter((t) => info.has(t) && hasText(t));
 const textNodes = (el) => { const out = [], walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n); return out; };
-const lineBoxes = (el, own = false) => {
+const ownText = (el) => [...el.childNodes].filter((k) => k.nodeType === 3);
+const flowText = (el) => /^(inline-)?(flex|grid)$/.test(info.get(el).s.display) ? ownText(el) : textNodes(el).filter((n) => { for (let p = n.parentElement; p && p !== el; p = p.parentElement) if (!/^(inline|contents)$/.test(getComputedStyle(p).display)) return false; return true; });
+const lineBoxes = (nodes) => {
   const rows = [], range = document.createRange();
-  for (const n of own ? [...el.childNodes].filter((k) => k.nodeType === 3) : textNodes(el)) {
+  for (const n of nodes) {
     if (!n.nodeValue.trim()) continue;
     range.selectNodeContents(n);
     for (const q of range.getClientRects()) {
@@ -35,7 +37,7 @@ const lineBoxes = (el, own = false) => {
   return rows;
 };
 const textSize = (el) => { const t = hasText(el) ? el : textParts(el)[0]; return t ? parseFloat(info.get(t).s.fontSize) : 0; };
-const grouped = (el, next) => textParts(el).length >= 2 || (lineBoxes(el).length >= 2 && textSize(el) >= textSize(next));
+const grouped = (el, next) => textParts(el).length >= 2 || (lineBoxes(textNodes(el)).length >= 2 && textSize(el) >= textSize(next));
 for (const h of els) {
   if (!h.matches(HEADING) || !stacked(h) || preview(h)) continue;
   const up = sibling(h, "previousElementSibling"), down = sibling(h, "nextElementSibling");
@@ -61,16 +63,16 @@ const measureChars = (SCALE.measure || [])[0] || FX.measure;
 const pageWidth = document.documentElement.clientWidth;
 for (const el of els) {
   if (!hasText(el) || preview(el)) continue;
-  const own = lineBoxes(el, true);
+  const own = lineBoxes(ownText(el));
   const side = own.some((r) => Math.abs(r.left) <= 0.5) ? "left" : own.some((r) => Math.abs(r.right - pageWidth) <= 0.5) ? "right" : "";
   if (side) report({ rule: "edge-text", at: gist(el), side });
   if (!el.matches("p,li,dd,blockquote") || el.closest("table,pre,code,nav," + CONTROLS)) continue;
-  const rows = lineBoxes(el);
-  const total = rows.reduce((sum, r) => sum + r.right - r.left, 0), chars = el.textContent.replace(/\s+/g, " ").trim().length;
+  const flow = flowText(el), rows = lineBoxes(flow);
+  const total = rows.reduce((sum, r) => sum + r.right - r.left, 0), chars = flow.map((n) => n.nodeValue).join("").replace(/\s+/g, " ").trim().length;
   if (!total || !chars) continue;
   if (Math.max(...rows.map((r) => r.right - r.left)) * chars / total <= measureChars * 0.85) continue;
   const counts = new Map(), range = document.createRange();
-  for (const n of textNodes(el)) for (let i = 0; i < n.nodeValue.length; i++) {
+  for (const n of flow) for (let i = 0; i < n.nodeValue.length; i++) {
     range.setStart(n, i);
     range.setEnd(n, i + 1);
     const q = range.getClientRects()[0], row = q && q.width > 0 && rows.find((r) => q.top < r.bottom - 1 && q.bottom > r.top + 1);
