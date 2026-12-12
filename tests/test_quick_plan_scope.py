@@ -42,3 +42,15 @@ def test_a_base_that_resolves_keeps_the_check_off_untouched_plans(
     (root / "features/new/PLAN.md").write_text(plan_document())
     commit(root, "add a plan that is fine")
     assert change_size.judged_stage(root, base, None) == "Complete"
+
+
+@pytest.mark.parametrize("mark", ["**N/A**", "`N/A`"])
+def test_an_emphasised_mark_that_answers_a_field_still_needs_its_reason(
+    tmp_path: Path, mark: str
+) -> None:
+    import plans
+
+    plan = tmp_path / "PLAN.md"
+    plan.write_text(plan_document().replace("Blockers: None\n", f"Notes: {mark}\n"))
+    with pytest.raises(ValueError, match="N/A needs an inline reason"):
+        plans.validate_plan(plan)

@@ -8,6 +8,9 @@ from plan_tests import missing_tests
 LOOP = "for (const kind of ['a', 'b']) {\n  test(`saves ${kind}`, () => {});\n}\n"
 TWO = LOOP + "it(`saves ${other} later`, () => {});\n"
 LABEL = LOOP.replace("() => {}", "() => click(`Edit ${user}`)")
+SUITE = (
+    "describe(`checkout for ${role}`, () => {\n  test.step(`pay as ${role}`, s);\n});\n"
+)
 
 
 @pytest.mark.parametrize(
@@ -18,8 +21,18 @@ LABEL = LOOP.replace("() => {}", "() => click(`Edit ${user}`)")
         (LOOP, "saves ", True),
         (TWO, "saves a later", False),
         (LABEL, "Edit Alice", False),
+        (SUITE, "checkout for admin", False),
+        (SUITE, "pay as admin", False),
     ],
-    ids=["one-pattern", "no-pattern", "empty-part", "two-patterns", "not-a-title"],
+    ids=[
+        "one-pattern",
+        "no-pattern",
+        "empty-part",
+        "two-patterns",
+        "not-a-title",
+        "suite",
+        "step",
+    ],
 )
 def test_a_template_string_test_name_matches_when_one_pattern_fits(
     tmp_path: Path, source: str, name: str, found: bool

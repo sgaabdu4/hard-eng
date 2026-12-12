@@ -394,7 +394,7 @@ def test_a_semicolon_inside_brackets_or_quotes_does_not_split_a_source(
     linked = PART.replace(
         "client call of 3 March, read in full",
         '[client call; 3 March](https://example.test/call), "notes; one", '
-        "“notes; two”, read in full",
+        '“notes; two”, (call said "accounts (with status); no logs"), read in full',
     )
     assert stage(tmp_path, ready(with_part(bare, linked))) == "Ready"
     split = linked.replace("price sheet, read in full", "price sheet; read in full")
