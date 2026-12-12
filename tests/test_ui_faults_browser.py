@@ -62,6 +62,11 @@ HEADINGS = {
         ".eye{font-size:12px}.h{margin:16px 0 20px}",
         0,
     ),
+    "after-a-group-that-opens-with-a-small-label": (
+        "<div><p class=eye>Active</p><p>Renews on the first day.</p></div><h2 class=h>Section</h2><p>Section body.</p>",
+        ".eye{font-size:12px}.h{margin:16px 0}",
+        1,
+    ),
     "first-of-its-block": (
         "<section><h2 class=h>Section</h2><p>Section body.</p></section>",
         ".h{margin:0 0 24px}",
@@ -93,6 +98,11 @@ COVERS = {
     "a-white-layer-over-a-white-card": (
         "<div class=card><p>Balance is shown here</p><div class=cover></div></div>",
         ".card{position:relative;background:#fff;border:1px solid #ccc}.cover{position:absolute;inset:0;background:#fff}",
+        1,
+    ),
+    "a-white-layer-with-a-centred-word": (
+        "<div class=card><p>Balance is shown here</p><div class=cover><span>Wait</span></div></div>",
+        ".card{position:relative;background:#fff;border:1px solid #ccc}.cover{position:absolute;inset:0;background:#fff;display:flex;align-items:center;justify-content:center}",
         1,
     ),
     "a-label-that-takes-no-pointer": (
@@ -142,10 +152,10 @@ HIDDEN = {
         ".acts{opacity:0}.row:hover .acts{opacity:1}",
         0,
     ),
-    "a-paragraph-beside-a-shown-paragraph": (
-        "<h2>News</h2><p>Shown text</p><p class=hide>Latest update text</p>",
-        ".hide{opacity:0}",
-        1,
+    "a-slide-beside-the-shown-slide-in-a-track": (
+        "<div class=track><div class=slide><p>Slide one text</p></div><div class='slide off'><p>Slide two text</p></div></div>",
+        ".track{display:flex;overflow:hidden;width:300px}.slide{flex:none;width:300px}.off{opacity:0}",
+        0,
     ),
     "a-slide-beside-a-shown-slide": (
         "<div class=slides><div class=slide><p>Slide one text</p></div><div class='slide off'><p>Slide two text</p></div></div>",
@@ -343,6 +353,11 @@ ROW_SHAPES = {
         "<h1 class=t>Clients</h1><input aria-label=Search class=f><p class=help>Search by name.</p>",
         ".t{margin-bottom:12px}.f{display:block;height:44px;margin-bottom:4px}.help{margin:0}",
         0,
+    ),
+    "a-toolbar-with-a-search-field-and-an-action": (
+        "<h1 class=t>Clients</h1><div class=acts><input aria-label=Search class=f><button class=b>Export</button></div><section class=card><div class=sk></div></section>",
+        ".t{margin-bottom:12px}.acts{margin-bottom:4px}.f{height:44px}",
+        1,
     ),
 }
 
