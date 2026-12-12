@@ -168,11 +168,10 @@ def ends_of(
     pictures: list[tuple[str, str, str]],
     earlier: list[tuple[str, str]],
     known: Pictures,
+    start: str = "",
 ) -> Ends:
-    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`)."""
-    from look_passes import base_point
-
-    if not (start := base_point(root, head, point)):
+    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when a clean capture at `start` (see `look_passes.base_point`) or before it has its bytes."""
+    if not start:
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
     done = read_pictures(root, head, point, known)

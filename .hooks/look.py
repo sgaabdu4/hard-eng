@@ -489,6 +489,7 @@ def earlier_ends(
     pictures: list[tuple[str, str, str]],
     judged: list[str],
     frames: dict[str, dict[str, object] | None],
+    start: str = "",
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
     """The earlier findings that a run rechecks and the ends of the run, from one read of the capture records."""
     from look_pictures import Pictures
@@ -498,7 +499,7 @@ def earlier_ends(
         return [], [], Ends()
     known = Pictures.read(root)
     items, fails = earlier_findings(root, head, pictures, judged, frames, known)
-    return items, fails, ends_of(root, head, point, pictures, items, known)
+    return items, fails, ends_of(root, head, point, pictures, items, known, start)
 
 
 def review(
@@ -514,6 +515,7 @@ def review(
     unmeasured: bool = False,
     decisions: list[str] | None = None,
     point: str = "",
+    start: str = "",
 ) -> dict[str, object]:
     from look_pictures import capture_records, image_inputs, key_lines, measured_of
     from look_records import image_keys, shown_line
@@ -557,7 +559,7 @@ def review(
             (n, i.name, d) for n, i, d in zip(names, images, digests, strict=True)
         ]
         items, earlier_fails, ends = earlier_ends(
-            root, head, point, pictures, judged_names(unmeasured), frames
+            root, head, point, pictures, judged_names(unmeasured), frames, start
         )
         ends.mark(listed)
         earlier = [
@@ -779,7 +781,7 @@ def print_result(
 
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
-    from look_passes import branch_point, with_passes
+    from look_passes import base_point, branch_point, with_passes
     from look_records import (
         combined,
         image_keys,
@@ -804,7 +806,8 @@ def look_command(root: Path, argv: list[str]) -> int:
     lacking = lacks_record(root, digests)
     keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
     point = branch_point(root, head)
-    old, same = old_findings(root, head, point, images, digests)
+    start = base_point(root, head, point, rel_plan)
+    old, same = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, digests, keys, old)
     base, covered = held_from(
         root, head, point, kept, dict(zip(digests, keys, strict=True))
@@ -850,6 +853,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             unmeasured=lacking,
             decisions=decisions,
             point=point,
+            start=start,
         )
         if sent
         else None
