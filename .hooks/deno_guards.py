@@ -848,10 +848,11 @@ def _validate_non_deno_command(
             reject_jscpd_project_config(directory)
         parse_deno_jscpd(command)
         return
-    if language == "deno" and role == "typing-style":
-        from deno_test_guards import validate_deno_biome_typing
+    typing = {"deno": "Deno", "javascript": "JavaScript"}.get(language or "")
+    if typing and role == "typing-style":
+        from untrusted_input import validate_biome_typing
 
-        validate_deno_biome_typing(command)
+        validate_biome_typing(command, typing)
         return
     if language == "deno" and role in MANDATORY_DENO_ROLES:
         raise ValueError(
@@ -930,12 +931,10 @@ def _prepare_deno_special(
         )
         return command
     if role == "typing-style":
-        from deno_test_guards import (
-            deno_isolated_biome_config,
-            validate_deno_biome_typing,
-        )
+        from deno_test_guards import deno_isolated_biome_config
+        from untrusted_input import validate_biome_typing
 
-        validate_deno_biome_typing(command)
+        validate_biome_typing(command, "Deno")
         cfg = deno_isolated_biome_config()
         return [command[0], command[1], f"--config-path={cfg}", *command[2:]]
     if role in MANDATORY_DENO_ROLES and command[0] != "deno":
