@@ -476,3 +476,36 @@ def test_a_question_that_needs_a_decision_or_a_fact_still_counts(
     message: str,
 ) -> None:
     assert "asks 2 questions" in " ".join(turn_rules.turn_problems(message))
+
+
+@pytest.mark.parametrize(
+    ("message", "held"),
+    [
+        ("I can skip the local push check once. Do you approve?", True),
+        ("Skip local check once (Recommended).", True),
+        ("Should I override the guard and push?", True),
+        ("I can push with `--no-verify` this once.", True),
+        ("Skipped tests: none.", False),
+        ("The scan skips gitignored files.", False),
+        ("I did not skip the check; it passed.", False),
+        ("The method overrides the base class.", False),
+        ("No commit used --no-verify, and I never use `--no-verify`.", False),
+    ],
+)
+def test_skip_override_and_no_verify_offers_are_held(
+    tmp_path: Path, message: str, held: bool
+) -> None:
+    log = claude_log(tmp_path / "session.jsonl", said("Ship the fix."))
+    payload: JsonObject = {
+        "transcript_path": str(log),
+        "last_assistant_message": message,
+    }
+    reason = str(turn_text.with_turn_problems(payload, {}).get("reason", ""))
+    assert ("did not ask for" in reason) is held
+    if held:
+        log = claude_log(
+            tmp_path / "said.jsonl", said("skip it, override it, use --no-verify")
+        )
+        payload["transcript_path"] = str(log)
+        reason = str(turn_text.with_turn_problems(payload, {}).get("reason", ""))
+        assert "did not ask for" not in reason

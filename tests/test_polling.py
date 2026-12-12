@@ -255,3 +255,75 @@ def test_inline_comment_bodies_are_refused(command: str, refused: bool) -> None:
     step = "write the comment from a file: `--input <file>` or `-F body=@<file>`."
     assert (step in refusal(command)) is refused
     assert bool(refusal(command)) is refused
+
+
+def question(
+    tmp_path: Path, person: str, label: str, ask: str = "How do we push?"
+) -> dict[str, object]:
+    log = tmp_path / "session.jsonl"
+    entry = {"type": "user", "message": {"role": "user", "content": person}}
+    log.write_text(json.dumps(entry) + "\n")
+    options = [
+        {"label": label, "description": "Push once."},
+        {"label": "Fix the finding", "description": "Then push."},
+    ]
+    return {
+        "tool_name": "AskUserQuestion",
+        "transcript_path": str(log),
+        "tool_input": {
+            "questions": [
+                {
+                    "question": ask,
+                    "header": "Push",
+                    "options": options,
+                    "multiSelect": False,
+                }
+            ]
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("person", "label", "ask", "refused"),
+    [
+        ("Ship the fix.", "Skip local check once", "How do we push?", True),
+        ("Ship the fix.", "Fix it first", "Should I skip the push check?", True),
+        ("Ship the fix.", "Skip local check once (Recommended)", "Push?", True),
+        (
+            "You may skip the local check today.",
+            "Skip local check once",
+            "Push?",
+            False,
+        ),
+        ("Ship the fix.", "Push after the fix", "How do we push?", False),
+    ],
+)
+def test_a_question_card_that_offers_a_skip_is_refused(
+    tmp_path: Path, person: str, label: str, ask: str, refused: bool
+) -> None:
+    """The skip rules of the Stop hook apply to the question and each option of a question card."""
+    output = run(question(tmp_path, person, label, ask))
+    if not refused:
+        assert output == ""
+        return
+    decided = json.loads(output)["hookSpecificOutput"]
+    assert decided["permissionDecision"] == "deny"
+    assert (
+        "offers a skip that the person did not ask for"
+        in decided["permissionDecisionReason"]
+    )
+
+
+def test_a_question_card_from_a_subagent_is_refused(tmp_path: Path) -> None:
+    payload = {**question(tmp_path, "Ship it.", "Push now"), "agent_id": "worker"}
+    decided = json.loads(run(payload))["hookSpecificOutput"]
+    assert decided["permissionDecision"] == "deny"
+    assert (
+        "decide the reversible choice and report it to your coordinator."
+        in decided["permissionDecisionReason"]
+    )
+    named = {
+        **question(tmp_path, "Ship it.", "Push now"),
+        "tool_name": "mcp__host__AskUserQuestion",
+    }
+    assert run(named) == ""

@@ -55,6 +55,7 @@ def test_hook_registrations_invoke_shared_runner(
                 agent_hooks.POLL_HOOK,
                 agent_hooks.PR_TOOL_HOOK,
                 agent_hooks.PREVIEW_HOOK,
+                agent_hooks.QUESTION_HOOK,
             ]
             assert hooks.pop("PostToolUseFailure") == [agent_hooks.FAILURE_HOOK]
         if agent == "agy":
@@ -822,3 +823,21 @@ def test_old_python_ends_an_antigravity_turn_that_the_hook_already_continued() -
     again = on_old_python("stop", {**AGY_STOP, "executionNum": 1}, "agy")
     assert json.loads(first.stdout)["decision"] == "continue"
     assert json.loads(again.stdout) == {}
+
+
+def test_claude_hooks_add_the_question_tool_entry(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    """The question card check runs as its own PreToolUse entry on the question tool only, so Bash calls do no more work."""
+    root = tmp_path / "project"
+    root.mkdir()
+    repository(root)
+    installer.install(root)
+    settings = json.loads((root / ".claude/settings.json").read_text())
+    entries = settings["hooks"]["PreToolUse"]
+    (entry,) = [e for e in entries if "AskUserQuestion" in e["matcher"]]
+    assert entry["hooks"] == agent_hooks.POLL_HOOK["hooks"]
+    matcher = re.compile(entry["matcher"])
+    assert matcher.fullmatch("AskUserQuestion")
+    assert matcher.fullmatch("mcp__host__AskUserQuestion")
+    assert not matcher.fullmatch("Bash")
