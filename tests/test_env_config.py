@@ -129,9 +129,10 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     }
     _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": shipping_policy}))
     _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
-    block = "on: push\nenv:\n  C: |\n    environment: staging\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - run: wrangler deploy\n"
+    block = "on: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - run: wrangler deploy\n    environment:\n      name: release\nenv:\n  C: |\n    environment: staging\n      name: staging\n"
     _write(tmp_path, ".github/workflows/deploy.yml", block)
     _deploy_workflow(tmp_path, "production", ".github/workflows/old.yml.off")
+    _deploy_workflow(tmp_path, "production", "web/.github/workflows/deploy.yml")
     for name in ("release", "pub-dev", "github-pages", "appwrite-ci"):
         _deploy_workflow(tmp_path, name, f".github/workflows/{name}.yml")
     _write(tmp_path, "src/app.ts", "export const key = process.env.API_KEY;\n")
@@ -194,11 +195,8 @@ def test_a_project_that_deploys_from_ci_needs_its_environments(
     assert any("environments/staging.json:1 is missing" in f for f in findings)
 
     (tmp_path / ".github/workflows/deploy.yml").unlink()
-    _write(
-        tmp_path,
-        ".gitlab-ci.yml",
-        "variables:\n  environment: staging\ndeploy:\n  script: [make]\n  environment: production\n",
-    )
+    gitlab = "variables:\n  environment: staging\ndeploy:\n  script: [make]\n  environment: production\n"
+    _write(tmp_path, ".gitlab-ci.yml", gitlab)
     assert _deploy_lines(env_config.env_config_findings(tmp_path)) == [
         _deploys("production").replace(".github/workflows/deploy.yml", ".gitlab-ci.yml")
     ]
