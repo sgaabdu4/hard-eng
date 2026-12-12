@@ -556,10 +556,45 @@ def test_the_create_hook_refuses_a_screen_change_without_pictures(
     assert problem.startswith("UI changes require distinct Before and After")
     pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
     (folder / "body.md").write_text(_VALID + pair)
-    assert pr_create_check.pr_write_problem(command, str(folder), root) is None
+    attached = f"{command} --attach before.png --attach after.png"
+    assert pr_create_check.pr_write_problem(attached, str(folder), root) is None
     (folder / "body.md").write_text(_VALID)
     edit = "gh pr edit 12 --body-file body.md"
     assert pr_create_check.pr_write_problem(edit, str(folder), root) is not None
+
+
+def test_a_create_command_counts_a_local_picture_only_with_attach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    monkeypatch.setattr(look, "block_problem", _no_block_problem)
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    folder = tmp_path / "body"
+    folder.mkdir()
+    (folder / "before.png").write_bytes(b"png")
+    (folder / "after.png").write_bytes(b"png")
+    pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
+    (folder / "body.md").write_text(_VALID + pair)
+    create = "gh pr create --title T --base HEAD --body-file body.md"
+    unsent = pr_create_check.pr_write_problem(create, str(folder), root)
+    assert unsent is not None
+    assert "--attach before.png" in unsent
+    one = pr_create_check.pr_write_problem(
+        f"{create} --attach before.png", str(folder), root
+    )
+    assert one is not None
+    assert "--attach after.png" in one
+    both = f"{create} --attach before.png --attach=after.png"
+    assert pr_create_check.pr_write_problem(both, str(folder), root) is None
+    glab = "glab mr create --title T --target-branch HEAD --description-file body.md"
+    refused = pr_create_check.pr_write_problem(glab, str(folder), root)
+    assert refused is not None
+    assert "uploads" in refused
 
 
 @pytest.mark.parametrize(
