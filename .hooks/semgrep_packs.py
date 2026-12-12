@@ -11,13 +11,13 @@ import tempfile
 from pathlib import Path
 from typing import TypedDict, cast
 
+from gate_cache import CONFIG_FLAGS
 from hot_paths import PACK_FOLDER as FOLDER
 from hot_paths import RULES
 
 PINS = RULES.with_name("packs.json")
 ARCHIVE = "https://codeload.github.com/{repository}/tar.gz/{commit}"
 REPOSITORY = "semgrep/semgrep-rules"
-CONFIG_FLAGS = frozenset({"--config", "-c", "-f"})
 VALUE_FLAGS = frozenset({*CONFIG_FLAGS, "--exclude-rule"})
 RULE_SUFFIXES = frozenset({".yaml", ".yml"})
 
