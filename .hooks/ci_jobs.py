@@ -1,5 +1,7 @@
 """CI jobs for a project with Swift: Linux checks, macOS Swift checks and one required check."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -319,7 +321,7 @@ def with_store_skip(text: str) -> str:
 
 
 def condition_edit(
-    text: str, named: "tuple[Node, Node]", found: "tuple[Node, Node] | None"
+    text: str, named: tuple[Node, Node], found: tuple[Node, Node] | None
 ) -> list[tuple[int, int, str]]:
     """The one text change that joins the kept-store skip to a step's condition, written in its own style, or quoted when it was quoted or a block; a step with no condition gets the skip as its condition after its name line."""
     import yaml
