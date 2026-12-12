@@ -183,6 +183,37 @@ def test_a_new_clip_finding_at_the_head_is_refused(
     assert "has findings (clipped-control)" in problem(root)
 
 
+LONG_LINE: list[dict[str, object]] = [
+    {"rule": "long-line", "at": "Terms text", "chars": 96, "measure": 80}
+]
+
+
+@pytest.mark.parametrize(
+    ("head_findings", "blocked"),
+    [
+        (LONG_LINE, False),
+        ([*LONG_LINE, {**LONG_LINE[0], "at": "Refund text"}], True),
+    ],
+    ids=["the-long-line-its-base-records", "a-new-long-line"],
+)
+def test_a_changed_screen_blocks_only_on_findings_its_base_capture_lacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    head_findings: list[dict[str, object]],
+    blocked: bool,
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    captures(root, "after-base", every(WHOLE), commit=base, findings=LONG_LINE)
+    after = captures(root, "after", every(WHOLE), findings=head_findings)
+    head = git(root, "rev-parse", "HEAD").strip()
+    write_look(root, head, after, design_doc=look.design_hash(root))
+    found = problem(root)
+    assert ("has findings (long-line)" in found) is blocked
+    assert blocked or found == ""
+
+
 def test_every_clean_capture_set_of_a_route_group_is_compared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

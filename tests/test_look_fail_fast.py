@@ -294,17 +294,30 @@ def test_the_measured_line_counts_the_old_findings_and_the_pictures(
     assert all("6 old findings on 3 pictures do not count" in line for line in lines)
 
 
-def test_a_picture_that_differs_by_one_byte_from_the_base_capture_still_fails(
+def test_a_changed_picture_keeps_the_findings_its_base_capture_records_old(
     tmp_path: Path, project: Path
 ) -> None:
     images = old_pages(project, TOO_SMALL)
+    images[0].write_bytes(images[0].read_bytes() + b"x")
+    capture_all(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "clean"
+    assert entries(record)["home-390.png"]["read"] is True
+
+
+def test_a_changed_picture_whose_base_capture_shows_another_page_still_fails(
+    tmp_path: Path, project: Path
+) -> None:
+    images = old_pages(project, TOO_SMALL)
+    for path in images[0].parent.glob("before-*.json"):
+        path.write_text(json.dumps({**json.loads(path.read_text()), "route": "/other"}))
     images[0].write_bytes(images[0].read_bytes() + b"x")
     capture_all(project, images, TOO_SMALL)
     install_agent(tmp_path, "claude", 2, good_answer(2))
     record = run_look(project, "codex", images)
     assert record["outcome"] == "findings"
     assert entries(record)["home-390.png"]["read"] is False
-    assert entries(record)["home-768.png"]["read"] is True
 
 
 def assert_none_read(tmp_path: Path, project: Path, images: list[Path]) -> None:
