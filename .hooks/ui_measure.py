@@ -831,7 +831,8 @@ for (const el of rounded) {
 }
 GEOMETRY_JS
 TELLS_JSFN
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+VIEW_JS
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
@@ -851,9 +852,10 @@ def measure_script(
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
     from ui_rows import row_script
     from ui_tells import TELLS_JS
+    from ui_view import view_script
 
     script = script.replace("HIDE_JSFN", HIDE_JS)
-    script = script.replace("TELLS_JSFN", TELLS_JS)
+    script = script.replace("TELLS_JSFN", TELLS_JS).replace("VIEW_JS", view_script())
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
     script = script.replace("ROW_JS", row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
