@@ -244,3 +244,23 @@ def test_a_close_after_a_global_flag_still_removes_the_namespace(
     assert browser.browser_command(tmp_path, ["--session", "s", "--json", "close"]) == 0
     space = browser.checkout_space(browser.output_folder(tmp_path))
     assert dropped == [space["AGENT_BROWSER_NAMESPACE"]]
+
+
+def test_a_step_that_types_the_word_close_keeps_the_session_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    tool = tmp_path / "agent-browser"
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    tool.chmod(0o755)
+    monkeypatch.setattr(browser, "ensure_tool", lambda: str(tool))
+    started = Mock()
+    monkeypatch.setattr(os, "execve", started)
+    monkeypatch.setattr(browser, "closed", Mock(side_effect=AssertionError("closed")))
+    browser.browser_command(tmp_path, ["--session", "s", "fill", "#status", "close"])
+    assert started.call_args.args[1][1:] == [
+        "--session",
+        "s",
+        "fill",
+        "#status",
+        "close",
+    ]
