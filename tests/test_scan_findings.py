@@ -287,7 +287,17 @@ def test_a_report_of_an_unknown_shape_prints_no_line(
     content = "" if scanner == "import-linter" else {"results": 7, "Results": 7}
     odd = report_file(tmp_path, "odd.json", content)
     assert failed(scanner, odd, tmp_path, capsys) == ""
-    assert failed(scanner, tmp_path / "missing.json", tmp_path, capsys) == ""
+    missing = failed(scanner, tmp_path / "missing.json", tmp_path, capsys)
+    assert missing.startswith("scan: its report missing.json could not be read: ")
+
+
+def test_a_failed_scan_whose_report_cannot_be_read_names_the_read_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cut = report_file(tmp_path, "semgrep.json", '{"version": "1.0", "results": [')
+    shown = failed("semgrep", cut, tmp_path, capsys)
+    assert shown.startswith("scan: its report semgrep.json could not be read: ")
+    assert "Expecting value" in shown
 
 
 PRINTED_ELSEWHERE = {"deptry", "lighthouse-ci", "osv", "osv-image", "performance-junit"}
