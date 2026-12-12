@@ -1,9 +1,7 @@
 """A Fail that compares two values as two parts or two screens is refused when both values belong to the one part that the item names; the refusal lists that part's own values."""
 
-import look_answer
-import look_facts
-from test_look import judged_rule_names
 from test_look_facts import values
+from test_look_reach import judged as judged_against
 
 CARD = {
     "key": ["card"],
@@ -20,18 +18,7 @@ PAGE = values(
 
 
 def judged(item: str) -> tuple[str, list[str]]:
-    lines = [
-        f"- {name}: Fail — {item}" if name == "Alignment" else f"- {name}: Pass — ok"
-        for name in judged_rule_names()
-    ]
-    answer = "\n".join([*lines, "Image image-1.png: a panel", "VERDICT: findings"])
-    outcome, rules, _ = look_answer.judge(
-        answer,
-        ["image-1.png"],
-        {"image-1.png": True},
-        keys={"image-1.png": look_facts.item_keys(PAGE)},
-    )
-    return outcome, rules
+    return judged_against(item, PAGE)
 
 
 def test_a_fail_that_compares_the_sides_of_one_part_is_refused_with_its_values() -> (
@@ -75,18 +62,9 @@ def test_a_measured_tag_does_not_skip_the_one_part_refusal() -> None:
         parts=PAGE["parts"],
         padding_sides=PAGE["padding_sides"],
     )
-    lines = [
-        "- Alignment: Fail — image-1.png: Figure 1 [size] draws padding 0 against 24 on two screens Fix: use one part."
-        if name == "Alignment"
-        else f"- {name}: Pass — ok"
-        for name in judged_rule_names()
-    ]
-    answer = "\n".join([*lines, "Image image-1.png: a panel", "VERDICT: findings"])
-    outcome, _, _ = look_answer.judge(
-        answer,
-        ["image-1.png"],
-        {"image-1.png": True},
-        keys={"image-1.png": look_facts.item_keys(page)},
+    outcome, _ = judged_against(
+        "image-1.png: Figure 1 [size] draws padding 0 against 24 on two screens Fix: use one part.",
+        page,
     )
     assert outcome.startswith("not done: ") and "one element" in outcome
 
