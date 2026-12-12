@@ -330,12 +330,13 @@ def gates(base: str) -> str:
 
 MOVE = (
     f"{WORKFLOW}: job `ship` deploys to production, and `shipping.base` is `main`, "
-    "so each merge releases. Move to the release flow: 1. on a branch `hotfix/release-flow` from `main`, "
+    "so each merge releases. Move to the release flow: 1. create the branch `develop` from `main` "
+    "on the forge, on its web page or with its API, as a local push runs this check; "
+    "2. on a branch `hotfix/release-flow` from `main`, "
     "set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `main`, "
     "add the PR check on `main` (.agents/skills/he/references/integrations.md, Release flow), "
-    "and merge it into `main`; 2. run `git push origin main:develop`; "
-    "3. merge work into `develop`, then open a release PR from `develop` into `main` "
-    "and merge it with `ship --stage merge`"
+    "and merge it into `main`; 3. join `main` into `develop` with a PR, then merge work into `develop` "
+    "and release with a PR from `develop` into `main`, merged with `ship --stage merge`"
 )
 
 
@@ -477,13 +478,14 @@ def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
         ("  push:\n", "github.ref == vars.RELEASE_REF", []),
         (
             "  push:\n    branches: [main, 'release/v[0-9]+']\n",
-            "github.ref == 'refs/heads/release/v12'",
-            ["a push to `release/v12`"],
+            "github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'",
+            [],
         ),
+        ("  push:\n    branches: [main, '!old/**']\n", "", []),
         (
-            "  push:\n    branches: [main, 'release/**']\n",
-            "github.ref == 'refs/heads/release/stable'",
-            ["a push to `release/stable`"],
+            "  push:\n    branches: [main]\n  pull_request:\n",
+            "${{ !(github.event_name == 'workflow_dispatch') }}",
+            ["a pull request"],
         ),
     ],
 )

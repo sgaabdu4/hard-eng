@@ -216,7 +216,7 @@ def pushed_branches(triggers: Node | None, release: str) -> list[str]:
             found += [
                 f"a push to `{b}`"
                 for b in listed(branches)
-                if not release_only(b, release)
+                if b != release and not b.startswith("!")
             ]
         elif child(push, "tags") is None or child(push, "branches-ignore") is not None:
             found.append(ANY)
@@ -236,47 +236,7 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
     """The ways that the workflow or pipeline also lets run; a job open to any push runs wherever the pipeline does."""
     if ANY in ways:
         return reach
-    return [
-        w
-        for w in ways
-        if w in reach
-        or w.startswith("a push")
-        and any(
-            r == ANY or r.startswith("a push to") and overlaps(branch(w), branch(r))
-            for r in reach
-        )
-    ]
-
-
-def branch(way: str) -> str:
-    return way.removeprefix("a push to `").removesuffix("`")
-
-
-def overlaps(first: str, second: str) -> bool:
-    return matches(first, second) or matches(second, first)
-
-
-def matches(pattern: str, name: str) -> bool:
-    """Whether a branch filter admits the branch: a GitLab `/regex/`, a GitHub glob, or the name itself; a GitHub `+` or `!` form it cannot read may admit it."""
-    if "+" in pattern or pattern.startswith("!"):
-        return True
-    if len(pattern) > 1 and pattern[0] == pattern[-1] == "/":
-        import re
-
-        try:
-            return re.search(pattern[1:-1], name) is not None
-        except re.error:
-            return True
-    if any(c in pattern for c in "*?["):
-        from fnmatch import fnmatchcase
-
-        return fnmatchcase(name, pattern)
-    return pattern == name
-
-
-def release_only(pattern: str, release: str) -> bool:
-    """A filter that admits the release branch and not `develop`, the work branch, counts as the release branch."""
-    return matches(pattern, release) and not matches(pattern, "develop")
+    return [w for w in ways if w in reach or (ANY in reach and w.startswith("a push"))]
 
 
 def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
@@ -312,6 +272,8 @@ def push_only(conditions: list[str]) -> bool:
 
 
 def not_pull_request(arm: str) -> bool:
+    if "!(" in arm.replace(" ", ""):
+        return False
     if "event_name != 'pull_request'" in arm:
         return True
     _, found, event = arm.partition("event_name == '")
@@ -383,7 +345,7 @@ def gitlab_ways(job: Node | None, release: str, reach: list[str]) -> list[str]:
             else [
                 f"a push to `{r}`"
                 for r in refs
-                if r not in GITLAB_REFS and not release_only(r, release)
+                if r not in GITLAB_REFS and r != release and not r.startswith("/")
             ]
         )
     elif child(job, "rules") is not None:
@@ -455,12 +417,13 @@ def shipping_base(gates: str) -> str:
 def move_steps(where: str, release: str) -> str:
     return (
         f"{where} deploys to production, and `shipping.base` is `{release}`, so each merge releases. "
-        f"Move to the release flow: 1. on a branch `hotfix/release-flow` from `{release}`, "
+        f"Move to the release flow: 1. create the branch `develop` from `{release}` "
+        "on the forge, on its web page or with its API, as a local push runs this check; "
+        f"2. on a branch `hotfix/release-flow` from `{release}`, "
         f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
         f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
-        f"and merge it into `{release}`; 2. run `git push origin {release}:develop`; "
-        f"3. merge work into `develop`, then open a release PR from `develop` into `{release}` "
-        "and merge it with `ship --stage merge`"
+        f"and merge it into `{release}`; 3. join `{release}` into `develop` with a PR, then merge work into `develop` "
+        f"and release with a PR from `develop` into `{release}`, merged with `ship --stage merge`"
     )
 
 
