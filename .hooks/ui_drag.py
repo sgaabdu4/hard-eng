@@ -257,8 +257,8 @@ def _hook_refs(text: str) -> re.Pattern[str] | None:
         part.split(":")[-1].strip()
         for found in HOOK_REFS.finditer(text)
         for part in found[1].split(",")
+        if part.split(":")[0].strip().lower().endswith("ref")
     }
-    names = {name for name in names if name.lower().endswith("ref")}
     names.update(ELEMENT_REF.findall(text))
     names.update(
         f"{found}.{member}"
