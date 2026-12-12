@@ -39,6 +39,8 @@ def make_card(number: int, name: str, list_id: str, **extra: object) -> Data:
         "id": f"card{number}",
         "idList": list_id,
         "name": name,
+        "desc": "",
+        "closed": False,
         "due": None,
         "dueComplete": False,
         "idLabels": [],
@@ -224,7 +226,10 @@ class FakeTrello:
             f"{board}/lists": self.lists,
             f"{board}/labels": self.labels,
             f"{board}/cards/open": [c for c in self.cards if not c.get("closed")],
-            f"{board}/cards/all": self.cards,
+            f"{board}/cards/all": [
+                c | {"desc": self.descriptions.get(str(c["id"]), c.get("desc", ""))}
+                for c in self.cards
+            ],
             f"{board}/actions": self.page(self.actions, query),
         }
         if path in lookup:
@@ -267,7 +272,14 @@ class FakeTrello:
     def create(self, form: dict[str, str]) -> Data:
         ident = self.new_id("card")
         self.cards.append(
-            make_card(0, form["name"], form["idList"], id=ident, shortLink=ident)
+            make_card(
+                0,
+                form["name"],
+                form["idList"],
+                id=ident,
+                shortLink=ident,
+                desc=form.get("desc", ""),
+            )
         )
         number = len(self.cards)
         action = make_action(
@@ -299,8 +311,12 @@ class FakeTrello:
 
     def reply(self, path: str, text: str) -> Data:
         ident = self.new_id("act")
-        card = int(path.split("/")[2].removeprefix("card"))
-        self.actions.append(comment(ident, card, "m-owner", text, -0.03))
+        card = path.split("/")[2]
+        action = make_action(ident, "commentCard", 0, "m-owner", -0.03, text=text)
+        data = action["data"]
+        assert isinstance(data, dict)
+        data["card"] = {"id": card, "name": "x"}
+        self.actions.append(action)
         return {"id": ident}
 
     def page(self, items: list[Data], query: dict[str, str]) -> list[Data]:
