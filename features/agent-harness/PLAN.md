@@ -112,7 +112,7 @@ Evidence: On head 1d8d41017 (develop 9ee369adf): the agent case, bundle and doc 
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added; the change removes model runs.
-Retro: (1) the Stop hook failed five times on "plan is Draft" while the second reader was pending, because code was built before Ready → None — the coordinator starts the second reader; the plan's Blockers line names the wait. (2) a focused test run hit its time limit twice on a busy Mac → None — outside cause; reruns with a longer limit passed. (3) 14 review points across two rounds → each fixed with a test or declined above; the carry and cut-note rows hold them.
+Retro: (1) the Stop hook failed seven times on "plan is Draft": first while the second reader was pending, then while the coordinator's repairs and their tests ran; one cause, code built before Ready → None — the coordinator starts the second reader; the plan's Blockers line names the wait. (2) focused test runs hit their 900 s limit three times on a Mac at load near 400 → None — outside cause; reruns with a 3,600 s limit. (3) the first read check failed 3 of 11 stored good runs, as it asked for a whole 851-character rule line → fixed before the review: one whole sentence counts, and a replay of the stored runs is the proof. (4) 14 review points across two rounds → each fixed with a test or declined above; the carry and cut-note rows hold them.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
