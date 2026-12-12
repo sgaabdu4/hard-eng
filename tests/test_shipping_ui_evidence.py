@@ -278,7 +278,7 @@ _ASSET = "https://github.com/user-attachments/assets/{}"
         (
             f"Before: ![a]({_ASSET.format('one')})\nBefore: ![b]({_ASSET.format('two')})\n"
             f"After: ![c]({_ASSET.format('three')})",
-            "2 Before pictures and 1 After picture",
+            "differ in number (2 and 1)",
         ),
         (
             f"Before: ![a]({_ASSET.format('same')})\nAfter: ![b]({_ASSET.format('same')})",
@@ -294,7 +294,7 @@ def test_each_missing_picture_fault_has_its_own_message(body: str, fault: str) -
         attachment_urls(body, ["src/App.ts"], ["src/**"])
     message = str(caught.value)
     assert fault in message
-    for other in ("no `Before:` picture", "Before pictures and", "repeats a picture"):
-        assert (other in message) is (other in fault or other == fault)
+    for other in ("no `Before:` picture", "differ in number", "repeats a picture"):
+        assert (other in message) is (other in fault)
     assert "`pr-text --body-file`" in message
-    assert "once the PR exists" in message
+    assert "Once the PR exists" in message
