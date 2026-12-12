@@ -292,6 +292,7 @@ supabase migration up
 {serve}
 """
 )
+MCP_LAUNCH = '  APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" exec uvx mcp-server-appwrite@'
 APPWRITE_START = (
     NAME_LINES
     + """export COMPOSE_PROJECT_NAME="$LOCAL_STACK_NAME"
@@ -304,7 +305,7 @@ endpoint=http://localhost:{port}/v1
 project=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["projectId"])' {config})
 if [ "${{1:-}}" = mcp ]; then
   [ -s .local-stack/appwrite-key ] || {{ echo "Start the local stack first: sh scripts/local-stack.sh" >&2; exit 1; }}
-  APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" exec uvx mcp-server-appwrite@{mcp}
+{launch}{mcp}
 fi
 if [ ! -f "$settings" ]; then
   sed "s/=local-stack-secret$/=$(openssl rand -hex 32)/" appwrite/.env.example > "$settings"
@@ -510,6 +511,7 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
             config=config,
             scopes=json.dumps(APPWRITE_SCOPES, separators=(",", ":")),
             cli=cli_version(root, "Appwrite"),
+            launch=MCP_LAUNCH,
             mcp=TOOL_VERSIONS["mcp-server-appwrite"],
             serve=serve,
             e2e=e2e,
@@ -596,7 +598,7 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
 
             server = TOOL_VERSIONS["mcp-server-appwrite"]
             new = re.sub(
-                rf"(?m)( exec uvx mcp-server-appwrite@){EXACT}$", rf"\g<1>{server}", new
+                rf"(?m)^({re.escape(MCP_LAUNCH)}){EXACT}$", rf"\g<1>{server}", new
             )
         if new != old:
             changes[SCRIPT] = new

@@ -883,6 +883,14 @@ def test_setup_moves_the_generated_mcp_server_pin_of_an_existing_appwrite_script
     changes: dict[str, str] = {}
     local_stack_setup.plan_local_stack(tmp_path, changes)
     assert changes == {SCRIPT: script}
+    custom = script.replace(
+        script[script.index("  APPWRITE_ENDPOINT=") : script.index(current)],
+        "  . ./mcp.env && ",
+    ).replace(current, "exec uvx mcp-server-appwrite@1.0.0\n")
+    _write(tmp_path, SCRIPT, custom)
+    changes = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {}
 
 
 def test_a_managed_gitlab_file_drops_the_required_check_with_its_job(
