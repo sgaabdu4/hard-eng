@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import fallow_settings
 import pytest
 import reports
 from gate_config import Gate, JsonObject, JsonValue
@@ -224,6 +225,7 @@ def one_finding(exceeded: str, source: str) -> JsonObject:
 def test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_the_full_check(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
     exceeded: str,
     source: str,
     static: bool,
@@ -232,10 +234,13 @@ def test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_
     report = clean_fallow_report(one_finding(exceeded, source))
     path = tmp_path / "fallow.json"
     path.write_text(json.dumps(report))
+    listed: list[Path] = []
+    monkeypatch.setattr(fallow_settings, "sdk_binaries", listed.append)
     reports.quick_groups(tmp_path, [], static=static)
     result = reports.scanner_result(1, "fallow", NO_GATE, path, [], tmp_path, 1.0)
     out = capsys.readouterr().out
     note = "Fallow: 1 CRAP findings from estimated coverage are left to the full check"
+    assert listed == []
     assert result is passes
     assert (note in out) is passes
     assert ("scan: src/a.ts:3 complexity route (exceeded" in out) is not passes
