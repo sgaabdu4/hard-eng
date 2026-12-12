@@ -105,7 +105,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Red then green: on base code, 12 of the 15 first new tests failed (the 3 that passed are the new-screen and mock near misses and the clip refusal that develop already makes); all 15 pass on the branch. The Mock surface test failed on the first build and passes after the New-only skip.
+Real projects: sealed clones (no remote) of 5 installed web projects. For 5 merged screen commits each, the parent and the commit were served with the project's own dev server and captured at 390, 768 and 1280 px with the head measure script; then each route and width was compared. One project serves error pages without its backend secrets, so it gave no pair. In the other 4, 120 pairs ran and 102 were compared (in one project the 2 oldest commits did not serve), and 77 of those had changed pictures. 3 commits gave lines, all window cuts, none a cut by a box: (1) a currency picker commit made a control 343 px wide at x 76 on a 390 px page, so the window cut it; no existing finding caught it, and the project fixed it 6 commits later in a commit named for that fault; true. (2) A hero card grew 52 px, so a small pill in a stat picture left the first screen at 768 px; true by the rule, low impact. (3) A full redesign moved the main buttons below the first screen at 390 and 768 px (9 lines); true by the rule; its plan says `Surface: Mock` for existing routes, which first skipped the comparison, so the rule now skips only New, and this intended redesign passes once its approved mock is a `browser measure` capture at each width that changes. So 2 merged changes would newly fail, both true by the rule, and 1 more needs its mock at each width.
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
 
