@@ -207,10 +207,9 @@ def evidence_field(content: str, name: str) -> str:
 def _answers(line: str, start: int, end: int) -> bool:
     head = line[:start].rstrip(" `")
     bare = head.lstrip(" -*+")
-    checkbox = bare.startswith("[") and bare.endswith("]")
-    if not bare or checkbox or head.endswith((":", ";", "|", "→", "->")):
+    if not bare or bare[0] + bare[-1] == "[]" or head.endswith((":", ";", "|", "→")):
         return True
-    return line[end:].strip() in {"", ".", "!", "?"}
+    return head.endswith("->") or line[end:].strip() in {"", ".", "!", "?"}
 
 
 def _parse_sections(
@@ -548,20 +547,16 @@ def build_in_progress(root: Path, changed: set[str]) -> bool:
 
 def touched_since_update(path: Path) -> bool:
     """A long-lived branch differs from its base in every plan; only a commit after the last Hard Eng update that touches the plan counts."""
-    root = path.parent
+    log = (path.parent, "log", "-1", "--format=%H")
     try:
-        if _git_output(root, "status", "--porcelain", "--", path.name).strip():
+        if _git_output(path.parent, "status", "--porcelain", "--", path.name).strip():
             return True
-        updated = _git_output(
-            root, "log", "-1", "--format=%H", "--", f":/{SOURCE_FILE}"
-        ).strip()
-        after = ["--no-merges", "--ancestry-path", f"{updated}..HEAD"]
-        written = updated and _git_output(
-            root, "log", "-1", "--format=%H", *after, "--", path.name
-        )
+        updated = _git_output(*log, "--", f":/{SOURCE_FILE}").strip()
+        after = ("--no-merges", "--ancestry-path", f"{updated}..HEAD", "--", path.name)
+        written = updated and _git_output(*log, *after).strip()
     except (subprocess.CalledProcessError, OSError):
         return True
-    return not updated or bool(written.strip())
+    return not updated or bool(written)
 
 
 def reasoned(value: str, name: str) -> None:
@@ -856,9 +851,8 @@ def validate_plans(
             step = steps[status] if stage == "Complete" and not explicit_stage else ""
             from plan_runs import ready_gaps
 
-            step = ready_gaps(path, status, stage) or step
             raise ValueError(
-                f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{step}{OTHER_PLAN * asks_size}"
+                f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{ready_gaps(path, status, stage) or step}{OTHER_PLAN * asks_size}"
             )
         effective_stage = min(effective_stage, status, key=STAGES.index)
     return stage if explicit_stage or not applicable else effective_stage
