@@ -505,17 +505,21 @@ def _judged(
 
 
 def _late_regression(
-    branch: Branch, plan: str, test: tuple[str, str], files: frozenset[str]
+    branch: Branch,
+    plan: str,
+    test: tuple[str, str],
+    files: frozenset[str],
+    tests: set[int | None],
 ) -> str | None:
     path, name = test
     added = first(branch.commits, path, _test_line(name))
-    # A Rust unit test lives in the file it fixes, so its own commit is not the fix.
+    # A Rust unit test lives in the file it fixes, so a commit that adds a plan's test is not the fix.
     fixed = next(
         (
             index
             for index, commit in enumerate(branch.commits)
             if not (files - {path}).isdisjoint(commit.files)
-            or (path in files and path in commit.files and index != added)
+            or (path in files and path in commit.files and index not in tests)
         ),
         None,
     )
@@ -561,10 +565,13 @@ def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list
                     "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
                 )
             continue
+        tests = {
+            first(branch.commits, path, _test_line(name)) for (path, name), _ in rows
+        }
         problems += [
             problem
             for test, files in rows
-            if (problem := _late_regression(branch, plan, test, files))
+            if (problem := _late_regression(branch, plan, test, files, tests))
         ]
     return problems
 
