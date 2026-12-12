@@ -11,6 +11,7 @@ LOOP = re.compile(
     r"(?:(while|until)\b|for\b(?:[ \t]+\w+[ \t]+in[ \t]+([^;\n]*))?)",
     re.MULTILINE,
 )
+BODY_WORD = re.compile(r"(?:^|[;&|])[ \t]*(do|done)\b", re.MULTILINE)
 SHELL_SLEEP = re.compile(r"\bsleep\s+(\d+(?:\.\d+)?)([smhd]?)\b")
 HIDDEN_SLEEP = re.compile(
     r"\btime\.sleep\(\s*(\d+(?:\.\d+)?)|\bselect\(\s*undef\s*,\s*undef\s*,\s*undef\s*,\s*(\d+(?:\.\d+)?)"
@@ -35,7 +36,7 @@ def shell_text(found: re.Match[str]) -> str:
     if quote is None:
         return ""
     runs = found[1] or (quote[0] == '"' and ("$(" in quote or "`" in quote))
-    return f"\n{quote[1:-1]}\n" if runs else " "
+    return f"\n{quote[1:-1]}\n" if runs else " _ "
 
 
 def run_text(command: str) -> str:
@@ -60,19 +61,42 @@ def rounds(loop: re.Match[str]) -> float:
     parts = words.replace("$(", " ").replace(")", " ").split()
     numbers = [int(part) for part in parts[1:] if part.isdigit()]
     if parts[:1] == ["seq"] and 1 <= len(numbers) == len(parts) - 1 <= 3:
-        return max(numbers[-1] - (numbers[0] if len(numbers) > 1 else 1) + 1, 0)
+        step = numbers[1] if len(numbers) == 3 else 1
+        first = numbers[0] if len(numbers) > 1 else 1
+        return max((numbers[-1] - first) // step + 1, 0) if step else float("inf")
     ends = words.strip()[1:-1].split("..")
     if words.strip()[:1] == "{" and len(ends) == 2 and all(e.isdigit() for e in ends):
         return abs(int(ends[1]) - int(ends[0])) + 1
     return float("inf") if any(mark in words for mark in "$`*?[{") else len(parts)
 
 
+def waits_in(text: str) -> list[float]:
+    waits = [float(value) * UNIT[unit] for value, unit in SHELL_SLEEP.findall(text)]
+    return waits + [float(a or b) for a, b in HIDDEN_SLEEP.findall(text)]
+
+
+def body(text: str, start: int) -> str:
+    """The text of the loop whose header ends at `start`, up to its own `done`; the rest of the text when it has none."""
+    depth = 0
+    for word in BODY_WORD.finditer(text, start):
+        if word[1] == "do":
+            depth += 1
+        elif depth:
+            depth -= 1
+            if not depth:
+                return text[start : word.start()]
+    return text[start:]
+
+
+def loop_polls(text: str, loop: re.Match[str]) -> bool:
+    waits, times = waits_in(body(text, loop.end())), rounds(loop)
+    if times == float("inf"):
+        return max(waits, default=0) >= 1
+    return times * sum(waits) >= 30
+
+
 def polls(command: str) -> bool:
     text = run_text(command)
-    waits = [float(value) * UNIT[unit] for value, unit in SHELL_SLEEP.findall(text)]
-    waits += [float(a or b) for a, b in HIDDEN_SLEEP.findall(text)]
-    longest = max(waits, default=0)
-    looped = longest >= 1 and any(
-        rounds(loop) * longest >= 30 for loop in LOOP.finditer(text)
+    return sum(waits_in(text)) >= 30 or any(
+        loop_polls(text, loop) for loop in LOOP.finditer(text)
     )
-    return looped or sum(waits) >= 30
