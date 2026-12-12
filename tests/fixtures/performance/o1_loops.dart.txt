@@ -22,3 +22,55 @@ int checkMembership(List<String> items, List<String> allowed, List<List<String>>
   }
   return count;
 }
+
+int countIgnored(List<String> lines, List<String> allowed, RegExp pattern, String name) {
+  var count = 0;
+  for (final line in lines) {
+    final match = pattern.firstMatch(line);
+    final codes = match?.group(1)?.split(',').map((code) => code.trim()).toSet();
+    final parts = line.split(',').map((part) => part.trim()).toSet();
+    count += (codes?.contains(name) ?? false) ? parts.length : 0;
+  }
+  for (var line in lines) {
+    final parts = line.split(',').toSet();
+    // ruleid: set-built-in-loop-dart
+    count += allowed.toSet().contains(line) ? parts.length : 0;
+  }
+  for (final String line in lines) {
+    final words = line.toSet();
+    // ruleid: set-built-in-loop-dart
+    count += Set.of(allowed).contains(line) ? words.length : 0;
+  }
+  return count;
+}
+
+int countNested(List<List<String>> rows, List<String> allowed) {
+  var count = 0;
+  for (final row in rows) {
+    for (final cell in row) {
+      final words = cell.split(' ').toSet();
+      count += words.length;
+    }
+    for (var cell in row) {
+      final local = cell.trim();
+      final letters = local.split('').toSet();
+      count += letters.length;
+    }
+    for (final String cell in row) {
+      // ruleid: set-built-in-loop-dart
+      count += allowed.toSet().contains(cell) ? 1 : 0;
+    }
+  }
+  for (var row in rows) {
+    for (final cell in row) {
+      count += Set.of(cell.split('')).length;
+    }
+  }
+  for (final user in rows) {
+    for (final item in allowed) {
+      // ruleid: set-built-in-loop-dart
+      count += user.toSet().contains(item) ? 1 : 0;
+    }
+  }
+  return count;
+}
