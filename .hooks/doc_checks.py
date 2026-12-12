@@ -7,7 +7,6 @@ import re
 import subprocess
 from bisect import bisect_left
 from collections.abc import Callable, Iterator
-from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -513,9 +512,8 @@ def _bun_file(texts: dict[str, str], name: str, folder: str, manifest: str) -> b
     )
 
 
-@cache
 def skill_patterns() -> tuple[re.Pattern[str], ...]:
-    """Compiled on the first skill read, so a project with no skill of its own compiles none."""
+    """Compiled on the first skill read, so a project with no skill of its own compiles none; `re` keeps each compiled pattern for later calls."""
     flags = [0, 0, 0, 0, 0, 0, re.IGNORECASE, 0, 0]
     return tuple(re.compile(text, flag) for text, flag in zip(SKILL_PATTERNS, flags))
 
