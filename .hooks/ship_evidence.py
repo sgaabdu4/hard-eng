@@ -99,6 +99,16 @@ def _local_pictures(body: str, folder: Path) -> tuple[list[str], list[str]]:
     return found[0], found[1]
 
 
+def _picture_fault(before: list[str], after: list[str], urls: list[str]) -> str:
+    if not before:
+        return "the body has no `Before:` picture"
+    if len(before) != len(after):
+        return f"the Before and After pictures differ in number ({len(before)} and {len(after)})"
+    if len(set(urls)) != len(urls):
+        return "the body repeats a picture link"
+    return ""
+
+
 def attachment_urls(
     body: str,
     paths: list[str],
@@ -144,16 +154,19 @@ def attachment_urls(
     before += own_before
     after += own_after
     urls = before + after
-    if not before or len(before) != len(after) or len(set(urls)) != len(urls):
+    fault = _picture_fault(before, after, urls)
+    if fault:
         upload_hint = (
             "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
             "and place the returned `/uploads/...` links under `Before:`/`After:` with "
             "`glab mr update <iid> --description-file <body.md>` (`glab mr update --attach` appends unlabelled links at the end) "
             if gitlab_host is not None
-            else "Upload with `gh pr edit <url> --body-file <body.md> --attach <before> --attach <after>` "
+            else "Before the PR exists, put a local picture path after each label in the body file; it counts for `pr-text --body-file` and the create hook. "
+            "Once the PR exists, upload with `gh pr edit <url> --body-file <body.md> --attach <before> --attach <after>` "
         )
         raise ValueError(
-            "UI changes require distinct Before and After attachments or an explained unchanged appearance. "
+            "UI changes require distinct Before and After attachments or an explained unchanged appearance: "
+            f"{fault}. "
             "The body needs a `Before:` line and an `After:` line, each followed by its image or video "
             "(a local path in the body file before `--attach`, or an uploaded asset). "
             "An `--attach` with no labelled local reference appends unlabelled images that do not count. "
