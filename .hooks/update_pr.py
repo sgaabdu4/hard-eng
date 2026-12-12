@@ -77,7 +77,7 @@ def open_pull(root: Path) -> dict[str, JsonValue] | None:
             "--state",
             "open",
             "--json",
-            "url,title,statusCheckRollup,headRefOid,isCrossRepository,mergeStateStatus",
+            "url,title,statusCheckRollup,headRefOid,isCrossRepository,mergeStateStatus,baseRefName",
         )
     )
     if not isinstance(rows, list):
@@ -116,42 +116,43 @@ def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     return judged_runs(entries)
 
 
-def base_blocked(root: Path) -> tuple[str, str] | None:
-    """The update PR and its base when every check the PR fails also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
+def base_blocked(root: Path, base: str) -> str | None:
+    """The update PR when it and the task PR both target `base`, and every check the update PR fails, a skipped required one too, also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
     from forge import detect_forge
 
     if detect_forge(root) == "gitlab":
         return None
     try:
         pull = open_pull(root)
-        if pull is None:
+        if pull is None or base != update_base(root) or pull.get("baseRefName") != base:
             return None
-        failed = {
-            entry.get("name") or entry.get("context")
-            for entry in rollup_entries(pull)
-            if (entry.get("conclusion") or entry.get("state")) in FAILED
-        }
-        base = update_base(root)
-        tip = fetch_base(root, base)
-        listing = json.loads(
-            gh(
-                root,
-                "api",
-                f"repos/{{owner}}/{{repo}}/commits/{tip}/check-runs?per_page=100",
+        policy = load_policy(root, required=False)
+        required = set(policy["checks"]) if policy else set()
+        failed = set()
+        for entry in rollup_entries(pull):
+            name, outcome = (
+                entry.get("name") or entry.get("context"),
+                entry.get("conclusion") or entry.get("state"),
             )
+            if outcome in FAILED or (outcome in SKIPPED and name in required):
+                failed.add(name)
+        if not failed or None in failed:
+            return None
+        runs = f"repos/{{owner}}/{{repo}}/commits/{fetch_base(root, base)}/check-runs"
+        pages = json.loads(
+            gh(root, "api", "--paginate", "--slurp", f"{runs}?per_page=100")
         )
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    runs = listing.get("check_runs") if isinstance(listing, dict) else None
     on_base = {
         run.get("name")
-        for run in (runs if isinstance(runs, list) else [])
+        for page in (pages if isinstance(pages, list) else [])
+        if isinstance(page, dict) and isinstance(page.get("check_runs"), list)
+        for run in page["check_runs"]
         if isinstance(run, dict) and str(run.get("conclusion")).upper() in FAILED
     }
     url = pull.get("url")
-    if isinstance(url, str) and failed and None not in failed and failed <= on_base:
-        return url, base
-    return None
+    return url if isinstance(url, str) and failed <= on_base else None
 
 
 def check_state(pull: dict[str, JsonValue], required: list[str] | None = None) -> str:
