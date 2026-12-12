@@ -771,26 +771,23 @@ def test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record(
     split = yaml.safe_load(
         gitlab_ci.render_gitlab_ci(repo, _shipping_gates(shards=4), "main", 180)
     )
-    tools = {
-        "key": {"files": [".hooks/tool_setup.py"]},
-        "paths": [".git/hard-eng/tools"],
-    }
-    assert one["hard-eng"]["cache"] == [record, tools]
-    assert split["hard-eng-checks"]["cache"] == [record, tools]
-    assert split["hard-eng-tests"]["cache"] == [tools]
+    assert one["hard-eng"]["cache"][0] == record
+    assert split["hard-eng-checks"]["cache"][0] == record
+    assert record not in split["hard-eng-tests"]["cache"]
     assert "cache" not in split["hard-eng"]
 
 
 TOOL_CACHE = {
     "key": {"files": [".hooks/tool_setup.py"]},
     "paths": [".git/hard-eng/tools"],
+    "when": "always",
 }
 
 
 def test_the_gitlab_job_caches_its_tools_under_a_key_from_the_pins(
     tmp_path: Path,
 ) -> None:
-    """#1003: each job that installs tools keeps them in a cache keyed by the pins file, inside the project so GitLab can cache it."""
+    """#1003: each job that installs tools keeps them in a cache keyed by the pins file, inside the project so GitLab can cache it, also when a check fails, so a retry installs nothing."""
     for shards in (0, 4):
         for job in _rendered_jobs(tmp_path / str(shards), shards):
             cache = job["cache"]
@@ -830,6 +827,7 @@ def test_setup_names_a_kept_gitlab_job_that_no_longer_updates(
     err = capsys.readouterr().err
     assert "has no Hard Eng managed marker" in err
     assert "later Hard Eng fixes to the job do not reach it" in err
+    assert "delete" not in err
 
 
 def test_a_github_rate_limit_names_the_token_variable(
