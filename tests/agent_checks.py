@@ -103,6 +103,7 @@ from agent_fixtures import (
     sources_judge,
 )
 from agent_results import quota_blocker, report, run_key, same_runs
+from agent_rule_cases import RULE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
 
@@ -788,6 +789,7 @@ CASES = [
         "approved",
         FEATURE_MAP,
     ),
+    *(Case(*case) for case in RULE_CASES),
 ]
 
 
