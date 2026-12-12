@@ -295,4 +295,4 @@ def keep_captures(
     folder.mkdir(parents=True)
     for path, record in items:
         if _stem(record) in stems:
-            (folder / path.name).write_bytes(path.read_bytes())
+            shutil.copy2(path, folder / path.name)
