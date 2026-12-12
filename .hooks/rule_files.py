@@ -290,20 +290,24 @@ PROSE_FORMS = (
 )
 BUDGET_FORMS = (
     (
-        re.compile(r"(?i)\byour (?:token )?budget\s*(?:of|is|:)\s*~?\d"),
+        re.compile(
+            r"(?i)\byour token budget\s*(?:of|is|:)\s*~?\d"
+            r"|\byour budget\s*(?:of|is|:)\s*~?\d[\d,.]*\s*k?\s+tokens\b"
+            r"|^\W*token budget\s*:\s*~?\d"
+        ),
         "a token budget written into the prompt (token budget)",
     ),
     (
         re.compile(
             r"(?i)\byou have\s+~?\d[\d,.]*\s*k?\s+"
-            r"(?:tokens?|turns?|steps?|minutes?|tool calls?|messages?)\b"
+            r"(?:tokens?|turns?|steps?|minutes?|tool calls?|messages?)"
+            r"\s+(?:left|remaining|to finish)\b"
             r"|\b\d+\s+(?:tokens?|turns?|steps?|tool calls?|messages?)"
-            r"\s+(?:left|remain(?:ing)?)\b"
+            r"\s+(?:left|remaining)\b"
         ),
         "a countdown written into the prompt (countdown)",
     ),
 )
-NEGATED = re.compile(r"(?i)\b(?:not|never|no|don['’]t)\b")
 CHECK_WORK = re.compile(
     r"(?i)\b(?:double[- ]check|re-?verify|re-?check) your "
     r"(?:work|answers?|output|response|solution|reasoning)\b"
@@ -323,12 +327,6 @@ def retired_model(line: str) -> str | None:
     return found[0] if found else None
 
 
-def negated(before: str) -> bool:
-    """A not, never, no or don't in the clause just before a form."""
-    clause = before[max(before.rfind(mark) for mark in ",;:") + 1 :]
-    return bool(NEGATED.search(clause))
-
-
 def line_forms(line: str) -> list[str]:
     """The over-applied forms of one prose line; a code span quotes a form, so only a model ID counts inside one."""
     prose = CODE_SPAN.sub("", line)
@@ -338,14 +336,7 @@ def line_forms(line: str) -> list[str]:
         forms.append(f"{count} capital boosters on one line (boosters)")
     plain = EMPHASIS.sub("", prose)
     forms += [label for pattern, label in PROSE_FORMS if pattern.search(plain)]
-    forms += [
-        label
-        for pattern, label in BUDGET_FORMS
-        if any(
-            (found := pattern.search(part)) and not negated(part[: found.start()])
-            for part in SENTENCE_END.split(plain)
-        )
-    ]
+    forms += [label for pattern, label in BUDGET_FORMS if pattern.search(plain)]
     for sentence in SENTENCE_END.split(EMPHASIS.sub("", CODE_SPAN.sub("`span`", line))):
         if "`span`" not in sentence and (found := CHECK_WORK.search(sentence)):
             forms.append(f'"{found[0]}" with no named check (check your work)')
