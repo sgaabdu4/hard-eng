@@ -341,10 +341,15 @@ def test_an_action_on_the_first_row_after_the_title_block_is_grouped_above_a_lis
     _, marked, far = reach_of(tmp_path, site, browser, "joined", joined)
     assert marked == ["Add a visit"], marked
     assert far["Open visit"] is False
+    short = LISTED_HEAD.replace(META_ROW, f"<div><div>3 today</div>{lower}</div>")
+    _, _, far = reach_of(tmp_path, site, browser, "short", short)
+    assert far["Open visit"] is False
     second = LISTED_HEAD.replace("</header>", "</header><p>Showing this week</p>")
     in_item = LISTED_HEAD.replace(META_ROW, f"<ul><li>{META_ROW}</li></ul>")
     card = LISTED_HEAD.replace("margin-top:12px", "border:1px solid #888")
-    for page, html in (("second", second), ("item", in_item), ("card", card)):
+    ring = LISTED_HEAD.replace("margin-top:12px", "box-shadow:0 0 0 1px #888")
+    pages = (("second", second), ("item", in_item), ("card", card), ("ring", ring))
+    for page, html in pages:
         _, marked, far = reach_of(tmp_path, site, browser, page, html)
         assert marked == [], marked
         assert far["Add a visit"] is False
