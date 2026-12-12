@@ -65,9 +65,12 @@ class NoCoverage(threading.Event):
 
     preview = threading.local()
 
+    def previewing(self) -> bool:
+        return getattr(self.preview, "on", False)
+
     @override
     def is_set(self) -> bool:
-        return super().is_set() or getattr(self.preview, "on", False)
+        return super().is_set() or self.previewing()
 
 
 STATIC_RUN = NoCoverage()
