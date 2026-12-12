@@ -1,6 +1,7 @@
-"""The pinned headless shell that every browser step runs on: its path, its checked install, its AppArmor sandbox profile, and the removal of old browser copies."""
+"""The pinned headless shell that every browser step runs on: its path, its checked install, its AppArmor sandbox profile, the removal of old browser copies, and the removal of a checkout's namespace folder after its last session."""
 
 import hashlib
+import json
 import platform
 import shutil
 import subprocess
@@ -109,6 +110,40 @@ def root_step() -> str:
         f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
         f" && sudo apparmor_parser -r {CHROME_PROFILE}"
     )
+
+
+def drop_namespace(tool: str, folder: Path, env: dict[str, str]) -> None:
+    """Remove the checkout's agent-browser namespace folder once none of its sessions is open. The tool names the folder; one that is not the namespace's own stays."""
+
+    def ask(step: str) -> dict[str, object]:
+        done = subprocess.run(
+            [tool, "session", step, "--json"],
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
+        payload = json.loads(done.stdout)
+        return payload.get("data") or payload
+
+    try:
+        if ask("list")["sessions"]:
+            return
+        run = Path(str(ask("info")["socketDir"]))
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OSError,
+        subprocess.SubprocessError,
+    ):
+        return
+    if run.name == "run" and run.parent.name == env.get("AGENT_BROWSER_NAMESPACE"):
+        shutil.rmtree(run.parent, ignore_errors=True)
 
 
 def running_commands() -> list[str] | None:
