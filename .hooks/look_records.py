@@ -62,7 +62,7 @@ def image_keys(
     unmeasured: bool,
     decisions: list[str] | None = None,
 ) -> list[str]:
-    """One key for each image. Per image: its bytes, its ring boxes and measured values, and the plan Decision lines and scope lines for its screen (see `_for_route`). The same for every image: the rule lines that the reviewer judges and the design documents. Prompt wording and scope lines that name no route stay out; a Decision line counts by its words, not by its place in the plan."""
+    """One key for each image. Per image: its bytes, its ring boxes, measured values and capture notes, and the plan Decision lines and scope lines for its screen (see `_for_route`). The same for every image: the rule lines that the reviewer judges and the design documents. Prompt wording and scope lines that name no route stay out; a Decision line counts by its words, not by its place in the plan."""
     import look
     from look_answer import judged_lines
     from look_ends import decision_text
