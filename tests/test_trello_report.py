@@ -187,3 +187,16 @@ def test_a_new_comment_on_an_old_done_card_is_listed(project: Project) -> None:
     assert refs(report["requests"]) == {"1", "9", "10"}
     assert {item["excerpt"] for item in report["requests"]} == {"This broke again"}
     assert refs(report["information"]) == {"2"}
+
+
+def test_thanks_from_a_member_outside_allowed_on_an_old_done_card_is_not_listed(
+    project: Project,
+) -> None:
+    project.fake.cards = [make_card(n, f"#{n} Card", "l-done") for n in (1, 2)]
+    project.fake.actions = [
+        move_action("m1", 1, "l-done", 100),
+        move_action("m2", 2, "l-done", 100),
+        comment("c1", 1, "m-pat", "Thanks!", 1),
+        comment("c2", 2, "m-pat", "This broke again", 1),
+    ]
+    assert refs(project.report()["information"]) == {"2"}

@@ -863,3 +863,73 @@ def test_setup_moves_only_the_generated_cli_pin_of_an_existing_script(
     ):
         _write(tmp_path, SCRIPT, custom)
         assert plan() == {}
+
+
+def _gitlab_job(root: Path, config: GateConfig) -> dict[str, object]:
+    return yaml.safe_load(_gitlab_setup(root, config)[".gitlab-ci.yml"])["local-stack"]
+
+
+def test_a_managed_gitlab_file_drops_the_required_check_with_its_job(
+    tmp_path: Path,
+) -> None:
+    config = _gitlab_project(tmp_path, "supabase/config.toml")
+    (tmp_path / ".gitlab-ci.yml").write_text(
+        _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    )
+    assert _checks(config) == ["hard-eng", "local-stack"]
+    _git(tmp_path, "rm", "-q", "supabase/config.toml")
+    assert "local-stack:" not in _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    assert _checks(config) == ["hard-eng"]
+
+
+def test_the_gitlab_job_skips_a_proven_tree_and_stops_any_stack_it_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ci_setup
+
+    def tools(_root: Path, _config: GateConfig) -> list[str]:
+        return ["uv@0.9.0", "python@3.12", "bun@1.1.0"]
+
+    monkeypatch.setattr(ci_setup, "workflow_tools", tools)
+    job = _gitlab_job(tmp_path, _gitlab_project(tmp_path, "supabase/config.toml"))
+    variables = job["variables"]
+    assert isinstance(variables, dict)
+    assert variables["LOCAL_STACK_TOOLS"] == "uv@0.9.0 python@3.12 bun@1.1.0"
+    (script,) = job["script"]
+    (stop,) = job["after_script"]
+    lines = script.splitlines()
+    proven = next(i for i, line in enumerate(lines) if "hard-eng.py impact" in line)
+    changed = next(i for i, line in enumerate(lines) if "local-stack changed" in line)
+    assert proven < changed
+    assert ".local-stack/name" not in stop
+    started = next(line for line in lines if line.startswith("touch "))
+    assert started.split()[1] in stop.splitlines()[-4]
+
+
+@pytest.mark.parametrize(
+    ("backend", "pin"),
+    [
+        ("Supabase", "supabase = '3.0.1'"),
+        ("Supabase", "'aqua:supabase/cli' = { version = '3.0.1' }"),
+        ("Appwrite", "'npm:appwrite-cli' = '3.0.1'"),
+    ],
+)
+def test_the_cli_pin_reads_toml_literal_strings(
+    tmp_path: Path, backend: str, pin: str
+) -> None:
+    import local_stack_setup
+
+    _write(tmp_path, "mise.toml", f"[tools]\n{pin}\n")
+    assert local_stack_setup.cli_version(tmp_path, backend) == "3.0.1"
+
+
+def test_setup_keeps_a_direct_cli_call_in_a_custom_script(tmp_path: Path) -> None:
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+
+    _project(tmp_path, "appwrite.config.json")
+    _write(tmp_path, "mise.toml", '[tools]\n"npm:appwrite-cli" = "20.0.1"\n')
+    _write(tmp_path, SCRIPT, "#!/bin/sh\nbun x appwrite-cli@28.19.0 push all --force\n")
+    changes: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {}
