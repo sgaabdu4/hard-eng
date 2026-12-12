@@ -32,7 +32,9 @@ def test_a_failed_report_gate_lists_the_changes_own_findings_first(
     report.write_text(json.dumps({"results": [result(2), result(6), result(3)]}))
     with keeping("references"):
         KEPT["references"][("freshness base",)] = (root, base)
-        lines = print_findings("semgrep", {"name": "security"}, report, root)
+        lines = print_findings(
+            "semgrep", {"name": "security", "command": []}, report, root
+        )
     shown = capsys.readouterr().out.splitlines()
     assert len(lines) == 3
     assert shown == [
