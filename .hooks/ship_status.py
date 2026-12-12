@@ -8,6 +8,7 @@ from pathlib import Path
 TIMES = "hard-eng-step-times.json"
 CHECK = "check --plan-stage Complete"
 STEPS = ("look", "challenge", CHECK, "ship --stage ready", "ship --stage merge")
+NOT_DONE = "look (not done)"
 COMMANDS = {
     "look": "look <After screenshots of this commit>",
     "ship --stage ready": "ship --pr <PR> --stage ready",
@@ -129,6 +130,8 @@ def status(root: Path) -> int:
             if step in times
             else "no run of it was timed"
         )
+        if step == "look" and NOT_DONE in times:
+            last += f"; its last run that ended not done took {spoken(times[NOT_DONE])}"
         command = COMMANDS.get(step, step)
         print(
             f"{number}. python3 .hooks/hard-eng.py {command}: {last}"

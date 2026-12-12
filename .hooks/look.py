@@ -868,10 +868,11 @@ def look_command(root: Path, argv: list[str]) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
     print_result(root, head, point, record, path)
-    if sent and not str(record["outcome"]).startswith("not done"):
-        from ship_status import record_step
+    if sent:
+        from ship_status import NOT_DONE, record_step
 
-        record_step(root, "look", time.monotonic() - started, path.parents[2])
+        step = NOT_DONE if str(record["outcome"]).startswith("not done") else "look"
+        record_step(root, step, time.monotonic() - started, path.parents[2])
     return 0 if record["outcome"] == "clean" else 1
 
 
