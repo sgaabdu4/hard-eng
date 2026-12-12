@@ -14,6 +14,7 @@ class Frame(TypedDict):
     scroll: float
     page: float
     head: Box | None
+    cover: bool
     moving: list[Box]
     sibs: list[Box]
     anims: int
@@ -67,15 +68,16 @@ const start = box(item), from = centre(box(grip)), aim = box(to);
 const target = [aim[0] + from[0] - start[0], aim[1] + from[1] - start[1]];
 const view = scroller === document.scrollingElement ? [0, 0, innerWidth, innerHeight] : box(scroller);
 const zone = Math.min(start[3], view[3] / 3);
-if (target[0] < 0 || target[0] > innerWidth || target[1] < Math.max(0, view[1]) + zone
-  || target[1] > Math.min(innerHeight, view[1] + view[3]) - zone)
-  return JSON.stringify({ offscreen: __TO__ });
+const inside = (p) => p[0] >= 0 && p[0] <= innerWidth && p[1] >= Math.max(0, view[1]) + zone
+  && p[1] <= Math.min(innerHeight, view[1] + view[3]) - zone;
+if (!inside(from)) return JSON.stringify({ offscreen: __ITEM__ });
+if (!inside(target)) return JSON.stringify({ offscreen: __TO__ });
 const media = [...item.querySelectorAll("img, video, canvas")]
   .some((el) => { const r = el.getBoundingClientRect(); return r.width * r.height >= start[2] * start[3] / 2; });
 const text = item.textContent;
 const log = {
   start: { item: start, head: head && box(head), list: box(list), scroll: scroller.scrollTop, view,
-    overflow: list.scrollHeight > list.clientHeight + 1 || list.getBoundingClientRect().height > view[3],
+    overflow: list.scrollHeight > list.clientHeight + 1 || list.getBoundingClientRect().bottom > view[1] + view[3] + 1,
     viewport: innerHeight, reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, image: media },
   frames: [], changes: 0, native: false, order: [[...list.children].indexOf(item), -1, [...list.children].indexOf(to)],
 };
@@ -90,16 +92,24 @@ const on = {
 };
 for (const [type, run] of Object.entries(on)) addEventListener(type, run, true);
 const watch = new MutationObserver((records) => {
-  if (down) log.changes += records.filter((r) => r.addedNodes.length).length;
+  if (down) log.changes += records.filter((r) => [...r.addedNodes].some((n) => n.nodeType === 1)).length;
 });
 watch.observe(list, { subtree: true, childList: true });
 const near = (r) => Math.abs(r.width - start[2]) < 2 && Math.abs(r.height - start[3]) < 2;
 const ours = (a) => { const t = a.effect && a.effect.target; return !!t && (list.contains(t) || near(t.getBoundingClientRect())); };
+const covered = () => {
+  const r = head.getBoundingClientRect();
+  return [0.25, 0.5, 0.75].some((f) => {
+    const el = document.elementFromPoint(r.left + r.width * f, r.bottom - 2);
+    return !!el && !head.contains(el);
+  });
+};
 const tick = () => {
   if (!ticking) return;
   const moving = [...document.querySelectorAll("body *")]
     .filter((el) => !siblings.includes(el) && near(el.getBoundingClientRect())).map(box);
-  log.frames.push({ down, pointer, scroll: scroller.scrollTop, page: scrollY, head: head && box(head), moving,
+  log.frames.push({ down, pointer, scroll: scroller.scrollTop, page: scrollY, head: head && box(head),
+    cover: !!head && covered(), moving,
     sibs: siblings.map(box), anims: document.getAnimations().filter((a) => a.playState === "running" && ours(a)).length });
   if (log.frames.length < 3000) requestAnimationFrame(tick);
 };
@@ -109,7 +119,7 @@ const finish = () => {
   watch.disconnect();
   for (const [type, run] of Object.entries(on)) removeEventListener(type, run, true);
   delete window.__heDrag;
-  log.order[1] = item.isConnected ? [...item.parentElement.children].indexOf(item)
+  log.order[1] = item.isConnected ? (item.parentElement === list ? [...list.children].indexOf(item) : -1)
     : [...list.children].findIndex((el) => el.textContent === text);
   return log;
 };
@@ -154,17 +164,14 @@ def _in_edge(y: float, view: list[float], item_height: float) -> bool:
     return y < view[1] + zone or y > view[1] + view[3] - zone
 
 
-def _followed(
-    frames: list[Frame], offset: list[float]
-) -> tuple[int, list[tuple[Frame, Box]]]:
-    """How many held frames there are, and each one with the box it kept at the grab offset from the pointer."""
+def _followed(frames: list[Frame], offset: list[float]) -> tuple[int, int]:
+    """How many held frames there are, and how many keep a box at the grab offset from the pointer."""
     held = [(f, p) for f in frames if f["down"] and (p := f["pointer"])][3:]
-    kept: list[tuple[Frame, Box]] = []
+    kept = 0
     for frame, pointer in held:
         x, y = pointer[0] - offset[0], pointer[1] - offset[1]
-        best = min(frame["moving"], key=lambda b: _shift(b, [x, y]), default=None)
-        if best is not None and _shift(best, [x, y]) <= DRIFT_PX:
-            kept.append((frame, best))
+        if any(_shift(b, [x, y]) <= DRIFT_PX for b in frame["moving"]):
+            kept += 1
     return len(held), kept
 
 
@@ -223,13 +230,19 @@ def _held_faults(log: Log, grabbed: Box) -> list[str]:
         faults.append("the page header or title moved during the drag")
     if not log["native"]:
         held, kept = _followed(frames, offset)
-        if held and len(kept) < (1 - DRIFT_SHARE) * held:
+        if held and kept < (1 - DRIFT_SHARE) * held:
             faults.append(
-                f"the item left the pointer in {held - len(kept)} of {held} held frames "
+                f"the item left the pointer in {held - kept} of {held} held frames "
                 f"(more than {DRIFT_PX} px from where it was grabbed)"
             )
-        if any(f["head"] and _overlap(b, f["head"]) for f, b in kept):
-            faults.append("the dragged item covered the page header or title")
+    if any(
+        f["down"]
+        and f["cover"]
+        and (head := f["head"])
+        and any(_overlap(b, head) for b in f["moving"])
+        for f in frames
+    ):
+        faults.append("the dragged item covered the page header or title")
     return faults
 
 
