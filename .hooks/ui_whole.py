@@ -739,7 +739,7 @@ def held_class_findings(
     from ui_atomic import CLASS_STRING
     from ui_rules import STRING_TOKEN
 
-    found: list[tuple[int, list[str], str]] = []
+    found: list[tuple[int, list[str], str, bool]] = []
     for line_no, line in lines:
         if '"' not in line and "'" not in line and "`" not in line:
             continue
@@ -756,12 +756,12 @@ def held_class_findings(
                 if match.start(2) not in judged and not _attribute_value(
                     line, match.start()
                 ):
-                    found.append((line_no, bad, match[0]))
-    code = _code_lines(name, text) if found else {}
+                    found.append((line_no, bad, match[0], "//" in line))
+    code = _code_lines(name, text) if any(item[3] for item in found) else {}
     held = [
         (line_no, bad)
-        for line_no, bad, quoted in found
-        if quoted in code.get(line_no, "")
+        for line_no, bad, quoted, commented in found
+        if not commented or quoted in code.get(line_no, "")
     ]
     if "`" in text and any("\n" in hit[0] for hit in TEMPLATE_PAIR.finditer(text)):
         every = {number for number, _ in lines}
