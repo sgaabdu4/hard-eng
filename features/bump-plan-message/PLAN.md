@@ -1,6 +1,6 @@
 # The size reason for a dependency file names the version-only exception
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,8 +31,8 @@ Authority: Autonomous — the coordinator's message of 2026-12-12: "Failing test
 
 ## Acceptance + steps
 
-- [ ] Regression: a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change", and a workflow file still reads "which always needs a plan" → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`, fixing `.hooks/change_size.py`
-- [ ] Logic: an update branch with a project edit to `package.json` names the version-only exception → `tests/test_change_size.py::test_update_branch_needs_no_plan_for_files_the_update_wrote`
+- [x] Regression: a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change", and a workflow file still reads "which always needs a plan" → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`, fixing `.hooks/change_size.py`
+- [x] Logic: an update branch with a project edit to `package.json` names the version-only exception → `tests/test_change_size.py::test_update_branch_needs_no_plan_for_files_the_update_wrote`
 
 ## Baseline + execution
 
@@ -50,8 +50,9 @@ N/A — no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: The two changed cases failed on develop (2 failed, 8 passed in the selected tests), then `tests/test_change_size.py` 82 passed with the fix; ruff, ruff format, pyrefly and Semgrep `performance.yaml` passed on `.hooks/change_size.py`. `hook_work.py --base origin/develop` on an installed case project at eb32644f2: pre-push and guard counts equal; session counts lower on the head side, which this one-line text change does not explain (not checked why); each hook says "counts head <= base: yes" and the CPU difference is inside the control band; Stop found nothing to check.
+Retro: (1) Fault on develop: every protected path got "which always needs a plan", though a version-only dependency change needs no plan → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`. (2) A first edit put the dependency test ahead of the protected test, which would have made an unprotected `Cargo.toml` edit big; the reason now sits inside the protected branch.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call.
