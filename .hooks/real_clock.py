@@ -74,7 +74,7 @@ FAKES = {
 DART_HINT = "`withClock` and `fakeAsync` never change it, so read `clock.now()`"
 FIXED_WAIT_HEADER = (
     "Fixed waits in tests: A UI or E2E test waits for the element, the network call "
-    "or the state it needs. A fixed-time wait fails on a "
+    "or the state it needs (testing.md, Waits + timeouts). A fixed-time wait fails on a "
     "busy machine. A set length runs on a fake clock, a fake answers at once or on the "
     "fake clock, and an outside service's retry window belongs in its fake. Replace "
     "it; never suppress it."
