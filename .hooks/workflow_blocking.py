@@ -2,6 +2,10 @@
 
 import re
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ci_cache import StepSpans
 
 TOOLS = r'(?:bun x --package="\$MISE_PACKAGE" mise|"\$\{mise_command\[@\]\}")'
 CHECK_COMMAND = (
@@ -188,17 +192,22 @@ def covers_every_branch(patterns: object) -> bool:
 type Place = tuple[object, int, str]
 
 
-def line_of(text: str, place: Place) -> int:
-    from ci_cache import step_line
+def line_of(text: str, place: Place, spans: "StepSpans") -> int:
+    """The step's line; the scan's first finding reads the step spans into `spans` for the rest."""
+    from ci_cache import step_line, step_spans
 
+    if not spans:
+        spans.update(step_spans(text))
     job_id, index, first = place
-    return step_line(text, job_id, index, (first,))
+    return step_line(text, job_id, index, (first,), spans)
 
 
-def skip_hits(name: str, text: str, words: list[tuple[str, str, Place]]) -> list[str]:
+def skip_hits(
+    name: str, text: str, words: list[tuple[str, str, Place]], spans: "StepSpans"
+) -> list[str]:
     only = {language for kind, language, _ in words if kind == "only"}
     return [
-        f"{name}:{line_of(text, place)} skips {language} with no job that checks only {language}: {FIX}"
+        f"{name}:{line_of(text, place, spans)} skips {language} with no job that checks only {language}: {FIX}"
         for kind, language, place in words
         if kind == "skip" and language not in only
     ]
@@ -244,7 +253,7 @@ def check_steps(job: dict[str, object]) -> list[tuple[int, dict[str, object]]]:
 
 
 def step_findings(
-    name: str, text: str, job_id: object, job: dict[str, object]
+    name: str, text: str, job_id: object, job: dict[str, object], spans: "StepSpans"
 ) -> tuple[list[str], list[tuple[str, str, Place]]]:
     found: list[str] = []
     words: list[tuple[str, str, Place]] = []
@@ -256,7 +265,7 @@ def step_findings(
             for match in LANGUAGE_FLAG.finditer(str(step["run"]))
         ]
         if hits := step_hits(step):
-            line = line_of(text, place)
+            line = line_of(text, place, spans)
             found += [f"{name}:{line} {hit}: {FIX}" for hit in hits]
     return found, words
 
@@ -285,6 +294,7 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
     jobs = data.get("jobs")
     checks = 0
     words: list[tuple[str, str, Place]] = []
+    spans: StepSpans = {}
     skipped = skippable_jobs(jobs) if isinstance(jobs, dict) else set()
     for job_id, job in (jobs if isinstance(jobs, dict) else {}).items():
         if not isinstance(job, dict):
@@ -298,10 +308,10 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
         found += [
             f"{name}:1 {hit}: {FIX}" for hit in job_hits(job, data, launchers, job_id)
         ]
-        step_found, step_words = step_findings(name, text, job_id, job)
+        step_found, step_words = step_findings(name, text, job_id, job, spans)
         found += step_found
         words += step_words
-    found += skip_hits(name, text, words)
+    found += skip_hits(name, text, words, spans)
     if not checks:
         found.append(f"{name}:1 holds no generated check step: {FIX}")
     return found
