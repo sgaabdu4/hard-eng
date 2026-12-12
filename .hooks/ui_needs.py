@@ -24,6 +24,7 @@ from ui_proof import (
     UNCHANGED_LINE,
     guideline_problem,
     is_native,
+    merge_base,
     reference_problem,
     reference_section,
     surface_routes,
@@ -232,7 +233,13 @@ def ui_evidence(
             library,
             routes if plan_routes else None,
             allow_dirty=dirty_ui,
-        ) or regress_problem(root, evidence, screens, active):
+        ) or regress_problem(
+            root,
+            evidence,
+            screens,
+            active,
+            lambda: merge_base(root, base_branch, head=head, base_sha=base),
+        ):
             return UiEvidence(head, groups, drift=drift)
     scopes = [*plan_routes.values(), *(routes for _, routes in unchanged)]
     listed = [route for scope in scopes for route in scope] if all(scopes) else []
