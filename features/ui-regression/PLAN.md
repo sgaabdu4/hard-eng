@@ -49,7 +49,7 @@ Deliverables: None
 - An element whose centre the cover test cannot reach: Proposal — it is not called covered, so the cover rule makes no claim that elementFromPoint cannot check; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - A label that repeats with a different count at the base and the head: Proposal — that label is not paired, since an index pair would compare different elements after a row is added; labels with equal counts still pair; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - A base capture taken by Hard Eng before this change has no view facts: Proposal — it is refused with the steps to capture it again, so the rule never passes for want of facts; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
-- A plan whose Surface is New has no base screen: Proposal — it needs no base capture; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- A plan whose Surface is New has no base screen; a Mock surface applied to an existing route still has one: Proposal — a New surface needs no base capture, and a Mock surface does, since a real redesign used Mock for existing routes; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 
 ## Repository context
 
@@ -76,7 +76,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [ ] The local UI proof compares a changed screen's head capture with the base capture of the same route, width, window height and steps, and pairs elements by their measure key → `tests/test_ui_regress.py::test_a_worse_head_fails_the_local_ui_proof`
 - [ ] A changed screen whose head capture has no base capture is refused with the steps that take one from the base commit with the same data → `tests/test_ui_regress.py::test_a_head_with_no_base_capture_is_refused_with_the_base_steps`
 - [ ] A base capture without view facts is refused with the steps to capture it again → `tests/test_ui_regress.py::test_a_base_capture_without_view_facts_is_refused`
-- [ ] A new screen needs no base capture → `tests/test_ui_regress.py::test_a_new_screen_needs_no_base_capture`
+- [ ] A new screen needs no base capture → `tests/test_ui_regress.py::test_a_new_screen_needs_no_base_capture`, `tests/test_ui_regress.py::test_a_mock_surface_of_an_existing_route_still_needs_a_base_capture`
 - [ ] A cut that the approved mock shows passes; at a width that the mock does not cover it fails and names the mock's widths → `tests/test_ui_regress.py::test_a_cut_that_the_approved_mock_shows_passes`, `tests/test_ui_regress.py::test_a_cut_at_a_width_the_mock_does_not_cover_fails`
 - [ ] A new clip finding at the head is refused → `tests/test_ui_regress.py::test_a_new_clip_finding_at_the_head_is_refused`
 - [ ] Logic: the comparison makes no model call and reads no threshold → N/A — code reading of `.hooks/ui_view.py` and `.hooks/ui_regress.py`, recorded under Verification
