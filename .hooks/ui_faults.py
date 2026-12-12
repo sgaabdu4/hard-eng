@@ -34,7 +34,7 @@ const lineBoxes = (nodes) => {
   return rows;
 };
 const textSize = (el) => { const t = hasText(el) ? el : textParts(el)[0]; return t ? parseFloat(info.get(t).s.fontSize) : 0; };
-const grouped = (el, next) => textParts(el).length >= 2 || (lineBoxes(textNodes(el)).length >= 2 && textSize(el) >= textSize(next));
+const grouped = (el, next) => (textParts(el).length >= 2 || lineBoxes(textNodes(el)).length >= 2) && textSize(el) >= textSize(next);
 for (const h of els) {
   if (!h.matches(HEADING) || !stacked(h) || preview(h)) continue;
   const up = sibling(h, "previousElementSibling"), down = sibling(h, "nextElementSibling");
@@ -44,10 +44,18 @@ for (const h of els) {
 }
 const block = (SCALE.block || [])[0];
 const lastHeading = (el) => { const t = textParts(el).pop(), h = t && t.closest(HEADING); return h && el.contains(h) ? h : null; };
-const actionRow = (el) => el.matches(CONTROLS) || (!!el.querySelector(CONTROLS) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS)));
+const FIELDS = "input:not([type=button],[type=submit],[type=reset]),select,textarea,[role=textbox],[role=combobox],[role=searchbox]";
+const nextBlock = (el) => {
+  for (let n = el; n.parentElement; n = n.parentElement) {
+    for (let k = n.nextElementSibling; k; k = k.nextElementSibling) if (info.has(k)) return stacked(k) ? k : null;
+    if (n.parentElement.matches("body,main,[role=main]") || !info.has(n.parentElement) || box.has(n.parentElement) || !stacked(n.parentElement)) return null;
+  }
+  return null;
+};
+const actionRow = (el) => !el.matches(FIELDS) && !el.querySelector(FIELDS) && (el.matches(CONTROLS) || (!!el.querySelector(CONTROLS) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS))));
 for (const row of els) {
   if (!actionRow(row) || !stacked(row) || preview(row)) continue;
-  const up = sibling(row, "previousElementSibling"), down = sibling(row, "nextElementSibling");
+  const up = sibling(row, "previousElementSibling"), down = nextBlock(row);
   const head = up && (up.matches(HEADING) ? up : lastHeading(up));
   if (!head || !down || down.matches(HEADING)) continue;
   const parts = [row, ...row.querySelectorAll(CONTROLS)].filter((c) => info.has(c) && c.matches(CONTROLS));
@@ -74,24 +82,27 @@ const inkEdge = (el, bottom) => {
   }
   return edge;
 };
-const scaleSteps = SCALE.spacing.filter((v) => v > 0), touchStep = scaleSteps.length ? Math.min(...scaleSteps) : 0;
+const touchStep = (el) => { const steps = [...SCALE.spacing, ...SCALE.spacing_em.map((f) => f * parseFloat(info.get(el).s.fontSize))].filter((v) => v > 0); return steps.length ? Math.min(...steps) : 0; };
+const square = (el) => cornerPx(info.get(el).s, info.get(el).b).every((k) => k.px === 0);
 const bandWide = (el) => info.get(el).b.width >= document.documentElement.clientWidth - 1;
 for (const b of els) {
   const a = sibling(b, "previousElementSibling");
   if (!a || !stacked(b) || info.get(b).s.display.startsWith("inline") || info.get(a).s.display.startsWith("inline") || preview(b) || b.parentElement.closest(GROUPS)) continue;
-  if (a.matches("label,legend") || b.matches("label,legend") || (a.tagName === b.tagName && a.className === b.className)) continue;
+  if (a.matches("label,legend") || b.matches("label,legend") || (a.tagName === b.tagName && a.className === b.className && square(a) && square(b))) continue;
   const ab = info.get(a).b, bb = info.get(b).b;
   if (Math.min(ab.right, bb.right) - Math.max(ab.left, bb.left) <= 1 || bb.top < ab.bottom - 0.5) continue;
   const up = inkEdge(a, true), down = inkEdge(b, false);
   if (!up || !down || !up.firm || !down.firm || (bandWide(up.el) && bandWide(down.el))) continue;
+  const ue = info.get(up.el).b, de = info.get(down.el).b;
+  if (Math.min(ue.right, de.right) - Math.max(ue.left, de.left) <= 1) continue;
   const gap = down.v - up.v;
-  if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep - 0.5)) report({ rule: "touching-blocks", at: gist(b), above: gist(a), gap: px1(gap) });
+  if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep(b) - 0.5)) report({ rule: "touching-blocks", at: gist(b), above: gist(a), gap: px1(gap) });
 }
 const measureChars = (SCALE.measure || [])[0] || 80;
 const pageWidth = document.documentElement.clientWidth;
 for (const el of els) {
-  if (!hasText(el) || preview(el)) continue;
-  const own = lineBoxes(ownText(el));
+  if (preview(el)) continue;
+  const own = hasText(el) ? lineBoxes(ownText(el)) : [];
   const side = own.some((r) => Math.abs(r.left) <= 0.5) ? "left" : own.some((r) => Math.abs(r.right - pageWidth) <= 0.5) ? "right" : "";
   if (side) report({ rule: "edge-text", at: gist(el), side });
   if (!el.matches("p,li,dd,blockquote") || el.closest("table,pre,code,nav," + CONTROLS)) continue;
@@ -126,7 +137,8 @@ for (const img of document.images) {
   if (framed.has(img) || !img.checkVisibility()) continue;
   const src = (img.getAttribute("src") || "").trim(), set = (img.getAttribute("srcset") || "").trim();
   const empty = !src && !set && !(img.parentElement && img.parentElement.matches("picture") && img.parentElement.querySelector("source[srcset]"));
-  const failed = !empty && img.complete && img.naturalWidth === 0 && img.naturalHeight === 0 && !/^data:image\/svg|\.svg([?#]|$)/i.test(img.currentSrc || src);
+  const status = (performance.getEntriesByName(img.currentSrc)[0] || {}).responseStatus || 0;
+  const failed = !empty && img.complete && img.naturalWidth === 0 && img.naturalHeight === 0 && (status >= 400 || !/^data:image\/svg|\.svg([?#]|$)/i.test(img.currentSrc || src));
   if (empty || failed) report({ rule: "broken-image", at: firstChars(hide(img.getAttribute("alt") || "img")), why: empty ? "no source" : "load failed" });
 }
 const main = document.querySelector("main,[role=main]") || document.body;
@@ -140,7 +152,8 @@ for (const el of main.querySelectorAll("*")) {
   if (b.width <= 1 || b.height <= 1 || b.bottom <= 0 || b.top >= innerHeight || named.some((t) => t.contains(el))) continue;
   let hider = el;
   while (hider.parentElement && hider.parentElement !== main && veiled(hider.parentElement)) hider = hider.parentElement;
-  const twin = hider.parentElement && [...hider.parentElement.children].some((k) => k !== hider && k.tagName === hider.tagName && k.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  const hb = hider.getBoundingClientRect(), over = (q) => Math.min(q.right, hb.right) > Math.max(q.left, hb.left) && Math.min(q.bottom, hb.bottom) > Math.max(q.top, hb.top);
+  const twin = hider.parentElement && [...hider.parentElement.children].some((k) => k !== hider && k.tagName === hider.tagName && k.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && over(k.getBoundingClientRect()));
   if (!twin && !hiders.has(hider)) { hiders.add(hider); report({ rule: "stuck-hidden", at: gist(hider) }); }
 }
 }
