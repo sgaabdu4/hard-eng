@@ -26,6 +26,8 @@ def test_requirement_text_names_every_kind() -> None:
         "import a library export that holds a class string",
         "one `Disclosure` part",
         "a second entry gives its part its own name",
+        "`autoComplete`, `data-*` or `aria-*`",
+        "a component prop such as `width` can hold one",
     ):
         assert word in exempt, word
     for word in (
