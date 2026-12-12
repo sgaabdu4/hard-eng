@@ -54,6 +54,8 @@ Execution: one builder in this worktree: the plan, then the failing tests, then 
 Review declined: .hooks/ui_measure.py:762 .hooks/ui_measure.py:763 the page title search misses `role=banner` and `role=main` :: these lines are develop's #1185 lines, ported unchanged; #1232 is the row-below rule, and both roles on a page head are rare.
 Review declined: .hooks/ui_measure.py:767 a picture or chart row between the title and the meta row does not count as a row between :: a head with a picture between the title and its count row is rare; text and control rows count.
 Review declined: .hooks/ui_measure.py:770 the control box map is built on pages with no title and for toolbar controls :: it is one box read per control after layout, which the reach loop already did for each named control; no result changes.
+Review declined: .hooks/ui_measure.py:774 a count that wraps in a narrow column beside a top-aligned action reads as a lower row :: a head count is short and sits on one line; a wrapped count beside a top-aligned action is rare.
+Review declined: .hooks/ui_measure.py:774 an open dropdown below the meta row adds a lower row :: the measure reads the page in its settled state, and a capture with an open menu in the head is a different, rare state.
 Review declined: .hooks/ui_measure.py:768 a heading stretched beside a column of stacked rows overlaps them all :: this is develop's #1185 title-row overlap, ported unchanged; a stretched heading beside stacked action rows is rare.
 
 ## ux_reference
