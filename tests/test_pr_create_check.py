@@ -329,7 +329,10 @@ def test_a_draft_pr_is_refused_when_it_opens(
 ) -> None:
     assert ("open it ready" in bash(command, bodies)) is refused
     create = "mcp__t3-code__pull_request_create"
-    tool = {"tool_name": create, "tool_input": {"title": "T", "body": PASSING}}
+    tool: dict[str, object] = {
+        "tool_name": create,
+        "tool_input": {"title": "T", "body": PASSING},
+    }
     assert refusal(tool) == ""
     tool["tool_input"] = {"title": "T", "body": PASSING, "draft": True}
     assert "open it ready" in refusal(tool)

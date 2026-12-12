@@ -48,11 +48,13 @@ def low_coverage(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 
 def long_file(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
     (tmp_path / "big.py").write_text("x = 1\n" * 1001)
-    return (tmp_path, {}, ([tmp_path / "big.py"], ["big.py"]))
+    limits: dict[str, dict[str, str]] = {}
+    return (tmp_path, limits, ([tmp_path / "big.py"], ["big.py"]))
 
 
 def no_performance_suite(_: Path, __: pytest.MonkeyPatch) -> Arguments:
-    return ({"path": ".", "language": "python", "checks": []},)
+    checks: list[str] = []
+    return ({"path": ".", "language": "python", "checks": checks},)
 
 
 def new_debt_file(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
@@ -99,8 +101,11 @@ def text_wall(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 def untyped_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Arguments:
     (tmp_path / "src").mkdir()
     (tmp_path / "src/app.ts").write_text("export {};\n")
-    shown = {"compilerOptions": {"strict": True, "checkJs": True}}
-    fake_tsc(monkeypatch, lambda _: shown | {"files": ["src/app.ts"]})
+    shown: dict[str, object] = {
+        "compilerOptions": {"strict": True, "checkJs": True},
+        "files": ["src/app.ts"],
+    }
+    fake_tsc(monkeypatch, lambda _: shown)
     assert UNTRUSTED.endswith(".d.ts")
     return (tmp_path, ["tsc"], tmp_path, {tmp_path / "src/app.ts"}, 10)
 
@@ -150,7 +155,7 @@ def full_temp_folder(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 
 
 def undeclared_environment(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
-    shipping = {
+    shipping: dict[str, object] = {
         "base": "main",
         "checks": ["ci"],
         "ui_paths": [],
