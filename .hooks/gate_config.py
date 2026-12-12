@@ -943,7 +943,12 @@ def load_groups(
         records[("policy", str(root))] = None
     raw = project_names(root, listed_names(root))
     listed, names = regular_files(
-        root, [name for name in raw if "/references/official/" not in name]
+        root,
+        [
+            name
+            for name in raw
+            if name[:15] != ".agents/skills/" or "/references/official/" not in name
+        ],
     )
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
