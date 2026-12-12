@@ -22,51 +22,67 @@ def branch_point(root: Path, head: str) -> str:
     return "" if point == head else point
 
 
-def base_point(root: Path, head: str, point: str) -> str:
-    """The point that the untouched checks judge from: the branch point, or on a commit of the base itself the point of the pull request merged nearest below it (see `merged_point`)."""
-    if point:
-        return point
-    from project_files import keep
-
-    return keep("run", ("merged", str(root), head), lambda: merged_point(root, head))
+def base_point(root: Path, head: str, point: str, plan: str) -> str:
+    """The point that the untouched checks judge from: the branch point, or on a commit of the base itself the point of the pull request of this plan (see `merged_point`)."""
+    return point or (merged_point(root, head, plan) if plan else "")
 
 
-def merged_point(root: Path, head: str) -> str:
-    """Where the pull request merged nearest below this base commit joined the base: the first parent of its merge commit, or for a rebase merge where its head left the base. Its head holds a look record: it is the second parent of the merge commit, or a commit on the first-parent line has its tree. Empty when another merge commit comes first or the project has no shipping policy."""
-    import subprocess
-
+def merged_point(root: Path, head: str, plan: str) -> str:
+    """On a commit of the base's first-parent line, the point of the pull request whose look records name this plan, as delivered judges it: the first parent of the merge commit whose second parent is a head of those records, or where such a head left the base when a commit after it on the line has its tree (a rebase merge). Empty when the head is off that line, no head fits, or the heads give different points; a fast-forward merge leaves no trace of the old base tip, so it has none."""
     from challenge import git_text
+    from challenge_tree import trees_of
     from look_records import _record_paths
+    from project_files import json_record
     from shipping import ShippingError, load_policy
 
     try:
         policy = load_policy(root, required=False)
     except ShippingError:
         return ""
-    heads = {path.stem.rpartition("-")[0] for path in _record_paths(root)} - {head}
-    if not policy or not heads:
+    heads = {
+        path.stem.rpartition("-")[0]
+        for path in _record_paths(root)
+        if (record := json_record(path)) and record.get("plan") == plan
+    } - {head}
+    if not policy or not heads or not on_base_line(root, head, policy["base"]):
         return ""
-    listed = git_text(
-        root, "log", "--no-walk", "--ignore-missing", "--format=%T %H", *heads
-    )
-    trees = dict(line.split() for line in listed.splitlines())
-    walk = subprocess.Popen(
-        ["git", "log", "--first-parent", "--format=%H %T %P", head],
+    points: set[str] = set()
+    for merged, tree in trees_of(root, heads).items():
+        fork = git_text(root, "merge-base", merged, head)
+        rows = [
+            row.split()
+            for row in git_text(
+                root, "rev-list", "--first-parent", "--parents", f"{fork}..{head}"
+            ).splitlines()
+        ]
+        if fork == merged:
+            points |= {row[1] for row in rows if row[2:3] == [merged]}
+        elif tree in trees_of(root, (row[0] for row in rows)).values():
+            points.add(fork)
+    return points.pop() if len(points) == 1 else ""
+
+
+def on_base_line(root: Path, head: str, base: str) -> bool:
+    """Whether `head` is a commit of the first-parent line of the remote base."""
+    import subprocess
+
+    tip = f"refs/remotes/origin/{base}"
+    done = subprocess.run(
+        ["git", "rev-list", "--first-parent", "--parents", f"{head}..{tip}"],
         cwd=root,
-        stdout=subprocess.PIPE,
+        capture_output=True,
         text=True,
+        check=False,
     )
-    try:
-        for line in walk.stdout or ():
-            commit, tree, *parents = line.split()
-            if len(parents) > 1:
-                return parents[0] if parents[1] in heads else ""
-            if (merged := trees.get(tree)) and merged != commit:
-                return git_text(root, "merge-base", merged, head)
-    finally:
-        walk.kill()
-        walk.wait()
-    return ""
+    if done.returncode:
+        return False
+    rows = done.stdout.split("\n")
+    last = [row for row in rows if row][-1:]
+    if last:
+        return last[0].split()[1:2] == [head]
+    from challenge import git_text
+
+    return git_text(root, "rev-parse", tip) == head
 
 
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
