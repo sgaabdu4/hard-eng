@@ -1,6 +1,6 @@
 # Browser namespaces, failed-gate messages, hook text rules and skill size limits
 
-Status: Draft
+Status: Ready
 Journeys: N/A — no product user journey; these are Hard Eng's own browser command, gate messages and check rules.
 
 ## Outcome + scope
@@ -53,8 +53,8 @@ Authority: Autonomous — the coordinator's brief: "Design choices inside these 
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 2026-12-12, origin/develop b73cf2daa plus this plan: `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Draft` exit 0, 19 gates passed and none failed; the tests, security and performance gates are left to CI. The three proof tests of the already-fixed rows and the seal sweep test pass on develop under Python 3.12 (4 passed).
 Execution: This builder, one branch; each issue gets a failing test commit, then its fix commit; moves of code to an owner come first, one commit each. Each code-defect review runs through `challenge`.
 
 ## Risks + recovery
