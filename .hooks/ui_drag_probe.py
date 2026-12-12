@@ -136,7 +136,7 @@ def _followed(
 
 
 def drag_faults(log: Log) -> list[str]:
-    """Each way the logged drag breaks the drag rows of ux.md; empty when it passes."""
+    """Each way the logged drag breaks the Drag row of ux.md; empty when it passes."""
     start, frames = log["start"], log["frames"]
     item = start["item"]
     faults = []
