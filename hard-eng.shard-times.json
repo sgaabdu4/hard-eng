@@ -85,6 +85,7 @@
   "tests/test_decisions.py": 112,
   "tests/test_delivered_captures.py": 1830,
   "tests/test_delivered_design.py": 1764,
+  "tests/test_delivered_superseded.py": 9883,
   "tests/test_delivered_update_pr.py": 223,
   "tests/test_delivered_wait.py": 481,
   "tests/test_deno.py": 19206,
