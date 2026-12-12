@@ -210,6 +210,7 @@ CARD_STAYS_JUDGED = {
     "a-screen-loads-it-late": image_route("../components/metadata/shareCard")
     | {
         "app/page.tsx": (
+            'import dynamic from "next/dynamic";\n'
             'const ShareCard = dynamic(() => import("../components/metadata/shareCard").then((m) => m.ShareCard));\n'
             "export default () => <ShareCard />;\n"
         )
@@ -219,6 +220,7 @@ CARD_STAYS_JUDGED = {
     )
     | {
         "app/page.tsx": (
+            'import dynamic from "next/dynamic";\n'
             "const ShareCard = dynamic(() => import(`../components/metadata/shareCard`).then((m) => m.ShareCard));\n"
             "export default () => <ShareCard />;\n"
         )
