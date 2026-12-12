@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Iterable
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from plans import _is_test as is_test_path
@@ -319,10 +320,22 @@ def _spinner(part: str) -> bool:
     return "infinite" in words and bool(words & SPINNER_NAMES)
 
 
+def _animations(value: str) -> list[str]:
+    """The animations of one `animation:` value, split at commas outside brackets, empty parts left out."""
+    cuts, depth = [-1], 0
+    for i, char in enumerate(value):
+        depth += (char == "(") - (char == ")")
+        if char == "," and depth == 0:
+            cuts.append(i)
+    cuts.append(len(value))
+    parts = (value[a + 1 : b] for a, b in pairwise(cuts))
+    return [part for part in parts if part.strip(" '\"`")]
+
+
 def _without_spinners(line: str) -> str:
     """The line with an `animation:` value removed when every animation in it is a looping spinner."""
     found = SHORTHAND.search(line)
-    if found and all(_spinner(part) for part in found[1].split(",")):
+    if found and all(map(_spinner, _animations(found[1]))):
         return line[: found.start()] + line[found.end() :]
     return line
 
