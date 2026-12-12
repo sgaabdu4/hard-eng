@@ -59,3 +59,20 @@ def test_every_other_failing_gate_keeps_a_bounded_excerpt() -> None:
     for n in range(1, 12):
         assert f"lint @ p{n}:\n  {'x' * 200}\n" in shown
     assert len(shown) < 20000
+
+
+def test_a_reason_over_several_lines_and_a_colored_excerpt_reach_the_summary() -> None:
+    log = (
+        "OUTPUT ./lint\nlint bad\n"
+        "FAIL lint (exit 1; elapsed 1.0s; limit 600s per command) @ .\n"
+        "FAIL tsc: tsc -b failed:\nsrc/a.ts(1,1): error TS2322: bad; "
+        "elapsed 0.1s; limit 600s per command @ .\n"
+        "OUTPUT ./format\n\x1b]8;;file:///a.ts\x1b\\a.ts\x1b]8;;\x1b\\ \x1b[31mformat bad\x1b[0m\n"
+        "FAIL format (exit 1; elapsed 1.0s; limit 600s per command) @ .\n"
+    )
+    shown = failed_gates.failure_summary(log)
+    assert shown.startswith("Failed gates: lint, tsc, format\nlint bad\n")
+    assert (
+        "tsc:\n  FAIL tsc: tsc -b failed:\n  src/a.ts(1,1): error TS2322: bad;" in shown
+    )
+    assert "format:\n  a.ts format bad\n" in shown
