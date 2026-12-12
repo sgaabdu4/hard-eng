@@ -445,10 +445,10 @@ def _stage_gitlab_checks(
     mr_iid: int,
     remote: str,
 ) -> None:
-    from delivered_wait import wait_for_delivered_checks
-
     if stage != "delivered":
         return gitlab_checks(root, host, project, revision, policy, mr_iid=mr_iid)
+    from delivered_wait import wait_for_delivered_checks
+
     wait_for_delivered_checks(
         root,
         policy["ci_seconds"],

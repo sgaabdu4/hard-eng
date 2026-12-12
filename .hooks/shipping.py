@@ -65,7 +65,7 @@ class ShippingError(ValueError):
 class PendingCheck(ShippingError):
     """A required check has not concluded yet; it has not failed."""
 
-    def __init__(self, message: str, check: str = "") -> None:
+    def __init__(self, message: str, check: str) -> None:
         super().__init__(message)
         self.check = check
 
@@ -696,10 +696,10 @@ def _stage_checks(
     remote: str,
 ) -> None:
     """Ready judges the PR head at once; delivered waits while a base check is not done."""
-    from delivered_wait import wait_for_delivered_checks
-
     if stage != "delivered":
         return _checks(root, repository, revision, policy, True)
+    from delivered_wait import wait_for_delivered_checks
+
     wait_for_delivered_checks(
         root,
         policy["ci_seconds"],
