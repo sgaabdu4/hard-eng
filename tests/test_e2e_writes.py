@@ -54,6 +54,7 @@ def test_a_journey_with_a_ui_step_and_then_a_backend_write_fails(
     with pytest.raises(ValueError) as caught:
         validate_whole_project(root)
     assert f"e2e/orders.spec.ts:5 {FOUND}" in str(caught.value)
+    assert "only Playwright tests are read" in str(caught.value)
 
 
 def test_the_same_write_in_a_before_each_hook_or_a_fixture_file_passes(

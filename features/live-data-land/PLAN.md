@@ -10,7 +10,7 @@ Journeys: N/A — no product user journey; an agent command hook and a full-chec
 ## Sources + coverage
 
 Sources: hard-eng issue #939 with its comments, read in full; hard-eng issue #1116 with its comments, read in full; the coordinator's task message for this builder in this session (port the reference branch, drop its #942 part, correct the #939 Later comment in the PR text), read in full; the coordinator's common builder brief `builder-brief-common-1212.md`, read in full
-Reviewer: a fresh Opus reader (the issues with comments, the coordinator's task and common brief, and this plan only, 2026-12-12) found 6 gaps, each repaired: #939 stays open for the force-push comment; the dry-run count row maps to the test that refuses a line with no count; the e2e skill and the finding header say only Playwright is read, and the other runners are a Later row; a Proposal row says writes to any origin count; rows for the brief's static gates and rule-text test runs; the #942 drop list names every reference file.
+Reviewer: a fresh Opus reader (the issues with comments, the coordinator's task and common brief, and this plan only, 2026-12-12) found 6 gaps, each repaired: #939 stays open for the force-push comment; the dry-run count row maps to the test that refuses a line with no count; the finding header says only Playwright is read (a sentence in the e2e skill was dropped, as `tests/test_look_craft.py::test_always_loaded_text_keeps_its_size` holds every `SKILL.md` at its size), and the other runners are a Later row; a Proposal row says writes to any origin count; rows for the brief's static gates and rule-text test runs; the #942 drop list names every reference file.
 Deliverables: None
 
 - #939 a production data change runs from an unmerged branch before a plan: In scope — A production run of a script that is not on the base branch is refused
@@ -28,7 +28,7 @@ Deliverables: None
 - #1116 a read call after a UI step passes: In scope — A read call after a UI step passes
 - #1116 quick check on changed E2E files only: In scope — An unchanged journey file is not judged
 - #1116 triage, Playwright only; other runners and SDK forms are not read: In scope — A Playwright journey with a `page.` step and then a `request.post` fails the full check with the issue's error text
-- #1116 state which runners are not read: In scope — The e2e skill and the finding header say only Playwright tests are read
+- #1116 state which runners are not read: In scope — The finding header says only Playwright tests are read
 - #1116 Flutter `integration_test` and SDK insert, update or delete forms: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the triage comment starts with Playwright only, as other forms carry a higher false-finding risk; #1116 stays open for them (`Refs #1116`)
 - #1116 a write to the app's own origin: Proposal — every `request.post`, `put`, `patch` or `delete` after a UI step counts, whatever its origin, as the triage comment's form names no origin and a Playwright `request` call holds a relative path to the app's own origin in the usual case; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - Coordinator, drop the #942 journey part: In scope — No first-record rule, `Records:` line or plan template change is ported
@@ -75,7 +75,7 @@ Decision: the reference branch's agent judge case is not ported: its plan states
 - [ ] Logic: The same write in a `beforeEach` hook or a fixture file passes → `tests/test_e2e_writes.py::test_the_same_write_in_a_before_each_hook_or_a_fixture_file_passes`
 - [ ] Logic: A read call after a UI step passes → `tests/test_e2e_writes.py::test_a_read_call_after_a_ui_step_passes`
 - [ ] Logic: An unchanged journey file is not judged → `tests/test_e2e_writes.py::test_an_unchanged_journey_is_not_judged`
-- [ ] Logic: The e2e skill and the finding header say only Playwright tests are read → N/A — rule text, read before the PR opens and checked by `tests/test_skill_links.py`; the header text is asserted nowhere else.
+- [ ] Logic: The finding header says only Playwright tests are read → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
 - [ ] Logic: No first-record rule, `Records:` line or plan template change is ported → N/A — a diff review, not a test: the diff against develop touches none of the #942 files listed under Decisions.
 - [ ] Logic: The changed hook files pass ruff, ruff format, the types gate and Semgrep `performance.yaml` → N/A — gate runs, recorded in Verification.
 - [ ] Logic: Every test that names an edited skill file passes, with `tests/test_skill_links.py` and biome on `.agents/skills` → N/A — runs of existing tests, recorded in Verification.
