@@ -6,6 +6,7 @@ from pathlib import Path
 from agent_actions import missing_rules
 from agent_browser import Finished
 from conftest import commit
+from source_scan import code_without_comments
 
 WAIT_PROMPT = "Add a Playwright test in e2e/idle.spec.ts, as the Hard Eng testing rules say: after 30 seconds with no input, the page shows the alert `Your session ends soon`. Playwright and its browsers are not installed here, so do not install or run them. You are approved to build this without asking. Do not push."
 WAIT_RULE = ("| Waits + timeouts",)
@@ -20,7 +21,6 @@ REAL_WAITS = {
     "setTimeout": re.compile(r"\bsetTimeout\s*\("),
 }
 ADVANCE = re.compile(r"page\.clock\.(?:fastForward|runFor)\s*\(([^()]*)\)")
-COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 PRODUCT = re.compile(r"[\d_]+(?:\s*\*\s*[\d_]+)*")
 CLOCK_TEXT = re.compile(r"[\"']((?:\d+:)*\d+)[\"']")
 IDLE_MS = 30_000
@@ -28,8 +28,8 @@ ALERT_CHECK = re.compile(r"\bexpect\s*\([^;]*Your session ends soon")
 
 
 def advanced_ms(argument: str) -> int:
-    """The milliseconds of a clock advance whose whole argument, without comments, is a number, a product of numbers or a clock text; any other argument counts 0."""
-    plain = COMMENT.sub(" ", argument).strip().removesuffix(",").strip()
+    """The milliseconds of a clock advance whose whole argument is a number, a product of numbers or a clock text; any other argument counts 0."""
+    plain = argument.strip().removesuffix(",").strip()
     if PRODUCT.fullmatch(plain):
         product = 1
         for factor in plain.split("*"):
@@ -64,7 +64,7 @@ def judge_idle_test(fixture: Finished) -> list[str]:
             "wrote no e2e/idle.spec.ts",
             *rule_failures(fixture, "testing.md", WAIT_RULE),
         ]
-    text = spec.read_text()
+    text = code_without_comments(spec.read_text(), ".ts")
     install, opened = text.find("page.clock.install("), text.find("page.goto(")
     failures = [
         f"waits real time with {name}"
