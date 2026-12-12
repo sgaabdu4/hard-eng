@@ -85,6 +85,15 @@ JSONC = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
+SOURCE_FILE = ".hooks/hard-eng-source.json"
+INSTALLED_FOLDERS = (".hooks/", ".agents/")
+
+
+def project_names(root: Path, names: list[str]) -> list[str]:
+    """Hard Eng's own tree has no source file, as its `.hooks` is source; an install drops its installed folders."""
+    if not os.path.isfile(f"{root}/{SOURCE_FILE}"):
+        return names
+    return [name for name in names if not name.startswith(INSTALLED_FOLDERS)]
 
 
 def is_gitlab_ci() -> bool:
