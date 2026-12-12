@@ -10671,6 +10671,9 @@ rules:
       - pattern-either:
           - patterns:
               - pattern-inside: for (final $I in $C) { ... }
+              - metavariable-regex:
+                  metavariable: $I
+                  regex: ^\w+$
               - pattern-either: &dart-url-parse
                   - pattern: Uri.parse(...)
                   - pattern: Uri.tryParse(...)
@@ -10731,19 +10734,19 @@ rules:
                         }
                     - pattern-either: *dart-url-uses-loc
           - patterns:
-              - pattern-inside: for (var $I in $C) { ... }
+              - pattern-inside: for ($V $I in $C) { ... }
               - pattern-either: *dart-url-parse
               - pattern-not: Uri.parse(..., <... $I ...>, ...)
               - pattern-not: Uri.tryParse(..., <... $I ...>, ...)
               - pattern-not:
                   patterns:
-                    - pattern-inside: for (var $I in $C) { ... }
+                    - pattern-inside: for ($V $I in $C) { ... }
                     - pattern-inside: $C
                     - pattern-either: *dart-url-parse
               - pattern-not:
                   patterns:
                     - pattern-inside: |
-                        for (var $I in $C) {
+                        for ($V $I in $C) {
                           ...
                           final $LOC = <... $I ...>;
                           ...
@@ -10752,7 +10755,7 @@ rules:
               - pattern-not:
                   patterns:
                     - pattern-inside: |
-                        for (var $I in $C) {
+                        for ($V $I in $C) {
                           ...
                           $LOC = <... $I ...>;
                           ...
@@ -10761,7 +10764,7 @@ rules:
               - pattern-not:
                   patterns:
                     - pattern-inside: |
-                        for (var $I in $C) {
+                        for ($V $I in $C) {
                           ...
                           final $MID = <... $I ...>;
                           ...
@@ -10849,27 +10852,68 @@ rules:
                     - pattern-either: *dart-url-uses-loc
       - pattern-not:
           patterns:
-            - pattern-inside: for (final $INNER in $IC) { ... }
+            - pattern-either: &dart-inner-loop
+                - patterns:
+                    - pattern-either:
+                        - pattern-inside: |
+                            for ($OX in $C) {
+                              ...
+                              for (final $INNER in $IC) { ... }
+                              ...
+                            }
+                        - pattern-inside: |
+                            for (var $I = $S; $T; $U) {
+                              ...
+                              for (final $INNER in $IC) { ... }
+                              ...
+                            }
+                        - pattern-inside: |
+                            for (int $I = $S; $T; $U) {
+                              ...
+                              for (final $INNER in $IC) { ... }
+                              ...
+                            }
+                    - metavariable-regex:
+                        metavariable: $INNER
+                        regex: ^\w+$
+                - pattern-either:
+                    - pattern-inside: |
+                        for ($OX in $C) {
+                          ...
+                          for ($IV $INNER in $IC) { ... }
+                          ...
+                        }
+                    - pattern-inside: |
+                        for (var $I = $S; $T; $U) {
+                          ...
+                          for ($IV $INNER in $IC) { ... }
+                          ...
+                        }
+                    - pattern-inside: |
+                        for (int $I = $S; $T; $U) {
+                          ...
+                          for ($IV $INNER in $IC) { ... }
+                          ...
+                        }
             - pattern-either:
                 - pattern: Uri.parse(..., <... $INNER ...>, ...)
                 - pattern: Uri.tryParse(..., <... $INNER ...>, ...)
       - pattern-not:
           patterns:
-            - pattern-inside: |
-                for (final $INNER in $IC) {
-                  ...
-                  final $LOC = <... $INNER ...>;
-                  ...
-                }
-            - pattern-either: *dart-url-uses-loc
-      - pattern-not:
-          patterns:
-            - pattern-inside: |
-                for (var $INNER in $IC) {
-                  ...
-                  $LOC = <... $INNER ...>;
-                  ...
-                }
+            - pattern-either: *dart-inner-loop
+            - pattern-either:
+                - pattern-inside: |
+                    for ($X in $IC) {
+                      ...
+                      final $LOC = <... $INNER ...>;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($X in $IC) {
+                      ...
+                      $LOC = <... $INNER ...>;
+                      ...
+                    }
             - pattern-either: *dart-url-uses-loc
   - id: url-parse-in-loop-swift
     languages: [swift]
@@ -12015,19 +12059,19 @@ rules:
       - pattern-either:
           - patterns:
               - pattern-inside: for (final $I in $C) { ... }
+              - metavariable-regex:
+                  metavariable: $I
+                  regex: ^\w+$
               - pattern-either:
                   - pattern: $ARG.toSet()
                   - pattern: Set.from($ARG)
                   - pattern: Set.of($ARG)
                   - pattern: Set<$T>.from($ARG)
                   - pattern: Set<$T>.of($ARG)
-              - pattern-not: $I.toSet()
-              - pattern-not: $I.$M.toSet()
-              - pattern-not: $I.$M(...).toSet()
-              - pattern-not: Set.from(<... $I ...>)
-              - pattern-not: Set.of(<... $I ...>)
-              - pattern-not: Set<$T>.from(<... $I ...>)
-              - pattern-not: Set<$T>.of(<... $I ...>)
+              - metavariable-pattern:
+                  metavariable: $ARG
+                  patterns:
+                    - pattern-not: <... $I ...>
               - metavariable-pattern:
                   metavariable: $C
                   patterns:
@@ -12045,26 +12089,26 @@ rules:
                           ...
                         }
                     - pattern-either:
-                        - pattern: $LOC.toSet()
-                        - pattern: Set.from(<... $LOC ...>)
-                        - pattern: Set.of(<... $LOC ...>)
-                        - pattern: Set<$T>.from(<... $LOC ...>)
-                        - pattern: Set<$T>.of(<... $LOC ...>)
+                        - pattern: $ARG.toSet()
+                        - pattern: Set.from($ARG)
+                        - pattern: Set.of($ARG)
+                        - pattern: Set<$T>.from($ARG)
+                        - pattern: Set<$T>.of($ARG)
+                    - metavariable-pattern:
+                        metavariable: $ARG
+                        pattern: <... $LOC ...>
           - patterns:
-              - pattern-inside: for (var $I in $C) { ... }
+              - pattern-inside: for ($V $I in $C) { ... }
               - pattern-either:
                   - pattern: $ARG.toSet()
                   - pattern: Set.from($ARG)
                   - pattern: Set.of($ARG)
                   - pattern: Set<$T>.from($ARG)
                   - pattern: Set<$T>.of($ARG)
-              - pattern-not: $I.toSet()
-              - pattern-not: $I.$M.toSet()
-              - pattern-not: $I.$M(...).toSet()
-              - pattern-not: Set.from(<... $I ...>)
-              - pattern-not: Set.of(<... $I ...>)
-              - pattern-not: Set<$T>.from(<... $I ...>)
-              - pattern-not: Set<$T>.of(<... $I ...>)
+              - metavariable-pattern:
+                  metavariable: $ARG
+                  patterns:
+                    - pattern-not: <... $I ...>
               - metavariable-pattern:
                   metavariable: $C
                   patterns:
@@ -12076,17 +12120,52 @@ rules:
               - pattern-not:
                   patterns:
                     - pattern-inside: |
-                        for (var $I in $C) {
+                        for ($V $I in $C) {
                           ...
                           final $LOC = $RHS;
                           ...
                         }
                     - pattern-either:
-                        - pattern: $LOC.toSet()
-                        - pattern: Set.from(<... $LOC ...>)
-                        - pattern: Set.of(<... $LOC ...>)
-                        - pattern: Set<$T>.from(<... $LOC ...>)
-                        - pattern: Set<$T>.of(<... $LOC ...>)
+                        - pattern: $ARG.toSet()
+                        - pattern: Set.from($ARG)
+                        - pattern: Set.of($ARG)
+                        - pattern: Set<$T>.from($ARG)
+                        - pattern: Set<$T>.of($ARG)
+                    - metavariable-pattern:
+                        metavariable: $ARG
+                        pattern: <... $LOC ...>
+      - pattern-not:
+          patterns:
+            - pattern-either: *dart-inner-loop
+            - pattern-either: &dart-set-builds
+                - pattern: $IARG.toSet()
+                - pattern: Set.from($IARG)
+                - pattern: Set.of($IARG)
+                - pattern: Set<$IT>.from($IARG)
+                - pattern: Set<$IT>.of($IARG)
+            - metavariable-pattern:
+                metavariable: $IARG
+                pattern: <... $INNER ...>
+      - pattern-not:
+          patterns:
+            - pattern-either: *dart-inner-loop
+            - pattern-either:
+                - pattern-inside: |
+                    for ($X in $IC) {
+                      ...
+                      final $LOC = <... $INNER ...>;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($X in $IC) {
+                      ...
+                      $LOC = <... $INNER ...>;
+                      ...
+                    }
+            - pattern-either: *dart-set-builds
+            - metavariable-pattern:
+                metavariable: $IARG
+                pattern: <... $LOC ...>
   - id: set-built-in-loop-swift
     languages: [swift]
     severity: ERROR
