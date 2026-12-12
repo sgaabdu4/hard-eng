@@ -58,6 +58,38 @@ def frame_script() -> str:
     )
 
 
+def page_frame(step: Callable[..., str]) -> Frame:
+    return json.loads(json.loads(step("eval", "--stdin", text=frame_script())))
+
+
+def frames_before_code(
+    step: Callable[..., str], url: str, state: str | None, session: str
+) -> dict[int, Frame]:
+    """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block."""
+    from browser import WIDTHS
+
+    saved = ["--state", state] if state else []
+    frames: dict[int, Frame] = {}
+    for width in WIDTHS:
+        first = width == WIDTHS[0]
+        for arguments in (
+            (*(saved if first else []), "set", "viewport", str(width), "900"),
+            *([BLOCK_SCRIPTS] if first else []),
+            ("open", url),
+            ("wait", "--load", "load"),
+        ):
+            step(*arguments)
+        frames[width] = page_frame(step)
+        if frames[width]["ran"]:
+            raise ValueError(
+                f"a script file of the page ran at width {width} although the capture blocked "
+                f"script requests, because the browser kept it from an earlier open; close session "
+                f"{session} and capture again"
+            )
+    step("network", "unroute", "**")
+    return frames
+
+
 def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding]:
     """A blank page or a missing frame part before the code runs, and a frame part that is missing or moved while the data loads."""
     parts = cast(dict[str, list[int]], loaded["parts"])
@@ -117,6 +149,41 @@ def state_open(
         if not mode or json.loads(step("eval", MODE)) == mode:
             return blank, landed
     return None
+
+
+def held_page(
+    step: Callable[..., str],
+    measure: Callable[[], list[Finding]],
+    url: str,
+    width: int,
+    session: str,
+) -> tuple[bool, Frame, list[Finding], str]:
+    """Open the page with its data requests held; its blank flag, frame parts, findings and text."""
+    held = state_open(step, url, ("eval", HOLD_ON), "hold")
+    if held is None:
+        raise ValueError(
+            f"the capture could not hold the page's data requests at width {width}; "
+            f"close session {session} and capture again"
+        )
+    loading, found = page_frame(step), measure()
+    return held[0], loading, found, json.loads(step("eval", PAGE_TEXT))
+
+
+def loaded_open(step: Callable[..., str], url: str, width: int) -> tuple[str, bool]:
+    """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open. Where it landed and whether the settle limit ended first; an error or blank page keeps no image."""
+    step("open", url)
+    step("wait", "--load", "load")
+    status, blank, landed, limited = settled_after_moves(step)
+    if status >= 400:
+        raise ValueError(
+            f"the page answered HTTP {status} at width {width}, so no image was kept"
+        )
+    if blank:
+        raise ValueError(
+            f"the page is blank at width {width}: it shows no text and draws nothing, "
+            "so no image was kept"
+        )
+    return landed, limited
 
 
 def past_held(
