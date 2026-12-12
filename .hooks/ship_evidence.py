@@ -37,6 +37,14 @@ _RAW_AFTER = re.compile(
 )
 
 
+_LOCAL_LINK = r"(?!https?://|/uploads/|/-/project/)[^)\s?#]+"
+_LOCAL_BEFORE = re.compile(
+    rf"^\s*Before:\s*!\[[^\]\r\n]*\]\(({_LOCAL_LINK})\)\s*$", re.MULTILINE
+)
+_LOCAL_AFTER = re.compile(
+    rf"^\s*After:\s*!\[[^\]\r\n]*\]\(({_LOCAL_LINK})\)\s*$", re.MULTILINE
+)
+
 _GL_UPLOAD_ABS = r"https://[^/\s?#]+/(?:[^)\s?#]+/)?(?:-/project/\d+/)?uploads/[0-9a-f]{32}/[^)\s?#]+"
 _GL_UPLOAD_REL = r"/(?:-/project/\d+/)?uploads/[0-9a-f]{32}/[^)\s?#]+"
 _GL_UPLOAD_URL = rf"(?:{_GL_UPLOAD_ABS}|{_GL_UPLOAD_REL})"
@@ -77,6 +85,18 @@ def _resolve_gitlab_urls(
     return resolved
 
 
+def _local_pictures(body: str, folder: Path) -> tuple[list[str], list[str]]:
+    """The labelled local picture paths of a body that is not sent yet, read from the folder of the body file; ValueError names the first file that does not exist."""
+    found: list[list[str]] = []
+    for pattern in (_LOCAL_BEFORE, _LOCAL_AFTER):
+        paths = [str(folder / link) for link in pattern.findall(body)]
+        missing = next((path for path in paths if not Path(path).is_file()), None)
+        if missing is not None:
+            raise ValueError(f"The picture file {missing} in the body does not exist")
+        found.append(paths)
+    return found[0], found[1]
+
+
 def attachment_urls(
     body: str,
     paths: list[str],
@@ -85,6 +105,7 @@ def attachment_urls(
     gitlab_host: str | None = None,
     gitlab_project: str | None = None,
     gitlab: tuple[str, str | None] | None = None,
+    local: Path | None = None,
 ) -> list[str]:
     if gitlab is not None:
         gitlab_host, gitlab_project = gitlab
@@ -103,6 +124,7 @@ def attachment_urls(
                 "Unchanged UI requires one comparison note and no Before/After attachments"
             )
         return []
+    own_before, own_after = _local_pictures(body, local) if local is not None else ([], [])
     if gitlab_host is not None:
         before = _resolve_gitlab_urls(
             _GL_BEFORE.findall(body) + _GL_RAW_BEFORE.findall(body),
@@ -117,6 +139,8 @@ def attachment_urls(
     else:
         before = _BEFORE.findall(body) + _RAW_BEFORE.findall(body)
         after = _AFTER.findall(body) + _RAW_AFTER.findall(body)
+    before += own_before
+    after += own_after
     urls = before + after
     if not before or len(before) != len(after) or len(set(urls)) != len(urls):
         upload_hint = (
@@ -139,9 +163,9 @@ def attachment_urls(
 
 
 def after_attachment_count(
-    body: str, gitlab: tuple[str, str | None] | None = None
+    body: str, gitlab: tuple[str, str | None] | None = None, local: Path | None = None
 ) -> int:
-    """Number of unique labelled After attachments in the body, even when Before is missing."""
+    """Number of unique labelled After attachments in the body, even when Before is missing; a local path counts when `local` is set."""
     if gitlab is not None:
         urls = _resolve_gitlab_urls(
             _GL_AFTER.findall(body) + _GL_RAW_AFTER.findall(body),
@@ -150,6 +174,8 @@ def after_attachment_count(
         )
     else:
         urls = _AFTER.findall(body) + _RAW_AFTER.findall(body)
+    if local is not None:
+        urls += [str(local / link) for link in _LOCAL_AFTER.findall(body)]
     return len(dict.fromkeys(urls))
 
 
