@@ -54,7 +54,7 @@ Proof: check
 
 ## HE-LIVING-DOCS
 
-The full check fails a core doc for a dead link, a removed name, a missing package script or make target, or a starter README. It fails a project's own skill for a link to a missing file or heading, frontmatter that does not load, or a size where Codex cuts the file: 8,000 bytes for `SKILL.md`, 36,000 for other Markdown. Fix the doc at the cause; there is no waiver.
+The full check fails a core doc for a dead link, a removed name, a missing package script or make target, or a starter README. It fails a project's own skill for a link to a missing file or heading, or frontmatter that does not load. Fix the doc at the cause; there is no waiver.
 
 - Lists = the lists live only in `.hooks/doc_checks.py`: `CORE_NAMES` holds the core doc names, `PLAN_FOLDERS` the plan folders at the repository root, `HISTORY_FOLDERS` the handover, decision record and changelog folders.
 - Dead link = the doc links a file the project lacks; links that this branch did not change count too. A listed file is one that Git tracks, or an untracked file that Git does not ignore. A link passes when it leads to:

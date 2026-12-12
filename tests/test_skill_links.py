@@ -14,7 +14,7 @@ import doc_checks
 import pytest
 from conftest import SOURCE, init, skill_folders
 from doc_checks import skill_lines
-from rule_files import REFERENCE_BYTES, SKILL_BYTES
+from rule_files import REFERENCE_BYTES, SKILL_BYTES, skill_size
 from test_setup import repository
 from whole_project import validate_whole_project
 
@@ -57,7 +57,16 @@ def frontmatter_failures(root: Path) -> list[str]:
 
 
 def size_failures(root: Path) -> list[str]:
-    return doc_checks.size_failures(root, skill_folders(root))
+    """Symlinked skills come from submodules that own their own size."""
+    return [
+        failure
+        for skill in skill_folders(root)
+        if not skill.is_symlink()
+        for document in sorted(skill.rglob("*.md"))
+        for failure in skill_size(
+            root, document.relative_to(root).as_posix(), document.stat().st_size
+        )
+    ]
 
 
 SCRIPT_CALL = re.compile(r"\b(?:bun|node|python3|bash|sh)\s+(?:\./)?scripts/[\w./-]*")
@@ -298,7 +307,7 @@ def test_an_oversized_skill_fails_unless_a_submodule_owns_it(tmp_path: Path) -> 
 
     assert size_failures(tmp_path) == [
         (
-            f".agents/skills/over: SKILL.md has {SKILL_BYTES + 1} bytes; "
+            f".agents/skills/over/SKILL.md has {SKILL_BYTES + 1} bytes; "
             f"Codex may cut it at {SKILL_BYTES}"
         )
     ]
@@ -318,7 +327,7 @@ def test_an_oversized_reference_fails_unless_a_submodule_owns_it(
 
     assert size_failures(tmp_path) == [
         (
-            f".agents/skills/local: references/over.md has {REFERENCE_BYTES + 1} bytes; "
+            f".agents/skills/local/references/over.md has {REFERENCE_BYTES + 1} bytes; "
             f"Codex may cut it at {REFERENCE_BYTES}"
         )
     ]
@@ -338,7 +347,7 @@ def full_check_refusal(root: Path) -> str:
     return str(refused.value)
 
 
-def test_a_project_skill_with_a_dead_link_bad_frontmatter_or_size_fails_the_full_check(
+def test_a_project_skill_with_a_dead_link_or_bad_frontmatter_fails_the_full_check(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "project"
@@ -352,12 +361,12 @@ def test_a_project_skill_with_a_dead_link_bad_frontmatter_or_size_fails_the_full
     )
     project_skill(root, ".agents/skills", "mine", mine)
     project_skill(root, ".claude/skills", "notes", FRONT.format("other"))
-    project_skill(root, ".codex/skills", "big", FRONT.format("big") + "x" * SKILL_BYTES)
+    project_skill(root, ".codex/skills", "bad", "No frontmatter.\n")
     message = full_check_refusal(root)
     assert ".agents/skills/mine/SKILL.md:6 missing.md: missing file" in message
     assert "guide.md" not in message
     assert ".claude/skills/notes: name must match its directory" in message
-    assert ".codex/skills/big: SKILL.md has 8" in message
+    assert ".codex/skills/bad: frontmatter must open on line 1 and close" in message
 
 
 def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None:
