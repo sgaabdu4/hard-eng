@@ -9,10 +9,11 @@ import comments
 import pytest
 import test_comments
 import test_comments_push_range
+import test_comments_removals
 import test_swift
 from conftest import commit, init
 
-SOURCES = (test_comments, test_comments_push_range, test_swift)
+SOURCES = (test_comments, test_comments_push_range, test_comments_removals, test_swift)
 FINDING = re.compile(r"([^\s;]+:\d+) (?:adds|holds) ([^;\n]+)")
 LOSS = re.compile(r"tests lose \d+ assertion lines net")
 CONFIG = ".gitleaks.toml"
