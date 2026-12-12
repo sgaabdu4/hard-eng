@@ -2,6 +2,7 @@
 
 import posixpath
 import re
+from collections.abc import Collection
 from pathlib import PurePosixPath
 
 LAYERS = ("atom", "molecule", "organism", "template")
@@ -137,7 +138,7 @@ def exposed_layout_classes(texts: dict[str, str], library: list[str]) -> set[str
     return classes
 
 
-def _resolve_relative(src: str, target: str, known: set[str]) -> str | None:
+def _resolve_relative(src: str, target: str, known: Collection[str]) -> str | None:
     base_dir = posixpath.dirname(src)
     joined = posixpath.normpath(posixpath.join(base_dir, target))
     if joined in known:
