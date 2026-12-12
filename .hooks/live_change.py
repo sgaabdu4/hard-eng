@@ -354,8 +354,7 @@ def _helper_problem(
     helper: list[str], segments: list[list[str]], cwd: str
 ) -> str | None:
     """The helper's scripts are judged like any production run when the helper runs with production settings; other programs in the command are judged apart, and a loader such as `source` needs no line."""
-    from production_scan import lowered
-    from production_scan import production_reference
+    from production_scan import lowered, production_reference
 
     options = [
         value
@@ -385,8 +384,7 @@ def _helper_problem(
 
 
 def _value_problem(value: str, cwd: str, inherited: str | None = None) -> str | None:
-    from production_scan import lowered
-    from production_scan import production_problem
+    from production_scan import lowered, production_problem
 
     return production_problem(value, lowered(value), cwd, inherited)
 
@@ -495,8 +493,7 @@ def _on_failure(words: list[str]) -> bool:
 
 def _reads_settings(shell: list[str]) -> bool:
     """A shell word, not a quoted text with spaces or a heredoc body, names a production settings file."""
-    from production_scan import lowered
-    from production_scan import production_reference
+    from production_scan import lowered, production_reference
 
     return any(
         not any(letter.isspace() for letter in word)
@@ -567,8 +564,7 @@ def _copies_settings(texts: list[str], segments: list[list[str]]) -> bool:
 
 def _runs(segments: list[list[str]], loaded: bool, ran: set[str]) -> list[list[str]]:
     """The segments that run a program with production settings: each that names a settings file, and each after a loader such as `source` or `export $(cat …)` that loads one (or each, when the helper passes them on), and the program given a `$(…)` whose first command reads one, with each after it; a `bash -c` or `eval` body counts by its own segments, and a run of a package script that was read passes the settings to the programs in the script, which come after the command's own segments; loaders and inspect-only programs need no line."""
-    from production_scan import lowered
-    from production_scan import production_reference, run_names, shell_bodies
+    from production_scan import lowered, production_reference, run_names, shell_bodies
 
     runs: list[list[str]] = []
     loader = False
@@ -620,8 +616,7 @@ def _loads(words: list[str]) -> bool:
 
 
 def _plan_problem(text: str, cwd: Path, runs: list[list[str]]) -> str | None:
-    from production_scan import lowered
-    from production_scan import production_tokens
+    from production_scan import lowered, production_tokens
 
     top = _git(cwd, "rev-parse", "--show-toplevel")
     if not top:
