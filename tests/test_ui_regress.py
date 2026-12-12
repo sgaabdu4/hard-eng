@@ -264,3 +264,25 @@ def test_a_local_base_branch_with_no_remote_ref_still_compares(
     git(root, "update-ref", "-d", "refs/remotes/origin/main")
     found = local_ui_proof.local_ui_proof_problem(root, "main") or ""
     assert "IMG at 1280 px" in found
+
+
+def test_the_comparison_uses_the_base_its_caller_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, {**every(WHOLE), 1280: CUT}, every(WHOLE))
+    base = git(root, "rev-parse", "origin/main").strip()
+    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+        git(root, "update-ref", ref, f"{base}~1")
+    found = local_ui_proof.local_ui_proof_problem(root, base) or ""
+    assert "IMG at 1280 px" in found and "taken at the base" not in found
+
+
+def test_the_base_steps_quote_a_capture_name_with_a_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design=DESIGN)
+    after = captures(root, "account details", every(WHOLE))
+    write_look(root, git(root, "rev-parse", "HEAD").strip(), after)
+    assert "--name 'account details-base'" in problem(root)
