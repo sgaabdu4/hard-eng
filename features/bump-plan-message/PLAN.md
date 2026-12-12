@@ -4,13 +4,13 @@ Status: Complete
 
 ## Outcome + scope
 
-When a change is big because it changes a dependency manifest or lockfile, the size reason says that the file needs a plan unless only dependency versions change, in place of "which always needs a plan" (#1211). Every other protected file, such as a workflow or a gate configuration, keeps "which always needs a plan". Non-goals: a new message for a version-only change beside a plan (#1211's second suggestion, set aside in the Decision below).
+When a change is big because it changes a dependency manifest or lockfile, the size reason says that the file needs a plan unless only dependency versions change, in place of "which always needs a plan" (#1211). Every other protected file, such as a workflow or a gate configuration, keeps "which always needs a plan". Non-goals: a new message for a version-only change beside a plan (#1211's second suggestion, set aside in the Decision below). The PR closes #1211, as the coordinator asked ("Closes #1211"); the report names the waiting suggestion so the coordinator can keep or file it.
 Journeys: N/A — one line of check output; no user screen.
 
 ## Sources + coverage
 
 Sources: hard-eng issue #1211, read in full; the coordinator's message of 2026-12-12 and the common builder brief, read in full.
-Reviewer: N/A — a one-line text change with a stated set of files that keep the old text.
+Reviewer: A second reader read only the issue, the coordinator's message and this plan. It found 8 items. Repaired: the plan now records that the PR closes #1211 at the coordinator's word while the second suggestion waits; the tests/ search for the old text; the Complete gate in Verification; Same cause names `bump_with_notes` beside its caller; the Baseline and hook_work commits are named. Declined: a `bun.lock` case, as `bun.lock` is in `DEPENDENCY_MANIFEST_FILES` and takes the same `_is_dependency_file` path as the tested `uv.lock`; a test that an unprotected `Cargo.toml` stays small, as that behavior is unchanged from develop; the delivery steps (pr-text, PR, head), which the Delivery lines and the ship step own; the "user" role on the Later row, which is the form's word for the person who directs the work, here the coordinator.
 Deliverables: None
 - #1211 the reason for a dependency file names the version-only exception: In scope — a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change"
 - #1211 every other protected file keeps its reason: In scope — a workflow file still reads "which always needs a plan"
@@ -19,7 +19,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/change_size.py` (`_file_reason`, `_is_dependency_file`). Read only: `.hooks/project_files.py` (`DEPENDENCY_MANIFEST_FILES`).
-Same cause: `_file_reason` gives every protected path the same reason, "which always needs a plan", though `dependency_bump_needs_no_plan` lets a version-only change of a dependency file through with no plan.
+Same cause: `_file_reason` gives every protected path the same reason, "which always needs a plan", though `dependency_bump_needs_no_plan`, through `bump_with_notes`, lets a version-only change of a dependency file through with no plan.
 Single source: `_is_dependency_file` already owns which paths are dependency files for the bump rule; the reason reads the same function.
 Decision: the change keeps to the reason text; a separate message for a version-only change beside a plan waits — coordinator, "Change only the reason for dependency manifests and lockfiles, as the issue suggests; every other protected file keeps its text.", 2026-12-12
 
