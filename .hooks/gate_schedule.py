@@ -58,6 +58,7 @@ QUICK_ROLES = frozenset(
 )
 CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
 CI_LEAVES = threading.Event()
+STATIC_RUN = threading.Event()
 STATIC_ROLES = frozenset(
     {
         "complexity",
