@@ -205,6 +205,16 @@ def test_closing_the_last_session_of_a_checkout_removes_its_namespace_and_keeps_
     assert not namespace_folder(browser, tool, other).exists()
 
 
+def test_a_test_run_keeps_every_browser_namespace_in_its_seal_folder(
+    tmp_path: Path, browser: ModuleType
+) -> None:
+    import conftest
+
+    space = namespace_folder(browser, browser.ensure_tool(), tmp_path / "checkout")
+    assert not space.is_relative_to(Path.home() / ".agent-browser")
+    assert space.resolve().is_relative_to(conftest.BROWSER_SEAL.resolve())
+
+
 @pytest.mark.parametrize(
     ("sessions", "socket", "kept"),
     [(["open"], "run", True), ([], "elsewhere", True), ([], "run", False)],
