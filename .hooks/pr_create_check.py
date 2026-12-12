@@ -1,5 +1,6 @@
 """Refuse a PR whose body breaks the PR text rules before it opens or its text changes; a Bash write must take one exact form."""
 
+import os
 import re
 import shlex
 import subprocess
@@ -285,13 +286,50 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         body = (Path(cwd) / path).read_text()
     except (OSError, UnicodeDecodeError):
         return f"the body file {path} cannot be read now. {form}"
+    folder = (Path(cwd) / path).resolve().parent
+    attached = {
+        (Path(cwd) / value).resolve() for value in _values(arguments, flags, "--attach")
+    }
+    if unsent := _unsent_picture(body, folder, attached, cwd, glab):
+        return unsent
     base_flags = ("--target-branch", "-b") if glab else ("--base", "-B")
     base = _value(arguments, flags, base_flags) if create else None
-    folder = (Path(cwd) / path).resolve().parent
     known = _known_base(root, base)
     if (problem := _body_problem(body, root, known, folder)) or not create or glab:
         return problem
     return base_problem(root, cwd, base, _value(arguments, flags, ("--head", "-H")))
+
+
+def _values(arguments: list[str], flags: list[int], name: str) -> list[str]:
+    return [
+        arguments[index + 1]
+        if arguments[index] == name and index + 1 < len(arguments)
+        else arguments[index].removeprefix(f"{name}=")
+        for index in flags
+        if arguments[index] == name or arguments[index].startswith(f"{name}=")
+    ]
+
+
+def _unsent_picture(
+    body: str, folder: Path, attached: set[Path], cwd: str, glab: bool
+) -> str | None:
+    """Why a local picture path in a body that this command sends would reach the PR unshown: gh uploads only the files it names with `--attach`, and `glab mr` uploads none."""
+    from ship_evidence import local_picture_links
+
+    links = [folder / link for link in local_picture_links(body)]
+    if glab and links:
+        return (
+            f"the description names the local picture {links[0]}, which `glab mr` does not upload; "
+            f"upload it with `glab api -X POST projects/:id/uploads --form file=@{links[0]}` "
+            "and put the returned `/uploads/...` link after its label."
+        )
+    missing = next((link for link in links if link.resolve() not in attached), None)
+    if missing is None:
+        return None
+    return (
+        f"the body names the local picture {missing}, which this command does not upload; "
+        f"add `--attach {os.path.relpath(missing, cwd)}`."
+    )
 
 
 def pr_tool_problem(
