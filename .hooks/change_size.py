@@ -974,16 +974,24 @@ def commits_problem(count: int) -> str | None:
     )
 
 
-def commit_note(root: Path, base: str | None = None) -> str:
-    """Warn, never refuse, when the branch nears or passes the HE-PR-COMMITS cap; empty when it does not. A clone with no local base refs counts from the base that the caller resolved."""
+def branch_commits(root: Path, base: str | None = None) -> int | None:
+    """The commits of the branch over its base, as a PR counts them; a clone with no local base refs counts from the base that the caller resolved."""
     point = default_branch_point(root) or base
     if point is None:
-        return ""
+        return None
     try:
-        count = int(_git_output(root, "rev-list", "--count", f"{point}..HEAD"))
+        return int(_git_output(root, "rev-list", "--count", f"{point}..HEAD"))
     except (subprocess.CalledProcessError, OSError, ValueError):
-        return ""
-    if count < WARN_PR_COMMITS:
+        return None
+
+
+def commit_note(root: Path, base: str | None = None) -> str:
+    """Warn when the branch nears or passes the HE-PR-COMMITS cap; empty when it does not."""
+    return count_note(branch_commits(root, base))
+
+
+def count_note(count: int | None) -> str:
+    if count is None or count < WARN_PR_COMMITS:
         return ""
     way = (
         "Move the oldest finished commits to a PR of their own and merge it first. "

@@ -365,7 +365,7 @@ PUSH_TARGET = "HARD_ENG_PUSH_TARGET"
 
 
 def commit_secrets_check(root: Path, base: str | None) -> int:
-    """The push judgements and the commit secret scan; the commit warning runs beside them and prints last."""
+    """The push judgements and the commit secret scan; the commit count runs beside them and prints last. A push into the shipping base over the HE-PR-COMMITS cap is refused; a push into another base only warns."""
     from threading import Thread
 
     import change_size
@@ -373,17 +373,23 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     from gitleaks_scan import commit_secret_scan
     from project_files import keeping
 
-    note = [""]
+    target = os.environ.get(PUSH_TARGET)
+    counted: list[int | None] = [None]
 
-    def write_note() -> None:
-        note[0] = change_size.commit_note(root, os.environ.get(PUSH_TARGET) or base)
+    def count() -> None:
+        counted[0] = change_size.branch_commits(root, target or base)
 
-    worker = Thread(target=write_note)
+    worker = Thread(target=count)
     worker.start()
     with keeping("references", "listings", "records"):
         judged = push_text_checks(root, base)
         scanned = commit_secret_scan(root, base, gate_budget(root))
     worker.join()
-    if note[0]:
-        print(note[0])
+    count = counted[0]
+    refusal = None if target or count is None else change_size.commits_problem(count)
+    if refusal:
+        print(f"Hard Eng: {refusal}")
+        return 1
+    if note := change_size.count_note(count):
+        print(note)
     return scanned or judged
