@@ -211,10 +211,6 @@ def record_gate_timeout(root: Path, key: str) -> None:
     update_gate_record(root, key, None)
 
 
-def stopped(group: Group, gate: Gate) -> bool:
-    return gate_key(group, gate, None) in STOPPED_AT_LIMIT
-
-
 def run_not_finished(
     error: Exception, group: Group, gate: Gate, related_base: str | None
 ) -> bool:
