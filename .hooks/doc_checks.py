@@ -408,7 +408,7 @@ def named_commands(span: str) -> list[tuple[str, str]]:
         else:
             continue
         plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
-        if plain and not name[0].endswith(SCRIPT_FILES):
+        if plain and not (word == "bun" and name[0].endswith(SCRIPT_FILES)):
             found.append((command, name[0]))
     return found
 
@@ -467,16 +467,8 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
     hits = []
     for doc, number, command, name in named:
         folder = posixpath.dirname(doc)
-        files = MAKEFILES if command == "make" else ("package.json",)
-        near = sorted(
-            (
-                manifest
-                for manifest in manifests
-                if posixpath.basename(manifest) in files
-                and _related(posixpath.dirname(manifest), folder)
-            ),
-            key=lambda manifest: _distance(posixpath.dirname(manifest), folder),
-        )
+        files = MAKEFILES if command == "make" else frozenset({"package.json"})
+        near = _reached(manifests, files, folder)
         known = [
             _make_targets(texts[m])
             if command == "make"
@@ -485,6 +477,8 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
         ]
         if not near or any(found is None or name in found for found in known):
             continue
+        if command == "bun run" and _bun_file(texts, name, folder, near[0]):
+            continue
         kind = "target" if command == "make" else "script"
         hits.append(
             f"{doc}:{number} names `{command} {name}`; {near[0]} has no `{name}` {kind}"
@@ -492,22 +486,30 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
     return hits
 
 
-def _related(manifest_folder: str, doc_folder: str) -> bool:
+def _within(inner: str, outer: str) -> bool:
+    return not outer or inner == outer or inner.startswith(f"{outer}/")
+
+
+def _reached(manifests: list[str], files: frozenset[str], folder: str) -> list[str]:
+    """The manifest that a command run in the folder reads, the nearest at or above it, then each one below it, as a workspace."""
+    kept = [name for name in manifests if posixpath.basename(name) in files]
+    above = [name for name in kept if _within(folder, posixpath.dirname(name))]
+    below = [
+        name
+        for name in kept
+        if posixpath.dirname(name) != folder
+        and _within(posixpath.dirname(name), folder)
+    ]
+    nearest = max(above, key=lambda name: len(posixpath.dirname(name)), default=None)
+    return ([nearest] if nearest else []) + below
+
+
+def _bun_file(texts: dict[str, str], name: str, folder: str, manifest: str) -> bool:
+    """`bun run <name>` also runs a script file of that name, such as `seed.ts`."""
     return any(
-        not outer or inner == outer or inner.startswith(f"{outer}/")
-        for outer, inner in (
-            (manifest_folder, doc_folder),
-            (doc_folder, manifest_folder),
-        )
-    )
-
-
-def _distance(manifest_folder: str, doc_folder: str) -> int:
-    return abs(
-        manifest_folder.count("/")
-        + bool(manifest_folder)
-        - doc_folder.count("/")
-        - bool(doc_folder)
+        posixpath.join(where, name + suffix) in texts
+        for where in (folder, posixpath.dirname(manifest))
+        for suffix in SCRIPT_FILES
     )
 
 
