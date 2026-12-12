@@ -169,7 +169,7 @@ def committed_plan_folders(root: Path, head: str) -> set[Path]:
             text=True,
             check=False,
         )
-        entries = done.stdout.split("\0") if done.returncode == 0 else []
+        entries: list[str] = done.stdout.split("\0") if done.returncode == 0 else []
         PLAN_FOLDERS[key] = {
             Path(name).parent
             for mode_and_sha, _, name in (entry.partition("\t") for entry in entries)
