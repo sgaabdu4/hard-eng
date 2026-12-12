@@ -115,8 +115,10 @@ Review declined: features/rule-proof-refusals/PLAN.md:86 the Execution line name
 Review declined: .hooks/requirement_registry.py:106 tests/test_rule_proofs.py:239 the preview rule's proof is a reminder, not a refusal :: HE-REAL-APP-PREVIEW is a `Proof: check` rule whose check is that reminder; the fixture proves the reminder text appears, and moving the rule to guidance changes its rule text, which the brief does not ask for.
 Review declined: .hooks/requirement_registry.py:397 an empty `No check because:` line followed by another paragraph passes :: remote: it needs a label typed with no reason and a paragraph after it in Hard Eng's own registry, which each PR reads in full.
 Review declined: .hooks/plan_order.py:479 .hooks/plan_order.py:519 a row that names a path renamed before the fix passes :: fails open: no fix commit is found, so the check gives no finding and never refuses a correct branch.
-Review declined: .hooks/plan_order.py:472 .agents/skills/he-plan/references/branch-checks.md:31 a bare `Same cause: N/A` skips the rule :: the plan field rule owns the `N/A` form and accepts it bare; this check reads the field as that rule does.
+Review declined: .hooks/plan_order.py:472 .agents/skills/he-plan/references/branch-checks.md:31 a Same cause value of the not-applicable mark with no reason skips the rule :: the plan field rule owns that mark and accepts it with no reason; this check reads the field as that rule does.
 Review declined: .hooks/plan_order.py:542 a plan approved before the rule and built after it needs a Regression row :: the build runs after the rule reached the checkout, so the rule binds it; the finding names the row to add, and the exemption is for release PRs that carry older plans.
+Review declined: .hooks/plan_order.py:514 a Rust test and its fix in one commit of the same file pass :: fails open: telling test lines from fix lines in one file needs a parser for each language, and the check never refuses a correct branch.
+Review declined: .hooks/plan_order.py:530 a fix plan with no Regression row adds a second git log :: it runs only on the failure path, once per branch, as the `before_update` date read already does; a passing branch still reads its history once.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.
