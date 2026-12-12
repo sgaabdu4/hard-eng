@@ -23,7 +23,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/comments.py` `validate_rules` runs the UI evidence step; `.hooks/debt.py` `checked_rules` defers `RuleFindings` until the gates have run (#1074); `.hooks/change_size.py` `deferred_stage` defers plan refusals (#1028).
-Same cause: #1074 and #1028 deferred rule findings and plan refusals, but the UI evidence step still raised a plain `ValueError`, which `checked_rules` does not catch. It also ran only after the rule findings passed. Searched: `validate_local_ui_proof` callers (`comments.validate_rules`, `push_text`); pre-push already collects each failure in one list.
+Same cause: #1074 and #1028 deferred rule findings and plan refusals, but the UI evidence step still raised a plain `ValueError`, which `checked_rules` does not catch. It also ran only after the rule findings passed. The UI source, instruction and text wall checks after the rule findings also raised a plain `ValueError`, so they stopped the full check the same way; in the full check they now join the rule findings too. Searched: `validate_local_ui_proof` callers (`comments.validate_rules`, `push_text`); pre-push already collects each failure in one list.
 Single source: the UI evidence text stays in `local_ui_proof.local_ui_proof_problem`; the deferral uses the one `RuleFindings` type of `debt.py`.
 
 ## Decisions + authorization
@@ -38,6 +38,7 @@ Authority: Coordinator brief of 12 Dec 2026: land #944 on the same branch as #92
 - [ ] Logic: a failed UI evidence step alone fails the check after the gates have run → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_alone_fails_the_check_after_the_gates`
 - [ ] Logic: a failed UI evidence step is listed beside the rule findings → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_is_listed_beside_rule_findings`
 - [ ] Logic: the quick check never runs the UI evidence step → `tests/test_local_ui_proof.py::test_the_quick_check_never_runs_the_local_ui_proof`
+- [ ] Logic: a text wall refusal waits for the gates beside a failed UI evidence step (review round 1) → `tests/test_rules_then_gates.py::test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_step`
 - [ ] Logic: a plan refusal waits until the gates have run (on develop since #1028) → `tests/test_quick_check.py::test_the_full_and_quick_checks_run_their_gates_before_they_report_a_plan_refusal`
 - [ ] The gates run in the same parallel schedule → N/A — not checked by a test; the change moves no gate and touches no scheduler code
 
@@ -51,6 +52,7 @@ Execution: one builder; failing tests first, then the fix in `comments.validate_
 
 - A Complete check with no UI evidence now spends the gate time before it fails. That is the asked behavior: each later fault shows in the same run.
 - Recovery: revert the fix commit.
+- Review declined: .hooks/comments.py:838 .hooks/push_text.py:294 the full check that pre-push starts with no saved pass now runs the gates before it refuses missing UI evidence :: pre-push runs the same full check, so it lists every failure in one run, which is what #944 asks; a push with no clean look record is still refused first, at the challenge step
 
 ## ux_reference
 
