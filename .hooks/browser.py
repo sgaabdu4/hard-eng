@@ -980,7 +980,9 @@ def browser_command(root: Path, argv: list[str]) -> int:
     try:
         return dispatch(root, argv)
     except (ValueError, TypeError, OSError, subprocess.SubprocessError) as error:
-        print(f"Hard Eng: {error}", file=sys.stderr)
+        from browser_engine import read_site
+
+        print(f"Hard Eng: {error}{read_site(error)}", file=sys.stderr)
         return 1
 
 
