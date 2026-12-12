@@ -84,7 +84,7 @@ def split(name: str, text: str) -> dict[str, str]:
     room = REFERENCE_BYTES - NOTICE_BYTES - len(link.encode())
     parts: list[str] = [""]
     for section in sections:
-        if len(section.encode()) > room:
+        if len(section.encode()) > REFERENCE_BYTES - NOTICE_BYTES:
             raise ValueError(f"{name}: one section is over {REFERENCE_BYTES} bytes")
         if len((parts[-1] + section).encode()) > room:
             parts.append("")
