@@ -39,7 +39,9 @@ WRITE_COMMANDS = (
     "tick",
     "archive",
 )
-PROOF_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+VIDEO_SUFFIXES = (".mp4", ".webm")
+PROOF_SUFFIXES = (*IMAGE_SUFFIXES, *VIDEO_SUFFIXES)
 NAME_LIMIT = 256
 UI_RULES = (
     "idiotProof",
@@ -129,7 +131,7 @@ def attach(
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
         raise TrelloError(f"File not found: {', '.join(missing)}")
-    screens = [p.suffix.lower() in PROOF_SUFFIXES and new_screen(p) for p in paths]
+    screens = [p.suffix.lower() in IMAGE_SUFFIXES and new_screen(p) for p in paths]
     rows: list[Json] = []
     for path, caption, screen in zip(
         paths, captions or [p.name for p in paths], screens, strict=True
@@ -147,7 +149,7 @@ def attach(
             {
                 "id": text(reply.get("id")),
                 "url": url,
-                "markdown": f"![{path.name}]({url})",
+                "markdown": f"{'' if path.suffix.lower() in VIDEO_SUFFIXES else '!'}[{path.name}]({url})",
                 "newScreen": screen,
             }
         )
