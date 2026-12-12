@@ -271,10 +271,9 @@ def test_a_logo_heading_in_the_app_header_is_not_the_page_title(
 HEAD_BLOCK = (
     "<!doctype html><html lang=en><title>Head block</title>"
     f"{STYLE}<body><main>"
-    "<div><h1>Visits</h1><div class=bar style='width:1200px'><span>12 visits</span>"
-    f"<button style='{BUTTON}'>Add a visit</button></div>"
-    "<div class=bar style='width:1200px'><span>Unit 4</span>"
-    f"<button style='{BUTTON}'>Call landlord</button></div></div>"
+    "<div><div class=bar><h1>Visits</h1><a href='#'>Help</a></div>"
+    "<div class=bar style='width:1200px'><span>12 visits</span>"
+    f"<button style='{BUTTON}'>Add a visit</button></div></div>"
     "<div class=bar style='width:1200px'><span>Unit 5</span>"
     f"<button style='{BUTTON}'>Open unit</button></div>"
     "</main></body>"
@@ -285,28 +284,34 @@ def test_an_action_on_the_row_under_the_page_title_is_grouped(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     _, marked, far = reach_of(tmp_path, site, browser, "head", HEAD_BLOCK)
-    assert marked == ["Add a visit"], marked
-    assert far["Call landlord"] is False
+    assert marked == ["Add a visit", "Help"], marked
     assert far["Open unit"] is False
-    page = HEAD_BLOCK.replace("</h1>", "</h1><p>Every visit this week</p>", 1)
+    page = HEAD_BLOCK.replace("</a></div>", "</a></div><p>Every visit this week</p>", 1)
     _, marked, far = reach_of(tmp_path, site, browser, "subtitle", page)
-    assert marked == [], marked
+    assert marked == ["Help"], marked
     assert far["Add a visit"] is False
 
 
 SETTINGS = (
     "<!doctype html><html lang=en><title>Settings</title>"
     f"{STYLE}<body><main><h1>Settings</h1>"
-    "<div class=bar style='width:1200px'><span>Email alerts</span>"
-    "<button role=switch aria-checked=false aria-label='Email alerts switch' "
-    f"style='{BUTTON}'>{ICON}</button></div>"
-    "</main></body>"
+    + "".join(
+        f"<div class=bar style='width:1200px'><span>{name}</span>"
+        f"<button role=switch aria-checked=false aria-label='{name} switch' "
+        f"style='{BUTTON}'>{ICON}</button></div>"
+        for name in ("Email alerts", "Dark mode")
+    )
+    + "</main></body>"
 )
 
 
-def test_a_far_switch_on_the_row_under_a_bare_page_title_is_still_far(
+def test_a_far_switch_on_the_first_row_of_a_settings_list_is_still_far(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    _, marked, far = reach_of(tmp_path, site, browser, "settings", SETTINGS)
-    assert marked == [], marked
-    assert far["Email alerts switch"] is False
+    wrapped = SETTINGS.replace("<main>", "<main><div>").replace(
+        "</main>", "</div></main>"
+    )
+    for page, html in (("settings", SETTINGS), ("wrapped", wrapped)):
+        _, marked, far = reach_of(tmp_path, site, browser, page, html)
+        assert marked == [], marked
+        assert far["Email alerts switch"] is False

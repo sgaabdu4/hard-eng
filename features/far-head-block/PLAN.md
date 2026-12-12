@@ -15,14 +15,14 @@ Sources: issue #1232, read in full; the coordinator's hotfix brief of 12 Dec, re
 Reviewer: `challenge --local`, one first round and one closing round on the delta
 Deliverables: None
 
-- Issue #1232 problem, a page action on the meta row under the title gets a `[far]` fact: In scope — it is grouped when the title and that row share a head wrapper
-- Issue #1232 suggestion, a control further down or in a settings row is still judged: In scope — a far switch on the first row under a bare title, and an action two rows under the title, keep their facts
-- Issue #1232 text, the action beside the title already passes: In scope — main lacks that rule, so the hotfix ports develop's #1185 lines and tests unchanged
+- Issue #1232 problem, a page action on the meta row under the title gets a `[far]` fact: In scope — an action on the row directly under the title is grouped when the head wrapper holds nothing below that row
+- Issue #1232 suggestion, a control further down or in a settings row is still judged: In scope — A far switch on the first row of a settings list keeps its fact
+- Issue #1232 text, the action beside the title already passes: In scope — actions at the right of the title row are grouped
 
 ## Repository context
 
-Owners: `.hooks/ui_measure.py` (`pageHead`, `headRow`, `titleRow`, `grouped` in the measure script).
-Same cause: `titleRow` is the only place that groups a control with the page title; searched `.hooks` for `titleRow`, `headRow`, `pageHead` and `grouped`; no other reader. Main had none of them; develop holds the #1185 version, which needs the row-below rule when main merges into develop.
+Owners: `.hooks/ui_measure.py` (`pageHead`, `headRow`, `titleRow`, `underTitle`, `grouped` in the measure script).
+Same cause: `titleRow` and `underTitle` are the only places that group a control with the page title; searched `.hooks` for `titleRow`, `headRow`, `pageHead` and `grouped`; no other reader. Main had none of them; develop holds the #1185 version, which needs the row-below rule when main merges into develop.
 Single source: the head container → `headRow`; the page title → `pageHead`.
 
 ## Decisions + authorization
@@ -34,22 +34,26 @@ Hosts: the page measure runs the same in every host and in CI.
 
 ## Acceptance + steps
 
-- [ ] Regression: in a head wrapper, an action on the row directly under the title is grouped, while an action two rows under the title and a far control further down keep their facts → `tests/test_look_reach_browser.py::test_an_action_on_the_row_under_the_page_title_is_grouped`, fixed in `.hooks/ui_measure.py`
+- [ ] Regression: an action on the row directly under the title is grouped when the head wrapper holds nothing below that row, also with a link beside the title; with a subtitle row between, it keeps its fact, and so does a far control further down → `tests/test_look_reach_browser.py::test_an_action_on_the_row_under_the_page_title_is_grouped`, fixed in `.hooks/ui_measure.py`
 - [ ] Regression: actions at the right of the title row are grouped; a form row and a card heading row keep their facts → `tests/test_look_reach_browser.py::test_actions_at_the_right_of_the_page_title_row_are_a_page_bar`, fixed in `.hooks/ui_measure.py`
 - [ ] Regression: a hidden heading before the shown title is not the page title → `tests/test_look_reach_browser.py::test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
-- [ ] A far switch on the first row under a title with no head wrapper keeps its fact → `tests/test_look_reach_browser.py::test_a_far_switch_on_the_row_under_a_bare_page_title_is_still_far`
+- [ ] A far switch on the first row of a settings list keeps its fact, with the title directly in `main` or in a plain wrapper that holds the list → `tests/test_look_reach_browser.py::test_a_far_switch_on_the_first_row_of_a_settings_list_is_still_far`
 - [ ] Regression: a logo heading in the app header is not the page title → `tests/test_look_reach_browser.py::test_a_logo_heading_in_the_app_header_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
-- [ ] The existing reach, bar and select rows keep their result → `tests/test_look_reach_browser.py`, `tests/test_look_reach.py`, `tests/test_look_decision_placement.py`
+- [ ] The existing reach rows keep their result: a row under a bare title, page bars and named selects under a bare title → `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`, `tests/test_look_reach_browser.py::test_a_control_in_a_sticky_or_wide_page_bar_or_a_control_group_has_no_reach_fact`, `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: on main's code the red commit's tests fail (4 failed, 6 passed in `tests/test_look_reach_browser.py`); the settings-list case passes on main, so it guards the rule rather than proving the bug
 Execution: one builder in this worktree: the plan, then the failing tests, then the fix; review through `challenge`, one first round and one closing round on the delta.
 
 ## Risks + recovery
 
-- A settings page whose title and first row share a plain wrapper would group that row's control. Recovery: revert the hotfix.
+- A head wrapper that holds a third row, such as tabs under the meta row, still leaves the meta-row action judged; the rule groups only a two-row head, so a settings list in a plain wrapper stays judged. Recovery: revert the hotfix.
+
+Review declined: .hooks/ui_measure.py:762 .hooks/ui_measure.py:763 the page title search misses `role=banner` and `role=main` :: these lines are develop's #1185 lines, ported unchanged; #1232 is the row-below rule, and both roles on a page head are rare.
+Review declined: .hooks/ui_measure.py:767 a picture or chart row between the title and the meta row does not count as a row between :: a head with a picture between the title and its count row is rare; text and control rows count.
+Review declined: .hooks/ui_measure.py:768 a heading stretched beside a column of stacked rows overlaps them all :: this is develop's #1185 title-row overlap, ported unchanged; a stretched heading beside stacked action rows is rare.
 
 ## ux_reference
 

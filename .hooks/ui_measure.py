@@ -764,21 +764,28 @@ const pageHead = [...document.querySelectorAll("h1")].find((h) => !banner(h) && 
 let headRow = pageHead?.parentElement;
 while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS)) headRow = headRow.parentElement;
 if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
-const headRects = headRow && !headRow.matches("main,form,dialog,section,article,aside,[role=main]") ? [...lines.filter((run) => headRow.contains(run.n)).flatMap((run) => run.rects), ...controls.filter((c) => headRow.contains(c)).map((c) => c.getBoundingClientRect())] : null;
-const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && (headBox.bottom > b.top || Boolean(headRects?.every((r) => r.top < headBox.bottom - 1 || r.bottom > b.top + 1)));
-const grouped = (el) => {
-  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, el.getBoundingClientRect())) return true;
+const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
+const controlBoxes = new Map(controls.map((c) => [c, c.getBoundingClientRect()]));
+const rowBoxes = pageHead ? [...lines.flatMap((run) => run.rects.map((r) => [r, run.n])), ...[...controlBoxes].map(([c, r]) => [r, c])] : [];
+const underTitle = (el, b) => {
+  if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1) return false;
+  let block = pageHead.parentElement;
+  while (block && !block.contains(el)) block = block.parentElement;
+  return Boolean(block) && !block.matches("body,main,form,dialog,[role=main]") && !rowBoxes.some(([r, n]) => n !== el && r.top >= headBox.bottom - 1 && (r.bottom <= b.top + 1 || r.top >= b.bottom - 1) && block.contains(n));
+};
+const grouped = (el, b) => {
+  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;
   for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
   return false;
 };
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;
-  if (grouped(el)) {
+  const b = controlBoxes.get(el);
+  if (grouped(el, b)) {
     reach.push({ at, grouped: true });
     continue;
   }
-  const b = el.getBoundingClientRect();
   const chain = new Map();
   let depth = 0;
   for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
