@@ -49,11 +49,12 @@ def history(root: Path, case: str) -> Path:
     dated(root, UPDATE, "{}\n", 4, 10 if case == "rebased update" else 2)
     if case == "untouched":
         dated(root, "README.md", "x\n", 3, 3)
-    elif case == "shallow clone":
+    elif case.startswith("shallow clone"):
         dated(root, "README.md", "x\n", 5, 5)
         dated(root, PLAN, "v2\n", 3, 6)
         clone = root.parent / "clone"
-        git(root.parent, "clone", "-q", "--depth", "2", f"file://{root}", str(clone))
+        depth = "1" if case.endswith("one commit") else "2"
+        git(root.parent, "clone", "-q", "--depth", depth, f"file://{root}", str(clone))
         return clone / PLAN
     else:
         dated(root, PLAN, "v2\n", 1 if case == "older author date" else 5, 10)
@@ -66,6 +67,7 @@ def history(root: Path, case: str) -> Path:
         ("older author date", True),
         ("rebased update", True),
         ("shallow clone", True),
+        ("shallow clone of one commit", True),
         ("untouched", False),
         ("merged beside the update", False),
         ("topic merged after the update", False),
