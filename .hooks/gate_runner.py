@@ -356,13 +356,6 @@ def shard_command(
     return part_command(ROOT, group, gate, command, coverage, timeout)
 
 
-def shard_reports(group: Group, gate: Gate) -> None:
-    if gate.get("part"):
-        from shards import keep_reports
-
-        keep_reports(ROOT, group, gate)
-
-
 def prepared_command(
     group: Group, gate: Gate, timeout: float, groups: list[Group] | None
 ) -> list[str]:
@@ -535,7 +528,10 @@ def run_limited_gate(
                     )
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
-        shard_reports(group, gate)
+        if gate.get("part"):
+            from shards import keep_reports
+
+            keep_reports(ROOT, group, gate)
         unfixed = bool(
             scanner
             and report_path is not None
