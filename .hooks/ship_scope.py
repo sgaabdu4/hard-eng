@@ -230,7 +230,7 @@ def plan_scope(
 def plan_in(
     root: Path, base_sha: str | None, head_sha: str, files: list[dict[str, JsonValue]]
 ) -> str | None:
-    """The first plan that the PR adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
+    """The one plan that the PR adds, else the first plan that it adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
     from change_size import held_text
     from plan_tests import plan_item_unchanged
     from plans import is_plan_path
@@ -239,14 +239,19 @@ def plan_in(
         return held_text(root, base_sha, old_name) if base_sha else None
 
     read_before = _read_before if base_sha else None
+    changed: list[str] = []
+    added: list[str] = []
     for item in files:
         name = cast(str, item["filename"])
         if item.get("status") == "removed" or not is_plan_path(Path(name)):
             continue
         after = held_text(root, head_sha, name)
         if after is None or not plan_item_unchanged(item, after, read_before):
-            return name
-    return None
+            changed.append(name)
+            added += [name] * (item.get("status") == "added")
+    if len(added) == 1:
+        return added[0]
+    return changed[0] if changed else None
 
 
 def delivered_files(
