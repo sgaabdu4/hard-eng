@@ -11,6 +11,7 @@ from pathlib import Path
 import gate_cache
 import pytest
 import semgrep_packs
+from debt import scan_unjudged
 from hot_paths import pack_ids, pinned_scan, semgrep_options
 
 TOP = "semgrep-rules-0123"
@@ -116,16 +117,17 @@ def test_a_pack_whose_rules_differ_from_the_pin_fails(
 
     monkeypatch.setattr(semgrep_packs, "archive", changed_archive)
     with pytest.raises(
-        OSError,
+        ValueError,
         match="p/python at semgrep/semgrep-rules@0123 has rules that differ from the pin",
-    ):
+    ) as caught:
         scanned(tmp_path, SCAN)
+    assert scan_unjudged(str(caught.value))
 
 
 @pytest.mark.parametrize(
     "fault",
-    [http.client.IncompleteRead(b"cut"), b"not an archive"],
-    ids=["cut-download", "broken-archive"],
+    [http.client.IncompleteRead(b"cut"), b"not an archive", OSError("network down")],
+    ids=["cut-download", "broken-archive", "no-network"],
 )
 def test_a_cut_download_fails_the_gate_with_no_debt_record(
     tmp_path: Path,
@@ -133,7 +135,7 @@ def test_a_cut_download_fails_the_gate_with_no_debt_record(
     monkeypatch: pytest.MonkeyPatch,
     fault: Exception | bytes,
 ) -> None:
-    """An OSError fails the gate, and the runner never records its text as debt."""
+    """The runner keeps the error text, and the debt judge reads it as a scan that did not run, so an old report never passes the gate and adopt records nothing."""
 
     def broken(_repository: str, _commit: str) -> bytes:
         if isinstance(fault, bytes):
@@ -141,8 +143,9 @@ def test_a_cut_download_fails_the_gate_with_no_debt_record(
         raise fault
 
     monkeypatch.setattr(semgrep_packs, "archive", broken)
-    with pytest.raises(OSError, match="semgrep/semgrep-rules@0123"):
+    with pytest.raises(ValueError, match="semgrep/semgrep-rules@0123") as caught:
         scanned(tmp_path, SCAN)
+    assert scan_unjudged(str(caught.value))
 
 
 def test_one_fetch_builds_every_pinned_pack(tmp_path: Path, pinned: list[str]) -> None:
