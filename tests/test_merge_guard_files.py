@@ -1,0 +1,61 @@
+"""The merge guards read the local file that an API call sends instead of refusing every file argument."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import gitlab_merge
+import merge_guard
+import pytest
+from ship_evidence import attachment_urls
+
+
+def test_api_file_arguments_are_read(tmp_path: Path) -> None:
+    (tmp_path / "note.json").write_text('{"body": "Looks good"}')
+    (tmp_path / "accept.json").write_text('{"merge_when_pipeline_succeeds": true}')
+    (tmp_path / "query.graphql").write_text("query { viewer { login } }")
+    (tmp_path / "merge.graphql").write_text("mutation { mergePullRequest(input: {}) }")
+    cwd = str(tmp_path)
+    note = "glab api -X POST projects/:id/issues/3/notes --input note.json"
+    assert gitlab_merge.glab_merge_problem(note, cwd) is None
+    assert (
+        gitlab_merge.glab_merge_problem(note.replace("--input ", "-F body=@"), cwd)
+        is None
+    )
+    graphql = "glab api graphql -F query=@query.graphql"
+    assert gitlab_merge.glab_merge_problem(graphql, cwd) is None
+    assert (
+        merge_guard.merge_problem("gh api graphql -F query=@query.graphql", cwd) is None
+    )
+    assert (
+        merge_guard.merge_problem("gh api graphql --input query.graphql", cwd) is None
+    )
+    refused = [
+        note.replace("note.json", "accept.json"),
+        note.replace("note.json", "missing.json"),
+        note.replace("note.json", "-"),
+        "printf x > note.json; " + note,
+    ]
+    for command in refused:
+        assert gitlab_merge.glab_merge_problem(command, cwd), command
+    for command in (
+        "gh api graphql -F query=@merge.graphql",
+        "gh api graphql --input missing.graphql",
+        "gh api graphql -F query=@-",
+        "printf x > query.graphql; gh api graphql --input query.graphql",
+    ):
+        assert merge_guard.merge_problem(command, cwd), command
+
+
+def test_the_upload_hint_passes_the_guard(tmp_path: Path) -> None:
+    (tmp_path / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe merge")
+    with pytest.raises(ValueError) as refused:
+        attachment_urls(
+            "No evidence", ["app/page.tsx"], ["app/**"], gitlab=("gitlab.com", "g/a")
+        )
+    found = re.search(r"`(glab api [^`]*uploads[^`]*)`", str(refused.value))
+    assert found is not None
+    command = found[1].replace("<path>", "shot.png")
+    assert "--form file=@shot.png" in command
+    assert gitlab_merge.glab_merge_problem(command, str(tmp_path)) is None
