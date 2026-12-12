@@ -2,10 +2,15 @@
 
 import json
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import Mock
 
+import dart_boundaries
+import project_setup
 import pytest
 from conftest import SOURCE
 from gate_config import Gate, GateConfig, Group, parse_config, validate_gate
@@ -426,3 +431,37 @@ def test_the_template_ruff_gates_pass(tmp_path: Path) -> None:
     assert len(gates) >= 4
     for gate in gates:
         validate_gate(gate, tmp_path, set())
+
+
+def test_the_types_gate_checks_python_code_against_the_requires_python_floor(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Path.walk` came in Python 3.12; under a 3.11 floor the gate refuses it even when a newer interpreter runs it."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nrequires-python = ">=3.11"\n'
+    )
+    (tmp_path / "app.py").write_text(
+        "from pathlib import Path\n\nfor found in Path().walk():\n    print(found)\n"
+    )
+    monkeypatch.setattr(dart_boundaries, "typing_scope", Mock(return_value=([], [])))
+    monkeypatch.setattr(runner, "validate_typing", Mock())
+    monkeypatch.setattr(
+        project_setup, "python_interpreter", Mock(return_value=sys.executable)
+    )
+    gate: Gate = {
+        "name": "types",
+        "role": "types",
+        "command": ["uvx", "pyrefly@1.5.2", "check"],
+    }
+    group: Group = {
+        "path": ".",
+        "language": "python",
+        "sources": ["app.py"],
+        "checks": [gate],
+    }
+    command = runner.prepare_command(group, gate, 300)
+    done = subprocess.run(
+        command, cwd=tmp_path, capture_output=True, text=True, check=False, timeout=900
+    )
+    assert done.returncode == 1
+    assert "walk" in done.stdout + done.stderr
