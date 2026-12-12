@@ -10,7 +10,7 @@ from flutter_screens import flutter_packages
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from ui_audit_rules import whole_design_findings
-from ui_exempt import STRING, code_of, exemption
+from ui_exempt import STRING, code_of, exemption, pdf_scripts
 from ui_library import (
     BASE_STEP,
     base_element_hits,
@@ -272,6 +272,7 @@ def coverage_findings(
     root: Path, texts: dict[str, str], ui_paths: list[str]
 ) -> list[str]:
     libs = flutter_packages(root)
+    pdf_names = pdf_scripts(texts)
     names = [
         name
         for name, text in texts.items()
@@ -286,7 +287,7 @@ def coverage_findings(
                 and any(name.startswith(f"{base}lib/") for base in libs)
             )
         )
-        and exemption(name, text) != "pdf"
+        and exemption(name, text, pdf_names) != "pdf"
     ]
     skipped = generated_sources(root, names)
     return [
@@ -436,7 +437,9 @@ def ui_findings_whole(
     web_judged = [name for name in judged if not name.endswith(NATIVE_SUFFIXES)]
     native_judged = [name for name in judged if name.endswith(NATIVE_SUFFIXES)]
     token_set = {name for name in web_judged if token_file(name, texts[name])}
-    exempt_set = {name for name in web_judged if exemption(name, texts[name])}
+    pdf_names = pdf_scripts(texts)
+    kinds = {name: exemption(name, texts[name], pdf_names) for name in web_judged}
+    exempt_set = {name for name, kind in kinds.items() if kind}
     from ui_atomic import (
         layer_import_findings,
         native_screen_style_findings,
@@ -453,10 +456,15 @@ def ui_findings_whole(
         + index_findings(owned, library)
         + mixed_token_note(owned, ui_paths, gaps)
         + gaps
-        + whole_design_findings(texts, judged, texts.get(DESIGN_NAME))
+        + whole_design_findings(
+            texts,
+            [name for name in judged if kinds.get(name) != "pdf"],
+            texts.get(DESIGN_NAME),
+        )
         + [
             item
             for name in judged
+            if kinds.get(name) != "pdf"
             for item in file_findings(name, texts[name], library, defined, tokens)
         ]
         + box_findings(texts, web_judged, library, token_set, exempt_set)
