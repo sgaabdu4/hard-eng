@@ -218,3 +218,95 @@ def test_a_native_select_is_named_by_its_label_and_not_by_its_options(
     reached = sorted(item["at"] for item in measured["reach"])
     assert reached == ["Bedrooms", "Colour", "Property type", "Sort order"], reached
     assert {fact.key for fact in reach_facts(measured)} >= {"Property type"}
+
+
+TITLE_ROW = (
+    "<!doctype html><html lang=en><title>Title row</title>"
+    f"{STYLE}<body><main>"
+    "<div class=bar><h1>Units</h1><div class=end>"
+    f"<button style='{BUTTON}'>Export</button><button style='{BUTTON}'>New unit</button>"
+    "</div></div>"
+    "<form><h2>Contact</h2><div class=bar style='width:1200px'><span>Email</span>"
+    f"<button style='{BUTTON}'>Verify email</button></div></form>"
+    "<article><div class=bar style='width:1200px'><h2>Revenue</h2>"
+    f"<button style='{BUTTON}'>View revenue</button></div></article>"
+    "</main></body>"
+)
+
+
+def test_actions_at_the_right_of_the_page_title_row_are_a_page_bar(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, far = reach_of(tmp_path, site, browser, "title", TITLE_ROW)
+    assert marked == ["Export", "New unit"], marked
+    assert far["Verify email"] is False
+    assert far["View revenue"] is False
+
+
+def test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = TITLE_ROW.replace("<main>", "<main><h1 style='display:none'>Units</h1>", 1)
+    _, marked, _ = reach_of(tmp_path, site, browser, "hidden", page)
+    assert marked == ["Export", "New unit"], marked
+
+
+APP_HEADER = (
+    "<!doctype html><html lang=en><title>App header</title>"
+    f"{STYLE}<body><div id=root>"
+    "<header class=bar><h1>Acme</h1><a href='#'>Account</a></header>"
+    "<main><div class=bar><h2>Units</h2>"
+    f"<button style='{BUTTON}'>Export units</button></div></main>"
+    "</div></body>"
+)
+
+
+def test_a_logo_heading_in_the_app_header_is_not_the_page_title(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, _ = reach_of(tmp_path, site, browser, "app", APP_HEADER)
+    assert "Export units" in marked, marked
+
+
+HEAD_BLOCK = (
+    "<!doctype html><html lang=en><title>Head block</title>"
+    f"{STYLE}<body><main>"
+    "<div><h1>Visits</h1><div class=bar style='width:1200px'><span>12 visits</span>"
+    f"<button style='{BUTTON}'>Add a visit</button></div>"
+    "<div class=bar style='width:1200px'><span>Unit 4</span>"
+    f"<button style='{BUTTON}'>Call landlord</button></div></div>"
+    "<div class=bar style='width:1200px'><span>Unit 5</span>"
+    f"<button style='{BUTTON}'>Open unit</button></div>"
+    "</main></body>"
+)
+
+
+def test_an_action_on_the_row_under_the_page_title_is_grouped(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, far = reach_of(tmp_path, site, browser, "head", HEAD_BLOCK)
+    assert marked == ["Add a visit"], marked
+    assert far["Call landlord"] is False
+    assert far["Open unit"] is False
+    page = HEAD_BLOCK.replace("</h1>", "</h1><p>Every visit this week</p>", 1)
+    _, marked, far = reach_of(tmp_path, site, browser, "subtitle", page)
+    assert marked == [], marked
+    assert far["Add a visit"] is False
+
+
+SETTINGS = (
+    "<!doctype html><html lang=en><title>Settings</title>"
+    f"{STYLE}<body><main><h1>Settings</h1>"
+    "<div class=bar style='width:1200px'><span>Email alerts</span>"
+    "<button role=switch aria-checked=false aria-label='Email alerts switch' "
+    f"style='{BUTTON}'>{ICON}</button></div>"
+    "</main></body>"
+)
+
+
+def test_a_far_switch_on_the_row_under_a_bare_page_title_is_still_far(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, far = reach_of(tmp_path, site, browser, "settings", SETTINGS)
+    assert marked == [], marked
+    assert far["Email alerts switch"] is False

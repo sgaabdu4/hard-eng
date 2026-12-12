@@ -38,7 +38,7 @@ Hosts: the page measure runs the same in every host and in CI.
 - [ ] Regression: actions at the right of the title row are grouped; a form row and a card heading row keep their facts → `tests/test_look_reach_browser.py::test_actions_at_the_right_of_the_page_title_row_are_a_page_bar`, fixed in `.hooks/ui_measure.py`
 - [ ] Regression: a hidden heading before the shown title is not the page title → `tests/test_look_reach_browser.py::test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
 - [ ] A far switch on the first row under a title with no head wrapper keeps its fact → `tests/test_look_reach_browser.py::test_a_far_switch_on_the_row_under_a_bare_page_title_is_still_far`
-- [ ] A logo heading in the app header is not the page title → `tests/test_look_reach_browser.py::test_a_logo_heading_in_the_app_header_is_not_the_page_title`
+- [ ] Regression: a logo heading in the app header is not the page title → `tests/test_look_reach_browser.py::test_a_logo_heading_in_the_app_header_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
 - [ ] The existing reach, bar and select rows keep their result → `tests/test_look_reach_browser.py`, `tests/test_look_reach.py`, `tests/test_look_decision_placement.py`
 
 ## Baseline + execution
