@@ -22,6 +22,7 @@ VALUE_FLAGS = frozenset(
 )
 SHELL_MARKS = re.compile(r"[;&|<>`$(){}\n]")
 PULL_NUMBER = re.compile(r"(?:^|/pull/)(\d+)/?$")
+LITERAL_PULL = re.compile(r"(?:https://github\.com/[\w.-]+/[\w.-]+/pull/)?\d+/?")
 REFUSED_FLAGS = frozenset(("--admin", "--auto", "--disable-auto"))
 REBASE_STEP = (
     "A typed rebase merge cannot see that the base moved since `ship ready`, so two "
@@ -641,8 +642,8 @@ def merge_problem(command: str, cwd: str) -> str | None:
         return f"{PLAIN_REASON} {STEP}"
     plain = len(segments) == 1 and segments[0][:3] == ["gh", "pr", "merge"]
     if plain and not SHELL_MARKS.search(command):
-        flags = [word for word in segments[0][3:] if word.startswith("-")]
-        if flags == ["--disable-auto"] and len(segments[0]) == 5:
+        pull, off = segments[0][3:4], segments[0][4:]
+        if off == ["--disable-auto"] and LITERAL_PULL.fullmatch("".join(pull)):
             return None
         if REFUSED_FLAGS & set(segments[0]):
             return f"`gh pr merge` with --admin or --auto skips ship. {STEP}"
