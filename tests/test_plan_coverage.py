@@ -3,10 +3,11 @@
 import re
 from pathlib import Path
 
+import change_size
 import plans
 import pytest
+from conftest import commit, init
 from conftest import draft_plan as draft
-from conftest import init
 from conftest import plan_stage as stage
 from conftest import ready_plan as ready
 
@@ -398,3 +399,27 @@ def test_a_semicolon_inside_brackets_or_quotes_does_not_split_a_source(
     split = linked.replace("price sheet, read in full", "price sheet; read in full")
     with pytest.raises(ValueError, match="'price sheet' is not read in full"):
         stage(tmp_path, ready(with_part(bare, split)))
+
+
+def test_a_draft_plan_checked_for_ready_names_every_ready_error(
+    tmp_path: Path, bare: str
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "app.py").write_text("value = 1\n")
+    base = commit(root, "base")
+    (root / "app.py").write_text("value = 2\n")
+    pending = PART.replace(REVIEWED, "Reviewer: Pending").replace(
+        "Later — client, call at 14:20", "wait for phase two"
+    )
+    plan = draft(with_part(bare, pending), "Clarification", "the reader has not run")
+    kept = "N/A — fixture plan has no product test."
+    for row, shown in ((kept, False), ("`tests/test_x.py`.", True)):
+        (root / "PLAN.md").write_text(plan.replace(f"→ {kept}", f"→ {row}"))
+        with pytest.raises(ValueError) as error:
+            change_size.judged_stage(root, base, "Ready")
+        message = str(error.value)
+        assert "plan is Draft; this check requires Ready" in message
+        assert "the second reader has not run" in message
+        assert "has no status" in message
+        assert ("Acceptance + steps line needs" in message) is shown
