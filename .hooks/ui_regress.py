@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
 
@@ -56,28 +56,39 @@ def _label(key: tuple[str, int], count: int) -> str:
     )
 
 
-def _worse(base: View, head: View, key: tuple[str, int]) -> str:
-    """How the head is worse for this element, or an empty text."""
+def _worse(base: View, head: View, key: tuple[str, int]) -> list[tuple[str, str]]:
+    """Each way the head is worse for this element, as its kind (cut or covered) and its text; a cut and a cover are judged apart."""
     base_box, base_cut, base_cover = base.items[key]
     head_box, head_cut, head_cover = head.items[key]
+    found = []
     if not base_cut and head_cut:
         by = (
             "the window"
             if head_cut == "the window"
             else f'the box "{_plain(head_cut)}"'
         )
-        return f"whole at the base ({_box(base_box)}) and cut by {by} at the head ({_box(head_box)})"
+        found.append(
+            (
+                "cut",
+                f"whole at the base ({_box(base_box)}) and cut by {by} at the head ({_box(head_box)})",
+            )
+        )
     if base_cover == "" and head_cover:
-        return f'uncovered at the base ({_box(base_box)}) and covered by "{_plain(head_cover)}" at the head ({_box(head_box)})'
-    return ""
+        found.append(
+            (
+                "covered",
+                f'uncovered at the base ({_box(base_box)}) and covered by "{_plain(head_cover)}" at the head ({_box(head_box)})',
+            )
+        )
+    return found
 
 
-def _shown_in(mock: View | None, key: tuple[str, int], count: int, text: str) -> bool:
+def _shown_in(mock: View | None, key: tuple[str, int], count: int, kind: str) -> bool:
     """Whether the approved mock shows this element cut, or covered, as the head does."""
     if mock is None or mock.counts[key[0]] != count or key not in mock.items:
         return False
     _, cut, cover = mock.items[key]
-    return bool(cover) if text.startswith("uncovered") else bool(cut)
+    return bool(cover) if kind == "covered" else bool(cut)
 
 
 def worse_lines(
@@ -91,13 +102,16 @@ def worse_lines(
         return []
     shown = view_of(mock)
     where = f"at {head.get('width')} px in a {new.window[0]} x {new.window[1]} window"
-    lines = []
+    lines: list[str] = []
     for key in new.items:
         count = new.counts[key[0]]
         if key not in old.items or old.counts[key[0]] != count:
             continue
-        if (text := _worse(old, new, key)) and not _shown_in(shown, key, count, text):
-            lines.append(f"{_label(key, count)} {where}: {text}")
+        lines += [
+            f"{_label(key, count)} {where}: {text}"
+            for kind, text in _worse(old, new, key)
+            if not _shown_in(shown, key, count, kind)
+        ]
     return lines
 
 
@@ -108,14 +122,14 @@ def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool
     )
 
 
-def _mocks(
+def _mock_set(
     evidence: Path, plans: Mapping[str, str], items: Records
-) -> tuple[str, dict[int, dict[str, object]]]:
-    """The approved mock of the plans, as the plan names it, and its measure records by width: the `Proposed:` image of a plan with a `Mock approval:` line."""
+) -> tuple[str, list[dict[str, object]]]:
+    """The approved mock of the plans, as the plan names it, and the measure records of its capture set at every width: the `Proposed:` image of a plan with a `Mock approval:` line."""
     import hashlib
 
     from plan_order import MOCK_APPROVAL, PROPOSED
-    from ui_proof import reference_section
+    from ui_proof import _stem, reference_section
 
     for plan, text in plans.items():
         lines = reference_section(text).splitlines()
@@ -128,25 +142,45 @@ def _mocks(
             if p.is_file()
         ]
         digest = hashlib.sha256(found[0].read_bytes()).hexdigest() if found else ""
-        return image, {
-            cast(int, r["width"]): r
-            for _, r in items
-            if digest and r.get("sha256") == digest
-        }
-    return "", {}
+        stems = {_stem(r) for _, r in items if digest and r.get("sha256") == digest}
+        return image, [r for _, r in items if _stem(r) in stems]
+    return "", []
 
 
 def _base_record(
-    root: Path, base: str, head: Mapping[str, object], items: Records
+    root: Path, base: str, stem: str, head: Mapping[str, object], items: Records
 ) -> dict[str, object] | None:
+    """The base capture of the head's screen: one named for the head's capture set when there is one, else the newest."""
     from capture_fresh import capture_current
+    from ui_proof import _stem
 
     found = [
-        (path, record)
+        (_stem(record) == f"{stem}-base", path.stat().st_mtime_ns, record)
         for path, record in items
         if _same_screen(record, head) and capture_current(root, record, base)
     ]
-    return max(found, key=lambda item: item[0].stat().st_mtime_ns)[1] if found else None
+    return max(found, key=lambda item: item[:2])[2] if found else None
+
+
+def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
+    """How to take the base capture of this head capture."""
+    route = head.get("route")
+    if head.get("steps") or head.get("viewport_height") not in (None, 900):
+        take = (
+            f"open {route} in a session at {head.get('width')} x {head.get('viewport_height')}, take the same steps "
+            f"({', '.join(map(str, cast(list[object], head.get('steps') or [])))}), then run "
+            f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {stem}-base`"
+        )
+    else:
+        take = (
+            f"run `python3 .hooks/hard-eng.py browser capture '<url>{route}' --session look-prepare --name {stem}-base`, "
+            "with `--state <file>` when the page needs a sign-in"
+        )
+    return (
+        f"Commit your work, check out the base with `git switch --detach {base[:12]}`, serve it with the same data, "
+        f"{take}, then switch back to the branch and serve it again. If the base's Hard Eng is older than the branch's, "
+        "rebase the branch on the base branch first"
+    )
 
 
 def _screen_problem(
@@ -154,38 +188,46 @@ def _screen_problem(
     base: str,
     stem: str,
     heads: Sequence[dict[str, object]],
-    mock: tuple[str, dict[int, dict[str, object]]],
+    mock: Callable[[], tuple[str, list[dict[str, object]]]],
     items: Records,
 ) -> str | list[str]:
-    """The refusal for a head capture with no usable base capture, else the lines where the head is worse."""
+    """The refusal for a head capture with no usable base capture, else the lines where the head is worse; the approved mock is read only when a line is found."""
     lines: list[str] = []
-    image, by_width = mock
+    mock_set: tuple[str, list[dict[str, object]]] | None = None
     for head in heads:
-        found = _base_record(root, base, head, items)
+        found = _base_record(root, base, stem, head, items)
         route, width = head.get("route"), cast(int, head["width"])
         if found is None:
             return (
                 f"the changed screen {route} has no capture of {route} at {width} px taken at the base {base[:12]}, "
-                "so nothing shows whether the change makes it worse. Commit your work, check out the base with "
-                f"`git switch --detach {base[:12]}`, serve it with the same data, run "
-                f"`python3 .hooks/hard-eng.py browser capture <url>{route} --session look-prepare --name {stem}-base`, "
-                "then switch back to the branch and serve it again"
+                f"so nothing shows whether the change makes it worse. {_base_steps(base, stem, head)}"
             )
         if view_of(found) is None:
             return (
-                f"the base capture {found['image']} of {route} has no view facts, as an older Hard Eng took it; "
-                f"capture it again at the base {base[:12]} with `browser capture ... --name {stem}-base`"
+                f"the base capture {found['image']} of {route} has no view facts, as an older Hard Eng took it. "
+                + _base_steps(base, stem, head)
             )
-        found_lines = worse_lines(found, head, by_width.get(width))
-        if found_lines and image and width not in by_width:
-            widths = ", ".join(map(str, sorted(by_width)))
+        if not (found_lines := worse_lines(found, head)):
+            continue
+        if mock_set is None:
+            mock_set = mock()
+        image, records = mock_set
+        shown = next(
+            (r for r in records if r.get("width") == width and r.get("route") == route),
+            None,
+        )
+        found_lines = worse_lines(found, head, shown)
+        if found_lines and image and shown is None:
+            widths = ", ".join(
+                f"{r.get('route')} at {r.get('width')} px" for r in records
+            )
             note = (
-                f"has a measure record only at {widths} px"
-                if by_width
+                f"has measure records only of {widths}"
+                if records
                 else "has no measure record"
             )
             found_lines.append(
-                f"the approved mock {image} {note}, so it shows no change at {width} px"
+                f"the approved mock {image} {note}, so it shows no change of {route} at {width} px"
             )
         lines += found_lines
     return lines
@@ -194,40 +236,47 @@ def _screen_problem(
 def regress_problem(
     root: Path,
     evidence: Path,
-    head: str,
-    base_branch: str,
-    groups: Sequence[tuple[str, Sequence[str]]],
+    groups: Sequence[tuple[Sequence[str], Sequence[str]]],
     plans: Mapping[str, str],
 ) -> str | None:
-    """For each route group, given as its capture name and plan names, the head capture against the base capture of the same screen; a plan whose Surface is New has no base screen, and a head capture with no view facts has nothing to compare."""
+    """For each route group, given as its clean capture names and plan names, each head capture against the base capture of the same screen; a plan whose Surface is New has no base screen, and a head capture with no view facts has nothing to compare."""
     from browser import WIDTHS
-    from ui_proof import browser_record_files, merge_base
+    from ui_proof import browser_record_files
 
     items = browser_record_files(evidence)
     by_image = {str(record["image"]): record for _, record in items}
     screens = []
-    for stem, names in groups:
+    for stems, names in groups:
         texts = {name: plans[name] for name in names if name in plans}
         if texts and all(NO_BASE_SCREEN.search(text) for text in texts.values()):
             continue
-        heads = [
-            record
-            for width in WIDTHS
-            if view_of(record := by_image.get(f"{stem}-{width}.png", {})) is not None
-        ]
-        if heads:
-            screens.append((stem, heads, texts))
+        for stem in stems:
+            heads = [
+                record
+                for width in WIDTHS
+                if view_of(record := by_image.get(f"{stem}-{width}.png", {}))
+                is not None
+            ]
+            if heads:
+                screens.append((stem, heads, texts))
     if not screens:
         return None
-    if not (base := merge_base(root, base_branch, head=head)):
-        return None
+    from plans import default_branch_point
+
+    if not (base := default_branch_point(root)):
+        return "the base commit of this branch is unknown, so no capture can show whether the change makes a screen worse; fetch the base branch"
     from capture_fresh import ask_changes
 
     ask_changes(root, {str(record.get("commit")) for _, record in items}, base)
     lines: list[str] = []
     for stem, heads, texts in screens:
         found = _screen_problem(
-            root, base, stem, heads, _mocks(evidence, texts, items), items
+            root,
+            base,
+            stem,
+            heads,
+            lambda texts=texts: _mock_set(evidence, texts, items),
+            items,
         )
         if isinstance(found, str):
             return found

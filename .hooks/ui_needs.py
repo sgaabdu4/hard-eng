@@ -224,7 +224,7 @@ def ui_evidence(
         routes = sorted({route for group in plan_routes.values() for route in group})
         from ui_regress import regress_problem
 
-        screens = [(group.shown, group.plans) for group in groups]
+        screens = [(list(group.clean), group.plans) for group in groups]
         if drift := screens_problem(
             root,
             head,
@@ -232,7 +232,7 @@ def ui_evidence(
             library,
             routes if plan_routes else None,
             allow_dirty=dirty_ui,
-        ) or regress_problem(root, evidence, head, base_branch, screens, active):
+        ) or regress_problem(root, evidence, screens, active):
             return UiEvidence(head, groups, drift=drift)
     scopes = [*plan_routes.values(), *(routes for _, routes in unchanged)]
     listed = [route for scope in scopes for route in scope] if all(scopes) else []
