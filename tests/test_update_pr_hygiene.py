@@ -602,7 +602,14 @@ def test_update_keeps_a_fix_on_the_update_branch_when_another_branch_holds_the_u
     git(target, "branch", "keep", BRANCH)
     fixed = fix_update_branch(target)
     git(target.parent / "fixing", "switch", "-q", "--detach")
-    newer_release(source, monkeypatch, "second update")
+    second = newer_release(source, monkeypatch, "second update")
     assert update_runner.apply_update(target) == 0
     assert git(target, "rev-parse", BRANCH) == fixed
-    assert "unfinished work" in (target / update_runner.RESULT_FILE).read_text()
+    result = (target / update_runner.RESULT_FILE).read_text()
+    assert "unfinished work" in result
+    step = f"git branch <name> {BRANCH}"
+    assert f"`{step}`, then run `python3 .hooks/hard-eng.py update`" in result
+    git(target, *step.replace("<name>", "kept-fix").split()[1:])
+    assert update_runner.apply_update(target) == 0
+    assert git(target, "rev-parse", "kept-fix") == fixed
+    assert second in git(target, "show", f"{BRANCH}:{update.SOURCE_FILE}")
