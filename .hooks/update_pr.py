@@ -17,6 +17,7 @@ from update_runner import (
     UPDATE_BRANCH,
     UPDATE_COMMAND,
     UPDATE_REF,
+    UPDATE_SUBJECT,
     branch_current,
     candidate_worktree,
     fetch_base,
@@ -853,7 +854,7 @@ def publish(root: Path, merge: bool = True) -> int:
         pushed_ok, stopped = push_lines(root, expected)
         if not pushed_ok:
             return failed_push(root, stopped)
-    title = REPAIR_TITLE if repair else f"Update Hard Eng to {revision[:12]}"
+    title = REPAIR_TITLE if repair else f"{UPDATE_SUBJECT}{revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
 
 
