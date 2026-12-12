@@ -489,16 +489,26 @@ def field_values(arguments: list[str]) -> list[str]:
     return values
 
 
-def sent_words(cwd: str | None, arguments: list[str]) -> set[str] | None:
-    """The words of the local files an API call sends; None for stdin, a file that cannot be read, or no lone command to read them for."""
+def sent_paths(arguments: list[str]) -> list[str]:
     paths = [value for flag, value in pairwise(arguments) if flag == "--input"]
     paths += [
         word.partition("=")[2] for word in arguments if word.startswith("--input=")
     ]
-    paths += [word.partition("=@")[2] for word in arguments if "=@" in word]
+    return paths + [word.partition("=@")[2] for word in arguments if "=@" in word]
+
+
+def sent_words(
+    source: tuple[str, str] | None, arguments: list[str]
+) -> set[str] | None:
+    """The words of the local files an API call sends, read under the names in the unfolded command; None for stdin, a file that cannot be read, or no lone command to read them for."""
+    if not sent_paths(arguments):
+        return set()
+    if source is None:
+        return None
+    cwd, command = source
     words: set[str] = set()
-    for path in paths:
-        if cwd is None or path in ("", "-"):
+    for path in sent_paths(command_segments(command, fold=False)[0]):
+        if path in ("", "-"):
             return None
         try:
             with open(path if path.startswith("/") else f"{cwd}/{path}") as sent:
@@ -512,7 +522,7 @@ def sent_words(cwd: str | None, arguments: list[str]) -> set[str] | None:
 
 
 def gh_problem(
-    arguments: list[str], later: list[str], cwd: str | None = None
+    arguments: list[str], later: list[str], source: tuple[str, str] | None = None
 ) -> str | None:
     positionals, index = list[str](), 0
     while index < len(arguments):
@@ -530,7 +540,7 @@ def gh_problem(
     if positionals[:1] == ["pr"] and "merge" in positionals[1:]:
         return PLAIN_REASON
     if positionals[:1] == ["api"]:
-        sent = sent_words(cwd, arguments)
+        sent = sent_words(source, arguments)
         hidden = (
             sent is None
             or bool(sent & API_WORDS)
@@ -562,12 +572,12 @@ def effective_command(segment: list[str], tool: str = "gh") -> tuple[str, list[s
 
 
 def segment_problem(
-    segment: list[str], later: list[str], cwd: str | None = None
+    segment: list[str], later: list[str], source: tuple[str, str] | None = None
 ) -> tuple[str | None, bool]:
     name, rest = effective_command(segment)
     if name == "gh":
         return gh_problem(
-            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else [], cwd
+            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else [], source
         ), False
     if name.startswith("$") and holds_code(["gh", *rest]):
         return PLAIN_REASON, False
@@ -597,7 +607,7 @@ def merge_problem(command: str, cwd: str) -> str | None:
         problem, stdin = segment_problem(
             segment,
             list(chain.from_iterable(segments[index + 1 :])),
-            cwd if len(segments) == 1 else None,
+            (cwd, command) if len(segments) == 1 else None,
         )
         if problem:
             return f"{problem} {STEP}"

@@ -74,7 +74,7 @@ def test_a_refused_file_argument_names_the_file() -> None:
 
 def test_a_call_with_no_file_argument_reads_no_file() -> None:
     arguments = ["-X", "POST", "projects/1/issues/3/notes", "-f", "body=hi"]
-    assert merge_guard.sent_words("/nowhere", arguments) == set()
+    assert merge_guard.sent_words(None, arguments) == set()
     command = "glab api -X POST projects/1/issues/3/notes -f body=hi"
     assert gitlab_merge.glab_merge_problem(command, "/nowhere") is None
 
