@@ -475,8 +475,7 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     (root / ".gitignore").write_text(".hard-eng/\n")
     commit(root, "base")
     threads = capture_threads()
-    for name in ("ui_tokens", "ui_exempt"):
-        sys.modules.pop(name, None)
+    sys.modules.pop("ui_scale", None)
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert capture_threads() == threads
     assert reached == (

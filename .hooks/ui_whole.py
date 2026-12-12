@@ -33,12 +33,11 @@ from ui_rules import (
     UNOWNED,
     is_theme_path,
 )
+from ui_scale import DESIGN_NAME, length_px
 from ui_tokens import (
-    DESIGN_NAME,
     WEB_SUFFIXES,
     colours_in,
     has_token_reader,
-    length_px,
     token_facts,
     token_findings,
 )

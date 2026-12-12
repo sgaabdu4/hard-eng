@@ -554,7 +554,7 @@ def shoot_page(
     require_readable_document(tool, folder, session)
     if not pointer_held(folder, session):
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
-    from ui_tokens import design_scale
+    from ui_scale import design_scale
 
     findings, measured = measure_page(tool, folder, session, design_scale(root))
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))

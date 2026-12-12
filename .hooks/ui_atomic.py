@@ -457,7 +457,7 @@ def _norm(value: str) -> str:
 
 
 def _is_page_width_value(value: str) -> bool:
-    from ui_tokens import length_px
+    from ui_scale import length_px
 
     norm = _norm(value)
     if norm in WIDTH_IGNORED:
