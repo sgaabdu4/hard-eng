@@ -150,3 +150,28 @@ def test_each_exempt_kind_skips_the_checks_its_rule_sentence_names(
         check == "typed value that matches a token" and "all typed values" in sentence
     )
     assert named is exempt, sentence
+
+
+@pytest.mark.parametrize(
+    ("lead", "found"),
+    [("import 'package:pdf/widgets.dart' as pw;\n", False), ("", True)],
+    ids=["dart-pdf-builder", "dart-screen"],
+)
+def test_a_dart_pdf_builder_skips_screen_styling(
+    tmp_path: Path, lead: str, found: bool
+) -> None:
+    from test_ui_single_source import flutter_root
+
+    root = flutter_root(tmp_path, "flutter-fixed")
+    name = "app/lib/screens/report.dart"
+    (root / name).write_text(
+        lead
+        + "Object report(Object pw) {\n  return pw.Padding(padding: pw.EdgeInsets.all(28));\n}\n"
+    )
+    reindex(root)
+    try:
+        validate_whole_project(root)
+        lines = []
+    except ValueError as error:
+        lines = [line for line in str(error).splitlines() if name in line]
+    assert any("a screen sets direct styling" in line for line in lines) is found
