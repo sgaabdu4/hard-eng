@@ -40,7 +40,7 @@ Blockers: None
 Decision: an image card is found once for each whole-project scan, like `pdf_scripts`; with no `ImageResponse` in any held text it does no work.
 Decision: media in an open shadow root one level down count as content, as light-DOM media do; a canvas app is a page whose judged root has no text, whose visible media are all canvases, and whose largest canvas covers half the viewport or more. The shadow roots are read only when the root has no text.
 Decision: an alias import names any held script whose path, less its suffix or `/index`, ends with the rest after `@/` or `~/`; no `tsconfig.json` is read. A false match keeps a card judged, never the other way, because one screen importer is enough.
-Decision: the Impeller read runs in `ui_source_check`, on the head text of changed files named `AndroidManifest.xml` or `Info.plist`, or ending `.cc` or `.cpp`, and only when the file holds the setting's name.
+Decision: the Impeller read runs in `ui_source_check`, on the head text of changed files named `AndroidManifest.xml` or `Info.plist`, or ending `runner/my_application.cc` or `runner/main.cpp`, the files where the Flutter page puts each opt-out, and only when the file holds the setting's name.
 Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 Hosts: N/A — no host-specific step; the checks run the same under Claude Code and Codex.
@@ -69,6 +69,20 @@ Execution: one builder in this worktree, branch `feature/ui-source-screens` from
 
 - A screen file that only image code imports by mistake loses its screen checks; it still gets typed-value checks against tokens. Recovery: revert the image-card commit.
 - A web page that draws one large canvas and no text is no longer judged for blank frames; its record says so, so the look does not read it as a pass. Recovery: revert the canvas commit.
+
+Review declined: .hooks/comments.py:715 an edit that only deletes the comment marks around an opt-out adds no line, so the manifest is not read :: an uncomment almost always edits the line that holds the setting or its marks, which adds a line; a delete-only uncomment of a multi-line block is rare, and the next edit of the file reads it.
+Review declined: .hooks/ui_exempt.py:141 .hooks/ui_exempt.py:167 an import example inside a template literal counts as an import :: a page that shows `next/og` import code as text is rare; the scan reads code without comments, as the PDF and email rules do.
+Review declined: .hooks/ui_exempt.py:171 .hooks/ui_exempt.py:174 a relative import names both `Card.tsx` and `Card/index.tsx`, and an alias can name a file in another app of a monorepo :: both need two held files with one stem; an extra match adds an importer, which keeps a card judged; the one way back, an image file that imports a routed page of another app, is not a real layout.
+Review declined: .hooks/ui_exempt.py:186 an index that both builds an image and re-exports the card for screens :: such an index is image code by the issue's own rule; a module that serves screens and images at once is rare, and the rule follows one import, as the issue asks.
+Review declined: .hooks/ui_flash.py:75 the page observer does not see changes inside a shadow root :: the frame log watched only the light DOM before this change; a hide inside a shadow root that leaves main blank is a rare layout, and the next light-DOM change samples it.
+Review declined: .hooks/ui_flash.py:16 a large canvas clipped to a small view counts by its whole box :: a page whose only shown media is such a canvas and that shows no text is marked as not checked, which is the safe side, never a false pass.
+Review declined: .hooks/ui_flash.py:53 text inside the same shadow root is not read :: the frame log read only light-DOM text before this change; such a page is marked as not checked, never as a pass.
+Review declined: .hooks/ui_flash.py:81 .hooks/look_facts.py:443 the frame checks still run on a page marked as a canvas app :: a blank frame that a canvas app shows while its canvas is gone is a real blank screen, so its finding stands.
+Review declined: .hooks/look_records.py:757 .hooks/look_records.py:777 tests/test_ui_flash_guards.py:162 the verdict does not give the frame checks their own unmeasured result :: the frame rules belong to the States rule, which is a test-kind rule; the measure verdict covers measured rules, a Fail already asks for a new capture, and the Pass text names the canvas app.
+Review declined: tests/test_ui_exempt_server_image.py:150 the card fixture has no box :: box and screen-styling findings read the same exempt set, which the style-prop finding proves; Tailwind box classes add a palette finding that every kind keeps.
+Review declined: .hooks/ui_whole.py:490 `file_findings` calls `exemption` again after `kinds` is built :: that call is develop's; the image code check now reuses the stripped text, and passing the kind in would change the five test callers of `file_findings`.
+Review declined: .agents/skills/codebase-design/references/ui.md:20 the PDF part text is outside this change :: #1082 part 1 is part of this issue and shipped with no rule text; the Writing Great Skills Reader found the PDF sentence wrong without it.
+Review declined: .hooks/ui_whole.py:766 the type annotation is outside this change :: pyrefly in strict mode reports the empty map in a changed file, and AGENTS.md repairs every code finding in its own commit.
 
 ## ux_reference
 
