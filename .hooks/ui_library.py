@@ -64,6 +64,7 @@ KOTLIN_PART = re.compile(
     r"fun[ \t]+(?:<[^<>\n]*>[ \t]+)?(?P<name>[A-Z]\w*)[ \t]*\(",
     re.MULTILINE,
 )
+COMPONENT_NAME = re.compile(r"[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*")
 COMPOSABLE = re.compile(r"@Composable\b")
 PREVIEW = re.compile(r"@Preview\w*")
 
@@ -140,7 +141,7 @@ def part_findings(files: dict[str, str]) -> list[str]:
         f"UI library: {len(names)} library files hold a part named {part} ({', '.join(names)}). Merge them into one part or rename one"
         for language in sorted(by_language)
         for part, names in sorted(by_language[language].items())
-        if len(names) > 1
+        if len(names) > 1 and COMPONENT_NAME.fullmatch(part)
     ]
     for language, parts in sorted(by_language.items()):
         found += _role_findings(language, parts, files)
