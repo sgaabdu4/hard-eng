@@ -537,14 +537,6 @@ def step_session(steps: list[str]) -> str:
     return ""
 
 
-def step_verb(steps: list[str]) -> str:
-    """The first word of a step after its `--session NAME` flag."""
-    rest = list(steps)
-    while rest and (rest[0].startswith("--session=") or rest[0] == "--session"):
-        rest = rest[2:] if rest[0] == "--session" else rest[1:]
-    return rest[0] if rest else ""
-
-
 def limit_sessions(tool: str, folder: Path, session: str) -> None:
     """Refuse a session name that is not open yet when this checkout already holds the most it may, so a job that never closes cannot pile up browsers."""
     done = subprocess.run(
@@ -581,10 +573,11 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
 def run_tool(
     tool: str, folder: Path, session: str, *arguments: str, text: str | None = None
 ) -> subprocess.CompletedProcess[str]:
+    space = checkout_space(folder, session)
     done = subprocess.run(
         [tool, "--session", session, *arguments],
         cwd=folder,
-        env=checkout_space(folder, session),
+        env=space,
         input=text,
         capture_output=True,
         text=True,
@@ -593,17 +586,17 @@ def run_tool(
         timeout=STEP_TIMEOUT,
     )
     if arguments[:1] == ("close",):
-        closed(tool, folder, session)
+        closed(tool, folder, session, space)
     return done
 
 
-def closed(tool: str, folder: Path, session: str) -> None:
+def closed(tool: str, folder: Path, session: str, space: dict[str, str]) -> None:
     """A closed session leaves no init scripts and no pointer note; the checkout's last one leaves no namespace folder."""
     from browser_engine import drop_namespace
 
     if SESSION_NAME.fullmatch(session):
         forget_session(folder, session)
-    drop_namespace(tool, folder, checkout_space(folder, session))
+    drop_namespace(tool, folder, space)
 
 
 def require(result: subprocess.CompletedProcess[str], secret: str = "") -> str:
@@ -949,18 +942,15 @@ def dispatch(root: Path, argv: list[str]) -> int:
         keep_route_scripts(folder, session, scripts)
     record_action(folder, steps)
     record_pointer(folder, steps)
-    if step_verb(steps) == "close":
+    space = checkout_space(folder, session)
+    if "close" in steps:
         done = subprocess.run(
-            [tool, *steps],
-            cwd=folder,
-            env=checkout_space(folder, session),
-            check=False,
-            timeout=STEP_TIMEOUT,
+            [tool, *steps], cwd=folder, env=space, check=False, timeout=STEP_TIMEOUT
         )
-        closed(tool, folder, session)
+        closed(tool, folder, session, space)
         return done.returncode
     os.chdir(folder)
-    os.execve(tool, [tool, *steps], checkout_space(folder, session))
+    os.execve(tool, [tool, *steps], space)
 
 
 def run(root: Path, argv: list[str]) -> int:
