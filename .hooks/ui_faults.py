@@ -1,0 +1,120 @@
+"""Page script text for the page fault rules of `browser measure`: heading and action-row gaps, stuck hidden text, long lines, edge text, nested cards and broken images. It reads the shared element pass of ui_shape."""
+
+import json
+
+FAULT_LIMITS = {"measure": 80}
+FAULT_RULES = {
+    "heading-gap": "Spacing",
+    "action-row-gap": "Spacing",
+    "edge-text": "Spacing",
+    "stuck-hidden": "States",
+    "broken-image": "States",
+    "long-line": "Craft",
+    "nested-card": "No clutter",
+}
+FAULTS_JS = r"""{
+const FX = FAULTS_JSON;
+const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading]";
+const stacked = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
+const sibling = (el, step) => { for (let n = el[step]; n; n = n[step]) if (info.has(n)) return stacked(n) ? n : null; return null; };
+const textParts = (el) => [...el.querySelectorAll("*")].filter((t) => info.has(t) && hasText(t));
+const textNodes = (el) => { const out = [], walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n); return out; };
+const lineBoxes = (el, own = false) => {
+  const rows = [], range = document.createRange();
+  for (const n of own ? [...el.childNodes].filter((k) => k.nodeType === 3) : textNodes(el)) {
+    if (!n.nodeValue.trim()) continue;
+    range.selectNodeContents(n);
+    for (const q of range.getClientRects()) {
+      if (q.width <= 0.5) continue;
+      const row = rows.find((r) => q.top < r.bottom - 1 && q.bottom > r.top + 1);
+      if (row) Object.assign(row, { left: Math.min(row.left, q.left), right: Math.max(row.right, q.right), top: Math.min(row.top, q.top), bottom: Math.max(row.bottom, q.bottom) });
+      else rows.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom });
+    }
+  }
+  return rows;
+};
+const grouped = (el) => lineBoxes(el).length >= 2 || textParts(el).length >= 2;
+for (const h of els) {
+  if (!h.matches(HEADING) || !stacked(h)) continue;
+  const up = sibling(h, "previousElementSibling"), down = sibling(h, "nextElementSibling");
+  if (!up || !down || up.matches(HEADING) || down.matches(HEADING) || !grouped(up)) continue;
+  const hb = info.get(h).b, above = hb.top - info.get(up).b.bottom, below = info.get(down).b.top - hb.bottom;
+  if (above >= -1 && below >= -1 && above <= below + 0.5) report({ rule: "heading-gap", at: gist(h), above: px1(above), below: px1(below) });
+}
+const block = (SCALE.block || [])[0];
+const lastHeading = (el) => { const t = textParts(el).pop(), h = t && t.closest(HEADING); return h && el.contains(h) ? h : null; };
+const actionRow = (el) => el.matches(CONTROLS) || (!!el.querySelector(CONTROLS) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS)));
+for (const row of els) {
+  if (!actionRow(row) || !stacked(row)) continue;
+  const up = sibling(row, "previousElementSibling"), down = sibling(row, "nextElementSibling");
+  const head = up && (up.matches(HEADING) ? up : lastHeading(up));
+  if (!head || !down || down.matches(HEADING)) continue;
+  const parts = [row, ...row.querySelectorAll(CONTROLS)].filter((c) => info.has(c) && c.matches(CONTROLS));
+  const top = Math.min(...parts.map((c) => info.get(c).b.top)), bottom = Math.max(...parts.map((c) => info.get(c).b.bottom));
+  const above = top - info.get(head).b.bottom, below = info.get(down).b.top - bottom;
+  if (above < -1 || below < -1) continue;
+  if (above >= below - 0.5 || (block !== undefined && below < block - 0.5)) report({ rule: "action-row-gap", at: gist(row), above: px1(above), below: px1(below), block: block ?? null });
+}
+const measureChars = (SCALE.measure || [])[0] || FX.measure;
+const pageWidth = document.documentElement.clientWidth;
+for (const el of els) {
+  if (!hasText(el)) continue;
+  const own = lineBoxes(el, true);
+  const side = own.some((r) => Math.abs(r.left) <= 0.5) ? "left" : own.some((r) => Math.abs(r.right - pageWidth) <= 0.5) ? "right" : "";
+  if (side) report({ rule: "edge-text", at: gist(el), side });
+  if (!el.matches("p,li,dd,blockquote") || el.closest("table,pre,code,nav," + CONTROLS)) continue;
+  const rows = lineBoxes(el);
+  const total = rows.reduce((sum, r) => sum + r.right - r.left, 0), chars = el.textContent.replace(/\s+/g, " ").trim().length;
+  if (!total || !chars) continue;
+  if (Math.max(...rows.map((r) => r.right - r.left)) * chars / total <= measureChars * 0.85) continue;
+  const counts = new Map(), range = document.createRange();
+  for (const n of textNodes(el)) for (let i = 0; i < n.nodeValue.length; i++) {
+    range.setStart(n, i);
+    range.setEnd(n, i + 1);
+    const q = range.getClientRects()[0], row = q && q.width > 0 && rows.find((r) => q.top < r.bottom - 1 && q.bottom > r.top + 1);
+    if (row) counts.set(row, (counts.get(row) || 0) + 1);
+  }
+  const longest = Math.max(0, ...counts.values());
+  if (longest > measureChars) report({ rule: "long-line", at: gist(el), chars: longest, measure: measureChars });
+}
+const NOT_CARD = CONTROLS + ",img,svg,video,canvas,picture,pre,code,hr,[role=alert],[role=status]";
+const card = memo((el) => {
+  const s = info.get(el).s;
+  if (el.matches(NOT_CARD) || !(edged(s) || s.boxShadow !== "none") || cornerPx(s, info.get(el).b).every((k) => k.px === 0)) return false;
+  const parts = textParts(el).filter((t) => !t.closest(CONTROLS));
+  return parts.length >= 2 || parts.some((t) => t.closest(HEADING));
+});
+for (const el of els) {
+  if (!card(el)) continue;
+  let outer = el.parentElement;
+  while (outer && !(info.has(outer) && card(outer))) outer = outer.parentElement;
+  if (outer) report({ rule: "nested-card", at: gist(el), outer: gist(outer) });
+}
+for (const img of document.images) {
+  if (framed.has(img) || !img.checkVisibility()) continue;
+  const src = (img.getAttribute("src") || "").trim(), set = (img.getAttribute("srcset") || "").trim();
+  const empty = !src && !set && !(img.parentElement && img.parentElement.matches("picture") && img.parentElement.querySelector("source[srcset]"));
+  const failed = !empty && img.complete && img.naturalWidth === 0 && img.naturalHeight === 0 && !/^data:image\/svg|\.svg([?#]|$)/i.test(img.currentSrc || src);
+  if (empty || failed) report({ rule: "broken-image", at: firstChars(hide(img.getAttribute("alt") || "img")), why: empty ? "no source" : "load failed" });
+}
+const main = document.querySelector("main,[role=main]") || document.body;
+const named = [];
+for (const c of document.querySelectorAll("[aria-controls]")) for (const id of c.getAttribute("aria-controls").split(/\s+/)) { const t = id && document.getElementById(id); if (t) named.push(t); }
+const veiled = (el) => el.checkVisibility() && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+const hiders = new Set();
+for (const el of main.querySelectorAll("*")) {
+  if (framed.has(el) || !hasText(el) || !veiled(el) || el.closest(CONTROLS + ",nav,dialog,[popover],[role=tooltip],[role=menu],[role=listbox]")) continue;
+  const b = el.getBoundingClientRect();
+  if (b.width <= 1 || b.height <= 1 || b.bottom <= 0 || b.top >= innerHeight || named.some((t) => t.contains(el))) continue;
+  let hider = el;
+  while (hider.parentElement && hider.parentElement !== main && veiled(hider.parentElement)) hider = hider.parentElement;
+  const twin = hider.parentElement && [...hider.parentElement.children].some((k) => k !== hider && k.tagName === hider.tagName && k.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  if (!twin && !hiders.has(hider)) { hiders.add(hider); report({ rule: "stuck-hidden", at: gist(hider) }); }
+}
+}
+"""
+
+
+def faults_script() -> str:
+    """The page fault rules of a page, after the shared element pass."""
+    return FAULTS_JS.replace("FAULTS_JSON", json.dumps(FAULT_LIMITS))
