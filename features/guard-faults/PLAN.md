@@ -37,7 +37,7 @@ Deliverables: None
 - Issue #999 problem 2, the Stop hook blocks while the agent's own check holds the lock (not done: the lock holds no owner and each open resets its time; telling this session's check apart needs a new write in `check` or a transcript reader for each host): Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md)
 - Issue #1066, a reviewer that took a task and did not hand in is blocked at Stop with the exact command: In scope — A reviewer session that took a task and did not hand in is blocked at Stop with the exact hand-in command and its review on standard input
 - Issue #1066 tests, after the hand-in the session ends and a session with no task is not affected: In scope — After the hand-in, or with no task taken, the Stop hook does not block for the review
-- Issue #1198, the widest-run test counts overlap by a 0.03 s sleep and fails under CI load: In scope — The widest-run helper counts the gates the scheduler has started and not yet collected each time it waits, so no sleep decides the count, and a scheduler that admits too many still fails
+- Issue #1198, the widest-run test counts overlap by a 0.03 s sleep and fails under CI load: In scope — The widest-run helper reads the scheduler's first batch at its wait and holds each gate of that batch until the whole batch runs, so no sleep decides how many ran at once; the version that reached develop with #1193
 
 ## Repository context
 
@@ -73,7 +73,7 @@ Hosts: the command guard runs in Claude Code and Antigravity; Codex reads only t
 - [x] Commits that the default branch holds never count, so a hotfix or a join branch counts only its own commits, and a branch with 101 commits of its own still counts 101 → `tests/test_commit_cap.py::test_released_commits_on_the_default_branch_never_count`
 - [x] A reviewer session that took a task and did not hand in is blocked at Stop with the exact hand-in command and its review on standard input → `tests/test_challenge_host.py::test_a_reviewer_that_did_not_hand_in_is_held_at_stop`
 - [x] After the hand-in, or with no task taken, the Stop hook does not block for the review → `tests/test_challenge_host.py::test_a_reviewer_that_did_not_hand_in_is_held_at_stop`
-- [x] The widest-run helper counts the gates the scheduler has started and not yet collected each time it waits, so no sleep decides the count, and a scheduler that admits too many still fails → `tests/test_gate_memory.py::test_gates_with_no_record_run_as_many_at_once_as_the_old_budget_allowed`
+- [x] The widest-run helper reads the scheduler's first batch at its wait and holds each gate of that batch until the whole batch runs, so no sleep decides how many ran at once; the version that reached develop with #1193 → `tests/test_gate_memory.py::test_gates_with_no_record_run_as_many_at_once_as_the_old_budget_allowed`
 
 ## Baseline + execution
 
