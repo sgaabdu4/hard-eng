@@ -6,6 +6,7 @@ FAULT_LIMITS = {"measure": 80}
 FAULT_RULES = {
     "heading-gap": "Spacing",
     "action-row-gap": "Spacing",
+    "touching-blocks": "Spacing",
     "edge-text": "Spacing",
     "stuck-hidden": "States",
     "broken-image": "States",
@@ -58,6 +59,30 @@ for (const row of els) {
   const above = top - info.get(head).b.bottom, below = info.get(down).b.top - bottom;
   if (above < -1 || below < -1) continue;
   if (above >= below - 0.5 || (block !== undefined && below < block - 0.5)) report({ rule: "action-row-gap", at: gist(row), above: px1(above), below: px1(below), block: block ?? null });
+}
+const GROUPS = CONTROLS + ",[role=group],[role=radiogroup],[role=toolbar],[role=tablist],[role=menu],[role=menubar],[role=listbox]";
+const hard = (el) => box.has(el) || el.matches(CONTROLS + ",img,svg,video,canvas,hr");
+const inkEdge = (el, bottom) => {
+  let edge = null;
+  for (const n of [el, ...el.querySelectorAll("*")]) {
+    if (!info.has(n) || !(hard(n) || hasText(n)) || n.closest("svg") !== null && n.tagName !== "svg") continue;
+    const v = bottom ? info.get(n).b.bottom : info.get(n).b.top, firm = hard(n);
+    if (!edge || (bottom ? v > edge.v + 0.5 : v < edge.v - 0.5) || (Math.abs(v - edge.v) <= 0.5 && firm && !edge.firm)) edge = { v, firm, el: n };
+  }
+  return edge;
+};
+const touchStep = Math.min(...SCALE.spacing.filter((v) => v > 0), Infinity);
+const bandWide = (el) => info.get(el).b.width >= document.documentElement.clientWidth - 1;
+for (const b of els) {
+  const a = sibling(b, "previousElementSibling");
+  if (!a || !stacked(b) || info.get(b).s.display.startsWith("inline") || info.get(a).s.display.startsWith("inline") || preview(b) || b.parentElement.closest(GROUPS)) continue;
+  if (a.matches("label,legend") || b.matches("label,legend") || (a.tagName === b.tagName && a.className === b.className)) continue;
+  const ab = info.get(a).b, bb = info.get(b).b;
+  if (Math.min(ab.right, bb.right) - Math.max(ab.left, bb.left) <= 1 || bb.top < ab.bottom - 0.5) continue;
+  const up = inkEdge(a, true), down = inkEdge(b, false);
+  if (!up || !down || !(up.firm || down.firm) || (bandWide(up.el) && bandWide(down.el))) continue;
+  const gap = down.v - up.v;
+  if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep - 0.5)) report({ rule: "touching-blocks", at: gist(b), above: gist(a), gap: px1(gap) });
 }
 const measureChars = (SCALE.measure || [])[0] || FX.measure;
 const pageWidth = document.documentElement.clientWidth;
