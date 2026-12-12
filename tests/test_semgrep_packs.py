@@ -1,0 +1,152 @@
+"""#1178 and #1154: the security gate reads each registry pack from a pinned commit of the public rules repository, so a commit gives the same result on every day and machine, and the gate store key stays stable."""
+
+import hashlib
+import io
+import json
+import tarfile
+import tempfile
+from pathlib import Path
+
+import gate_cache
+import pytest
+import semgrep_packs
+from hot_paths import pack_ids, semgrep_options
+
+TOP = "semgrep-rules-0123"
+FILES = {
+    f"{TOP}/python/lang/a.yaml": "rules:\n- id: a\n  pattern: eval(...)\n  message: m\n  languages: [python]\n  severity: ERROR\n",
+    f"{TOP}/python/lang/B.yml": "rules:\n- id: b\n  pattern: exec(...)\n  message: m\n  languages: [python]\n  severity: ERROR\n",
+    f"{TOP}/python/lang/a.test.yaml": "rules: []\n",
+}
+IDS = ["python.lang.a.a", "python.lang.b.b"]
+SCAN = ["uvx", "semgrep@1.187.0", "scan", "--config", "p/python", "--json", "."]
+
+
+def archive(files: dict[str, str]) -> bytes:
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as bundle:
+        for name, text in files.items():
+            body = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            bundle.addfile(info, io.BytesIO(body))
+    return data.getvalue()
+
+
+def built_rules() -> list[object]:
+    import yaml
+
+    rules = []
+    for name, rule_id in (
+        (f"{TOP}/python/lang/a.yaml", IDS[0]),
+        (f"{TOP}/python/lang/B.yml", IDS[1]),
+    ):
+        rule = yaml.safe_load(FILES[name])["rules"][0]
+        rules.append({**rule, "id": rule_id})
+    return rules
+
+
+@pytest.fixture
+def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A pin file for `p/python`, a local archive in place of GitHub, a fresh temp folder, and a registry that must not be read."""
+    rules_hash = hashlib.sha256(
+        json.dumps(built_rules(), sort_keys=True).encode()
+    ).hexdigest()
+    pins = tmp_path / "pins.json"
+    pins.write_text(
+        json.dumps(
+            {
+                "repository": "semgrep/semgrep-rules",
+                "commit": "0123",
+                "packs": {"p/python": {"sha256": rules_hash, "rules": IDS}},
+            }
+        )
+    )
+    fetched: list[str] = []
+
+    def fake_archive(repository: str, commit: str) -> bytes:
+        fetched.append(f"{repository}@{commit}")
+        return archive(FILES)
+
+    def no_registry(*_arguments: object) -> bytes:
+        raise AssertionError("the registry was read")
+
+    monkeypatch.setattr(semgrep_packs, "PINS", pins)
+    monkeypatch.setattr(semgrep_packs, "archive", fake_archive)
+    monkeypatch.setattr(gate_cache, "registry_pack", no_registry)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    (tmp_path / "temp").mkdir()
+    return fetched
+
+
+def scanned(root: Path, command: list[str]) -> list[str]:
+    return semgrep_options(
+        root, {"path": ".", "checks": []}, {"name": "scan", "role": "custom"}, command
+    )
+
+
+def config_of(command: list[str]) -> Path:
+    return Path(command[command.index("--config") + 1])
+
+
+def test_a_pinned_pack_becomes_a_local_file_with_the_pinned_hash(
+    tmp_path: Path, pinned: list[str]
+) -> None:
+    command = scanned(tmp_path, SCAN)
+    assert "p/python" not in command
+    built = json.loads(config_of(command).read_text())["rules"]
+    assert built == built_rules()
+    assert pinned == ["semgrep/semgrep-rules@0123"]
+    assert scanned(tmp_path, SCAN) == command
+    assert pinned == ["semgrep/semgrep-rules@0123"]
+
+
+def test_a_pack_whose_rules_differ_from_the_pin_fails(
+    tmp_path: Path, pinned: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = f"{TOP}/python/lang/a.yaml"
+    changed = {**FILES, name: FILES[name].replace("eval", "compile")}
+    monkeypatch.setattr(semgrep_packs, "archive", lambda *_: archive(changed))
+    with pytest.raises(
+        ValueError,
+        match="p/python at semgrep/semgrep-rules@0123 has rules that differ from the pin",
+    ):
+        scanned(tmp_path, SCAN)
+
+
+def test_an_excluded_pack_rule_is_left_out(tmp_path: Path, pinned: list[str]) -> None:
+    command = scanned(tmp_path, [*SCAN[:3], "--exclude-rule", IDS[1], *SCAN[3:]])
+    assert IDS[1] not in command
+    built = json.loads(config_of(command).read_text())["rules"]
+    assert [rule["id"] for rule in built] == [IDS[0]]
+
+
+def test_findings_from_a_pinned_pack_keep_the_registry_rule_id(
+    tmp_path: Path, pinned: list[str]
+) -> None:
+    command = scanned(tmp_path, SCAN)
+    folder = ".".join(config_of(command).parent.parts[1:])
+    report = tmp_path / "semgrep.json"
+    report.write_text(
+        json.dumps(
+            {
+                "results": [
+                    {"check_id": f"{folder}.{IDS[0]}", "path": "a.py"},
+                    {"check_id": "agents.skills.he.semgrep.own-rule", "path": "a.py"},
+                ]
+            }
+        )
+    )
+    pack_ids(command, report)
+    ids = [item["check_id"] for item in json.loads(report.read_text())["results"]]
+    assert ids == [IDS[0], "agents.skills.he.semgrep.own-rule"]
+
+
+def test_the_store_key_of_a_pinned_pack_reads_no_network(
+    tmp_path: Path, pinned: list[str]
+) -> None:
+    command = scanned(tmp_path, SCAN)
+    arguments = command[command.index("scan") + 1 :]
+    first = gate_cache.rule_material(arguments, tmp_path, "1.187.0")
+    assert first == gate_cache.rule_material(arguments, tmp_path, "1.187.0")
+    assert first[1] == {}
