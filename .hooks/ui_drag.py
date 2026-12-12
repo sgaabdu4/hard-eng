@@ -15,8 +15,10 @@ WEB_SUFFIXES = (".js", ".ts", *MARKUP_SUFFIXES)
 UI_SOURCE = (*WEB_SUFFIXES, *STYLE_SUFFIXES, ".dart", ".swift")
 TOUCH_MOVE = re.compile(r"(?i)touchmove")
 SHORTHAND = re.compile(r"\banimation\s*:\s*([^;{}\n]+)")
+KEYFRAMES = re.compile(r"@keyframes\s+([\w-]+)")
 ANIMATION_WORD = re.compile(r"[\w-]+")
-SPINNER_NAMES = frozenset(("spin", "spinner", "loader", "loading", "pulse", "ping"))
+SPINNER_PARTS = frozenset(("spin", "spinner", "loader", "loading"))
+LOOP_NAMES = frozenset(("pulse", "ping"))
 MOVE_HANDLER = re.compile(
     r"(?i)(?:\bon:?|@|v-on:|\(|['\"])(?:pointer|mouse|touch)move\b"
 )
@@ -66,7 +68,8 @@ FIELD_STEP = (
     "Keep the item compact: open its details in a panel or dialog from a small button"
 )
 MOTION = re.compile(
-    r"@keyframes|\banimation\s*:\s*(?!none\b)[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
+    r"@keyframes|\banimation\s*:\s*(?!none\b)[^;{}\n]*?(?:(?<![\w.-])\d*\.?\d+m?s\b|\bvar\(--)"
+    r"|\banimation-duration\s*:\s*(?!0m?s\b)\S"
     r"|\banimation-name\s*:\s*(?!none\b)[\w-]"
     r"|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
     r"|\.animate\(|startViewTransition|view-transition-name|<motion\.|AnimatePresence|\buseSpring\("
@@ -315,9 +318,13 @@ def _flutter_reorder(text: str) -> bool:
     return ".removeAt(" in code and ".insert(" in code and not SDK_REORDER.search(code)
 
 
+def _spinner_name(name: str) -> bool:
+    return name in LOOP_NAMES or not SPINNER_PARTS.isdisjoint(name.split("-"))
+
+
 def _spinner(part: str) -> bool:
     words = set(ANIMATION_WORD.findall(part))
-    return "infinite" in words and bool(words & SPINNER_NAMES)
+    return "infinite" in words and any(map(_spinner_name, words))
 
 
 def _animations(value: str) -> list[str]:
@@ -333,7 +340,9 @@ def _animations(value: str) -> list[str]:
 
 
 def _without_spinners(line: str) -> str:
-    """The line with an `animation:` value removed when every animation in it is a looping spinner."""
+    """The line without a spinner's `@keyframes` name, or an `animation:` value whose every animation is a looping spinner."""
+    if (frames := KEYFRAMES.search(line)) and _spinner_name(frames[1]):
+        line = line[: frames.start()] + line[frames.end() :]
     found = SHORTHAND.search(line)
     if found and all(map(_spinner, _animations(found[1]))):
         return line[: found.start()] + line[found.end() :]
