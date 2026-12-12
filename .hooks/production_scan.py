@@ -9,7 +9,7 @@ PRODUCTION_BYTES = PRODUCTION_MARK.encode()
 MANAGERS = frozenset(("npm", "pnpm", "yarn", "bun"))
 SHELLS = frozenset(("bash", "sh", "zsh"))
 TOKEN_EDGES = str.maketrans("()`;|&<>=,${}", " " * 13)
-NAME_EDGES = str.maketrans("()`;|&<>=,${}:", " " * 14)
+NAME_EDGES = str.maketrans("()`;|&<>=,${}:@", " " * 15)
 
 
 def lowered(command: str) -> str:
