@@ -457,6 +457,8 @@ def test_a_motion_line_needs_a_recording(name: str, line: str) -> None:
         ("src/Photo.tsx", '<span className="animate-spin" aria-hidden />'),
         ("src/app.css", ".spinner { animation: 1s linear infinite spin; }"),
         ("src/app.css", ".spinner { animation: spin 1s linear infinite; }"),
+        ("src/Spinner.tsx", "  animation: '1s linear infinite spin',"),
+        ("src/app.css", ".spinner { animation: 1s steps(12, end) infinite spin; }"),
         ("src/README.md", "row.animate([{ opacity: 0 }, { opacity: 1 }], 200);"),
         ("src/Photo.tsx", "// item.animate() runs on drop"),
         ("src/Photo.test.tsx", "<li onPointerMove={move}>"),
