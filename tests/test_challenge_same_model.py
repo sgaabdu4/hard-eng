@@ -119,15 +119,27 @@ def test_a_carried_same_model_review_does_not_carry_over_a_code_commit_or_a_reba
     assert challenge_carry.carried(branch, head) == {}
 
 
+@pytest.mark.parametrize(("rewrite", "carries"), [("amend", True), ("squash", False)])
 def test_a_same_model_review_does_not_carry_to_a_rewritten_history_with_a_plan_edit(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rewrite: str,
+    carries: bool,
 ) -> None:
     big(branch)
-    same_model_review(branch, tmp_path, monkeypatch)
+    (branch / "second.py").write_text("value = 4\n")
+    commit(branch, "second")
+    old = same_model_review(branch, tmp_path, monkeypatch)
     write_parts(branch, {"features/x/PLAN.md": "# Plan\n\nEvidence.\n"})
     git(branch, "add", "features/x/PLAN.md")
-    git(branch, "commit", "-q", "--amend", "--no-edit")
-    assert challenge_carry.carried(branch, git(branch, "rev-parse", "HEAD")) == {}
+    if rewrite == "squash":
+        git(branch, "reset", "-q", "--soft", "HEAD~2")
+        git(branch, "commit", "-q", "-m", "squashed")
+    else:
+        git(branch, "commit", "-q", "--amend", "--no-edit")
+    found = challenge_carry.carried(branch, git(branch, "rev-parse", "HEAD"))
+    assert (found.get("carried_from") == old) is carries
 
 
 def test_a_same_model_review_with_findings_does_not_settle_on_a_plan_decline(
