@@ -45,7 +45,8 @@ def test_already_differs_names_the_commit_and_the_restore_step(
     assert f"{WORKFLOW} already differs" in text
     assert "built from integration" in text
     assert f"commit {edited} changed it last" in text
-    assert f"git checkout {edited}^ -- {WORKFLOW}" in text
+    installed = git(target, "log", "-1", "--format=%h", f"{edited}^", "--", WORKFLOW)
+    assert f"git checkout {installed} -- {WORKFLOW}" in text
     assert "git revert" not in text
     assert "report the fault to Hard Eng" in text
     assert git(target, "status", "--porcelain") == ""
@@ -64,12 +65,8 @@ def test_an_install_that_passes_builds_no_refusal(
     assert (tmp_path / WORKFLOW).is_file()
 
 
-@pytest.mark.parametrize(
-    ("subject", "step"), [("add notes", "git rm notes.md"), ("Install Hard Eng", None)]
-)
-def test_the_restore_step_fits_the_last_commit(
-    tmp_path: Path, subject: str, step: str | None
-) -> None:
+@pytest.mark.parametrize("history", ["added", "install", "twice"])
+def test_the_restore_step_fits_the_last_commit(tmp_path: Path, history: str) -> None:
     import local_edits
 
     git(tmp_path, "init", "-q")
@@ -77,14 +74,27 @@ def test_the_restore_step_fits_the_last_commit(
     git(tmp_path, "config", "user.name", "Refusal Test")
     (tmp_path / "keep.md").write_text("base\n")
     commit(tmp_path, "base")
-    (tmp_path / "notes.md").write_text("project notes\n")
+    notes = tmp_path / "notes.md"
+    notes.write_text("Hard Eng notes\n")
     (tmp_path / "other.md").write_text("other\n")
-    edited = commit(tmp_path, subject)[:7]
+    installed = commit(
+        tmp_path, "add notes" if history == "added" else "Install Hard Eng"
+    )
+    edited = installed
+    if history == "twice":
+        for line in ("first edit\n", "second edit\n"):
+            notes.write_text(notes.read_text() + line)
+            edited = commit(tmp_path, f"project {line.strip()}")
     text = str(local_edits.differs(tmp_path, "notes.md"))
-    if step is None:
+    if history == "install":
         assert "changed it last" not in text
     else:
-        assert f"commit {edited} changed it last" in text
+        assert f"commit {edited[:7]} changed it last" in text
+        step = (
+            "git rm notes.md"
+            if history == "added"
+            else f"git checkout {installed[:7]} -- notes.md"
+        )
         assert f"`{step}`" in text
 
 
