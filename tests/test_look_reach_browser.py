@@ -310,6 +310,34 @@ def test_an_action_on_the_row_under_the_page_title_is_grouped(
         assert far["Add a visit"] is False
 
 
+META_ROW = (
+    "<div class=bar style='width:1200px;margin-top:12px'>"
+    "<div><span>12 visits</span> <span>3 today</span></div>"
+    f"<div><button style='{BUTTON}'>Add a visit</button></div></div>"
+)
+LISTED_HEAD = (
+    "<!doctype html><html lang=en><title>Listed head</title>"
+    f"{STYLE}<body><main><div style='padding:32px'>"
+    "<header><div><h1>Visits</h1><p>Every visit this week</p></div></header>"
+    f"{META_ROW}<div><p>Two updates</p></div>"
+    "<ul><li>Unit 4 visit</li><li>Unit 5 visit</li></ul>"
+    "</div></main></body>"
+)
+
+
+def test_an_action_on_the_first_row_after_the_title_block_is_grouped_above_a_list(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, _ = reach_of(tmp_path, site, browser, "listed", LISTED_HEAD)
+    assert marked == ["Add a visit"], marked
+    second = LISTED_HEAD.replace("</header>", "</header><p>Showing this week</p>")
+    in_item = LISTED_HEAD.replace(META_ROW, f"<ul><li>{META_ROW}</li></ul>")
+    for page, html in (("second", second), ("item", in_item)):
+        _, marked, far = reach_of(tmp_path, site, browser, page, html)
+        assert marked == [], marked
+        assert far["Add a visit"] is False
+
+
 def settings_page(names: tuple[str, ...], *, wrapped: bool) -> str:
     head = "<h1>Settings</h1>" + "".join(
         f"<div class=bar style='width:1200px'><span>{name}</span>"

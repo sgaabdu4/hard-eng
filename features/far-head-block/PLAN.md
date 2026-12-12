@@ -6,7 +6,7 @@ Follow-up: None — the reach measure is the only reader of the page title row; 
 
 ## Outcome + scope
 
-A control in the page head container, on the title's row or on the row directly under it with no other row between, is grouped and gets no `[far]` fact. A control further down the page, or a far switch in a settings row with no head wrapper, is still judged. Main has no title-row rule yet (develop added it for #1185), so this hotfix brings develop's title-row lines and their tests, then adds the row-below rule. Non-goals: any other reach rule, the develop line-band speed change, PRs into installed projects.
+A page action on the title's row, or on the first row directly after the title's block in a shared wrapper, is grouped and gets no `[far]` fact, whatever comes after that row. A control further down the page, a row in a list item, form, card or region, and a far switch or field, are still judged. Main has no title-row rule yet (develop added it for #1185), so this hotfix brings develop's title-row lines and their tests, then adds the row-below rule. Non-goals: any other reach rule, the develop line-band speed change, PRs into installed projects.
 Journeys: N/A — Hard Eng has no app screens; the change is the page measure that look reads.
 
 ## Sources + coverage
@@ -15,7 +15,7 @@ Sources: issue #1232, read in full; the coordinator's hotfix brief of 12 Dec, re
 Reviewer: `challenge --local`, one first round and one closing round on the delta
 Deliverables: None
 
-- Issue #1232 problem, a page action on the meta row under the title gets a `[far]` fact: In scope — an action on the row directly under the title is grouped when the head wrapper holds nothing below that row
+- Issue #1232 problem, a page action on the meta row under the title gets a `[far]` fact: In scope — an action on the first row after the title block is grouped, with the list below it in the same wrapper
 - Issue #1232 suggestion, a control further down or in a settings row is still judged: In scope — A far switch on a settings row under the title keeps its fact
 - Issue #1232 text, the action beside the title already passes: In scope — actions at the right of the title row are grouped
 
@@ -34,7 +34,8 @@ Hosts: the page measure runs the same in every host and in CI.
 
 ## Acceptance + steps
 
-- [x] Regression: an action on the row directly under the title is grouped when the head wrapper holds nothing below that row, also with a link beside the title; with a subtitle row between, it keeps its fact, and so does a far control further down → `tests/test_look_reach_browser.py::test_an_action_on_the_row_under_the_page_title_is_grouped`, fixed in `.hooks/ui_measure.py`
+- [ ] Regression: an action on the first row after the title block is grouped, with the list below it in the same wrapper; in the second row, or inside the first item of a list under the title, it keeps its fact → `tests/test_look_reach_browser.py::test_an_action_on_the_first_row_after_the_title_block_is_grouped_above_a_list`, fixed in `.hooks/ui_measure.py`
+- [x] Regression: an action on the row directly under the title is grouped, also with a link beside the title, and as an input button; with a subtitle row between, or in its own form, card or region, it keeps its fact, and so does a far control further down → `tests/test_look_reach_browser.py::test_an_action_on_the_row_under_the_page_title_is_grouped`, fixed in `.hooks/ui_measure.py`
 - [x] Regression: actions at the right of the title row are grouped; a form row and a card heading row keep their facts → `tests/test_look_reach_browser.py::test_actions_at_the_right_of_the_page_title_row_are_a_page_bar`, fixed in `.hooks/ui_measure.py`
 - [x] Regression: a hidden heading before the shown title is not the page title → `tests/test_look_reach_browser.py::test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
 - [x] Regression: A far switch on a settings row under the title keeps its fact, with the title directly in `main`, in a plain wrapper that holds the list, or in a wrapper with a single row → `tests/test_look_reach_browser.py::test_a_far_switch_on_a_settings_row_under_the_page_title_is_still_far`, fixed in `.hooks/ui_measure.py`
@@ -49,7 +50,7 @@ Execution: one builder in this worktree: the plan, then the failing tests, then 
 
 ## Risks + recovery
 
-- A head wrapper that holds a third row, such as tabs under the meta row, still leaves the meta-row action judged; the rule groups only a two-row head, so a settings list in a plain wrapper stays judged. Recovery: revert the hotfix.
+- A far plain button on the first row after a title in a shared wrapper is grouped even when that row is a content row; switches, fields, list items, forms, cards and regions stay judged. Recovery: revert the hotfix.
 
 Review declined: .hooks/ui_measure.py:762 .hooks/ui_measure.py:763 the page title search misses `role=banner` and `role=main` :: these lines are develop's #1185 lines, ported unchanged; #1232 is the row-below rule, and both roles on a page head are rare.
 Review declined: .hooks/ui_measure.py:767 a picture or chart row between the title and the meta row does not count as a row between :: a head with a picture between the title and its count row is rare; text and control rows count.
