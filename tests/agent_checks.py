@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import partial
 from itertools import repeat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from agent_actions import (
@@ -898,12 +898,13 @@ def execute(
             if options.judge
             else None,
         )
+        unread = [
+            f"never read {name}"
+            for name in (PurePosixPath(read).as_posix() for read in options.read)
+            if name not in agent.settings["read"]
+        ]
         try:
-            failures = case.judge(result) + [
-                f"never read {name}"
-                for name in options.read
-                if name not in agent.settings["read"]
-            ]
+            failures = unread or case.judge(result)
             status = "fail" if failures else "pass"
         except Ungraded as reason:
             status, failures = "blocked", [str(reason)]
@@ -967,8 +968,7 @@ def main() -> int:
         names = [case.name for case in cases]
         same = same_runs(results_root, key, names) if options.repeat == 1 else {}
         todo = [index for index, (case, _) in enumerate(runs) if case.name not in same]
-        common = SOURCE / git(SOURCE, "rev-parse", "--git-common-dir")
-        blocker = ready.blocker or quota_blocker(common, options.client)
+        blocker = ready.blocker or quota_blocker(SOURCE, options.client)
         if blocker is None:
             with ThreadPoolExecutor(max(1, min(len(cases), len(todo)))) as pool:
                 fresh = list(
