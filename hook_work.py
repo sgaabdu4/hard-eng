@@ -104,9 +104,12 @@ def unpack(repository: Path, commit: str, paths: list[str], target: Path) -> Non
         pass
     if archive.wait():
         found = commit.partition(":")[0]
-        raise ValueError(
-            f"git archive of {commit} failed in {repository}; get the commit with git -C {repository} fetch origin {found}"
+        step = (
+            f"get the commit with git -C {repository} fetch origin {found}"
+            if (repository / ".git").exists()
+            else "initialize it with git submodule update --init"
         )
+        raise ValueError(f"git archive of {commit} failed in {repository}; {step}")
 
 
 def fill_skills(source: Path, path: str, sha: str, tree: Path) -> None:
@@ -228,6 +231,24 @@ def remove_owned_files(clone: Path) -> None:
             (clone / path).unlink(missing_ok=True)
 
 
+def keep_named_skills(clone: Path, marker: bytes) -> None:
+    """Setup installs only the skills its source file names; an older file names none, and its install kept them all."""
+    try:
+        named = json.loads(marker).get("skills")
+    except (ValueError, AttributeError):
+        return
+    folder = clone / ".agents/skills"
+    if not isinstance(named, list) or not folder.is_dir():
+        return
+    for skill in folder.iterdir():
+        if skill.name in named:
+            continue
+        if skill.is_symlink():
+            skill.unlink()
+        elif skill.is_dir():
+            shutil.rmtree(skill)
+
+
 def install(clone: Path, tree: Path, keep_marker: bool = False) -> None:
     """Replace the install folders with the tree; with `keep_marker`, the case's source marker stays, as a real install holds one."""
     marker = clone / SOURCE_MARKER
@@ -241,6 +262,7 @@ def install(clone: Path, tree: Path, keep_marker: bool = False) -> None:
     if kept is not None:
         marker.parent.mkdir(exist_ok=True)
         marker.write_bytes(kept)
+        keep_named_skills(clone, kept)
     git(clone, "add", "-A")
     git(
         clone,
