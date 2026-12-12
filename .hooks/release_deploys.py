@@ -272,12 +272,27 @@ def push_only(conditions: list[str]) -> bool:
 
 
 def not_pull_request(arm: str) -> bool:
-    if "!(" in arm.replace(" ", ""):
+    if negates_event(arm.replace(" ", "")):
         return False
     if "event_name != 'pull_request'" in arm:
         return True
     _, found, event = arm.partition("event_name == '")
     return bool(found) and not event.startswith("pull_request")
+
+
+def negates_event(text: str) -> bool:
+    """Whether a `!( ... )` group holds an event test, which then no longer rules a pull request out."""
+    start = text.find("!(")
+    while start >= 0:
+        depth, end = 0, start + 1
+        for end in range(start + 1, len(text)):
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            if depth == 0:
+                break
+        if "event_name" in text[start:end]:
+            return True
+        start = text.find("!(", end)
+    return False
 
 
 def chosen(
@@ -421,6 +436,7 @@ def move_steps(where: str, release: str) -> str:
         "on the forge, on its web page or with its API, as a local push runs this check; "
         f"2. on a branch `hotfix/release-flow` from `{release}`, "
         f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
+        "add `develop` to the push branches of the Hard Eng check workflow, "
         f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
         f"and merge it into `{release}`; 3. join `{release}` into `develop` with a PR, then merge work into `develop` "
         f"and release with a PR from `develop` into `{release}`, merged with `ship --stage merge`"
