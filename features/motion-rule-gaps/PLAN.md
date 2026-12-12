@@ -35,8 +35,8 @@ Decision: a CSS variable counts as a duration in an `animation:` value (spaces i
 
 ## Acceptance + steps
 
-- [x] Logic: An animation timed by a CSS variable needs a video → `tests/test_ui_drag.py::test_a_motion_line_needs_a_recording`
-- [x] Logic: Spinner keyframes need no video → `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording`
+- [x] Regression: An animation timed by a CSS variable needs a video → `tests/test_ui_drag.py::test_a_motion_line_needs_a_recording` (fails before the fix in `.hooks/ui_drag.py`)
+- [x] Regression: Spinner keyframes need no video → `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording` (fails before the fix in `.hooks/ui_drag.py`)
 - [x] Logic: No added hook work → N/A — measured, not tested: `hook_work.py` gives one verdict line per hook entry, each "counts head <= base: yes"
 
 ## Baseline + execution
