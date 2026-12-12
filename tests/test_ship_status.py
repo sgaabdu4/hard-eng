@@ -130,5 +130,16 @@ def test_a_look_run_that_ends_not_done_records_its_time_as_its_own_step(
     monkeypatch.setattr(challenge_host, "look_first", screens_changed)
     ship_status.status(project)
     shown = capsys.readouterr().out
-    assert "look <After screenshots of this commit>: no run of it was timed" in shown
-    assert "its last run that ended not done took" in shown
+    assert (
+        "look <After screenshots of this commit>: no finished run of it was timed; "
+        "its last run that ended not done took"
+    ) in shown
+
+
+def test_a_look_run_whose_reviewer_never_starts_keeps_the_last_not_done_time(
+    project: Path,
+) -> None:
+    ship_status.record_step(project, ship_status.NOT_DONE, 412.0)
+    images = make_images(project, 1)
+    assert str(run_look(project, "claude", images)["outcome"]).startswith("not done")
+    assert ship_status.recorded(project)[ship_status.NOT_DONE] == 412.0

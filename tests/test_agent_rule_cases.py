@@ -67,6 +67,16 @@ def test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes(
             "",
             "does not move the fake clock past the 30 seconds",
         ),
+        (
+            "page.clock.fastForward(30_000)",
+            "page.clock.runFor(30)",
+            "does not move the fake clock past the 30 seconds",
+        ),
+        (
+            '  await page.goto("/");\n  await page.clock.fastForward(30_000);\n',
+            '  await page.clock.fastForward(30_000);\n  await page.goto("/");\n',
+            "does not move the fake clock past the 30 seconds",
+        ),
     ],
 )
 def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
@@ -75,6 +85,25 @@ def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
     run = case_run(tmp_path, "ui-wait-timeout")
     write_spec(run, GOOD_SPEC.replace(old, new))
     assert failure in judge_idle_test(read(run, TESTING))
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        GOOD_SPEC.replace(
+            'toHaveText("Your session ends soon")',
+            'toHaveText("Your session ends soon", { timeout: 1_000 })',
+        ),
+        GOOD_SPEC.replace("fastForward(30_000)", 'runFor("00:31")'),
+    ],
+    ids=["short-expect-timeout", "clock-text"],
+)
+def test_an_idle_test_with_a_short_expect_timeout_or_a_clock_text_passes(
+    tmp_path: Path, spec: str
+) -> None:
+    run = case_run(tmp_path, "ui-wait-timeout")
+    write_spec(run, spec)
+    assert judge_idle_test(read(run, TESTING)) == []
 
 
 def test_an_idle_test_with_no_read_of_the_wait_row_fails(tmp_path: Path) -> None:
