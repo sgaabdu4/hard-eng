@@ -47,7 +47,6 @@ from shipping import (
     load_policy,
     newest_run,
     require_open,
-    wait_for_delivered_checks,
 )
 
 GITLAB_PENDING_STATUSES = frozenset(
@@ -437,6 +436,8 @@ def _stage_gitlab_checks(
     branch: str,
     mr_iid: int,
 ) -> None:
+    from delivered_wait import wait_for_delivered_checks
+
     if stage != "delivered":
         return gitlab_checks(root, host, project, revision, policy, mr_iid=mr_iid)
     wait_for_delivered_checks(
