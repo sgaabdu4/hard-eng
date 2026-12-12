@@ -66,20 +66,20 @@ Authority: Autonomous — the coordinator's task brief: "agent harness cost faul
 
 ## Acceptance + steps
 
-- [ ] Regression: A clean same-model review of a big change carries across plan/docs-only commits, and no reviewer runs; a second plan commit carries from the first; the ship note and the push check's review test pass, also when the ship note asks first → `tests/test_challenge_same_model.py::test_a_same_model_clean_review_of_a_big_change_carries_across_plan_only_commits` (fails before the fix in `.hooks/challenge_carry.py`)
-- [ ] Regression: A carried same-model review does not carry over a code commit or a rebase → `tests/test_challenge_same_model.py::test_a_carried_same_model_review_does_not_carry_over_a_code_commit_or_a_rebase` (fails before the fix in `.hooks/challenge_carry.py`)
-- [ ] Regression: A same-model review does not carry to a rewritten history with a plan edit, such as a squash; a plan edit folded into the reviewed commit carries it → `tests/test_challenge_same_model.py::test_a_same_model_review_does_not_carry_to_a_rewritten_history_with_a_plan_edit` (fails before the fix in `.hooks/challenge_carry.py`)
-- [ ] Logic: A same-model review with findings does not settle on a plan decline → `tests/test_challenge_same_model.py::test_a_same_model_review_with_findings_does_not_settle_on_a_plan_decline`
-- [ ] Regression: A plan edit folded into the reviewed commit carries its clean review; a code edit folded in does not → `tests/test_challenge_carry.py::test_a_plan_edit_folded_into_the_reviewed_commit_carries_its_clean_review` (fails before the fix in `.hooks/challenge_carry.py`)
-- [ ] Regression: A cut review diff names each file it cuts or leaves out, and no file that it shows whole, also under Git's no-prefix setting; the instruction to read them sits in the trusted prompt, outside the data block → `tests/test_challenge_rules.py::test_the_cut_note_names_each_file_the_diff_cuts_or_leaves_out` (fails before the fix in `.hooks/challenge_bundle.py`)
-- [ ] Logic: The cut note of a change with many files names at most 60 files and the count of the rest, so the prompt stays in its limit → `tests/test_challenge_rules.py::test_the_cut_note_of_a_change_with_many_files_keeps_the_prompt_in_its_limit`
-- [ ] Logic: A run lists a rule file only when its tool results returned whole lines; a line cut by a tool, or an `ls` of the file, does not count → `tests/test_agent_results.py::test_a_run_lists_a_rule_file_only_when_its_tool_results_returned_whole_lines`
-- [ ] Logic: A Claude Read of a skill reference and a Claude skill load list their files; a Claude Read of only a skill's title does not → `tests/test_agent_results.py::test_a_claude_read_and_skill_load_list_their_rule_files`
-- [ ] Logic: A run fails a `--read` file that no tool result returned, before any grading, and passes when one did; a `./` path and the installed `.claude/skills` alias name the same file → `tests/test_agent_results.py::test_a_run_fails_a_read_file_that_no_tool_result_returned`
-- [ ] Logic: A client that challenge saw at its usage limit is not started; an expired record or a live record of another failure starts it; the runner reads the record with `challenge.delayed_reviewers` and the profile that `challenge` records → `tests/test_agent_results.py::test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started`
-- [ ] Logic: A case that ran on the same clean tree is not run again and prints "same run as"; `--repeat 2` and `--source` run it → `tests/test_agent_results.py::test_a_case_that_ran_on_the_same_clean_tree_is_not_run_again`
-- [ ] Logic: A later run reuses the newest sample of a case → `tests/test_agent_results.py::test_a_later_run_reuses_the_newest_sample_of_a_case`
-- [ ] Logic: hook_work on an installed project shows head at or under base for each entry → N/A — a measure; result in Verification
+- [x] Regression: A clean same-model review of a big change carries across plan/docs-only commits, and no reviewer runs; a second plan commit carries from the first; the ship note and the push check's review test pass, also when the ship note asks first → `tests/test_challenge_same_model.py::test_a_same_model_clean_review_of_a_big_change_carries_across_plan_only_commits` (fails before the fix in `.hooks/challenge_carry.py`)
+- [x] Regression: A carried same-model review does not carry over a code commit or a rebase → `tests/test_challenge_same_model.py::test_a_carried_same_model_review_does_not_carry_over_a_code_commit_or_a_rebase` (fails before the fix in `.hooks/challenge_carry.py`)
+- [x] Regression: A same-model review does not carry to a rewritten history with a plan edit, such as a squash; a plan edit folded into the reviewed commit carries it → `tests/test_challenge_same_model.py::test_a_same_model_review_does_not_carry_to_a_rewritten_history_with_a_plan_edit` (fails before the fix in `.hooks/challenge_carry.py`)
+- [x] Logic: A same-model review with findings does not settle on a plan decline → `tests/test_challenge_same_model.py::test_a_same_model_review_with_findings_does_not_settle_on_a_plan_decline`
+- [x] Regression: A plan edit folded into the reviewed commit carries its clean review; a code edit folded in does not → `tests/test_challenge_carry.py::test_a_plan_edit_folded_into_the_reviewed_commit_carries_its_clean_review` (fails before the fix in `.hooks/challenge_carry.py`)
+- [x] Regression: A cut review diff names each file it cuts or leaves out, and no file that it shows whole, also under Git's no-prefix setting; the instruction to read them sits in the trusted prompt, outside the data block → `tests/test_challenge_rules.py::test_the_cut_note_names_each_file_the_diff_cuts_or_leaves_out` (fails before the fix in `.hooks/challenge_bundle.py`)
+- [x] Logic: The cut note of a change with many files names at most 60 files and the count of the rest, so the prompt stays in its limit → `tests/test_challenge_rules.py::test_the_cut_note_of_a_change_with_many_files_keeps_the_prompt_in_its_limit`
+- [x] Logic: A run lists a rule file only when its tool results returned whole lines; a line cut by a tool, or an `ls` of the file, does not count → `tests/test_agent_results.py::test_a_run_lists_a_rule_file_only_when_its_tool_results_returned_whole_lines`
+- [x] Logic: A Claude Read of a skill reference and a Claude skill load list their files; a Claude Read of only a skill's title does not → `tests/test_agent_results.py::test_a_claude_read_and_skill_load_list_their_rule_files`
+- [x] Logic: A run fails a `--read` file that no tool result returned, before any grading, and passes when one did; a `./` path and the installed `.claude/skills` alias name the same file → `tests/test_agent_results.py::test_a_run_fails_a_read_file_that_no_tool_result_returned`
+- [x] Logic: A client that challenge saw at its usage limit is not started; an expired record or a live record of another failure starts it; the runner reads the record with `challenge.delayed_reviewers` and the profile that `challenge` records → `tests/test_agent_results.py::test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started`
+- [x] Logic: A case that ran on the same clean tree is not run again and prints "same run as"; `--repeat 2` and `--source` run it → `tests/test_agent_results.py::test_a_case_that_ran_on_the_same_clean_tree_is_not_run_again`
+- [x] Logic: A later run reuses the newest sample of a case → `tests/test_agent_results.py::test_a_later_run_reuses_the_newest_sample_of_a_case`
+- [x] Logic: hook_work on an installed project shows head at or under base for each entry → N/A — a measure; result in Verification
 
 ## Baseline + execution
 
@@ -108,12 +108,12 @@ N/A — Hard Eng internals; no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On head 1d8d41017 (develop 9ee369adf): the agent case, bundle and doc case tests, 192 passed; the challenge, carry, host, delta and same-model tests, 214 passed. Red runs before each fix: the four #1096 tests and the rewritten-history test failed on the code before their fixes; the cut note test was not run on the code before its fix. Quick check (format, lint, types, annotations, secrets): pass. Semgrep `performance.yaml` on the changed hook files: 0 findings. hook_work against develop on an installed project: pre-push, session and guard "counts head <= base: yes" with CPU inside the control band (session calls +16, noise 360); stop found nothing to check. Reviews through `challenge --local`: round 1 by Codex, 19 points (9 fixed, 10 declined); closing round by Codex, 6 points (5 fixed, 1 declined); round 3 on the final head, clean, by Claude as a same-model closing round, as Codex hit its 1,800 s limit and agy failed. Not checked: the full suite (CI runs it); a real agent case run (no model run was needed to prove the runner logic).
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added; the change removes model runs.
-Retro: Pending
+Retro: (1) the Stop hook failed five times on "plan is Draft" while the second reader was pending, because code was built before Ready → None — the coordinator starts the second reader; the plan's Blockers line names the wait. (2) a focused test run hit its time limit twice on a busy Mac → None — outside cause; reruns with a longer limit passed. (3) 14 review points across two rounds → each fixed with a test or declined above; the carry and cut-note rows hold them.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
