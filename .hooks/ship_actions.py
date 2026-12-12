@@ -838,9 +838,12 @@ def require_stage_options(
 
 def pass_review(shipment: Shipment) -> None:
     """Print the review line, then leave the record that `ship ready` passed for the merge hook."""
+    from ship_scope import ship_size
+
     number = int(shipment.pr_url.rsplit("/", 1)[1])
     forget_ship(shipment.root, number)
-    if note := shipping_note(shipment.root, shipment.head_sha):
+    verdict = ship_size(shipment.root)
+    if note := shipping_note(shipment.root, shipment.head_sha, verdict=verdict):
         print(note)
     record_ship(
         shipment.root,

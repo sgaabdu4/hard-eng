@@ -90,9 +90,10 @@ def shipped(root: Path, head: str) -> bool:
 
 def reviewed(root: Path, head: str) -> bool:
     from challenge import shipping_note
+    from ship_scope import ship_size
 
     try:
-        shipping_note(root, head)
+        shipping_note(root, head, verdict=ship_size(root))
     except ValueError:
         return False
     return True

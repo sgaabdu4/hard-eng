@@ -130,7 +130,8 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "ship", help="Verify PR delivery or perform guarded shipping actions"
     )
     shipping.add_argument(
-        "--plan", help="Task plan; optional only when `check` reports Size: small"
+        "--plan",
+        help="Task plan; optional only when `check` reports Size: small or that only dependency versions or pins changed",
     )
     asked = shipping.add_mutually_exclusive_group(required=True)
     asked.add_argument("--pr")
