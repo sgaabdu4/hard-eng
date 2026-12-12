@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from challenge import common_dir, delay_path, delayed_reviewers
+from challenge import common_dir, delayed_reviewers
 from models import role_config, trusted_base_ref
 
 
@@ -12,12 +12,9 @@ def quota_blocker(root: Path, client: str) -> str | None:
     """Why the client cannot run now: the live usage-limit record that `challenge` keeps for the same program and the profile it records."""
     trusted = trusted_base_ref(root)
     profiles = {client: role_config(client, "reasoning", root, trusted_ref=trusted)}
-    common = common_dir(root)
-    if client not in delayed_reviewers(common, (client,), profiles):
-        return None
-    if json.loads(delay_path(common).read_text())[client]["kind"] != "quota":
-        return None
-    return f"challenge saw {client} at its usage limit in the last 10 minutes; run the case on the other client"
+    if delayed_reviewers(common_dir(root), (client,), profiles).get(client) == "quota":
+        return f"challenge saw {client} at its usage limit in the last 10 minutes; run the case on the other client"
+    return None
 
 
 def run_key(
