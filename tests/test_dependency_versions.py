@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import change_size
 import dependency_versions
 import plans
+import project_files
 import pytest
 import ship_actions
 import tool_pins
@@ -213,6 +214,10 @@ def test_a_version_only_bump_needs_no_plan_at_push(
     git(root, "switch", "-qc", "feature")
     commit(root, "bump")
     assert push_check(runner, root, monkeypatch, base=base.strip()) == 0
+
+
+def test_the_version_read_manifests_match_the_readers() -> None:
+    assert set(dependency_versions.READERS) == project_files.VERSION_MANIFESTS
 
 
 def test_a_bump_that_drops_recorded_findings_needs_no_plan(
