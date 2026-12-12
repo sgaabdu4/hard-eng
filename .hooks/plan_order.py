@@ -40,6 +40,7 @@ MOCK_FORM = (
 )
 REWRITE = "rebuild the branch so that this commit comes first, then push it again"
 REGRESSION_ROW = "- [ ] Regression:"
+ROW_SEARCH = "-S" + REGRESSION_ROW
 REGRESSION_FORM = (
     f"that starts `{REGRESSION_ROW}` and names, each in backticks, the test as "
     "`<test path>::<test>` and each file that the fix changes"
@@ -527,7 +528,7 @@ def _late_regression(
 def _rule_date(root: Path) -> datetime | None:
     """When the Regression rule reached this checkout: the oldest commit that added its row form."""
     done = subprocess.run(
-        ["git", "log", "--format=%cI", f"-S{REGRESSION_ROW}", "--", RULE_FILE],
+        ["git", "log", "--format=%cI", ROW_SEARCH, "--", RULE_FILE],
         cwd=root,
         capture_output=True,
         text=True,
