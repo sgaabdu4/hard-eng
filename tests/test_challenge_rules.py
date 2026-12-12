@@ -315,5 +315,28 @@ def test_open_bundle_clips_oversized_diff_within_budget(
 ) -> None:
     (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
     prompt = prompt_sent(branch, tmp_path, monkeypatch)
-    assert "diff truncated" in prompt
+    assert "[diff cut at " in prompt
+    assert len(prompt.encode()) < 64_000
+
+
+def test_the_cut_note_names_each_file_the_diff_cuts_or_leaves_out(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "a_small.py").write_text("small = 1\n")
+    (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
+    (branch / "later.py").write_text("later = 1\n")
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
+    assert note.endswith(": huge.py, later.py]")
+
+
+def test_the_cut_note_of_a_change_with_many_files_keeps_the_prompt_in_its_limit(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for index in range(1000):
+        (branch / f"module_{index:04}.py").write_text(f"value = {index}\n")
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
+    assert note.count(", ") == 59
+    assert " more after them" in note
     assert len(prompt.encode()) < 64_000
