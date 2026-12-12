@@ -86,14 +86,22 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
-INSTALLED_FOLDERS = (".hooks/", ".agents/")
 
 
 def project_names(root: Path, names: list[str]) -> list[str]:
-    """Hard Eng's own tree has no source file, as its `.hooks` is source; an install drops its installed folders."""
-    if not os.path.isfile(f"{root}/{SOURCE_FILE}"):
+    """An install drops `.hooks`, which update replaces whole, and the skills its source file names; a project's own skills stay, and Hard Eng's own tree has no source file."""
+    try:
+        with open(f"{root}/{SOURCE_FILE}") as handle:
+            source = json.load(handle)
+    except (OSError, ValueError):
         return names
-    return [name for name in names if not name.startswith(INSTALLED_FOLDERS)]
+    skills = source.get("skills") if isinstance(source, dict) else None
+    installed = (".hooks/",) + tuple(
+        f".agents/skills/{skill}/"
+        for skill in (skills if isinstance(skills, list) else [])
+        if isinstance(skill, str) and skill
+    )
+    return [name for name in names if not name.startswith(installed)]
 
 
 def is_gitlab_ci() -> bool:
