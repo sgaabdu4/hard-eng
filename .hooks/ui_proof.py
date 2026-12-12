@@ -432,8 +432,9 @@ def capture_set_problem(
     *,
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
+    old: Callable[[Mapping[str, object]], bool] | None = None,
 ) -> tuple[str | None, set[str]]:
-    """Why one capture set is not a clean measured set of the head, plus its image hashes when clean."""
+    """Why one capture set is not a clean measured set of the head, plus its image hashes when clean; findings that `old` calls old, as the base capture of the screen records them, block nothing."""
     from browser import WIDTHS
     from capture_fresh import capture_current, not_current_reason
 
@@ -462,7 +463,7 @@ def capture_set_problem(
                 f"the measured capture {peer['image']} predates the latest UI edit; run `browser capture` again",
                 set(),
             )
-        if peer.get("findings"):
+        if peer.get("findings") and not (old and old(peer)):
             return (
                 f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); fix the screen and capture it again",
                 set(),
@@ -480,6 +481,7 @@ def measured_digest_problem(
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
     evidence: Path | None = None,
+    old: Callable[[Mapping[str, object]], bool] | None = None,
 ) -> str | None:
     """Each After image, by its digest, is a measured capture that counts at the head (see capture_fresh.capture_current) with no finding, and its name has a record at every width; of several sets with the same image, all that count are judged. Every image that matches no capture is named in one message. `ship` and the local check both judge through this. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
     items = browser_record_files(evidence or root)
@@ -509,6 +511,7 @@ def measured_digest_problem(
                 routes,
                 allow_dirty=allow_dirty,
                 min_mtime_ns=min_mtime_ns,
+                old=old,
             )
             if problem:
                 return problem
@@ -518,7 +521,12 @@ def measured_digest_problem(
 def measured_problem(
     root: Path, head: str, after: list[bytes], routes: Sequence[str] = ()
 ) -> str | None:
-    return measured_digest_problem(root, head, [sha256(data) for data in after], routes)
+    from plans import default_branch_point
+    from ui_regress import old_finder
+
+    old = old_finder(root, root, lambda: default_branch_point(root) or "")
+    digests = [sha256(data) for data in after]
+    return measured_digest_problem(root, head, digests, routes, old=old)
 
 
 def _committed_plan_digest(root: Path, head: str, plan: Path | None) -> tuple[str, str]:

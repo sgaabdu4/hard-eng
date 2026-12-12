@@ -3,7 +3,9 @@
 import hashlib
 import re
 from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from local_ui_proof import (
@@ -147,6 +149,7 @@ def _route_groups(
     dirty_ui: bool,
     min_mtime_ns: int,
     split: bool,
+    old: Callable[[Mapping[str, object]], bool],
 ) -> tuple[RouteGroup, ...]:
     """Each route group with the plans that name it, judged on its own, so one refusal can name every group that lacks a clean capture; a shared library change makes each listed route its own group, as the library rule needs a capture of each."""
     keys: list[tuple[str, ...]]
@@ -160,7 +163,7 @@ def _route_groups(
     groups: list[RouteGroup] = []
     for routes, name in zip(keys, capture_names(keys), strict=True):
         clean, problem = _local_browser_proof(
-            root, evidence, head, list(routes), dirty_ui, min_mtime_ns, name
+            root, evidence, head, list(routes), dirty_ui, min_mtime_ns, name, old
         )
         plans = tuple(
             plan
@@ -206,6 +209,15 @@ def ui_evidence(
             return problem
         if not plan_routes:
             return None
+    from plans import default_branch_point
+    from ui_regress import old_finder, regress_problem
+
+    point = cache(
+        lambda: (
+            merge_base(root, base_branch, head=head) or default_branch_point(root) or ""
+        )
+    )
+    old = old_finder(root, evidence, point)
     groups: tuple[RouteGroup, ...] = ()
     if not is_native(list(dict.fromkeys((*visible, *candidates))), root):
         from ui_drift import library_file, screens_problem
@@ -219,13 +231,11 @@ def ui_evidence(
             dirty_ui,
             min_mtime_ns,
             library is not None,
+            old,
         )
         if any(group.problem for group in groups):
             return UiEvidence(head, groups, saved_sign_ins=saved_sign_ins(evidence))
         routes = sorted({route for group in plan_routes.values() for route in group})
-        from plans import default_branch_point
-        from ui_regress import regress_problem
-
         screens = [(list(group.clean), group.plans) for group in groups]
         if drift := screens_problem(
             root,
@@ -234,17 +244,7 @@ def ui_evidence(
             library,
             routes if plan_routes else None,
             allow_dirty=dirty_ui,
-        ) or regress_problem(
-            root,
-            evidence,
-            screens,
-            active,
-            lambda: (
-                merge_base(root, base_branch, head=head)
-                or default_branch_point(root)
-                or ""
-            ),
-        ):
+        ) or regress_problem(root, evidence, screens, active, point):
             return UiEvidence(head, groups, drift=drift)
     scopes = [*plan_routes.values(), *(routes for _, routes in unchanged)]
     listed = [route for scope in scopes for route in scope] if all(scopes) else []
@@ -256,7 +256,7 @@ def ui_evidence(
         not groups,
         min_mtime_ns,
         lambda opened: _opened_sets_problem(
-            root, evidence, head, listed, dirty_ui, min_mtime_ns, opened
+            root, evidence, head, listed, dirty_ui, min_mtime_ns, opened, old
         ),
     )
     return UiEvidence(head, groups, look=look)

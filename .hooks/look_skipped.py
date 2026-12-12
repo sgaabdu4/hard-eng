@@ -23,13 +23,16 @@ def old_findings(
     ]
     if not flagged:
         return set()
+    from ui_regress import old_finder
+
     captures = [record for _, record in browser_record_files(root)]
     base = clean_commits(root, point, captures)
+    at_base = old_finder(root, root, lambda: point)
     old = {
         digest
         for digest in {str(record["sha256"]) for record in flagged}
         if all(
-            untouched(digest, captures, base, record)
+            untouched(digest, captures, base, record) or at_base(record)
             for record in flagged
             if str(record["sha256"]) == digest
         )

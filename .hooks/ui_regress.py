@@ -162,6 +162,22 @@ def _base_record(
     return max(found, key=lambda item: item[:2])[2] if found else None
 
 
+def old_finder(
+    root: Path, evidence: Path, point: Callable[[], str]
+) -> Callable[[Mapping[str, object]], bool]:
+    """Whether the base capture of a record's screen records each of its findings, so none of them is new and none blocks."""
+
+    def old(record: Mapping[str, object]) -> bool:
+        from ui_proof import _stem, browser_record_files, unrecorded
+
+        base = point()
+        items = browser_record_files(evidence) if base else []
+        found = base and _base_record(root, base, _stem(record), record, items)
+        return bool(found) and not unrecorded(record, cast(dict[str, object], found))
+
+    return old
+
+
 def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
     """How to take the base capture of this head capture."""
     import shlex
