@@ -65,9 +65,11 @@ const centre = (r) => [r[0] + r[2] / 2, r[1] + r[3] / 2];
 const siblings = [...list.children].filter((el) => el !== item);
 const start = box(item), from = centre(box(grip)), aim = box(to);
 const target = [aim[0] + from[0] - start[0], aim[1] + from[1] - start[1]];
-if (target[0] < 0 || target[1] < 0 || target[0] > innerWidth || target[1] > innerHeight)
-  return JSON.stringify({ offscreen: __TO__ });
 const view = scroller === document.scrollingElement ? [0, 0, innerWidth, innerHeight] : box(scroller);
+const zone = Math.min(start[3], view[3] / 3);
+if (target[0] < 0 || target[0] > innerWidth || target[1] < Math.max(0, view[1]) + zone
+  || target[1] > Math.min(innerHeight, view[1] + view[3]) - zone)
+  return JSON.stringify({ offscreen: __TO__ });
 const media = [...item.querySelectorAll("img, video, canvas")]
   .some((el) => { const r = el.getBoundingClientRect(); return r.width * r.height >= start[2] * start[3] / 2; });
 const text = item.textContent;
@@ -75,7 +77,7 @@ const log = {
   start: { item: start, head: head && box(head), list: box(list), scroll: scroller.scrollTop, view,
     overflow: list.scrollHeight > list.clientHeight + 1 || list.getBoundingClientRect().height > view[3],
     viewport: innerHeight, reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, image: media },
-  frames: [], changes: 0, native: false, order: [[...list.children].indexOf(item), -1],
+  frames: [], changes: 0, native: false, order: [[...list.children].indexOf(item), -1, [...list.children].indexOf(to)],
 };
 let pointer = null, down = false, ticking = true;
 const at = (e) => { if (e.isTrusted && (e.clientX || e.clientY)) pointer = [e.clientX, e.clientY]; };
@@ -257,6 +259,11 @@ def drag_faults(log: Log) -> list[str]:
             faults.append("the drop animates under prefers-reduced-motion: reduce")
         elif not start["reduced"] and not animated:
             faults.append("the drop jumps into place with no animation")
-    if log["order"][0] == log["order"][1]:
+    was, now, aim = log["order"]
+    if was == now:
         faults.append("the drop left the item in its old place")
+    elif aim >= 0 and now != aim:
+        faults.append(
+            f"the drop put the item at place {now}, not the target's place {aim}"
+        )
     return faults

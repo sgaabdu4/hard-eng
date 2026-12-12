@@ -810,7 +810,8 @@ def drag(root: Path, argv: list[str]) -> int:
         raise ValueError(f"no element on the open page matches {reply['missing']}")
     if "offscreen" in reply:
         raise ValueError(
-            f"the drop target {reply['offscreen']} is off screen; pick one on screen"
+            f"the drop target {reply['offscreen']} is off screen or at its edge, "
+            "where auto-scroll moves it; pick one in the middle of the screen"
         )
     start = [str(round(value)) for value in reply["from"]]
     step("mouse", "move", *start)
