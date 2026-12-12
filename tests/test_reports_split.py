@@ -84,5 +84,24 @@ def test_a_nested_gate_that_prints_root_paths_counts_its_own_lines(
     lines = ["shop/src/b.py:1-2 copies shop/src/a.py:1-2"]
     with keeping("references"):
         KEPT["references"][("freshness base",)] = (root, base)
-        shown = ordered_findings(lines, root / "shop")
+        shown = ordered_findings(lines, root / "shop", from_root=True)
     assert shown[-1] == "on lines this change adds: 1; elsewhere: 0"
+
+
+def test_a_nested_gate_path_never_matches_the_same_path_at_the_root(
+    tmp_path: Path,
+) -> None:
+    """Semgrep prints paths from the gate folder; the root's own `src/index.ts` is another file."""
+    from debt_rules import ordered_findings
+
+    root = tmp_path / "repo"
+    init(root)
+    for name in ("src/index.ts", "shop/src/index.ts"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("a\n")
+    base = commit(root, "base")
+    (root / "src/index.ts").write_text("b\n")
+    with keeping("references"):
+        KEPT["references"][("freshness base",)] = (root, base)
+        shown = ordered_findings(["src/index.ts:1 rule"], root / "shop")
+    assert shown[-1] == "on lines this change adds: 0; elsewhere: 1"
