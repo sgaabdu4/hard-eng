@@ -240,6 +240,8 @@ def sync(
     for name, content in sorted(built.items()):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(content)
+    formatter(folder)
+    split_oversized(folder)
     record.write_text(
         json.dumps(
             {
@@ -252,8 +254,7 @@ def sync(
         )
         + "\n"
     )
-    formatter(folder)
-    split_oversized(folder)
+    formatter(record)
 
 
 def main() -> None:

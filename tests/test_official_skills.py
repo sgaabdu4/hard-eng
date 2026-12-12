@@ -139,6 +139,20 @@ def test_bump_moves_the_recorded_commit_to_the_upstream_head(tmp_path: Path) -> 
     assert (folder / "references/rule.md").read_text() == "rule two\n"
 
 
+def test_a_bump_whose_rebuild_fails_keeps_the_old_pin(tmp_path: Path) -> None:
+    url, first, _ = upstream(tmp_path)
+    folder = tmp_path / "official/demo"
+    recorded = record(folder, first)
+
+    def broken(_: Path) -> None:
+        raise RuntimeError("formatter failed")
+
+    with pytest.raises(RuntimeError):
+        official_skills.sync(folder, url=url, bump=True, formatter=broken)
+
+    assert (folder / "SOURCE.json").read_text() == recorded
+
+
 def test_an_oversized_reference_splits_at_headings_the_same_way_every_time() -> None:
     limit = REFERENCE_BYTES
     fenced = "```bash\n## a shell comment, not a heading\n```\n"
