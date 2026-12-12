@@ -87,10 +87,8 @@ FINDING_RULES = {
         ("States", "blank-main frame-remount page-loading layout-shift frame-moved"),
         ("States", "blank-before-code blank-state frame-after-code"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
-        (
-            "Widths",
-            "overflow wrapped-label clipped-control clipped-chrome short-scroll-box nested-scroll cut-scroll-area clipped-box",
-        ),
+        ("Widths", "overflow wrapped-label clipped-control clipped-chrome"),
+        ("Widths", "short-scroll-box nested-scroll cut-scroll-area clipped-box"),
         ("Performance", "fetch-waterfall"),
     )
     for rule in rules.split()
