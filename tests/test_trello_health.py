@@ -270,3 +270,41 @@ def test_a_tracker_page_reads_rows_and_next_link_and_a_redirect_to_another_host_
     finally:
         server.shutdown()
         server.server_close()
+
+
+WRITES = {
+    "comment": ("c1", "note.md"),
+    "move": ("c1", "doing"),
+    "label": ("c1", "add", "bug"),
+    "upload": ("c1", "note.md"),
+    "update": ("c1", "--name", "New"),
+    "detach": ("c1", "a1"),
+    "new": ("doing", "A card"),
+    "member": ("c1", "add", "someone"),
+    "tick": ("c1", "item"),
+    "archive": ("c1", "--into", "c2"),
+}
+WORKER = "a worker reports to the coordinator"
+
+
+def test_board_writes_refuse_a_linked_worktree(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worktree = tmp_path / "worktree"
+    git(project.main, "worktree", "add", "-q", str(worktree))
+    for folder in (project.main, worktree):
+        (folder / "note.md").write_text("Done.\n")
+    monkeypatch.chdir(worktree)
+    assert set(WRITES) == set(project.mods.commands.WRITE_COMMANDS)
+    for command, arguments in WRITES.items():
+        refused = project.run(command, *arguments)
+        assert refused.code == 1
+        assert WORKER in str(refused.payload["error"]), command
+        assert "runs only in the main checkout" in str(refused.payload["error"])
+    assert project.fake.calls == []
+    dry = project.run("comment", "c1", "note.md", "--dry-run")
+    read = project.run("card", "c1")
+    assert WORKER not in dry.text
+    assert WORKER not in read.text
+    monkeypatch.chdir(project.main)
+    assert WORKER not in project.run("comment", "c1", "note.md").text
