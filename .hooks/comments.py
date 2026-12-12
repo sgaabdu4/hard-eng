@@ -821,15 +821,24 @@ def validate_rules(
     full: bool = False,
     stage: str | None = None,
 ) -> set[str]:
-    """The full check leaves changed-line findings to the whole-project pass, which holds them all, so one run lists everything."""
+    """The full check leaves changed-line findings to the whole-project pass, which holds them all, so one run lists everything; the local Complete check adds a failed UI evidence step to those findings (#944)."""
     if not full:
         validate_comments(root, base)
-    changed_names = validate_suppressions(root, base, screens, full)
     in_ci = os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI")
-    if full and screens and stage == "Complete" and not in_ci:
-        from local_ui_proof import validate_local_ui_proof
+    if not (full and screens and stage == "Complete" and not in_ci):
+        return validate_suppressions(root, base, screens, full)
+    from debt import RuleFindings
+    from local_ui_proof import local_ui_proof_problem
 
-        validate_local_ui_proof(root, base, changed_names)
+    found: list[str] = []
+    try:
+        changed_names = validate_suppressions(root, base, screens, full)
+    except RuleFindings as findings:
+        changed_names, found = findings.changed, [str(findings)]
+    if problem := local_ui_proof_problem(root, base, changed_names):
+        found.append(f"UI evidence: {problem}")
+    if found:
+        raise RuleFindings("\n".join(found), changed_names)
     return changed_names
 
 

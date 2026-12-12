@@ -255,7 +255,7 @@ def test_the_quick_check_never_runs_the_local_ui_proof(
     def record_run(*_arguments: object) -> None:
         ran.append(True)
 
-    monkeypatch.setattr(local_ui_proof, "validate_local_ui_proof", record_run)
+    monkeypatch.setattr(local_ui_proof, "local_ui_proof_problem", record_run)
     validate_rules(root, "origin/main", screens=True, full=False, stage="Complete")
     assert ran == []
     validate_rules(root, "origin/main", screens=True, full=True, stage="Complete")
