@@ -68,7 +68,7 @@ REAL_FAULTS = {
         "extra-text",
     ),
     "twenty-one-words": (
-        f"<section><h2>Feature</h2><p style='{META}'>{LONG_LINE}</p></section>",
+        f"<section><h2>Feature</h2><p style='{META};max-width:60ch'>{LONG_LINE}</p></section>",
         "extra-text",
     ),
     "icon-search-with-a-text-button": (
@@ -115,7 +115,7 @@ REAL_PATTERNS = {
 def limit_page(tmp_path: Path, body: str) -> None:
     (tmp_path / "pages/limit.html").write_text(
         "<!doctype html><html lang=en><title>Limit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
 
 

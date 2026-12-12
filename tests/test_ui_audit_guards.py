@@ -79,7 +79,7 @@ AUDIT_FAULTS = {
     "clipped-chrome": (
         (
             "<aside style='position:fixed;top:0;left:0;width:200px;height:960px;overflow:visible'>"
-            "<div style='height:880px'>Nav</div>"
+            "<div style='height:880px;padding-left:16px'>Nav</div>"
             "<button style='min-height:44px;min-width:120px;font-size:16px'>Sign out</button></aside>"
         ),
         "clipped-chrome",
@@ -105,7 +105,7 @@ def test_each_runtime_audit_guard_finds_one_fault(
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
     found = capture(browser, tmp_path, site, "audit")
     for width in WIDTHS:
@@ -117,7 +117,7 @@ def test_a_one_line_button_and_a_wrapped_text_link_pass_the_label_rule(
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style><body>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style><body>"
         "<button style='min-height:44px;min-width:44px;font-size:16px'>Save</button>"
         "<p style='width:120px'>Read the <a href='/rent'>full rent schedule for the unit</a> now.</p>"
         "</body>"
@@ -132,7 +132,7 @@ def test_a_bordered_card_link_and_a_button_with_stacked_blocks_pass_the_label_ru
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style><body>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style><body>"
         "<a href='/unit' style='display:block;width:200px;border:1px solid #333;padding:8px;color:#111'>"
         "<span style='display:block'>Unit 4B</span>"
         "<span style='display:block'>Two rooms, second floor</span></a>"
@@ -152,7 +152,7 @@ def test_sequential_fetch_waterfall_and_layout_shift_are_measured(
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / "pages/waterfall.html").write_text(
         "<!doctype html><html lang=en><title>Waterfall</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style>"
         "<body><main><h1 style='font-size:24px;font-weight:700'>Board</h1><p id='out'>Loading</p></main>"
         "<script>(async () => {"
         "for (let i = 0; i < 4; i++) {"
@@ -170,7 +170,7 @@ def test_sequential_fetch_waterfall_and_layout_shift_are_measured(
 
     (tmp_path / "pages/cls.html").write_text(
         "<!doctype html><html lang=en><title>Shift</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style>"
         "<body><div id='slot'></div>"
         "<main id='content' style='height:500px;background:#fff'>"
         "<h1 style='font-size:24px;font-weight:700;margin:0'>Summary</h1>"
@@ -249,8 +249,8 @@ def board(tmp_path: Path, name: str, script: str, buttons: str = "") -> None:
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / f"pages/{name}.html").write_text(
         "<!doctype html><html lang=en><title>Board</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style>"
-        "<body><main><h1 style='font-size:24px;font-weight:700'>Board</h1>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style>"
+        "<body><main><h1 style='font-size:24px;font-weight:700;margin:0 0 8px'>Board</h1>"
         f"{buttons}<p>Ready</p></main><script>{script}</script></body>"
     )
 
@@ -439,7 +439,7 @@ def test_the_record_holds_each_element_with_its_facts(
 ) -> None:
     (tmp_path / "pages/values.html").write_text(
         "<!doctype html><html lang=en><title>Values</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{VALUES_PAGE}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}</style><body>{VALUES_PAGE}</body>"
     )
     name = session()
     open_board(tmp_path, site, name, "values")
@@ -499,7 +499,7 @@ def test_the_record_holds_the_corner_radius_of_every_rounded_element(
 ) -> None:
     (tmp_path / "pages/radii.html").write_text(
         "<!doctype html><html lang=en><title>Radii</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style><body><main>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style><body><main>"
         "<h1 style='font-size:24px;margin:0 0 14px'>Radii</h1>"
         "<button style='min-height:44px;min-width:120px;font-size:16px;border-radius:6px'>Go</button>"
         "<p style='margin:14px 0'><span style='display:inline-block;padding:2px 8px;background:#dde;border-radius:4px;font-size:14px'>New</span></p>"
@@ -761,7 +761,7 @@ def test_display_heading_custom_select_sticky_sidebar_and_parallel_fetches_pass(
         f"<style>body{{margin:0;font:500 16px sans-serif}}{PRESS_STYLE}</style>"
         "<body><div style='display:flex;align-items:flex-start'>"
         "<aside style='position:sticky;top:0;width:120px;height:960px;overflow:visible'>"
-        "<div style='height:880px'>Nav</div>"
+        "<div style='height:880px;padding-left:16px'>Nav</div>"
         "<button style='min-height:44px;min-width:100px;font-size:16px'>Sign out</button></aside>"
         "<main style='height:1800px;padding:16px'>"
         "<h1 style='font-size:48px;font-weight:400;margin:0'>Overview</h1>"
@@ -968,7 +968,7 @@ def test_code_decides_each_kind_the_same_way_in_five_real_captures(
     (tmp_path / "DESIGN.md").write_text(KIND_TOKENS)
     (tmp_path / "pages/kinds.html").write_text(
         "<!doctype html><html lang=en><title>Kinds</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{KIND_PAGE}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}</style><body>{KIND_PAGE}</body>"
     )
     runs = []
     for _ in range(5):

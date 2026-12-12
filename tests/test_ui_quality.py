@@ -68,7 +68,7 @@ def test_each_measured_limit_finds_one_fault(
 ) -> None:
     (tmp_path / "pages/limit.html").write_text(
         "<!doctype html><html lang=en><title>Limit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
     found = capture(browser, tmp_path, site, "limit")
     for width in WIDTHS:

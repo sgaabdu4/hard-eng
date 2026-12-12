@@ -218,7 +218,7 @@ def test_a_different_ink_in_another_colour_form_still_counts_as_a_colour(
 def with_tint(tint: str) -> str:
     return screen(
         "<div><p style='margin:0;color:rgb(160, 59, 38)'>Rent due</p>"
-        f"<p style='margin:0;color:rgb(160, 59, 38);background:{tint}'>Unit 4 status</p>"
+        f"<p style='margin:0 0 8px;color:rgb(160, 59, 38);background:{tint}'>Unit 4 status</p>"
         f"{pair('#00b', 'transparent')}</div>"
     )
 
