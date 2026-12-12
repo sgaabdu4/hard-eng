@@ -11,6 +11,22 @@ from update_runner import (
 )
 
 
+def base_first_note(root: Path, revision: str) -> str | None:
+    """Ship goes on when the update PR fails only where the base fails, since only a task PR can repair the base."""
+    if update_running(root):
+        return None
+    from update_pr import base_blocked
+
+    if (blocked := base_blocked(root)) is None:
+        return None
+    url, base = blocked
+    return (
+        f"Hard Eng: newer verified revision {revision} came before this PR opened, but the update "
+        f"PR {url} fails only on checks that also fail on origin/{base}, so this PR ships first. "
+        f"After it merges, run `{UPDATE_COMMAND}`."
+    )
+
+
 def stale_error(root: Path, revision: str) -> ValueError:
     if update_running(root):
         return ValueError(
