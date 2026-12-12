@@ -127,26 +127,41 @@ def test_a_blank_main_finding_fails_the_measure_record(
     assert "blank-main" in text
 
 
-CANVAS_APP = (
-    "<!doctype html><html lang=en><title>Canvas</title><style>body{margin:0}</style>"
-    "<body><p id=splash>Loading the app</p><flutter-view><flt-glass-pane></flt-glass-pane></flutter-view>"
-    "<button id=go aria-label=Next style='position:fixed;top:0;left:0;width:48px;height:48px'></button>"
-    "<script>document.querySelector('flt-glass-pane').attachShadow({ mode: 'open' }).innerHTML = "
-    "'<canvas style=\"position:fixed;inset:0;width:100vw;height:100vh\"></canvas>'; "
-    "document.getElementById('go').onclick = () => { document.getElementById('splash').remove(); "
-    "setTimeout(() => { window.done = 1; }, 300); };</script></body>"
-)
+FULL_CANVAS = "position:fixed;inset:0;width:100vw;height:100vh"
+CANVAS_PAGES = {
+    "canvas-app": (FULL_CANVAS, "", True),
+    "small-canvas": ("width:200px;height:100px", "", False),
+    "canvas-under-text": (FULL_CANVAS, "<h1>Board</h1>", False),
+}
 
 
+def canvas_page(canvas: str, kept: str) -> str:
+    """A Flutter web page: the scene canvas sits in an open shadow root of `flt-glass-pane`, and the click removes the loading text."""
+    return (
+        f"<!doctype html><html lang=en><title>Canvas</title><style>{SPA_STYLE}</style>"
+        f"<body>{kept}<p id=splash>Loading the app</p><flutter-view><flt-glass-pane></flt-glass-pane></flutter-view>"
+        "<button id=go aria-label=Next style='position:fixed;bottom:0;right:0'></button>"
+        "<script>document.querySelector('flt-glass-pane').attachShadow({ mode: 'open' }).innerHTML = "
+        f"'<canvas style=\"{canvas}\"></canvas>'; "
+        "document.getElementById('go').onclick = () => { document.getElementById('splash').remove(); "
+        "setTimeout(() => { window.done = 1; }, 300); };</script></body>"
+    )
+
+
+@pytest.mark.parametrize("page", CANVAS_PAGES.values(), ids=CANVAS_PAGES)
 def test_a_canvas_app_is_not_blank_and_its_frame_checks_are_not_checked(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, page: tuple[str, str, bool]
 ) -> None:
     from look_facts import measured_text
+    from look_records import measure_verdict
 
-    (tmp_path / "pages/canvas.html").write_text(CANVAS_APP)
+    canvas, kept, app = page
+    (tmp_path / "pages/canvas.html").write_text(canvas_page(canvas, kept))
     assert ("blank-main", "main") not in flashes(tmp_path, site, browser, "canvas")
     record = json.loads((tmp_path / ".hard-eng/browser/state-768.json").read_text())
-    assert "not checked: canvas app" in measured_text(record["measured"])
+    assert ("not checked: canvas app" in measured_text(record["measured"])) is app
+    verdict = measure_verdict(tmp_path, str(record["commit"]), [str(record["sha256"])])
+    assert ("not checked: canvas app" in verdict[1]) is app, verdict
 
 
 HEADER = "<header><nav>Acme Rentals</nav></header>"
