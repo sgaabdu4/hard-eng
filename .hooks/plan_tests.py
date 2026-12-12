@@ -266,7 +266,12 @@ def _normalize_final_tail(tail: str) -> str:
 def _normalize_colon_row(line: str) -> str:
     for match in TEST_REFERENCE.finditer(line):
         head, rest = line[: match.start()], line[match.start() :]
-        if COLON_PROOF_PREFIX.search(head) and (span := _leading_proof_span(rest)):
+        if not (span := _leading_proof_span(rest)):
+            continue
+        sentence = head.rstrip().endswith((".", "!", "?")) and head[-1:].isspace()
+        if COLON_PROOF_PREFIX.search(head) or (
+            sentence and not rest[span[1] :].strip(" .")
+        ):
             return f"{head}<TEST_REFS>{rest[span[1] :]}"
     return line
 
