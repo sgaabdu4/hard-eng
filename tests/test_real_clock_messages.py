@@ -16,7 +16,7 @@ def test_each_testing_rule_row_a_message_cites_holds_its_topic(
 
     rules = Path(__file__).parents[1] / ".agents/skills/he/references/testing.md"
     rows = {
-        line.split("|")[1].strip(): line
+        line.split("|")[1].strip(): line.split("|")[2]
         for line in rules.read_text().splitlines()
         if line.startswith("| ")
     }
