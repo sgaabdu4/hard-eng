@@ -239,19 +239,20 @@ def plan_in(
         return held_text(root, base_sha, old_name) if base_sha else None
 
     read_before = _read_before if base_sha else None
-    changed: list[str] = []
-    added: list[str] = []
-    for item in files:
-        name = cast(str, item["filename"])
-        if item.get("status") == "removed" or not is_plan_path(Path(name)):
-            continue
-        after = held_text(root, head_sha, name)
-        if after is None or not plan_item_unchanged(item, after, read_before):
-            changed.append(name)
-            added += [name] * (item.get("status") == "added")
+    listed = [
+        (cast(str, item["filename"]), item)
+        for item in files
+        if item.get("status") != "removed"
+        and is_plan_path(Path(cast(str, item["filename"])))
+    ]
+    added = [name for name, item in listed if item.get("status") == "added"]
     if len(added) == 1:
         return added[0]
-    return changed[0] if changed else None
+    for name, item in listed:
+        after = held_text(root, head_sha, name)
+        if after is None or not plan_item_unchanged(item, after, read_before):
+            return name
+    return None
 
 
 def delivered_files(
