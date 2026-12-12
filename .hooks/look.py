@@ -798,6 +798,8 @@ def look_command(root: Path, argv: list[str]) -> int:
     keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
     point = branch_point(root, head)
     kept = kept_verdict(root, head, digests, keys)
+    if kept and rel_plan and kept.get("plan") != rel_plan:
+        kept = None
     base, covered = held_from(
         root, head, point, kept, dict(zip(digests, keys, strict=True))
     )
