@@ -19,8 +19,10 @@ from unittest.mock import Mock
 import gate_runner
 import pytest
 import ship_actions
+import shipping
 from conftest import SOURCE, add_origin, commit, hook_files, init
 from shipping import PendingCheck, Shipment, ShippingError, ShippingPolicy, git
+from test_shipping import _PR_URL, _native, _ready_fixture
 
 
 @pytest.fixture(autouse=True)
@@ -945,3 +947,24 @@ def test_snapshot_copies_imported_dart_files_for_production_sources(
         assert target.resolve() in gate_runner.production_files(s.resolve(), group)
         assert target.is_file() and not target.is_symlink()
         assert target.read_text() == "const key = 'secret';\n"
+
+
+def test_ready_names_the_worktree_that_holds_the_pr_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _ = _ready_fixture(tmp_path, monkeypatch)
+    _native(fixture.root, "switch", "-q", "main")
+    held = tmp_path / "held tree"
+    _native(fixture.root, "worktree", "add", "-q", str(held), "feature/shipping")
+    with pytest.raises(shipping.ShippingError) as refused:
+        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+    step = str(refused.value).splitlines()[0]
+    assert step.startswith("ship from the PR branch: cd ")
+    followed = subprocess.run(
+        ["sh", "-c", f"{step.split(': ', 1)[1]} && git branch --show-current"],
+        cwd=fixture.root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert followed.stdout.strip() == "feature/shipping"
