@@ -302,9 +302,8 @@ def test_board_writes_refuse_a_linked_worktree(
         assert WORKER in str(refused.payload["error"]), command
         assert "runs only in the main checkout" in str(refused.payload["error"])
     assert project.fake.calls == []
-    dry = project.run("comment", "c1", "note.md", "--dry-run")
-    read = project.run("card", "c1")
-    assert WORKER not in dry.text
-    assert WORKER not in read.text
+    project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
+    for allowed in (("comment", "1", "note.md", "--dry-run"), ("card", "1")):
+        assert project.run(*allowed).code == 0, allowed
     monkeypatch.chdir(project.main)
-    assert WORKER not in project.run("comment", "c1", "note.md").text
+    assert project.run("comment", "1", "note.md").code == 0
