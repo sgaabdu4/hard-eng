@@ -6,6 +6,10 @@ import pytest
 from conftest import git
 
 
+def note(root: Path) -> str:
+    return change_size.count_note(change_size.branch_commits(root))
+
+
 def add_commits(root: Path, count: int) -> None:
     for number in range(count):
         git(root, "commit", "--allow-empty", "-qm", f"step {number}")
@@ -16,14 +20,14 @@ def test_a_full_check_warns_from_80_commits_and_never_refuses(repository: Path) 
     git(repository, "branch", "-M", "main")
     git(repository, "switch", "-qc", "work")
     add_commits(repository, 79)
-    assert change_size.commit_note(repository) == ""
+    assert note(repository) == ""
     add_commits(repository, 1)
-    assert change_size.commit_note(repository) == (
+    assert note(repository) == (
         "Hard Eng warning: this branch has 80 commits; ship refuses a PR with more "
         "than 100 (HE-PR-COMMITS). Ship this work soon, then continue on a new branch."
     )
     add_commits(repository, 21)
-    assert change_size.commit_note(repository) == (
+    assert note(repository) == (
         "Hard Eng warning: this branch has 101 commits; ship refuses a PR with more "
         "than 100 (HE-PR-COMMITS). Move the oldest finished commits to a PR of their own "
         "and merge it first. Or join neighbour commits on the same base commit: "
@@ -32,9 +36,9 @@ def test_a_full_check_warns_from_80_commits_and_never_refuses(repository: Path) 
     )
     git(repository, "switch", "-q", "main")
     git(repository, "merge", "-q", "--ff-only", "work")
-    assert change_size.commit_note(repository) == ""
+    assert note(repository) == ""
     git(repository, "branch", "-M", "odd-name")
-    assert change_size.commit_note(repository) == ""
+    assert note(repository) == ""
 
 
 def test_pre_push_refuses_a_branch_over_the_commit_cap(
@@ -105,4 +109,4 @@ def test_the_commit_warning_counts_a_merge_commit_as_github_does(
     add_commits(repository, 1)
     git(repository, "switch", "-q", "work")
     git(repository, "merge", "-q", "--no-ff", "-m", "Merge the side branch", "side")
-    assert "this branch has 80 commits" in change_size.commit_note(repository)
+    assert "this branch has 80 commits" in note(repository)
