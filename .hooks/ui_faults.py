@@ -53,7 +53,7 @@ const nextBlock = (el) => {
   }
   return null;
 };
-const actionRow = (el) => !el.matches(FIELDS) && (el.matches(CONTROLS) || ([...el.querySelectorAll(CONTROLS)].some((c) => !c.matches(FIELDS)) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS))));
+const actionRow = (el) => !el.matches(FIELDS) && (el.matches(CONTROLS) || ([...el.querySelectorAll(CONTROLS)].some((c) => info.has(c) && !c.matches(FIELDS)) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS))));
 for (const row of els) {
   if (!actionRow(row) || !stacked(row) || preview(row)) continue;
   const up = sibling(row, "previousElementSibling"), down = nextBlock(row);
