@@ -11,7 +11,6 @@ from conftest import git
 from test_hook_work import (
     case_repository,
     hooks_repository,
-    own_temp,
     run_command,
     temp_folders,
 )
@@ -20,9 +19,9 @@ import hook_work
 
 
 def test_a_folder_of_an_ended_run_is_removed_when_the_next_run_starts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, own_temporary: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    temp = own_temp(tmp_path, monkeypatch)
+    temp = own_temporary
     ended = subprocess.Popen([sys.executable, "-c", "pass"])
     ended.wait()
     removed = temp / f"hook-work-{ended.pid}-abcd1234"
