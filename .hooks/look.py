@@ -489,7 +489,7 @@ def earlier_ends(
     pictures: list[tuple[str, str, str]],
     judged: list[str],
     frames: dict[str, dict[str, object] | None],
-    start: str = "",
+    start: str,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
     """The earlier findings that a run rechecks and the ends of the run, from one read of the capture records."""
     from look_pictures import Pictures
@@ -515,7 +515,7 @@ def review(
     unmeasured: bool = False,
     decisions: list[str] | None = None,
     point: str = "",
-    start: str = "",
+    start: str,
 ) -> dict[str, object]:
     from look_pictures import capture_records, image_inputs, key_lines, measured_of
     from look_records import image_keys, shown_line

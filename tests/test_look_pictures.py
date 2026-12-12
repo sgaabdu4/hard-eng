@@ -67,7 +67,7 @@ def next_read(project: Path, file: str, digest: str) -> tuple[bool, bool]:
     found, _ = look_records.earlier_findings(
         project, head, pairs, judged_rule_names(), {}, known
     )
-    ends = look_ends.ends_of(project, head, "", pairs, found, known)
+    ends = look_ends.ends_of(project, head, "", pairs, found, known, "")
     return bool(found), "image-1.png" in ends.closing
 
 
