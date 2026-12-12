@@ -12,12 +12,10 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from env_config_names import ENV_DIR
+from source_scan import HASH, SLASH
 
 LIVE_CHANGE_SECONDS = 600
-CODE_SUFFIXES = frozenset(
-    (".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".sh", ".bash", ".zsh")
-    + (".dart", ".rb", ".go", ".php", ".pl", ".sql")
-)
+CODE_SUFFIXES = HASH | SLASH | {".rb", ".go", ".php", ".pl", ".sql"}
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 COPIERS = frozenset(("cp", "mv", "ln", "install", "rsync"))
 PLAN_LINE = re.compile(r"(?m)^[ \t]*(?:[-*+][ \t]+)?Live data: *`?([^`;\s]+)`?(.*)$")
@@ -227,13 +225,17 @@ def _git(root: Path, *arguments: str) -> str:
 def _base(root: Path) -> str | None:
     from plans import release_references
 
-    remotes = set(_git(root, "remote").split())
+    remotes = _git(root, "remote").split()
     return next(
         (
             ref
-            for ref in release_references(root)
-            if (not remotes or ref.partition("/")[0] in remotes)
-            and _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
+            for name in release_references(root)
+            for ref in (
+                [name]
+                if not remotes or name.partition("/")[0] in remotes
+                else [f"{remote}/{name}" for remote in remotes]
+            )
+            if _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
         ),
         None,
     )
@@ -241,18 +243,21 @@ def _base(root: Path) -> str | None:
 
 def _checkout_problem(root: Path, base: str) -> str | None:
     """The checkout must hold no commit that the base lacks, no tracked edit and no untracked code file, except in plan files, where the `Live data:` line is written."""
-    from plans import plan_files
+    from plans import is_plan_path
 
     point = _git(root, "merge-base", base, "HEAD")
     if not point:
         return f"the checkout shares no history with {base}"
-    plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
-    untracked = _git(root, "ls-files", "--others", "--exclude-standard").splitlines()
+    untracked = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
     changed = [
         name
-        for name in _git(root, "diff", "--name-only", point).splitlines()
-        + [name for name in untracked if PurePosixPath(name).suffix in CODE_SUFFIXES]
-        if name not in plans
+        for name in _git(root, "diff", "-z", "--name-only", point).split("\0")
+        + [
+            name
+            for name in untracked.split("\0")
+            if PurePosixPath(name).suffix in CODE_SUFFIXES
+        ]
+        if name and not is_plan_path(Path(name))
     ]
     if changed:
         return (

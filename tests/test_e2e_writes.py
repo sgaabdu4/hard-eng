@@ -68,6 +68,38 @@ def test_a_read_call_after_a_ui_step_passes(tmp_path: Path) -> None:
     validate_whole_project(seed_repo(tmp_path, {"e2e/orders.spec.ts": READ}))
 
 
-def test_an_unchanged_journey_is_not_judged(tmp_path: Path) -> None:
+def test_a_local_check_judges_only_changed_journeys_and_ci_judges_every_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("GITLAB_CI", raising=False)
     files = {"e2e/orders.spec.ts": JOURNEY, "e2e/list.spec.ts": READ}
-    validate_whole_project(seed_repo(tmp_path, files), {"e2e/list.spec.ts"})
+    root = seed_repo(tmp_path, files)
+    validate_whole_project(root, {"e2e/list.spec.ts"})
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(ValueError, match="e2e/orders.spec.ts:5"):
+        validate_whole_project(root, {"e2e/list.spec.ts"})
+
+
+def test_a_write_after_a_block_comment_is_named_on_its_own_line(
+    tmp_path: Path,
+) -> None:
+    commented = JOURNEY.replace(
+        '  await page.goto("/orders");\n',
+        '  await page.goto("/orders");\n  /*\n   * add the order\n   */\n',
+    )
+    root = seed_repo(tmp_path, {"e2e/orders.spec.ts": commented})
+    with pytest.raises(ValueError) as caught:
+        validate_whole_project(root)
+    assert f"e2e/orders.spec.ts:8 {FOUND}" in str(caught.value)
+
+
+def test_a_test_that_only_names_playwright_in_a_string_is_not_read(
+    tmp_path: Path,
+) -> None:
+    other = JOURNEY.replace(
+        'import { expect, test } from "@playwright/test";',
+        'import { expect, test } from "bun:test";\nconst runner = "@playwright/test";',
+    )
+    validate_whole_project(seed_repo(tmp_path, {"e2e/orders.test.ts": other}))
