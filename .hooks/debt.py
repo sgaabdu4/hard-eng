@@ -137,7 +137,13 @@ def scan_unjudged(output: str) -> bool:
 
 def unjudged(root: Path, group: Group, gate: Gate, output: str) -> bool:
     """A failure that says the check itself was not made in full; it is never an old finding to keep."""
-    return scan_unjudged(output) or unrecordable_performance(root, group, gate, output)
+    from gate_times import stopped
+
+    return (
+        stopped(group, gate)
+        or scan_unjudged(output)
+        or unrecordable_performance(root, group, gate, output)
+    )
 
 
 def held(
@@ -640,7 +646,9 @@ def record(
         head,
         limit,
     )
-    if refused and head is None:
+    from gate_times import STOPPED_AT_LIMIT
+
+    if refused and (head is None or not STOPPED_AT_LIMIT.isdisjoint(refused)):
         print(
             f"These checks must pass before adoption; fix them first: {', '.join(refused)}"
         )
@@ -750,7 +758,7 @@ def written(root: Path, new: Record, left_out: Counter[str]) -> int:
 
 
 def updated_debt(root: Path, changes: dict[str, str]) -> None:
-    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`, which has no time limit."""
+    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`."""
     try:
         old = json.loads((root / SOURCE_FILE).read_text()).get("revision")
         new = json.loads(changes[SOURCE_FILE]).get("revision")
