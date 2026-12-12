@@ -30,8 +30,8 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 
 ## Acceptance + steps
 
-- [ ] In `--static`, a native Fallow gate that names a coverage file runs without that option, and one whose folder's tests gate writes the default coverage file runs as it is; a Dart Decimate gate stays left out → `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage`
-- [ ] A Fallow gate whose settings or package script name a coverage file stays left out → `tests/test_quick_check.py::test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file`
+- [x] In `--static`, a native Fallow gate that names a coverage file runs without that option, and one whose folder's tests gate writes the default coverage file runs as it is; a Dart Decimate gate stays left out → `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage`
+- [x] A Fallow gate whose settings or package script name a coverage file stays left out → `tests/test_quick_check.py::test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file`
 
 ## Baseline + execution
 
