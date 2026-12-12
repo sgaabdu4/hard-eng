@@ -87,7 +87,7 @@ const opensOf = (action, row) => {
   const pop = action.getAttribute("aria-haspopup");
   if (pop && pop !== "false") return pop === "true" ? "menu" : pop;
   const href = action.tagName === "A" ? action.getAttribute("href") : null;
-  if (href && !/^(#(?![\/!])|javascript:)/.test(href)) return href.split("?")[0];
+  if (href && !/^(#(?![\/!])|javascript:)/.test(href)) return "link";
   return ["aria-pressed", "aria-selected", "aria-current"].some((a) => action.hasAttribute(a) || row.hasAttribute(a)) ? paneBeside(row.parentElement) : null;
 };
 const panes = new Map();
