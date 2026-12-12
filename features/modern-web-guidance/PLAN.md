@@ -1,6 +1,6 @@
 # Modern Web Guidance: Chrome's guides ship as a pinned official reference, and agents read the matching local guide before they build a web UI feature
 
-Status: Complete
+Status: Ready
 
 ## Outcome + scope
 
@@ -36,7 +36,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `official_skills.py` (sync, layout, split); `.agents/skills/e2e/references/web-resilience.md` (web platform APIs and browser floor; `codebase-design/references/ui.md` routes there); `.agents/skills/he-plan/references/ux.md` (planning for existing UI, the path a feature in an existing app takes before build); `.hooks/source_pins.py` (official pins join the git source freshness check by path); `tests/test_official_skills.py`.
-Same cause: the split fault (a same-page link to a section moved to another part) can occur in every split official guide; the fix is in `split`, the one place that cuts guides; the split fix changes no Supabase file (the notice later adds one line to each). The `npx` lookups and `{ #id }` heading ids are handled in `sync` for every official folder, not per guide. Repeat failure in this checkout: the stop check refused plan lines three times (Proposal answers; the exclusion quote and Acceptance lines with no test name; a coordinator Later row with no standing quote); one cause, plan lines written before the plan check ran on them; each refused line is repaired, and the plan check now runs after each plan edit.
+Same cause: the split fault (a same-page link to a section moved to another part) can occur in every split official guide; the fix is in `split`, the one place that cuts guides; the split fix changes no Supabase file (the notice later adds one line to each). The `npx` lookups and `{ #id }` heading ids are handled in `sync` for every official folder, not per guide. Repeat failure in this checkout: the stop check refused plan lines four times (Proposal answers; the exclusion quote and Acceptance lines with no test name; a coordinator Later row with no standing quote; an open row added to a Complete plan); one cause, plan lines written before the plan check ran on them at the plan's own stage; each refused line is repaired, the plan check now runs after each plan edit at the stage the Status line names, and new work moves the Status back to Ready until its rows are ticked.
 Single source: the read-first rule lives in `web-resilience.md` (section Modern Web Guidance); `ux.md` and `ui.md` link to it and hold no copy. The pinned commit lives only in `SOURCE.json`. Searched `.agents/skills` for `developer.chrome.com/docs/modern-web-guidance`: the one link in `web-resilience.md` is replaced.
 
 ## Decisions + authorization
