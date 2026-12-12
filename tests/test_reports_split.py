@@ -105,3 +105,39 @@ def test_a_nested_gate_path_never_matches_the_same_path_at_the_root(
         KEPT["references"][("freshness base",)] = (root, base)
         shown = ordered_findings(["src/index.ts:1 rule"], root / "shop")
     assert shown[-1] == "on lines this change adds: 0; elsewhere: 1"
+
+
+def test_a_nested_jscpd_gate_with_options_first_counts_its_own_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The reader names each copy from the root also when options come before the gate's target."""
+    root = tmp_path / "repo"
+    init(root)
+    report = root / "shop/coverage/jscpd/jscpd-report.json"
+    gate = {
+        "name": "duplicates",
+        "command": ["jscpd", "--threshold", "0", "."],
+        "report": {"type": "jscpd", "path": "coverage/jscpd/jscpd-report.json"},
+    }
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "shop", "checks": [gate]}], "shared": []})
+    )
+    for name in ("shop/a.ts", "shop/b.ts"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("x\n")
+    base = commit(root, "base")
+    (root / "shop/a.ts").write_text("x\ny\nz\n")
+    report.parent.mkdir(parents=True)
+    copy = {"name": "a.ts", "start": 2, "end": 3}
+    other = {"name": "b.ts", "start": 1, "end": 1}
+    report.write_text(
+        json.dumps({"duplicates": [{"firstFile": copy, "secondFile": other}]})
+    )
+    with keeping("references"):
+        KEPT["references"][("freshness base",)] = (root, base)
+        print_findings("jscpd", gate, report, root / "shop")
+    shown = capsys.readouterr().out.splitlines()
+    assert shown == [
+        "duplicates: copied code shop/a.ts:2-3 shop/b.ts:1-1",
+        "duplicates: on lines this change adds: 1; elsewhere: 0",
+    ]
