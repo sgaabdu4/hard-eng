@@ -27,7 +27,6 @@ WAIT = timedelta(seconds=RELEASE_AGE_SECONDS)
 MAX_HOLD_DAYS = 14
 HOLD_KEYS = {"package", "version", "reason", "until"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-SERIES = re.compile(r"[^*]+\.\*")
 Fetch = Callable[[str], object]
 Stale = tuple[str, str, str]
 type Waiting = Callable[[datetime], Callable[[str], bool]]
@@ -498,11 +497,14 @@ def hold_for(stale: Stale, holds: list[JsonObject], today: date) -> JsonObject |
     )
 
 
+def is_series(version: str) -> bool:
+    prefix = version.removesuffix(".*")
+    return prefix != version and "*" not in prefix and bool(prefix.strip())
+
+
 def holds_release(version: str, target: str) -> bool:
     """A hold names one release, or a series such as `5.*` that holds each release starting `5.`."""
-    return version == target or (
-        SERIES.fullmatch(version) is not None and target.startswith(version[:-1])
-    )
+    return version == target or (is_series(version) and target.startswith(version[:-1]))
 
 
 def held(stale: Stale, holds: list[JsonObject], today: date) -> bool:
@@ -520,7 +522,7 @@ def validate_holds(holds: object, today: date | None = None) -> None:
             raise ValueError(
                 "Each hold needs a nonblank package, version, reason and until"
             )
-        if "*" in hold["version"] and not SERIES.fullmatch(hold["version"]):
+        if "*" in hold["version"] and not is_series(hold["version"]):
             raise ValueError(
                 "A hold's version names one release or a series such as 5.*"
             )
