@@ -646,10 +646,7 @@ def split_tests(block: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
     return tests
 
 
-REMOVAL = re.compile(
-    r"^\s*(?:[-*]\s+)?Removed test(?: file:\s*(.+?)|:\s*(.+?)\s*::\s*(.+?))"
-    r"\s*::\s*\S"
-)
+REMOVAL = re.compile(r"^\s*(?:[-*]\s+)?Removed test( file)?:\s*(.+?)\s*::\s*(\S.*)$")
 
 
 TEST_NAME = re.compile(
@@ -672,15 +669,21 @@ def unquoted(text: str) -> str:
 
 
 def recorded_removals(
-    added: dict[str, list[tuple[int, str]]],
+    root: Path, added: dict[str, list[tuple[int, str]]]
 ) -> set[tuple[str, str | None]]:
-    return {
-        (unquoted(match[1] or match[2]), match[3] and unquoted(match[3]))
-        for name, lines in added.items()
-        if PurePosixPath(name).name == "PLAN.md"
-        for _, text in lines
-        if (match := REMOVAL.match(text))
-    }
+    found: set[tuple[str, str | None]] = set()
+    for name, lines in added.items():
+        if PurePosixPath(name).name != "PLAN.md":
+            continue
+        for _, text in lines:
+            if match := REMOVAL.match(text):
+                path = match[2].strip("`")
+                called, _, reason = match[3].partition("::")
+                if match[1] and not os.path.lexists(root / path):
+                    found.add((path, None))
+                elif not match[1] and reason.strip():
+                    found.add((path, unquoted(called.strip())))
+    return found
 
 
 def lost_assertions(
@@ -840,11 +843,7 @@ def assertion_balance(
         if name not in skipped and is_test_path(PurePosixPath(name)):
             gained += len(assertion_lines(name, added.get(name, [])))
             blocks += [(name, b) for b in removed_blocks(removed.get(name, []))]
-    recorded = {
-        (path, called)
-        for path, called in recorded_removals(added)
-        if called or not (root / path).exists()
-    }
+    recorded = recorded_removals(root, added)
     lost = lost_assertions(blocks, (set(), set()), recorded)
     if len(lost) > gained:
         lost = lost_assertions(blocks, retired_names(root, removed), recorded)

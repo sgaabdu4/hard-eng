@@ -110,23 +110,31 @@ RETIRED = (
 )
 
 
+FILE_LINE = "Removed test file: test/a_test.dart :: the app left"
+LISTED = "- Removed test file: `test/a_test.dart` :: the app left"
+
+
 @pytest.mark.parametrize(
-    ("entry", "deleted", "passes"),
+    ("entry", "state", "passes"),
     [
-        ("- Removed test file: `test/a_test.dart` :: the app left", True, True),
-        ("Removed test file: test/a_test.dart :: the app left", False, False),
-        ("Removed test file: test/b_test.dart :: the app left", True, False),
-        ("Removed test file: test/a_test.dart ::", True, False),
+        (FILE_LINE, "deleted", True),
+        (LISTED, "deleted", True),
+        (FILE_LINE, "kept", False),
+        (LISTED, "kept", False),
+        (FILE_LINE, "dangling link", False),
+        (FILE_LINE.replace("a_test", "b_test"), "deleted", False),
+        ("Removed test file: test/a_test.dart ::", "deleted", False),
     ],
 )
 def test_a_removed_test_file_line_covers_only_a_deleted_file(
-    tmp_path: Path, entry: str, deleted: bool, passes: bool
+    tmp_path: Path, entry: str, state: str, passes: bool
 ) -> None:
     root = switch_root(tmp_path, "test/a_test.dart", RETIRED)
-    if deleted:
-        (root / "test/a_test.dart").unlink()
-    else:
+    (root / "test/a_test.dart").unlink()
+    if state == "kept":
         (root / "test/a_test.dart").write_text("void main() {}\n")
+    elif state == "dangling link":
+        (root / "test/a_test.dart").symlink_to("gone_test.dart")
     (root / "features/x").mkdir(parents=True)
     (root / "features/x/PLAN.md").write_text(f"# Plan\n\n{entry}\n")
     if passes:

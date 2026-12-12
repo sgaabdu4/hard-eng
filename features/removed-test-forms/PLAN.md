@@ -36,13 +36,14 @@ Hosts: the changed-lines check runs in every host and in CI; the failure text re
 
 ## Acceptance + steps
 
-- [x] Regression: `- Removed test file: <path> :: <reason>` for a deleted Dart test file, with a helper `expect` above the first test and a `${...}` test name, passes; the same line while the file still exists, a line for another path and a line with no reason still fail → `tests/test_comments_removals.py::test_a_removed_test_file_line_covers_only_a_deleted_file`, fixed in `.hooks/comments.py`
+- [x] Regression: `Removed test file: <path> :: <reason>`, bare or as a list item with the path in backticks, for a deleted Dart test file with a helper `expect` above the first test and a `${...}` test name, passes; both forms fail while the file still exists, and the bare form fails when a dangling link replaces the file; a line for another path and a line with no reason still fail → `tests/test_comments_removals.py::test_a_removed_test_file_line_covers_only_a_deleted_file`, fixed in `.hooks/comments.py`
 - [x] Regression: the failure text prints `test/a_test.dart :: clears "sent"`, and a `Removed test:` line built from that printed text, bare or with the name in backticks, passes → `tests/test_comments_removals.py::test_a_named_removal_keeps_quote_marks_and_the_message_prints_the_name`, fixed in `.hooks/comments.py`
 - [x] The existing backtick, wrong-name, wrong-file and no-reason rows keep their result → `tests/test_comments_removals.py::test_planned_removal_with_a_reason_allows_only_the_named_test`
 - [x] The plan-removal tests move from `tests/test_comments.py` to `tests/test_comments_removals.py`, which keeps both files under 1,000 lines, and the full-check mirror runs the new file → `tests/test_full_check_keeps_added_cases.py`
 - [x] Rule text: the Strength row of `.agents/skills/he/references/testing.md` and the failure text name the file form and say it covers only a file gone at the head → N/A — rule text; Writing Great Skills Reader pass, 4 points fixed; `tests/test_skill_links.py`, `tests/test_challenge_carry.py` and `biome ci` check it; no `tests/agent_checks.py` case reads `testing.md` or the removal forms, so a judge case would not exercise this text
-- [x] Logic: on a client branch that retires an app, the lost lines fall from 13 to 2 with the plan lines it holds; the 2 left are nameless blocks in files that still exist, and a file line for one of them does not cover it → N/A — read only, with a script in the task's scratch folder that loads this `comments.py`
-- [x] Logic: hook work reads "yes" on counts for every entry → N/A — measured with `hook_work.py --base origin/main`, recorded in Verification
+- [x] Logic: on a client branch that retires an app, the lost lines fall from 13 to 2 with the plan lines it holds, while 65 are gained; the 2 left are nameless blocks in files that still exist, and a file line for one of them does not cover it → N/A — read only, with a script in the task's scratch folder that loads this `comments.py`
+- [x] Logic: hook work reads "yes" on counts for every entry; the first `REMOVAL` pattern with two branches cost 223 more pre-push calls to compile, so one pattern reads both forms and Python splits the name from the reason → N/A — measured with `hook_work.py --base origin/main` and a count by function, recorded in Verification
+- [x] `.hooks/comments.py` stays under 1,000 lines → N/A — HE-FILE-LENGTH in `tests/test_comments_push_range.py::test_pre_push_accepts_a_test_the_branch_added_then_deleted`
 
 ## Baseline + execution
 
@@ -52,7 +53,13 @@ Execution: one builder in this worktree: the failing tests, then the fix; review
 
 ## Risks + recovery
 
-- A file line could hide lost assertions of a file that stays; the line covers a path only when that path is gone at the head. Recovery: revert the hotfix.
+- A file line could hide lost assertions of a file that stays; the line covers a path only when that path is gone at the head, a link included. Recovery: revert the hotfix.
+
+Review declined: .hooks/comments.py:966 a JavaScript test title that spans lines puts a raw newline into the failure text :: a test title with a raw newline is rare, and no plan line can hold one; the file line covers a deleted file, and the failure text already prints the code's own paths unchanged.
+Review declined: .hooks/comments.py:711 .hooks/comments.py:658 `TEST_NAME` stops at an escaped quote, so two titles that start `doesn\'t` share one name :: the name reader is unchanged from main, and the coordinator's brief keeps name parsing out of this hotfix; a longer `TEST_NAME` pattern also costs hook work at every load.
+Review declined: .hooks/comments.py:650 a test title that holds `::`, such as `formats IPv6 ::1`, cannot be written as a plan line :: main's plan line splits at the first `::` the same way; such titles are rare, and a deleted file takes the file line.
+Review declined: .agents/skills/he/references/testing.md:16 features/removed-test-forms/PLAN.md:43 no Claude or Codex judge case read the changed row :: no `tests/agent_checks.py` case reads `testing.md` or the removal forms, so a judge run would not exercise the row; the Writing Great Skills Reader read it, and the failure text that agents see is tested.
+Review declined: .hooks/env_config.py:26 .hooks/local_stack_setup.py:175 .hooks/env_config.py:328 .hooks/env_config.py:334 .hooks/env_config.py:331 .hooks/env_config.py:386 .hooks/env_config.py:251 .hooks/env_config.py:361 .hooks/local_stack_setup.py:585 .hooks/local_stack_setup.py:622 .hooks/env_config.py:511 .hooks/env_config.py:382 .hooks/env_config.py:346 .hooks/env_config.py:272 nine points on the deploy reader and the Sentry notice :: this branch does not change these files; the review compared against develop, so it read main's earlier hotfix for #1192, which features/sentry-hosted-sources/PLAN.md follows up; the closing round compares against main.
 
 ## ux_reference
 
