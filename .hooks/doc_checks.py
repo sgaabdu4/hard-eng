@@ -681,13 +681,13 @@ def installed_skills(texts: dict[str, str]) -> set[str]:
 
 
 def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]:
-    """The dead links, unreadable frontmatter and oversized files of the project's own skills: listed folders below the three skill roots that the source record does not name."""
+    """The dead links, unreadable frontmatter and oversized files of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
     folders = {
         "/".join(name.split("/")[:3])
         for name in names
         if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
     }
-    if not folders:
+    if not folders or SOURCE_FILE not in texts:
         return []
     installed = installed_skills(texts)
     own = sorted(name for name in folders if name.rsplit("/", 1)[-1] not in installed)
