@@ -146,7 +146,16 @@ def deptry_command(command: list[str]) -> list[str] | None:
 
 def _tracked_python_files(directory: Path) -> list[str]:
     result = subprocess.run(
-        [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        [
+            *GIT_LISTING,
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *(":(exclude)" + folder for folder in UNOWNED),
+        ],
         cwd=directory,
         capture_output=True,
         text=True,
