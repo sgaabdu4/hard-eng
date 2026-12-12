@@ -636,11 +636,11 @@ def scaffold_changes(
         if not replace and target.read_text() != content:
             old = previous / name if previous is not None else None
             if old is None or not old.is_file():
-                raise differs(root, name, set(changes))
+                raise differs(root, name)
             if target.read_bytes() == old.read_bytes():
                 continue
             if not name.startswith(MERGED_SKILL):
-                raise differs(root, name, set(changes))
+                raise differs(root, name)
             changes[name] = merge_local_edits(name, target, old, content)
     return changes
 
