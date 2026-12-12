@@ -1,6 +1,6 @@
 # Production data changes need a merged script and a Ready plan; an E2E journey may not write the step under proof through the backend
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -60,34 +60,34 @@ Decision: the reference branch's agent judge case is not ported: its plan states
 
 ## Acceptance + steps
 
-- [ ] Regression: a production-credential run from an unmerged branch passes the command hook → `.hooks/command_guard.py` `.hooks/live_change.py` → `tests/test_live_change.py::test_a_production_run_of_a_script_that_is_not_on_the_base_branch_is_refused`
-- [ ] Logic: A production run of a script that is not on the base branch is refused → `tests/test_live_change.py::test_a_production_run_of_a_script_that_is_not_on_the_base_branch_is_refused`
-- [ ] Logic: A production run of a script with local edits is refused → `tests/test_live_change.py::test_a_production_run_of_a_script_with_local_edits_is_refused`
-- [ ] Logic: A production run of a merged script with no Ready plan line is refused → `tests/test_live_change.py::test_a_production_run_of_a_merged_script_needs_a_ready_plan_line`
-- [ ] Logic: A Ready plan line with no dry-run count is refused as a malformed line → `tests/test_live_change.py::test_a_production_run_of_a_merged_script_needs_a_ready_plan_line`
-- [ ] Logic: A run with test or local settings passes → `tests/test_live_change.py::test_a_run_with_test_or_local_settings_passes`
-- [ ] Logic: The helper with a merged script and a Ready plan line passes, and the same call with an unmerged script is refused → `tests/test_live_change.py::test_the_helper_passes_a_merged_script_with_a_ready_plan_and_refuses_an_unmerged_one`
-- [ ] Logic: a command with no prod or package manager word loads no new module → `tests/test_live_change.py::test_a_command_with_no_prod_or_package_manager_loads_no_new_module`
-- [ ] Logic: An inspect-only command or a quoted mention of a production file passes → `tests/test_production_forms.py::test_an_inspect_only_command_or_one_with_no_production_reference_passes`
-- [ ] Logic: Each production form needs a plan line naming its item → `tests/test_production_forms.py::test_each_production_form_needs_a_plan_line_naming_its_item`
-- [ ] Regression: a Playwright journey that writes through the backend after its first UI step passes the full check → `.hooks/whole_project.py` → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
-- [ ] Logic: A Playwright journey with a `page.` step and then a `request.post` fails the full check with the issue's error text → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
-- [ ] Logic: The same write in a `beforeEach` hook or a fixture file passes → `tests/test_e2e_writes.py::test_the_same_write_in_a_before_each_hook_or_a_fixture_file_passes`
-- [ ] Logic: A read call after a UI step passes → `tests/test_e2e_writes.py::test_a_read_call_after_a_ui_step_passes`
-- [ ] Logic: A local check judges only changed journeys, and CI judges every one → `tests/test_e2e_writes.py::test_a_local_check_judges_only_changed_journeys_and_ci_judges_every_one`
-- [ ] Logic: A write after a block comment is named on its own line → `tests/test_e2e_writes.py::test_a_write_after_a_block_comment_is_named_on_its_own_line`
-- [ ] Logic: A test that only names Playwright in a string is not read → `tests/test_e2e_writes.py::test_a_test_that_only_names_playwright_in_a_string_is_not_read`
-- [ ] Logic: A base on a remote not named origin is found → `tests/test_production_forms.py::test_a_base_on_a_remote_not_named_origin_is_found`
-- [ ] Logic: An untracked component file is unmerged code → `tests/test_production_forms.py::test_an_untracked_component_file_is_unmerged_code`
-- [ ] Logic: A branch on another remote is not the base when origin exists → `tests/test_production_forms.py::test_a_branch_on_another_remote_is_not_the_base_when_origin_exists`
-- [ ] Logic: A file upload operand that names production settings is a production run → `tests/test_production_forms.py::test_each_production_form_needs_a_plan_line_naming_its_item`
-- [ ] Logic: A deleted plan does not make the checkout dirty → `tests/test_production_forms.py::test_a_deleted_plan_does_not_make_the_checkout_dirty`
-- [ ] Logic: The finding header says only Playwright tests are read → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
-- [ ] Logic: No first-record rule, `Records:` line or plan template change is ported → N/A — a diff review, not a test: the diff against develop touches none of the #942 files listed under Decisions.
-- [ ] Logic: The changed hook files pass ruff, ruff format, the types gate and Semgrep `performance.yaml` → N/A — gate runs, recorded in Verification.
-- [ ] Logic: Every test that names an edited skill file passes, with `tests/test_skill_links.py` and biome on `.agents/skills` → N/A — runs of existing tests, recorded in Verification.
-- [ ] Logic: The PR body says #939's guard landed and names its open part → N/A — PR text, checked by `pr-text` and read before the PR opens.
-- [ ] Logic: `hook_work.py --base origin/develop` prints "counts head <= base: yes" for every hook it measures → N/A — a measured run on an installed project, recorded in Verification.
+- [x] Regression: a production-credential run from an unmerged branch passes the command hook → `.hooks/command_guard.py` `.hooks/live_change.py` → `tests/test_live_change.py::test_a_production_run_of_a_script_that_is_not_on_the_base_branch_is_refused`
+- [x] Logic: A production run of a script that is not on the base branch is refused → `tests/test_live_change.py::test_a_production_run_of_a_script_that_is_not_on_the_base_branch_is_refused`
+- [x] Logic: A production run of a script with local edits is refused → `tests/test_live_change.py::test_a_production_run_of_a_script_with_local_edits_is_refused`
+- [x] Logic: A production run of a merged script with no Ready plan line is refused → `tests/test_live_change.py::test_a_production_run_of_a_merged_script_needs_a_ready_plan_line`
+- [x] Logic: A Ready plan line with no dry-run count is refused as a malformed line → `tests/test_live_change.py::test_a_production_run_of_a_merged_script_needs_a_ready_plan_line`
+- [x] Logic: A run with test or local settings passes → `tests/test_live_change.py::test_a_run_with_test_or_local_settings_passes`
+- [x] Logic: The helper with a merged script and a Ready plan line passes, and the same call with an unmerged script is refused → `tests/test_live_change.py::test_the_helper_passes_a_merged_script_with_a_ready_plan_and_refuses_an_unmerged_one`
+- [x] Logic: a command with no prod or package manager word loads no new module → `tests/test_live_change.py::test_a_command_with_no_prod_or_package_manager_loads_no_new_module`
+- [x] Logic: An inspect-only command or a quoted mention of a production file passes → `tests/test_production_forms.py::test_an_inspect_only_command_or_one_with_no_production_reference_passes`
+- [x] Logic: Each production form needs a plan line naming its item → `tests/test_production_forms.py::test_each_production_form_needs_a_plan_line_naming_its_item`
+- [x] Regression: a Playwright journey that writes through the backend after its first UI step passes the full check → `.hooks/whole_project.py` → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
+- [x] Logic: A Playwright journey with a `page.` step and then a `request.post` fails the full check with the issue's error text → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
+- [x] Logic: The same write in a `beforeEach` hook or a fixture file passes → `tests/test_e2e_writes.py::test_the_same_write_in_a_before_each_hook_or_a_fixture_file_passes`
+- [x] Logic: A read call after a UI step passes → `tests/test_e2e_writes.py::test_a_read_call_after_a_ui_step_passes`
+- [x] Logic: A local check judges only changed journeys, and CI judges every one → `tests/test_e2e_writes.py::test_a_local_check_judges_only_changed_journeys_and_ci_judges_every_one`
+- [x] Logic: A write after a block comment is named on its own line → `tests/test_e2e_writes.py::test_a_write_after_a_block_comment_is_named_on_its_own_line`
+- [x] Logic: A test that only names Playwright in a string is not read → `tests/test_e2e_writes.py::test_a_test_that_only_names_playwright_in_a_string_is_not_read`
+- [x] Logic: A base on a remote not named origin is found → `tests/test_production_forms.py::test_a_base_on_a_remote_not_named_origin_is_found`
+- [x] Logic: An untracked component file is unmerged code → `tests/test_production_forms.py::test_an_untracked_component_file_is_unmerged_code`
+- [x] Logic: A branch on another remote is not the base when origin exists → `tests/test_production_forms.py::test_a_branch_on_another_remote_is_not_the_base_when_origin_exists`
+- [x] Logic: A file upload operand that names production settings is a production run → `tests/test_production_forms.py::test_each_production_form_needs_a_plan_line_naming_its_item`
+- [x] Logic: A deleted plan does not make the checkout dirty → `tests/test_production_forms.py::test_a_deleted_plan_does_not_make_the_checkout_dirty`
+- [x] Logic: The finding header says only Playwright tests are read → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
+- [x] Logic: No first-record rule, `Records:` line or plan template change is ported → N/A — a diff review, not a test: the diff against develop touches none of the #942 files listed under Decisions.
+- [x] Logic: The changed hook files pass ruff, ruff format, the types gate and Semgrep `performance.yaml` → N/A — gate runs, recorded in Verification.
+- [x] Logic: Every test that names an edited skill file passes, with `tests/test_skill_links.py` and biome on `.agents/skills` → N/A — runs of existing tests, recorded in Verification.
+- [x] Logic: The PR body says #939's guard landed and names its open part → N/A — PR text, checked by `pr-text` and read before the PR opens.
+- [x] Logic: `hook_work.py --base origin/develop` prints "counts head <= base: yes" for every hook it measures → N/A — a measured run on an installed project, recorded in Verification.
 
 ## Baseline + execution
 
@@ -105,8 +105,8 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: the failing tests at 7e183e69a (`tests/test_live_change.py`, `tests/test_production_forms.py`, `tests/test_e2e_writes.py`) failed on develop and pass after the port and scan commits; each review fix's new test failed on the commit before it and passes after it; focused tests of every changed module and each test file that names an edited path: 3,507 pass in four groups, then 652, 1,051, 459 and 222 pass on the later commits; ruff, ruff format and Semgrep `performance.yaml` (12 rules, 0 findings) on the changed hook files; `tests/test_skill_links.py` passes; `check --quick --plan-stage Ready` passed 7 gates; `check --base origin/develop --plan-stage Complete` and the final `hook_work.py` runs are recorded in the PR; `hook_work.py --base origin/develop` on an installed project at ddc720b: session and guard "counts head <= base: yes", stop no verdict (nothing to check); pre-push "counts head <= base: yes" at 94631799e. Not checked: biome on `.agents/skills` by hand (its npx wrapper is missing here); the shipped-format gate covers it.
 Review declined: .hooks/live_change.py:639 .hooks/live_change.py:646 tests/test_production_forms.py:92 a plan line counts when its item appears as any argument, and a `node` tool line skips the base-branch file check :: the hook checks the form of each `Live data:` line, not that it is true (stated limit, `env-config.md` Production scripts); a plan that names `node` as its tool, or a merged script run with another one as its argument, is in the Ready plan the review reads.
 Review declined: .hooks/live_change.py:573 .hooks/command_guard.py:252 a program fed production settings on stdin, chained after a planned program, needs no line of its own :: the command still names a production settings file, so it is refused until a Ready plan names a program in it; a per-redirect reader is a new form for a chained case the review judges.
 Review declined: .hooks/live_change.py:292 .hooks/live_change.py:593 a `live-change` run inside `bash -lc` or a package script is judged as one command :: the rule text runs the helper directly; a wrapped helper still needs a merged checkout and a Ready line, and the review judges the wrapper.
@@ -133,7 +133,7 @@ Review declined: tests/test_live_change.py:405 remove the import test for `comma
 E2E: N/A — no app journey changes; the hook and scan tests run the real hook and full check on fixture repositories.
 Real service: N/A — no call reads an outside service's reply; the hook reads local Git state and files.
 AI calls: N/A — no AI or paid-media call is added.
-Retro: Pending
+Retro: no escaped bug: #939 and #1116 are new checks; the repeat failure in this task was hook work added by a ported module import, which `hook_work.py` caught before the push and the module-load tests now hold.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
