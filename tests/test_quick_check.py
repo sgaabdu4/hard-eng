@@ -534,3 +534,17 @@ def test_a_passing_static_check_does_not_say_the_quick_checks_passed(
     shown = capsys.readouterr().out
     assert "Hard Eng: static checks passed" in shown
     assert "quick checks passed" not in shown
+
+
+@pytest.mark.parametrize("quick", [True, False])
+def test_the_full_and_quick_checks_run_their_gates_before_they_report_a_plan_refusal(
+    runner: ModuleType, quick: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1028: a format fault shows in the same run as the plan refusal, and the run still fails."""
+    plan = runner.ROOT / "PLAN.md"
+    plan.write_text(plan.read_text().replace("Status: Complete", "Status: Draft"))
+    configure(runner.ROOT, [gate("format", "raise SystemExit(1)", role="format")])
+    assert runner.check(plan_stage="Complete", quick=quick) == 1
+    shown = capsys.readouterr()
+    assert "FAIL format" in shown.out
+    assert "PLAN.md: plan is Draft; this check requires Complete" in shown.err
