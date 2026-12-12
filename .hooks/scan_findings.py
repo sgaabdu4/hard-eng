@@ -122,7 +122,7 @@ def named_from_root(name: str, root: Path, folder: Path, scanned: list[str]) -> 
         if (folder / entry / name).is_file()
         or ((folder / entry).is_file() and Path(entry).name == name)
     ]
-    names = [str(item.relative_to(root)) for item in found]
+    names = list(dict.fromkeys(str(item.relative_to(root)) for item in found))
     return f"({' or '.join(names)})" if len(names) > 1 else "".join(names) or name
 
 
