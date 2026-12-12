@@ -97,6 +97,8 @@ def test_the_guards_read_the_file_the_tool_sends(
     cwd = str(tmp_path)
     note = "glab api -X POST projects/1/issues/3/notes --input Note.json"
     assert gitlab_merge.glab_merge_problem(note, cwd) is None
+    rest = "gh api -X POST repos/o/r/issues/3/comments --input Note.json"
+    assert merge_guard.merge_problem(rest, cwd) is None
     assert opened == [f"{cwd}/Note.json"]
     assert gitlab_merge.glab_merge_problem(f"{note} | jq .id", cwd) is None
     graphql = "gh api graphql --input query.graphql | jq .data"
@@ -107,7 +109,9 @@ def test_the_guards_read_the_file_the_tool_sends(
     assert gitlab_merge.glab_merge_problem(upload, cwd) is None
     hidden = "glab api --input projects/1/uploads -X POST projects/1/issues/3/notes"
     assert gitlab_merge.glab_merge_problem(hidden, cwd)
-    assert merge_guard.merge_problem("echo x | gh api graphql --input query.graphql", cwd)
+    assert merge_guard.merge_problem(
+        "echo x | gh api graphql --input query.graphql", cwd
+    )
 
 
 def test_the_uploads_endpoint_passes_by_its_path() -> None:
