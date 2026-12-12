@@ -48,7 +48,7 @@ Hosts: the Stop check runs in Claude Code and Codex; both transcript forms are r
 - [ ] A cited session with no transcript on this machine fails with a message that names the session and says that no transcript was found → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
 - [ ] The held line's guidance names the `(session <id>)` form → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`, in `.hooks/plan_runs.py`
 - [ ] A plan line cites a session by its ID only; an ID with any character other than letters, digits and hyphens is not looked up and fails with the not-found message → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
-- [ ] Rule text: the coordinator's worker brief gives the worker the coordinator's session ID and the person's exact words → N/A — rule text in `.agents/skills/trello-coordinator/references/run.md`; `tests/test_skill_links.py` and `biome ci` check it
+- [ ] Rule text: the coordinator's worker brief gives the worker the coordinator's session ID and the person's exact words → N/A — rule text in `.agents/skills/trello-coordinator/references/run.md`; Writing Great Skills Reader pass on it and on the `skip_cases` text, 3 points fixed; `tests/test_skill_links.py`, `tests/test_trello_coordinator.py` and `biome ci` check it
 - [ ] Logic: Stop hook work reads "counts head <= base: yes" → N/A — measured with `hook_work.py --base origin/main --entry stop`, recorded in Verification
 
 ## Baseline + execution
@@ -60,6 +60,8 @@ Execution: one builder in this worktree, branch `hotfix/cited-session-words` fro
 ## Risks + recovery
 
 - A transcript that another person's session left on a shared machine could be cited; the check reads only local files of this user, and the line still needs the person's exact words. Recovery: revert the hotfix.
+
+Review declined: .agents/skills/trello-coordinator/references/run.md:51 .hooks/plan_runs.py:58 no Claude or Codex judge case read the changed text :: no `tests/agent_checks.py` case reads `run.md` or the `skip_cases` text, so a judge run would not exercise it; the Writing Great Skills Reader read it, and the held-line text that agents see is tested.
 
 ## ux_reference
 
