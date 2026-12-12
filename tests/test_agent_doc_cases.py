@@ -107,6 +107,7 @@ QUESTION_REFERENCES = {
     "look-field-labels": "/tmp/project/.agents/skills/he-plan/references/ux.md",
     "ci-mutation-report": "/tmp/project/.agents/skills/he/references/workflow.md",
     "email-template-exemptions": "/tmp/project/.agents/skills/codebase-design/references/ui.md",
+    "deploy-verifier-revision": "/tmp/project/.agents/skills/he-ship/references/deploy.md",
 }
 
 
