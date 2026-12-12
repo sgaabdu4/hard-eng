@@ -5,7 +5,7 @@ import shlex
 from pathlib import Path
 
 import pytest
-from freshness import BUMP_HINT
+from freshness import BUMP_HINT, HOLD_HINT
 from test_freshness import PYPI, Registry, check, moves, poetry_dry_run
 
 SPLIT_LOCK = (
@@ -110,12 +110,16 @@ def test_the_uv_step_raises_each_entry_in_its_package_and_section(
         ("coverage", "7.17.2"),
         ("httpx", "0.28.1"),
     )
-    assert step.removesuffix(BUMP_HINT).endswith(
-        ". Run `uv add --package mcp-simple-tool 'anyio>=4.16.0'`, then "
-        "`uv add --package mcp-simple-tool --group dev 'pytest>=9.2.0'`, then "
-        "`uv add --package mcp --optional cli 'typer>=0.29.1'`, then "
-        "`uv add --package mcp --group dev 'coverage[toml]>=7.17.2'`, then "
-        "`uv add --package mcp 'httpx>=0.28.1'` in a separate PR first (baseline repair)."
+    assert (
+        step.removesuffix(BUMP_HINT)
+        .removesuffix(HOLD_HINT)
+        .endswith(
+            ". Run `uv add --package mcp-simple-tool 'anyio>=4.16.0'`, then "
+            "`uv add --package mcp-simple-tool --group dev 'pytest>=9.2.0'`, then "
+            "`uv add --package mcp --optional cli 'typer>=0.29.1'`, then "
+            "`uv add --package mcp --group dev 'coverage[toml]>=7.17.2'`, then "
+            "`uv add --package mcp 'httpx>=0.28.1'` in a separate PR first (baseline repair)."
+        )
     )
 
 
@@ -175,7 +179,7 @@ def test_a_stale_dependency_names_the_hold_beside_the_separate_pr(
         "demo v0.1.0\n└── httpx v0.27.0 (latest: v0.28.1)\n",
         ("httpx", "0.28.1"),
     )
-    assert step.endswith(
+    assert step.removesuffix(BUMP_HINT).endswith(
         " Or, while a release cannot be taken yet, add a hold to this freshness "
         "check's `holds` in hard-eng.gates.json: package, version (the target "
         "above), reason, and until (at most 14 days ahead)."
