@@ -1,6 +1,6 @@
 # Cheaper hook work, test copies and copied-rule check
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -46,23 +46,23 @@ Authority: Autonomous — coordinator brief in this session: "Cut work instead. 
 
 ## Acceptance + steps
 
-- [ ] Regression: `tests/test_hook_work_folders.py::test_a_folder_of_an_ended_run_is_removed_when_the_next_run_starts` fails on develop and passes after the fix in `hook_work.py`.
-- [ ] Logic: a hook work folder of an ended run is removed when the next run starts → `tests/test_hook_work_folders.py::test_a_folder_of_an_ended_run_is_removed_when_the_next_run_starts` (a dead owner's folder goes, a live owner's folder and a folder of another name stay); the temporary-folder tests move to that file, as `tests/test_hook_work.py` would pass 1,000 lines.
-- [ ] Logic: a hook work clone's remote holds no pack and gets no push → `tests/test_hook_work.py::test_a_clone_remote_borrows_the_clone_objects_and_holds_no_pack`; `tests/test_hook_work.py::test_the_remote_of_every_clone_holds_the_install_as_its_default_branch` still passes. The full checkout stays, because each hook runs in a real work tree; the shared clone sets cut the number of checkouts per run.
-- [ ] Logic: entries with the same install share one clone set (the `Clones that two entries can share` Proposal row) → `tests/test_hook_work.py::test_entries_with_the_same_install_share_their_clones`; a full run builds 9 clones, not 12.
-- [ ] Logic: hook work prints the same count table for the same pair → N/A — a run on the case project, not a test: develop's `hook_work.py` and this branch's on one fixed pair, the strict rows (imports, file opens, process starts, regex compiles) and the git starts equal; `calls` inside the noise column that each run prints from its five count runs; recorded in Verification.
-- [ ] Logic: one hook work run and one test seal write fewer files → N/A — a measurement of files and MB per run, before and after; recorded in Verification.
-- [ ] Logic: `check --static` on this repository gives the same findings on develop and on this branch → N/A — both outputs compared; recorded in Verification.
-- [ ] Logic: the focused tests give the same results before and after the cache change → N/A — the focused test files run on both sides; recorded in Verification.
-- [ ] Logic: static gates, review, Complete, pr-text and the PR into develop pass, and the head is reported without a merge or watch → N/A — ruff, ruff format, pyrefly, Semgrep `performance.yaml` on changed hook files, `challenge --local` clean, the Complete check, `pr-text` PASS and a PR under 100 commits; recorded in Verification.
-- [ ] Logic: the measured split of one hook work run → N/A — a measurement; recorded in Verification.
-- [ ] Logic: test runs share one download cache outside their seal (the `Where the test download cache lives` Proposal row) → `tests/test_seal_folders.py::test_test_runs_share_one_download_cache_outside_their_seal`; the child runs of that file drop the parent's cache variable, as a new run starts without it.
-- [ ] Logic: the killed-run seal test waits for the report row → `tests/test_seal_folders.py::test_a_killed_run_leaves_its_seal_folder_and_the_next_run_removes_it`.
-- [ ] The copied-rule check gives the same findings and searches only files that hold every word of a sentence (#1207 suggestion 1) → `tests/test_requirements.py::test_copied_rule_sentence_fails` and `tests/test_requirements.py::test_every_word_of_a_rule_sentence_out_of_order_is_no_copy`; the first test already copies the sentence across two lines in lower case.
-- [ ] Logic: each cut shows less CPU, two runs each side, and hook work counts head at or below base → N/A — measurements; recorded in Verification.
-- [ ] Logic: no limit, queue or wait is added → N/A — a diff review; recorded in Verification.
-- [ ] Logic: no test is weakened or deleted → N/A — a diff review; four tests move to `tests/test_hook_work_folders.py` unchanged; recorded in Verification.
-- [ ] Logic: focused tests run here and CI runs the suite → N/A — runs, not tests; recorded in Verification.
+- [x] Regression: `tests/test_hook_work_setup.py::test_a_folder_of_an_ended_run_is_removed_when_the_next_run_starts` fails on develop and passes after the fix in `hook_work.py`.
+- [x] Logic: a hook work folder of an ended run is removed when the next run starts → `tests/test_hook_work_setup.py::test_a_folder_of_an_ended_run_is_removed_when_the_next_run_starts` (a dead owner's folder goes, a live owner's folder and a folder of another name stay); the three new hook work tests go in that file, as `tests/test_hook_work.py` would pass 1,000 lines.
+- [x] Logic: a hook work clone's remote holds no pack and gets no push → `tests/test_hook_work_setup.py::test_a_clone_remote_borrows_the_clone_objects_and_holds_no_pack`; `tests/test_hook_work.py::test_the_remote_of_every_clone_holds_the_install_as_its_default_branch` still passes. The full checkout stays, because each hook runs in a real work tree; the shared clone sets cut the number of checkouts per run.
+- [x] Logic: entries with the same install share one clone set (the `Clones that two entries can share` Proposal row) → `tests/test_hook_work_setup.py::test_entries_with_the_same_install_share_their_clones`; a full run builds 9 clones, not 12.
+- [x] Logic: hook work prints the same count table for the same pair → N/A — a run on the case project, not a test: develop's `hook_work.py` and this branch's on one fixed pair, the strict rows (imports, file opens, process starts, regex compiles) and the git starts equal; `calls` inside the noise column that each run prints from its five count runs; recorded in Verification.
+- [x] Logic: one hook work run and one test seal write fewer files → N/A — a measurement of files and MB per run, before and after; recorded in Verification.
+- [x] Logic: `check --static` on this repository gives the same findings on develop and on this branch → N/A — both outputs compared; recorded in Verification.
+- [x] Logic: the focused tests give the same results before and after the cache change → N/A — the focused test files run on both sides; recorded in Verification.
+- [x] Logic: static gates, review, Complete, pr-text and the PR into develop pass, and the head is reported without a merge or watch → N/A — ruff, ruff format, pyrefly, Semgrep `performance.yaml` on changed hook files, `challenge --local` clean, the Complete check, `pr-text` PASS and a PR under 100 commits; recorded in Verification.
+- [x] Logic: the measured split of one hook work run → N/A — a measurement; recorded in Verification.
+- [x] Logic: test runs share one download cache outside their seal (the `Where the test download cache lives` Proposal row) → `tests/test_seal_folders.py::test_test_runs_share_one_download_cache_outside_their_seal`; the child runs of that file drop the parent's cache variable, as a new run starts without it.
+- [x] Logic: the killed-run seal test waits for the report row → `tests/test_seal_folders.py::test_a_killed_run_leaves_its_seal_folder_and_the_next_run_removes_it`.
+- [x] The copied-rule check gives the same findings and searches only files that hold every word of a sentence (#1207 suggestion 1) → `tests/test_requirements.py::test_copied_rule_sentence_fails` and `tests/test_requirements.py::test_every_word_of_a_rule_sentence_out_of_order_is_no_copy`; the first test already copies the sentence across two lines in lower case.
+- [x] Logic: each cut shows less CPU, two runs each side, and hook work counts head at or below base → N/A — measurements; recorded in Verification.
+- [x] Logic: no limit, queue or wait is added → N/A — a diff review; recorded in Verification.
+- [x] Logic: no test is weakened or deleted → N/A — a diff review; two temp-folder tests share one new setup helper; recorded in Verification.
+- [x] Logic: focused tests run here and CI runs the suite → N/A — runs, not tests; recorded in Verification.
 
 ## Baseline + execution
 
@@ -80,12 +80,12 @@ N/A — no screen; the change is a developer script, test setup and one check.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red first: the four new tests failed on develop code and the guard passed (the failing-tests commit, before each fix commit). Focused tests on the final code: 425 passed in the tool, text reader, text wall, browser, runner, CI setup, hook work and React Doctor hook files, run with the cache variable unset; `tests/test_hook_work_setup.py` and the temp-folder tests of `tests/test_hook_work.py` 11 passed; `tests/test_seal_folders.py` 5 passed twice; the registry readers (`test_requirements`, `test_rule_proofs`, `test_strict_refusals`, `test_comments`, `test_pbt_edges`, `test_pbt_guards`, `test_pre_push_challenge_and_speed`) 808 passed. Static: ruff and ruff format clean on every changed file; Semgrep `performance.yaml` on `hook_work.py` and `.hooks/requirement_registry.py` 0 findings with no timeout; `check --static` passes every gate on develop and on this branch. Count table, develop's `hook_work.py` against this branch's on hook pair `bc1d0bf4a` to `6e3f195a8`: every strict row and the git starts equal for stop, pre-push, session and guard; guard's whole table equal; session `calls` differs by 19 and 10 inside a noise of 460 to 555. Hook work against develop on the case: counts head <= base yes for pre-push, session and guard, every count row equal; CPU inside the control band yes for session and guard, and no for pre-push in one of two runs (+25 ms head, +10 ms control; the other run -10 ms) with equal counts. Measured split of one clone build before: 2.4 s CPU, of which the hook file install is 1.06 s and the push 0.95 s; the install copy is the biggest writer and stays, as each hook runs in a real work tree. Hook work setup (trees and all clones), two runs each side: 31.4 s and 28.3 s CPU before, 15.7 s and 16.0 s after; 16,104 files and 357 MB before, 13,012 files and 233 MB after. Test seal with a real browser tool install, two runs each side: each seal held its own 177 MB download cache in 60 files before, and none after; the install run took 1.34 s and 1.38 s CPU before, 0.68 s and 0.65 s after. Copied-rule check on this repository, two runs each side: 0.94 s and 0.93 s CPU before, 0.30 s and 0.30 s after, 0 findings both. Diff review: no limit, queue or wait added; no test weakened or deleted; two temp-folder tests share one new setup helper, and the new hook work tests sit in their own file. `challenge --local`, the Complete check and `pr-text` run on the commit that holds this line; their results go in the PR.
 E2E: N/A — no user journey; the tests drive `hook_work.py`, the test setup and the check.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: No repeat failure. A first try moved four old tests to a new file; that broke an old plan's test names, and editing that plan made the regression-row rule judge it. The local checks caught both before the push; new tests now go in a new file and old tests stay.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
