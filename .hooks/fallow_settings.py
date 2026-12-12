@@ -137,14 +137,15 @@ def static_pass(path: Path, directory: Path) -> bool:
 
 
 def without_coverage(gate: Gate, directory: Path) -> Gate:
-    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the Fallow command of its `bun run <script>` or `bun <script>` package script when that script is one command that the Fallow check reads, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
+    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the Fallow command of its `bun run <script>` package script when that script is one command that the Fallow check reads, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
     from command_words import expanded
 
     words = gate["command"]
     if gate.get("report", {}).get("type") != "fallow":
         return gate
     if not native_fallow_command(words):
-        found = native_fallow_command(expanded(words, directory))
+        script = len(words) == 3 and words[:2] == ["bun", "run"]
+        found = native_fallow_command(expanded(words, directory)) if script else None
         if found is None:
             return gate
         words = found
