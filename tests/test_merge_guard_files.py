@@ -119,3 +119,30 @@ def test_the_uploads_endpoint_passes_by_its_path() -> None:
     assert gitlab_merge.glab_merge_problem(upload, "/nowhere") is None
     notes = upload.replace("uploads", "issues/3/notes")
     assert gitlab_merge.glab_merge_problem(notes, "/nowhere")
+
+
+def test_the_guards_read_only_the_file_the_tool_reads(tmp_path: Path) -> None:
+    (tmp_path / "merge.graphql").write_text("query { viewer { login } }")
+    (tmp_path / "merge.json").write_text('{"body": "Looks good"}')
+    (tmp_path / "upper.json").write_text(
+        '{"query": "mutation { \\u004DergePullRequest(input: {}) }"}'
+    )
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/merge.graphql").write_text("mutation { mergePullRequest }")
+    cwd = str(tmp_path)
+    passed = (
+        "gh api graphql --input merge.graphql",
+        "gh api graphql -F query=@merge.graphql",
+    )
+    for command in passed:
+        assert merge_guard.merge_problem(command, cwd) is None, command
+    note = "glab api -X POST projects/1/issues/3/notes --input merge.json"
+    assert gitlab_merge.glab_merge_problem(note, cwd) is None
+    refused = (
+        "gh api graphql --input upper.json",
+        "env -C other gh api graphql --input merge.graphql",
+        "gh api graphql --input /dev/stdin",
+    )
+    for command in refused:
+        assert merge_guard.merge_problem(command, cwd), command
+    assert gitlab_merge.glab_merge_problem(f"env -C other {note}", cwd)
