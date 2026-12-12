@@ -58,7 +58,7 @@ Authority: Autonomous — the coordinator's message of 2026-12-12: "Next batch w
 ## Baseline + execution
 
 Result: Passed
-Evidence: On develop c6239c58c with the new test text: `tests/test_commit_cap.py` and `tests/test_ship_commits.py` 29 passed and 2 failed, the two cases that now expect the fold command in the commit-limit text; `tests/test_fold.py` fails to load, as no `fold` module exists.
+Evidence: On develop c6239c58c with the new test text: `tests/test_commit_cap.py` and `tests/test_ship_commits.py` 29 passed and 2 failed, the two cases that now expect the fold command in the commit-limit text; `tests/test_fold.py` fails to load, as no `fold` module exists; `tests/test_affected_selection.py` 72 passed and 4 failed: the `sh -c`, `bash -c` and `bunx` launcher cases and the shell `flutter analyze` case of the install test get no install, while `bun x` already passes, as its first word is `bun`.
 Execution: One builder, this session, in its own checkout; it stays out of the update code. Each change starts with its failing test. At the end: focused tests, ruff, ruff format, pyrefly and Semgrep `performance.yaml` on the changed hooks; then, together, `challenge --local` until the review is clean, `check --base origin/develop --plan-stage Complete`, and `hook_work.py --base origin/develop`, where each hook must read "counts head <= base: yes".
 
 ## Risks + recovery
