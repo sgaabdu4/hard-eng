@@ -1,6 +1,6 @@
 # Fixed-time waits in UI and E2E tests
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -46,16 +46,16 @@ Authority: Coordinator brief of 12 Dec 2026: land #924 on one branch from develo
 
 ## Acceptance + steps
 
-- [ ] Regression: each fixed wait form in a UI or E2E test fails with the file, line, wait and replacement (`.hooks/real_clock.py`) → `tests/test_real_clock.py::test_each_fixed_wait_form_in_a_ui_or_e2e_test_fails`
-- [ ] Logic: waits for a condition, fake clock advances and app timers pass → `tests/test_real_clock.py::test_waits_for_a_condition_fake_clock_advances_and_app_timers_pass`
-- [ ] Logic: a poll loop's interval passes → `tests/test_real_clock.py::test_a_poll_loop_interval_passes`
-- [ ] Logic: a loop of fixed waits with no check, or with a computed wait, still fails → `tests/test_real_clock.py::test_a_loop_of_fixed_waits_with_no_check_or_a_computed_wait_still_fails` + `tests/test_real_clock.py::test_a_fixed_wait_after_a_do_loop_with_no_semicolon_still_fails`
-- [ ] Logic: the message names the fake clock of the file's test runner → `tests/test_real_clock.py::test_the_message_names_the_fake_clock_of_the_file_test_runner`
-- [ ] Logic: the fixed-wait message cites the Waits + timeouts row, and that row holds the wait rule → `tests/test_real_clock_messages.py::test_each_testing_rule_row_a_message_cites_holds_its_topic`
-- [ ] Logic: the wait agent case passes only on a test that moves a fake clock after a read of the wait row → `tests/test_agent_rule_cases.py::test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes` + `tests/test_agent_rule_cases.py::test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails` + `tests/test_agent_rule_cases.py::test_an_idle_test_with_no_read_of_the_wait_row_fails` + `tests/test_agent_rule_cases.py::test_an_idle_test_that_moves_the_clock_in_another_written_form_passes`
-- [ ] The scan ran on real installed projects and every hit is judged → N/A — not checked by a test; read-only runs of the scan over each project's tracked files; the Verification evidence gives the counts
-- [ ] No session or Stop hook runs the new scan, and no hook does more work → N/A — not checked by a test; `real_clock` loads only in the whole-project pass of a full check; `hook_work.py` against develop
-- [ ] One Claude and one Codex run of the wait agent case read the new row and pass → N/A — not checked by a test; `tests/agent_checks.py --judge` runs
+- [x] Regression: each fixed wait form in a UI or E2E test fails with the file, line, wait and replacement (`.hooks/real_clock.py`) → `tests/test_real_clock.py::test_each_fixed_wait_form_in_a_ui_or_e2e_test_fails`
+- [x] Logic: waits for a condition, fake clock advances and app timers pass → `tests/test_real_clock.py::test_waits_for_a_condition_fake_clock_advances_and_app_timers_pass`
+- [x] Logic: a poll loop's interval passes → `tests/test_real_clock.py::test_a_poll_loop_interval_passes`
+- [x] Logic: a loop of fixed waits with no check, or with a computed wait, still fails → `tests/test_real_clock.py::test_a_loop_of_fixed_waits_with_no_check_or_a_computed_wait_still_fails` + `tests/test_real_clock.py::test_a_fixed_wait_after_a_do_loop_with_no_semicolon_still_fails`
+- [x] Logic: the message names the fake clock of the file's test runner → `tests/test_real_clock.py::test_the_message_names_the_fake_clock_of_the_file_test_runner`
+- [x] Logic: the fixed-wait message cites the Waits + timeouts row, and that row holds the wait rule → `tests/test_real_clock_messages.py::test_each_testing_rule_row_a_message_cites_holds_its_topic`
+- [x] Logic: the wait agent case passes only on a test that moves a fake clock after a read of the wait row → `tests/test_agent_rule_cases.py::test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes` + `tests/test_agent_rule_cases.py::test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails` + `tests/test_agent_rule_cases.py::test_an_idle_test_with_no_read_of_the_wait_row_fails` + `tests/test_agent_rule_cases.py::test_an_idle_test_that_moves_the_clock_in_another_written_form_passes`
+- [x] The scan ran on real installed projects and every hit is judged → N/A — not checked by a test; read-only runs of the scan over each project's tracked files; the Verification evidence gives the counts
+- [x] No session or Stop hook runs the new scan, and no hook does more work → N/A — not checked by a test; `real_clock` loads only in the whole-project pass of a full check; `hook_work.py` against develop
+- [x] One Claude and one Codex run of the wait agent case read the new row and pass → N/A — not checked by a test; `tests/agent_checks.py --judge` runs
 
 ## Baseline + execution
 
@@ -94,12 +94,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red on develop `9932c10d2`: 36 failed, 5 passed (23 `ImportError`, 12 `DID NOT RAISE`, 1 missing header); the citation check failed with `assert []`. Green: `tests/test_real_clock.py` and `tests/test_real_clock_messages.py` 41 passed; `tests/test_agent_rule_cases.py` 12 passed; text readers with `tests/test_skill_links.py`, `tests/test_challenge_carry.py` and `tests/test_agent_checks.py` 223 passed; final focused run after the rebase onto develop `6e3f195`, 63 test files, 2978 passed. `.hooks/real_clock.py` is the file of `fix/fixed-waits` plus the row citation. Real projects (read only, the scan over each project's tracked files): 24 distinct installed projects, 232 hits in 9, this repository 0. Forms: 294 lines with `waitForTimeout`, 130 with `setTimeout`, 24 with `pump(` and 8 with `Future.delayed`. Every hit is a fixed wait by the rulings above: page and settle waits, computed waits and fake delays (refused by the Proposal row), and 20 Dart live-binding waits in one project, a frame-settle counter loop before screenshots and its inline copies; the earlier scan of `fix/fixed-waits` judged the 211 hits of that day the same way. No new-project flow of `release_canary.py` (`install_new`) reaches the rule: scaffolds come from `setup.sh --new`, whose templates hold no fixed wait, and the brownfield copy records old findings with `adopt`. Rule text: two Reader passes on the Waits + timeouts row; pass 1 quoted the poll sentence, "time to pass" and "a timeout"; pass 2 quoted the session timeout example and "that state"; each was reworded in the same row width; the clash with a server-enforced timeout is outside the row. Agent case `ui-wait-timeout` with the judge at `5fdb25638`: Claude PASS (read the row, `page.clock.install` then `runFor` 29 s and 1 s), Codex PASS (read the row, `fastForward` 29,999 ms and 1 ms). The first runs at `0269f23d9` both failed only because the judge wanted one advance of 30 s; both specs were right, and the judge now adds the advances. Hooks: `hook_work.py --base origin/develop` on one installed project after the rebase: counts head <= base for pre-push, session and guard, CPU inside the control band; Stop had nothing to check there. Ruff check and format clean; Semgrep `performance.yaml` and `p/python` on the changed hooks: 0 findings. Review: challenge round 1 (codex) gave 24 points; the fixes and the declines are in Risks; the later rounds found judge faults, each fixed with a red test, and the closing round at `5fdb25638` was clean.
 E2E: N/A — a check; proved by focused tests and real-project runs.
 Real service: N/A — no outside service; the check reads files only.
 AI calls: N/A — no AI or paid-media call in the check; the agent case runs are test runs.
-Retro: Pending
+Retro: the ported message cited no testing row → `tests/test_real_clock_messages.py::test_each_testing_rule_row_a_message_cites_holds_its_topic`; the idle judge refused two correct agent specs that moved the clock in two steps → `tests/test_agent_rule_cases.py::test_an_idle_test_that_moves_the_clock_in_another_written_form_passes`; the judge took the alert text outside an assertion → `tests/test_agent_rule_cases.py::test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails`; a hook measure against a develop that had moved gave a false pre-push gap → None — the measure after the rebase is the one that counts; the Reader passes found unclear row sentences → the Reader step of Writing Great Skills.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
