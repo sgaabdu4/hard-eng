@@ -1,0 +1,60 @@
+# `check --static` runs the Fallow gate without its coverage option
+
+Status: Draft
+
+## Outcome + scope
+
+In `check --static`, a Fallow gate run by a native command runs without its coverage option, also when its folder's tests gate writes the coverage file that Fallow finds by default. Fallow then reads a coverage file it finds, or estimates coverage from what the tests reach, and coverage changes only the CRAP score, so complexity, dead code and duplicates run. Before, `--static` left out every such gate, so a complexity or duplicate failure showed only at the full check (#1168). A Fallow gate whose settings or package script name a coverage file stays left out, and the printed line names it. Non-goals: the full check, which keeps the coverage-based scores; Dart Decimate, which exits 2 with "coverage data not found" when its CRAP limit is set, as Hard Eng requires (measured with 0.0.82, also with `--max-crap 0`).
+Journeys: N/A — no product user journey; this is an agent tool command.
+
+## Sources + coverage
+
+Sources: issue #1168, read in full
+Reviewer: N/A — one issue, read in full
+Deliverables: None
+
+- #1168, `--static` runs no complexity, dead code or duplicate check in a JavaScript project whose Fallow gate reads coverage: In scope — the native Fallow gate runs without its coverage option
+
+## Repository context
+
+Owners: `.hooks/gate_schedule.py` (`needs_coverage`, which decides what `--static` leaves out) and `.hooks/reports.py` (`quick_groups`, which builds the `--static` gate list).
+Facts: Fallow 3.55 help says coverage "Affects CRAP scores only". On a fixture, Fallow with no coverage file exits 0 with `coverage_model: static_estimated`, and fails a function with 25 branches (exit 1). A named coverage file that is missing exits 2. A stale coverage file that lacks a new function gives that function no false CRAP finding.
+Projects: 25 Fallow gates in 29 projects with a coverage reader are native commands; 9 name a coverage file, 16 read the default file. 55 Dart Decimate gates stay left out.
+Removed: `writes_default_map` and `FALLOW_DEFAULT_MAP` lose their only caller, since a default coverage file no longer keeps a Fallow gate out of `--static`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the owner's standing goal says "fix all the issues and ensure everything works" (owner, 2026-12-11)
+
+## Acceptance + steps
+
+- [ ] In `--static`, a native Fallow gate that names a coverage file runs without that option, and one whose folder's tests gate writes the default coverage file runs as it is; a Dart Decimate gate stays left out → `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage`
+- [ ] A Fallow gate whose settings or package script name a coverage file stays left out → `tests/test_quick_check.py::test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file`
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Pending
+Execution: the task owner builds it on the #1166 branch, one PR for both; a red test commit, then the fix commit; `challenge --local` and `check --plan-stage Complete` run once at the end.
+
+## Risks + recovery
+
+A function that the tests reach only through paths the module graph cannot see gets a lower estimated coverage in `--static` than the full check measures, so `--static` can report a CRAP finding that the full check does not. The full check stays the judge. Recovery: revert the fix commit.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+Retro: Pending
+E2E: N/A — a Hard Eng command with no user journey; the tests run `quick_groups` on fixture gate lists.
+Real service: N/A — the change calls no outside service.
+AI calls: N/A — no AI call.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
