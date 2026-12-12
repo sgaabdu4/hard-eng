@@ -8,28 +8,8 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from change_size import _is_dependency_file, _pin_file
-from project_files import MCP_FILES, SKILL_SUBMODULES
+from project_files import DEPENDENCY_LOCKS, MCP_FILES, SKILL_SUBMODULES
 
-LOCKS = frozenset(
-    {
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "bun.lock",
-        "bun.lockb",
-        "uv.lock",
-        "poetry.lock",
-        "Pipfile.lock",
-        "pubspec.lock",
-        "deno.lock",
-        "Cargo.lock",
-        "go.sum",
-        "Package.resolved",
-        "Podfile.lock",
-        "Gemfile.lock",
-        "composer.lock",
-    }
-)
 REQUIREMENT = re.compile(
     r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?([^;@]*)(.*)", re.DOTALL
 )
@@ -86,13 +66,6 @@ READERS: dict[str, Callable[[str], object]] = {
     "pyproject.toml": tomllib.loads,
     "Cargo.toml": tomllib.loads,
 }
-
-
-def plan_need(path: PurePosixPath) -> str:
-    """Why a protected file needs a plan: a lock file or a manifest this module reads needs none when only versions change."""
-    if _is_dependency_file(path) and (path.name in LOCKS or path.name in READERS):
-        return "needs a plan unless only dependency versions change"
-    return "always needs a plan"
 
 
 def version(value: object) -> object:
@@ -175,7 +148,7 @@ def changed_only_versions(root: Path, base: str, name: str) -> bool:
     old = base_blob(root, base, name)
     if old is None or not path.is_file():
         return False
-    if not pinned and file in LOCKS:
+    if not pinned and file in DEPENDENCY_LOCKS:
         return True
     try:
         before, after = old.decode(), path.read_text()
