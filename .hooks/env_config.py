@@ -313,7 +313,8 @@ def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
         gitlab = name == ".gitlab-ci.yml"
         if not gitlab and not PurePosixPath(name).match(".github/workflows/*.y*ml"):
             continue
-        inside, job, pending = gitlab, "", False
+        inside, pending = gitlab, False
+        job: str = ""
         jobs_at, keys_at = 0 if gitlab else -1, -1
         for line in text.split("\n") if "environment" in text else ():
             key, _, value = line.split(" #")[0].strip().partition(":")
