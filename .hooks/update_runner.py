@@ -762,10 +762,9 @@ def build_update(root: Path, base: str, repair: bool) -> str:
         return NOT_PUBLISHED
     expected = update_branch_tip(root)
     if unfinished_update(root, tip, own_only=True):
-        return (
-            f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
-            f"`{UPDATE_COMMAND}` before a newer update is prepared."
-        )
+        from update_notices import UNFINISHED
+
+        return UNFINISHED
     if branch_current(root, tip):
         return ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
     if (worktree := branch_worktree(root)) is not None and not detached_merged_update(
