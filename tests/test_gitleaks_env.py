@@ -11,6 +11,7 @@ from types import ModuleType
 
 import pytest
 import test_shards
+from conftest import SOURCE
 from gate_config import Gate, Group, validate_gate
 from gate_schedule import CI_LEAVES, STATIC_RUN
 from gitleaks_entries import ensure_gitleaks, scan
@@ -210,6 +211,7 @@ def test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests(
         CI_LEAVES.clear()
         STATIC_RUN.clear()
     zones.unlink()
+    monkeypatch.delitem(sys.modules, "zone_rerun", raising=False)
     assert (
         runner.run_gate(group, check, 120, threading.Lock(), [group], "HEAD") is False
     )
@@ -219,6 +221,19 @@ def test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests(
     (tmp_path / "lib.py").write_text("value = 2\n")
     assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is False
     assert zones.read_text().split() == ["+1400"]
+    assert "zone_rerun" not in sys.modules
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import gate_runner, sys; print('zone_rerun' in sys.modules)",
+        ],
+        cwd=SOURCE / ".hooks",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert loaded == "False\n"
 
 
 def narrowed(
