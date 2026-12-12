@@ -288,14 +288,13 @@ def pull_request_look(tmp_path: Path, project: Path) -> list[Path]:
 
 
 def merged_then_plans(project: Path, images: list[Path], rebase: bool) -> None:
-    """The base moves on, takes `work` by a rebase or a merge commit (captured there), then a plans-only commit that is also the remote base and the head."""
+    """The base takes `work` by a rebase merge (a new commit with its tree) or a merge commit, captured there, then a plans-only commit that is also the remote base and the head."""
     git(project, "checkout", "-q", "-")
-    (project / "base.txt").write_text("the base moves on\n")
-    commit(project, "base change")
     if rebase:
-        git(project, "rebase", "-q", "HEAD", "work")
-        git(project, "checkout", "-q", "-")
-        git(project, "merge", "-q", "--ff-only", "work")
+        replay = git(
+            project, "commit-tree", "work^{tree}", "-p", "HEAD", "-m", "replay"
+        )
+        git(project, "merge", "-q", "--ff-only", replay)
     else:
         git(project, "merge", "-q", "--no-ff", "-m", "merge work", "work")
     for image in images:
@@ -307,23 +306,36 @@ def merged_then_plans(project: Path, images: list[Path], rebase: bool) -> None:
         ui_measure.write_record(project, image, 390, [], "/leads")
 
 
+UNTOUCHED_ITEM = "image-2.png: the close dialog asks for a note"
+STILL = "Recheck R1: still shown. image-1.png: the card is cramped"
+
+
 @pytest.mark.parametrize("rebase", [False, True])
+@pytest.mark.parametrize(
+    ("fail", "recheck", "outcome", "uncounted"),
+    [
+        (UNTOUCHED_ITEM, GONE, "clean", [UNTOUCHED_ITEM]),
+        (CRAMPED, STILL, "findings", []),
+    ],
+)
 def test_a_merged_pull_request_keeps_its_untouched_split_on_a_later_base_commit(
-    tmp_path: Path, project: Path, rebase: bool
+    tmp_path: Path,
+    project: Path,
+    rebase: bool,
+    fail: str,
+    recheck: str,
+    outcome: str,
+    uncounted: list[str],
 ) -> None:
     images = pull_request_look(tmp_path, project)
     merged_then_plans(project, images, rebase)
-    untouched = "image-2.png: the close dialog asks for a note"
-    install_agent(tmp_path, "claude", 2, answer(2, untouched, GONE))
+    install_agent(tmp_path, "claude", 2, answer(2, fail, recheck))
     record = run_look(project, "claude", images, extra=["--all"])
-    assert record["outcome"] == "clean"
+    assert record["outcome"] == outcome
     reason = "picture not touched by this change"
     assert not_counted(record) == [
-        {"rule": "Alignment", "item": untouched, "reason": reason}
+        {"rule": "Alignment", "item": item, "reason": reason} for item in uncounted
     ]
-    still = "Recheck R1: still shown. image-1.png: the card is cramped"
-    install_agent(tmp_path, "claude", 2, answer(2, CRAMPED, still))
-    assert run_look(project, "claude", images, extra=["--all"])["outcome"] == "findings"
 
 
 def test_a_measured_item_counts_on_a_picture_in_a_closing_read_or_not_touched() -> None:
