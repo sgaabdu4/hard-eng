@@ -9,14 +9,16 @@ C_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 OPT_OUTS = (
     re.compile(
         r"<meta-data\b"
-        r'(?=[^>]*?(?P<at>android:name\s*=\s*"io\.flutter\.embedding\.android\.EnableImpeller"))'
-        r'(?=[^>]*?android:value\s*=\s*"false")'
+        r"""(?=[^>]*?(?P<at>android:name\s*=\s*["']io\.flutter\.embedding\.android\.EnableImpeller["']))"""
+        r"""(?=[^>]*?android:value\s*=\s*["']false["'])"""
     ),
     re.compile(r"(?P<at><key>\s*FLTEnableImpeller\s*</key>)\s*<false\s*/>"),
     re.compile(
-        r"(?P<at>fl_dart_project_set_enable_impeller)\s*\([^,()]+,\s*(?:FALSE|false|0)\s*\)"
+        r"(?P<at>fl_dart_project_set_enable_impeller)\s*\((?:[^,()]|\([^()]*\))+,\s*(?:FALSE|false|0)\s*\)"
     ),
-    re.compile(r"(?P<at>ImpellerSwitch\s*::\s*Disabled)\b"),
+    re.compile(
+        r"(?P<at>set_impeller_switch)\s*\(\s*(?:flutter\s*::\s*)?ImpellerSwitch\s*::\s*Disabled\s*\)"
+    ),
 )
 
 

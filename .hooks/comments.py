@@ -30,7 +30,12 @@ from workflow_blocking import hard_eng_workflow, workflow_hits
 DIRECTIVE_PAIR = re.compile(r"([\w-]+)=(\S*)")
 DISABLED_CALL = re.compile(r"\.disabled\(")
 QUOTE_OR_BACKSLASH = re.compile(r"[\\'\"]")
-FLUTTER_PLATFORM_FILES = ("AndroidManifest.xml", "Info.plist", ".cc", ".cpp")
+FLUTTER_PLATFORM_FILES = (
+    "AndroidManifest.xml",
+    "Info.plist",
+    "runner/my_application.cc",
+    "runner/main.cpp",
+)
 UI_SUFFIXES = (".css", ".scss", ".less", ".html", ".vue", ".svelte", ".astro") + (
     ".jsx",
     ".tsx",
