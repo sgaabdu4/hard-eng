@@ -592,9 +592,18 @@ def run_tool(
         check=False,
         timeout=STEP_TIMEOUT,
     )
-    if arguments[:1] == ("close",) and SESSION_NAME.fullmatch(session):
-        forget_session(folder, session)
+    if arguments[:1] == ("close",):
+        closed(tool, folder, session)
     return done
+
+
+def closed(tool: str, folder: Path, session: str) -> None:
+    """A closed session leaves no init scripts and no pointer note; the checkout's last one leaves no namespace folder."""
+    from browser_engine import drop_namespace
+
+    if SESSION_NAME.fullmatch(session):
+        forget_session(folder, session)
+    drop_namespace(tool, folder, checkout_space(folder, session))
 
 
 def require(result: subprocess.CompletedProcess[str], secret: str = "") -> str:
@@ -940,8 +949,16 @@ def dispatch(root: Path, argv: list[str]) -> int:
         keep_route_scripts(folder, session, scripts)
     record_action(folder, steps)
     record_pointer(folder, steps)
-    if step_verb(steps) == "close" and SESSION_NAME.fullmatch(session):
-        forget_session(folder, session)
+    if step_verb(steps) == "close":
+        done = subprocess.run(
+            [tool, *steps],
+            cwd=folder,
+            env=checkout_space(folder, session),
+            check=False,
+            timeout=STEP_TIMEOUT,
+        )
+        closed(tool, folder, session)
+        return done.returncode
     os.chdir(folder)
     os.execve(tool, [tool, *steps], checkout_space(folder, session))
 
