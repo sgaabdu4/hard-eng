@@ -59,6 +59,7 @@ Review declined: hook_work.py:797 .hooks/project_setup.py:97 .hooks/dependency_g
 Review declined: features/listing-cost/PLAN.md:68 equal counts after padding cannot show the cost for each file :: the plan records that cost separately, unpadded: +9 pre-push calls for two files, in Verification and in the Decision
 Review declined: hook_work.py:121 a fresh depth-1 worktree can lack the base skill pin, so hook_work stops before any hook runs :: only when the two compared commits pin different skill commits; hook_work then stops with the exact fetch command and reports no count, never a wrong one; a fetch inside hook_work would add a fallback and network use to a tool that sends its runs to a dead port
 Review declined: .hooks/push_text.py:279 .hooks/push_text.py:99 .hooks/ship_actions.py:528 features/listing-cost/PLAN.md:45 a follow-up push that CI checks, after a cached local pass, opens the source file once more and skips the runner offset :: one fixed open for each check on that path, not a cost for each installed file, which is this change's outcome; the same `load_groups` call there lists no installed files, so it does far less work than before; the measured pre-push path opens fewer files than develop
+Review declined: hook_work.py:122 a checkout with uninitialized submodules stops at a skill the case never installs :: only in a Hard Eng checkout whose submodules were never set up; hook_work then stops with the init step and reports no count, never a wrong one
 
 ## Risks + recovery
 
