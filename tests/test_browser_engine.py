@@ -288,3 +288,18 @@ def test_a_step_that_types_the_word_close_keeps_the_session_records(
         "#status",
         "close",
     ]
+
+
+def test_a_session_file_that_is_not_text_names_the_read_that_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    quiet_tool(tmp_path, monkeypatch, browser)
+    folder = browser.output_folder(tmp_path)
+    browser.route_file(folder, "s").write_bytes(b"\xcf\xfa\xed\xfe\x07\x00\x00\x01")
+    assert browser.browser_command(tmp_path, ["--session", "s", "close"]) == 1
+    shown = capsys.readouterr().err
+    assert "can't decode byte 0xcf" in shown
+    assert "browser.py:" in shown and "route_file(folder, session).read_text()" in shown
