@@ -1,0 +1,75 @@
+# Loading states: the early shell
+
+Status: Ready
+
+## Outcome + scope
+
+The whole-project UI check names a client-rendered web app whose HTML entry shows nothing before the app's code runs (#1201 check 2, source form), and `browser capture` and `browser measure` wait while the page shows its early shell, so they never read the shell as the app (#1201 comment of 12 Dec on the early shell); per-route frames, realistic data (check 4) and outside test data are not built here.
+Journeys: N/A — Hard Eng is a command-line gate with no screens; the change adds one whole-project finding and one wait in the browser commands.
+
+## Sources + coverage
+
+Sources: issue #1201 read in full, comments included; coordinator task message of 12 Dec 2026 (next batch) read in full; coordinator answer of 12 Dec 2026 (shell wait and check 2 on c6239c58c, check 4 waits, build nothing for outside test data) read in full; coordinator's common builder brief of 12 Dec 2026 read in full.
+Reviewer: N/A — the sources are one issue and three short messages; the closing `challenge` round reads the change.
+Deliverables: None
+
+- #1201 Rule 3, no blank screen before the app's code runs: In scope — An HTML entry that shows nothing before the code runs fails
+- #1201 Check 2, a prerendered shell in the build: In scope — An HTML entry that shows nothing before the code runs fails
+- #1201 comment, the shell carries one marker that the app removes, and Hard Eng's capture and measure wait until it is gone: In scope — Capture and measure wait while the early shell is on the page
+- #1201 comment, a capture that reads a page while the marker is still there is a fault: In scope — A page that keeps its early shell past the settle limit keeps no image
+- Every installed project kind (React, Vue or Svelte single-page apps, Next.js, Flutter): In scope — one red and one fixed fixture per web kind
+- #1201 Check 2, each route in the router has its own shell: Proposal — not built: a hand-written route list cannot be read without running the app, and no build may run in a hook; the browser check of each captured route (blank-before-code) judges it at run time; yes — coordinator, task message of 12 Dec 2026 ("go ahead with the shell-marker wait and check 2 on c6239c58c now")
+- #1201 Check 4, realistic data: Later — coordinator, answer of 12 Dec 2026 ("check 4 waits for slot 8")
+- #1201 related lesson, outside test data: Later — coordinator, answer of 12 Dec 2026 ("for outside test data, build nothing more and report it"); test retries are already refused by `.hooks/retry_forms.py`
+- Old findings at an update: In scope — Old shell findings are recorded and an added one still fails
+- No client names anywhere: In scope — No client or project name, local path or project revision appears in code, tests, plans or PR text
+
+## Repository context
+
+Owners: `.hooks/ui_whole.py::ui_findings_whole` (whole-project UI findings; old ones pass through `.hooks/debt_rules.py::recorded_rules`); `.hooks/ui_requests.py::settle_script` (the capture's wait after the load event); `.hooks/browser.py::capture_page` and `::measure`. New module `.hooks/ui_shell.py` owns the early-shell mark, the source rule and the wait; the owners get one call each.
+Same cause: N/A — new check rules, not a bug fix; no earlier HTML-entry or shell check exists (searched `.hooks` for index.html, prerender, `#root` and shell).
+Single source: the shell mark `data-early-shell` and the wait live only in `.hooks/ui_shell.py`; the settle script reads the mark from it; searched `.hooks/ui_*.py`, `.hooks/browser*.py` and `.agents/skills/e2e/references/browser.md`.
+
+## Decisions + authorization
+
+Blockers: None
+Decision: an HTML entry is a tracked `.html` file, outside test, `public/` and build folders, that loads a module script or Flutter's `flutter_bootstrap.js` or `flutter.js`. It shows nothing when its body, without scripts, styles, templates, `noscript` and comments, holds no text and no element other than empty ones. A body with a server outlet comment, or a package that depends on a known prerender tool (vite-ssg, vite-react-ssg, vite-prerender-plugin, vike, vite-plugin-ssr, react-snap), passes.
+Decision: the mark is the attribute `data-early-shell` on the shell element; the app removes the attribute or the element when it takes over. The name is new, so no installed app means something else by it.
+Decision: a page that still has the mark when the settle limit ends keeps no image, like a blank page; this is a refusal of that capture, not a measure finding, so no installed project gets a new finding from it.
+Authority: Autonomous — coordinator's common builder brief of 12 Dec 2026: "You build; the coordinator merges." and "Do not merge and do not watch the PR."; coordinator answer of 12 Dec 2026: "go ahead with the shell-marker wait and check 2 on c6239c58c now".
+
+## Acceptance + steps
+
+- [ ] Logic: An HTML entry that shows nothing before the code runs fails, one red and one fixed fixture per web kind: React with `#root`, Vue and Svelte with `#app`, Flutter web; a static shell passes (#1201 Rule 3, Check 2) → `tests/test_ui_shell.py::test_an_entry_that_shows_nothing_fails`
+- [ ] Logic: A server outlet comment, a known prerender tool, a Next.js app with no HTML entry, a `public/` or test page and a plain HTML page with no app script pass (#1201 Rule 3: server-rendered routes already meet it) → `tests/test_ui_shell.py::test_rendered_and_plain_pages_pass`
+- [ ] Logic: The whole-project UI check reports the finding through one call, and old shell findings are recorded and an added one still fails (owner rule: an update never changes what blocks a PR) → `tests/test_ui_shell.py::test_old_shell_findings_are_recorded_and_an_added_one_still_fails`
+- [ ] Capture and measure wait while the early shell is on the page: a page whose app removes the mark after a delay is captured and measured as the app (#1201 comment) → `tests/test_ui_shell_browser.py::test_capture_and_measure_wait_for_the_app`
+- [ ] A page that keeps its early shell past the settle limit keeps no image, and a page with no mark does not wait (#1201 comment) → `tests/test_ui_shell_browser.py::test_a_page_that_keeps_its_shell_keeps_no_image`
+- [ ] Logic: No client or project name, local path or project revision appears in code, tests, plans or PR text → N/A — no test proves an absence; a search of the branch diff and the PR text for the name of each local installed project finds none, and `pr-text` passes
+
+## Baseline + execution
+
+Result: Pending
+Evidence: branch `fix/loading-shell` from c6239c58c; a read-only scan of the 32 local installed checkouts with UI paths found 14 HTML entries that show nothing (3 separate apps; the rest are copies of one) and 3 Flutter web entries (2 separate apps), all empty bodies.
+Execution: one builder (this session); each code-defect review runs through `challenge`.
+
+## Risks + recovery
+
+- Risk: an app that paints its shell only with CSS on an empty mount is named. Recovery: none in the read-only scan; it is a stated limit.
+- Risk: the wait adds time to every capture. Recovery: it is one condition in the existing settle loop; a page with no mark adds no wait.
+- Limits: per-route frames are judged only by the browser check on captured routes; a custom prerender script is not recognized, so its app is named while its HTML entry is empty (true for any route that falls back to that entry).
+
+## ux_reference
+
+N/A — no screen change; Hard Eng is a command-line gate.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey; the browser tests drive local test pages.
+Real service: N/A — no outside service is called.
+AI calls: N/A — no AI call.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
