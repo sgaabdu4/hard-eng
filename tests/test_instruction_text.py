@@ -260,3 +260,20 @@ def test_a_skill_that_hard_eng_installed_keeps_its_own_size(tmp_path: Path) -> N
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("# I\n" + "x" * rule_files.SKILL_BYTES + "\n")
     validate_suppressions(root, "HEAD")
+
+
+def test_the_skill_size_counts_bytes_on_disk_and_covers_every_markdown_file_of_a_skill(
+    tmp_path: Path,
+) -> None:
+    root = instruction_repo(tmp_path, "# Rules\n")
+    skill = root / ".agents/skills/s"
+    (skill / "templates").mkdir(parents=True)
+    (skill / "SKILL.md").write_bytes(b"# S\r\n" + b"x\r\n" * 2700)
+    (skill / "templates/PLAN.md").write_text("y" * (rule_files.REFERENCE_BYTES + 1))
+    with pytest.raises(ValueError) as refused:
+        validate_suppressions(root, "HEAD")
+    assert f".agents/skills/s/SKILL.md has {5 + 3 * 2700} bytes" in str(refused.value)
+    assert (
+        f".agents/skills/s/templates/PLAN.md has {rule_files.REFERENCE_BYTES + 1} bytes"
+        in str(refused.value)
+    )
