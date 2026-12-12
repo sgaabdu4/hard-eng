@@ -4,7 +4,13 @@ Apply to web apps and PWAs alongside [E2E](../SKILL.md).
 
 ## Modern Web Guidance
 
-Before you build or change a web UI feature (dialog, drag, form, loading state, animation), read its guide in `official/modern-web-guidance/`: Chrome's guides at a pinned commit, with native APIs, browser support and fallbacks. Find it by folder and file name (`ui-behaviors/drag.md`), or search the text: `grep -ril '<feature words>' .agents/skills/e2e/references/official/modern-web-guidance`. Also read the area guide (`css/css.md`, `html/html.md`, `js/js.md`, `forms/forms.md`, `accessibility/accessibility.md`, `performance/performance.md`). Use only these local files; never run the upstream `npx` tool.
+The folder `.agents/skills/e2e/references/official/modern-web-guidance/` holds Chrome's web guides at a pinned commit: native APIs, progressive enhancement, browser support and fallbacks. Before you plan, build or change a web UI feature, read its guide there.
+
+1. Find the guide by its file name in the folders `ui-behaviors/`, `ui-components/`, `ui-atoms/`, `forms/`, `css/` and the others. Examples: reorder a list by dragging is `ui-behaviors/drag-and-drop.md`; move a panel by dragging is `ui-behaviors/drag.md`; a loading state is `ui-components/skeleton.md`; a dialog is `ui-components/dialog.md`.
+2. No file name fits → from the project root, search one word: `grep -ril 'drag' .agents/skills/e2e/references/official/modern-web-guidance`.
+3. Also read each area guide that the feature touches: `html/html.md`, `css/css.md`, `js/js.md`, `forms/forms.md`, `accessibility/accessibility.md`, `performance/performance.md`, `security/security.md`, `privacy/privacy.md`.
+
+Use only these local files; never run the upstream `npx` tool.
 
 ## Version skew + forward-compatible parsing
 
