@@ -13,24 +13,25 @@ Sources: issue #1202, read in full, check 2 (browser drag probe) excluded by the
 Reviewer: a fresh Opus reader (issue with comments, the Chrome guide and this plan only, 2026-12-12) found 11 gaps. Repaired: the probe now checks the item never covers the header or title, stays inside the list (or its library overlay does), a cancel animates and reduced motion has no animation, the edge zone size, speed with depth and a clean stop, a short swipe still scrolls, items that finish loading keep their slots, and item width against the list for media; the keyboard row now has a source check for a dnd-kit sensor list without `KeyboardSensor`; the field list narrowing and the field-behind-a-handle reading are Decisions; web swipe marks are named. Declined: none.
 Deliverables: None
 
-- #1202 rule 1, a maintained drag library on the web: In scope — A web file whose added lines hold a pointer, mouse or touch move handler that positions a dragged element fails when no maintained drag library is a dependency
-- #1202 rule 1, Flutter reorder with ReorderableListView, ReorderableGridView or a maintained package: In scope — A Dart file whose added lines hold a hand drag callback in a list reorder fails when it uses no reorder widget and no reorder package is a dependency
-- #1202 rule 2, `touch-action: none` only on the handle: In scope — `touch-action: none` on a list or item fails; on a handle it passes
-- #1202 rule 2, no `scroll-behavior: smooth` on the drag container: In scope — `scroll-behavior: smooth` on a list or drag container fails
+- #1202 rule 1, a maintained drag library on the web: In scope — A web file with an added hand drag and no drag library fails
+- #1202 rule 1, Flutter reorder with ReorderableListView, ReorderableGridView or a maintained package: In scope — A Dart reorder with `onPanUpdate`, `removeAt` and `insert` fails
+- #1202 rule 2, `touch-action: none` only on the handle: In scope — `touch-action: none` on a list or item (CSS, inline style, Tailwind) and `scroll-behavior: smooth` on a sortable list fail
+- #1202 rule 2, no `scroll-behavior: smooth` on the drag container: In scope — `touch-action: none` on a list or item (CSS, inline style, Tailwind) and `scroll-behavior: smooth` on a sortable list fail
 - #1202 rule 2, auto-scroll only near the edge; rule 3 item under the pointer; rule 4 siblings move or a marker shows, drop animation; rule 5 touch long press: Later — coordinator — Authority: "Do not start it until I tell you capture-land has merged; plan it now" (coordinator brief, this session); the browser drag probe measures them (plan in Decisions)
-- #1202 rule 5, a keyboard path: In scope — A dnd-kit sensor list without `KeyboardSensor` fails; other libraries' keyboard paths cannot be read from source (a stated limit)
+- #1202 rule 5, a keyboard path: In scope — A dnd-kit sensor list without `KeyboardSensor` fails
 - #1202 rule 6, stable list while data arrives: Later — coordinator — Authority: "Do not start it until I tell you capture-land has merged; plan it now" (coordinator brief, this session); the probe adds items that finish loading during the drag and checks the slots stay
-- #1202 check 3, a frame recording for the look review and the Testing move: In scope — Ship refuses a PR whose UI patch adds a drag, swipe or animation and whose After holds no video; the Trello Testing move accepts a video proof
+- #1202 check 3, a frame recording for the PR look evidence: In scope — Ship refuses a PR whose UI patch adds a drag, swipe or animation (web, Flutter, SwiftUI) with no After video
+- #1202 check 3, a frame recording for the Testing move: In scope — A Trello move to testing takes `.mp4` and `.webm` proofs
 - #1202 check 3, the look review of frames: Later — coordinator — Authority: "Do not start it until I tell you capture-land has merged; plan it now" (coordinator brief, this session); the look reads images that capture writes, and capture code is changing now
-- #1202 check 3, taken on the deployed test site: Proposal — a stated limit; no file tells where a video was taken; yes — coordinator, brief "make the rule a check where code can decide it" (this session)
-- #1202 rule 7 (owner comment, 12 Dec 2026), no text field inside a draggable item: In scope — A text field inside a draggable item fails; a field outside the item, a checkbox or an item that is not draggable passes
+- #1202 check 3, taken on the deployed test site: Later — coordinator — Authority: "make the rule a check where code can decide it" (coordinator brief, this session); no file tells where a video was taken, so the E2E skill and the Trello Testing rule say it in words
+- #1202 rule 7 (owner comment, 12 Dec 2026), no text field inside a draggable item: In scope — A text field inside a draggable item fails in React, plain markup, Vue and Flutter
 - #1202 rule 7, a drag item at most a quarter of the screen high, media as a grid of tiles: Later — coordinator — Authority: "Add the input-inside-draggable refusal to your source check now, and the item size measure to the browser probe plan" (coordinator message, this session); the browser drag probe measures item height (plan in Decisions)
-- Chrome guide, `touch-action: none` on the handle only, no `scroll-behavior: smooth` on the container: In scope — `touch-action: none` on a list or item fails; on a handle it passes
-- Chrome guide, no library named and hand-written pointer code taught: Proposal — the issue's library rule wins, as the owner set it after the miss; the report names the conflict; yes — coordinator, brief "Hard Eng must enforce good drags as machine checks" (this session)
-- Coordinator rule, new module beside the UI source checks, the owner only calls it: In scope — The drag rules live in `.hooks/ui_drag.py`; `comments.ui_source_check` calls it on a cheap mark hit
-- Coordinator rule, a failing case first with a small fixture per kind: In scope — Each refusal has a fixture that fails before the change and a near-miss fixture that passes
-- Coordinator rule, no added hook work: In scope — Hook work on an installed project shows head at or under base for each entry
-- Owner goal, no false findings: In scope — A read-only scan of installed projects' sources gives no false finding
+- Chrome guide, `touch-action: none` on the handle only, no `scroll-behavior: smooth` on the container: In scope — `touch-action: none` on a list or item (CSS, inline style, Tailwind) and `scroll-behavior: smooth` on a sortable list fail
+- Chrome guide, no library named and hand-written pointer code taught: In scope — A web file with an added hand drag and no drag library fails
+- Coordinator rule, new module beside the UI source checks, the owner only calls it: In scope — The quick check refuses a hand drag through HE-UI-SOURCE
+- Coordinator rule, a failing case first with a small fixture per kind: In scope — Each refusal commit follows a `Failing tests:` commit
+- Coordinator rule, no added hook work: In scope — No added hook work
+- Owner goal, no false findings: In scope — No false finding in installed projects
 
 ## Repository context
 
@@ -44,6 +45,7 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the coordinator's brief for this builder in this session: build checks 1 and 3 of #1202, plan check 2, failing case first, push and open the PR into develop; do not watch or merge.
 
+Decision: the Chrome guide teaches hand-written Pointer Events code and names no library; the issue's rule 1 (a maintained library) wins, because the owner set it after a hand-written drag reached a tester broken. The guide's other rules (handle-only `touch-action`, no smooth scroll, lift not clone, FLIP, reduced motion) agree with the issue and feed the checks and the probe.
 Decision: maintained web drag libraries = `@dnd-kit/*`, `@atlaskit/pragmatic-drag-and-drop`, `sortablejs`, `vue-draggable-plus`, `svelte-dnd-action`, `@angular/cdk`, `react-aria`, `react-aria-components`, `@react-aria/dnd`, `@formkit/drag-and-drop`, `@hello-pangea/dnd`, `@shopify/draggable` (npm registry, 2026-12-12: each published since 2025-02 and not deprecated). Left out: `react-beautiful-dnd` (deprecated), `dragula`, `vuedraggable`, `react-sortablejs`, `@thisbeyond/solid-dnd` (no release since 2023 or earlier; the last two need `sortablejs`, which passes).
 Decision: Flutter passes when the file uses a `Reorderable` widget (the SDK's `ReorderableListView`, `ReorderableList`, `SliverReorderableList`, or a package's `ReorderableGridView`, `ReorderableBuilder`) or `pubspec.yaml` lists `flutter_reorderable_grid_view`, `reorderable_grid`, `reorderable_grid_view`, `animated_reorderable_list` or `super_drag_and_drop` (pub.dev, 2026-12-12).
 Decision: a web hand drag = an added move handler line (`pointermove`, `mousemove`, `touchmove` in any framework spelling; a `removeEventListener` line is no second finding) in a file that also reads pointer coordinates (`clientX`, `pageX` and the like), writes a position (`translate`, `style.top`, `style.left`, `top:`, `left:`), names a drag (`drag`) and shows a reorder or drop (`reorder`, `sortable`, `arrayMove`, `splice(`, `moveBefore(`, `insertBefore(`, `drop`, `swap`). A file without one of them passes. A canvas, a resizer, a hover tooltip or a bottom-sheet pull misses at least one; the first scan found one sheet pull, which the reorder part now passes. A drag whose reorder lives only in another file passes (a stated limit).
@@ -69,14 +71,15 @@ Decision: rule text = three Drag rows in the Standard patterns table of `ux.md`;
 - [x] Logic: Ship refuses a PR whose UI patch adds a drag, swipe or animation (web, Flutter, SwiftUI) with no After video, and not for a colour transition, a spinner, a comment, a test or a removal → `tests/test_ui_drag.py::test_ship_refuses_a_motion_change_whose_after_holds_no_video`, `tests/test_ui_drag.py::test_a_motion_line_needs_a_recording`, `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording`, `tests/test_ui_drag.py::test_removed_motion_needs_no_recording`
 - [x] Logic: A Trello move to testing takes `.mp4` and `.webm` proofs → `tests/test_trello_board.py::test_testing_proof_must_be_an_image_or_a_video`
 - [x] Logic: A dnd-kit sensor list without `KeyboardSensor` fails; with it, it passes → `tests/test_ui_drag.py::test_a_sensor_list_without_the_keyboard_sensor_fails`
+- [x] Logic: Each refusal commit follows a `Failing tests:` commit → branch history: 5bdccbf37 before 730baae1d, 27b7810d9 before 59b146e13, 9c05ceb52 before ddbf5f297, cb9ec25bf before 1eb2d5960, 58c4bb4ce before a2f058a15; each red run is in the logs (red1 to red5)
 - [ ] Logic: The real broken drag commit is refused → the quick check on its changed files, result in Verification
 - [ ] Logic: No added hook work → `hook_work.py` verdict lines, each "counts head <= base: yes"
 - [ ] Logic: No false finding in installed projects → read-only scan count in Verification
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Draft < /dev/null` on the starting code.
+Result: Passed
+Evidence: `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Draft < /dev/null` on the starting code plus this plan (develop 9ee369adf): exit 0; no package read the change, secrets-history and secrets-files passed.
 Execution: one builder (this session) on fix/drag-rule; each code-defect review runs through `challenge`, one first round and one closing round.
 
 ## Risks + recovery
