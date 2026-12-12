@@ -651,10 +651,10 @@ def _checks(
         )
         stopped = push_only and run.get("conclusion") == "cancelled"
         if not candidates or stopped:
-            from delivered_wait import MissingCheck
+            from delivered_wait import held
 
             states = [_run_state(found) for found in runs]
-            waiting = waiting or MissingCheck(name, states, stopped=stopped)
+            waiting = held(waiting, name, states, stopped)
             continue
         if run.get("truncated") is True or (
             isinstance(run.get("output"), dict)

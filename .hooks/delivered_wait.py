@@ -48,6 +48,18 @@ class MissingCheck(PendingCheck):
         return self.stopped and not self.cancelled and (self.ended or not self.runs)
 
 
+def held(
+    waiting: PendingCheck | None,
+    check: str,
+    runs: Sequence[tuple[str, bool, bool]],
+    stopped: bool,
+) -> PendingCheck:
+    missing = MissingCheck(check, runs, stopped=stopped)
+    if missing.unsuperseded:
+        raise missing
+    return waiting or missing
+
+
 def later_base_problem(root: Path, merged: str, commit: str, base: str) -> str:
     from look_records import on_branch
 
