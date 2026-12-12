@@ -186,6 +186,27 @@ def _body_file(
     return None
 
 
+def _known_base(root: Path, base: str | None) -> str | None:
+    """The base as this checkout names it, as `origin/<base>` when only the remote branch is here, and None when the checkout has neither."""
+    for name in (base, f"origin/{base}") if base else ():
+        done = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                name + "^{commit}",
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if done.returncode == 0:
+            return name
+    return None
+
+
 def _runs_shell_text(command: str) -> bool:
     """Whether the command holds text that bash and shlex can read apart: a shell mark or `#` outside quotes, `$` or a backtick inside double quotes, or any backslash but a line end outside quotes."""
     if set(command).isdisjoint("'\"\\#"):
@@ -267,7 +288,8 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     base_flags = ("--target-branch", "-b") if glab else ("--base", "-B")
     base = _value(arguments, flags, base_flags) if create else None
     folder = (Path(cwd) / path).resolve().parent
-    if (problem := _body_problem(body, root, base, folder)) or not create or glab:
+    known = _known_base(root, base)
+    if (problem := _body_problem(body, root, known, folder)) or not create or glab:
         return problem
     return base_problem(root, cwd, base, _value(arguments, flags, ("--head", "-H")))
 
