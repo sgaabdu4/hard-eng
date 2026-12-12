@@ -19,7 +19,6 @@ STATIC_PASS = (
     "Hard Eng: static checks passed; the quick check runs format, lint and types, "
     "and the full check runs the tests."
 )
-LABEL_FILLER = str.maketrans("", "", "_+/ ")
 NOT_APPLICABLE_PROOF = re.compile(r"\bN/A — \S")
 NOT_APPLICABLE_WORD = re.compile(r"(?i)\bN/A\b")
 TITLE_LINE = re.compile(r"(?m)^# \S.+$")
@@ -562,29 +561,6 @@ def reasoned(value: str, name: str) -> None:
         raise ValueError(f"'{name}:' needs a reason; write `None — <reason>`")
 
 
-def claimed_tests(sections: dict[str, str]) -> dict[str, list[tuple[str, str]]]:
-    """The `path::test` names of test files in each Same cause and Retro value, by field."""
-    from plan_tests import names_tests
-
-    found: dict[str, list[tuple[str, str]]] = {}
-    for text in (sections["Repository context"], sections["Verification"]):
-        name = ""
-        for line in text.split("\n"):
-            label = line.partition(":")[0]
-            titled = "A" <= label[:1] <= "Z" and label.translate(LABEL_FILLER).isalnum()
-            if line[:1] == "#" or (titled and label != line):
-                name = label if label in {"Same cause", "Retro"} else ""
-            if name:
-                found.setdefault(name, []).extend(
-                    (path, test.split("[", 1)[0])
-                    for path, test in TEST_REFERENCE.findall(line)
-                    if (names_tests if name == "Retro" else _is_test)(
-                        PurePosixPath(path)
-                    )
-                )
-    return found
-
-
 def validate_plan(path: Path, *, changed: bool = True) -> str:
     """Unchanged Complete plans predate later rules such as the E2E field."""
     from plan_runs import active_plan_errors
@@ -675,7 +651,7 @@ def _validate_shipping(root: Path, path: Path, status: str) -> None:
 
 
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
-    from plan_tests import missing_tests
+    from plan_tests import claimed_tests, missing_tests
 
     try:
         edited = str(path.relative_to(root)) in changed
