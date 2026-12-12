@@ -126,6 +126,15 @@ def test_a_new_screen_needs_no_base_capture(
     assert problem(root) == ""
 
 
+def test_a_mock_surface_of_an_existing_route_still_needs_a_base_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    ux = REAL_UX.replace("Surface: Existing — ", "Surface: Mock — ")
+    root = screen(tmp_path, every(WHOLE), None, ux=ux)
+    assert "taken at the base" in problem(root)
+
+
 def mock_screen(
     tmp_path: Path, head_views: dict[int, dict[str, object] | None]
 ) -> Path:
