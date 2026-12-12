@@ -126,6 +126,13 @@ def test_each_framework_move_handler_hits(
         ("src/List.tsx", '<ul className="sortable-list scroll-smooth">\n', 1),
         ("src/List.tsx", '<li\n  key={id}\n  style={{ touchAction: "none" }}\n>\n', 3),
         ("src/List.tsx", '<li\n  className="photo touch-none"\n>\n', 2),
+        (
+            "src/List.tsx",
+            "<li\n"
+            + "".join(f"  data-p{n}={{p{n}}}\n" for n in range(12))
+            + '  className="touch-none"\n>\n',
+            14,
+        ),
     ],
 )
 def test_scroll_trap_on_a_list_fails(
@@ -144,6 +151,10 @@ def test_scroll_trap_on_a_list_fails(
         ("src/chart.css", ".chart-canvas { touch-action: none; }\n"),
         ("src/page.css", "html {\n  scroll-behavior: smooth;\n}\n"),
         ("src/Chat.tsx", '<ul className="message-list scroll-smooth">\n'),
+        (
+            "src/lists.css",
+            ".sortable-list { display: grid; }\n.message-list {\n  scroll-behavior: smooth;\n}\n",
+        ),
         ("src/List.tsx", '<button className="sortable-handle scroll-smooth">\n'),
     ],
 )
@@ -198,9 +209,14 @@ def test_flutter_reorder_with_a_widget_or_package_passes(
 
 def test_a_class_named_reorderable_is_no_reorder_widget(tmp_path: Path) -> None:
     write(tmp_path, {"pubspec.yaml": "name: app\n"})
-    text = REORDER.replace("class PhotoGrid", "class ReorderablePhotoGrid")
-    found = findings(tmp_path, {"lib/photo_grid.dart": text})
-    assert [item.split(": ", 1)[0] for item in found] == ["lib/photo_grid.dart:3"]
+    for text in (
+        REORDER.replace("class PhotoGrid", "class ReorderablePhotoGrid"),
+        "// A pan, not ReorderableListView, keeps the grid.\n" + REORDER,
+    ):
+        found = findings(tmp_path, {"lib/photo_grid.dart": text})
+        assert [item.split(":", 2)[1] for item in found] == [
+            str(text.splitlines().index(REORDER.splitlines()[2]) + 1)
+        ]
 
 
 SORTABLE_ROW = """export function PhotoRow({ photo }) {
@@ -256,6 +272,13 @@ SORTABLE_ROW = """export function PhotoRow({ photo }) {
                 "const { ref }", "const {\n    setNodeRef: rowRef,\n  }"
             ).replace("ref={ref}", "ref={rowRef}"),
             8,
+        ),
+        (
+            "src/PhotoRow.tsx",
+            "<li\n"
+            + "".join(f"  data-p{n}={{p{n}}}\n" for n in range(10))
+            + "  ref={setNodeRef}\n>\n  <textarea value={caption} />\n</li>\n",
+            14,
         ),
     ],
 )
