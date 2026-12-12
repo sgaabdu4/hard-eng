@@ -863,8 +863,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             head,
             digests,
             rules,
-            old,
-            same,
+            (old, same),
         )
         with_passes(root, record, head, {d for d in digests if d not in covered}, base)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
