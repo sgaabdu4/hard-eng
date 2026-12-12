@@ -337,6 +337,11 @@ TOUCHES = {
         "",
         0,
     ),
+    "a-window-title-bar-over-a-preview": (
+        "<div class=frame><div class=bar>App window</div><div class=view><div style='pointer-events:none'><div class=note>Drawn app header</div></div></div></div>",
+        ".frame{border:1px solid #ccc;border-radius:8px}.bar{padding:8px 16px;background:#eee;border-bottom:1px solid #ccc}",
+        0,
+    ),
 }
 
 
