@@ -970,7 +970,7 @@ def test_stop_with_shards_set_loads_no_shard_module(
     assert loaded.stdout.splitlines()[-1] == "False", loaded.stdout
 
 
-DEVELOP_SESSION_START_CALLS = 5533
+DEVELOP_SESSION_START_CALLS = 5188
 
 
 def test_a_session_start_config_load_makes_no_more_calls_than_before(

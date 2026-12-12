@@ -322,6 +322,9 @@ def test_stale_updates_named_commits_batches_rev_parse_into_one_call(
     [
         "src/..py",
         "..py",
+        ".py",
+        ".hooks/a.py",
+        ".hooks/.py",
         "src/...py",
         "src/a..py",
         "src/.py",

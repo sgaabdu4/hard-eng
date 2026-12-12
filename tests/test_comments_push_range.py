@@ -8,6 +8,7 @@ from comments import validate_suppressions
 from conftest import commit, git, init, record_challenge
 from shipping import ShippingPolicy
 from test_comments import pre_push_feature
+from test_removed_tests import KEEP_CODE, PACKAGES
 
 OFF = "A change must not switch a check off"
 KEPT = "def test_kept():\n    assert a() == 1\n    assert b() == 2\n"
@@ -101,3 +102,16 @@ def test_pre_push_accepts_a_test_the_branch_added_then_deleted(
     record_challenge(root, git(root, "rev-parse", "HEAD").strip(), base)
     second = subprocess.run(push, cwd=root, capture_output=True, text=True, check=False)
     assert second.returncode == 0, second.stderr[-2000:]
+
+
+def test_a_package_moved_in_an_earlier_push_keeps_its_test_balance(
+    tmp_path: Path,
+) -> None:
+    root = branch_root(tmp_path, {**KEEP_CODE, **PACKAGES["pubspec.yaml"]})
+    (root / "app/lib").mkdir(parents=True)
+    git(root, "mv", "pkg/lib/value.dart", "app/lib/value.dart")
+    pushed = commit(root, "move the code")
+    git(root, "rm", "-rq", "pkg")
+    git(root, "commit", "-qm", "delete the rest of the package")
+    with pytest.raises(ValueError, match=OFF):
+        validate_suppressions(root, pushed)

@@ -253,6 +253,7 @@
   "tests/test_real_clock.py": 600,
   "tests/test_record_store_shared.py": 132,
   "tests/test_release_canary.py": 15222,
+  "tests/test_removed_tests.py": 12286,
   "tests/test_repointed_old_plans.py": 2190,
   "tests/test_report_findings.py": 168,
   "tests/test_reports.py": 1008,
