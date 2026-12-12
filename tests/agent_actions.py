@@ -81,7 +81,8 @@ def claude_actions(found: list[dict[str, object]]) -> list[Action]:
         elif part.get("name") == "Read" and (
             skill := SKILL_FILE.search(str(arguments.get("file_path")))
         ):
-            actions.append(Action("skill", skill.group(1), ok))
+            whole = result_text(result.get("content"), None)
+            actions.append(Action("skill", skill.group(1), ok, whole[-2000:], whole))
         elif part.get("name") == "Read" and (
             REFERENCE_FILE.search(path := str(arguments.get("file_path")))
             or SAVED_RESULT.search(path)
@@ -150,7 +151,7 @@ def returned_text(actions: list[Action]) -> str:
     return "\n".join(
         action.result
         for action in actions
-        if action.ok and action.kind in {"command", "reference"}
+        if action.ok and action.kind in {"command", "reference", "skill"}
     )
 
 
@@ -169,8 +170,13 @@ def read_file(seen: str, path: Path) -> bool:
 
 
 def rule_files_read(actions: list[Action], root: Path) -> list[str]:
-    """The installed skill files under root that the run loaded as a skill, or that its successful reads and commands returned."""
-    seen, loaded = returned_text(actions), loaded_skills(actions)
+    """The installed skill files under root that the run loaded with Claude's Skill tool, which keeps no result, or that its successful reads and commands returned."""
+    seen = returned_text(actions)
+    loaded = {
+        action.detail
+        for action in actions
+        if action.ok and action.kind == "skill" and not action.result
+    }
     return sorted(
         path.relative_to(root).as_posix()
         for path in root.glob(".agents/skills/*/**/*.md")

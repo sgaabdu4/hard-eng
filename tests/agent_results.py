@@ -1,26 +1,18 @@
-"""The results.json of agent case runs: the settings that key it, the runs it lets a later call skip (a client that `challenge` saw at its usage limit, a case that already ran on the same tree with the same settings) and the report."""
+"""The results.json of agent case runs: the settings that key it, the runs it lets a later call skip (a client that `challenge` saw fail moments ago, a case that already ran on the same tree with the same settings) and the report."""
 
 import argparse
 import json
-import time
 from pathlib import Path
 
-from challenge import DELAY_SECONDS, delay_path, program_identity
+from challenge import common_dir, delayed_reviewers
+from models import role_config
 
 
-def quota_blocker(common: Path, client: str) -> str | None:
-    """Why the client cannot run now: a live usage-limit record that `challenge` wrote for the same program."""
-    try:
-        held = json.loads(delay_path(common).read_text()).get(client)
-    except (OSError, ValueError, AttributeError):
-        return None
-    if not isinstance(held, dict) or held.get("kind") != "quota":
-        return None
-    age = time.time() - held["time"] if isinstance(held.get("time"), float) else -1
-    if 0 <= age <= DELAY_SECONDS["quota"] and held.get("program") == program_identity(
-        client
-    ):
-        return f"challenge saw {client} at its usage limit {int(age // 60)} min ago; run the case on the other client"
+def quota_blocker(root: Path, client: str) -> str | None:
+    """Why the client cannot run now: the live failure record that `challenge` keeps for the same program and profile, such as a usage limit."""
+    profiles = {client: role_config(client, "reasoning", root)}
+    if client in delayed_reviewers(common_dir(root), (client,), profiles):
+        return f"challenge saw {client} fail moments ago (a usage limit, sign-in, connection or time limit); run the case on the other client"
     return None
 
 
@@ -38,6 +30,7 @@ def run_key(
         "bare": options.bare,
         "feature_map": options.feature_map,
         "read": options.read,
+        "timeout": options.timeout,
         "client": {
             "name": options.client,
             "version": client[0],
@@ -67,7 +60,7 @@ def same_runs(
             earlier.get(name) != value for name, value in key.items()
         ):
             continue
-        for row in earlier.get("runs", []):
+        for row in reversed(earlier.get("runs", [])):
             name = row.get("case")
             if name in cases and name not in found and row.get("status") != "blocked":
                 found[name] = row
