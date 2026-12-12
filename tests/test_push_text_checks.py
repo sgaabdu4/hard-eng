@@ -5,6 +5,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
 
+import push_text
 import pytest
 from conftest import commit, git
 
@@ -167,3 +168,20 @@ def test_a_follow_up_ci_push_warns_from_the_target_tip_not_the_push_base(
     )
     assert push_check(runner, clone, monkeypatch, pushed_before, target) == 0
     assert "this branch has 82 commits" in capsys.readouterr().out
+
+
+def test_a_current_revision_reads_its_push_options_from_ci_jobs_alone(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / ".hooks").mkdir()
+    (tmp_path / ".hooks/ci_jobs.py").write_text(
+        '"--without-dependents", "--related-tests"'
+    )
+    runner = push_text.runner_text(tmp_path)
+    assert push_text.push_check(runner, "main", False) == [
+        "check",
+        "--base",
+        "main",
+        "--without-dependents",
+        "--related-tests",
+    ]
