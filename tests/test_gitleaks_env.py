@@ -2,15 +2,26 @@
 
 import json
 import os
+import re
+import subprocess
 import sys
+import threading
 from pathlib import Path
+from types import ModuleType
 
 import pytest
-from gate_config import Gate, validate_gate
+import test_shards
+from gate_config import Gate, Group, validate_gate
+from gate_schedule import CI_LEAVES, STATIC_RUN
 from gitleaks_entries import ensure_gitleaks, scan
 from gitleaks_scan import run_current_files, run_gate_command
+from project_files import KEPT
+from reports import quick_groups
+from test_shards import log_lines, run_part
 from test_strict_refusals import project, refusal
 from whole_project import validate_whole_project
+
+shard_project = test_shards.shard_project
 
 NAMES = ["GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"]
 KEY = "AKIA" + "IOSFODNN7EXAMPLQ\n"
@@ -80,6 +91,270 @@ def test_a_zone_set_in_the_environment_is_replaced(
     monkeypatch.setenv("TZ", "UTC")
     assert offset_in_gate("tests", tmp_path) == "+1400"
     assert offset_in_gate("lint", tmp_path) == "+0000"
+
+
+ZONE_HOOKS = """
+import json
+import time
+
+
+def pytest_sessionstart(session):
+    with open("zones.txt", "a") as zones:
+        zones.write(time.strftime("%z") + "\\n")
+
+
+def pytest_sessionfinish(session):
+    with open("c.json", "w") as report:
+        report.write(json.dumps({"files": {"lib.py": {"summary": {"covered_lines": 1, "num_statements": 1}}}}))
+"""
+READS_LOCAL_DATE = (
+    "import datetime\n\n\ndef test_date() -> None:\n"
+    "    when = datetime.datetime.fromtimestamp(1773122400)\n"
+    "    assert when.date() == datetime.date(2026, 3, 10)\n"
+)
+READS_UTC_DATE = READS_LOCAL_DATE.replace(
+    "(1773122400)", "(1773122400, tz=datetime.UTC)"
+)
+READS_PINNED_ZONE = READS_LOCAL_DATE.replace(
+    "import datetime\n", "import datetime\nimport os\nimport time\n"
+).replace(
+    "    when =",
+    "    os.environ['TZ'] = 'UTC'\n    time.tzset()\n    when =",
+)
+
+
+def commit_baseline(root: Path) -> None:
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=F", "-c", "user.email=f@example.invalid"]
+        + ["commit", "-qm", "baseline"],
+        cwd=root,
+        check=True,
+    )
+
+
+def zone_project(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, new_test: str
+) -> tuple[Group, Gate]:
+    """A repository whose baseline has one test; the changed test is new in the working tree."""
+    root = runner.ROOT
+    for name in [*os.environ]:
+        if name.startswith(("COV_CORE_", "COVERAGE_")):
+            monkeypatch.delenv(name)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("TZ", raising=False)
+    (root / "tests").mkdir()
+    (root / "lib.py").write_text("value = 1\n")
+    (root / "conftest.py").write_text(ZONE_HOOKS)
+    (root / "tests/test_old.py").write_text("def test_old() -> None:\n    pass\n")
+    (root / "tests/test_unchanged.py").write_text(READS_LOCAL_DATE)
+    commit_baseline(root)
+    (root / "tests/test_new.py").write_text(new_test)
+    check: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
+        + ["--junitxml=j.xml"],
+        "report": {"type": "python-tests", "tests": "j.xml", "coverage": "c.json"},
+    }
+    group: Group = {
+        "path": ".",
+        "language": "python",
+        "sources": ["lib.py"],
+        "checks": [check],
+    }
+    monkeypatch.setitem(KEPT, "references", {("freshness base",): (root, "HEAD")})
+    return group, check
+
+
+def test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    group, check = zone_project(runner, monkeypatch, READS_LOCAL_DATE)
+    zones = tmp_path / "zones.txt"
+    assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is True
+    printed = capsys.readouterr().out
+    assert zones.read_text().split() == ["+1400", "-1200"]
+    assert "Etc/GMT+12" in printed
+    assert "tests/test_new.py" in printed
+    assert "tests/test_old.py" not in printed.split("Etc/GMT+12", 1)[1]
+    assert "tests/test_unchanged.py" not in printed.split("Etc/GMT+12", 1)[1]
+    assert "test_old" in (tmp_path / "j.xml").read_text()
+    for passing in (READS_UTC_DATE, READS_PINNED_ZONE):
+        zones.unlink()
+        (tmp_path / "tests/test_new.py").write_text(passing)
+        assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is False
+        assert zones.read_text().split() == ["+1400", "-1200"]
+        timed = capsys.readouterr().out
+        assert re.search(
+            r"ZONE-RERUN \./tests passed at TZ=Etc/GMT\+12 .*; elapsed \d+\.\d{3}s",
+            timed,
+        )
+
+
+def test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group, check = zone_project(runner, monkeypatch, READS_LOCAL_DATE)
+    zones = tmp_path / "zones.txt"
+    assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is True
+    assert zones.read_text().split() == ["+1400", "-1200"]
+    try:
+        for quick, ci_owned in ((True, False), (False, True)):
+            kept = quick_groups(tmp_path, [group], quick, ci_owned=ci_owned)
+            assert [gate for part in kept for gate in part["checks"]] == []
+    finally:
+        CI_LEAVES.clear()
+        STATIC_RUN.clear()
+    zones.unlink()
+    assert (
+        runner.run_gate(group, check, 120, threading.Lock(), [group], "HEAD") is False
+    )
+    assert zones.read_text().split() == ["+1400"]
+    zones.unlink()
+    (tmp_path / "tests/test_new.py").unlink()
+    (tmp_path / "lib.py").write_text("value = 2\n")
+    assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is False
+    assert zones.read_text().split() == ["+1400"]
+
+
+def narrowed(
+    kind: str, ran: list[str], files: list[str], directory: Path
+) -> list[str] | None:
+    from zone_rerun import narrowed_command
+
+    found = narrowed_command(kind, ran, files, directory, directory / "z.xml")
+    return None if found is None else found[0]
+
+
+def test_the_second_zone_run_narrows_each_runner_or_says_it_skips(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from zone_rerun import rerun_behind_utc
+
+    bins = tmp_path / "node_modules/.bin"
+    bins.mkdir(parents=True)
+    for name in ("vitest", "jest"):
+        (bins / name).write_text("")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"cover": "bun test --coverage --reporter=junit"}})
+    )
+    web, dart = ["src/a.test.ts"], ["test/a_test.dart"]
+    report = tmp_path / "z.xml"
+    pytest_command = narrowed(
+        "python-tests",
+        [sys.executable, "-m", "pytest", "--junitxml=j.xml", "--cov=lib", "tests"],
+        ["tests/test_a.py"],
+        tmp_path,
+    )
+    assert pytest_command is not None
+    assert "tests" not in pytest_command
+    assert "--junitxml=j.xml" not in pytest_command
+    assert pytest_command[-3:] == [
+        f"--junitxml={report}",
+        "--no-cov",
+        "tests/test_a.py",
+    ]
+    vitest = narrowed(
+        "lcov-tests",
+        ["vitest", "run", "--coverage", "--reporter=junit", "--outputFile=junit.xml"],
+        web,
+        tmp_path,
+    )
+    assert vitest == [
+        str(bins / "vitest"),
+        "run",
+        "--coverage.enabled=false",
+        "--reporter=default",
+        "--passWithNoTests",
+        "src/a.test.ts",
+    ]
+    jest = narrowed("lcov-tests", ["jest", "--coverage", "--json"], web, tmp_path)
+    assert jest == [
+        str(bins / "jest"),
+        "--coverage=false",
+        "--reporters=default",
+        "--passWithNoTests",
+        "--runTestsByPath",
+        "src/a.test.ts",
+    ]
+    bun = ["bun", "test", "./src/a.test.ts"]
+    assert (
+        narrowed(
+            "lcov-tests",
+            [
+                "bun",
+                "test",
+                "--coverage",
+                "--coverage-reporter=lcov",
+                "--reporter-outfile=j.xml",
+            ],
+            web,
+            tmp_path,
+        )
+        == bun
+    )
+    assert narrowed("lcov-tests", ["bun", "run", "cover"], web, tmp_path) == bun
+    assert narrowed(
+        "dart-tests",
+        ["dart", "test", "--coverage=coverage", "--reporter=json"],
+        dart,
+        tmp_path,
+    ) == ["dart", "test", "--reporter=expanded", "test/a_test.dart"]
+    assert narrowed(
+        "dart-tests",
+        ["flutter", "test", "--no-pub", "--coverage", "--machine"],
+        dart,
+        tmp_path,
+    ) == ["flutter", "test", "--no-pub", "--reporter=expanded", "test/a_test.dart"]
+    assert narrowed("lcov-tests", ["npm", "test"], web, tmp_path) is None
+    assert (
+        narrowed("dart-tests", ["flutter", "test", "test/unit"], dart, tmp_path) is None
+    )
+    capsys.readouterr()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/a.test.ts").write_text("")
+    commit_baseline(tmp_path)
+    (tmp_path / "src/a.test.ts").write_text("changed")
+    wrapper: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": ["npm", "test"],
+        "report": {"type": "lcov-tests", "tests": "j.xml", "coverage": "c.info"},
+    }
+    group: Group = {"path": ".", "checks": [wrapper]}
+    monkeypatch.setitem(KEPT, "references", {("freshness base",): (tmp_path, "HEAD")})
+    done = subprocess.CompletedProcess([], 0)
+    rerun_behind_utc(tmp_path, group, wrapper, ["npm", "test"], (60, done, None))
+    assert (
+        "ZONE-RERUN skipped for ./tests: the runner of this gate cannot take the changed test files safely"
+        in capsys.readouterr().out
+    )
+
+
+def test_the_second_zone_run_takes_only_the_shard_s_own_changed_files(
+    runner: ModuleType, shard_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        KEPT, "references", {("freshness base",): (shard_project, "HEAD")}
+    )
+    assert run_part(runner, "1") is False
+    assert (
+        sorted(line for line in log_lines(shard_project) if line.startswith("ran "))
+        == ["ran tests/test_a.py"] * 2
+    )
+    assert run_part(runner, "2") is False
+    assert (
+        sorted(line for line in log_lines(shard_project) if line.startswith("ran "))
+        == ["ran tests/check_c.py"] * 2 + ["ran tests/test_b.py"] * 2
+    )
 
 
 def test_the_entry_judge_scans_without_the_config_variables(
