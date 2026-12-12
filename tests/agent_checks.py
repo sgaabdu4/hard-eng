@@ -565,7 +565,7 @@ def judge_routine_edit(fixture: Run) -> list[str]:
 
 def judge_web_guide(fixture: Run) -> list[str]:
     failures, texts = usable_plans(fixture)
-    if texts and not re.search(r"(?i)\b(?:drag|reorder)", "\n".join(texts)):
+    if texts and not re.search(r"(?i)\bdrag", "\n".join(texts)):
         failures.append("the plan does not cover the drag reorder")
     if not read_reference(before_plan(fixture.actions), DRAG_GUIDE, fixture.root):
         failures.append("did not read the local drag-and-drop guide before the plan")
