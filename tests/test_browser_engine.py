@@ -227,14 +227,23 @@ def test_the_namespace_goes_only_when_no_session_is_open_and_the_tool_names_its_
     assert space.is_dir() is kept
 
 
-def test_a_close_after_a_global_flag_still_removes_the_namespace(
+def quiet_tool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
-) -> None:
+) -> Mock:
     tool = tmp_path / "agent-browser"
     tool.write_text("#!/bin/sh\nexit 0\n")
     tool.chmod(0o755)
     monkeypatch.setattr(browser, "ensure_tool", lambda: str(tool))
-    monkeypatch.setattr(os, "execve", Mock(side_effect=AssertionError("exec")))
+    monkeypatch.chdir(tmp_path)
+    started = Mock()
+    monkeypatch.setattr(os, "execve", started)
+    return started
+
+
+def test_a_close_after_a_global_flag_still_removes_the_namespace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    started = quiet_tool(tmp_path, monkeypatch, browser)
     dropped: list[str] = []
 
     def drop(_tool: str, _folder: Path, env: dict[str, str]) -> None:
@@ -244,18 +253,13 @@ def test_a_close_after_a_global_flag_still_removes_the_namespace(
     assert browser.browser_command(tmp_path, ["--session", "s", "--json", "close"]) == 0
     space = browser.checkout_space(browser.output_folder(tmp_path))
     assert dropped == [space["AGENT_BROWSER_NAMESPACE"]]
+    started.assert_not_called()
 
 
 def test_a_step_that_types_the_word_close_keeps_the_session_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-    tool = tmp_path / "agent-browser"
-    tool.write_text("#!/bin/sh\nexit 0\n")
-    tool.chmod(0o755)
-    monkeypatch.setattr(browser, "ensure_tool", lambda: str(tool))
-    monkeypatch.chdir(tmp_path)
-    started = Mock()
-    monkeypatch.setattr(os, "execve", started)
+    started = quiet_tool(tmp_path, monkeypatch, browser)
     monkeypatch.setattr(browser, "closed", Mock(side_effect=AssertionError("closed")))
     browser.browser_command(tmp_path, ["--session", "s", "fill", "#status", "close"])
     assert started.call_args.args[1][1:] == [
