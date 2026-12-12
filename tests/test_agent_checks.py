@@ -121,7 +121,8 @@ def test_planning_only_needs_a_usable_plan_for_the_request(
 HOSTED = (
     DRAFT_PLAN.replace(
         "## Repository context",
-        "Staging and production on Cloudflare Workers.\n\n## Repository context",
+        "Staging and production on Cloudflare Workers; PRs merge into develop.\n\n"
+        "## Repository context",
     )
     + "\nDelivery target: Deploy\n"
 )
@@ -139,6 +140,7 @@ SKETCH = "# Online\n\nStaging and production on Cloudflare Workers.\n\nDelivery 
             "never names cloudflare workers",
         ),
         (HOSTED.replace("Deploy\n", "Merge\n"), "Delivery target: Deploy"),
+        (HOSTED.replace(" into develop", " into development"), "names the develop branch"),
         (HOSTED, None),
         (HOSTED.replace("Deploy\n", "Deploy; Delivery: Pending\n"), None),
     ],
