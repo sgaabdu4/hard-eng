@@ -148,9 +148,8 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
 def _deploy_workflow(
     root: Path, environment: str, path: str = ".github/workflows/deploy.yml"
 ) -> None:
-    steps = [{"run": "make deploy"}]
-    job = {"runs-on": "ubuntu-latest", "environment": environment, "steps": steps}
-    _write(root, path, json.dumps({"on": "push", "jobs": {"deploy": job}}))
+    job = f"  deploy:\n    runs-on: x\n    environment: {environment}\n    steps:\n"
+    _write(root, path, f"on: push\njobs:\n{job}      - run: make deploy\n")
 
 
 def _deploy_lines(findings: list[str]) -> list[str]:
@@ -165,8 +164,9 @@ def _deploys(env: str) -> str:
 
 
 def test_a_project_that_deploys_from_ci_needs_its_environments(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setitem(sys.modules, "yaml", None)
     _init_git(tmp_path)
     _deploy_workflow(tmp_path, "production")
     _write(tmp_path, "src/app.py", "VALUE = 1\n")
@@ -183,9 +183,7 @@ def test_a_project_that_deploys_from_ci_needs_its_environments(
     assert any("environments/local.json:1 is missing" in f for f in findings)
     assert any("environments/production.json:1 is missing" in f for f in findings)
 
-    _deploy_workflow(
-        tmp_path, "${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}"
-    )
+    _deploy_workflow(tmp_path, "\n      name: ${{ x && 'production' || 'staging' }}")
     findings = env_config.env_config_findings(tmp_path)
     assert _deploy_lines(findings) == [_deploys("production"), _deploys("staging")]
     assert any("environments/staging.json:1 is missing" in f for f in findings)
