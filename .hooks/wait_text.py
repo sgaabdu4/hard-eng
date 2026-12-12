@@ -7,9 +7,7 @@ INTERPRETER_WORD = (
 )
 QUOTE_TEXT = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')"""
 LOOP = re.compile(
-    r"(?:^|[;&|({`]|\b(?:do|then|else)\s)\s*"
-    r"(?:(while|until)\b|for\b(?:[ \t]+\w+[ \t]+in[ \t]+([^;\n]*))?)",
-    re.MULTILINE,
+    r"(?:^|[;&|({`]|\b(?:do|then|else)\s)\s*(?:while|until|for)\b", re.MULTILINE
 )
 BODY_WORD = re.compile(r"(?:^|[;&|])[ \t]*(do|done)\b", re.MULTILINE)
 SHELL_SLEEP = re.compile(r"\bsleep\s+(\d+(?:\.\d+)?)([smhd]?)\b")
@@ -36,7 +34,7 @@ def shell_text(found: re.Match[str]) -> str:
     if quote is None:
         return ""
     runs = found[1] or (quote[0] == '"' and ("$(" in quote or "`" in quote))
-    return f"\n{quote[1:-1]}\n" if runs else "_"
+    return f"\n{quote[1:-1]}\n" if runs else " "
 
 
 def run_text(command: str) -> str:
@@ -51,23 +49,6 @@ def run_text(command: str) -> str:
 
     text = COMMENT_OR_QUOTE.sub(shell_text, HEREDOC.sub(heredoc, command))
     return "\n".join([text, *bodies])
-
-
-def rounds(loop: re.Match[str]) -> float:
-    """How often a loop runs: no known end for `while`, `until` and a `for` loop over a list the shell builds; else the size of its word list, `seq` range or brace range."""
-    words = loop[2]
-    if loop[1] or words is None:
-        return float("inf")
-    parts = words.replace("$(", " ").replace(")", " ").split()
-    numbers = [int(part) for part in parts[1:] if part.lstrip("-").isdigit()]
-    if parts[:1] == ["seq"] and 1 <= len(numbers) == len(parts) - 1 <= 3:
-        first = numbers[0] if len(numbers) > 1 else 1
-        step = numbers[1] if len(numbers) == 3 else (1 if numbers[-1] >= first else -1)
-        return max((numbers[-1] - first) // step + 1, 0) if step else float("inf")
-    ends = words.strip()[1:-1].split("..")
-    if words.strip()[:1] == "{" and len(ends) == 2 and all(e.isdigit() for e in ends):
-        return abs(int(ends[1]) - int(ends[0])) + 1
-    return float("inf") if any(mark in words for mark in "$`*?[{") else len(parts)
 
 
 def waits_in(text: str) -> list[float]:
@@ -88,15 +69,10 @@ def body(text: str, start: int) -> str:
     return text[start:]
 
 
-def loop_polls(text: str, loop: re.Match[str]) -> bool:
-    waits, times = waits_in(body(text, loop.end())), rounds(loop)
-    if times == float("inf"):
-        return max(waits, default=0) >= 1
-    return times * sum(waits) >= 30
-
-
 def polls(command: str) -> bool:
+    """A `while`, `until` or `for` loop whose own body sleeps 1 second or more, or sleeps that add up to 30 seconds."""
     text = run_text(command)
     return sum(waits_in(text)) >= 30 or any(
-        loop_polls(text, loop) for loop in LOOP.finditer(text)
+        max(waits_in(body(text, loop.end())), default=0) >= 1
+        for loop in LOOP.finditer(text)
     )
