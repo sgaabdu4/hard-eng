@@ -905,11 +905,11 @@ def release_installed(
 def check_scaffold_update(
     root: Path, base: str, *, sources: bool = True, rules_proven: bool = True
 ) -> bool:
-    from update_pr import project_setup_edit
-
     found = update_in_diff(root, base)
     if found is None or (not rules_proven and found[2] & RULE_FILES):
         return False
+    from update_pr import project_setup_edit
+
     names = found[2] - {DEBT_FILE}
     if project_setup_edit(root, base, names):
         return False
