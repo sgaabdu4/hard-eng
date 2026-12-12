@@ -3,11 +3,10 @@
 import json
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import pytest
 from test_browser import page, plain_step, session
-from ui_drag_probe import drag_faults
+from ui_drag_probe import Frame, Log, drag_faults
 
 ITEM = [16.0, 200.0, 300.0, 56.0]
 HEAD = [0.0, 0.0, 390.0, 60.0]
@@ -20,7 +19,7 @@ def frame(
     scroll: float = 0,
     sibs: list[list[float]] | None = None,
     anims: int = 0,
-) -> dict[str, object]:
+) -> Frame:
     return {
         "down": down,
         "pointer": pointer,
@@ -32,7 +31,7 @@ def frame(
     }
 
 
-def good_log() -> dict[str, Any]:
+def good_log() -> Log:
     frames = [frame(False, None, [ITEM])]
     for step in range(12):
         y = 220.0 + step * 10
@@ -95,7 +94,7 @@ def test_each_broken_rule_is_a_fault(
     first: int | None, fields: dict[str, object], fault: str
 ) -> None:
     """Fields with no first frame change the drag's start; otherwise they change each frame from `first` on."""
-    log = good_log()
+    log = json.loads(json.dumps(good_log()))
     if first is None:
         log["start"].update(fields)
     else:
@@ -106,8 +105,7 @@ def test_each_broken_rule_is_a_fault(
 
 def test_scrolling_in_the_edge_zone_is_no_page_jump() -> None:
     log = good_log()
-    frames = log["frames"]
-    frames[-4].update(pointer=[40.0, 880.0], scroll=120)
+    log["frames"][-4] = frame(True, [40.0, 880.0], [ITEM], scroll=120)
     assert not [item for item in drag_faults(log) if "page jump" in item]
 
 

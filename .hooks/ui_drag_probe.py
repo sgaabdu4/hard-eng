@@ -2,9 +2,42 @@
 
 import json
 from itertools import pairwise
-from typing import Any
+from typing import TypedDict
 
-Frame = dict[str, Any]
+Box = list[float]
+
+
+class Frame(TypedDict):
+    down: bool
+    pointer: Box | None
+    scroll: float
+    head: Box | None
+    moving: list[Box]
+    sibs: list[Box]
+    anims: int
+
+
+Start = TypedDict(
+    "Start",
+    {
+        "item": Box,
+        "head": Box | None,
+        "list": Box,
+        "scroll": float,
+        "view": Box,
+        "overflow": bool,
+        "viewport": float,
+        "reduced": bool,
+        "image": bool,
+    },
+)
+
+
+class Log(TypedDict):
+    start: Start
+    frames: list[Frame]
+    changes: int
+
 
 STEPS = 20
 DRIFT_PX = 8
@@ -92,17 +125,17 @@ def _followed(
     frames: list[Frame], offset: list[float]
 ) -> tuple[int, int, list[float] | None]:
     """How many held frames keep a box at the grab offset from the pointer, of how many, and the box that followed last."""
-    held = [f for f in frames if f["down"] and f["pointer"]][3:]
+    held = [(f, p) for f in frames if f["down"] and (p := f["pointer"])][3:]
     kept, last = 0, None
-    for frame in held:
-        x, y = frame["pointer"][0] - offset[0], frame["pointer"][1] - offset[1]
+    for frame, pointer in held:
+        x, y = pointer[0] - offset[0], pointer[1] - offset[1]
         best = min(frame["moving"], key=lambda b: _shift(b, [x, y]), default=None)
         if best is not None and _shift(best, [x, y]) <= DRIFT_PX:
             kept, last = kept + 1, best
     return kept, len(held), last
 
 
-def drag_faults(log: Frame) -> list[str]:
+def drag_faults(log: Log) -> list[str]:
     """Each way the logged drag breaks the drag rows of ux.md; empty when it passes."""
     start, frames = log["start"], log["frames"]
     item = start["item"]
@@ -120,15 +153,16 @@ def drag_faults(log: Frame) -> list[str]:
         faults.append(
             "a media item spans most of the list width; reorder media as a grid of tiles"
         )
-    pressed = next((f for f in frames if f["down"] and f["pointer"]), None)
-    if pressed is None:
+    grabbed = next((p for f in frames if f["down"] and (p := f["pointer"])), None)
+    if grabbed is None:
         return [*faults, "no held pointer frame was logged; the drag did not start"]
-    offset = [pressed["pointer"][0] - item[0], pressed["pointer"][1] - item[1]]
+    offset = [grabbed[0] - item[0], grabbed[1] - item[1]]
     for frame in frames:
-        if not frame["down"] or not frame["pointer"]:
+        pointer = frame["pointer"]
+        if not frame["down"] or not pointer:
             continue
         if abs(frame["scroll"] - start["scroll"]) > 1 and not _in_edge(
-            frame["pointer"][1], start["view"], item[3]
+            pointer[1], start["view"], item[3]
         ):
             faults.append(
                 "the page scrolled while the pointer was away from the edge (a page jump)"
