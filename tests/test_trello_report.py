@@ -160,3 +160,28 @@ def test_an_edit_of_our_own_comment_keeps_its_date(project: Project) -> None:
     )
     project.fake.cards[0]["dateLastActivity"] = ago(0)
     assert refs(project.report()["requests"]) == {"1"}
+
+
+def test_a_new_comment_on_an_old_done_card_is_listed(project: Project) -> None:
+    project.fake.cards = [
+        make_card(n, f"#{n} Card", "l-done", dateLastActivity=ago(1))
+        for n in range(1, 10)
+    ]
+    project.fake.actions = [
+        move_action(f"m{n}", n, "l-done", 100, who="m-sam") for n in range(1, 9)
+    ]
+    project.fake.actions += [
+        comment("c1", 1, "m-sam", "This broke again", 1),
+        comment("c2", 2, "m-guest", "This broke again", 1),
+        comment("c3", 3, "m-sam", "Thanks!", 1),
+        comment("c5", 5, "m-sam", "This broke again", 5),
+        comment("c6", 6, "m-sam", "One more thing", 120),
+        make_action("c7", "addAttachmentToCard", 7, "m-sam", 1, attachment={}),
+        make_action("c8", "updateCard", 8, "m-sam", 1, old={"desc": "x"}),
+        comment("c9", 9, "m-sam", "This broke again", 1),
+    ]
+    ours(project, ("o4", 4, "Fixed, it is live.", 1), ("o5", 5, "Fixed again.", 2))
+    report = project.report()
+    assert refs(report["requests"]) == {"1", "9"}
+    assert {item["excerpt"] for item in report["requests"]} == {"This broke again"}
+    assert refs(report["information"]) == {"2"}
