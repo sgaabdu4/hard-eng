@@ -362,6 +362,7 @@ def new_commits_command(
 ROLE_ENVIRONMENT = {
     "freshness": {"POETRY_SOLVER_MIN_RELEASE_AGE": "2"},
     "tests": {"TZ": "Pacific/Kiritimati"},
+    "tests-behind-utc": {"TZ": "Etc/GMT+12"},
 }
 
 
