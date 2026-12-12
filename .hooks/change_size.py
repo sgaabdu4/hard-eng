@@ -985,7 +985,7 @@ def count_note(count: int | None) -> str:
         "Move the oldest finished commits to a PR of their own and merge it first. "
         + JOIN_COMMITS
         if count > MAX_PR_COMMITS
-        else "Ship this work soon, then continue on a new branch."
+        else "Ship this work soon, or run `python3 .hooks/hard-eng.py fold`, then continue on a new branch."
     )
     return (
         f"Hard Eng warning: this branch has {count} commits; ship refuses a PR "

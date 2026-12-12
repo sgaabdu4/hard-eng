@@ -1,4 +1,4 @@
-"""Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it."""
+"""Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it; `fold [--base <ref>] [--max <n>]` joins the branch's commits under the commit limit with the same tree."""
 
 import fcntl
 import os
@@ -912,10 +912,12 @@ def check_command(args: "Namespace") -> int:
 def main() -> int:
     import argparse
 
-    if sys.argv[1:2] == ["problem"]:
+    if sys.argv[1:2] in (["problem"], ["fold"]):
         from failures import problem_command
+        from fold import fold_command
 
-        return problem_command(ROOT, sys.argv[2:])
+        command = problem_command if sys.argv[1] == "problem" else fold_command
+        return command(ROOT, sys.argv[2:])
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",
         "--help",
