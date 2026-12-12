@@ -2,6 +2,7 @@
 
 Status: Complete
 Hotfix: "You build a Hard Eng hotfix to main. A client's live fix PR into its main is blocked on it" — the coordinator's brief of 12 Dec 2026 for issue #1212
+Follow-up: None — the declined name-parsing points are rare, the file line covers each deleted file, and the coordinator's brief keeps name parsing out of scope
 
 ## Outcome + scope
 
@@ -38,8 +39,8 @@ Hosts: the changed-lines check runs in every host and in CI; the failure text re
 
 - [x] Regression: `Removed test file: <path> :: <reason>`, bare or as a list item with the path in backticks, for a deleted Dart test file with a helper `expect` above the first test and a `${...}` test name, passes; both forms fail while the file still exists, and the bare form fails when a dangling link replaces the file; a line for another path and a line with no reason still fail → `tests/test_comments_removals.py::test_a_removed_test_file_line_covers_only_a_deleted_file`, fixed in `.hooks/comments.py`
 - [x] Regression: the failure text prints `test/a_test.dart :: clears "sent"`, and a `Removed test:` line built from that printed text, bare or with the name in backticks, passes → `tests/test_comments_removals.py::test_a_named_removal_keeps_quote_marks_and_the_message_prints_the_name`, fixed in `.hooks/comments.py`
-- [x] The existing backtick, wrong-name, wrong-file and no-reason rows keep their result → `tests/test_comments_removals.py::test_planned_removal_with_a_reason_allows_only_the_named_test`
-- [x] The plan-removal tests move from `tests/test_comments.py` to `tests/test_comments_removals.py`, which keeps both files under 1,000 lines, and the full-check mirror runs the new file → N/A — a move of existing tests; `tests/test_full_check_keeps_added_cases.py` lists the new file in its sources, and its 27 mirrored cases pass
+- [x] The existing backtick, wrong-name, wrong-file and no-reason rows keep their result → `tests/test_comments.py::test_planned_removal_with_a_reason_allows_only_the_named_test`
+- [x] The new tests live in `tests/test_comments_removals.py`, so `tests/test_comments.py` stays under 1,000 lines and the hotfix stays under 200 changed lines; the full-check mirror runs the new file → N/A — test placement; `tests/test_full_check_keeps_added_cases.py` lists the new file in its sources
 - [x] Rule text: the Strength row of `.agents/skills/he/references/testing.md` and the failure text name the file form and say it covers only a file gone at the head → N/A — rule text; Writing Great Skills Reader pass, 4 points fixed; `tests/test_skill_links.py`, `tests/test_challenge_carry.py` and `biome ci` check it; no `tests/agent_checks.py` case reads `testing.md` or the removal forms, so a judge case would not exercise this text
 - [x] Logic: on a client branch that retires an app, the lost lines fall from 13 to 2 with the plan lines it holds, while 65 are gained; the 2 left are nameless blocks in files that still exist, and a file line for one of them does not cover it → N/A — read only, with a script in the task's scratch folder that loads this `comments.py`
 - [x] Logic: hook work reads "yes" on counts for every entry; the first `REMOVAL` pattern with two branches cost 223 more pre-push calls to compile, so one pattern reads both forms and Python splits the name from the reason → N/A — measured with `hook_work.py --base origin/main` and a count by function, recorded in Verification
@@ -68,7 +69,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_comments.py` and `tests/test_comments_push_range.py` 387 passed before the move; `tests/test_comments_removals.py` 27 passed and its full-check mirror 27 passed after it; `tests/test_skill_links.py` and `tests/test_challenge_carry.py` 103 passed; ruff, ruff format and pyrefly clean on the changed files; Semgrep `performance.yaml` 0 findings on `.hooks/comments.py`
+Evidence: `tests/test_comments.py` and `tests/test_comments_push_range.py` 387 passed on the first commit; after the last test change, the removal, record, lost-assertion and push-range cases of `tests/test_comments.py`, `tests/test_comments_removals.py`, `tests/test_comments_push_range.py` and the full-check mirror 80 passed; `tests/test_skill_links.py` and `tests/test_challenge_carry.py` 103 passed; ruff, ruff format and pyrefly clean on the changed files; Semgrep `performance.yaml` 0 findings on `.hooks/comments.py`
 E2E: N/A — changed-lines check text; the tests run the real check on real Git repositories.
 Real service: N/A — the check reads local files and calls no service.
 AI calls: N/A — no AI or paid-media call.
