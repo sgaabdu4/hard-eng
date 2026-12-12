@@ -136,6 +136,14 @@ Review: round 5 (`challenge --local` on `42494b3e5`, 13 findings, 9 on the old-f
 Review declined: .hooks/look_passes.py:12 look has no local-branch fallback for its branch point :: look reads the shipping policy's base, as it did for unchanged pages before this change, and every project that ships has that remote base
 Review declined: .hooks/ui_regress.py:162 one tab's base capture can make another tab's finding old :: it needs two stepped states of one URL with steps recorded alike, no base capture named for the head set, and the same rule on the same element in both
 Review declined: .hooks/ui_view.py:54 a border-only wrapper over a transparent link counts as a cover :: a line needs the base to show the centre uncovered and the head to add such a wrapper; no real project run showed one
+Review: round 6 (`challenge --local` on `75e9a80f4`, 13 findings). Fixed with a failing test first: ready keeps each capture's file time, so delivered picks the base capture that ready picked. Also: the base point is kept with the capture records, which `look prepare` keeps too; a same-byte page is not judged again; the look-untouched plan names the changed-screen exception.
+Review declined: .hooks/ship_evidence.py:289 ready keeps every capture set of the same screens :: the extra sets are the base candidates that delivered must choose from in the same order; keeping fewer would need a second copy of the choice
+Review declined: .hooks/look.py:641 a kept clean look survives a base capture whose name is reused for another route :: ship judges the findings again from the capture records, so the stale clean look cannot ship
+Review declined: .hooks/look_passes.py:22 look has no branch point when HEAD is the merge base :: a branch with no commit has nothing to ship, and look prepare captures after a commit
+Review declined: .hooks/ui_needs.py:240 a base capture of HEAD's own commit joins the local drift check :: it needs a branch with no commit, and the comparison asks for base captures before this change too
+Review declined: .hooks/look.py:809 one recovered image sends its clean companions to the reviewer again :: it costs one more read in a rare recovery and changes no result
+Review declined: .hooks/ui_proof.py:523 the base point of the measured check is optional :: an omitted point is the empty point, which finds no old finding; tests that judge capture freshness need no base
+Review declined: .hooks/look_records.py:825 the old and same-byte pages have empty defaults :: they match the existing default of the old pages, and tests call the measured verdict without them
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
 
