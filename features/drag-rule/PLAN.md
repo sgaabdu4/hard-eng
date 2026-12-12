@@ -1,6 +1,6 @@
 # Drag rule: hand-written drags, scroll traps and stills-only motion proof are refused
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -39,7 +39,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/comments.py::ui_source_check` (HE-UI-SOURCE quick check on added lines); `.hooks/ui_rules.py::ui_findings` (the existing rules); `.hooks/ui_proof.py::ship_problem` (UI evidence of a PR, counts After videos); `.agents/skills/trello-coordinator/scripts/trello_board/commands.py::check_move_args` (Testing move proof suffixes); `.agents/skills/he-plan/references/ux.md` (UI rules); `.agents/skills/e2e/SKILL.md` (recorded proof); `.hooks/requirement_registry.py` + `tests/test_rule_proofs.py` (HE-UI-SOURCE proof row).
-Same cause: N/A — new checks; no earlier fix of this cause. #851 is the same still-picture gap for flashes, fixed by frame logs in `ui_flash.py`, which judge flashes only.
+Same cause: N/A — new checks; no earlier fix of this cause. #851 is the same still-picture gap for flashes, fixed by frame logs in `ui_flash.py`, which judge flashes only. The Stop check refused this plan twice as Ready once its Verification was filled; both times the cause was the Status line left behind the Verification text, so Status and Verification now change in one edit. A third refusal named a test that a review fix renamed; every `path::test` the plan names was then checked against the test files, and that one was the only stale name.
 Single source: the drag patterns, library names and motion patterns have one owner, `.hooks/ui_drag.py`; `ui_proof` imports the motion test from it. `comments.DRAG_MARKS` is only the cheap substring filter that decides whether to import it, as `UI_MARKS` is for `ui_rules` (searched `.hooks/` for `pointermove`, `touch-action`, `dnd-kit`, `Reorderable`, `keyframes`: no other copy).
 
 ## Decisions + authorization
@@ -72,13 +72,13 @@ Decision: rule text = one Drag and reorder row in the Standard patterns table of
 - [x] Logic: A text field inside a draggable item fails in React, plain markup, Vue and Flutter, also when only the field line is added; no field, a field outside the item, a checkbox or `draggable={false}` passes → `tests/test_ui_drag.py::test_a_text_field_inside_a_draggable_item_fails`, `tests/test_ui_drag.py::test_a_draggable_item_without_a_text_field_passes`, `tests/test_ui_drag.py::test_a_field_added_into_an_old_draggable_item_fails`
 - [x] Logic: The quick check refuses a hand drag through HE-UI-SOURCE; tests and comments are exempt → `tests/test_ui_drag.py::test_the_quick_check_refuses_a_hand_drag`, `tests/test_ui_drag.py::test_tests_and_comments_are_exempt`
 - [x] Logic: Ship refuses a PR whose UI patch adds a drag, swipe or animation (web, Flutter, SwiftUI) with no After video, and not for a colour transition, a spinner, a comment, a test or a removal → `tests/test_ui_drag.py::test_ship_refuses_a_motion_change_whose_after_holds_no_video`, `tests/test_ui_drag.py::test_a_motion_line_needs_a_recording`, `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording`, `tests/test_ui_drag.py::test_removed_motion_needs_no_recording`
-- [x] Logic: A Trello move to testing takes `.mp4` and `.webm` proofs → `tests/test_trello_board.py::test_testing_proof_must_be_an_image_or_a_video`
+- [x] Logic: A Trello move to testing takes `.mp4` and `.webm` proofs → `tests/test_trello_board.py::test_a_testing_video_needs_no_picture_proof_file`
 - [x] Logic: A dnd-kit sensor list without `KeyboardSensor` fails; with it, it passes → `tests/test_ui_drag.py::test_a_sensor_list_without_the_keyboard_sensor_fails`
 - [x] Logic: Each refusal commit follows a `Failing tests:` commit → N/A — commit order is history, not a test: on this branch each `Failing tests:` commit comes before the fix commit it names, and each red run failed for the named reason before the fix
 - [x] A real mouse drag on a page that jumps and drops with no animation fails `browser drag`; a page that keeps every rule passes → `tests/test_ui_drag_probe.py::test_a_real_mouse_drag_is_judged_frame_by_frame`
 - [x] Logic: Each broken drag rule is a fault in the judge; a clean drag and an edge-zone scroll are not → `tests/test_ui_drag_probe.py::test_each_broken_rule_is_a_fault`, `tests/test_ui_drag_probe.py::test_a_drag_that_keeps_every_rule_passes`, `tests/test_ui_drag_probe.py::test_scrolling_in_the_edge_zone_is_no_page_jump`
 - [x] Logic: The real broken drag commit is refused → N/A — the commit is in a private project, so no test may hold it: the quick check on its changed files refuses its two hand-written pointer handler lines and a `touch-action` line
-- [ ] Logic: No added hook work → N/A — measured, not tested: `hook_work.py` gives one verdict line per hook entry, each "counts head <= base: yes"
+- [x] Logic: No added hook work → N/A — measured, not tested: `hook_work.py` gives one verdict line per hook entry, each "counts head <= base: yes"
 - [x] Logic: No false finding in installed projects → N/A — the projects are private, so no test may hold them: a read-only scan of 34 installed projects gives 0 findings over 1,984 marked files and 10 real draggable items; a replay of the last 150 commits of each (1,839 UI commits, 188 with a drag mark) gives 0 drag refusals, and 33 commits that need a video, each one a real animation (Framer Motion, animation classes, `@keyframes`, Flutter animated widgets) after the first replay's 3 false hits (screen text with "swipe", `animation: none`, an `animation` parameter) were fixed with their own failing cases
 
 ## Baseline + execution
@@ -110,12 +110,12 @@ N/A — no screen changes; check refusals only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Each check has a red test first (logs `red1.log` to `red9.log` in the scratch log folder). On the head rebased over `origin/develop` `a0319af3c`: the drag, probe, Trello, comments, UI rules, look, ship and every test file that reads `ui-source.md`, `requirements.md`, `browser.md` or `ux.md`: 1,903 passed and 1 failed, `tests/test_shards.py::test_a_worker_count_in_the_pytest_settings_leaves_the_shard_files_exact`, which fails on clean develop too (this checkout's pytest has no `-n`; `shard-develop.log`). Before the rebase: every test file that reads `requirements.md`, `browser.md` or the browser usage text, 1,320 passed and 2 failed: `tests/test_shards.py::test_a_worker_count_in_the_pytest_settings_leaves_the_shard_files_exact` fails on clean develop too (this checkout's pytest has no `-n`), and `tests/test_ui_text_rows.py::test_the_first_requirement_paragraph_speaks_of_the_quick_check_only` read a shortened phrase that the rebase dropped (the clause now sits in `ui-source.md`). The probe runs a real Chrome drag on six pages (good, broken, short list, class-only room, grip handle, native HTML drag) and refuses off-screen and edge targets. The real broken drag commit from the issue is refused at its 2 hand pointer-handler lines and its `touch-action: none` line. A read-only scan of 34 installed projects (1,984 marked files, 10 real draggable regions) gives 0 findings; a replay of their last 150 commits each (1,839 UI commits) gives 0 drag refusals and 33 motion commits, all real animation. Static: ruff, ruff format, the gate's own pyrefly command and Semgrep `performance.yaml` on every changed hook file give 0 findings. Hook work on an installed project at `0fa397353` over `a0319af3c`: counts head <= base: yes for pre-push, session and guard; the stop hook had nothing to check. The guard's CPU band says no with equal counts (4,709 calls, 14 imports, 27 regex compiles each side) and a head-minus-base of -1.1 then +1.1 ms, timing noise; a guard rerun with 4 passes at `4139ec955` gave yes. Reviews: round 1 at `4139ec955` gave 30 findings, 22 fixed with a red test each and 6 declined; the closing round at `06b73b6d1` gave 12, 5 fixed with a red test each and 7 declined (lines in Risks + recovery).
 E2E: N/A — no user journey; the checks run as Python functions on fixtures.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) Procedure, `ui_proof.py` crossed the 1,000-line file limit, found only by the plan's Draft check → step: move a new ship refusal into `ship_evidence.py` first; the check caught it. (2) Ran too late, the always-loaded skill size test and the 12-row patterns cap failed after the rule text was written → step: run `tests/test_look_craft.py` and `tests/test_skill_links.py` right after each rule-text edit; both now pass. (3) Judgement, a shortened `requirements.md` phrase broke `tests/test_ui_text_rows.py`, which a reader search by file path would have listed → `tests/test_ui_text_rows.py::test_the_first_requirement_paragraph_speaks_of_the_quick_check_only` caught it; the clause moved to `ui-source.md` with develop. (4) Mechanical, the replay showed three false motion hits (UI text, `animation: none`, a parameter named `animation`) → `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording` holds each one.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
