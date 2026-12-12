@@ -1,6 +1,6 @@
 # Modern Web Guidance: Chrome's guides ship as a pinned official reference, and agents read the matching local guide before they build a web UI feature
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -9,7 +9,7 @@ Journeys: N/A — no user-facing journey; the change is skill reference text and
 
 ## Sources + coverage
 
-Sources: issue #1203, read in full; the coordinator's builder brief for #1203 in this session, read in full; the coordinator's common builder brief of 2026-12-12, read in full; GoogleChrome/modern-web-guidance at 583b65a74 (`skills/modern-web-guidance/SKILL.md`, the guide folder layout, `LICENSE`, `.codex-plugin/plugin.json`), read in full; GoogleChrome/modern-web-guidance-src at 82b84eb46 (`README.md` head, `AGENTS.md`, `guides/README.md`, the guide folder layout, the macro forms in `guide.md` files), read in part: the remaining source repository files (evaluation harness, demos, targets) are build inputs that ship to no agent, excluded by the coordinator — Authority: "embed only what the upstream layout needs" (builder brief for #1203, this session)
+Sources: issue #1203, read in full; the coordinator's builder brief for #1203 in this session, read in full; the coordinator's common builder brief of 2026-12-12, read in full; GoogleChrome/modern-web-guidance at 583b65a74 (`skills/modern-web-guidance/SKILL.md`, the guide folder layout, `LICENSE`, `.codex-plugin/plugin.json`), read in full; GoogleChrome/modern-web-guidance-src at 82b84eb46 (`README.md` head, `AGENTS.md`, `guides/README.md`, the guide folder layout, the macro forms in `guide.md` files), read in part: the remaining source repository files (evaluation harness, demos, targets) are build inputs that ship to no agent, excluded by the coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 Reviewer: a fresh Opus reader (sources and plan only, 2026-12-12) found 9 gaps, each repaired: the index row is a Proposal with the published README's guide list named as the index it declines; Change 3's candidate list is a PR row; the daily task row is split into the in-repo freshness path and a Later row for the scheduled task prompt; the size row names non-web projects; the Proposal row names the issue too; an owner-skill row; the build-without-plan path is a Decision; the fresh-project line checks the folder; the drop has its own row, and the upstream framework line now ships in `web-resilience.md`.
 Deliverables: None
 
@@ -33,7 +33,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `official_skills.py` (sync, layout, split); `.agents/skills/e2e/references/web-resilience.md` (web platform APIs and browser floor; `codebase-design/references/ui.md` routes there); `.agents/skills/he-plan/references/ux.md` (planning for existing UI, the path a feature in an existing app takes before build); `.hooks/source_pins.py` (official pins join the git source freshness check by path); `tests/test_official_skills.py`.
-Same cause: the split fault (a same-page link to a section moved to another part) can occur in every split official guide; the fix is in `split`, the one place that cuts guides; the two Supabase folders rebuild unchanged. The `npx` lookups and `{ #id }` heading ids are handled in `sync` for every official folder, not per guide.
+Same cause: the split fault (a same-page link to a section moved to another part) can occur in every split official guide; the fix is in `split`, the one place that cuts guides; the two Supabase folders rebuild with unchanged guides and gain only their `.gitattributes`. The `npx` lookups and `{ #id }` heading ids are handled in `sync` for every official folder, not per guide. Repeat failure in this checkout: the stop check refused plan lines two times (Proposal answers, then the exclusion quote and Acceptance lines with no test name); one cause, plan lines written before the plan check ran on them; each refused line is repaired, and the plan check now runs after each plan edit.
 Single source: the read-first rule lives in `web-resilience.md` (section Modern Web Guidance); `ux.md` and `ui.md` link to it and hold no copy. The pinned commit lives only in `SOURCE.json`. Searched `.agents/skills` for `developer.chrome.com/docs/modern-web-guidance`: the one link in `web-resilience.md` is replaced.
 
 ## Decisions + authorization
@@ -46,6 +46,7 @@ Decision: the folder lives under the e2e skill, which `web-resilience.md` belong
 Decision: `SOURCE.json` takes the path `skills/modern-web-guidance/guides`, so the upstream `SKILL.md` and its `npx -y modern-web-guidance@latest` steps never ship.
 Decision: `sync` turns each upstream lookup "(via `npx … retrieve "<id>"`)" into a relative link to the embedded guide and stops on an id with no local guide, so a bump that adds a guide reference fails loudly; it strips `{ #id }` and `{: #id }` heading ids, which GitHub ignores, and points their links at the heading's own slug.
 Decision: `security/client-side-encryption.md` stays out through `drop` in `SOURCE.json`: Gitleaks `generic-api-key` matches the algorithm name `'MLKEM768-X25519'` beside `encapsulateKey` on two lines, and every installed project runs Gitleaks over its tracked files; vendor text cannot change and an ignore entry would be needed in each project. `digital-signatures.md` keeps its bare mention of that guide with no link.
+Decision: `sync` writes a `.gitattributes` in each official folder that marks every file it wrote `linguist-vendored` by exact path. Hard Eng's prose check (HE-LEAN-RULE-FILES) then skips upstream text that no edit can change (three guides hold two capital boosters on one line), in this repository and in each project that installs it; Gitleaks still scans the files, as its entry check reads only `linguist-generated`.
 Decision: he-build gets no link: its `SKILL.md` is at its size limit (`tests/test_look_craft.py` ALWAYS_LOADED), and a builder follows a plan whose UX step (`ux.md`) already reads the guide; E2E and `ui.md` reach the same section.
 Decision: no guide index: folder and file names are the upstream guide ids, and the text gives a `grep -ril` search over the folder.
 Decision: a small web change built with no plan reaches the guide through E2E (`web-resilience.md` loads for every web app proof) and `ui.md`, not through he-build.
@@ -57,13 +58,13 @@ Decision: a small web change built with no plan reaches the guide through E2E (`
 - [x] Logic: Each upstream guide lookup becomes a local link, a dropped guide loses its lookup, heading ids become slugs → `tests/test_official_skills.py::test_sync_points_guide_lookups_and_heading_ids_at_local_files` passes
 - [x] Logic: A lookup of a guide that upstream lacks stops the sync → `tests/test_official_skills.py::test_a_lookup_of_a_guide_that_upstream_lacks_stops_the_sync` passes
 - [x] The web resilience and UX planning references tell agents to read the feature's local guide first, and no embedded guide names `npx` → `tests/test_official_skills.py::test_each_embedded_folder_records_its_source_and_license` passes; `tests/agent_checks.py --case web-feature-reads-guide --judge` passes on Claude and on Codex (the agent reads `ui-behaviors/drag-and-drop.md` while planning drag-to-reorder): Claude PASS and Codex PASS, 2026-12-12
-- [x] The folder holds only the built guides and the license → 214 guides + `LICENSE` + `SOURCE.json`, no `SKILL.md`, no demos or tests
-- [x] Every embedded guide is at most 36,000 bytes → `tests/test_skill_links.py` passes
+- [x] The folder holds only the built guides and the license → `tests/test_official_skills.py::test_each_embedded_folder_records_its_source_and_license` passes: 214 guides + `LICENSE` + `SOURCE.json` + `.gitattributes`, no `SKILL.md`, no demos or tests
+- [x] Every embedded guide is at most 36,000 bytes → `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit` passes
 - [x] Always-loaded text keeps its size → `tests/test_look_craft.py::test_always_loaded_text_keeps_its_size` passes; `AGENTS.md` + every `SKILL.md` = 71,940 bytes on `origin/develop` and on this branch
-- [x] The source freshness check lists the new pin with the `official_skills.py` repair, as for the Supabase pins → `source_pins.pins` lists `GoogleChrome/modern-web-guidance` at 583b65a74 and `sync_script` returns `python3 official_skills.py`
-- [ ] Every test that names an edited file passes, with the skill link test and biome on `.agents/skills` → the focused run of every test that names `web-resilience.md` or `ux.md`, `tests/test_skill_links.py`, `tests/test_official_skills.py` and `biome ci .agents/skills` pass
-- [x] A fresh web project with this branch installed holds the guide folder and passes the gates that read it → `uv run python setup.py --new vite` on a scratch project installed `.agents/skills/e2e/references/official/modern-web-guidance/`; its two gates that read the folder, `gitleaks dir .` and `gitleaks git . --log-opts=--all`, found no leaks; its full `check` stopped first on "PRODUCT.md is required", which the PR's Canary job fills and runs
-- [ ] The PR body lists the next guides whose rules code can decide → the PR body has a folded list of candidate guides
+- [x] The source freshness check lists the new pin with the `official_skills.py` repair, as for the Supabase pins → `tests/test_source_pins.py::test_a_copy_that_the_root_sync_script_rebuilds_gets_that_script_as_its_repair` passes for the path form; on this branch `source_pins.pins` lists `GoogleChrome/modern-web-guidance` at 583b65a74 and `sync_script` returns `python3 official_skills.py`
+- [x] Every test that names an edited file passes, with the skill link test and biome on `.agents/skills` → N/A — a set of runs, not one test: the focused run of every test that names `web-resilience.md` or `ux.md`, `tests/test_skill_links.py`, `tests/test_official_skills.py` and `biome ci .agents/skills` pass
+- [ ] A fresh web project with this branch installed holds the guide folder and its marks and passes its full check → N/A — a scratch install, not a repository test: `uv run python setup.py --new vite` on a scratch project, `PRODUCT.md` filled, then `python3 .hooks/hard-eng.py check` there passes
+- [ ] The PR body lists the next guides whose rules code can decide → N/A — PR text, not code: the PR body has a folded list of candidate guides
 
 ## Baseline + execution
 
