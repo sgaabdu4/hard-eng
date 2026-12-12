@@ -757,8 +757,9 @@ def check(
         timeout = timeout or gate_budget(ROOT)
         import change_size
 
-        if verify_plan:
-            plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
+        plan_stage, late = change_size.deferred_stage(
+            ROOT, base, plan_stage, quick, verify_plan
+        )
         rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
         changed_file_rules(rules[0], quick, verify_plan)
         plans.validate_records(ROOT, base)
@@ -770,13 +771,12 @@ def check(
                 judge_settings(groups, timeout, config)
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
-        failed |= refused_at_end(rules[1]) | judged_late(
+        failed |= refused_at_end([*late, *rules[1]]) | judged_late(
             partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
         )
         save_installed(lock, installed, ROOT)
-        failed |= verify_plan and change_size.plan_skips(
-            ROOT, base, groups, int(started)
-        )
+        if verify_plan and not late:
+            failed |= change_size.plan_skips(ROOT, base, groups, int(started))
         failed |= not quick and ci_duties(ROOT, base)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
         record_pass(lock, ROOT, start, failed, groups)

@@ -353,7 +353,10 @@ def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
 
 
 def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
-    runner: ModuleType, tmp_path: Path, completed_plan: str
+    runner: ModuleType,
+    tmp_path: Path,
+    completed_plan: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     configure(tmp_path, [gate("format", "pass", role="format", parallel=True)])
     assert runner.check(quick=True) == 0
@@ -365,10 +368,10 @@ def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
         )
     )
     assert bad in (tmp_path / "PLAN.md").read_text()
-    with pytest.raises(ValueError, match="Acceptance \\+ steps line needs"):
-        runner.check(quick=True)
-    with pytest.raises(ValueError, match="Acceptance \\+ steps line needs"):
-        runner.check()
+    capsys.readouterr()
+    for quick in (True, False):
+        assert runner.check(quick=quick) == 1
+        assert "Acceptance + steps line needs" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
