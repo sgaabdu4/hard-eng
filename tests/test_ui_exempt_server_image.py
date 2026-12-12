@@ -189,12 +189,7 @@ CARD_STAYS_JUDGED = {
         )
     },
     "two-imports-away": image_route("../components/metadata/frame")
-    | {
-        "components/metadata/frame.tsx": (
-            'import { ShareCard } from "./shareCard";\n'
-            "export const Frame = () => <ShareCard />;\n"
-        )
-    },
+    | {"components/metadata/frame.tsx": 'export { ShareCard } from "./shareCard";\n'},
     "a-screen-imports-it-by-alias": image_route("../components/metadata/shareCard")
     | {
         "app/page.tsx": (
@@ -215,8 +210,24 @@ CARD_STAYS_JUDGED = {
     "a-screen-loads-it-late": image_route("../components/metadata/shareCard")
     | {
         "app/page.tsx": (
-            'const ShareCard = dynamic(() => import("../components/metadata/shareCard"));\n'
+            'const ShareCard = dynamic(() => import("../components/metadata/shareCard").then((m) => m.ShareCard));\n'
             "export default () => <ShareCard />;\n"
+        )
+    },
+    "a-screen-loads-it-late-by-a-template-path": image_route(
+        "../components/metadata/shareCard"
+    )
+    | {
+        "app/page.tsx": (
+            "const ShareCard = dynamic(() => import(`../components/metadata/shareCard`).then((m) => m.ShareCard));\n"
+            "export default () => <ShareCard />;\n"
+        )
+    },
+    "an-astro-page-imports-it": image_route("../components/metadata/shareCard")
+    | {
+        "app/index.astro": (
+            '---\nimport { ShareCard } from "../components/metadata/shareCard";\n---\n'
+            "<ShareCard />\n"
         )
     },
 }

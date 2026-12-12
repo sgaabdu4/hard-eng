@@ -39,13 +39,8 @@ def import_forms(module: str) -> list[re.Pattern[str]]:
 
 PDF_IMPORTS = import_forms(PDF_MODULE)
 EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
-IMAGE_IMPORTS = import_forms(IMAGE_MODULE)
-LOCAL_IMPORTS = import_forms(LOCAL_MODULE)
-ANY_IMPORTS = import_forms(r"[^'\"]+")
-MODULE_SPEC = re.compile(
-    r"(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['\"](?P<module>[^'\"]+)['\"]",
-    re.MULTILINE,
-)
+MODULE_SPEC = r"(?m)(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['\"`](?P<module>[^'\"`]+)['\"`]"
+IMPORTER_SUFFIXES = (*SCRIPT_SUFFIXES, ".astro")
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 USED_NAME = re.compile(r"(?:(?<=\.\.\.)|(?<![\w$.]))[A-Za-z_$][\w$]*")
@@ -108,10 +103,11 @@ def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
     """A part that uses a value of a held PDF script one import away, and draws only tags named by that script's values or by a parameter (`pdf.View`); a screen of HTML or library parts that calls a PDF helper stays a screen."""
     if not pdf_names:
         return False
+    local, every = import_forms(LOCAL_MODULE), import_forms(r"[^'\"]+")
     folder = posixpath.dirname(name)
     hits = [
         hit
-        for pattern in LOCAL_IMPORTS
+        for pattern in local
         for hit in pattern.finditer(code)
         if pdf_names
         & module_files(posixpath.normpath(posixpath.join(folder, hit["module"])))
@@ -128,7 +124,7 @@ def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
         return False
     imported = {
         bound
-        for pattern in ANY_IMPORTS
+        for pattern in every
         for hit in pattern.finditer(code)
         for bound in bound_names(hit["bound"])
     }
@@ -138,8 +134,10 @@ def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
     )
 
 
-def image_code(text: str) -> bool:
-    return "ImageResponse" in text and used_import(code_of(text), IMAGE_IMPORTS)
+def image_code(text: str, code: str | None = None) -> bool:
+    return "ImageResponse" in text and used_import(
+        code_of(text) if code is None else code, import_forms(IMAGE_MODULE)
+    )
 
 
 def module_stem(name: str) -> str:
@@ -148,7 +146,7 @@ def module_stem(name: str) -> str:
 
 
 def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
-    """The held scripts that only image code imports, one import away, worked out once for each scan. Every import form counts: `import`, `export ... from`, `import()` and `require`, by a relative path or by a `@/` or `~/` alias, which names any held file whose path ends with the rest; a test that imports one does not count."""
+    """The held scripts that only image code imports, one import away, worked out once for each scan. Every import form counts: `import`, `export ... from`, `import()` and `require`, in a script or an Astro file, by a relative path or by a `@/` or `~/` alias, which names any held script whose path ends with the rest; a test that imports one does not count."""
     scripts = [name for name in texts if name.endswith(SCRIPT_SUFFIXES)]
     images = {name for name in scripts if image_code(texts[name])}
     if not images:
@@ -160,11 +158,11 @@ def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
         stem = module_stem(name)
         by_last.setdefault(stem.rpartition("/")[2], []).append((stem, name))
     importers: dict[str, set[str]] = {}
-    for name in scripts:
-        if _is_test(PurePosixPath(name)):
+    for name in texts:
+        if not name.endswith(IMPORTER_SUFFIXES) or _is_test(PurePosixPath(name)):
             continue
         folder = posixpath.dirname(name)
-        for hit in MODULE_SPEC.finditer(code_of(texts[name])):
+        for hit in re.finditer(MODULE_SPEC, code_of(texts[name])):
             module = hit["module"]
             if module.startswith("."):
                 path = posixpath.normpath(posixpath.join(folder, module))
@@ -214,7 +212,7 @@ def exemption(
         return "email"
     if script and server_file(name):
         return "server"
-    if script and (name in image_names or image_code(text)):
+    if script and (name in image_names or image_code(text, code)):
         return "image"
     if path.suffix in (".ts", ".js") and STANDALONE.search(code):
         return "standalone"
