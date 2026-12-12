@@ -490,5 +490,9 @@ def ui_findings_whole(
         + disclosure_findings(texts, web_judged, library, token_set, exempt_set)
         + near_copy_findings(owned, library)
         + layer_import_findings(owned, library, index_layers)
-        + native_screen_style_findings(texts, native_judged, library)
+        + native_screen_style_findings(
+            texts,
+            [name for name in native_judged if not exemption(name, texts[name])],
+            library,
+        )
     )
