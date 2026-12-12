@@ -428,7 +428,11 @@ CLOSED = {
         "<details><summary>Where it is</summary>MAP</details>",
         "document.querySelector('details').open = true",
     ),
-    "dialog": ("<dialog>MAP</dialog>", "document.querySelector('dialog').show()"),
+    "dialog": (
+        "<style>dialog{transition:opacity .2s ease-out}"
+        "@media (prefers-reduced-motion: reduce){dialog{transition:none}}</style><dialog>MAP</dialog>",
+        "document.querySelector('dialog').show()",
+    ),
     "tab panel": (
         "<div role=tabpanel hidden>MAP</div>",
         "document.querySelector('[role=tabpanel]').hidden = false",
