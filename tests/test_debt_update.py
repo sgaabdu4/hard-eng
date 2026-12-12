@@ -11,6 +11,7 @@ from types import ModuleType
 import change_size
 import debt
 import debt_update
+import gate_times
 import pytest
 import update
 import update_pr
@@ -20,6 +21,7 @@ from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
 from test_debt_schedule import made_up_release
+from test_debt_time_limit import STOPS, one_second
 from test_updates import select_release
 from update_runner import UPDATE_BRANCH
 
@@ -347,6 +349,22 @@ def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed
     assert runner.adopt(update=True) == 0
     assert ran.exists() is moved
     assert not (tmp_path / DEBT_FILE).exists()
+
+
+def test_adopt_update_writes_nothing_when_a_changed_gate_stops_at_its_limit(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    changed = [sys.executable, "-c", STOPS]
+    gate_update(runner, tmp_path, monkeypatch, "print('clean')", changed)
+    monkeypatch.setattr(gate_times, "STOPPED_AT_LIMIT", set())
+    monkeypatch.setattr(gate_times, "gate_budget", one_second)
+    before = (tmp_path / DEBT_FILE).read_bytes()
+    assert runner.adopt(update=True) == 1
+    assert (tmp_path / DEBT_FILE).read_bytes() == before
+    assert "must pass before adoption; fix them first: ./" in capsys.readouterr().out
 
 
 def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it(

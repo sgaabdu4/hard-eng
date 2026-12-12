@@ -17,11 +17,6 @@ PROGRESS = "Scanning 3 files tracked by git with 2 Code rules:"
 STOPS = f"import time; print({PROGRESS!r}, flush=True); time.sleep(30)"
 
 
-@pytest.fixture(autouse=True)
-def no_stops(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gate_times, "STOPPED_AT_LIMIT", set())
-
-
 def finds(*lines: str) -> str:
     return f"import sys; print({chr(10).join(lines)!r}); sys.exit(1)"
 
@@ -46,6 +41,7 @@ def test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit(
     git(tmp_path, "config", "user.name", "Fixture")
     git(tmp_path, "config", "user.email", "fixture@example.invalid")
     commit(tmp_path, "baseline")
+    monkeypatch.setattr(gate_times, "STOPPED_AT_LIMIT", set())
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     monkeypatch.setattr(gate_times, "gate_budget", one_second)
     debt.OUTPUTS.clear()
@@ -58,13 +54,13 @@ def test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit(
     assert "; run it alone: `" in out
 
 
-@pytest.mark.parametrize("update", [False, True])
 def test_a_record_stays_as_it_is_when_a_gate_stops_at_its_limit(
     runner: ModuleType,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    update: bool,
 ) -> None:
+    monkeypatch.setattr(gate_times, "STOPPED_AT_LIMIT", set())
     security = check("security", STOPS)
     lint = check("lint", finds("b.py:1 kept"))
     group: Group = {"path": ".", "checks": [security, lint]}
@@ -81,6 +77,6 @@ def test_a_record_stays_as_it_is_when_a_gate_stops_at_its_limit(
         runner.RECORDING.clear()
     assert gate_times.STOPPED_AT_LIMIT == {"./security"}
     failed = set(runner.FAILED_GATES)
-    assert debt.record(tmp_path, [group], failed, debt.OUTPUTS, update=update) == 1
+    assert debt.record(tmp_path, [group], failed, debt.OUTPUTS) == 1
     assert (tmp_path / debt.DEBT_FILE).read_bytes() == before
     assert "fix them first: ./security" in capsys.readouterr().out
