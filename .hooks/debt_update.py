@@ -269,7 +269,7 @@ def judge_update(
                 from update_runner import UPDATE_BRANCH
 
                 problems.append(
-                    f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; in the worktree of {UPDATE_BRANCH}, commit any edits, run `git switch --detach`, then `python3 .hooks/hard-eng.py update-pr`, which rebuilds the update when the base moved, records them into the update commit and replaces the branch"
+                    f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; in the worktree of {UPDATE_BRANCH}, set any edits aside with `git stash`, run `git switch --detach`, then `python3 .hooks/hard-eng.py update-pr`, which rebuilds the update when the base moved, records them into the update commit and replaces the branch"
                 )
     else:
         hop = marked_update(root, base)
