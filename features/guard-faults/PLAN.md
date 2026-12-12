@@ -137,5 +137,5 @@ Real service: N/A — the hooks read local commands, transcripts and Git state; 
 AI calls: N/A — no AI or paid-media call.
 Retro: Escaped bugs from develop, each now caught by a test that failed there: the `for` poll (`tests/test_polling.py::test_foreground_sleep_wait_is_denied`), kill by name, blanket staging and inline comment bodies (`tests/test_polling.py`), skip offers in cards and with skip, override and `--no-verify` (`tests/test_polling.py`, `tests/test_turn_text.py`), the cap at pre-push (`tests/test_commit_cap.py::test_pre_push_refuses_a_branch_over_the_commit_cap`), the hand-in at Stop (`tests/test_challenge_host.py::test_a_reviewer_that_did_not_hand_in_is_held_at_stop`). Lessons: the mark that the Stop hook reads lives in Hard Eng's state folder, which setup ignores, so the review snapshot needs no exclusion and the test fixture ignores the folder as an installed project does; prove types with the gate's own command, not a pinned copy. No new prevention rule; the same-cause search found no other copy.
 
-Delivery target: PR
+Delivery target: Merge
 Delivery: Pending — required remote proof.
