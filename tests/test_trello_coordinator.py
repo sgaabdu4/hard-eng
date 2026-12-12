@@ -546,6 +546,21 @@ def test_done_move_clears_needs_labels(project: Project) -> None:
     assert (delete.method, delete.path) == ("DELETE", "/cards/card5/idLabels/lb-sam")
 
 
+@pytest.mark.parametrize("moving", [False, True], ids=["comment", "move"])
+def test_a_needs_label_missing_from_the_board_fails_before_any_write(
+    project: Project, tmp_path: Path, moving: bool
+) -> None:
+    project.fake.labels = []
+    project.fake.cards = [make_card(5, "#5 Move", "l-doing")]
+    note = str(write_note(tmp_path))
+    proof = ("--proof", str(picture(tmp_path / "proof.png")), "--shows", "The total")
+    move = ("move", "5", "testing", *proof, "--comment", note)
+    refused = project.run(*(move if moving else ("comment", "5", note)))
+    assert refused.code == 1
+    assert "Needs Sam" in str(refused.payload["error"])
+    assert project.fake.writes == []
+
+
 def test_label_upload_and_download_use_the_card_endpoints(
     project: Project, tmp_path: Path
 ) -> None:

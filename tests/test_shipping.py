@@ -491,6 +491,18 @@ def test_ready_rejects_pr_identity_and_mergeability(
         shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
 
 
+@pytest.mark.parametrize(
+    "move", [("switch", "-q", "--detach"), ("switch", "-q", "main")]
+)
+def test_ready_from_another_checkout_names_the_branch_to_check_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: tuple[str, ...]
+) -> None:
+    fixture, _ = _ready_fixture(tmp_path, monkeypatch)
+    _native(fixture.root, *move)
+    with pytest.raises(shipping.ShippingError, match="git switch feature/shipping"):
+        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+
+
 def _ready_outcome(
     fixture: Fixture,
     fake: FakeGitHub,

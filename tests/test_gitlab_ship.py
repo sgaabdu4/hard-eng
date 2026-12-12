@@ -299,6 +299,15 @@ def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
     assert merge_calls[0][0] == "git.corp.example"
 
 
+def test_gitlab_ship_from_a_detached_head_names_the_branch_to_check_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, url, _, _ = gitlab_merge_world(tmp_path, monkeypatch)
+    shipping.git(repo, "switch", "-q", "--detach")
+    with pytest.raises(shipping.ShippingError, match="ship from the MR branch: git"):
+        shipping.verify(repo, None, url, "ready")
+
+
 def test_gitlab_ship_rejects_unresolved_discussions_behind_base_budget_and_allow_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
