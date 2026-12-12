@@ -71,6 +71,17 @@ def test_a_branch_on_another_remote_is_not_the_base_when_origin_exists(
     assert "no base branch ref" in str(refusal(project, MERGED_RUN))
 
 
+def test_a_clone_with_two_remotes_and_no_origin_has_no_guessed_base(
+    project: Path,
+) -> None:
+    plan(project, "Ready", READY)
+    git(project, "remote", "add", "upstream", "https://example.invalid/app.git")
+    git(project, "remote", "add", "fork", "https://example.invalid/fork.git")
+    git(project, "update-ref", "refs/remotes/fork/main", "refs/remotes/origin/main")
+    git(project, "update-ref", "-d", "refs/remotes/origin/main")
+    assert "no base branch ref" in str(refusal(project, MERGED_RUN))
+
+
 def test_an_untracked_component_file_is_unmerged_code(project: Path) -> None:
     plan(project, "Ready", READY)
     (project / "scripts/view.tsx").write_text("export const View = () => null\n")
