@@ -341,15 +341,56 @@ def gitlab_hits(name: str, doc: Node, release: str) -> list[str]:
     return hits
 
 
+def production_jobs(name: str, doc: Node) -> list[str]:
+    if name != ".gitlab-ci.yml":
+        jobs = child(doc, "jobs")
+        return [
+            j for j in keys(jobs) if production(child(child(jobs, j), "environment"))
+        ]
+    return [
+        j
+        for j in keys(doc)
+        if j not in GITLAB_KEYS
+        and not j.startswith(".")
+        and production(child(inherited(doc, child(doc, j))[0], "environment"))
+    ]
+
+
+def shipping_base(root: Path) -> str:
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return ""
+    return policy["base"] if policy else ""
+
+
+def move_steps(where: str, release: str) -> str:
+    return (
+        f"{where} deploys to production, and `shipping.base` is `{release}`, so each merge releases. "
+        f"Move to the release flow: 1. run `git push origin {release}:develop`; "
+        "2. on a branch from `develop`, set `shipping.base` to `develop` in hard-eng.gates.json, "
+        f"gate each production job on `{release}`, add the PR check on `{release}` "
+        "(.agents/skills/he/references/integrations.md, Release flow), and merge it into `develop`; "
+        f"3. open a release PR from `develop` into `{release}` and merge it with `ship --stage merge`"
+    )
+
+
 def release_hits(root: Path, ci: dict[str, str]) -> list[str]:
-    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`."""
+    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base is the release branch, the steps to move to `develop`."""
     from forge import release_branch
 
     release = release_branch(root) or "main"
-    return [
+    docs = {name: outline(text) for name, text in sorted(ci.items())}
+    hits = [
         hit
-        for name, text in sorted(ci.items())
+        for name, doc in docs.items()
         for hit in (gitlab_hits if name == ".gitlab-ci.yml" else github_hits)(
-            name, outline(text), release
+            name, doc, release
         )
     ]
+    if shipping_base(root) == release:
+        jobs = [(n, j) for n, doc in docs.items() for j in production_jobs(n, doc)]
+        hits += [move_steps(f"{n}: job `{j}`", release) for n, j in jobs[:1]]
+    return hits
