@@ -7,6 +7,7 @@ from plan_tests import missing_tests
 
 LOOP = "for (const kind of ['a', 'b']) {\n  test(`saves ${kind}`, () => {});\n}\n"
 TWO = LOOP + "it(`saves ${other} later`, () => {});\n"
+LABEL = LOOP.replace("() => {}", "() => click(`Edit ${user}`)")
 
 
 @pytest.mark.parametrize(
@@ -14,10 +15,11 @@ TWO = LOOP + "it(`saves ${other} later`, () => {});\n"
     [
         (LOOP, "saves a", True),
         (LOOP, "loads a", False),
-        (LOOP, "saves ", False),
+        (LOOP, "saves ", True),
         (TWO, "saves a later", False),
+        (LABEL, "Edit Alice", False),
     ],
-    ids=["one-pattern", "no-pattern", "empty-part", "two-patterns"],
+    ids=["one-pattern", "no-pattern", "empty-part", "two-patterns", "not-a-title"],
 )
 def test_a_template_string_test_name_matches_when_one_pattern_fits(
     tmp_path: Path, source: str, name: str, found: bool
