@@ -205,11 +205,11 @@ def evidence_field(content: str, name: str) -> str:
 
 
 def _answers(line: str, start: int, end: int) -> bool:
-    head = line[:start].rstrip(" `")
+    head = line[:start].rstrip(" `*_")
     bare = head.lstrip(" -*+")
     if not bare or bare[0] + bare[-1] == "[]" or head.endswith((":", ";", "|", "→")):
         return True
-    return head.endswith("->") or line[end:].strip() in {"", ".", "!", "?"}
+    return head.endswith("->") or line[end:].strip(" `*_") in {"", ".", "!", "?"}
 
 
 def _parse_sections(
