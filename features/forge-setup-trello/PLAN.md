@@ -1,6 +1,6 @@
 # The local stack on GitLab, one backend CLI version, a glab sign-in hint and late comments on Done cards
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -56,21 +56,21 @@ Decision: setup moves only a generated `bun x <cli>@<version>` call of an existi
 
 ## Acceptance + steps
 
-- [ ] A managed GitLab file gets the local stack job, which runs `sh scripts/local-stack.sh e2e` and `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run (#970 Reproduction step 4) → `tests/test_local_stack_setup.py::test_a_managed_gitlab_file_gets_the_job_and_keeps_it_on_the_next_run`
-- [ ] A managed GitLab file gets the local stack job only with a backend config and a start script (#970 Reproduction step 1) → `tests/test_local_stack_setup.py::test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script`
-- [ ] A project's own GitLab file stays byte-equal and gets no job (#970 Suggestion) → `tests/test_local_stack_setup.py::test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script`
-- [ ] `local-stack write` writes the job into a managed GitLab file and names both files it writes (#970 Reproduction step 3) → `tests/test_local_stack_setup.py::test_the_write_command_adds_the_job_to_a_managed_gitlab_file`
-- [ ] A new start script runs the mise.toml pin of the backend CLI, else Hard Eng's pin (#972 Acceptance), for Supabase and Appwrite → `tests/test_local_stack_setup.py::test_a_new_start_script_runs_the_mise_pin_of_the_backend_cli`
-- [ ] Setup moves only the generated CLI pin of an existing script, and a custom script stays byte-equal (#972 Fix; the custom script is the Decision below) → `tests/test_local_stack_setup.py::test_setup_moves_only_the_generated_cli_pin_of_an_existing_script`
-- [ ] Logic: setup time no slower → N/A — timed: `plan_local_stack` on one project, base and head, in Verification
-- [ ] A failed glab call with no token says that glab has no sign-in and names `GITLAB_TOKEN`, on both glab call paths (#1010 Suggestion) → `tests/test_glab_rate_limit.py::test_a_failed_glab_call_with_no_token_names_the_token_variable`
-- [ ] `glab auth status` runs once per process, only after a failed glab call, never after a pass (brief) → `tests/test_glab_rate_limit.py::test_auth_status_runs_once_and_only_after_a_failure`
-- [ ] A failed glab call with a token keeps glab's message with no sign-in hint (#1010 Suggestion: "On a sign-in failure") → `tests/test_glab_rate_limit.py::test_auth_status_runs_once_and_only_after_a_failure`
-- [ ] Logic: no hook calls glab, so the hint runs only in commands → N/A — searched: the guard hook reads glab command text and runs no glab call; every `forge.glab` and `glab_api_bytes` caller is a ship, update, tidy, CI usage or GitLab CI check path
-- [ ] A new member comment on a Done card past the grace window, read through `check`, is a request or an information item (#1158 Problem, brief) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
-- [ ] Past the grace window, a thanks-only comment, our own comment, a comment we answered, a comment older than the move, and a move, image or description edit stay off the lists (#1158 Suggestion) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
-- [ ] Logic: each carried red test fails on this branch before its fix → N/A — commit order and the red runs in Verification
-- [ ] Logic: hook work no higher → N/A — `hook_work.py` counts for pre-push, session and guard, not a test
+- [x] A managed GitLab file gets the local stack job, which runs `sh scripts/local-stack.sh e2e` and `sh scripts/local-stack.sh stop` in its after_script, and keeps it on the next setup run (#970 Reproduction step 4) → `tests/test_local_stack_setup.py::test_a_managed_gitlab_file_gets_the_job_and_keeps_it_on_the_next_run`
+- [x] A managed GitLab file gets the local stack job only with a backend config and a start script (#970 Reproduction step 1) → `tests/test_local_stack_setup.py::test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script`
+- [x] A project's own GitLab file stays byte-equal and gets no job (#970 Suggestion) → `tests/test_local_stack_setup.py::test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script`
+- [x] `local-stack write` writes the job into a managed GitLab file and names both files it writes (#970 Reproduction step 3) → `tests/test_local_stack_setup.py::test_the_write_command_adds_the_job_to_a_managed_gitlab_file`
+- [x] A new start script runs the mise.toml pin of the backend CLI, else Hard Eng's pin (#972 Acceptance), for Supabase and Appwrite → `tests/test_local_stack_setup.py::test_a_new_start_script_runs_the_mise_pin_of_the_backend_cli`
+- [x] Setup moves only the generated CLI pin of an existing script, and a custom script stays byte-equal (#972 Fix; the custom script is the Decision below) → `tests/test_local_stack_setup.py::test_setup_moves_only_the_generated_cli_pin_of_an_existing_script`
+- [x] Logic: setup time no slower → N/A — timed: `plan_local_stack` on one project, base and head, in Verification
+- [x] A failed glab call with no token says that glab has no sign-in and names `GITLAB_TOKEN`, on both glab call paths (#1010 Suggestion) → `tests/test_glab_rate_limit.py::test_a_failed_glab_call_with_no_token_names_the_token_variable`
+- [x] `glab auth status` runs once per process, only after a failed glab call, never after a pass (brief) → `tests/test_glab_rate_limit.py::test_auth_status_runs_once_and_only_after_a_failure`
+- [x] A failed glab call with a token keeps glab's message with no sign-in hint (#1010 Suggestion: "On a sign-in failure") → `tests/test_glab_rate_limit.py::test_auth_status_runs_once_and_only_after_a_failure`
+- [x] Logic: no hook calls glab, so the hint runs only in commands → N/A — searched: the guard hook reads glab command text and runs no glab call; every `forge.glab` and `glab_api_bytes` caller is a ship, update, tidy, CI usage or GitLab CI check path
+- [x] A new member comment on a Done card past the grace window, read through `check`, is a request or an information item (#1158 Problem, brief) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
+- [x] Past the grace window, a thanks-only comment, our own comment, a comment we answered, a comment older than the move, and a move, image or description edit stay off the lists (#1158 Suggestion) → `tests/test_trello_report.py::test_a_new_comment_on_an_old_done_card_is_listed`
+- [x] Logic: each carried red test fails on this branch before its fix → N/A — commit order and the red runs in Verification
+- [x] Logic: hook work no higher → N/A — `hook_work.py` counts for pre-push, session and guard, not a test
 
 ## Baseline + execution
 
@@ -88,11 +88,11 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red runs on this branch before each fix: #970 `tests/test_local_stack_setup.py` 4 failed (no `local-stack` job or check, write said only the GitHub workflow is written); #972 3 failed (the script ran `supabase@3.5.0` over the `mise.toml` pin 3.0.1); #1010 3 failed (the error held only glab's last line); #1158 1 failed (requests were empty, cards 1 and 9 expected). After the fixes: `tests/test_local_stack_setup.py`, `tests/test_gitlab_ci.py` and `tests/test_local_stack.py` 108 passed; the 24 test files that read glab, forge, gitlab_tools, merge_landing or stale_updates 564 passed; the Trello tests (`test_trello_report.py`, `test_trello_coordinator.py`, `test_trello_board.py`, `test_trello_cards.py`, `test_trello_toggle.py`, `test_trello_health.py`) and `tests/test_skill_links.py` passed. Four old glab tests now also count the one `glab auth status` call after the final failure. The old grace test's card 1 now ends with an image, which still expires. Static: ruff format and check (C901, PLR0912, PLR0915) clean; vulture at 60 lists the same names as develop; Semgrep `performance.yaml` clean on each changed hook file; `hot-paths` 0 findings; `ci_setup.py` 999 lines, `gitlab_ci.py` 1000. Setup time: `plan_local_stack` median of 200 runs, two runs per side: develop 90.3 and 108.8 ms, head 102.2 and 100.2 ms, inside develop's own spread. Hook work after the carried commits: counts head <= base: yes for pre-push, session and guard. The rule text change passed the Writing Great Skills Reader (the plan's second reader, asked again); it found three unclear points, which the sentence now settles. Tool comparison for the `No token found` reading, real glab 1.135.0, 2 inputs, 2 agree: no token gives the hint; a token in `GITLAB_TOKEN` gives none.
 E2E: N/A — setup output, a CI file, a CLI error and a coordinator report; no user journey.
-Real service: Required — GitLab through glab: one read with no sign-in that fails, then the one `glab auth status` call that the failure path makes. Trello: no changed call; `report.py` reads the same snapshot.
+Real service: Passed — GitLab through glab 1.135.0, read-only, with no sign-in (empty `GLAB_CONFIG_DIR`, no token variable): `forge.glab_api_json` on a missing gitlab.com project failed with `rate limited by unauthenticated_traffic_per_ip`, gave up, ran `glab auth status --hostname gitlab.com` once, and ended `glab is signed out of gitlab.com: set GITLAB_TOKEN to an access token for it`; the same read with a token in `GITLAB_TOKEN` ran the status call once and kept glab's message with no hint. Trello: no changed call; `report.py` reads the same snapshot.
 AI calls: N/A — the change adds no AI call.
-
+Retro: The plan rows missed 8 source items and 6 proofs → the HE-SOURCE-COVERAGE second reader step, which caught them before build. The first #1010 fix ran `glab auth status` on a rate-limit refusal that a retry then passed → `tests/test_glab_rate_limit.py::test_a_rate_limited_read_waits_the_time_glab_gives_and_tries_again` now counts every call. The rewritten Done-card rule sentence left three points unclear → the Writing Great Skills Reader step.
 Delivery target: PR
 Delivery: Pending — required remote proof.
