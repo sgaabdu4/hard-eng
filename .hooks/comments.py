@@ -364,19 +364,19 @@ def marks_in_file(
     return []
 
 
-def switch_off_pattern(name: str) -> re.Pattern[str] | None:
+def switch_off_form(name: str) -> str | None:
     forms = {**dict.fromkeys(JAVASCRIPT, SCRIPT_OFF), ".py": PYTHON_OFF}
     forms |= dict.fromkeys((".swift", ".xcscheme", ".xctestplan"), SWIFT_OFF)
-    found = {**forms, ".dart": DART_OFF, ".rs": RUST_OFF}.get(Path(name).suffix)
-    return re.compile(found) if found else None
+    return {**forms, ".dart": DART_OFF, ".rs": RUST_OFF}.get(Path(name).suffix)
 
 
 def pattern_switch_offs(
     root: Path, name: str, lines: list[tuple[int, str]], verb: str
 ) -> list[str]:
     """Suppressions, skips and focus marks in the lines of one source file."""
-    if (pattern := switch_off_pattern(name)) is None:
+    if (form := switch_off_form(name)) is None:
         return []
+    pattern = re.compile(form)
     in_test = is_test_path(PurePosixPath(name))
     tested = in_test and TEST_OFF.get(Path(name).suffix)
 
@@ -808,7 +808,7 @@ def scoped_names(
     return sorted(
         name
         for name in added.keys() | removed.keys()
-        if not name.startswith(UNOWNED) and switch_off_pattern(name) is not None
+        if not name.startswith(UNOWNED) and switch_off_form(name) is not None
     )
 
 
