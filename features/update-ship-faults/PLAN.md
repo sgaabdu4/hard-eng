@@ -150,6 +150,9 @@ Review declined: .hooks/shipping.py:799 tests/test_delivered_superseded.py:519 t
 Review declined: .hooks/gitlab_ship.py:425 .hooks/gitlab_ship.py:379 a cancelled base job with allow_failure moves on to a later commit :: the later commit's job, which proves delivery, passes `_verify_job_result` with its allow_failure refusal; the cancelled job proves nothing either way
 Review declined: .hooks/shipping.py:657 .hooks/gitlab_ship.py:429 a missing check loads `delivered_wait` on the ready stage :: one owner builds the missing check for both stages; the import runs only when a required check has no run, and the stage imports moved below the stage test
 Review declined: .hooks/delivered_wait.py:227 tests/test_delivered_superseded.py:628 after the last sleep the wait polls once more and accepts a pass at the limit :: develop's `wait_for_delivered_checks` makes the same final poll after its last sleep; one poll at the limit judges a check that ended by then, `_finished_check` still holds the job's own time to ci_seconds, and the round 5 fix stops the open walk past the limit
+Review declined: .hooks/ship_evidence.py:161 .hooks/ui_drag.py:68 an animation whose duration is a CSS variable passes without an After video :: develop's #1230 owns this motion gate and its matcher; this branch changes neither, and the coordinator routes the point to that change
+Review declined: .hooks/ship_evidence.py:161 .hooks/ui_drag.py:68 .hooks/ui_drag.py:335 a spinner's own keyframes still ask for an After video :: develop's #1230 owns the spinner filter; this branch changes neither file there, and the coordinator routes the point to that change
+Review declined: .hooks/shipping.py:85 tests/test_shipping.py:495 the switch step fails when the branch is checked out in a linked worktree :: develop's #1229 wrote `require_checkout` and its message; this branch does not change those lines, and the coordinator routes the point to that change
 
 ## ux_reference
 
