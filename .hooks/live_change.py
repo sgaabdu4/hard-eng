@@ -225,24 +225,16 @@ def _git(root: Path, *arguments: str) -> str:
 def _base(root: Path) -> str | None:
     from plans import release_references
 
-    remotes = _git(root, "remote").split()
+    remotes = set(_git(root, "remote").split())
     return next(
         (
             ref
-            for name in release_references(root)
-            for ref in _remote_refs(name, remotes)
-            if _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
+            for ref in release_references(root)
+            if (not remotes or ref.partition("/")[0] in remotes)
+            and _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
         ),
         None,
     )
-
-
-def _remote_refs(name: str, remotes: list[str]) -> list[str]:
-    """The refs a base name may be: itself, or, for an `origin/` name in a clone whose one remote has another name, the same branch on that remote."""
-    head, _, branch = name.partition("/")
-    if branch and head == "origin" and len(remotes) == 1 and remotes != ["origin"]:
-        return [f"{remotes[0]}/{branch}"]
-    return [name] if not remotes or head in remotes else []
 
 
 def _checkout_problem(root: Path, base: str) -> str | None:
