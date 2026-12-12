@@ -292,26 +292,28 @@ def test_an_action_on_the_row_under_the_page_title_is_grouped(
     assert far["Add a visit"] is False
 
 
-SETTINGS = (
-    "<!doctype html><html lang=en><title>Settings</title>"
-    f"{STYLE}<body><main><h1>Settings</h1>"
-    + "".join(
+def settings_page(names: tuple[str, ...], *, wrapped: bool) -> str:
+    head = "<h1>Settings</h1>" + "".join(
         f"<div class=bar style='width:1200px'><span>{name}</span>"
         f"<button role=switch aria-checked=false aria-label='{name} switch' "
         f"style='{BUTTON}'>{ICON}</button></div>"
-        for name in ("Email alerts", "Dark mode")
+        for name in names
     )
-    + "</main></body>"
-)
+    return (
+        "<!doctype html><html lang=en><title>Settings</title>"
+        f"{STYLE}<body><main>{f'<div>{head}</div>' if wrapped else head}</main></body>"
+    )
 
 
-def test_a_far_switch_on_the_first_row_of_a_settings_list_is_still_far(
+def test_a_far_switch_on_a_settings_row_under_the_page_title_is_still_far(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    wrapped = SETTINGS.replace("<main>", "<main><div>").replace(
-        "</main>", "</div></main>"
-    )
-    for page, html in (("settings", SETTINGS), ("wrapped", wrapped)):
+    pages = {
+        "settings": settings_page(("Email alerts", "Dark mode"), wrapped=False),
+        "wrapped": settings_page(("Email alerts", "Dark mode"), wrapped=True),
+        "one": settings_page(("Email alerts",), wrapped=True),
+    }
+    for page, html in pages.items():
         _, marked, far = reach_of(tmp_path, site, browser, page, html)
         assert marked == [], marked
         assert far["Email alerts switch"] is False
