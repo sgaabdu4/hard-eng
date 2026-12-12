@@ -71,6 +71,7 @@ MAKE_SOURCES = (
     ".S",
     ".y",
     ".l",
+    ".sh",
 )
 NAME_LETTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-@"
@@ -411,27 +412,15 @@ def doc_hits(
 
 
 def _commands(span: str) -> list[list[str]]:
-    """The words of each command in a span; only an unquoted `;`, `&` or `|` ends a command, so a test filter stays one argument."""
-    import shlex
+    """The words of each command in a span as bash splits them, after a `$` prompt and variable settings; a span with an open quote gives none."""
+    from command_guard import shell_segments
 
-    parts: list[str] = []
-    current = quote = ""
-    for char in span:
-        if quote:
-            quote = "" if char == quote else quote
-        elif char in "'\"":
-            quote = char
-        elif char in ";&|":
-            parts.append(current)
-            current = ""
-            continue
-        current += char
+    try:
+        segments = shell_segments(span)
+    except ValueError:
+        return []
     commands: list[list[str]] = []
-    for part in [*parts, current]:
-        try:
-            words = shlex.split(part)
-        except ValueError:
-            words = part.split()
+    for words in segments:
         while words and (words[0] == "$" or "=" in words[0]):
             words = words[1:]
         commands.append(words)
