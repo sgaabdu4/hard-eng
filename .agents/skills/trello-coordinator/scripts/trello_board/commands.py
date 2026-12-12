@@ -265,12 +265,13 @@ def comment(session: Session, args: argparse.Namespace) -> Obj:
         session.config.refuse_private(piece)
     refuse_wall(body)
     refuse_foreign_links(session, body)
+    asked = asked_people(session, body)
     found = resolve_card(session, args.card)
     card = text(found.get("id"))
     images = attach(session, card, args.image)
     end = board.CLOSING if any(obj(row).get("newScreen") for row in images) else ""
     action_id = post_comment(session, card, body, images, end)
-    labels, people = ask_people(session, found, body)
+    labels, people = ask_people(session, found, *asked)
     return {
         "comment": action_id,
         "attachments": images,
@@ -302,13 +303,31 @@ def member_ids(session: Session) -> dict[str, str]:
     return {name.lower(): ident for ident, name in names.items()}
 
 
-def ask_people(
-    session: Session, card: Obj, body: str, always: bool = False
-) -> tuple[list[Json], list[Json]]:
+def asked_people(
+    session: Session, body: str, always: bool = False
+) -> tuple[list[str], dict[str, str]]:
+    """The people a comment asks and the id of each one's needs label; a label the board lacks fails before any write."""
     if not always and not board.asks(body):
-        return [], []
+        return [], {}
     asked = list(dict.fromkeys(name.lower() for name in board.TAG.findall(body)))
-    return add_needs(session, card, asked), add_members(session, card, asked)
+    wanted = [n for p, n in session.config.needs.items() if p.lower() in asked]
+    if not wanted:
+        return asked, {}
+    labels = board.fetch_names(session.client, session.config.board, "labels", "name")
+    ids = {
+        name: next((i for i, n in labels.items() if n == name), "") for name in wanted
+    }
+    if missing := [name for name, ident in ids.items() if not ident]:
+        raise TrelloError(f"The board has no label named {', '.join(missing)}")
+    return asked, ids
+
+
+def ask_people(
+    session: Session, card: Obj, asked: list[str], needs: dict[str, str]
+) -> tuple[list[Json], list[Json]]:
+    if not asked:
+        return [], []
+    return add_needs(session, card, needs), add_members(session, card, asked)
 
 
 def add_members(session: Session, card: Obj, asked: list[str]) -> list[Json]:
@@ -326,21 +345,12 @@ def add_members(session: Session, card: Obj, asked: list[str]) -> list[Json]:
     return added
 
 
-def add_needs(session: Session, card: Obj, asked: list[str]) -> list[Json]:
-    wanted = [
-        label
-        for person, label in session.config.needs.items()
-        if person.lower() in asked
-    ]
-    if not wanted:
-        return []
-    labels = board.fetch_names(session.client, session.config.board, "labels", "name")
+def add_needs(session: Session, card: Obj, needs: dict[str, str]) -> list[Json]:
     on_card = card.get("idLabels")
     has = set(on_card) if isinstance(on_card, list) else set[object]()
     added: list[Json] = []
-    for name in wanted:
-        ident = next((i for i, n in labels.items() if n == name), "")
-        if ident and ident not in has:
+    for name, ident in needs.items():
+        if ident not in has:
             session.client.request(
                 "POST", f"/cards/{text(card.get('id'))}/idLabels", {"value": ident}
             )
@@ -473,6 +483,7 @@ def move(session: Session, args: argparse.Namespace) -> Obj:
     for caption in args.shows:
         session.config.refuse_private(caption)
     body = testing_comment(session, args) if args.role == "testing" else ""
+    asked = asked_people(session, body, True) if body else ([], {})
     card = resolve_card(session, args.card)
     target = list_id(session, args.role)
     card_id = text(card.get("id"))
@@ -483,7 +494,7 @@ def move(session: Session, args: argparse.Namespace) -> Obj:
     client.request("PUT", f"/cards/{card_id}", {"idList": target, "pos": "top"})
     log_newest_change(session, card_id)
     removed = clear_needs(session, card) if args.role == "done" else list[Json]()
-    labels, people = ask_people(session, card, body, True) if body else ([], [])
+    labels, people = ask_people(session, card, *asked)
     return {
         "moved": args.role,
         "attachments": proofs,

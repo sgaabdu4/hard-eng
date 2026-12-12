@@ -772,9 +772,11 @@ def test_comment_adds_the_needs_label_of_each_person_asked(
         ("/cards/card2/idMembers", {"value": "m-pat"}),
     ]
     note.write_text("@sam the total is live.")
-    before = len(project.fake.writes)
+    before, wrote = len(project.fake.calls), len(project.fake.writes)
     assert project.run("comment", "1", str(note)).code == 0
-    assert [c.path for c in project.fake.writes[before:]] == [
+    paths = [c.path for c in project.fake.calls[before:]]
+    assert f"/boards/{BOARD}/members" not in paths
+    assert [c.path for c in project.fake.writes[wrote:]] == [
         "/cards/card1/actions/comments"
     ]
 
