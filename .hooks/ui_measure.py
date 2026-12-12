@@ -775,11 +775,9 @@ const underTitle = (el, b) => {
   if (!next?.contains(el)) return false;
   for (let n = el.parentElement; n !== block.parentElement; n = n.parentElement) {
     const s = getComputedStyle(n);
-    if (opaque(s.backgroundColor) || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")) return false;
+    if (opaque(s.backgroundColor) || s.boxShadow !== "none" || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")) return false;
   }
-  let row = next;
-  while (row.firstElementChild && getComputedStyle(row).display === "contents") row = row.firstElementChild;
-  return b.top - row.getBoundingClientRect().top < b.height / 2;
+  return !lines.some((run) => next.contains(run.n) && run.rects.some((r) => r.bottom <= b.top + 1));
 };
 const grouped = (el, b) => {
   if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;
