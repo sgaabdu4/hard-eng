@@ -425,23 +425,6 @@ def prepared_command(
     return command
 
 
-def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
-    """A gate that the stop killed left no complete log to judge."""
-    from process_group import stopped_note
-    from reports import validate_scanner_log
-
-    if not stopped_note(code):
-        validate_scanner_log(scanner, log)
-
-
-def complete_log(log: TextIO) -> bool:
-    try:
-        judge_scanner_log("semgrep", log, 0)
-    except ValueError:
-        return False
-    return True
-
-
 def run_settled(
     owner: tuple[Group, Gate],
     command: list[str],
@@ -453,6 +436,7 @@ def run_settled(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file added to the command before the gate store cut it, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
     from hot_paths import semgrep_retry_command
+    from process_group import complete_log
     from semgrep_report import SCANS, merge_retry, timed_out
 
     result = run_projects(*owner, command, directory, timeout, *streams)
@@ -509,6 +493,7 @@ def run_limited_gate(
                 f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s"
             )
             return False
+        from process_group import judge_scanner_log, parallel_hint, stopped_note
         from reports import (
             SCANNERS,
             dart_test_failure,
@@ -590,8 +575,6 @@ def run_limited_gate(
         if scanner and report_path is not None:
             report_args = (gate, report_path, command, directory, timeout)
             unfixed = scanner_result(result.returncode, scanner, *report_args)
-        from process_group import parallel_hint, stopped_note
-
         if result.returncode == 0 and coverage_path is not None:
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
