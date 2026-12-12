@@ -330,16 +330,18 @@ def bound_name(text: str, start: int) -> str | None:
     value = space_end(text, sign + 1)
     if (awaited := after_word(text, value, ("async",))) is not None:
         value = awaited
+    word = word_end(text, value)
     if (
         text[value : value + 1] == "("
-        or text[value : word_end(text, value)] == "function"
+        or text[value:word] == "function"
+        or (word > value and text.startswith("=>", space_end(text, word)))
     ):
         return text[at:end]
     return None
 
 
 def helper_name(text: str) -> str | None:
-    if "(" not in text and "function" not in text:
+    if "(" not in text and "function" not in text and "=>" not in text:
         return None
     start = space_end(text, 0)
     first = text[start : start + 1]
