@@ -9,8 +9,8 @@ from types import ModuleType
 import challenge
 import dart_changed
 import pytest
-from agent_hooks import FAILED_COMMAND_LINE
 from conftest import commit, fake_cli, gate
+from failed_gates import FAILED_COMMAND_LINE
 from gate_config import Gate
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import agent_hooks
 import debt
+import failed_gates
 import failures
 import process_group
 import pytest
@@ -503,7 +504,7 @@ def test_stop_keeps_the_debt_line_of_a_failed_gate() -> None:
         "FAIL types (exit 1; elapsed 1.0s) @ .\n"
         "DEBT lint @ .: the failure above holds only the 1 lines recorded\n"
     )
-    summary = agent_hooks.failure_summary(log)
+    summary = failed_gates.failure_summary(log)
     assert summary.startswith("Failed gates: types\n")
     assert (
         "FAIL lint (exit 1; elapsed 1.0s) @ .\n"
@@ -546,7 +547,7 @@ def test_stop_shows_the_new_debt_findings_of_the_package_whose_output_it_shows(
     for group in reversed(groups):
         output = f"old finding\nnew in {group['path']}\n"
         assert debt.judge(tmp_path, group, lint, True, output) is True
-    summary = agent_hooks.failure_summary(log + capsys.readouterr().out)
+    summary = failed_gates.failure_summary(log + capsys.readouterr().out)
     assert "  new in api\n" in summary
     assert "new in web" not in summary
 
@@ -562,7 +563,7 @@ def test_stop_shows_the_adopt_step_when_recorded_lines_are_fixed(
     output = "b.py:2:1: F841 unused y\n"
     printed = f"OUTPUT ./lint\n{output}FAIL lint (exit 1; elapsed 1.0s) @ .\n"
     assert debt.judge(tmp_path, group, lint, True, output) is True
-    summary = agent_hooks.failure_summary(printed + capsys.readouterr().out)
+    summary = failed_gates.failure_summary(printed + capsys.readouterr().out)
     step = "run `python3 .hooks/hard-eng.py adopt`"
     assert f"FAIL lint @ .: 1 recorded lines are fixed; {step}" in summary
     assert debt.record(tmp_path, [group], {"./lint"}, {"./lint": output}) == 0
@@ -573,7 +574,7 @@ def test_stop_text_has_no_link_codes() -> None:
     biome = (Path(__file__).parent / "fixtures/debt/biome-two.txt").read_text()
     assert "\x1b]8;;https://biomejs.dev" in biome
     log = f"OUTPUT ./lint\n{biome}FAIL lint (exit 1; elapsed 1.0s) @ .\n"
-    summary = agent_hooks.failure_summary(log)
+    summary = failed_gates.failure_summary(log)
     assert "\x1b" not in summary
     assert "lint/suspicious/noVar" in summary
 
@@ -583,7 +584,7 @@ def test_stop_names_the_package_of_each_failed_gate() -> None:
         f"OUTPUT {name}/lint\n{name} finding\nFAIL lint (exit 1; elapsed 1.0s) @ {name}\n"
         for name in ("alpha", "beta")
     )
-    assert agent_hooks.failure_summary(log).startswith(
+    assert failed_gates.failure_summary(log).startswith(
         "Failed gates: lint @ alpha, lint @ beta\n"
     )
 

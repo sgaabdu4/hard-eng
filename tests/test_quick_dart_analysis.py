@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from types import ModuleType
 
-import agent_hooks
+import failed_gates
 import pytest
 from conftest import commit, configure, git
 from dart_changed import changed_dart
@@ -194,8 +194,8 @@ def test_a_finding_in_a_changed_file_leaves_the_verdict_to_the_package_run(
     shown = capsys.readouterr().out
     assert "the package analysis decides" in shown
     assert "PASS types-lint (exit 0;" in shown
-    assert agent_hooks.FAILED_COMMAND_LINE.findall(shown) == [("lint", ".")]
-    assert agent_hooks.failure_summary(shown).startswith("Failed gates: lint\n")
+    assert failed_gates.FAILED_COMMAND_LINE.findall(shown) == [("lint", ".")]
+    assert failed_gates.failure_summary(shown).startswith("Failed gates: lint\n")
     assert runner.FAILED_GATES == ["./lint"]
 
     (tmp_path / "lib/a.dart").write_text("// SEEDED\n")
@@ -309,7 +309,7 @@ def test_a_dart_analysis_with_missing_generated_files_names_the_step(
     shown = capsys.readouterr().out
     assert shown.count(GENERATED) == 1
     assert shown.index(GENERATED) < shown.index("uri_has_not_been_generated")
-    assert GENERATED in agent_hooks.failure_summary(shown)
+    assert GENERATED in failed_gates.failure_summary(shown)
 
 
 def test_a_dart_analysis_with_other_findings_prints_no_generation_note(
