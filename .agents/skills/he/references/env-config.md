@@ -7,7 +7,7 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 - A project opts in. The check is active only when one of these holds:
   - `environments` or `environments/` holds any non-schema entry (regular file, symlink, nested file, or non-JSON file; `environments/schema.json` and `environments/*.schema.json` stay ignored).
   - `shipping.environments` is a non-empty list in `hard-eng.gates.json`.
-- Hosting manifests and deploy workflows never activate it: a static check cannot tell which projects are hosted, so it does not guess. Every other project stays unaffected, and an empty `shipping.environments` list counts as not set.
+- A CI job deploys to an environment whose name holds the word `production` or `staging`: a job `environment` in `.github/workflows/*.yml` or `.gitlab-ci.yml`, as a name or an expression. That environment is then required, and its file must hold a Sentry DSN; until it does, the full check fails, and an update never records that finding as old debt. Only the full check reads CI files. An empty `shipping.environments` list counts as not set.
 
 ## Required environments
 
@@ -85,3 +85,10 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 - Full checks enforce the whole repository automatically.
 - `check --quick` runs the full gate when `hard-eng.gates.json`, `trello.json`, an `environments/` entry, a package manifest, `.gitignore`, `.gitattributes`, or a `.env*` file changed, and otherwise checks added lines of changed production source files.
 - `python3 .hooks/hard-eng.py env-config` prints every current finding or `HE-ENV-CONFIG: clean.`.
+
+## Sentry project
+
+Setup prints `Sentry setup pending:` while a deployed environment's file holds no DSN. With a Sentry token, on `sentry.io` or your own Sentry host:
+1. Create the project: `POST /api/0/teams/<org>/<team>/projects/` with body `{"name": "<project>"}` (scope `project:write`).
+2. Read its DSN: `GET /api/0/projects/<org>/<project>/keys/` (scope `project:read`); the DSN is `[0].dsn.public`.
+3. Put it in each hosted file with the file's `environment` tag, and `null` in `local.json`.
