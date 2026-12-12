@@ -23,12 +23,12 @@ from dart_coverage import erased_dart
 from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, validate_fallow, write_istanbul
-from fallow_settings import STATIC_RUN, checked_fallow, static_pass, without_coverage
 from gate_config import Gate, Group, JsonObject
 from gate_schedule import (
     CI_LEAVES,
     QUICK_ROLES,
     STATIC_ROLES,
+    STATIC_RUN,
     leave_out,
     left_to_ci,
     needs_coverage,
@@ -98,7 +98,7 @@ def quick_groups(
         {
             **group,
             "checks": [
-                without_coverage(gate, root / group["path"]) if static else gate
+                gate
                 for gate in group["checks"]
                 if gate.get("role") in roles
                 or (
@@ -111,6 +111,12 @@ def quick_groups(
     ]
     if not static:
         return chosen
+    from fallow_settings import without_coverage
+
+    for group in chosen:
+        group["checks"] = [
+            without_coverage(gate, root / group["path"]) for gate in group["checks"]
+        ]
     kept, left = leave_out(
         chosen,
         lambda group, gate: needs_coverage(gate, root, root / group["path"]),
@@ -747,6 +753,8 @@ def validate_scanner_report(
         waiting = freshness_waiting(gate, directory)
         validate_freshness(path, gate, waiting=waiting, directory=directory)
     elif scanner == "fallow":
+        from fallow_settings import checked_fallow
+
         checked_fallow(path, directory)
     elif scanner == "semgrep":
         validate_semgrep(path, directory)
@@ -769,8 +777,11 @@ def scanner_result(
 
     True when the scanner exited 1 and no release fixes any vulnerability it reported, or a static Fallow run found only CRAP scores from estimated coverage.
     """
-    if code == 1 and scanner == "fallow" and static_pass(path, directory):
-        return True
+    if code == 1 and scanner == "fallow" and STATIC_RUN.is_set():
+        from fallow_settings import static_pass
+
+        if static_pass(path, directory):
+            return True
     if code == 0:
         try:
             validate_scanner_report(scanner, gate, path, command, directory, timeout)

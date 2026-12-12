@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-import threading
 import tomllib
 from pathlib import Path, PurePosixPath
 
@@ -18,7 +17,6 @@ from fallow_report import (
 from gate_config import Gate
 from project_files import GIT_LISTING
 
-STATIC_RUN = threading.Event()
 SETTINGS_FILES = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
 LIMIT_KEYS = {
     "maxCyclomatic": "max_cyclomatic_threshold",
@@ -117,6 +115,8 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
 
 def checked_fallow(path: Path, directory: Path, failed: bool = False) -> int:
     """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed."""
+    from gate_schedule import STATIC_RUN
+
     provided = sdk_binaries(directory)
     static = STATIC_RUN.is_set()
     if dropped := validate_fallow(path, provided, directory, static, failed):
@@ -128,8 +128,6 @@ def checked_fallow(path: Path, directory: Path, failed: bool = False) -> int:
 
 def static_pass(path: Path, directory: Path) -> bool:
     """A static Fallow run that exited 1 only for CRAP findings from estimated coverage, with the rest of its report passing."""
-    if not STATIC_RUN.is_set():
-        return False
     try:
         return checked_fallow(path, directory, failed=True) > 0
     except (ValueError, OSError):

@@ -165,7 +165,7 @@ def own_temporary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
     """Each test gets its own temporary folder beside its tmp_path, so an update sweep never reaches this machine's or another test's; tmp_path starts first, so pytest removes it only after the test's patches are undone. Each test also starts outside a static run."""
-    from fallow_settings import STATIC_RUN
+    from gate_schedule import STATIC_RUN
 
     STATIC_RUN.clear()
     return isolate_temporary(tmp_path_factory.mktemp("temporary"), monkeypatch)
