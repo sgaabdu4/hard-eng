@@ -120,7 +120,7 @@ def attachment_urls(
     urls = before + after
     if not before or len(before) != len(after) or len(set(urls)) != len(urls):
         upload_hint = (
-            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads -F file=@<path>` "
+            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
             "and place the returned `/uploads/...` links under `Before:`/`After:` with "
             "`glab mr update <iid> --description-file <body.md>` (`glab mr update --attach` appends unlabelled links at the end) "
             if gitlab_host is not None
