@@ -12,6 +12,12 @@ Journeys: N/A — gate selection and a gate configuration key; no user screen.
 Sources: hard-eng issue #1098, read in full; hard-eng issue #1016 with its comment, read in full; hard-eng issue #1154 with its comments, read in full, for Outcome 3; hard-eng issues #1051 and #1040 with their comments, read in full, for the open parts named in Non-goals; the coordinator's brief of 2026-12-12, its answers of 2026-12-12 and the common builder brief, read in full.
 Reviewer: A second reader read only the issues, the coordinator's words and this plan. It found 8 gaps. Repaired: the hook_work proof and the counted install work; the #1154 row now cites the all-3-scans test too; the Docs row cites the hint test; the Owners line marks `gate_schedule.py` read only; Sources names #1154 as Outcome 3; the Proposals quote the coordinator's answers; Decision lines for #1154 and #1040; #1098 installs only the packages whose install tool a shared gate runs. Declined: none.
 Deliverables: None
+- #1098 a shared gate with no package selected finds the package tools it runs: In scope — the install gates whose tool a shared gate runs come before it
+- #1016 a hold covers a range of releases, not one: In scope — a hold whose `version` ends in `.*` holds each target that starts with the part before `*`
+- #1016 the failure text says how to write the hold: In scope — the freshness failure text and the gates reference name the series form
+- #1154 Semgrep time-outs on slow runners fail all 3 scans: In scope — a first Semgrep scan that ran out of time on every file passes once the rescans settle each file
+- #1051 a second test run in a far time zone: Later — user, the coordinator's answers of 2026-12-12: "do not add a second test run. CI speed wins over the far-zone run."
+- #1040 bounded output for every command: Later — user, the coordinator's answers of 2026-12-12: "report open unless the cheap owner appears"
 
 ## Repository context
 
