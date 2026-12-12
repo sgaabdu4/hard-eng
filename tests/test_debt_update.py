@@ -358,7 +358,8 @@ def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_
     assert debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {})) == 0
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     with pytest.raises(
-        ValueError, match="no old finding of ./lint.*git switch --detach"
+        ValueError,
+        match="no old finding of ./lint.*commit any edits.*git switch --detach",
     ):
         debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {}))
     monkeypatch.delenv("GITHUB_ACTIONS")
