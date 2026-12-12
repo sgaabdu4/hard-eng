@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-The develop flow of the hosting rule applies to every project that deploys to production or releases to an app store, not only to a project with `trello.json`: task PRs and Hard Eng update PRs merge into `develop`, and only the release merge into `main` (or a hotfix) deploys to production (#1204). `check` fails a production deploy job that a push to another branch than the release branch starts (the `CI production deploy` finding), and, once the #1192 deploy signals reach develop, a project with a production deploy whose `shipping.base` is its default branch, with the steps to move to `develop`. Non-goals: store signals outside CI job environments (the hosted-sources plan owns them), a generated PR check on `main`, PRs in other projects.
+The develop flow of the hosting rule applies to every project that deploys to production or releases to an app store, not only to a project with `trello.json`: task PRs and Hard Eng update PRs merge into `develop`, and only the release merge into `main` (or a hotfix) deploys to production (#1204). `check` fails a production deploy job that a push to another branch than the release branch starts (the `CI production deploy` finding), and a project with a production deploy job whose `shipping.base` is its default branch, with the steps to move to `develop`. Non-goals: store signals outside CI job environments (the hosted-sources plan owns them), a generated PR check on `main`, PRs in other projects.
 Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
@@ -20,7 +20,7 @@ Deliverables: None
 - #1204 Check 2, a production deploy or store release job that a push to another branch starts fails: In scope — Logic: a production deploy job that a push to another branch than the release branch starts fails
 - #1204 Check 3, `update-pr` targets `shipping.base`: In scope — Logic: `update-pr` opens its PR into the shipping base that the default branch's gates file names
 - #1204 Check 1, a production signal with `shipping.base` on the default branch fails with the move steps: In scope — Logic: a project with a production deploy job whose shipping base is its default branch fails with the move steps
-- #1204 Checks 1 and 2, host config and store build signals such as `codemagic.yaml`: Later — client, the coordinator's hosted-sources plan (`features/sentry-hosted-sources/PLAN.md` on `main`) owns these signals; the coordinator's brief makes check 1 wait for the #1192 signals
+- #1204 Checks 1 and 2, host config and store build signals such as `codemagic.yaml`: Later — client, the coordinator's hosted-sources plan (`features/sentry-hosted-sources/PLAN.md` on `main`) owns these signals
 - Brief, installed projects get a way out, no PRs in other projects: In scope — Logic: the failure message gives each step
 - Brief, keep the rule text short and run every reader test of the edited files: In scope — Logic: every test that names an edited file passes, with `tests/test_skill_links.py` and biome on `.agents/skills`
 
@@ -28,11 +28,12 @@ Deliverables: None
 
 Owners: `.agents/skills/he/references/integrations.md` (Hosting bullets); `.hooks/release_deploys.py` (new: the release-branch reader); `.hooks/whole_project.py` (`workflow_kinds`); `.hooks/debt.py` (`NEVER_RULES`); `.hooks/update_runner.py` (`update_base`, unchanged); `tests/agent_checks.py` (`judge_hosted_plan`).
 Same cause: the trello-only condition sits on three Hosting lines of `integrations.md` (the deploy, release-flow and production-run lines); all three change together.
-Single source: after the join, `env_config.deploy_environments` and the job reader in `release_deploys.py` read job environments one way; the join step merges them into one reader (AGENTS.md: merge copies in changed code). Both read by indent, as the CI gate job has no YAML library; the reader copies how PyYAML reads a file, so `AGENTS.override.md` asks for a comparison on real inputs.
+Single source: check 1 and check 2 share the job reader in `release_deploys.py`. `env_config.deploy_environments` (the #1192 hotfix, on `main`) reads job environments too; this branch does not hold it, so the branch that holds both after the join of `main` into `develop` merges them (AGENTS.md: merge copies in changed code). Both read by indent, as the CI gate job has no YAML library; the reader copies how PyYAML reads a file, so `AGENTS.override.md` asks for a comparison on real inputs.
 
 ## Decisions + authorization
 
-Blockers: None. Check 1 is a later step: it needs `env_config.deploy_environments` from the #1192 hotfix (merged to `main` as 11a138b79), which reaches develop when `main` joins `develop`; the coordinator says when.
+Blockers: None.
+Decision: check 1 reads production jobs with this branch's own job reader, not with `env_config.deploy_environments`, so it does not wait for the join of `main` (PR #1219 was still open).
 Handoff: Approval
 Authority: Autonomous — the coordinator's brief in this session: build #1204 on `fix/develop-base`, plan first, failing test first, one PR into develop; do not merge or watch.
 
@@ -58,10 +59,9 @@ Decision: a condition the reader cannot see passes: a GitLab job with `extends` 
 - [x] Logic: a `CI production deploy` finding fails the full check and is never recorded as old debt → `tests/test_release_deploys.py::test_check_fails_the_project_and_the_finding_is_never_old_debt`
 - [x] Logic: the hosting rule's release flow applies to every project with `trello.json` or that deploys to production or releases to a store, with the hotfix route → `tests/test_agent_checks.py::test_hosted_plan_needs_both_environments_on_workers` (the hosted plan names the release flow or `develop`); the Writing Great Skills Reader, then Claude and Codex `agent_checks.py --judge --case hosted-greenfield`
 - [x] Logic: `update-pr` opens its PR into the shipping base that the default branch's gates file names → `tests/test_update_base.py::test_the_update_base_follows_a_default_branch_whose_policy_ships_elsewhere` (already passes: `update_pr` and the prepare step both call `update_runner.update_base`)
-- [ ] Logic: a project with a production deploy job whose shipping base is its default branch fails with the move steps → `tests/test_release_deploys.py::test_a_production_project_based_on_its_default_branch_fails` (after the join)
-- [ ] Logic: the failure message gives each step: create `develop` from the default branch, set `shipping.base` to `develop` on a branch from it, gate production jobs on the default branch, add the PR check on it, then release → `tests/test_release_deploys.py::test_a_production_project_based_on_its_default_branch_fails` (after the join)
-- [ ] Logic: after the join, `deploy_environments` and the release reader share one job reader → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments` (after the join)
-- [ ] Logic: each `release_canary.py` `install_new` flow that reaches the new failure gets the step a real project takes → N/A — no scaffold or new-project flow has a production deploy job today; recheck after the join
+- [x] Logic: a project with a production deploy job whose shipping base is its default branch fails with the move steps → `tests/test_release_deploys.py::test_a_production_project_based_on_its_default_branch_fails`
+- [x] Logic: the failure message gives each step: push `develop` from the release branch, set `shipping.base` to `develop` on a branch from it, gate production jobs on the release branch, add the PR check on it, merge into `develop`, then release with `ship --stage merge` → `tests/test_release_deploys.py::test_a_production_project_based_on_its_default_branch_fails`
+- [x] Logic: each `release_canary.py` `install_new` flow that reaches the new failure gets the step a real project takes → N/A — no scaffold, template or new-project flow in `release_canary.py`, `new_project.py`, `setup.py` or the skill templates writes a job with a production environment
 - [x] Logic: `hook_work.py --base origin/develop` prints "counts head <= base: yes" for every entry → N/A — a measured run on an installed project whose CI names production, recorded in Verification
 - [ ] Logic: every test that names an edited file passes, with `tests/test_skill_links.py` and biome on `.agents/skills` → N/A — a run of existing tests, recorded in Verification
 - [x] Logic: the rule text stays short: `integrations.md` replaces words in its three Hosting lines and adds no bullet; it grows from 17,713 to 18,064 bytes (store, `trello.json`, hotfix and join, the check) and keeps 17,936 bytes of room under the 36,000 that Codex reads → N/A — a size count with `wc -c` on origin/develop and HEAD
