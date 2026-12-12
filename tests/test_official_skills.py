@@ -83,6 +83,50 @@ def test_sync_rebuilds_the_folder_exactly_from_the_recorded_commit(
     }
 
 
+def test_sync_points_guide_lookups_and_heading_ids_at_local_files(
+    tmp_path: Path,
+) -> None:
+    root = seed_repo(
+        tmp_path,
+        {
+            "LICENSE": "license\n",
+            "guides/css/grid.md": "# Grid\n\nSee [the part](#part) and `drag` "
+            '(via `npx -y tool@latest retrieve "drag"`); skip `secret` '
+            '(via `npx -y tool@latest retrieve "secret"`).\n\n'
+            "## A part { #part }\n\n### Next {: #next }\n",
+            "guides/ui/drag.md": "# Drag\n",
+            "guides/ui/secret.md": "# Flagged\n",
+        },
+        name="upstream",
+    )
+    folder = tmp_path / "official/demo"
+    folder.mkdir(parents=True)
+    source = {
+        "repo": "owner/name",
+        "path": "guides",
+        "commit": git(root, "rev-parse", "HEAD"),
+        "drop": ["ui/secret.md"],
+    }
+    (folder / "SOURCE.json").write_text(json.dumps(source, indent=2) + "\n")
+
+    official_skills.sync(folder, url=root.as_uri(), formatter=unformatted)
+
+    assert tree(folder) == {
+        "LICENSE": "license\n",
+        "SOURCE.json": json.dumps(source, indent=2) + "\n",
+        "css/grid.md": "# Grid\n\nSee [the part](#a-part) and `drag` "
+        "([guide](../ui/drag.md)); skip `secret`.\n\n## A part\n\n### Next\n",
+        "ui/drag.md": "# Drag\n",
+    }
+
+
+def test_a_lookup_of_a_guide_that_upstream_lacks_stops_the_sync() -> None:
+    with pytest.raises(ValueError, match="no local guide: gone"):
+        official_skills.local_guides(
+            {"a/b.md": b'`gone` (via `npx -y tool retrieve "gone"`)\n'}, set()
+        )
+
+
 def test_bump_moves_the_recorded_commit_to_the_upstream_head(tmp_path: Path) -> None:
     url, first, second = upstream(tmp_path)
     folder = tmp_path / "official/demo"
@@ -133,9 +177,7 @@ def test_a_link_to_a_section_that_the_split_moved_follows_it() -> None:
     parts = official_skills.split("references/big.md", text)
 
     assert "- [Two](big-2.md#two)\n- [One](#one)\n" in parts["references/big.md"]
-    assert "Back to [One](big.md#one) and [Two](#two)." in parts[
-        "references/big-2.md"
-    ]
+    assert "Back to [One](big.md#one) and [Two](#two)." in parts["references/big-2.md"]
 
 
 def test_one_section_over_the_limit_stops_the_sync() -> None:
@@ -157,13 +199,17 @@ def test_a_linked_skill_syncs_in_its_own_repository(tmp_path: Path) -> None:
 def test_each_embedded_folder_records_its_source_and_license() -> None:
     found = official_skills.folders(SOURCE)
     assert [folder.name for folder in found] == [
+        "modern-web-guidance",
         "supabase",
         "supabase-postgres-best-practices",
     ]
     for folder in found:
         source = json.loads((folder / "SOURCE.json").read_text())
-        assert list(source) == ["repo", "path", "commit"]
-        assert source["path"] == f"skills/{folder.name}"
+        assert list(source) in (
+            ["repo", "path", "commit"],
+            ["repo", "path", "commit", "drop"],
+        )
+        assert source["path"].startswith(f"skills/{folder.name}")
         assert re.fullmatch(r"[0-9a-f]{40}", source["commit"])
         assert (folder / "LICENSE").is_file()
         assert not list(folder.rglob("SKILL.md"))
