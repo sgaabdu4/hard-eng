@@ -300,7 +300,8 @@ def test_the_delivered_stage_needs_no_plan_for_a_merged_join_but_asks_for_one_ot
 
 
 @pytest.mark.parametrize(
-    "join", ["clean", "edited merge", "own commit", "resolved conflict"]
+    "join",
+    ["clean", "fast forward", "edited merge", "own commit", "resolved conflict"],
 )
 def test_a_clean_join_of_the_default_branch_needs_no_review(
     tmp_path: Path, completed_plan: str, join: str
@@ -310,6 +311,8 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
     (root / "develop.txt").write_text("develop work\n")
     develop = commit(root, "develop work").strip()
     git(root, "switch", "-q", "main")
+    if join == "fast forward":
+        git(root, "merge", "-q", "--ff-only", "develop")
     if join == "resolved conflict":
         (root / "develop.txt").write_text("main work\n")
     (root / "features/hotfix").mkdir(parents=True)
@@ -320,7 +323,8 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
         git(root, "update-ref", f"refs/remotes/origin/{name}", tip)
     git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     git(root, "switch", "-qc", "join/main", develop)
-    merge = ["git", "merge", "-q", "--no-ff", "main", "-m", "Join main"]
+    how = "--ff-only" if join == "fast forward" else "--no-ff"
+    merge = ["git", "merge", "-q", how, "main", "-m", "Join main"]
     subprocess.run(
         merge, cwd=root, capture_output=True, check=join != "resolved conflict"
     )
@@ -338,7 +342,7 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
     policy = default_policy()
     policy["base"] = "develop"
     target = "refs/heads/join/main"
-    if join == "clean":
+    if join in ("clean", "fast forward"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
         assert challenge.shipping_note(root, head) is None
         assert ship_status.reviewed(root, head)
