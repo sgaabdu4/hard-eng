@@ -77,6 +77,7 @@ def test_a_javascript_typing_style_gate_keeps_every_template_rule(
         [*template[:-1], "src"],
         [*template[:-1], "--max-diagnostics=1", "."],
         ["bun", "x", *template],
+        ["deno", "task", "biome", "lint", "src"],
     ]
     for command in dropped:
         with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF: JavaScript"):
