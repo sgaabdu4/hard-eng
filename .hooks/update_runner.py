@@ -28,6 +28,7 @@ UPDATE_BRANCH = "hard-eng/update"
 UPDATE_REF = f"refs/heads/{UPDATE_BRANCH}"
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
+UPDATE_SUBJECT = "Update Hard Eng to "
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
 CI_STEP = "CI setup pending: add a `shipping` block with the project's checks and a measured ci_seconds budget to hard-eng.gates.json and merge it to the base branch, then rerun setup"
 HEX_REVISION = re.compile(r"[0-9a-f]{40}")
@@ -337,7 +338,7 @@ def commit_update(
     write_changes(root, changes)
     keep_copy_mode(root, names)
     subprocess.run(["git", "add", "--force", "--", *names], cwd=root, check=True)
-    git_commit(root, names, changes, f"Update Hard Eng to {revision}")
+    git_commit(root, names, changes, f"{UPDATE_SUBJECT}{revision}")
 
 
 def uv_run(source: Path) -> list[str]:
