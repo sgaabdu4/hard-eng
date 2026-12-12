@@ -213,3 +213,45 @@ def test_thanks_after_a_late_comment_on_an_old_done_card_clears_it(
         comment("t1", 1, "m-sam", "Thanks, works!", 1),
     ]
     assert project.report()["requests"] == []
+
+
+def test_configured_lists_with_brackets_match_in_probe_check_and_move(
+    project: Project, tmp_path: Path
+) -> None:
+    bracketed = {
+        "todo": "To do",
+        "doing": "Doing [Dev]",
+        "testing": "Testing (Staging)",
+        "done": "Done",
+    }
+    project.fake.lists = [
+        {"id": f"l-{role}", "name": name} for role, name in bracketed.items()
+    ]
+    project.configure(lists=bracketed)
+    probed = project.run("probe")
+    assert probed.code == 0, probed.text
+    rows = probed.payload["lists"]
+    assert isinstance(rows, list)
+    assert {str(row["role"]): str(row["name"]) for row in rows} == bracketed
+    project.fake.cards = [
+        make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(50)),
+        make_card(
+            2, "#2 Card", "l-testing", idLabels=["lb-sam"], dateLastActivity=ago(10)
+        ),
+        make_card(3, "#3 Card", "l-todo"),
+    ]
+    ours(project, ("a2", 2, "@sam please check it", 30))
+    report = project.report()
+    idle = next(item for item in report["idle"] if item["card"] == "1")
+    assert "Doing [Dev]" in str(idle["excerpt"])
+    assert refs(report["testQueue"]) == {"2"}
+    assert project.run("move", "3", "doing").code == 0
+    assert project.fake.writes[-1].form["idList"] == "l-doing"
+    note = tmp_path / "testing.txt"
+    note.write_text("**Ready to try.**\n\n@sam please check it.")
+    moved = project.run(
+        "move", "1", "testing", "--comment", str(note), "--check", "Tap Export."
+    )
+    assert moved.code == 0, moved.text
+    put = next(call for call in project.fake.writes if call.path == "/cards/card1")
+    assert put.form["idList"] == "l-testing"
