@@ -561,7 +561,7 @@ def held_classes(body: str, allowed: set[str]) -> list[str]:
     if custom:
         scaled = any(":" in tok or SCALE.search(tok) for tok in bad)
         return bad if len(bad) > 1 and scaled else []
-    return bad if len(bad) > 1 or "-" in bad[0] or ":" in bad[0] else []
+    return bad
 
 
 def library_class_exports(
@@ -602,7 +602,7 @@ def _import_target(src: str, spec: str, exports: dict[str, set[str]]) -> str | N
     from ui_atomic import _resolve_relative
 
     if spec.startswith("."):
-        return _resolve_relative(src, spec, set(exports))
+        return _resolve_relative(src, spec, exports.keys())
     if not spec.startswith(("@/", "~/")):
         return None
     tail = "/" + spec[2:].removesuffix("/index")
