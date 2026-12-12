@@ -149,21 +149,11 @@ def _holds(root: Path, commit: str, plan: str) -> bool:
     return text is not None and "\nHotfix:" in f"\n{header(text)}"
 
 
-def _carried_edits(root: Path, plan: str, changed: set[str]) -> set[str] | None:
-    """When the default branch's tip holds the plan, a join carries that hotfix, which its own PR judged: the changes that differ from the tip, which its follow-up still holds; None when the tip lacks the plan."""
+def _carried(root: Path, plan: str) -> bool:
+    """A join carries a hotfix that the default branch's tip holds; its own PR into the default branch judged it, and a hand edit in the join keeps the join's review."""
     from forge import release_branch
 
-    tip = f"refs/remotes/origin/{release_branch(root)}"
-    if not _holds(root, tip, plan):
-        return None
-    done = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", tip, "--", *sorted(changed)],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return set(done.stdout.splitlines()) if done.returncode == 0 else changed
+    return _holds(root, f"refs/remotes/origin/{release_branch(root)}", plan)
 
 
 def _is_hotfix(path: Path) -> bool:
@@ -188,14 +178,10 @@ def hotfix_problem(root: Path, point: str | None) -> None:
             continue
         text = path.read_text()
         plan = path.relative_to(root).as_posix()
-        held = changed
         if plan in changed and not _holds(root, point, plan):
-            edits = _carried_edits(root, plan, changed)
-            if edits is None:
+            if not _carried(root, plan):
                 problems += own_problems(root, point, plan, text, changed)
-                continue
-            held = edits
-        if problem := held_problem(root, plan, text, held):
+        elif problem := held_problem(root, plan, text, changed):
             problems.append(problem)
     if problems:
         raise ValueError("; ".join(problems))
