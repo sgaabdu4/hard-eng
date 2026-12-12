@@ -204,10 +204,14 @@ def test_the_second_round_with_findings_asks_whether_the_part_is_needed(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
-    next_round(branch, tmp_path, 3, "VERDICT: clean")
     assert "review rounds with findings" not in capsys.readouterr().out
-    on_fix_line = "src/a.py:1 the fix's new value is wrong\nVERDICT: findings"
-    next_round(branch, tmp_path, 4, on_fix_line)
+    (branch / "src").mkdir(exist_ok=True)
+    (branch / "src/a.py").write_text("value = 4\n")
+    (branch / "src/b.py").write_text("guard = 1\n")
+    commit(branch, "fix with a new guard file")
+    on_fix_line = "src/b.py:1 the fix's new guard is wrong\nVERDICT: findings"
+    fake_cli(tmp_path / "bin", "codex", on_fix_line)
+    assert challenge.challenge(branch, None, None) == 0
     assert record_of(branch)["outcome"] == "findings"
     second = capsys.readouterr().out
     assert "This change has had 2 review rounds with findings" in second
