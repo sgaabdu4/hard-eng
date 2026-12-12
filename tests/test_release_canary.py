@@ -185,25 +185,6 @@ def test_the_update_target_refuses_a_shard_workflow_in_a_project_without_shards(
         release_canary.on_update_branch(work, "a" * 40, log)
 
 
-def test_an_install_without_the_update_runner_uses_its_older_entry_point(
-    tmp_path: Path,
-) -> None:
-    hooks = tmp_path / ".hooks"
-    hooks.mkdir()
-    (hooks / "update.py").write_text(
-        "def latest_verified(previous):\n    return None\n\n\n"
-        "def update(root):\n    return f'updated to {latest_verified(None)}'\n"
-    )
-    done = subprocess.run(
-        [sys.executable, "-c", release_canary.UPDATE, "a" * 40],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert done.stdout == f"updated to {'a' * 40}\n"
-
-
 def test_a_second_run_waits_and_keeps_the_active_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -831,9 +812,9 @@ def test_an_update_that_prints_no_ready_step_fails_with_the_printed_text(
     work = tmp_path / "work"
     init(work)
     (work / ".hooks").mkdir()
-    (work / ".hooks/update.py").write_text(
-        "def latest_verified(previous):\n    return None\n\n\n"
-        f"def update(root):\n    return {printed!r}\n"
+    (work / ".hooks/update.py").write_text("")
+    (work / ".hooks/update_runner.py").write_text(
+        f"def locked_update(root):\n    return {printed!r}\n"
     )
     commit(work, "installed")
     with (
@@ -969,9 +950,9 @@ def test_a_crash_of_the_old_updater_shows_its_error_text_in_the_failure_and_the_
     work = tmp_path / "work"
     init(work)
     (work / ".hooks").mkdir()
-    (work / ".hooks/update.py").write_text(
-        "def latest_verified(previous):\n    return None\n\n\n"
-        "def update(root):\n    raise RuntimeError('the old updater broke here')\n"
+    (work / ".hooks/update.py").write_text("")
+    (work / ".hooks/update_runner.py").write_text(
+        "def locked_update(root):\n    raise RuntimeError('the old updater broke here')\n"
     )
     commit(work, "installed")
     log_path = tmp_path / "log"
