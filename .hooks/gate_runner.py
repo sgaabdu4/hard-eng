@@ -141,7 +141,7 @@ def prepare_command(
     group: Group, gate: Gate, timeout: float, groups: list[Group] | None = None
 ) -> list[str]:
     from deno_setup import prepare_deno_command
-    from hot_paths import semgrep_options
+    from hot_paths import pinned_scan, semgrep_options
     from reports import osv_lockfiles
     from shellcheck_rc import ignoring_settings
 
@@ -153,6 +153,7 @@ def prepare_command(
         directory, command, gate.get("role"), group, every_group(groups)
     )
     command = semgrep_options(ROOT, group, gate, command, every_group(groups), groups)
+    command = pinned_scan(command)
     if not command:
         return []
     command = ignoring_settings(without_fixes(command))
@@ -180,7 +181,7 @@ def prepare_command(
         children, copies = typing_scope(ROOT, group, every_group(groups), timeout)
         validate_typing(directory, language, group.get("sources", []), children, copies)
         if language == "python":
-            from project_setup import python_interpreter
+            from project_setup import python_target
 
             native = (
                 "pyrefly.toml"
@@ -202,8 +203,7 @@ def prepare_command(
                 *command,
                 "--config",
                 native,
-                "--python-interpreter-path",
-                python_interpreter(directory, timeout),
+                *python_target(directory, timeout),
                 *map(
                     str, sorted(production_files(directory, scope, include_tests=True))
                 ),
@@ -274,9 +274,11 @@ def run_gate(
 ) -> bool:
     """Run a gate under its own limit and record how long a pass took."""
     import gate_memory
-    from gate_schedule import gate_memory_bytes
+    from gate_schedule import STATIC_RUN, gate_memory_bytes
     from process_group import install_key, note_install
 
+    if STATIC_RUN.previewing():
+        return run_limited_gate(group, gate, timeout, output_lock, groups, related_base)
     key = gate_times.gate_key(group, gate, related_base)
     limit = gate_times.gate_limit(ROOT, key, timeout)
     name = f"{group['path']}/{gate['name']}"
@@ -435,7 +437,7 @@ def run_settled(
     uncut: list[str],
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file added to the command before the gate store cut it, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
-    from hot_paths import semgrep_retry_command
+    from hot_paths import pack_ids, semgrep_retry_command
     from process_group import complete_log
     from semgrep_report import SCANS, merge_retry, timed_out
 
@@ -465,6 +467,7 @@ def run_settled(
             raise
         clear = not result.returncode and complete_log(streams[1])
         merge_retry(report_path, first, left, clear)
+    pack_ids(command, report_path)
     return result
 
 
@@ -758,8 +761,9 @@ def check(
         timeout = timeout or gate_budget(ROOT)
         import change_size
 
-        if verify_plan:
-            plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
+        plan_stage, late = change_size.deferred_stage(
+            ROOT, base, plan_stage, quick, verify_plan
+        )
         rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
         changed_file_rules(rules[0], quick, verify_plan)
         plans.validate_records(ROOT, base)
@@ -771,13 +775,12 @@ def check(
                 judge_settings(groups, timeout, config)
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
-        failed |= refused_at_end(rules[1]) | judged_late(
+        failed |= refused_at_end([*late, *rules[1]]) | judged_late(
             partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
         )
         save_installed(lock, installed, ROOT)
-        failed |= verify_plan and change_size.plan_skips(
-            ROOT, base, groups, int(started)
-        )
+        if verify_plan and not late:
+            failed |= change_size.plan_skips(ROOT, base, groups, int(started))
         failed |= not quick and ci_duties(ROOT, base)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
         record_pass(lock, ROOT, start, failed, groups)

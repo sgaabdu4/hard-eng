@@ -9,7 +9,7 @@ from typing import IO, cast
 import process_group
 import pytest
 from command_words import direct
-from conftest import SOURCE, configure, gate
+from conftest import SOURCE, commit, configure, gate
 from gate_config import Gate, Group
 from reports import quick_groups
 
@@ -22,6 +22,32 @@ def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
     shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
     kept = quick_groups(SOURCE, [cast("Group", {"checks": shared})])[0]["checks"]
     assert "shipped-format" in {check["name"] for check in kept}
+
+
+HOOK_TEXT_TESTS = (
+    "tests/test_updates.py::test_installed_hooks_pass_react_doctor_command_input_rule",
+    "tests/test_agent_hooks.py::test_installed_hooks_spell_out_no_claude_email_address",
+)
+
+
+def test_the_local_full_check_runs_the_tests_that_read_every_shipped_hook_file() -> (
+    None
+):
+    """Installed projects scan the shipped hook files; no focused run picks these tests, and the quick and static checks stay fast."""
+    packages = json.loads((SOURCE / "hard-eng.gates.json").read_text())["packages"]
+    groups = cast("list[Group]", packages)
+
+    def commands(chosen: list[Group]) -> str:
+        return " ".join(" ".join(g["command"]) for c in chosen for g in c["checks"])
+
+    local = commands(quick_groups(SOURCE, groups, quick=False, ci_owned=True))
+    fast = commands(
+        quick_groups(SOURCE, groups) + quick_groups(SOURCE, groups, static=True)
+    )
+    for test in HOOK_TEXT_TESTS:
+        assert test in local and test not in fast
+        path, _, name = test.partition("::")
+        assert f"def {name}(" in (SOURCE / path).read_text()
 
 
 def test_quick_set_leaves_out_slow_and_unlabelled_gates(runner: ModuleType) -> None:
@@ -327,7 +353,10 @@ def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
 
 
 def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
-    runner: ModuleType, tmp_path: Path, completed_plan: str
+    runner: ModuleType,
+    tmp_path: Path,
+    completed_plan: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     configure(tmp_path, [gate("format", "pass", role="format", parallel=True)])
     assert runner.check(quick=True) == 0
@@ -339,10 +368,32 @@ def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
         )
     )
     assert bad in (tmp_path / "PLAN.md").read_text()
-    with pytest.raises(ValueError, match="Acceptance \\+ steps line needs"):
+    capsys.readouterr()
+    for quick in (True, False):
+        assert runner.check(quick=quick) == 1
+        assert "Acceptance + steps line needs" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "refusal"),
+    [
+        (".agents/skills/s/references/r.md", "y" * 36001, "has 36001 bytes; Codex"),
+        ("src/long.py", "value = 1\n" * 1001, "1001"),
+    ],
+    ids=["skill-bytes", "module-lines"],
+)
+def test_a_quick_check_refuses_a_changed_file_over_its_size_limit(
+    runner: ModuleType, tmp_path: Path, name: str, text: str, refusal: str
+) -> None:
+    configure(tmp_path, [gate("format", "pass", role="format", parallel=True)])
+    with (tmp_path / ".git/config").open("a") as config:
+        config.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
+    commit(tmp_path, "base")
+    assert runner.check(quick=True) == 0
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text(text)
+    with pytest.raises(ValueError, match=refusal):
         runner.check(quick=True)
-    with pytest.raises(ValueError, match="Acceptance \\+ steps line needs"):
-        runner.check()
 
 
 def test_the_first_quick_check_in_a_checkout_runs_the_install_one_time(
@@ -486,3 +537,17 @@ def test_a_passing_static_check_does_not_say_the_quick_checks_passed(
     shown = capsys.readouterr().out
     assert "Hard Eng: static checks passed" in shown
     assert "quick checks passed" not in shown
+
+
+@pytest.mark.parametrize("quick", [True, False])
+def test_the_full_and_quick_checks_run_their_gates_before_they_report_a_plan_refusal(
+    runner: ModuleType, quick: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1028: a format fault shows in the same run as the plan refusal, and the run still fails."""
+    plan = runner.ROOT / "PLAN.md"
+    plan.write_text(plan.read_text().replace("Status: Complete", "Status: Draft"))
+    configure(runner.ROOT, [gate("format", "raise SystemExit(1)", role="format")])
+    assert runner.check(plan_stage="Complete", quick=quick) == 1
+    shown = capsys.readouterr()
+    assert "FAIL format" in shown.out
+    assert "PLAN.md: plan is Draft; this check requires Complete" in shown.err

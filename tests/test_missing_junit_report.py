@@ -5,8 +5,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
-import agent_hooks
 import debt
+import failed_gates
 import pytest
 from conftest import gate
 from gate_config import Gate, Group
@@ -62,7 +62,7 @@ def test_a_missing_junit_report_names_the_report_and_the_step(
     )
     assert MISSING_REPORT.format(report=report) in line
     assert "[Errno" not in line
-    assert agent_hooks.FAILED_COMMAND_LINE.search(line)
+    assert failed_gates.FAILED_COMMAND_LINE.search(line)
 
 
 def test_a_missing_junit_report_is_never_recorded_as_debt(

@@ -256,7 +256,7 @@ def test_done_card_requests_expire_after_the_grace_hours(project: Project) -> No
         comment("a4", 4, "m-sam", "Thanks @owner, works!", 1),
         comment("a5", 5, "m-sam", "ok", 1),
         move_action("m1", 1, done, 100),
-        comment("a1", 1, "m-sam", "One more thing", 1),
+        make_action("a1", "addAttachmentToCard", 1, "m-sam", 1, attachment={}),
         move_action("m2", 2, done, 10),
         comment("a2", 2, "m-sam", "One more thing", 1),
         comment("a3", 3, "m-sam", "Forgotten for a month", 24 * 30),

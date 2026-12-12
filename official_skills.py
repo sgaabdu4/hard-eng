@@ -18,7 +18,6 @@ sys.path[:0] = [str(SOURCE / ".hooks")]
 RENAMED = {"SKILL.md": "guide.md"}
 FRONTMATTER = re.compile(rb"\A---\n.*?\n---\n+", re.DOTALL)
 DROPPED = frozenset({"CHANGELOG.md", "_contributing.md", "_template.md"})
-REFERENCE_BYTES = 36000
 FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})")
 
 
@@ -61,6 +60,8 @@ def upstream_files(url: str, commit: str, path: str) -> dict[str, bytes]:
 
 def split(name: str, text: str) -> dict[str, str]:
     """Cut at level-2 headings outside fences; the first part keeps the routed name."""
+    from rule_files import REFERENCE_BYTES
+
     sections: list[str] = []
     fenced = False
     for line in text.splitlines(keepends=True):
@@ -131,6 +132,8 @@ def biome(folder: Path) -> None:
 
 
 def split_oversized(folder: Path) -> None:
+    from rule_files import REFERENCE_BYTES
+
     for document in sorted(folder.rglob("*.md")):
         if document.stat().st_size > REFERENCE_BYTES:
             name = document.relative_to(folder).as_posix()

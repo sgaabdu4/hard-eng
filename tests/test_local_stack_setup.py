@@ -691,3 +691,252 @@ def test_the_local_mcp_servers_count_the_start_script_that_setup_writes(
     assert local_supabase_server(supabase) == {"url": "http://127.0.0.1:54321/mcp"}
     _write(supabase, "package.json", "{}\n")
     assert local_supabase_server(supabase) is None
+
+
+def _gitlab_project(root: Path, backend: str | None, shards: int = 0) -> GateConfig:
+    config = _project(root, backend)
+    if shards:
+        config["shared"] = [
+            {"name": "tests", "role": "tests", "command": ["pytest"], "shards": shards}
+        ]
+    (root / ".github/workflows/hard-eng.yml").unlink()
+    _git(root, "remote", "add", "origin", "https://gitlab.com/team/app.git")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "gitlab")
+    return config
+
+
+def _gitlab_setup(root: Path, config: GateConfig) -> dict[str, str]:
+    import ci_setup
+
+    changes: dict[str, str] = {"scripts/local-stack.sh": "#!/bin/sh\n"}
+    ci_setup.configure_github_ci(root, SOURCE, config, changes)
+    return changes
+
+
+@pytest.mark.parametrize("shards", [0, 3])
+def test_a_managed_gitlab_file_gets_the_job_and_keeps_it_on_the_next_run(
+    tmp_path: Path, shards: int
+) -> None:
+    import gitlab_ci
+    import local_stack
+
+    config = _gitlab_project(tmp_path, "supabase/config.toml", shards)
+    pipeline = _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    job = yaml.safe_load(pipeline)["local-stack"]
+    (script,) = job["script"]
+    assert script.splitlines()[-1].endswith(" -- sh scripts/local-stack.sh e2e")
+    assert "local-stack changed --base" in script
+    (stop,) = job["after_script"]
+    assert stop.splitlines()[-1].endswith(" -- sh scripts/local-stack.sh stop")
+    assert job["variables"]["LOCAL_STACK_NAME"] == "ls-$CI_PIPELINE_ID-$CI_JOB_ID"
+    assert job["timeout"] == "20m"
+    assert job["stage"] == "verify"
+    assert "rules" not in job
+    assert "allow_failure" not in job
+    assert gitlab_ci.gitlab_workflow_hits(".gitlab-ci.yml", pipeline) == []
+    assert _checks(config) == ["hard-eng", "local-stack"]
+    texts = {".gitlab-ci.yml": pipeline}
+    assert local_stack.runs_local_e2e(list(texts), texts)
+    assert local_stack.runs_local_e2e(list(texts), texts, local_stack.CI_STOP)
+    (tmp_path / ".gitlab-ci.yml").write_text(pipeline)
+    assert ".gitlab-ci.yml" not in _gitlab_setup(tmp_path, config)
+    assert _checks(config) == ["hard-eng", "local-stack"]
+
+
+def test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import ci_setup
+
+    own = tmp_path / "own"
+    own.mkdir()
+    config = _gitlab_project(own, "supabase/config.toml")
+    _write(own, ".gitlab-ci.yml", "build:\n  script: [echo ok]\n")
+    assert ".gitlab-ci.yml" not in _gitlab_setup(own, config)
+    assert _checks(config) == ["hard-eng"]
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    config = _gitlab_project(plain, None)
+    assert "local-stack" not in _gitlab_setup(plain, config)[".gitlab-ci.yml"]
+    assert _checks(config) == ["hard-eng"]
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    config = _gitlab_project(missing, "supabase/config.toml")
+    changes: dict[str, str] = {}
+    ci_setup.configure_github_ci(missing, SOURCE, config, changes)
+    assert "local-stack" not in changes[".gitlab-ci.yml"]
+    assert "scripts/local-stack.sh not written" in capsys.readouterr().err
+
+
+def test_the_write_command_adds_the_job_to_a_managed_gitlab_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import env_config
+    import gitlab_ci
+    import local_stack_setup
+
+    config = _gitlab_project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PACKAGE)
+    _write(tmp_path, "README.md", "# App\n\nRun `sh scripts/local-stack.sh`.\n")
+    _write(tmp_path, ".gitignore", ".env.local\n.env.*.local\n")
+    managed: dict[str, str] = {}
+    gitlab_ci.configure_gitlab_ci(tmp_path, config, managed)
+    _write(tmp_path, ".gitlab-ci.yml", managed[".gitlab-ci.yml"])
+    assert local_stack_setup.write_command(tmp_path) == 0
+    said = capsys.readouterr().out
+    assert "Local stack: wrote .gitlab-ci.yml." in said
+    assert "only the GitHub workflow" not in said
+    assert env_config.env_config_findings(tmp_path) == []
+    gates = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    assert gates["shipping"]["checks"] == ["hard-eng", "local-stack"]
+    _write(tmp_path, ".gitlab-ci.yml", "build:\n  script: [echo ok]\n")
+    assert local_stack_setup.write_command(tmp_path) == 0
+    assert "add a CI job that runs `sh scripts/local-stack.sh e2e`" in (
+        capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize(
+    "pin", ['"aqua:supabase/cli" = "3.0.1"', 'supabase = { version = "3.0.1" }']
+)
+def test_a_new_start_script_runs_the_mise_pin_of_the_backend_cli(
+    tmp_path: Path, pin: str
+) -> None:
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+    from tool_setup import TOOL_VERSIONS
+
+    _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PACKAGE)
+    plain: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, plain)
+    assert f"bun x supabase@{TOOL_VERSIONS['supabase']} " in plain[SCRIPT]
+    _write(tmp_path, "mise.toml", f"[tools]\n{pin}\n")
+    pinned: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, pinned)
+    assert pinned[SCRIPT] == plain[SCRIPT].replace(
+        f"supabase@{TOOL_VERSIONS['supabase']} ", "supabase@3.0.1 "
+    )
+    appwrite = tmp_path / "appwrite-project"
+    appwrite.mkdir()
+    script = _appwrite_start_script(appwrite, '{"projectId": "zzlocal"}\n')
+    assert f"bun x appwrite-cli@{TOOL_VERSIONS['appwrite-cli']} " in script
+    _write(appwrite, "mise.toml", '[tools]\n"npm:appwrite-cli" = "20.0.1"\n')
+    text, _ = local_stack_setup.start_script(appwrite, ["Appwrite"])
+    assert text == script.replace(
+        f"appwrite-cli@{TOOL_VERSIONS['appwrite-cli']} ", "appwrite-cli@20.0.1 "
+    )
+
+
+def test_setup_moves_only_the_generated_cli_pin_of_an_existing_script(
+    tmp_path: Path,
+) -> None:
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+    from tool_setup import TOOL_VERSIONS
+
+    _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PACKAGE)
+    planned: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, planned)
+    script = planned[SCRIPT]
+    current = f"bun x supabase@{TOOL_VERSIONS['supabase']} "
+
+    def plan() -> dict[str, str]:
+        changes: dict[str, str] = {}
+        local_stack_setup.plan_local_stack(tmp_path, changes)
+        return changes
+
+    _write(tmp_path, SCRIPT, script)
+    assert plan() == {}
+    _write(tmp_path, "mise.toml", '[tools]\n"aqua:supabase/cli" = "3.0.1"\n')
+    moved = script.replace(current, "bun x supabase@3.0.1 ")
+    assert plan() == {SCRIPT: moved}
+    _write(tmp_path, SCRIPT, moved)
+    assert plan() == {}
+    (tmp_path / "mise.toml").unlink()
+    assert plan() == {SCRIPT: script}
+    for custom in (
+        "#!/bin/sh\nsupabase start\n",
+        "#!/bin/sh\nnpx supabase@3.0.1 start\n",
+    ):
+        _write(tmp_path, SCRIPT, custom)
+        assert plan() == {}
+
+
+def test_a_managed_gitlab_file_drops_the_required_check_with_its_job(
+    tmp_path: Path,
+) -> None:
+    config = _gitlab_project(tmp_path, "supabase/config.toml")
+    (tmp_path / ".gitlab-ci.yml").write_text(
+        _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    )
+    assert _checks(config) == ["hard-eng", "local-stack"]
+    _git(tmp_path, "rm", "-q", "supabase/config.toml")
+    assert "local-stack:" not in _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    assert _checks(config) == ["hard-eng"]
+
+
+def test_the_gitlab_job_skips_a_proven_tree_and_stops_any_stack_it_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ci_setup
+
+    def tools(_root: Path, _config: GateConfig) -> list[str]:
+        return ["uv@0.9.0", "python@3.12", "bun@1.1.0"]
+
+    monkeypatch.setattr(ci_setup, "workflow_tools", tools)
+    config = _gitlab_project(tmp_path, "supabase/config.toml")
+    pipeline = _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    job = yaml.safe_load(pipeline)["local-stack"]
+    assert job["variables"]["LOCAL_STACK_TOOLS"] == "uv@0.9.0 python@3.12 bun@1.1.0"
+    (script,) = job["script"]
+    (stop,) = job["after_script"]
+    lines = script.splitlines()
+    proven = next(i for i, line in enumerate(lines) if "hard-eng.py impact" in line)
+    changed = next(i for i, line in enumerate(lines) if "local-stack changed" in line)
+    assert proven < changed
+    assert ".local-stack/name" not in stop
+    started = next(line for line in lines if line.startswith("touch "))
+    assert started.endswith("$CI_JOB_ID")
+    assert f"[ -f {started.split()[1]} ] || exit 0" in stop.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("backend", "pin"),
+    [
+        ("Supabase", "supabase = '3.0.1'"),
+        ("Supabase", "'aqua:supabase/cli' = { version = '3.0.1' }"),
+        ("Appwrite", "'npm:appwrite-cli' = '3.0.1'"),
+    ],
+)
+def test_the_cli_pin_reads_toml_literal_strings(
+    tmp_path: Path, backend: str, pin: str
+) -> None:
+    import local_stack_setup
+
+    _write(tmp_path, "mise.toml", f"[tools]\n{pin}\n")
+    assert local_stack_setup.cli_version(tmp_path, backend) == "3.0.1"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "bun x appwrite-cli@28.19.0 push all --force",
+        'appwrite_cli() { bun x appwrite-cli@28.19.0 "$@"; }',
+        'appwrite() { bun x appwrite-cli@28.19.0 "$@"; }',
+    ],
+)
+def test_setup_keeps_a_direct_cli_call_in_a_custom_script(
+    tmp_path: Path, call: str
+) -> None:
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+
+    _project(tmp_path, "appwrite.config.json")
+    _write(tmp_path, "mise.toml", '[tools]\n"npm:appwrite-cli" = "20.0.1"\n')
+    _write(tmp_path, SCRIPT, f"#!/bin/sh\n{call}\n")
+    changes: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {}

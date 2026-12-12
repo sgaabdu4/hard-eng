@@ -19,11 +19,9 @@ from project_files import GIT_LISTING, instruction_lint
 from source_scan import (
     JAVASCRIPT,
     SLASH,
-    code_without_comments,
     comment_spans,
     literal_free_lines,
     string_end,
-    without_literals,
 )
 from workflow_blocking import hard_eng_workflow, workflow_hits
 
@@ -235,7 +233,7 @@ def validate_comments(root: Path, base: str | None) -> None:
         raise ValueError(comment_refusal(found))
 
 
-PYTHON_OFF = re.compile(
+PYTHON_OFF = (
     r"#\s*((?:(?:ruff|flake8)\s*:\s*)?(?i:noqa)|type:\s*ignore|pyrefly:\s*ignore"
     r"|pyright:\s*ignore|pyre-(?:ignore|fixme)|pylint:\s*disable"
     r"|ruff:\s*(?:file-ignore|ignore|disable)\["
@@ -244,25 +242,28 @@ PYTHON_OFF = re.compile(
     r"|^\s*@skip(If|Unless)?\(|^__test__\s*=\s*False\b|\braise\s+SkipTest\b"
     r"|^\s*from\s+pytest\s+import\s[^#]*?\b(skip|xfail|importorskip)\b"
 )
-SCRIPT_OFF = re.compile(
+SCRIPT_OFF = (
     r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore|deno-(?:lint|fmt|coverage)-ignore(?:-(?:file|start|stop))?"
     r"|(?:^\s*(?:\*(?=\s))?\s*|(?://|/\*+(?:\s+\*(?=\s))?)\s*)fallow-override-threshold-next-line\b[\s,]+max(?:Cyclomatic|Cognitive|Crap|UnitSize)\s*="
     r"|\b(it|test|describe|suite)(?:\.(?:concurrent|sequential|shuffle))*\.(skip|ignore|only|fixme|todo|fail|failing|fails|if|runIf)(If)?(?:[.(]|\b)"
     r"|\bDeno\.test\.(?:ignore|only)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\("
 )
-DART_OFF = re.compile(r"//\s*ignore(_for_file)?:|@Skip\(")
-SWIFT_OFF = re.compile(
+DART_OFF = r"//\s*ignore(_for_file)?:|@Skip\("
+SWIFT_OFF = (
     r"swift-format-ignore|\bXCTSkip|<(Skipped|Selected)Tests>"
     r'|"(skipped|selected)Tests"|\bskipped\s*=\s*"YES"|\.enabled\(if:\s*false\)'
 )
-RUST_OFF = re.compile(
+RUST_OFF = (
     r"#\s*!?\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*ignore\b"
     r"|\brustfmt\s*::\s*skip\b"
 )
-RUST_CFG_ATTR = re.compile(
-    r"#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\b(?:(?:allow|expect)\s*\(|ignore\b)"
-    r"|#\s*!?\s*\[\s*cfg(?:_attr)?\s*\([^\]]*?\bnot\s*\(\s*clippy\s*\)"
-)
+SWITCH_OFF_FORMS = {
+    **dict.fromkeys(JAVASCRIPT, SCRIPT_OFF),
+    **dict.fromkeys((".swift", ".xcscheme", ".xctestplan"), SWIFT_OFF),
+    ".py": PYTHON_OFF,
+    ".dart": DART_OFF,
+    ".rs": RUST_OFF,
+}
 TEST_OFF = {
     ".dart": r"\b(skip|solo):(?=\s*(?!false\b)\S)",
     **dict.fromkeys(JAVASCRIPT, r"\bskip:\s*(true\b|['\"`])|\bonly:\s*true\b"),
@@ -344,7 +345,7 @@ def disabled_classes(root: Path, name: str, added: list[tuple[int, str]]) -> lis
 def off_hit(pattern: re.Pattern[str], text: str, in_test: bool) -> re.Match[str] | None:
     """The first match, leaving out a skip name used as a bare value outside a test file."""
     for hit in pattern.finditer(text):
-        bare = pattern is SCRIPT_OFF and hit[2] and hit[0][-1:] not in "(."
+        bare = pattern.pattern == SCRIPT_OFF and hit[2] and hit[0][-1:] not in "(."
         if in_test or not bare:
             return hit
     return None
@@ -370,21 +371,17 @@ def marks_in_file(
     return []
 
 
-def switch_off_pattern(name: str) -> re.Pattern[str] | None:
-    suffix = Path(name).suffix
-    if suffix in {".swift", ".xcscheme", ".xctestplan"}:
-        return SWIFT_OFF
-    return {".py": PYTHON_OFF, ".dart": DART_OFF, ".rs": RUST_OFF}.get(
-        suffix, SCRIPT_OFF if suffix in JAVASCRIPT else None
-    )
+def switch_off_form(name: str) -> str | None:
+    return SWITCH_OFF_FORMS.get(Path(name).suffix)
 
 
 def pattern_switch_offs(
     root: Path, name: str, lines: list[tuple[int, str]], verb: str
 ) -> list[str]:
     """Suppressions, skips and focus marks in the lines of one source file."""
-    if (pattern := switch_off_pattern(name)) is None:
+    if (form := switch_off_form(name)) is None:
         return []
+    pattern = re.compile(form)
     in_test = is_test_path(PurePosixPath(name))
     tested = in_test and TEST_OFF.get(Path(name).suffix)
 
@@ -395,9 +392,11 @@ def pattern_switch_offs(
 
     raw = RAW_OFF.get(Path(name).suffix)
     code = literal_free_lines(root, name)
-    wrapped = (
-        rust_cfg_attr_hits(root, name, lines, verb) if name.endswith(".rs") else []
-    )
+    wrapped: list[str] = []
+    if name.endswith(".rs"):
+        from rust_switch_offs import rust_cfg_attr_hits
+
+        wrapped = rust_cfg_attr_hits(root, name, lines, verb)
     found = []
 
     def masked(number: int, text: str) -> re.Match[str] | None:
@@ -410,27 +409,6 @@ def pattern_switch_offs(
     from deno_test_guards import dedup_switch_offs as dedup
 
     return found + wrapped + dedup(found, marks_in_file(root, name, lines, verb))
-
-
-def rust_cfg_attr_hits(
-    root: Path, name: str, lines: list[tuple[int, str]], verb: str
-) -> list[str]:
-    """A `cfg_attr` that allows or ignores, or a `cfg` or `cfg_attr` that holds `not(clippy)`, read as Rust reads it: across lines, outside comments and strings."""
-    try:
-        raw = (root / name).read_text(errors="replace")
-    except OSError:
-        return []
-    if "cfg" not in raw:
-        return []
-    masked = without_literals(name, code_without_comments(raw, ".rs"))
-    wanted = {number for number, _ in lines}
-    found = []
-    for hit in RUST_CFG_ATTR.finditer(masked):
-        first = masked.count("\n", 0, hit.start()) + 1
-        last = first + hit[0].count("\n")
-        if wanted.intersection(range(first, last + 1)):
-            found.append(f"{name}:{first} {verb} {' '.join(hit[0].split())!r}")
-    return found
 
 
 SWITCH_OFF_HEADER = (
@@ -835,7 +813,7 @@ def scoped_names(
     return sorted(
         name
         for name in added.keys() | removed.keys()
-        if not name.startswith(UNOWNED) and switch_off_pattern(name) is not None
+        if not name.startswith(UNOWNED) and switch_off_form(name) is not None
     )
 
 
@@ -994,7 +972,7 @@ def validate_suppressions(
         env_config_quick_check(root, added, changed)
     if not empty:
         ui_source_check(root, added)
-        instruction_lint(root, added)
+        instruction_lint(root, added, changed)
         if screens:
             text_walls_check(root, point, joins, added, removed)
     return changed

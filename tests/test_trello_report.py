@@ -160,3 +160,55 @@ def test_an_edit_of_our_own_comment_keeps_its_date(project: Project) -> None:
     )
     project.fake.cards[0]["dateLastActivity"] = ago(0)
     assert refs(project.report()["requests"]) == {"1"}
+
+
+def test_a_new_comment_on_an_old_done_card_is_listed(project: Project) -> None:
+    project.fake.cards = [
+        make_card(n, f"#{n} Card", "l-done", dateLastActivity=ago(1))
+        for n in range(1, 11)
+    ]
+    project.fake.actions = [
+        move_action(f"m{n}", n, "l-done", 100, who="m-sam") for n in (*range(1, 9), 10)
+    ]
+    project.fake.actions += [
+        comment("c1", 1, "m-sam", "This broke again", 1),
+        comment("c2", 2, "m-guest", "This broke again", 1),
+        comment("c3", 3, "m-sam", "Thanks!", 1),
+        comment("c5", 5, "m-sam", "This broke again", 5),
+        comment("c6", 6, "m-sam", "One more thing", 120),
+        make_action("c7", "addAttachmentToCard", 7, "m-sam", 1, attachment={}),
+        make_action("c8", "updateCard", 8, "m-sam", 1, old={"desc": "x"}),
+        comment("c9", 9, "m-sam", "This broke again", 1),
+        comment("c10", 10, "m-sam", "This broke again", 3),
+        make_action("i10", "addAttachmentToCard", 10, "m-sam", 1, attachment={}),
+    ]
+    ours(project, ("o4", 4, "Fixed, it is live.", 1), ("o5", 5, "Fixed again.", 2))
+    report = project.report()
+    assert refs(report["requests"]) == {"1", "9", "10"}
+    assert {item["excerpt"] for item in report["requests"]} == {"This broke again"}
+    assert refs(report["information"]) == {"2"}
+
+
+def test_thanks_from_a_member_outside_allowed_on_an_old_done_card_is_not_listed(
+    project: Project,
+) -> None:
+    project.fake.cards = [make_card(n, f"#{n} Card", "l-done") for n in (1, 2)]
+    project.fake.actions = [
+        move_action("m1", 1, "l-done", 100),
+        move_action("m2", 2, "l-done", 100),
+        comment("c1", 1, "m-pat", "Thanks!", 1),
+        comment("c2", 2, "m-pat", "This broke again", 1),
+    ]
+    assert refs(project.report()["information"]) == {"2"}
+
+
+def test_thanks_after_a_late_comment_on_an_old_done_card_clears_it(
+    project: Project,
+) -> None:
+    project.fake.cards = [make_card(1, "#1 Card", "l-done")]
+    project.fake.actions = [
+        move_action("m1", 1, "l-done", 100),
+        comment("c1", 1, "m-sam", "This broke again", 3),
+        comment("t1", 1, "m-sam", "Thanks, works!", 1),
+    ]
+    assert project.report()["requests"] == []

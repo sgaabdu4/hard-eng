@@ -394,7 +394,7 @@ class DesignTooLarge(ValueError):
 
 
 def design_text(root: Path, revision: str = "") -> str:
-    """The repository's design documents for `look`, whole; the reviewer gets the DESIGN.md part (see `judged_design`), and the cite check and the image keys read both. Over `DESIGN_BYTE_LIMIT` UTF-8 bytes it refuses and names each file with its size, since a cut text hides rules from the reviewer."""
+    """The repository's design documents for `look`, whole; the reviewer gets the DESIGN.md part (see `judged_design`), and the cite check reads both. Over `DESIGN_BYTE_LIMIT` UTF-8 bytes it refuses and names each file with its size, since a cut text hides rules from the reviewer."""
     sections = _raw_design_sections(root, revision)
     formatted = [f"### {name}\n{body}" for name, body in sections]
     joined = "\n\n".join(formatted)
@@ -537,7 +537,7 @@ def review(
         digests = [str(item["sha256"]) for item in listed]
         for item, key in zip(
             listed,
-            image_keys(root, scope, design, design_id, digests, unmeasured, decisions),
+            image_keys(root, scope, design_id, digests, unmeasured, decisions),
             strict=True,
         ):
             item["inputs"] = key
@@ -795,7 +795,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     if stale := stale_problem(root, images, digests, head):
         raise ValueError(f"look: {stale}")
     lacking = lacks_record(root, digests)
-    keys = image_keys(root, scope, design, design_digest, digests, lacking, decisions)
+    keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
     point = branch_point(root, head)
     kept = kept_verdict(root, head, digests, keys)
     base, covered = held_from(

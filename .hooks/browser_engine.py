@@ -1,6 +1,7 @@
-"""The pinned headless shell that every browser step runs on: its path, its checked install, and the removal of old browser copies."""
+"""The pinned headless shell that every browser step runs on: its path, its checked install, its AppArmor sandbox profile, the removal of old browser copies, and the removal of a checkout's namespace folder after its last session."""
 
 import hashlib
+import json
 import platform
 import shutil
 import subprocess
@@ -20,6 +21,11 @@ PLATFORMS = {
     ("linux", "arm64"): "linux-arm64",
 }
 LINUX_SHELLS = f"@{{HOME}}/.agent-browser/browsers/{SHELL}-*/{SHELL}-linux*/{SHELL}"
+CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
+PROFILE = (
+    "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
+    "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
+)
 FETCH = (
     "import shutil, sys, urllib.request\n"
     "with urllib.request.urlopen(sys.argv[1], timeout=60) as reply, open(sys.argv[2], 'wb') as out:\n"
@@ -88,6 +94,76 @@ def install_shell(timeout: float) -> bool:
                     (unpacked / item.filename).chmod(mode)
         unpacked.rename(folder)
     return True
+
+
+def profile_current() -> bool:
+    """The AppArmor profile is there and lets the pinned headless shell keep its sandbox."""
+    try:
+        return LINUX_SHELLS in CHROME_PROFILE.read_text()
+    except OSError:
+        return False
+
+
+def root_step() -> str:
+    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor."""
+    return (
+        f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
+        f" && sudo apparmor_parser -r {CHROME_PROFILE}"
+    )
+
+
+def read_site(error: BaseException) -> str:
+    """Where a Hard Eng line read bytes as text, so a decode fault names its file read or command."""
+    import traceback
+
+    if not isinstance(error, UnicodeDecodeError):
+        return ""
+    own = Path(__file__).parent
+    frames = traceback.extract_tb(error.__traceback__)
+    site = [frame for frame in frames if Path(frame.filename).parent == own][-1:]
+    return "".join(
+        f"; read at {Path(frame.filename).name}:{frame.lineno}: {frame.line}"
+        for frame in site
+    )
+
+
+def drop_namespace(tool: str, folder: Path, env: dict[str, str]) -> list[str] | None:
+    """Remove the checkout's agent-browser namespace folder once none of its sessions is open, and give the sessions still open; None when the tool cannot say. The tool names the folder; one that is not the namespace's own stays."""
+
+    def ask(step: str) -> dict[str, object]:
+        done = subprocess.run(
+            [tool, "session", step, "--json"],
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
+        payload = json.loads(done.stdout)
+        return payload.get("data") or payload
+
+    errors = (
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OSError,
+        subprocess.SubprocessError,
+    )
+    try:
+        sessions = ask("list")["sessions"]
+        if not isinstance(sessions, list):
+            return None
+        if sessions:
+            return [str(name) for name in sessions]
+        run = Path(str(ask("info")["socketDir"]))
+    except errors:
+        return None
+    if run.name == "run" and run.parent.name == env.get("AGENT_BROWSER_NAMESPACE"):
+        shutil.rmtree(run.parent, ignore_errors=True)
+    return []
 
 
 def running_commands() -> list[str] | None:

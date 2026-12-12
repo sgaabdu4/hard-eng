@@ -909,6 +909,18 @@ def python_interpreter(directory: Path, timeout: float) -> str:
     ).strip()
 
 
+def python_target(directory: Path, timeout: float) -> list[str]:
+    """The project's interpreter for imports, and its `requires-python` floor, which CI pins, for the language version."""
+    from scope_check import requires_python
+
+    floor = requires_python(directory)
+    return [
+        "--python-interpreter-path",
+        python_interpreter(directory, timeout),
+        *(["--python-version", f"{floor[0]}.{floor[1]}"] if floor else []),
+    ]
+
+
 def javascript_files(directory: Path, excluded: tuple[Path, ...] = ()) -> list[str]:
     directory = directory.resolve()
     excluded = tuple(owner.resolve() for owner in excluded)

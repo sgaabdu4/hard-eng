@@ -2,6 +2,7 @@ import subprocess
 from pathlib import Path
 from types import ModuleType
 
+import browser_engine
 import pytest
 from browser_engine import LINUX_SHELLS
 from test_browser import keep_hosted_sandbox
@@ -24,7 +25,7 @@ def test_refuses_switching_off_the_sandbox(
     limit, profile = tmp_path / "limit", tmp_path / "apparmor/agent-browser-chrome"
     limit.write_text("1\n")
     monkeypatch.setattr(browser, "USERNS_LIMIT", limit)
-    monkeypatch.setattr(browser, "CHROME_PROFILE", profile)
+    monkeypatch.setattr(browser_engine, "CHROME_PROFILE", profile)
     assert browser.browser_command(tmp_path, ["--session", "a", "open", "x"]) == 2
     message = capsys.readouterr().err
     assert f"sudo apparmor_parser -r {profile}" in message
@@ -53,14 +54,14 @@ def test_refuses_switching_off_the_sandbox(
     ],
 )
 def test_only_a_hosted_runner_adds_the_sandbox_profile(
-    tmp_path: Path, browser: ModuleType, runner: str | None, needed: bool, runs: int
+    tmp_path: Path, runner: str | None, needed: bool, runs: int
 ) -> None:
     steps: list[str] = []
     environ = {} if runner is None else {"RUNNER_ENVIRONMENT": runner}
     added = keep_hosted_sandbox(
         environ, lambda: needed, steps.append, tmp_path / "lock"
     )
-    assert steps == [browser.root_step()] * runs
+    assert steps == [browser_engine.root_step()] * runs
     assert added == bool(runs)
 
 

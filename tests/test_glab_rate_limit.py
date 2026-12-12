@@ -128,7 +128,7 @@ def test_a_rate_limit_that_does_not_clear_fails_with_the_forge_error_and_the_wai
     assert "rate limited by burst_traffic_per_user_free_plan" in str(raised.value)
     assert f"waited {sum(expected):g} seconds" in str(raised.value)
     assert slept == expected
-    assert len(calls) == len(expected) + 1
+    assert calls[len(expected) + 1 :] == [["glab", "auth", "status"]]
 
 
 def test_once_one_read_gives_up_no_other_read_of_the_run_waits(
@@ -145,7 +145,8 @@ def test_once_one_read_gives_up_no_other_read_of_the_run_waits(
             forge.glab_api_json(tmp_path, endpoint, "GitLab read")
         errors.append(str(raised.value))
     assert sum(slept) == 236.0
-    assert len(calls) == 7
+    assert len(calls) == 8
+    assert calls.count(["glab", "auth", "status"]) == 1
     assert errors == [errors[0]] * 3
     assert "waited 236 seconds over 5 tries" in errors[0]
 
@@ -166,7 +167,7 @@ def test_a_read_refused_for_another_reason_is_not_tried_again(
     with pytest.raises(shipping.ShippingError, match=r"404 Not found \(HTTP 404\)$"):
         forge.glab_api_json(tmp_path, "projects/10/merge_requests/429", "MR query")
     assert slept == []
-    assert len(calls) == 1
+    assert calls[1:] == [["glab", "auth", "status"]]
 
 
 def test_a_rate_limited_write_is_sent_once(
@@ -299,3 +300,85 @@ def test_a_draft_is_refused_before_the_changed_files_are_read(
         shipping.verify(repo, None, MR_URL, "ready")
     assert not any(call[-1].endswith("/diffs") for call in calls)
     assert byte_calls == []
+
+
+NO_TOKEN = (
+    "gitlab.example.com\n"
+    "  ! No token found (checked config file, keyring, and environment variables).\n"
+)
+NOT_FOUND = "glab: 404 Project Not Found (HTTP 404)"
+
+
+def _glab_run(
+    calls: list[list[str]], replies: list[str], status: str = NO_TOKEN
+) -> object:
+    def run(
+        command: list[str], **options: object
+    ) -> subprocess.CompletedProcess[bytes | str]:
+        calls.append(command)
+        if command[1:3] == ["auth", "status"]:
+            return subprocess.CompletedProcess(command, 1, "", status)
+        stderr = replies[min(len(calls), len(replies)) - 1]
+        stdout = "" if stderr else "{}"
+        if options.get("text"):
+            return subprocess.CompletedProcess(
+                command, int(bool(stderr)), stdout, stderr
+            )
+        return subprocess.CompletedProcess(
+            command, int(bool(stderr)), stdout.encode(), stderr.encode()
+        )
+
+    return run
+
+
+@pytest.mark.parametrize("path", ["json", "bytes", "rate-limit"])
+def test_a_failed_glab_call_with_no_token_names_the_token_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    _sleeps(monkeypatch)
+    calls: list[list[str]] = []
+    refusal = REFUSAL.format("1h0m0s") if path == "rate-limit" else NOT_FOUND
+    monkeypatch.setattr(shipping.subprocess, "run", _glab_run(calls, [refusal]))
+    host = "gitlab.example.com"
+    with pytest.raises(shipping.ShippingError) as raised:
+        if path != "bytes":
+            forge.glab_api_json(
+                tmp_path, "projects/10", "GitLab project", hostname=host
+            )
+        else:
+            gitlab_tools.glab_api_bytes(tmp_path, "projects/10/uploads", hostname=host)
+    message = str(raised.value)
+    assert message.startswith(f"glab query failed: {refusal.splitlines()[-1]}")
+    assert f"glab is signed out of {host}" in message
+    assert "set GITLAB_TOKEN" in message
+    assert ["glab", "auth", "status", "--hostname", host] in calls
+
+
+def test_auth_status_runs_once_and_only_after_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept = _sleeps(monkeypatch)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(shipping.subprocess, "run", _glab_run(calls, [""]))
+    assert forge.glab_api_json(tmp_path, "projects/10", "GitLab project") == {}
+    assert calls == [["glab", "api", "projects/10"]]
+    limited = REFUSAL.format("17s")
+    calls.clear()
+    replies = [limited, NOT_FOUND, NOT_FOUND, NOT_FOUND]
+    monkeypatch.setattr(shipping.subprocess, "run", _glab_run(calls, replies))
+    for _ in range(2):
+        with pytest.raises(shipping.ShippingError, match="set GITLAB_TOKEN"):
+            forge.glab_api_json(tmp_path, "projects/10", "GitLab project")
+    assert slept == [17.0]
+    assert [call[1:3] for call in calls].count(["auth", "status"]) == 1
+    signed_in = tmp_path / "signed-in"
+    signed_in.mkdir()
+    calls.clear()
+    status = "gitlab.com\n  x gitlab.com: API call failed: context deadline exceeded\n"
+    monkeypatch.setattr(
+        shipping.subprocess, "run", _glab_run(calls, [NOT_FOUND], status)
+    )
+    with pytest.raises(shipping.ShippingError) as raised:
+        forge.glab(signed_in, "mr", "merge", "19", "--yes")
+    assert str(raised.value) == f"glab query failed: {NOT_FOUND}"
+    assert [call[1:3] for call in calls] == [["mr", "merge"], ["auth", "status"]]

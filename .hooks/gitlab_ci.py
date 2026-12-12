@@ -1,7 +1,5 @@
 """GitLab CI workflow generation, blocking validation, and CI runtime checks."""
 
-from __future__ import annotations
-
 import math
 import os
 import re
@@ -32,7 +30,12 @@ GITLAB_GLOBAL_KEYS = frozenset(
     )
 )
 SAFE_FALSE = {False, "false", "False"}
-GATE_RECORD = "  cache:\n    key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n    fallback_keys:\n      - hard-eng-gates-$CI_DEFAULT_BRANCH\n    paths:\n      - .git/hard-eng/gate-cache\n    when: always\n"
+OWN_CI = "Existing GitLab CI retained: integrate missing Hard Eng checks into .gitlab-ci.yml and require those results in shipping.checks; do not add a duplicate pipeline."
+KEPT_CI = f"Existing GitLab CI kept: {GITLAB_CI_FILE} runs Hard Eng but has no Hard Eng managed marker, so setup leaves it as it is and later Hard Eng fixes to the job do not reach it; copy later changes of the generated job into it by hand."
+TOOL_CACHE = "{head}    - key:\n        files:\n          - .hooks/tool_setup.py\n        prefix: {job}\n      paths:\n        - .git/hard-eng/tools\n      when: always\n"
+GATE_RECORD = "  cache:\n    - key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n      fallback_keys:\n        - hard-eng-gates-$CI_DEFAULT_BRANCH\n      paths:\n        - .git/hard-eng/gate-cache\n      when: always\n"
+CHECK_CACHES = GATE_RECORD + TOOL_CACHE.format(head="", job="hard-eng")
+TOKEN_HINT = "set a read-only GitHub token in the CI variable GITHUB_TOKEN: without one, GitHub allows 60 calls an hour for each address"
 ZERO_SHA = "0" * 40
 FIX = (
     "the Hard Eng GitLab CI job must be blocking and run on every merge request; "
@@ -93,7 +96,8 @@ SCRIPT_VAR_ASSIGN = re.compile(
 )
 SETUP_LINES = (
     "set -euo pipefail",
-    'TOOL_ROOT="${TMPDIR:-/tmp}/hard-eng-tools"',
+    'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"',
+    'export UV_CACHE_DIR="${UV_CACHE_DIR:-$TOOL_ROOT/uv}"',
     'export MISE_DATA_DIR="${MISE_DATA_DIR:-$TOOL_ROOT/mise/data}"',
     'export MISE_CACHE_DIR="${MISE_CACHE_DIR:-$TOOL_ROOT/mise/cache}"',
     'export MISE_STATE_DIR="${MISE_STATE_DIR:-$TOOL_ROOT/mise/state}"',
@@ -127,14 +131,24 @@ def _runner_block(config: GateConfig) -> str:
     return "  image: python:3.12-bookworm\n"
 
 
+def mise_lines() -> list[str]:
+    """The shell lines that put the pinned mise and its tool folders in place in a job."""
+    from tool_setup import TOOL_VERSIONS
+
+    folder = f"$TOOL_ROOT/mise-{TOOL_VERSIONS['mise']}"
+    return [
+        *SETUP_LINES,
+        f'[ -x "{folder}/mise" ] || curl -fsSL https://mise.run | MISE_VERSION=v{TOOL_VERSIONS["mise"]} MISE_INSTALL_PATH="{folder}/mise" sh',
+        f'export PATH="{folder}:$PATH"',
+    ]
+
+
 def _script_block(shard_arg: str, default_tools: str, extra_tools: str) -> str:
     from tool_setup import TOOL_VERSIONS
 
     check_args = f" --shard {shard_arg}" if shard_arg else ""
     lines = [
-        *SETUP_LINES,
-        f'[ -x "$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}/mise" ] || curl -fsSL https://mise.run | MISE_VERSION=v{TOOL_VERSIONS["mise"]} MISE_INSTALL_PATH="$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}/mise" sh',
-        f'export PATH="$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}:$PATH"',
+        *mise_lines(),
         IMPACT_TOOLS_LINE.format(uv=TOOL_VERSIONS["uv"], bun=TOOL_VERSIONS["bun"]),
         'read -r -a tools <<< "$SDK_TOOLS"',
         'mise --no-config install "${tools[@]}" &&',
@@ -201,7 +215,7 @@ def render_gitlab_ci(
             "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
             "  interruptible: true\n"
             + _script_block("", default_tools, extra_tools)
-            + GATE_RECORD
+            + CHECK_CACHES
             + fallow
             + "\n"
         )
@@ -211,7 +225,7 @@ def render_gitlab_ci(
         "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
         "  interruptible: true\n"
         + _script_block("rest", default_tools, extra_tools)
-        + GATE_RECORD
+        + CHECK_CACHES
         + fallow
         + "\n"
     )
@@ -221,6 +235,7 @@ def render_gitlab_ci(
         "  interruptible: true\n"
         f"  parallel: {shards}\n"
         + _script_block('"$CI_NODE_INDEX"', default_tools, extra_tools)
+        + TOOL_CACHE.format(head="  cache:\n", job="hard-eng-tests")
         + "  artifacts:\n"
         "    when: always\n"
         "    expire_in: 1 day\n"
@@ -245,31 +260,18 @@ def render_gitlab_ci(
     return header + checks_job + tests_job + merge_job + pr_text_job
 
 
-def _require_shipping_checks(config: GateConfig) -> None:
-    shipping = config.get("shipping")
-    checks = shipping.get("checks") if isinstance(shipping, dict) else None
-    if not isinstance(checks, list) or not all(isinstance(c, str) for c in checks):
-        raise ValueError("Generated CI requires shipping checks in gate configuration")
-    if "hard-eng" not in checks:
-        checks.append("hard-eng")
-
-
 def configure_gitlab_ci(
     root: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
     """Generate, update managed, or preserve custom .gitlab-ci.yml for a GitLab repository."""
+    from ci_setup import require_shipping_checks
+    from local_stack_setup import gitlab_local_stack_job
     from shipping import load_policy
 
     target = root / GITLAB_CI_FILE
     existing = target.read_text() if target.is_file() else None
     if existing is not None and not existing.startswith(GITLAB_MANAGED_MARKER):
-        if ".hooks/hard-eng.py" not in existing:
-            print(
-                "Existing GitLab CI retained: integrate missing Hard Eng checks into "
-                ".gitlab-ci.yml and require those results in shipping.checks; "
-                "do not add a duplicate pipeline.",
-                file=sys.stderr,
-            )
+        print(KEPT_CI if ".hooks/hard-eng.py" in existing else OWN_CI, file=sys.stderr)
         return
     policy = load_policy(root, required=False)
     if policy is None:
@@ -282,10 +284,14 @@ def configure_gitlab_ci(
                 file=sys.stderr,
             )
         return
-    _require_shipping_checks(config)
+    require_shipping_checks(config)
     rendered = render_gitlab_ci(root, config, policy["base"], policy["ci_seconds"])
+    rendered += gitlab_local_stack_job(
+        root, config, changes, _runner_block(config), policy["ci_seconds"]
+    )
     if rendered != existing:
         changes[GITLAB_CI_FILE] = rendered
+        print(f"GitLab CI: {TOKEN_HINT}.", file=sys.stderr)
 
 
 def _load_gitlab_yaml(text: str) -> object:

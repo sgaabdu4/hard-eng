@@ -76,7 +76,7 @@ def reject_jscpd_project_config(directory: Path) -> None:
             )
 
 
-def _split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
+def split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
     arg = command[index]
     if arg.startswith(("-i=", "-o=")):
         return arg[:2], arg[3:], index + 1
@@ -205,7 +205,7 @@ def _parse_deno_jscpd_full(
             roots.append(arg)
             index += 1
             continue
-        flag, value, index = _split_jscpd_flag(command, index)
+        flag, value, index = split_jscpd_flag(command, index)
         if flag not in JSCPD_ALLOWED_FLAGS:
             raise ValueError(f"HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass {flag}")
         _validate_jscpd_flag_value(flag, value, ignores, formats, limits)

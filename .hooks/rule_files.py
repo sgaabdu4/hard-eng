@@ -17,6 +17,10 @@ INSTALLED_NAMES = ("AGENTS.md", "AGENTS.override.md")
 OWN_BYTES = 8000
 # Codex reads 32 KiB of instruction files (project_doc_max_bytes) and drops the rest without a message.
 CODEX_BYTES = 32768
+# Codex's skills extension cuts an invoked skill after 8,000 bytes (ext/skills/src/render.rs).
+SKILL_BYTES = 8000
+# Codex 0.166 cuts the middle from one tool output near 40,000 bytes; line numbers add to a read.
+REFERENCE_BYTES = 36000
 INSTALLED = re.compile(
     rb"<!-- hard-eng:start -->\r?\n.*?\r?\n<!-- hard-eng:end -->(?:\r?\n|\Z)", re.DOTALL
 )
@@ -244,6 +248,10 @@ INSTRUCTION_HEADER = (
     "models over-apply: write the rule plainly, with when it applies and why, or delete the "
     "line; never suppress it."
 )
+SKILL_SIZE_HEADER = (
+    "A changed skill file is over the size that Codex reads whole: split it at its "
+    "headings into linked references, or move detail out; never suppress it."
+)
 RETIRED_MODEL_SOURCE = (
     'the "Retired Models" table of the Claude API skill\'s shared/models.md, '
     "cached 2026-11-03, copied 2026-12-10; Claude Sonnet 4.5 is left out, as Amazon "
@@ -328,17 +336,43 @@ def instruction_findings(name: str, text: str, lines: set[int] | None) -> list[s
     ]
 
 
-def instruction_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
+def instruction_check(
+    root: Path, added: dict[str, list[tuple[int, str]]], skills: list[str]
+) -> None:
     from generated_marks import generated_sources
 
     skipped = generated_sources(root, sorted(added))
     found: list[str] = []
+    over: list[str] = []
     for name in sorted(set(added) - skipped):
         path = root / name
         if path.is_file() and not path.is_symlink():
             text = path.read_text(errors="replace")
             found += instruction_findings(name, text, {n for n, _ in added[name]})
-    if found:
-        raise ValueError(
-            "\n".join([INSTRUCTION_HEADER, *(f"  {hit}" for hit in found)])
-        )
+    for name in sorted(skills):
+        path = root / name
+        if path.is_file() and not path.is_symlink():
+            over += skill_size(root, name, path.stat().st_size)
+    blocks = [(INSTRUCTION_HEADER, found), (SKILL_SIZE_HEADER, over)]
+    if refusal := [
+        line
+        for header, hits in blocks
+        if hits
+        for line in [header, *(f"  {hit}" for hit in hits)]
+    ]:
+        raise ValueError("\n".join(refusal))
+
+
+def skill_size(root: Path, name: str, size: int) -> list[str]:
+    """A project's own skill file over the bytes that Codex reads whole is a finding; under it, its room is printed. A skill that Hard Eng installed belongs to a repository that owns its size."""
+    from hot_paths import installed_paths
+
+    if name.startswith(tuple(installed_paths(root))):
+        return []
+    limit = SKILL_BYTES if name.endswith("/SKILL.md") else REFERENCE_BYTES
+    if size > limit:
+        return [f"{name} has {size} bytes; Codex may cut it at {limit}"]
+    print(
+        f"Hard Eng: {name}: {limit - size} bytes left of the {limit} that Codex reads"
+    )
+    return []

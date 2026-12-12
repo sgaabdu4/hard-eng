@@ -116,6 +116,22 @@ def load_cli_token() -> None:
         CLI_TOKEN.append(found.stdout.strip())
 
 
+def token_hint(url: str, error: Exception) -> Exception:
+    """A GitHub API refusal on a run with no token names the variable that lifts the limit."""
+    import urllib.error
+
+    if (
+        isinstance(error, urllib.error.HTTPError)
+        and error.code == 403
+        and url.startswith("https://api.github.com/")
+        and not github_token()
+    ):
+        from gitlab_ci import TOKEN_HINT
+
+        return OSError(f"{error}; {TOKEN_HINT}")
+    return error
+
+
 def fetch_json(url: str) -> object:
     import urllib.request
 
@@ -140,9 +156,12 @@ def fetch_json(url: str) -> object:
                 store[key] = (True, payload)
         return payload
     except Exception as error:
+        refusal = token_hint(url, error)
         with _FETCH_LOCK:
             if (store := KEPT.get("freshness")) is not None:
-                store[key] = (False, error)
+                store[key] = (False, refusal)
+        if refusal is not error:
+            raise refusal from error
         raise
     finally:
         with _FETCH_LOCK:
@@ -320,6 +339,11 @@ def poetry_rows(text: str) -> list[Stale]:
 
 PUB_UPGRADE = ("pub", "upgrade", "--major-versions", "--unlock-transitive")
 BUMP_HINT = " To apply these steps here, run `uv run --no-project --with pyyaml python .hooks/dependency_bump.py bump <steps file>`."
+HOLD_HINT = (
+    " Or, while a release cannot be taken yet, add a hold to this freshness check's "
+    "`holds` in hard-eng.gates.json: package, version (the target above), reason, "
+    f"and until (at most {MAX_HOLD_DAYS} days ahead)."
+)
 UPGRADES = {
     "bun": "bun update {recursive}--latest --minimum-release-age={age} --ignore-scripts {names}",
     "dart": f"dart {' '.join(PUB_UPGRADE)} {{names}}",
@@ -583,5 +607,6 @@ def validate_freshness(
         from dependency_bump import OUTDATED, repair_commands
 
         message = OUTDATED + failure_text(tool, gate, path, directory, stale)
-        raise ValueError(message + (BUMP_HINT if repair_commands(message) else ""))
+        hint = BUMP_HINT if repair_commands(message) else ""
+        raise ValueError(message + HOLD_HINT + hint)
     print(f"Every direct dependency is on its newest release {words[1]}")

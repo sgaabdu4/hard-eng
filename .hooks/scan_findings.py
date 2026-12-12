@@ -26,8 +26,29 @@ def tool_error(path: Path, directory: Path) -> str:
         report = json.loads(path.read_text())
         if report["error"] is True and isinstance(report["message"], str):
             return one_line(report["message"])
-    shown = path.relative_to(directory) if path.is_relative_to(directory) else path
-    return f"the tool wrote its output to {shown.as_posix()}"
+    return f"the tool wrote its output to {report_name(path, directory)}"
+
+
+def report_name(path: Path, directory: Path) -> str:
+    return (
+        path.relative_to(directory) if path.is_relative_to(directory) else path
+    ).as_posix()
+
+
+def read_error(path: Path, directory: Path) -> str:
+    """Why a failed scan's report gives no finding line: it cannot be read, or its JSON is cut short; empty when it reads."""
+    try:
+        text = path.read_text()
+        if text.lstrip()[:1] in ("{", "["):
+            json.loads(text)
+    except (OSError, ValueError) as error:
+        return f"its report {report_name(path, directory)} could not be read: {one_line(error)}"
+    return ""
+
+
+def no_finding_reason(path: Path, directory: Path, stdout: bool) -> str:
+    """Why a failed scan printed no finding: where its stdout report went, or why its report could not be read."""
+    return tool_error(path, directory) if stdout else read_error(path, directory)
 
 
 def semgrep_findings(path: Path) -> list[str]:
@@ -76,7 +97,23 @@ def repository_root(path: Path) -> Path | None:
     )
 
 
+def jscpd_targets(command: list[str]) -> list[str]:
+    """The paths a jscpd command scans: its words that are neither an option nor an option's value."""
+    from deno_jscpd import split_jscpd_flag
+
+    targets: list[str] = []
+    index = 1
+    while index < len(command):
+        if command[index][:1] == "-":
+            index = split_jscpd_flag(command, index)[2]
+        else:
+            targets.append(command[index])
+            index += 1
+    return targets
+
+
 def scanned_by(path: Path, root: Path) -> tuple[Path, list[str]] | None:
+    """The folder and the scanned paths of the jscpd gate that wrote the report."""
     config = json.loads((root / "hard-eng.gates.json").read_text())
     for group in config["packages"]:
         folder = root / group["path"]
@@ -88,12 +125,7 @@ def scanned_by(path: Path, root: Path) -> tuple[Path, list[str]] | None:
                 and report
                 and (folder / report["path"]).resolve() == path.resolve()
             ):
-                scanned = command[1:]
-                end = next(
-                    (i for i, argument in enumerate(scanned) if argument[:1] == "-"),
-                    len(scanned),
-                )
-                return folder, scanned[:end]
+                return folder, jscpd_targets(command)
     return None
 
 

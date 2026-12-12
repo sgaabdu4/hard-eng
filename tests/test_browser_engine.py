@@ -1,11 +1,15 @@
 """`browser_engine.py`: the pinned headless shell installs once from a checked archive, and old browser copies go unless a process runs them."""
 
 import hashlib
+import json
+import os
 import stat
 import subprocess
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import Mock
 
 import browser_engine
 import pytest
@@ -164,3 +168,160 @@ def test_a_copy_in_use_under_its_resolved_path_stays(
         browser_engine.remove_old_browsers("agent-browser", tmp_path, [command]) == []
     )
     assert used.is_dir()
+
+
+def namespace_folder(browser: ModuleType, tool: str, folder: Path) -> Path:
+    done = subprocess.run(
+        [tool, "session", "info", "--json"],
+        env=browser.checkout_space(folder),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return Path(json.loads(done.stdout)["data"]["socketDir"]).parent
+
+
+def test_closing_the_last_session_of_a_checkout_removes_its_namespace_and_keeps_another_checkout_working(
+    tmp_path: Path, browser: ModuleType
+) -> None:
+    from test_browser import plain_step, session
+
+    tool = browser.ensure_tool()
+    mine, other = (browser.output_folder(tmp_path / name) for name in ("a", "b"))
+    opened = [(mine, session()), (mine, session()), (other, session())]
+    try:
+        for folder, name in opened:
+            browser.require(browser.run_tool(tool, folder, name, "open", "about:blank"))
+        space = namespace_folder(browser, tool, mine)
+        shot = mine / "kept.png"
+        plain_step(tmp_path / "a", opened[1][1], "screenshot", str(shot))
+        plain_step(tmp_path / "a", opened[1][1], "click", "body")
+        browser.run_tool(tool, mine, opened[0][1], "close")
+        assert space.is_dir()
+        plain_step(tmp_path / "a", opened[1][1], "close")
+        assert not space.exists()
+        assert shot.is_file()
+        assert browser.actions_file(mine, opened[1][1]).is_file()
+        answer = browser.run_tool(tool, other, opened[2][1], "eval", "1 + 1")
+        assert browser.require(answer).strip() == "2"
+    finally:
+        for folder, name in opened:
+            browser.run_tool(tool, folder, name, "close")
+    assert not namespace_folder(browser, tool, other).exists()
+
+
+def test_a_test_run_keeps_every_browser_namespace_in_its_seal_folder(
+    tmp_path: Path, browser: ModuleType
+) -> None:
+    import conftest
+
+    space = namespace_folder(browser, browser.ensure_tool(), tmp_path / "checkout")
+    assert not space.is_relative_to(Path.home() / ".agent-browser")
+    assert space.resolve().is_relative_to(conftest.BROWSER_SEAL.resolve())
+
+
+@pytest.mark.parametrize(
+    ("sessions", "socket", "kept"),
+    [(["open"], "run", True), ([], "elsewhere", True), ([], "run", False)],
+    ids=["open-session", "other-folder", "last-closed"],
+)
+def test_the_namespace_goes_only_when_no_session_is_open_and_the_tool_names_its_own_folder(
+    tmp_path: Path, sessions: list[str], socket: str, kept: bool
+) -> None:
+    space = tmp_path / "namespaces/he-mine"
+    (space / "run").mkdir(parents=True)
+    listing = json.dumps({"data": {"sessions": sessions}})
+    info = json.dumps({"data": {"socketDir": str(space / socket)}})
+    tool = tmp_path / "agent-browser"
+    tool.write_text(
+        f"#!/bin/sh\ncase $2 in list) echo '{listing}';; info) echo '{info}';; esac\n"
+    )
+    tool.chmod(0o755)
+    env = {**os.environ, "AGENT_BROWSER_NAMESPACE": "he-mine"}
+    browser_engine.drop_namespace(str(tool), tmp_path, env)
+    assert space.is_dir() is kept
+
+
+def quiet_tool(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    script: str = "exit 0",
+) -> Mock:
+    tool = tmp_path / "agent-browser"
+    tool.write_text(f"#!/bin/sh\n{script}\n")
+    tool.chmod(0o755)
+    monkeypatch.setattr(browser, "ensure_tool", lambda: str(tool))
+    monkeypatch.chdir(tmp_path)
+    started = Mock()
+    monkeypatch.setattr(os, "execve", started)
+    return started
+
+
+@pytest.mark.parametrize(
+    "flags", [["--json"], ["--state", "state.json"], ["--ignore-https-errors"]]
+)
+def test_a_close_after_a_global_flag_still_removes_the_namespace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    flags: list[str],
+) -> None:
+    started = quiet_tool(tmp_path, monkeypatch, browser)
+    dropped: list[str] = []
+
+    def drop(_tool: str, _folder: Path, env: dict[str, str]) -> list[str]:
+        dropped.append(env["AGENT_BROWSER_NAMESPACE"])
+        return []
+
+    monkeypatch.setattr(browser_engine, "drop_namespace", drop)
+    assert browser.browser_command(tmp_path, ["--session", "s", *flags, "close"]) == 0
+    space = browser.checkout_space(browser.output_folder(tmp_path))
+    assert dropped == [space["AGENT_BROWSER_NAMESPACE"]]
+    started.assert_not_called()
+
+
+def test_a_step_that_types_the_word_close_keeps_the_session_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    calls = tmp_path / "calls.txt"
+    listed = '{"success":true,"data":{"sessions":["s"]}}'
+    quiet_tool(
+        tmp_path, monkeypatch, browser, f"echo \"$*\" >> '{calls}'\necho '{listed}'"
+    )
+    records = browser.route_file(browser.output_folder(tmp_path), "s")
+    records.write_text("route.js\n")
+    step = ["--session", "s", "fill", "#status", "close"]
+    assert browser.browser_command(tmp_path, step) == 0
+    assert " ".join(step) in calls.read_text().splitlines()
+    assert records.read_text() == "route.js\n"
+
+
+def test_a_close_whose_session_listing_fails_keeps_the_session_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    calls = tmp_path / "calls.txt"
+    quiet_tool(tmp_path, monkeypatch, browser, f"echo \"$*\" >> '{calls}'\necho no")
+    records = browser.route_file(browser.output_folder(tmp_path), "s")
+    records.write_text("route.js\n")
+    assert browser.browser_command(tmp_path, ["--session", "s", "close"]) == 0
+    assert calls.read_text().splitlines()[-2:] == [
+        "--session s close",
+        "session list --json",
+    ]
+    assert records.read_text() == "route.js\n"
+
+
+def test_a_session_file_that_is_not_text_names_the_read_that_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    quiet_tool(tmp_path, monkeypatch, browser)
+    folder = browser.output_folder(tmp_path)
+    browser.route_file(folder, "s").write_bytes(b"\xcf\xfa\xed\xfe\x07\x00\x00\x01")
+    assert browser.browser_command(tmp_path, ["--session", "s", "close"]) == 1
+    shown = capsys.readouterr().err
+    assert "can't decode byte 0xcf" in shown
+    assert "browser.py:" in shown and "route_file(folder, session).read_text()" in shown

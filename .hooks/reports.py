@@ -42,10 +42,10 @@ from scan_findings import (
     deno_audit_findings,
     import_linter_findings,
     jscpd_findings,
+    no_finding_reason,
     performance_budget_findings,
     performance_xcode_findings,
     semgrep_findings,
-    tool_error,
     trivy_findings,
     validate_semgrep_log,
 )
@@ -801,8 +801,9 @@ def scanner_result(
             print(
                 f"{gate['name']}: Add a [build-system] table to pyproject.toml and run `uv sync`."
             )
-        if not lines and gate.get("report", {}).get("stdout") is True:
-            print(f"{gate['name']}: {tool_error(path, directory)}")
+        stdout = gate.get("report", {}).get("stdout") is True
+        if not lines and (problem := no_finding_reason(path, directory, stdout)):
+            print(f"{gate['name']}: {problem}")
     return False
 
 
@@ -812,7 +813,9 @@ def print_findings(scanner: str, gate: Gate, path: Path, directory: Path) -> lis
         return []
     read = FINDING_READERS[scanner]
     lines = fallow_findings(path, directory) if read is fallow_findings else read(path)
-    for line in lines:
+    from debt_rules import ordered_findings
+
+    for line in ordered_findings(lines, directory, from_root=read is jscpd_findings):
         print(f"{gate['name']}: {line}")
     return lines
 

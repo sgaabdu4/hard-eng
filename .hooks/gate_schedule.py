@@ -58,7 +58,22 @@ QUICK_ROLES = frozenset(
 )
 CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
 CI_LEAVES = threading.Event()
-STATIC_RUN = threading.Event()
+
+
+class NoCoverage(threading.Event):
+    """Set for a static check; also true on the thread of a coverage-free preview (#1048): neither run has measured coverage."""
+
+    preview = threading.local()
+
+    def previewing(self) -> bool:
+        return getattr(self.preview, "on", False)
+
+    @override
+    def is_set(self) -> bool:
+        return super().is_set() or self.previewing()
+
+
+STATIC_RUN = NoCoverage()
 STATIC_ROLES = frozenset(
     {
         "complexity",
@@ -348,10 +363,13 @@ def start(
     if source is None:
         return run
 
-    def blocked(_group: Group, gate: Gate) -> bool:
+    def blocked(group: Group, gate: Gate) -> bool:
         print(
             f"BLOCKED {gate['name']}: it reads the coverage of {source}, which failed"
         )
+        from fallow_settings import run_preview
+
+        run_preview(run, group, gate)
         return True
 
     return blocked

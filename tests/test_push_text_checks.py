@@ -8,6 +8,8 @@ from unittest.mock import Mock
 import pytest
 from conftest import commit, git
 
+TEXT_STEP_FAILED = "Hard Eng: a pre-push check failed, not the commit secret scan:"
+
 
 def work_branch(root: Path, plan: str, source: str, script: str = "") -> None:
     git(root, "branch", "-M", "main")
@@ -66,7 +68,9 @@ def test_a_changed_line_text_finding_is_refused_before_the_push_when_ci_runs_the
     script = "// eslint-disable-next-line\nf();\n"
     work_branch(repository, completed_plan, changed, script)
     assert push_check(runner, repository, monkeypatch) == 1
-    assert "eslint-disable" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "eslint-disable" in shown
+    assert f"{TEXT_STEP_FAILED}\nHard Eng: " in shown
 
 
 def test_a_complete_plan_and_clean_lines_pass_without_any_gate_of_the_full_check(

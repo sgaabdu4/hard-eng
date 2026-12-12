@@ -57,43 +57,34 @@ def record_heads(root: Path, digests: set[str]) -> set[str]:
 def image_keys(
     root: Path | None,
     scope: str,
-    design: str,
     design_digest: str,
     digests: list[str],
     unmeasured: bool,
     decisions: list[str] | None = None,
 ) -> list[str]:
-    """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that apply to its screen. A decision counts by its words, not by its place in the plan."""
+    """One key for each image. Per image: its bytes, its ring boxes, measured values and capture notes, and the plan Decision lines and scope lines for its screen (see `_for_route`). The same for every image: the rule lines that the reviewer judges and the design documents. Prompt wording and scope lines that name no route stay out; a Decision line counts by its words, not by its place in the plan."""
     import look
+    from look_answer import judged_lines
+    from look_ends import decision_text
 
     names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
     ringed, values, notes = image_inputs(root, names, digests)
-    routes = _recorded_routes(root, digests) if decisions else {}
-    shared: dict[tuple[str, ...], str] = {}
-
-    def shared_key(digest: str) -> str:
-        applying = tuple(_decisions_for(decisions or [], routes.get(digest, "")))
-        if applying not in shared:
-            shared[applying] = look.sha256(
-                json.dumps(
-                    [
-                        look.prompt_for(
-                            [],
-                            design,
-                            scope=scope,
-                            unmeasured=unmeasured,
-                            decisions=list(applying),
-                        ),
-                        design_digest,
-                    ]
-                ).encode()
-            )
-        return shared[applying]
-
+    routes = _recorded_routes(root, digests) if decisions or scope else {}
+    rules = judged_lines(unmeasured)
+    texts = [decision_text(entry) for entry in decisions or []]
+    lines = scope.splitlines()
     return [
         look.sha256(
             json.dumps(
-                [shared_key(digest), digest, ringed.get(name, []), values.get(name, "")]
+                [
+                    rules,
+                    design_digest,
+                    _for_route(texts, routes.get(digest, ""), True),
+                    _for_route(lines, routes.get(digest, ""), False),
+                    digest,
+                    ringed.get(name, []),
+                    values.get(name, ""),
+                ]
                 + ([notes[name]] if name in notes else [])
             ).encode()
         )
@@ -115,18 +106,19 @@ def _recorded_routes(root: Path | None, digests: list[str]) -> dict[str, str]:
     }
 
 
-def _decisions_for(decisions: list[str], route: str) -> list[str]:
-    """The Decision lines that apply to an image taken on `route`: those that name no route and those that name one the page is on or below. An image with no known route keeps every line."""
-    if not route:
-        return decisions
-    from look_ends import decision_text
+def _for_route(lines: list[str], route: str, unnamed: bool) -> list[str]:
+    """The plan lines for an image taken on `route`: each line that names a route the page is on or below, and, when `unnamed` is true, each line that names no route. An image with no known route keeps every line that names a route, and, when `unnamed` is true, every line that names no route too."""
     from ui_proof import on_route
 
     kept = []
-    for entry in decisions:
-        named = DECISION_ROUTE.findall(decision_text(entry))
-        if not named or any(on_route(route, found) for found in named):
-            kept.append(entry)
+    for line in lines:
+        named = DECISION_ROUTE.findall(line)
+        if (
+            (unnamed and not named)
+            or (named and not route)
+            or any(on_route(route, found) for found in named)
+        ):
+            kept.append(line)
     return kept
 
 
@@ -175,13 +167,12 @@ def carried_record(
     except ValueError:
         return None
     try:
-        design = look.design_text(root, design_rev)
+        look.design_text(root, design_rev)
     except look.DesignTooLarge:
         return None
     keys = image_keys(
         evidence or root,
         scope,
-        design,
         look.design_hash(root, design_rev),
         digests,
         lacks_record(evidence or root, digests),
@@ -949,7 +940,7 @@ def with_earlier_fails(
 def changed_input(
     root: Path, head: str, digests: list[str], design_digest: str, scope: str
 ) -> str:
-    """The notice for the newest clean record of an earlier head on this branch that holds one of these images, when it cannot carry because DESIGN.md or the plan's Outcome + scope changed since; empty when that record still matches or none qualifies."""
+    """The notice for the newest clean record of an earlier head on this branch that holds one of these images, when it cannot carry because DESIGN.md or a line of the plan's Outcome + scope that names a screen changed since; empty when that record still matches or none qualifies."""
     wanted = set(digests)
     for _, record in branch_records(root, head, ("clean",)):
         owner = str(record["head"])
@@ -989,6 +980,8 @@ def _scope_changed(
         ["git", "show", spec], cwd=root, capture_output=True, check=False
     )
     try:
-        return shown.returncode == 0 and look.bounded_scope(shown.stdout, plan) != scope
+        return shown.returncode == 0 and _for_route(
+            look.bounded_scope(shown.stdout, plan).splitlines(), "", False
+        ) != _for_route(scope.splitlines(), "", False)
     except ValueError:
         return False

@@ -436,13 +436,16 @@ def test_the_findings_of_all_kinds_are_all_printed(
 
 
 @pytest.mark.parametrize("scanner", ["gitleaks", "react-doctor", "fallow"])
-def test_a_missing_or_unreadable_report_prints_nothing_new(
+def test_a_missing_or_unreadable_report_names_the_read_error(
     scanner: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert failed(scanner, tmp_path / "missing.json", tmp_path, capsys) == ""
+    missing = failed(scanner, tmp_path / "missing.json", tmp_path, capsys)
+    assert missing.startswith("scan: its report missing.json could not be read: ")
     broken = tmp_path / "broken.json"
     broken.write_text("{")
-    assert failed(scanner, broken, tmp_path, capsys) == ""
+    assert failed(scanner, broken, tmp_path, capsys).startswith(
+        "scan: its report broken.json could not be read: "
+    )
 
 
 def stdout_gate(name: str, kind: str) -> Gate:
@@ -508,7 +511,8 @@ def test_a_report_gate_that_printed_findings_or_passed_prints_nothing_new(
     )
     clean = REPORTS["dart-decimate"]
     assert captured(0, "dart-decimate", clean, tmp_path, capsys) == ""
-    assert failed("dart-decimate", tmp_path / "missing.json", tmp_path, capsys) == ""
+    missing = failed("dart-decimate", tmp_path / "missing.json", tmp_path, capsys)
+    assert missing.startswith("scan: its report missing.json could not be read: ")
 
 
 @pytest.mark.parametrize(

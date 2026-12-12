@@ -1,8 +1,10 @@
 """Whole-project rule findings in the debt record: which may be recorded, and which a change still fails with."""
 
+import os
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import cast
 
 from debt import (
     ADOPT,
@@ -16,6 +18,7 @@ from debt import (
     update_change,
 )
 from gate_config import DEBT_FILE
+from project_files import KEPT
 
 
 def rule_key(header: str) -> str:
@@ -260,3 +263,44 @@ def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
         ):
             subprocess.run([*git, *step], capture_output=True, check=True)
         return rule_lines(tree, None)
+
+
+def ordered_findings(
+    lines: list[str], directory: Path, from_root: bool = False
+) -> list[str]:
+    """#1042: the findings that name a line the change adds, then the rest, then both counts; as they are when the check names no base. Paths start at the gate folder, or at the root for a reader that prints them so."""
+    kept = KEPT.get("references", {})
+    named = cast("tuple[Path, str] | None", kept.get(("freshness base",)))
+    if not lines or named is None or not named[1]:
+        return lines
+    root, base = named
+    added = cast("dict[str, set[int]] | None", kept.get(("added lines", base)))
+    if added is None:
+        try:
+            added = added_places(root, base)
+        except subprocess.CalledProcessError:
+            return lines
+        kept[("added lines", base)] = added
+    own: list[str] = []
+    rest: list[str] = []
+    for line in lines:
+        folder = root if from_root else directory
+        (own if names_added(line, folder, root, added) else rest).append(line)
+    count = f"on lines this change adds: {len(own)}; elsewhere: {len(rest)}"
+    return [*own, *rest, count]
+
+
+def names_added(
+    line: str, directory: Path, root: Path, added: dict[str, set[int]]
+) -> bool:
+    """A word `path:line` or `path:first-last` of the finding names a line the change adds."""
+    for word in line.split():
+        path, colon, place = word.rpartition(":")
+        first, _, last = place.partition("-")
+        if not (colon and path and first.isdigit() and (last or "0").isdigit()):
+            continue
+        name = os.path.relpath(directory / path, root).replace(os.sep, "/")
+        lines = range(int(first), int(last or first) + 1)
+        if not added.get(name, set()).isdisjoint(lines):
+            return True
+    return False

@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from types import ModuleType, TracebackType
 
-import agent_hooks
+import failed_gates
 import gate_times
 import pytest
 from conftest import hang_one_check, pass_one_check
@@ -28,7 +28,7 @@ def test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command(
     note = next(line for line in shown.splitlines() if "stopped at its limit" in line)
     assert note.startswith("Hard Eng: suite stopped at its limit; recent passes took ")
     assert "run it alone: `" in note and "import time" in note
-    assert f"\n{note}\n" in agent_hooks.failure_summary(shown)
+    assert f"\n{note}\n" in failed_gates.failure_summary(shown)
 
 
 def test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out(

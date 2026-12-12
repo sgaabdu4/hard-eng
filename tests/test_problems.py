@@ -10,6 +10,7 @@ from pathlib import Path
 from types import ModuleType
 
 import agent_hooks
+import failed_gates
 import failures
 import pytest
 from conftest import SOURCE, commit, configure, gate
@@ -119,7 +120,7 @@ def test_an_open_problem_is_not_a_repeat_failure(repository: Path) -> None:
         repository, "silent-tool-failure", "the linter printed nothing"
     )
     noted = log + failures.problem_notice(repository)
-    assert agent_hooks.failure_summary(noted) == agent_hooks.failure_summary(log)
+    assert failed_gates.failure_summary(noted) == failed_gates.failure_summary(log)
     install_check(
         repository,
         script
@@ -131,7 +132,7 @@ def test_an_open_problem_is_not_a_repeat_failure(repository: Path) -> None:
     seen = json.loads((repository / ".hard-eng/failures.json").read_text())
     other = repository.parent / "plain"
     other.mkdir()
-    failures.repeat_note(other, agent_hooks.failure_summary(log))
+    failures.repeat_note(other, failed_gates.failure_summary(log))
     assert (
         seen.keys()
         == json.loads((other / ".hard-eng/failures.json").read_text()).keys()

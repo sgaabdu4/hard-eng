@@ -792,6 +792,10 @@ def plan_stages(
     )
 
 
+class ScopeError(ValueError):
+    """The base names no commit, so no plan can be judged; the check stops at once."""
+
+
 def validate_plans(
     root: Path, base: str | None = None, stage: str | None = None
 ) -> str:
@@ -809,7 +813,7 @@ def validate_plans(
     base = base or judged_point(root)
     changed = changed_files(root, base or "HEAD")
     if changed is None:
-        raise ValueError("Cannot verify plan scope; fetch or supply a valid Git --base")
+        raise ScopeError("Cannot verify plan scope; fetch or supply a valid Git --base")
     if stage is None:
         stage = "Draft" if planning_only(root, changed) else "Complete"
     # Unrelated open plans must not block a verified Hard Eng update branch or a dependency version bump.

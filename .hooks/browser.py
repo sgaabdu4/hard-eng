@@ -46,11 +46,6 @@ SHARED = (
     "`close --all`, because parallel agents share the tool."
 )
 USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
-PROFILE = (
-    "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
-    "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
-)
 NO_SANDBOX = re.compile(r"(?:^|[\s,])--no-sandbox(?=$|[\s,=])")
 SESSION_NAME = re.compile(r"[\w-]+")
 INPUT_VERBS = frozenset(
@@ -312,37 +307,16 @@ def sandbox_refusal(steps: list[str]) -> str | None:
             "browser: --no-sandbox is refused, because it lets a page reach this "
             "machine and the signed-in session files."
         )
-    if (
-        USERNS_LIMIT.is_file()
-        and USERNS_LIMIT.read_text().strip() == "1"
-        and not profile_current()
-    ):
-        return (
-            "browser: this Linux limits user namespaces through AppArmor, so Chrome "
-            "cannot start its sandbox. Never pass --no-sandbox. Ask the user to run "
-            f"once, as root:\n{root_step()}"
-        )
+    if USERNS_LIMIT.is_file() and USERNS_LIMIT.read_text().strip() == "1":
+        from browser_engine import profile_current, root_step
+
+        if not profile_current():
+            return (
+                "browser: this Linux limits user namespaces through AppArmor, so Chrome "
+                "cannot start its sandbox. Never pass --no-sandbox. Ask the user to run "
+                f"once, as root:\n{root_step()}"
+            )
     return None
-
-
-def profile_current() -> bool:
-    """The AppArmor profile is there and lets the pinned headless shell keep its sandbox."""
-    from browser_engine import LINUX_SHELLS
-
-    try:
-        return LINUX_SHELLS in CHROME_PROFILE.read_text()
-    except OSError:
-        return False
-
-
-def root_step() -> str:
-    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor."""
-    from browser_engine import LINUX_SHELLS
-
-    return (
-        f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
-        f" && sudo apparmor_parser -r {CHROME_PROFILE}"
-    )
 
 
 def refusal(steps: list[str]) -> str | None:
@@ -563,14 +537,6 @@ def step_session(steps: list[str]) -> str:
     return ""
 
 
-def step_verb(steps: list[str]) -> str:
-    """The first word of a step after its `--session NAME` flag."""
-    rest = list(steps)
-    while rest and (rest[0].startswith("--session=") or rest[0] == "--session"):
-        rest = rest[2:] if rest[0] == "--session" else rest[1:]
-    return rest[0] if rest else ""
-
-
 def limit_sessions(tool: str, folder: Path, session: str) -> None:
     """Refuse a session name that is not open yet when this checkout already holds the most it may, so a job that never closes cannot pile up browsers."""
     done = subprocess.run(
@@ -607,10 +573,11 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
 def run_tool(
     tool: str, folder: Path, session: str, *arguments: str, text: str | None = None
 ) -> subprocess.CompletedProcess[str]:
+    space = checkout_space(folder, session)
     done = subprocess.run(
         [tool, "--session", session, *arguments],
         cwd=folder,
-        env=checkout_space(folder, session),
+        env=space,
         input=text,
         capture_output=True,
         text=True,
@@ -618,9 +585,19 @@ def run_tool(
         check=False,
         timeout=STEP_TIMEOUT,
     )
-    if arguments[:1] == ("close",) and SESSION_NAME.fullmatch(session):
-        forget_session(folder, session)
+    if arguments[:1] == ("close",):
+        closed(tool, folder, session, space)
     return done
+
+
+def closed(tool: str, folder: Path, session: str, space: dict[str, str]) -> None:
+    """A session that the tool no longer lists leaves no init scripts and no pointer note; the checkout's last one leaves no namespace folder."""
+    from browser_engine import drop_namespace
+
+    still_open = drop_namespace(tool, folder, space)
+    known = still_open is not None and session not in still_open
+    if known and SESSION_NAME.fullmatch(session):
+        forget_session(folder, session)
 
 
 def require(result: subprocess.CompletedProcess[str], secret: str = "") -> str:
@@ -966,10 +943,15 @@ def dispatch(root: Path, argv: list[str]) -> int:
         keep_route_scripts(folder, session, scripts)
     record_action(folder, steps)
     record_pointer(folder, steps)
-    if step_verb(steps) == "close" and SESSION_NAME.fullmatch(session):
-        forget_session(folder, session)
+    space = checkout_space(folder, session)
+    if "close" in steps:
+        done = subprocess.run(
+            [tool, *steps], cwd=folder, env=space, check=False, timeout=STEP_TIMEOUT
+        )
+        closed(tool, folder, session, space)
+        return done.returncode
     os.chdir(folder)
-    os.execve(tool, [tool, *steps], checkout_space(folder, session))
+    os.execve(tool, [tool, *steps], space)
 
 
 def run(root: Path, argv: list[str]) -> int:
@@ -988,7 +970,9 @@ def browser_command(root: Path, argv: list[str]) -> int:
     try:
         return dispatch(root, argv)
     except (ValueError, TypeError, OSError, subprocess.SubprocessError) as error:
-        print(f"Hard Eng: {error}", file=sys.stderr)
+        from browser_engine import read_site
+
+        print(f"Hard Eng: {error}{read_site(error)}", file=sys.stderr)
         return 1
 
 

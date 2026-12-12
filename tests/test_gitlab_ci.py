@@ -771,7 +771,88 @@ def test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record(
     split = yaml.safe_load(
         gitlab_ci.render_gitlab_ci(repo, _shipping_gates(shards=4), "main", 180)
     )
-    assert one["hard-eng"]["cache"] == record
-    assert split["hard-eng-checks"]["cache"] == record
-    assert "cache" not in split["hard-eng-tests"]
+    assert one["hard-eng"]["cache"][0] == record
+    assert split["hard-eng-checks"]["cache"][0] == record
+    assert record not in split["hard-eng-tests"]["cache"]
     assert "cache" not in split["hard-eng"]
+
+
+TOOL_PATHS = [".git/hard-eng/tools"]
+
+
+def test_the_gitlab_job_caches_its_tools_under_a_key_from_the_pins(
+    tmp_path: Path,
+) -> None:
+    """#1003: each job that installs tools keeps them in a cache keyed by the pins file, inside the project so GitLab can cache it, also when a check fails, so a retry installs nothing. The checks job and the test shards install different tools, so each keeps its own entry."""
+    for shards in (0, 4):
+        jobs = _rendered_jobs(tmp_path / str(shards), shards)
+        prefixes = set()
+        for job in jobs:
+            cache = cast(list[dict[str, object]], job["cache"])
+            [tools] = [entry for entry in cache if entry["paths"] == TOOL_PATHS]
+            key = cast(dict[str, object], tools["key"])
+            assert key["files"] == [".hooks/tool_setup.py"]
+            assert tools["when"] == "always"
+            prefixes.add(key["prefix"])
+            script = cast(list[str], job["script"])[0]
+            assert 'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"' in script
+            assert 'UV_CACHE_DIR="${UV_CACHE_DIR:-$TOOL_ROOT/uv}"' in script
+        assert len(prefixes) == len(jobs)
+
+
+def _configured(tmp_path: Path, existing: str | None) -> dict[str, str]:
+    repo = _init_repo(tmp_path / "gl-setup", "https://gitlab.com/acme/app.git")
+    gates = _shipping_gates()
+    (repo / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
+    if existing is not None:
+        (repo / ".gitlab-ci.yml").write_text(existing)
+    changes: dict[str, str] = {}
+    gitlab_ci.configure_gitlab_ci(repo, gates, changes)
+    return changes
+
+
+def test_setup_names_the_github_token_variable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1003: a shared runner address soon hits GitHub's limit without a token."""
+    assert ".gitlab-ci.yml" in _configured(tmp_path, None)
+    assert "read-only GitHub token in the CI variable GITHUB_TOKEN" in (
+        capsys.readouterr().err
+    )
+
+
+def test_setup_names_a_kept_gitlab_job_that_no_longer_updates(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1003: an edited job that still runs Hard Eng is kept, and setup says that later fixes do not reach it."""
+    edited = 'hard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+    assert _configured(tmp_path, edited) == {}
+    err = capsys.readouterr().err
+    assert "has no Hard Eng managed marker" in err
+    assert "later Hard Eng fixes to the job do not reach it" in err
+    assert "delete" not in err
+
+
+def test_a_github_rate_limit_names_the_token_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1003: freshness on a shared runner with no token gets HTTP 403; the failure names the variable."""
+    import urllib.error
+    from email.message import Message
+
+    import freshness
+    import https_open
+
+    url = "https://api.github.com/repos/o/r/releases?per_page=30"
+
+    def refused(_request: object, timeout: float) -> object:
+        raise urllib.error.HTTPError(url, 403, "rate limit exceeded", Message(), None)
+
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(freshness, "CLI_TOKEN", [])
+    monkeypatch.setattr(https_open, "open_https", refused)
+    with pytest.raises(
+        OSError, match="read-only GitHub token in the CI variable GITHUB_TOKEN"
+    ):
+        freshness.fetch_json(url)

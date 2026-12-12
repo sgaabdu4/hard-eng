@@ -45,6 +45,12 @@ os.environ["GIT_CONFIG_GLOBAL"] = str(SEAL / "gitconfig")
 (SEAL / "config").mkdir()
 os.environ["PATH"] = f"{SEAL}{os.pathsep}{os.environ.get('PATH', '')}"
 os.environ["XDG_CONFIG_HOME"] = str(SEAL / "config")
+# agent-browser sockets need a path under 104 bytes, which the usual macOS temp folder leaves no room for.
+BROWSER_SEAL = Path(
+    tempfile.mkdtemp(prefix=f"hard-eng-seal-{os.getpid()}-", dir="/tmp")
+)
+atexit.register(shutil.rmtree, BROWSER_SEAL, ignore_errors=True)
+os.environ["AGENT_BROWSER_SOCKET_DIR"] = str(BROWSER_SEAL)
 os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
 sys.path[:0] = [str(SOURCE / ".hooks"), str(SOURCE)]
 from process_group import drop_git_location
@@ -85,7 +91,8 @@ def remove_dead_seals(temporary: Path) -> None:
 
 
 if not IN_WORKER:
-    remove_dead_seals(Path(tempfile.gettempdir()))
+    for temporary in {Path(tempfile.gettempdir()), BROWSER_SEAL.parent}:
+        remove_dead_seals(temporary)
 stop_listed_brokers = process_group.stop_idle_codex_brokers
 stale_updates.prune_shared_caches = lambda *_args, **_kwargs: None
 CACHED_ROLES = gate_config.CACHED_ROLES

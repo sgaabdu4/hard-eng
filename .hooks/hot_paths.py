@@ -536,6 +536,8 @@ NARROW_SEMGREP_OPTIONS = frozenset(
 )
 SEMGREP_DEFAULT_MAX_TARGET_BYTES = 1_000_000
 SECURITY_DIR = ".agents/skills/he/security"
+PACK_NAMES = ("p/", "--config=p/", "-c=p/", "-f=p/")
+PACK_FOLDER = "hard-eng-packs"
 PACK_SUFFIXES = {
     "p/python": frozenset({".py", ".pyi"}),
     **dict.fromkeys(
@@ -963,3 +965,20 @@ def semgrep_options(
             *command[index + 1 :],
         ]
     return scaled_semgrep_jobs(command)
+
+
+def pinned_scan(command: list[str]) -> list[str]:
+    """#1178: a scan reads each pinned registry pack from its build of the pinned commit, never the live registry."""
+    if not any(part.startswith(PACK_NAMES) for part in command):
+        return command
+    from semgrep_packs import pinned_packs
+
+    return pinned_packs(command)
+
+
+def pack_ids(command: list[str], report: Path | None) -> None:
+    """#1178: each finding of a pinned pack gets back its registry id, which Semgrep prefixed with the build's folder."""
+    if report is not None and any(PACK_FOLDER in part for part in command):
+        from semgrep_packs import registry_ids
+
+        registry_ids(report)

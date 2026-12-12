@@ -846,14 +846,7 @@ def adapt_ci(
             file=sys.stderr,
         )
         return
-    shipping = config.get("shipping")
-    checks = shipping.get("checks") if isinstance(shipping, dict) else None
-    if not isinstance(checks, list) or not all(
-        isinstance(check, str) for check in checks
-    ):
-        raise ValueError("Generated CI requires shipping checks in gate configuration")
-    if "hard-eng" not in checks:
-        checks.append("hard-eng")
+    require_shipping_checks(config)
     tools = workflow_tools(root, config)
     block, triggers = workflow_triggers(
         source, policy["base"], forge.release_branch(root)
@@ -875,6 +868,15 @@ def adapt_ci(
         config,
         changes,
     )
+
+
+def require_shipping_checks(config: GateConfig) -> None:
+    shipping = config.get("shipping")
+    checks = shipping.get("checks") if isinstance(shipping, dict) else None
+    if not isinstance(checks, list) or not all(isinstance(c, str) for c in checks):
+        raise ValueError("Generated CI requires shipping checks in gate configuration")
+    if "hard-eng" not in checks:
+        checks.append("hard-eng")
 
 
 def without_workflow_gates(root: Path, changes: dict[str, str | None]) -> str | None:
