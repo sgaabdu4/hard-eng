@@ -653,8 +653,47 @@ def test_shared_checks_with_no_package_selected_run_each_package_install(
     installs: list[Group] = [
         {"path": path, "checks": [UV_SYNC], "depends_on": []} for path in ("a", "b")
     ]
-    expected = [*installs, shared] if shared_line else [SECRET_SCAN]
+    flutter: Group = {"path": "app", "checks": [PUB_GET], "depends_on": []}
+    expected = [*installs, flutter, shared] if shared_line else [SECRET_SCAN]
     assert affected_groups(repository, groups, "HEAD") == expected
+
+
+BUN_INSTALL: Gate = {
+    "name": "install",
+    "role": "lockfiles",
+    "command": ["bun", "install", "--frozen-lockfile"],
+}
+
+
+@pytest.mark.parametrize(
+    "command,installed",
+    [
+        (["sh", "-c", "uv run --no-sync mypy src"], ["a", "b"]),
+        (["bash", "-c", "flutter analyze"], ["app"]),
+        (["bunx", "eslint", "."], ["web"]),
+        (["bun", "x", "tsc", "--noEmit"], ["web"]),
+    ],
+)
+def test_a_shared_gate_started_through_a_launcher_runs_after_its_install(
+    repository: Path, command: list[str], installed: list[str]
+) -> None:
+    gate: Gate = {"name": "hand-added", "role": "types", "command": command}
+    shared: Group = {"path": ".", "checks": [DEBT_SECRETS, gate]}
+    groups: list[Group] = [
+        {"path": "a", "checks": [UV_SYNC, DEBT_LEGACY], "depends_on": []},
+        {"path": "b", "checks": [UV_SYNC], "depends_on": []},
+        {"path": "ios", "checks": [POD_INSTALL], "depends_on": []},
+        {"path": "app", "checks": [PUB_GET], "depends_on": []},
+        {"path": "web", "checks": [BUN_INSTALL], "depends_on": []},
+        shared,
+    ]
+    debt_change(repository, {"b/lint": {"b.py:N bad": 1}})
+    selected = affected_groups(repository, groups, "HEAD")
+    assert [group["path"] for group in selected] == [*installed, "."]
+    assert all(
+        [check["role"] for check in group["checks"]] == ["lockfiles"]
+        for group in selected[:-1]
+    )
 
 
 @pytest.mark.parametrize(
