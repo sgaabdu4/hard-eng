@@ -146,6 +146,20 @@ PYTHON_KEEP = "def test_keeps():\n    assert a() == 1\n"
         ("test/a_test.dart", DART_HELPER, None, ["keeps a", "checks the row"], False),
         ("test/a_test.dart", SUMMARY, dart(KEEP_DART), ["_expectSummary"], True),
         (
+            "src/a.test.js",
+            KEEP_TS + "\nconst checkRow = row => {\n  expect(row.total).toBe(1);\n};\n",
+            KEEP_TS,
+            ["checkRow"],
+            True,
+        ),
+        (
+            "Tests/AppTests/RowTests.swift",
+            f"import XCTest\n\n{SWIFT_HELPER}{SWIFT_KEEP}",
+            None,
+            ["assertRow"],
+            False,
+        ),
+        (
             "src/a.test.ts",
             "function expectRow(row: Row) {\n  expect(row.total).toBe(1);\n}\n\n"
             + KEEP_TS,
@@ -211,6 +225,10 @@ def test_a_helper_with_assertions_is_named_by_its_function_name(
         ("void main(", None),
         ("export const rows: Rows = async (", "rows"),
         ("const rows = functional", None),
+        ("const rows = row => {", "rows"),
+        ("const rows = async row => {", "rows"),
+        ("const rows = row.map(cell => cell)", None),
+        ("const rows = row >= 1", None),
         ("const rows == (", None),
     ],
 )
@@ -259,6 +277,10 @@ def test_a_python_line_opens_a_function_or_block_only_in_its_own_form(
         ("Glados<int>(any.int).test('adds', (x) {", ("call", None, None)),
         ("Glados²(any.int).test('adds', (x) {", None),
         ("Glados(any.int).test", None),
+        ("final class RowTests: XCTestCase {", ("class", "RowTests", None)),
+        ("final  class Rows {", ("class", "Rows", None)),
+        ("final classes = rows;", None),
+        ("finalclass Rows {", None),
     ],
 )
 def test_a_line_starts_a_test_only_in_a_test_start_form(
@@ -528,6 +550,13 @@ def test_a_package_whose_code_moved_keeps_its_test_balance(
     git(root, "rm", "-rq", "pkg")
     if committed:
         git(root, "commit", "-qm", "move the code, delete the rest")
+    judged(root, False, base)
+
+
+def test_a_go_package_whose_code_moved_keeps_its_test_balance(tmp_path: Path) -> None:
+    root, base = package_root(tmp_path, "go.mod")
+    git(root, "mv", "pkg/value.go", "value.go")
+    git(root, "rm", "-rq", "pkg")
     judged(root, False, base)
 
 
