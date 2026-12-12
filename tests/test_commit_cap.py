@@ -25,7 +25,8 @@ def test_a_full_check_warns_from_80_commits_and_never_refuses(repository: Path) 
     add_commits(repository, 1)
     assert note(repository) == (
         "Hard Eng warning: this branch has 80 commits; ship refuses a PR with more "
-        "than 100 (HE-PR-COMMITS). Ship this work soon, then continue on a new branch."
+        "than 100 (HE-PR-COMMITS). Ship this work soon, or run "
+        "`python3 .hooks/hard-eng.py fold`, then continue on a new branch."
     )
     add_commits(repository, 21)
     assert note(repository) == (

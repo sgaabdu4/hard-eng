@@ -1,7 +1,6 @@
 """`fold` joins a branch's commits under the commit limit, keeps the tree, the plan order and the review records."""
 
 import json
-from argparse import ArgumentParser
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,11 +9,10 @@ import fold as fold_module
 import pytest
 from challenge import earlier_reviews, store
 from conftest import commit, git
-from deliver import add_deliver_commands, deliver
-from fold import fold
+from fold import fold, fold_command
 from look_branch import branch_heads
 from plan_order import order_problem
-from test_plan_order import PLAN, TEST, plan, write
+from test_plan_order import PLAN, ROW, TEST, plan, write
 
 
 def round_robin(root: Path, count: int, files: int) -> None:
@@ -146,11 +144,71 @@ def test_the_command_line_takes_a_base_and_a_max(repository: Path) -> None:
     git(repository, "branch", "-M", "main")
     git(repository, "switch", "-qc", "work")
     round_robin(repository, 4, 2)
-    parser = ArgumentParser()
-    add_deliver_commands(parser.add_subparsers(dest="command").add_parser)
-    args = parser.parse_args(["fold", "--base", "main", "--max", "2"])
-    assert deliver(repository, args, lambda update: 0) == 0
+    assert fold_command(repository, ["--base", "main", "--max", "2"]) == 0
     assert subjects(repository, "main") == ["step 0", "step 1"]
+
+
+FIX_PLAN = (
+    plan()
+    .replace(
+        "Same cause: N/A — fixture command, not a fix.",
+        "Same cause: the cache keeps an old value.",
+    )
+    .replace(
+        ROW, "- [ ] Regression: old values go → `src/lib.rs::drops_old`, fixing `{}`"
+    )
+)
+
+
+@pytest.mark.parametrize(
+    "fixed,planned_on_base,steps",
+    [
+        ("src/lib.rs", False, [("src/lib.rs", "a"), ("src/lib.rs", "b")]),
+        (
+            "src/cache.rs",
+            True,
+            [("src/cache.rs", "a"), ("src/lib.rs", "b"), ("src/cache.rs", "c")],
+        ),
+    ],
+)
+def test_a_regression_row_file_never_joins_or_lets_a_commit_pass(
+    repository: Path, fixed: str, planned_on_base: bool, steps: list[tuple[str, str]]
+) -> None:
+    write(repository, PLAN, FIX_PLAN.format(fixed))
+    if planned_on_base:
+        commit(repository, "plan on the base")
+    base = git(repository, "rev-parse", "HEAD")
+    if not planned_on_base:
+        commit(repository, "plan first")
+    for name, text in steps:
+        body = "#[test]\nfn drops_old() {}\n" if name == "src/lib.rs" else ""
+        write(repository, name, body + f"// {text}\n")
+        commit(repository, f"{name} {text}")
+    head = git(repository, "rev-parse", "HEAD")
+    assert fold(repository, base, 2) == 1
+    assert git(repository, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize(
+    "plan_file,other",
+    [
+        ("features/réglages/PLAN.md", "src/a.txt"),
+        ("features/effort/PLAN.md", "features/effort/verifier.patch"),
+    ],
+)
+def test_only_plan_files_and_their_pictures_count_as_plan_commits(
+    repository: Path, plan_file: str, other: str
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, "src/a.txt", "one\n")
+    commit(repository, "first")
+    write(repository, plan_file, plan())
+    commit(repository, "plan")
+    write(repository, other, "two\n")
+    commit(repository, "second")
+    head = git(repository, "rev-parse", "HEAD")
+    assert fold(repository, base, 2) == 1
+    assert git(repository, "rev-parse", "HEAD") == head
 
 
 def test_a_fold_keeps_the_old_head_for_look(repository: Path) -> None:
