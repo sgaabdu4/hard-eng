@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from comments import ui_source_check
 from conftest import git
+from test_quick_dart_analysis import write_parts as write
 from ui_drag import drag_findings, motion_files
 
 HAND_DRAG = """export function PhotoList() {
@@ -16,12 +17,6 @@ HAND_DRAG = """export function PhotoList() {
   }} onPointerUp={() => onReorder(dragging.from, dragging.over)} />;
 }
 """
-
-
-def write(root: Path, files: dict[str, str]) -> None:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
 
 
 def package(dependencies: dict[str, str]) -> str:
