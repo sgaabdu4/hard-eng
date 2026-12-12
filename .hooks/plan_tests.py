@@ -94,11 +94,33 @@ RUST_TEST = (
 
 
 RUNNER_GROUP_MARKS = (" > ", " › ")
+LABEL_FILLER = str.maketrans("", "", "_+/ ")
 
 
 def names_tests(path: PurePosixPath) -> bool:
     """Whether a plan's `path::name` can name a test there; Rust unit tests live in src/."""
     return _is_test(path) or path.suffix == ".rs"
+
+
+def claimed_tests(sections: dict[str, str]) -> dict[str, list[tuple[str, str]]]:
+    """The `path::test` names of test files in each Same cause and Retro value, by field."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    for text in (sections["Repository context"], sections["Verification"]):
+        name = ""
+        for line in text.split("\n"):
+            label = line.partition(":")[0]
+            titled = "A" <= label[:1] <= "Z" and label.translate(LABEL_FILLER).isalnum()
+            if line[:1] == "#" or (titled and label != line):
+                name = label if label in {"Same cause", "Retro"} else ""
+            if name:
+                found.setdefault(name, []).extend(
+                    (path, test.split("[", 1)[0])
+                    for path, test in TEST_REFERENCE.findall(line)
+                    if (names_tests if name == "Retro" else _is_test)(
+                        PurePosixPath(path)
+                    )
+                )
+    return found
 
 
 def _quoted(name: str) -> str:
