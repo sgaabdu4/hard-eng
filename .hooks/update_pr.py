@@ -364,6 +364,35 @@ def refusal(commits: list[tuple[str, str]]) -> str:
     )
 
 
+def revision_follows(revision: str, reference: str) -> bool:
+    """Whether upstream's history puts revision after reference."""
+    import tempfile
+
+    from update import REPOSITORY
+
+    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--bare",
+                "--filter=blob:none",
+                REPOSITORY,
+                temporary,
+            ],
+            check=True,
+            timeout=120,
+        )
+        ordered = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", reference, revision],
+            cwd=temporary,
+            check=False,
+            timeout=30,
+        )
+    return revision != reference and ordered.returncode == 0
+
+
 def generated(subject: str, files: list[str]) -> bool:
     """A commit that the update writes: the one that moves the release marker, or the repair."""
     return SOURCE_FILE in files or subject == REPAIR_SUBJECT
@@ -553,8 +582,6 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     if strays:
         print(refusal(strays))
         return None
-    from update import revision_follows
-
     theirs = revision_at(root, remote)
     ours = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
     if theirs and ours and revision_follows(theirs, ours):
