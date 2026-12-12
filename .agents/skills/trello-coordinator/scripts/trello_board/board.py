@@ -111,6 +111,69 @@ def fetch_all_cards(client: Client, board: str) -> list[Obj]:
     )
 
 
+def comment_rows(actions: list[Obj], members: dict[str, str]) -> list[Json]:
+    ordered = sorted(actions, key=lambda a: parse_time(text(a.get("date"))))
+    rows: list[Json] = []
+    for action in ordered:
+        who = text(action.get("idMemberCreator"))
+        data = obj(action.get("data"))
+        rows.append(
+            {
+                "author": members.get(who, who),
+                "date": text(action.get("date")),
+                "text": text(data.get("text")),
+            }
+        )
+    return rows
+
+
+def card_detail(client: Client, board_id: str, card_id: str) -> Obj:
+    detail = obj(
+        client.request(
+            "GET",
+            f"/cards/{card_id}",
+            {"fields": "name,desc,due,idList,idLabels,idMembers"},
+        )
+    )
+    lists = fetch_names(client, board_id, "lists", "name")
+    labels = fetch_names(client, board_id, "labels", "name")
+    members = fetch_names(client, board_id, "members", "username")
+    actions = paged(client, f"/cards/{card_id}/actions", {"filter": "commentCard"})
+    files = objs(
+        client.request(
+            "GET", f"/cards/{card_id}/attachments", {"fields": "id,name,url,date"}
+        )
+    )
+    ids = detail.get("idLabels")
+    who = detail.get("idMembers")
+    return {
+        "name": text(detail.get("name")),
+        "list": lists.get(text(detail.get("idList")), ""),
+        "labels": [labels.get(text(i), "") for i in ids]
+        if isinstance(ids, list)
+        else [],
+        "members": [members.get(text(i), "") for i in who]
+        if isinstance(who, list)
+        else [],
+        "checklists": [
+            {
+                "name": text(found.get("name")),
+                "items": [
+                    {"name": text(item.get("name")), "state": text(item.get("state"))}
+                    for item in objs(found.get("checkItems"))
+                ],
+            }
+            for found in objs(client.request("GET", f"/cards/{card_id}/checklists"))
+        ],
+        "due": detail.get("due"),
+        "description": text(detail.get("desc")),
+        "comments": comment_rows(actions, members),
+        "attachments": [
+            {key: f.get(key) for key in ("id", "name", "url", "date")} for f in files
+        ],
+    }
+
+
 def card_number(card: Obj) -> str:
     found = CARD_NUMBER.match(text(card.get("name")))
     return found.group(1) if found else ""

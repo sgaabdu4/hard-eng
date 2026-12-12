@@ -737,71 +737,9 @@ def update(session: Session, args: argparse.Namespace) -> Obj:
     return {"updated": list[Json](sorted(changes))}
 
 
-def comment_rows(actions: list[Obj], members: dict[str, str]) -> list[Json]:
-    ordered = sorted(actions, key=lambda a: parse_time(text(a.get("date"))))
-    rows: list[Json] = []
-    for action in ordered:
-        who = text(action.get("idMemberCreator"))
-        data = obj(action.get("data"))
-        rows.append(
-            {
-                "author": members.get(who, who),
-                "date": text(action.get("date")),
-                "text": text(data.get("text")),
-            }
-        )
-    return rows
-
-
 def card(session: Session, args: argparse.Namespace) -> Obj:
-    client, board_id = session.client, session.config.board
     card_id = text(resolve_card(session, args.card).get("id"))
-    detail = obj(
-        client.request(
-            "GET",
-            f"/cards/{card_id}",
-            {"fields": "name,desc,due,idList,idLabels,idMembers"},
-        )
-    )
-    lists = board.fetch_names(client, board_id, "lists", "name")
-    labels = board.fetch_names(client, board_id, "labels", "name")
-    members = board.fetch_names(client, board_id, "members", "username")
-    actions = board.paged(
-        client, f"/cards/{card_id}/actions", {"filter": "commentCard"}
-    )
-    files = objs(
-        client.request(
-            "GET", f"/cards/{card_id}/attachments", {"fields": "id,name,url,date"}
-        )
-    )
-    ids = detail.get("idLabels")
-    who = detail.get("idMembers")
-    return {
-        "name": text(detail.get("name")),
-        "list": lists.get(text(detail.get("idList")), ""),
-        "labels": [labels.get(text(i), "") for i in ids]
-        if isinstance(ids, list)
-        else [],
-        "members": [members.get(text(i), "") for i in who]
-        if isinstance(who, list)
-        else [],
-        "checklists": [
-            {
-                "name": text(found.get("name")),
-                "items": [
-                    {"name": text(item.get("name")), "state": text(item.get("state"))}
-                    for item in objs(found.get("checkItems"))
-                ],
-            }
-            for found in objs(client.request("GET", f"/cards/{card_id}/checklists"))
-        ],
-        "due": detail.get("due"),
-        "description": text(detail.get("desc")),
-        "comments": comment_rows(actions, members),
-        "attachments": [
-            {key: f.get(key) for key in ("id", "name", "url", "date")} for f in files
-        ],
-    }
+    return board.card_detail(session.client, session.config.board, card_id)
 
 
 def download(session: Session, args: argparse.Namespace) -> Obj:
