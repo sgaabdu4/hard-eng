@@ -163,12 +163,21 @@ def test_the_plan_check_refuses_a_small_change_to_the_files_of_an_open_follow_up
         judged_stage(repository, base, None, quick=False)
 
 
-def default_tip(root: Path, tip: str) -> None:
+def default_tip(root: Path, tip: str, named: bool = True) -> None:
     git(root, "update-ref", "refs/remotes/origin/main", tip)
-    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    if named:
+        git(
+            root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"
+        )
 
 
-def test_a_join_that_carries_two_landed_hotfixes_passes(repository: Path) -> None:
+@pytest.mark.parametrize("checkout", ["clone", "GitLab CI"])
+def test_a_join_that_carries_two_landed_hotfixes_passes(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, checkout: str
+) -> None:
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    if checkout == "GitLab CI":
+        monkeypatch.setenv("CI_DEFAULT_BRANCH", "main")
     write(repository, FIXED, "x = 0\n")
     write(repository, "src/cache.py", "y = 0\n")
     commit(repository, "app")
@@ -185,7 +194,7 @@ def test_a_join_that_carries_two_landed_hotfixes_passes(repository: Path) -> Non
         write(repository, plan, first.replace(FIXED, fixed))
         write(repository, fixed, "".join(f"v = {n}\n" for n in range(120)))
         commit(repository, f"hotfix of {fixed}")
-    default_tip(repository, git(repository, "rev-parse", "HEAD"))
+    default_tip(repository, git(repository, "rev-parse", "HEAD"), checkout == "clone")
     git(repository, "switch", "-qc", "join", develop)
     git(repository, "merge", "-q", "--no-ff", default, "-m", "Join the default branch")
     hotfix_problem(repository, develop)
