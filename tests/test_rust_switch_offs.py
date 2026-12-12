@@ -253,24 +253,24 @@ def test_a_rust_file_without_cfg_attr_is_not_masked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The quick check tests the text for `cfg_attr` first, so an ordinary Rust file costs no masking."""
-    import comments
+    import rust_settings
 
     def refuse(*_arguments: object) -> str:
         raise AssertionError("masked a file that holds no cfg_attr")
 
-    monkeypatch.setattr(comments, "code_without_comments", refuse)
-    monkeypatch.setattr(comments, "without_literals", refuse)
+    monkeypatch.setattr(rust_settings, "code_without_comments", refuse)
+    monkeypatch.setattr(rust_settings, "without_literals", refuse)
     source = "fn a() {}\n" * 50
     root = project(tmp_path, {"src/lib.rs": source})
     assert (
-        comments.rust_cfg_attr_hits(root, "src/lib.rs", [(1, "fn a() {}")], "adds")
+        rust_settings.rust_cfg_attr_hits(root, "src/lib.rs", [(1, "fn a() {}")], "adds")
         == []
     )
     wrapped = project(
         tmp_path / "w", {"src/lib.rs": "#[cfg_attr(test, derive(Debug))]\nstruct A;\n"}
     )
     with pytest.raises(AssertionError, match="masked"):
-        comments.rust_cfg_attr_hits(wrapped, "src/lib.rs", [(1, "x")], "adds")
+        rust_settings.rust_cfg_attr_hits(wrapped, "src/lib.rs", [(1, "x")], "adds")
 
 
 @pytest.mark.parametrize(
