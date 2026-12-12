@@ -420,6 +420,22 @@ def test_each_app_library_owns_one_disclosure_part(tmp_path: Path) -> None:
     assert "src/ui/* hold" not in msg
 
 
+def test_two_entries_that_each_name_their_part_disclosure_get_one_part_name_finding(
+    tmp_path: Path,
+) -> None:
+    root = build(tmp_path, "web-fixed", ui_library=["src/ui/*", "src/admin/ui/*"])
+    (root / "src/admin/ui").mkdir(parents=True)
+    (root / "src/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    (root / "src/admin/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    reindex(root)
+    msg = refusal(root)
+    assert (
+        "UI library: 2 library files hold a part named Disclosure (src/admin/ui/Disclosure.tsx, src/ui/Disclosure.tsx). Merge them into one part or rename one"
+        in msg
+    )
+    assert "disclosure toggle" not in msg
+
+
 def test_popup_triggers_and_style_blocks_are_not_disclosure_toggles(
     tmp_path: Path,
 ) -> None:
