@@ -1,6 +1,6 @@
 # Coordinator stall: a worker with no run going is resumed in the same run
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no user-facing journey; the coordinator's skill text changes.
 ## Sources + coverage
 
 Sources: issue #1189, read in full; the coordinator's brief for this builder in this session (scope, review rule, end checks and delivery), read in full
-Reviewer: Pending
+Reviewer: a fresh Opus reader (issue, brief and plan only, 2026-12-12) found 8 gaps, each repaired: the six blind states and their expected actions are listed in Verification, with the reason no live coordinator run is possible here; rows for a worker waiting on a person and for a running worker; the interrupt rule says why a listed task does not count; "answer" means a new message or write, and the cancel keeps one worker per worktree; the `mode: "auto"` behaviour cites the tool's own text; the regression test has a coverage row and names what it asserts; rows for the three end checks.
 Deliverables: None
 
 - #1189 mechanism, read the worker's run state from the host before its last message: In scope — A worker that has not reported since its last brief is judged by its run state on a host that shows one
@@ -21,7 +21,13 @@ Deliverables: None
 - #1189 mechanism, keep the 20-minute rule for hosts with no run state: In scope — A host that shows no run state keeps the 20-minute stall rule
 - #1189 proof, an idle worker with no pending task is resumed in the same run: In scope — A worker that has not reported, whose thread is not running and holds no pending background task, is resumed in the same run
 - #1189 proof, a worker with a pending background task is left alone: In scope — A worker whose thread waits with a pending background task is left alone
+- #1189 mechanism, "thread is not running": In scope — A worker whose thread is running is left alone
+- Decision, a worker waiting on a person is not resumed: In scope — A worker whose thread waits on a person's answer is left alone
+- Brief, bug-shaped parts get a failing repro test first: In scope — a host section that starts workers and says nothing about their run state
 - Brief, Hard Eng is repo-agnostic, no project names: In scope — The changed text and tests name no project
+- Brief, end check `challenge --local`: In scope — The closing `challenge` prints "Independent review by codex at <head>: clean"
+- Brief, end check Complete: In scope — `check --base origin/develop --plan-stage Complete` prints "build checks passed"
+- Brief, end check hook work: In scope — `hook_work.py --base origin/develop` prints "counts head <= base: yes" for every hook it measures
 - Brief, skill text checks (path search in tests/, skill links, biome): In scope — Every test that names an edited file passes, with `tests/test_skill_links.py` and biome on `.agents/skills`
 
 ## Repository context
@@ -37,21 +43,27 @@ Handoff: Approval
 Authority: Autonomous — the coordinator's brief for this builder in this session: build #1189 in the Trello skill area, plan first, failing test first, push and open the PR into develop; do not merge or watch.
 
 Decision: the run-state rule applies only to a worker that has not reported since its last brief or follow-up, the scope that `run.md` already gives `idle` cards; a worker that reported, or waits on a person, is not resumed.
-Decision: "does not answer" = at the next coordinator run the resumed worker still has no run going and no write since the resume; `handover.md` records the resume time and the new task id that a send to a finished child returns, so a later cancel stops the right task.
+Decision: "does not answer" = at the next coordinator run the resumed worker still has no run going and no new message or write since the resume; the cancel before the fresh worker keeps the rule "Never two workers on one worktree" (`run.md`, Workers); `handover.md` records the resume time and the new task id that a send to a finished child returns, so a later cancel stops the right task.
+Decision: `status: interrupted` counts as no run going even when `pendingBackgroundTasks` still lists a task, as the issue names an interrupt as its own condition: the interrupt can stop that run before its end notice. A wrong resume of a worker whose run still goes costs one message: the worker reads its run's log and waits.
 Decision: only T3 Code shows run state today; Claude Code and Codex keep the 20-minute rule, as neither host gives a coordinator run a worker's run state across runs.
 
 ## Acceptance + steps
 
-- [ ] Regression: a host section that starts workers and says nothing about their run state → `.agents/skills/trello-coordinator/references/run.md` `.agents/skills/trello-coordinator/references/hosts.md` → `tests/test_trello_coordinator.py::test_every_host_that_starts_workers_says_how_to_read_their_run_state` fails before the rule text and passes after it.
-- [ ] Logic: A worker that has not reported since its last brief is judged by its run state on a host that shows one → N/A — no test can run a coordinator outside the main checkout; the Writing Great Skills Reader answers six thread states blind, recorded in Verification.
-- [ ] Logic: A worker that has not reported, whose thread is not running and holds no pending background task, is resumed in the same run → N/A — as above; blind reader state 1.
-- [ ] Logic: An interrupted worker that has not reported is resumed in the same run, even when the host still lists a background task → N/A — as above; blind reader state 3.
-- [ ] Logic: A worker whose thread waits with a pending background task is left alone → N/A — as above; blind reader state 2.
-- [ ] Logic: On T3 Code the resume is `t3_thread_send` with `mode: "auto"` and the handover note path → N/A — as above; blind reader state 1.
-- [ ] Logic: A resumed worker that still has no run going and no new write at the next coordinator run is cancelled and replaced by a fresh worker in the same worktree → N/A — as above; blind reader state 5.
-- [ ] Logic: A host that shows no run state keeps the 20-minute stall rule → N/A — as above; blind reader state 6.
+- [ ] Regression: a host section that starts workers and says nothing about their run state → `.agents/skills/trello-coordinator/references/run.md` `.agents/skills/trello-coordinator/references/hosts.md` → `tests/test_trello_coordinator.py::test_every_host_that_starts_workers_says_how_to_read_their_run_state` asserts that each `hosts.md` section with a `- Workers =` line also has a `- Run state =` line; it fails before the rule text and passes after it.
+- [ ] Logic: A worker that has not reported since its last brief is judged by its run state on a host that shows one → N/A — no test can run a coordinator here: the skill stops in a worktree and needs the project's board; the Writing Great Skills Reader answers seven thread states blind, listed with their expected actions in Verification.
+- [ ] Logic: A worker that has not reported, whose thread is not running and holds no pending background task, is resumed in the same run → N/A — as above; blind state 1.
+- [ ] Logic: A worker whose thread waits with a pending background task is left alone → N/A — as above; blind state 2.
+- [ ] Logic: An interrupted worker that has not reported is resumed in the same run, even when the host still lists a background task → N/A — as above; blind state 3.
+- [ ] Logic: A worker whose thread waits on a person's answer is left alone → N/A — as above; blind state 4.
+- [ ] Logic: A worker whose thread is running is left alone → N/A — as above; blind state 5.
+- [ ] Logic: On T3 Code the resume is `t3_thread_send` with `mode: "auto"` and the handover note path → N/A — as above; blind states 1 and 3. The tool's own text says `mode:'auto'` "starts an idle thread, steers a running turn, or queues".
+- [ ] Logic: A resumed worker that still has no run going and no new message or write at the next coordinator run is cancelled and replaced by a fresh worker in the same worktree → N/A — as above; blind state 6.
+- [ ] Logic: A host that shows no run state keeps the 20-minute stall rule → N/A — as above; blind state 7.
 - [ ] Logic: The changed text and tests name no project → `python3 .hooks/hard-eng.py pr-text` passes and a search of the diff finds no project name.
 - [ ] Logic: Every test that names an edited file passes, with `tests/test_skill_links.py` and biome on `.agents/skills` → those tests pass.
+- [ ] Logic: The closing `challenge` prints "Independent review by codex at <head>: clean" → `python3 .hooks/hard-eng.py challenge --local` on the final head.
+- [ ] Logic: `check --base origin/develop --plan-stage Complete` prints "build checks passed" → that command on the final head.
+- [ ] Logic: `hook_work.py --base origin/develop` prints "counts head <= base: yes" for every hook it measures → that command on the final head with an installed project.
 
 ## Baseline + execution
 
@@ -61,7 +73,7 @@ Execution: one builder (this thread) writes the failing test, then the rule text
 
 ## Risks + recovery
 
-A wrong reading of the host fields resumes a worker that still runs. Recovery: `t3_thread_send` with `mode: "auto"` steers or queues a running turn instead of starting a second one, so a wrong resume adds one message and no second worker; revert the rule commit to restore the 20-minute rule.
+A wrong reading of the host fields resumes a worker that still runs. Recovery: the tool's own text says `t3_thread_send` with `mode:'auto'` "starts an idle thread, steers a running turn, or queues", so a wrong resume adds one message and no second worker; revert the rule commit to restore the 20-minute rule.
 
 ## ux_reference
 
@@ -70,7 +82,7 @@ N/A — no screen changes; skill text only.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Pending. Blind states for the reader, each a worker on T3 Code with no report since its last brief, and the expected action: 1 `status: completed`, no pending task → resume now with the handover note; 2 `status: waiting`, one pending command task → leave alone; 3 `status: interrupted`, one task still listed → resume now; 4 `waitingForInput: true` → leave alone, it waits on a person; 5 `status: running` → leave alone; 6 resumed in the last run, now `completed` with no new message or write → cancel the newest task id, then a fresh worker in the same worktree; 7 an unattended Claude Code coordinator, no writes for 25 minutes and no run of its own → stalled by the 20-minute rule.
 E2E: N/A — no user journey; the change is coordinator skill text.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — no AI or paid-media call is added.
