@@ -56,7 +56,7 @@ Branch point:
 - [x] An unknown base is refused where no branch point is found → `tests/test_challenge_host.py::test_an_unknown_base_is_refused_where_no_branch_point_is_found`.
 
 Test zone:
-- [x] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_the_tests_gate_puts_the_local_date_on_another_day_than_utc` (since #1051 the zone follows the UTC hour; the gate prints `-1200` or `+1400`, which also proves the zone data exists).
+- [x] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_a_tests_gate_runs_in_a_far_off_zone` (the gate prints `+1400`, which also proves the zone data exists).
 - [x] A zone set in the environment is replaced → `tests/test_gitleaks_env.py::test_a_zone_set_in_the_environment_is_replaced`.
 - [x] The testing rules name clock, zone and locale faults → N/A — rule text in `.agents/skills/he/references/testing.md` (set clocks and zones inside the test, pin date formats through one helper, real iPhone limits stay stated), no behavior to test; a Writing Great Skills Reader check compared the old and new text (three sentences reworded: the zone name, the 10:00 UTC to midnight window, the en-GB locale); `tests/test_skill_links.py` keeps the file under the size limit.
 

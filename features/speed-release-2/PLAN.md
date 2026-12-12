@@ -62,7 +62,7 @@ Authority: Human-loop: the maintainer said "go" on 2026-12-03 to the release 2 l
 Step 1 (`features/speed-release-2/carry-and-zone/PLAN.md`):
 - [x] A clean review carries across a rebase onto a base that gained only Hard Eng files → `tests/test_challenge_carry.py::test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files`.
 - [x] A base at the branch point shows the finished review and opens no request → `tests/test_challenge_host.py::test_a_base_at_the_branch_point_shows_the_finished_review_and_opens_no_request`.
-- [x] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_the_tests_gate_puts_the_local_date_on_another_day_than_utc` (since #1051 the zone follows the UTC hour).
+- [x] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_a_tests_gate_runs_in_a_far_off_zone`.
 - [x] The testing rules name clock, zone and locale faults → N/A — rule text in `.agents/skills/he/references/testing.md`, no behavior to test; `tests/test_skill_links.py` keeps the file under the size limit.
 
 Step 2 (`features/speed-release-2/refusals/PLAN.md`):
