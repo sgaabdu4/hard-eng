@@ -23,6 +23,9 @@ INSTALL_LOCKS = {
     "flutter": "pubspec.lock",
     "deno": "deno.lock",
 }
+OFFICIAL_ENTRY = re.compile(
+    r"(\.agents/skills/[^/\0]+/references/official/[^/\0]+/)?[^\0]*\0"
+)
 PACKAGE_MANIFESTS = frozenset(
     {
         "package.json",
@@ -163,6 +166,12 @@ def project_names(root: Path, names: list[str]) -> list[str]:
     if not installed:
         return names
     return [name for name in names if not name.startswith(installed)]
+
+
+def unofficial_names(names: list[str]) -> list[str]:
+    folders = OFFICIAL_ENTRY.findall("\0".join(names) + "\0")
+    copies = {name[:-11] for name in names if name[-12:] == "/SOURCE.json"}
+    return [name for name, folder in zip(names, folders) if folder not in copies]
 
 
 def is_gitlab_ci() -> bool:

@@ -32,6 +32,7 @@ from project_files import (
     read_project_file,
     refuse_ignored_locks,
     sized_source,
+    unofficial_names,
 )
 
 type JsonValue = (
@@ -942,14 +943,7 @@ def load_groups(
     elif (records := KEPT.get("records")) is not None:
         records[("policy", str(root))] = None
     raw = project_names(root, listed_names(root))
-    listed, names = regular_files(
-        root,
-        [
-            name
-            for name in raw
-            if name[:15] != ".agents/skills/" or "/references/official/" not in name
-        ],
-    )
+    listed, names = regular_files(root, unofficial_names(raw))
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
         return checked_groups(
