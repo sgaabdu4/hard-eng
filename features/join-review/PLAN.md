@@ -4,18 +4,19 @@ Status: Ready
 
 ## Outcome + scope
 
-A join of the default branch into the base needs no new independent review when it holds no hand-made change: every non-merge commit it adds is on the default branch, and each merge commit it adds holds git's own merge of its two parents. The push guard, `ship --stage ready` and `ship --stage merge` read the same rule. A join with a hand-resolved conflict, an edited merge or an own commit keeps the review. Non-goals: the size rule, the review of any other branch, the join merge route itself.
+A join of the default branch into the base needs no new independent review when it holds no hand-made change: every non-merge commit it adds is on the default branch, and each merge commit it adds that is not on the default branch holds git's own merge of its two parents (`git merge-tree --write-tree`). The test reuses the join route's own checks in `ship_record`. The push guard, `ship --stage ready` and `ship --stage merge` read the same rule. A join with a hand-resolved conflict, an edited merge or an own commit keeps the review. Non-goals: the size rule, the review of any other branch, the join merge route itself.
 Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
 
 Sources: issue #1206, read in full; the coordinator's message of 12 Dec that names the rule and the places that ask for a review, read in full
-Reviewer: N/A — a small fix with the rule named by the issue and the coordinator; the independent review runs on the build.
+Reviewer: Codex second reader, 12 Dec — 5 points; fixed: a hand-resolved conflict case, the refusal before the fix, each refused case named, the ship rows, a Later row for the 9 findings, the merge wording, the delivery steps; not changed: a merge that is already on the default branch is not checked again, as the code reads only merges outside it
 Deliverables: None
 
-- Issue #1206 problem, a join of main into develop cannot be pushed when its fresh review gives findings: In scope — A clean join of a big main change into develop passes the push guard with no review
-- Issue #1206 suggestion, no new review when every non-merge commit is on main and the merge tree equals git's own merge: In scope — A join whose merge commit holds a hand-made change, or that adds its own commit, is still refused with no review
-- Coordinator's message, every place that asks for a review of a join agrees: In scope — `ship --stage ready` and `ship --stage merge` print no review line and need no review for a clean join, as the push guard does
+- Issue #1206 problem, a join of main into develop cannot be pushed when its fresh review gives findings: In scope — A clean join of a big main change into develop passes the push guard with no review; before the fix the guard refuses it with "has no independent review"
+- Issue #1206 suggestion, no new review when every non-merge commit is on main and the merge tree equals git's own merge: In scope — A join with an edited merge commit, an own commit or a hand-resolved conflict is still refused with no review
+- Coordinator's message, every place that asks for a review of a join agrees: In scope — `ship --stage ready` and `ship --stage merge` need no review for a clean join and still need one for each refused case, as the push guard does
+- Coordinator's message, the 9 review findings on the hotfix code that blocked the join: Later — coordinator — in the follow-up plan `features/sentry-hosted-sources/PLAN.md`, after this fix lets the join merge
 
 ## Repository context
 
@@ -32,15 +33,15 @@ Hosts: the push guard and `ship` run in every host.
 
 ## Acceptance + steps
 
-- [ ] A clean join of a big main change into develop passes the push guard with no review → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, in `.hooks/ship_record.py` and `.hooks/challenge.py`
-- [ ] A join whose merge commit holds a hand-made change, or that adds its own commit, is still refused with no review → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`
-- [ ] `ship --stage ready` and `ship --stage merge` print no review line and need no review for a clean join, as the push guard does → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`
+- [x] A clean join of a big main change into develop passes the push guard with no review; before the fix the guard refuses it with "has no independent review" → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, in `.hooks/ship_record.py` and `.hooks/challenge.py`
+- [x] A join with an edited merge commit, an own commit or a hand-resolved conflict is still refused with no review → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`
+- [x] `ship --stage ready` and `ship --stage merge` need no review for a clean join and still need one for each refused case, as the push guard does → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, through `challenge.shipping_note` and `ship_status.reviewed`
 
 ## Baseline + execution
 
 Result: Pending
 Evidence: Pending — the build records it
-Execution: one builder in this worktree: the failing test, then the fix, then the closing review.
+Execution: one builder on `fix/join-review` from origin/develop in its own worktree: the failing test, then the fix, then the reviews; no new mode or option; hook work keeps counts head <= base; the PR into develop says `Closes #1206` after `pr-text` passes, and the coordinator merges it.
 
 ## Risks + recovery
 
