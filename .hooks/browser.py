@@ -943,7 +943,8 @@ def dispatch(root: Path, argv: list[str]) -> int:
     record_action(folder, steps)
     record_pointer(folder, steps)
     space = checkout_space(folder, session)
-    if "close" in steps:
+    found = session_step([step for step in steps if step not in PLAIN_FLAGS])
+    if found and found[1][:1] == ["close"]:
         done = subprocess.run(
             [tool, *steps], cwd=folder, env=space, check=False, timeout=STEP_TIMEOUT
         )
