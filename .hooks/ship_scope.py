@@ -199,7 +199,7 @@ def plan_target_problem(root: Path, verification: str) -> str | None:
 
 
 def delivery_scope(
-    root: Path, plan: Path | None, delivery: list[Delivery]
+    root: Path, plan: Path | None, delivery: list[Delivery], infer: bool
 ) -> tuple[Path | None, str]:
     if plan is not None:
         return plan_target(root, plan)
@@ -207,7 +207,7 @@ def delivery_scope(
 
     small, reason = size_verdict(root)
     if not small:
-        found = branch_plans(root)
+        found = branch_plans(root) if infer else []
         if len(found) == 1:
             return plan_target(root, found[0])
         raise ShippingError(
@@ -233,12 +233,13 @@ def plan_scope(
     plan: Path | None,
     policy: ShippingPolicy,
     identity: tuple[str, str, int],
+    infer: bool,
 ) -> tuple[Path | None, str]:
-    """The plan and delivery target; a release, hotfix or join needs no plan even when the branch is big."""
+    """The plan and delivery target; with infer, the branch's one plan when none is passed; a release, hotfix or join needs no plan even when the branch is big."""
     from ship_record import route
 
     try:
-        return delivery_scope(root, plan, policy["delivery"])
+        return delivery_scope(root, plan, policy["delivery"], infer)
     except ShippingError:
         found = route(root, _pull(root, *identity), policy["base"])
         if plan is not None or found not in ("release", "join"):
