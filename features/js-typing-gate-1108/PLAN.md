@@ -5,20 +5,22 @@ Status: Complete
 ## Outcome + scope
 
 A JavaScript package's `typing-style` gate in `hard-eng.gates.json` could drop a template rule such as `--only=suspicious/noExplicitAny`, drop `--error-on-warnings` or narrow the `.` target, and no check refused it. Deno already refused this in `deno_test_guards.validate_deno_biome_typing`. That check moves to `untrusted_input.validate_biome_typing`, which takes each language's template rules from one table, `TYPING_RULES`, and now runs for JavaScript too. The same HE-NO-SWITCH-OFF rules hold for both: bare `biome lint`, every template `--only=` rule, `--error-on-warnings`, the `.` target, and no other flag; extra `--only=` rules stay allowed. The 35 JavaScript and 12 Deno typing-style gates of the installed projects on this Mac match their templates exactly, so none of them is refused; the update migration already adds the one rule added to the template later.
-Journeys: N/A — no product user journey; this is a gate configuration check.
+A second fault rides on this branch, a bug already on develop from #1229 (Refs #948): ship from another checkout prints `git switch <PR branch>`, and that step fails when another worktree holds the branch. Ship now names that worktree with `cd <path>` instead, and keeps `git switch` when no worktree holds it.
+Journeys: N/A — no product user journey; this is a gate configuration check and a ship message.
 
 ## Sources + coverage
 
 Sources: issue #1108 with its two comments, read in full, mechanisms 1 to 4 excluded by the coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
-Reviewer: N/A — one issue and its two comments, read in full
+Reviewer: N/A — one issue and its two comments, read in full; the ship fault comes from the coordinator's follow-up task, read in full
 Deliverables: None
 
 - Issue #1108 mechanism 5, a JavaScript typing-style gate that drops a template rule is refused, sharing the Deno check: In scope — A JavaScript typing-style gate keeps every template rule, the warnings flag and the whole-package target
+- The coordinator's follow-up task, the printed `git switch` ship step fails when another worktree holds the PR branch: In scope — Ship names the worktree that holds the PR branch
 
 ## Repository context
 
-Owners: `.hooks/untrusted_input.py` (`TYPING_RULES`, keyed by the package language with its display name, and `validate_biome_typing`, beside `CAST_RULE` and `strict_typing_rules`); `.hooks/deno_guards.py` (`validate_deno_command`, the per-gate command check that `gate_config.validate_gate` reaches for every language; it checks a typing-style gate before it splits on a `deno` executable, so `deno task biome lint src` cannot skip the check); `.hooks/deno_test_guards.py` (the old Deno-only check, removed); `.agents/skills/he/references/gates.md` (a Bun script no longer passes for a JavaScript `typing-style` gate).
-Same cause: N/A — a missing check, not a fault in existing code: the Deno typing guard was never applied to JavaScript.
+Owners: `.hooks/untrusted_input.py` (`TYPING_RULES`, keyed by the package language with its display name, and `validate_biome_typing`, beside `CAST_RULE` and `strict_typing_rules`); `.hooks/deno_guards.py` (`validate_deno_command`, the per-gate command check that `gate_config.validate_gate` reaches for every language; it checks a typing-style gate before it splits on a `deno` executable, so `deno task biome lint src` cannot skip the check); `.hooks/deno_test_guards.py` (the old Deno-only check, removed); `.agents/skills/he/references/gates.md` (a Bun script no longer passes for a JavaScript `typing-style` gate); `.hooks/shipping.py` (`require_checkout`, shared by GitHub and GitLab ship, reads the holding worktree through `ship_actions.worktrees`).
+Same cause: N/A — the typing gate is a missing check: the Deno typing guard was never applied to JavaScript. The ship step is the only printed branch switch in `.hooks`; `live_change` and `debt_update` print `git switch --detach`, which another worktree cannot block.
 Single source: `untrusted_input.TYPING_RULES` names the rules each language's typing-style gate must keep; the test reads the JavaScript template, so the table and the template cannot drift apart unseen.
 
 ## Decisions + authorization
@@ -30,8 +32,9 @@ Authority: Autonomous — the coordinator's task: "Give JavaScript typing-style 
 ## Acceptance + steps
 
 - [x] A JavaScript typing-style gate keeps every template rule, the warnings flag and the whole-package target → `tests/test_untrusted_input.py::test_a_javascript_typing_style_gate_keeps_every_template_rule`
+- [x] Ship names the worktree that holds the PR branch → `tests/test_shipping.py::test_ready_names_the_worktree_that_holds_the_pr_branch`
 
-Estimated commits: 6 (the plan, the red test, the shared check, the review red case, its fix, the plan evidence).
+Estimated commits: 10 (the plan, the red test, the shared check, the review red case, its fix, the plan evidence, the guide wording, the ship plan rows, the ship red test, the ship fix).
 
 ## Baseline + execution
 
@@ -41,7 +44,7 @@ Execution: the task owner builds it alone; the plan, a red test commit, then the
 
 ## Risks + recovery
 
-A JavaScript project whose typing-style gate differs from the template now fails its gate check until the gate matches. Recovery: revert the fix commit.
+A JavaScript project whose typing-style gate differs from the template now fails its gate check until the gate matches. The ship refusal reads `git worktree list` only on its refusal path. Recovery: revert the fix commit.
 
 ## ux_reference
 
@@ -54,7 +57,7 @@ Evidence: `tests/test_untrusted_input.py`, `tests/test_deno_jscpd.py`, `tests/te
 E2E: N/A — a gate configuration check with no user journey; the test runs the real `gate_config.validate_gate` on the real template command.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — the change adds no AI call.
-Retro: None — a planned new check, no check failed.
+Retro: Escaped bug — the #1229 ship test moved the checkout away from the PR branch but never left the branch held by another worktree, so the tests gate missed a printed step that fails. The new ship test is that case: it fails on develop's code (prints `git switch feature/shipping`, scratch log `red-3b.log`).
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
