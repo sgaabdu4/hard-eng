@@ -57,7 +57,7 @@ Hosts: the full check runs in every host and in CI; setup's notice reaches Claud
 ## Baseline + execution
 
 Result: Passed
-Evidence: main b7fb44935 passed CI (Hard Eng run 48958142293, Canary run 48958142341); on main's code the new tests fail, 5 failed and 12 passed in `tests/test_env_config.py`
+Evidence: main b7fb44935 passed CI (Hard Eng run 48958142293, Canary run 48958142341); on main's code the new tests fail, 4 failed and 12 passed in `tests/test_env_config.py`
 Execution: one builder in this worktree: plan rows, then the failing tests, then the fix; review through `challenge`, one first round and one closing round on the delta.
 
 ## Risks + recovery
