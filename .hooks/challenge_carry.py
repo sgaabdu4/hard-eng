@@ -920,7 +920,10 @@ def _carry_clean(
     record: dict[str, str],
 ) -> dict[str, str]:
     if old == point:
-        if record.get("once"):
+        if record.get("once") and (
+            len(set(git_text(root, "rev-parse", f"{head}^", f"{revision}^").split()))
+            > 1
+        ):
             git_text(root, "merge-base", "--is-ancestor", head, revision)
         if _plan_or_doc_only(root, head, revision, point):
             return carry_to(root, record, revision, point, head, reason="plan-only")
