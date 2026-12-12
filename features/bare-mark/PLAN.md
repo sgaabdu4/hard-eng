@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-CI's judge of a Hard Eng update PR refuses a bare waiting mark when the update changed a gate, and names the step: in the update branch's worktree, run `git switch --detach`, then `update-pr`, which rebuilds the update when the base moved, folds the record into the update commit and replaces the branch. Before, the judge accepted the bare mark. An older `update-pr`, which has no record step, pushed it, the update merged, and the next PR's plain `adopt` records rule lines only. So the old findings of a widened gate were never recorded, and they blocked later PRs (#1166). An update that changed no gate keeps its bare mark, as before. Non-goals: plain `adopt` at a merged mark, which keeps recording rule lines only; marks that already merged.
+CI's judge of a Hard Eng update PR refuses a bare waiting mark when the update changed a gate, and names the step: in the update branch's worktree, commit any edits, run `git switch --detach`, then `update-pr`, which rebuilds the update when the base moved, folds the record into the update commit and replaces the branch. Before, the judge accepted the bare mark. An older `update-pr`, which has no record step, pushed it, the update merged, and the next PR's plain `adopt` records rule lines only. So the old findings of a widened gate were never recorded, and they blocked later PRs (#1166). An update that changed no gate keeps its bare mark, as before. Non-goals: plain `adopt` at a merged mark, which keeps recording rule lines only; marks that already merged.
 Journeys: N/A — no product user journey; these are agent tool commands.
 
 ## Sources + coverage
@@ -36,7 +36,7 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 - [x] The installed-project canary records the old findings with `update-pr`'s record step before its update PR check → `tests/test_release_canary.py::test_the_installed_canary_records_the_old_findings_before_its_update_pr_check`
 - [x] The canary runs the installed update runner with no fallback for an updater older than it, since 33 of 33 installed projects run a release that has it; the fallback's own test goes with it, and the real update runner path stays proved → `tests/test_release_canary.py::test_the_update_target_moves_an_installed_project_to_the_candidate_from_a_local_host`
 - [x] The CI message has the operator free the update branch first, so `update-pr` can rebuild the update when the base moved, and with no branch worktree it still folds the record into the update commit → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`, `tests/test_debt_update.py::test_update_pr_folds_the_new_release_scan_into_the_update_commit`
-- [ ] The CI message has the operator commit any edits in the update worktree before detaching, so `update-pr` publishes them → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
+- [x] The CI message has the operator commit any edits in the update worktree before detaching, so `update-pr` publishes them → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
 - [x] The canary runs the record step of the release's own `update-pr` as a logged step, so its output and time land in the project log → `tests/test_release_canary.py::test_the_installed_canary_records_the_old_findings_before_its_update_pr_check`
 
 ## Baseline + execution
