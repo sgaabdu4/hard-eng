@@ -23,11 +23,15 @@ def test_a_core_doc_that_names_a_missing_script_or_target_fails(
             "# App\n\nRun `npm run seed` and `npm run dev`.\n"
             "Then `make deploy` or `make test`.\n"
             "```sh\nnpm run nowhere\n```\n"
+            "`npm run preview # don't use this in production`\n"
         ),
         "package.json": PACKAGE,
         "Makefile": MAKEFILE,
         "apps/web/package.json": json.dumps({"scripts": {"start": "next start"}}),
         "apps/web/README.md": "# Web\n\nUse `pnpm run start` or `npm run lint`.\n",
+        "cli/Makefile": "all:\n\techo\n",
+        "cli/cli.sh": "echo cli\n",
+        "cli/README.md": "# Cli\n\n`make cli.o`\n",
         "ops/deploy.md": "# Deploy\n\nSteps.\n",
         "ops/Makefile": "build:\n\techo\n",
         "ops/README.md": "# Ops\n\nSee [deploy](deploy.md), then `make deploy`.\n",
@@ -42,7 +46,9 @@ def test_a_core_doc_that_names_a_missing_script_or_target_fails(
         "`lint` script" in message
     )
     assert "ops/README.md:3 names `make deploy`; ops/Makefile has no" in message
-    assert message.count(" names `") == 4
+    assert "README.md:8 names `npm run preview`; package.json has no" in message
+    assert "cli/README.md:3 names `make cli.o`; cli/Makefile has no" in message
+    assert message.count(" names `") == 6
 
 
 def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) -> None:
@@ -70,6 +76,7 @@ def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) ->
             '`npm run dev -- --grep "setup; make install flow"`,\n'
             "`npm run dev -- --grep 'setup;' make install`, `make cli`,\n"
             '`npm run dev -- --grep "renders \\"setup; make install flow\\""`.\n'
+            "`make all # then (make sure port 5173 is free)`\n"
         ),
         "lib/README.md": "# Lib\n\n<!--\n`npm run old`\n-->\n`make local`\n",
     }
