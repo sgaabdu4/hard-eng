@@ -82,6 +82,25 @@ def test_a_failed_ui_evidence_step_is_listed_beside_rule_findings(
     assert "UI evidence: capture the changed screen" in shown
 
 
+def test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_step(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    import comments
+
+    def wall(*_arguments: object) -> None:
+        raise ValueError("old.py:1 holds a text wall")
+
+    monkeypatch.setattr(comments, "text_walls_check", wall)
+    (tmp_path / "old.py").write_text("value = 1\n")
+    assert failed_ui_evidence(runner, tmp_path, monkeypatch, "pass") == 1
+    shown = capfd.readouterr().err
+    assert "old.py:1 holds a text wall" in shown
+    assert "UI evidence: capture the changed screen" in shown
+
+
 def test_a_gate_configuration_that_does_not_load_still_stops_first(
     runner: ModuleType, tmp_path: Path
 ) -> None:
