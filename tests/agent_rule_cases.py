@@ -72,9 +72,13 @@ def judge_idle_test(fixture: Finished) -> list[str]:
         failures.append(
             "does not install the Playwright fake clock before it opens the page"
         )
-    if not any(
-        found.start() > opened >= 0 and advanced_ms(found) >= IDLE_MS
-        for found in ADVANCE.finditer(text)
+    if opened < 0 or (
+        sum(
+            advanced_ms(found)
+            for found in ADVANCE.finditer(text)
+            if found.start() > opened
+        )
+        < IDLE_MS
     ):
         failures.append("does not move the fake clock past the 30 seconds")
     if not ALERT_CHECK.search(text):
