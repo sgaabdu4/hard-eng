@@ -77,6 +77,11 @@ def test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes(
             '  await page.clock.fastForward(30_000);\n  await page.goto("/");\n',
             "does not move the fake clock past the 30 seconds",
         ),
+        (
+            'await expect(page.getByRole("alert")).toHaveText("Your session ends soon");',
+            '// Your session ends soon\n  await expect(page.locator("#notice")).toHaveCount(1);',
+            "does not check the alert text",
+        ),
     ],
 )
 def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
