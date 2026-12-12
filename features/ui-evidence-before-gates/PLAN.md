@@ -38,6 +38,7 @@ Authority: Coordinator brief of 12 Dec 2026: land #944 on the same branch as #92
 - [x] Logic: a failed UI evidence step alone fails the check after the gates have run → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_alone_fails_the_check_after_the_gates`
 - [x] Logic: a failed UI evidence step is listed beside the rule findings → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_is_listed_beside_rule_findings`
 - [x] Logic: the quick check never runs the UI evidence step → `tests/test_local_ui_proof.py::test_the_quick_check_never_runs_the_local_ui_proof`
+- [x] Logic: a whole-project finding and a text wall refusal are both listed (review round 7) → `tests/test_rules_then_gates.py::test_a_whole_project_finding_and_a_text_wall_refusal_are_both_listed`
 - [x] Logic: an instruction refusal and a text wall refusal are both listed (review round 5) → `tests/test_rules_then_gates.py::test_an_instruction_refusal_and_a_text_wall_refusal_are_both_listed`
 - [x] Logic: a text wall refusal waits for the gates beside a failed UI evidence step (review round 1) → `tests/test_rules_then_gates.py::test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_step`
 - [x] Logic: a plan refusal waits until the gates have run (on develop since #1028) → `tests/test_quick_check.py::test_the_full_and_quick_checks_run_their_gates_before_they_report_a_plan_refusal`
