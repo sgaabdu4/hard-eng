@@ -109,7 +109,7 @@ def test_a_killed_run_leaves_its_seal_folder_and_the_next_run_removes_it(
     report = tmp_path / "report"
     try:
         deadline = time.monotonic() + 90
-        while not report.exists():
+        while not (report.exists() and report.read_text()):
             assert first.poll() is None, first.communicate()[0]
             assert time.monotonic() < deadline, "the child run never began its test"
             time.sleep(0.1)
