@@ -12092,7 +12092,7 @@ rules:
                         - pattern-inside: |
                             for (final $I in $C) {
                               ...
-                              $LOC = $RHS;
+                              $LOC = <... $I ...>;
                               ...
                             }
                     - pattern-either:
@@ -12136,7 +12136,7 @@ rules:
                         - pattern-inside: |
                             for ($V $I in $C) {
                               ...
-                              $LOC = $RHS;
+                              $LOC = <... $I ...>;
                               ...
                             }
                     - pattern-either:
