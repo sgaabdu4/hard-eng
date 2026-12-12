@@ -31,6 +31,13 @@ def dated(root: Path, name: str, text: str, author: int, committed: int) -> None
 def history(root: Path, case: str) -> Path:
     init(root)
     dated(root, PLAN, "v1\n", 1, 1)
+    if case == "topic merged after the update":
+        git(root, "switch", "-qc", "topic")
+        dated(root, PLAN, "v2\n", 2, 2)
+        git(root, "switch", "-q", "-")
+        dated(root, UPDATE, "{}\n", 3, 3)
+        git(root, "merge", "-q", "--no-edit", "topic")
+        return root / PLAN
     if case == "merged beside the update":
         git(root, "switch", "-qc", "side")
         dated(root, PLAN, "v2\n", 2, 2)
@@ -61,6 +68,7 @@ def history(root: Path, case: str) -> Path:
         ("shallow clone", True),
         ("untouched", False),
         ("merged beside the update", False),
+        ("topic merged after the update", False),
     ],
 )
 def test_a_plan_counts_as_edited_only_when_a_commit_after_the_update_touches_it(
