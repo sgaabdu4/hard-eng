@@ -1,8 +1,5 @@
 """CI jobs for a project with Swift: Linux checks, macOS Swift checks and one required check."""
 
-from __future__ import annotations
-
-import json
 import os
 import re
 import subprocess
@@ -11,12 +8,9 @@ from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from collections.abc import Callable, Mapping
 from contextlib import redirect_stdout, suppress
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
 from gate_config import LANGUAGES, GateConfig, Group
-
-if TYPE_CHECKING:
-    from yaml import Node
 
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
 CHECK_BASE_COMMAND = re.compile(
@@ -309,40 +303,44 @@ def with_store_skip(text: str) -> str:
                 if isinstance(key, yaml.ScalarNode)
             }
             named = pairs.get("name")
-            if (
+            if not (
                 named
                 and isinstance(named[1], yaml.ScalarNode)
                 and named[1].value in names
             ):
-                edits.extend(condition_edit(text, named, pairs.get("if")))
+                continue
+            if (found := pairs.get("if")) is None:
+                line = text.find("\n", named[1].end_mark.index) + 1 or len(text)
+                column = named[0].start_mark.column
+                edits.append((line, line, f"{' ' * column}if: {STORE_SKIP}\n"))
+            elif isinstance(found[1], yaml.ScalarNode) and STORE_SKIP not in (
+                found[1].value
+            ):
+                start, end = found[1].start_mark.index, found[1].end_mark.index
+                edits.append(
+                    joined_condition(text, found[1].value, (start, end), found[1].style)
+                )
     for start, end, value in sorted(edits, reverse=True):
         text = text[:start] + value + text[end:]
     return text
 
 
-def condition_edit(
-    text: str, named: tuple[Node, Node], found: tuple[Node, Node] | None
-) -> list[tuple[int, int, str]]:
-    """The one text change that joins the kept-store skip to a step's condition, written in its own style, or quoted when it was quoted or a block; a step with no condition gets the skip as its condition after its name line."""
-    import yaml
+def joined_condition(
+    text: str, condition: str, span: tuple[int, int], style: str | None
+) -> tuple[int, int, str]:
+    """The one text change that joins the kept-store skip to a step's condition, written in its own style, or quoted when it was quoted or a block."""
+    import json
 
-    if found is None:
-        line = text.find("\n", named[1].end_mark.index) + 1 or len(text)
-        indent = " " * named[0].start_mark.column
-        return [(line, line, f"{indent}if: {STORE_SKIP}\n")]
-    value = found[1]
-    if not isinstance(value, yaml.ScalarNode) or STORE_SKIP in value.value:
-        return []
-    condition = value.value.strip()
+    condition = condition.strip()
     wrapped = condition.startswith("${{") and condition.endswith("}}")
     inner = condition[3:-2].strip() if wrapped else condition
     joined = (
         f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
     )
     written = f"${{{{ {joined} }}}}" if wrapped else joined
-    start, end = value.start_mark.index, value.end_mark.index
+    start, end = span
     tail = text[start:end][len(text[start:end].rstrip()) :]
-    return [(start, end, (json.dumps(written) if value.style else written) + tail)]
+    return (start, end, (json.dumps(written) if style else written) + tail)
 
 
 LINUX_RUNNER = "vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest'"
