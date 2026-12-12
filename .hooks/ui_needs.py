@@ -5,7 +5,6 @@ import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path
 
 from local_ui_proof import (
@@ -212,11 +211,11 @@ def ui_evidence(
     from plans import default_branch_point
     from ui_regress import old_finder, regress_problem
 
-    point = cache(
-        lambda: (
+    def point() -> str:
+        return (
             merge_base(root, base_branch, head=head) or default_branch_point(root) or ""
         )
-    )
+
     old = old_finder(root, evidence, point)
     groups: tuple[RouteGroup, ...] = ()
     if not is_native(list(dict.fromkeys((*visible, *candidates))), root):
