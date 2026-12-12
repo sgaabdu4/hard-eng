@@ -41,8 +41,9 @@ HOOK_ITEM = re.compile(r"\buse(?:Sortable|Draggable)\(|\bdraggable\(\{")
 HOOK_REFS = re.compile(r"\{([^{}]*)\}\s*=\s*use(?:Sortable|Draggable)\(")
 ELEMENT_REF = re.compile(r"\bdraggable\(\{[^}]*?\belement:\s*(\w+)")
 SDK_REORDER = re.compile(
-    r"\b(?:Sliver)?Reorderable(?:ListView|List|DragStartListener|DelayedDragStartListener)\b"
+    r"\b(?:Sliver)?Reorderable(?:ListView|List|DragStartListener|DelayedDragStartListener)(?:\.\w+)?\("
 )
+TAG_REACH = 40
 WEB_FIELD = re.compile(
     r"<(?:(?:input|(?:[A-Z]\w*)?Input)\b(?![^>]*type=[\"'](?:checkbox|radio|hidden|file|range)[\"'])"
     r"|textarea\b|(?:[A-Z]\w*)?(?:TextField|TextArea|Textarea)\b)|(?i:contenteditable)"
@@ -184,7 +185,7 @@ def _selector(text: str, offset: int) -> str:
 
 def _tag_start(rows: list[str], i: int) -> int:
     """The line that opens the markup tag holding line `i`, or `i` when no open tag is near."""
-    for j in range(i, max(-1, i - 10), -1):
+    for j in range(i, max(-1, i - TAG_REACH), -1):
         row = rows[j].strip()
         if j < i and row.endswith(">") and not row.endswith("=>"):
             return i
@@ -215,16 +216,20 @@ def _scroll_findings(
         if style and text is not None
         else []
     )
-    dragged = text is None or bool(DRAG_WORD.search(text) or REORDER.search(text))
     for number, line in lines:
         for pattern, step in ((TOUCH_NONE, TOUCH_STEP), (SMOOTH, SMOOTH_STEP)):
-            if not (hit := pattern.search(line)) or (pattern is SMOOTH and not dragged):
+            if not (hit := pattern.search(line)):
                 continue
             context = line
             if style and text is not None and number <= len(starts):
                 context = _selector(text, starts[number - 1] + hit.start())
             elif name.endswith(MARKUP_SUFFIXES) and number <= len(rows):
                 context = "\n".join(rows[_tag_start(rows, number - 1) : number])
+            drag_text = context if style else (text or line)
+            if pattern is SMOOTH and not (
+                DRAG_WORD.search(drag_text) or REORDER.search(drag_text)
+            ):
+                continue
             words = _words(context)
             if words & LIST_WORDS and not words & HANDLE_WORDS:
                 found.append(f"{name}:{number}: {step}")
