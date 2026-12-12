@@ -79,6 +79,35 @@ def test_a_call_with_no_file_argument_reads_no_file() -> None:
     assert gitlab_merge.glab_merge_problem(command, "/nowhere") is None
 
 
+def test_the_guards_read_the_file_the_tool_sends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Note.json").write_text('{"body": "Caf\\u00e9 looks good"}')
+    (tmp_path / "query.graphql").write_text("query { viewer { login } }")
+    (tmp_path / "merge.png").write_bytes(b"\x89PNG")
+    (tmp_path / "projects/1").mkdir(parents=True)
+    (tmp_path / "projects/1/uploads").write_text('{"merge_when_pipeline_succeeds": 1}')
+    opened: list[str] = []
+
+    def spy(path: str) -> object:
+        opened.append(path)
+        return open(path)
+
+    monkeypatch.setattr(merge_guard, "open", spy, raising=False)
+    cwd = str(tmp_path)
+    note = "glab api -X POST projects/1/issues/3/notes --input Note.json"
+    assert gitlab_merge.glab_merge_problem(note, cwd) is None
+    assert opened == [f"{cwd}/Note.json"]
+    assert gitlab_merge.glab_merge_problem(f"{note} | jq .id", cwd) is None
+    graphql = "gh api graphql --input query.graphql | jq .data"
+    assert merge_guard.merge_problem(graphql, cwd) is None
+    upload = "glab api -X POST projects/:id/uploads --form file=@merge.png"
+    assert gitlab_merge.glab_merge_problem(upload, cwd) is None
+    hidden = "glab api --input projects/1/uploads -X POST projects/1/issues/3/notes"
+    assert gitlab_merge.glab_merge_problem(hidden, cwd)
+    assert merge_guard.merge_problem("echo x | gh api graphql --input query.graphql", cwd)
+
+
 def test_the_uploads_endpoint_passes_by_its_path() -> None:
     upload = "glab api -X POST projects/:id/uploads --form file=@missing.png"
     assert gitlab_merge.glab_merge_problem(upload, "/nowhere") is None
