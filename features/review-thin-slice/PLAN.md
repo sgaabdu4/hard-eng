@@ -37,6 +37,7 @@ Authority: Autonomous — the coordinator's task message: "Keep it small and det
 Result: Passed
 Evidence: On develop e861c421e, before any edit: `tests/test_challenge_rules.py` round tests (the first review with findings prints no question; the third does), 2 passed.
 Execution: One builder, this session. One fix: the threshold and the rule text. Reviews run through `challenge`.
+Review declined: tests/test_challenge_rules.py:210 the test passes when the reviewer cites no line the fix added :: the question depends on the round count by design, not on where a finding sits; any round whose findings sit on the last fix round's lines is the second round with findings or later (see Same cause), so the test proves the issue's fixture prints the question and leaves no location rule to prove
 
 ## Risks + recovery
 
