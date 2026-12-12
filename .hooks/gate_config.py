@@ -177,7 +177,7 @@ def listed_names(root: Path) -> list[str]:
     return listed_with_blobs(root)
 
 
-def regular_file(path: Path) -> bool:
+def regular_file(path: str | Path) -> bool:
     try:
         return os.lstat(path).st_mode & FILE_TYPE_BITS == stat.S_IFREG
     except OSError:
@@ -188,9 +188,9 @@ def regular_files(
     root: Path, names: list[str] | None = None
 ) -> tuple[list[Path], list[str]]:
     names = listed_names(root) if names is None else names
-    pairs = [(root / name, name) for name in names]
-    kept = [pair for pair in pairs if regular_file(pair[0])]
-    return [path for path, _ in kept], [name for _, name in kept]
+    base = f"{root}/"
+    kept = [name for name in names if regular_file(base + name)]
+    return [root / name for name in kept], kept
 
 
 def repository_files(root: Path, names: list[str] | None = None) -> list[Path]:
