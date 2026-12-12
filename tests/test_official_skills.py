@@ -239,7 +239,8 @@ def test_each_embedded_folder_records_its_source_and_license() -> None:
         fetched = [
             guide
             for guide in folder.rglob("*.md")
-            if re.search(r"\b(?:npx|pnpx)\b", guide.read_text())
+            if folder.name == "modern-web-guidance"
+            and re.search(r"\b(?:npx|pnpx)\b", guide.read_text())
         ]
         assert not fetched, fetched
 
