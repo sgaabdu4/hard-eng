@@ -924,6 +924,7 @@ def test_the_cli_pin_reads_toml_literal_strings(
     [
         "bun x appwrite-cli@28.19.0 push all --force",
         'appwrite_cli() { bun x appwrite-cli@28.19.0 "$@"; }',
+        'appwrite() { bun x appwrite-cli@28.19.0 "$@"; }',
     ],
 )
 def test_setup_keeps_a_direct_cli_call_in_a_custom_script(
