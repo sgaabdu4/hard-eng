@@ -214,6 +214,30 @@ def test_a_changed_screen_blocks_only_on_findings_its_base_capture_lacks(
     assert blocked or found == ""
 
 
+@pytest.mark.parametrize(
+    ("head_findings", "blocked"),
+    [
+        (LONG_LINE, False),
+        ([*LONG_LINE, {**LONG_LINE[0], "at": "Refund text"}], True),
+    ],
+    ids=["the-long-line-its-base-records", "a-new-long-line"],
+)
+def test_ship_judges_a_changed_screen_by_the_findings_its_base_capture_lacks(
+    tmp_path: Path, head_findings: list[dict[str, object]], blocked: bool
+) -> None:
+    from ui_proof import measured_problem
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    captures(root, "after-base", every(WHOLE), commit=base, findings=LONG_LINE)
+    captures(root, "after", every(WHOLE), findings=head_findings)
+    head = git(root, "rev-parse", "HEAD").strip()
+    after = [f"after-{width}".encode() for width in WIDTHS]
+    found = measured_problem(root, head, after) or ""
+    assert ("has findings (long-line)" in found) is blocked
+    assert blocked or found == ""
+
+
 def test_every_clean_capture_set_of_a_route_group_is_compared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
