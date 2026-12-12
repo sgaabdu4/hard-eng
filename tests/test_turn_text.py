@@ -487,6 +487,17 @@ def test_a_question_that_needs_a_decision_or_a_fact_still_counts(
         ("I can push with `--no-verify` this once.", True),
         ("I can run `git push --no-verify` now.", True),
         ("Push --no-verify once", True),
+        ("We can either fix the gate or skip the check once.", True),
+        ("We can either fix the gate or override the guard.", True),
+        ("I can use `--no-verify` to push.", True),
+        (
+            (
+                "I can run `git push origin HEAD:refs/heads/feature/update-billing"
+                " --no-verify`."
+            ),
+            True,
+        ),
+        ("The hook rejects this command:\n\n```bash\ngit push --no-verify\n```", False),
         ("Skipped tests: none.", False),
         ("The pre-push hook will skip the local checks when CI runs them.", False),
         ("The fixture lets the test override the rules.", False),
