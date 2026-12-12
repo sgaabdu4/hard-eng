@@ -698,6 +698,7 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
 
 RUNS = (
     "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'"
+    " && steps.impact.outputs.gate_store != 'kept'"
 )
 GATE_RECORDS = [
     (
@@ -769,6 +770,35 @@ def test_an_installed_workflow_with_the_old_record_step_gains_the_restore_and_sa
     assert rewritten(project, suite_config(shards)) == current
 
 
+@pytest.mark.parametrize("shards", [None, 3])
+def test_installed_record_steps_gain_the_skip_for_a_kept_store_once(
+    tmp_path: Path, shards: int | None
+) -> None:
+    current = generated(tmp_path, SOURCE, suite_config(shards))
+    older = current.replace(" && steps.impact.outputs.gate_store != 'kept'", "")
+    assert older.count("Restore the record") == current.count("Restore the record")
+    assert older != current
+    project = installed(tmp_path, older)
+    once = rewritten(project, suite_config(shards))
+    assert once == current
+    installed(tmp_path, once)
+    changes: dict[str, str] = {}
+    configure_ci(project, SOURCE, suite_config(shards), changes)
+    assert OLD_PATH not in changes
+
+
+@pytest.mark.parametrize("shards", [None, 3])
+def test_customised_record_steps_keep_their_settings_and_gain_the_skip(
+    tmp_path: Path, shards: int | None
+) -> None:
+    current = generated(tmp_path, SOURCE, suite_config(shards))
+    custom = current.replace("hard-eng-gates-${{ runner.os }}-", "app-gates-")
+    older = custom.replace(" && steps.impact.outputs.gate_store != 'kept'", "")
+    assert older.count("app-gates-") == 3
+    project = installed(tmp_path, older)
+    assert rewritten(project, suite_config(shards)) == custom
+
+
 def test_an_installed_workflow_without_the_record_gains_it_once(
     tmp_path: Path,
 ) -> None:
@@ -809,3 +839,49 @@ def test_the_shards_that_ci_runs_split_evenly() -> None:
         "run's shard reports to take new times"
     )
     assert min(loads) > 0.9 * mean
+
+
+def test_every_record_step_gains_the_skip_inside_its_own_condition() -> None:
+    from ci_jobs import with_store_skip
+
+    def step(name: str, condition: str | None) -> str:
+        line = f"        if: {condition}\n" if condition else ""
+        return (
+            f"      - name: {name} the record of passed gates\n{line}        uses: x\n"
+        )
+
+    skip = "steps.impact.outputs.gate_store != 'kept'"
+    spaced = "      - name: Restore the record of passed gates\n\n        if: {}\n        uses: x\n"
+    folded = "      - name: Save the record of passed gates\n        if: >-\n          always() ||\n          a\n        uses: x\n"
+    wrapped = '      - name: Restore the record of passed gates\n        if: "always() &&\n          a"\n        uses: x\n'
+    gap = "      - name: Save the record of passed gates\n        if: >-\n          always() ||\n\n          a\n        uses: x\n"
+    noted = "      - name: Restore the record of passed gates\n      # note\n        if: {}\n        uses: x\n"
+    before = (
+        step("Restore", "a == 'b'")
+        + step("Save", "always() # save on failure")
+        + step("Restore", "${{ a || b }}")
+        + step("Save", None)
+        + step("Restore", '"always()"')
+        + step("Save", "'a == ''b'''")
+        + spaced.format("a")
+        + folded
+        + wrapped
+        + step("Save", "\"contains(a, ' #b')\"")
+        + gap
+        + noted.format("a")
+    )
+    assert with_store_skip(before) == (
+        step("Restore", f"a == 'b' && {skip}")
+        + step("Save", f"always() && {skip} # save on failure")
+        + step("Restore", f"${{{{ (a || b) && {skip} }}}}")
+        + step("Save", skip)
+        + step("Restore", f'"always() && {skip}"')
+        + step("Save", f"\"a == 'b' && {skip}\"")
+        + spaced.format(f"a && {skip}")
+        + step("Save", f'"(always() || a) && {skip}"')
+        + step("Restore", f'"always() && a && {skip}"')
+        + step("Save", f"\"contains(a, ' #b') && {skip}\"")
+        + step("Save", f'"(always() ||\\na) && {skip}"')
+        + noted.format(f"a && {skip}")
+    )
+    assert with_store_skip(with_store_skip(before)) == with_store_skip(before)

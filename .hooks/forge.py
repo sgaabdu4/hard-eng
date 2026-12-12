@@ -15,6 +15,7 @@ from typing import cast
 from urllib.parse import quote, urlparse
 
 from gate_config import JsonValue
+from project_files import is_gitlab_ci
 
 SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 SCP_REMOTE = re.compile(r"^[^@\s/:]+@([^:\s/]+):(.+)$")
@@ -38,7 +39,7 @@ _GIVEN_UP: list[str] = []
 def valid_project_path(raw: str) -> str | None:
     """Validate an owner/repo or group/subgroup/project path without .git."""
     cleaned = raw.strip("/").removesuffix(".git")
-    parts = cleaned.split("/") if cleaned else []
+    parts: list[str] = cleaned.split("/") if cleaned else []
     if len(parts) < 2:
         return None
     if any(
@@ -95,16 +96,8 @@ def is_gitlab_host(host: str) -> bool:
     return lower == "gitlab.com" or lower.startswith("gitlab.") or ".gitlab." in lower
 
 
-def is_gitlab_ci() -> bool:
-    return os.environ.get("GITLAB_CI") == "true"
-
-
 def is_gitlab_only() -> bool:
     return is_gitlab_ci() and os.environ.get("GITHUB_ACTIONS") != "true"
-
-
-def is_ci_env() -> bool:
-    return os.environ.get("GITHUB_ACTIONS") == "true" or is_gitlab_ci()
 
 
 def remote_origin_url(root: Path) -> str:

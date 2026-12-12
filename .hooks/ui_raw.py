@@ -88,17 +88,18 @@ PALETTE_CLASS = re.compile(
     rf"|divide|placeholder|accent|caret|decoration)-((?:{PALETTE})-\d{{2,3}}|white|black)(?:/\d+)?(?![\w-])"
 )
 COLOUR_STEP = (
-    "Use a token of the design source (a custom property or a theme colour), "
-    "and add a new colour to the token file and to DESIGN.md"
+    "Use a token of the design source (a custom property or a theme colour). "
+    "A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first"
 )
 PALETTE_STEP = (
-    "Tailwind's default palette is not a project token: define the project's own colours "
-    "in the theme block, drop the defaults with `@theme { --color-*: initial; }`, "
+    "Tailwind's default palette is not a project token: use a token of the design source. "
+    "A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first, "
+    "then define it in the theme block, drop the defaults with `@theme { --color-*: initial; }`, "
     "and use those names"
 )
 SIZE_STEP = (
-    "Use a spacing, size, radius or font size token of the design source, "
-    "and add a new value to the token file and to DESIGN.md"
+    "Use a spacing, size, radius or font size token of the design source. "
+    "A value that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first"
 )
 
 

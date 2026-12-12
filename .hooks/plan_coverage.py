@@ -59,9 +59,13 @@ def asked(blockers: str, text: str) -> bool:
     return bool(words) and words in blockers
 
 
-def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
+def row_status(row: str) -> tuple[int, str]:
     marks = [(row.find(f": {status} — "), status) for status in STATUSES]
-    at, status = min((mark for mark in marks if mark[0] > 0), default=(0, ""))
+    return min((mark for mark in marks if mark[0] > 0), default=(0, ""))
+
+
+def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
+    at, status = row_status(row)
     rest = row[at + len(status) + 5 :].strip()
     name = f"row '{row[:60]}'"
     if not status:
@@ -100,6 +104,54 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
                 "user|client, <place of the answer>`"
             )
     return None
+
+
+def records_yes(sections: dict[str, str], name: str) -> bool:
+    """A `Proposal` row that names `name` and holds a person's yes."""
+    for line in sections.get(SECTION, "").splitlines():
+        row = line.strip()
+        at, status = row_status(row)
+        if row.startswith(("- ", "* ", "+ ")) and status == "Proposal":
+            proposal, mark, answer = row[at + len(status) + 5 :].rpartition("; yes — ")
+            if (
+                mark
+                and proposal.strip()
+                and decided(answer)
+                and name in row[:at] + proposal
+            ):
+                return True
+    return False
+
+
+EDIT_REFUSAL = (
+    "HE-UI-SOURCE: this change edits DESIGN.md, the source of the fonts, colours and sizes of the screens. "
+    "Use a value that DESIGN.md already holds. "
+    "Or ask the person, then record their yes in a row of Sources + coverage in a plan of this branch: "
+    "`- <item>: Proposal — <the change to DESIGN.md>; yes — user, <place of the answer>`"
+)
+
+
+def edit_refusals(root: Path, changed: set[str]) -> list[str]:
+    """The refusal of a change to DESIGN.md in a project whose token rules read it (one that lists `ui_paths`), unless a plan changed in the same branch records the person's yes; a push judges the range since the last push, so the plans are read over the whole branch."""
+    from gate_config import changed_files
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return []
+    if policy is None or not policy["ui_paths"]:
+        return []
+    point = plans.default_branch_point(root)
+    for name in sorted(changed | ((point and changed_files(root, point)) or set())):
+        path = root / name
+        if plans.is_plan_path(Path(name)) and path.is_file():
+            sections, _ = plans._parse_sections(
+                path.read_text(errors="replace"), allow_placeholders=True
+            )
+            if records_yes(sections, "DESIGN.md"):
+                return []
+    return [EDIT_REFUSAL]
 
 
 def standing_words(plan: Path) -> str:

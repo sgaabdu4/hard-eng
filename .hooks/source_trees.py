@@ -57,8 +57,7 @@ def verified(revision: str, ask: Callable[[str], bool]) -> bool:
     """Whether upstream CI passed this revision: handed over by the run that started this one, outside CI, else asked one time while `references` is kept."""
     import os
 
-    from forge import is_ci_env
-    from project_files import keep
+    from project_files import is_ci_env, keep
 
     handed = "" if is_ci_env() else os.environ.get(VERIFIED_ENV, "")
     if revision in handed.split() or keep(

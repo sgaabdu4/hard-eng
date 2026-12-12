@@ -1,14 +1,16 @@
 """The one owner of which files `linguist-generated` or `linguist-vendored` marks hide: an exact path with a folder, a fixed generator suffix, or a folder that is a byte copy of a judged package; never a catch-all."""
 
+import os
 import re
 import subprocess
 import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, git_folder, is_ci_env
 
 GENERATED_KEYS = {"linguist-generated", "linguist-vendored"}
+ONE_COMMIT = "HARD_ENG_ONE_COMMIT"
 PROOFS: dict[tuple[Path, str], str | None] = {}
 SOURCES: dict[tuple[Path, str], str] = {}
 ON_DISK: dict[tuple[Path, str], bool] = {}
@@ -125,27 +127,118 @@ def reset() -> None:
 
 
 def listed_with_blobs(root: Path) -> list[str]:
-    """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing."""
+    """The tracked and unignored untracked paths, in one `ls-files -s` call whose blob ids the derived-copy proof reuses, so the proof asks Git for no second listing. Outside Hard Eng's pre-push snapshot and a CI job, whose checkouts are fresh, `--modified` tags each tracked file that differs from the index."""
+    top = repository_top(root)
+    one_commit = pre_push_snapshot(top) or is_ci_env()
+    compare = [] if one_commit else ["--modified"]
     listed = subprocess.check_output(
         [
             *GIT_LISTING,
             "ls-files",
+            "-v",
             "-s",
             "-z",
             "--cached",
             "--others",
+            *compare,
             "--exclude-standard",
         ],
         cwd=root,
         text=True,
     )
-    top = repository_top(root)
     if root.resolve() == top:
         LISTINGS[top] = listed
         INDEXES.pop(top, None)
-    return sorted(
-        {entry.partition("\t")[2] or entry for entry in listed.split("\0")} - {""}
-    )
+    return sorted(listed_paths(listed))
+
+
+def pre_push_snapshot(top: Path) -> bool:
+    """Hard Eng's own pre-push snapshot, which names its folder in `ONE_COMMIT`: a fresh checkout of one commit whose tracked files equal the index, so the listing skips the work tree compare that would hash every racily clean file."""
+    return os.environ.get(ONE_COMMIT) == str(top)
+
+
+def listed_paths(listed: str) -> set[str]:
+    """The paths of a tagged `ls-files -v -s -z` listing: after the `? ` tag of an untracked file, else after the tab."""
+    return {
+        entry[2:] if entry[:2] == "? " else entry.partition("\t")[2]
+        for entry in listed.split("\0")
+    } - {""}
+
+
+def clean_blobs(listed: str) -> dict[str, str]:
+    """Each tracked path whose working copy Git found equal to the index, with its blob id: a lone `H` entry at stage 0; a changed, assume-unchanged, skip-worktree or unmerged path is left out."""
+    entries = [entry.partition("\t") for entry in listed.split("\0")]
+    changed = {
+        path for meta, _, path in entries if meta[:2] != "H " or meta[-2:] != " 0"
+    }
+    return {path: meta[9:-2] for meta, _, path in entries if path not in changed}
+
+
+def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:
+    """The physical line count of each file. A file that Git found equal to the index reuses the count stored for its blob id under the Git common folder; every other file is read. The store keeps only the blobs counted now. A CI job reads every file and saves nothing: its store starts empty, and a workflow step may edit tracked files."""
+    top = repository_top(root)
+    listed = LISTINGS.get(top) if root.resolve() == top else None
+    store = None
+    if listed is not None and not is_ci_env():
+        store = count_store(top)
+    blobs: dict[str, str] = {}
+    known: dict[str, str] = {}
+    if store and listed is not None:
+        blobs, known = clean_blobs(listed), stored_counts(store)
+    kept: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    for path, name in sized:
+        blob = ""
+        try:
+            blob = blobs[name]
+            stored = kept[blob] if blob in kept else known[blob]
+        except KeyError:
+            stored = ""
+        if stored:
+            lines = int(stored)
+        else:
+            lines = len(path.read_bytes().splitlines())
+            stored = str(lines)
+        if blob:
+            kept[blob] = stored
+        counts[name] = lines
+    if store and kept != known:
+        write_counts(store, kept)
+    return counts
+
+
+def count_store(top: Path) -> Path | None:
+    """The line-count record under the Git common folder, which every work tree of the repository shares; None when the top holds no Git folder."""
+    try:
+        folder = git_folder(top)
+        common = folder / "commondir"
+        if common.is_file():
+            folder = folder / common.read_text().strip()
+    except (OSError, IndexError):
+        return None
+    return folder / "hard-eng" / "line-counts" if folder.is_dir() else None
+
+
+def stored_counts(store: Path) -> dict[str, str]:
+    """The `<blob id> <lines>` pairs of the store; nothing when it is missing, is not UTF-8, holds an odd number of words or any count that is not a whole number."""
+    try:
+        words = store.read_text().split()
+    except (OSError, ValueError):
+        return {}
+    counts = words[1::2]
+    if len(words) % 2 or not all(map(str.isdecimal, counts)):
+        return {}
+    return dict(zip(words[::2], counts))
+
+
+def write_counts(store: Path, counts: dict[str, str]) -> None:
+    part = store.with_name(f"{store.name}.{os.getpid()}")
+    try:
+        store.parent.mkdir(exist_ok=True)
+        part.write_text("".join(f"{blob} {lines}\n" for blob, lines in counts.items()))
+        part.replace(store)
+    except OSError:
+        part.unlink(missing_ok=True)
 
 
 def tracked_index(top: Path) -> dict[str, str]:
@@ -160,9 +253,9 @@ def tracked_index(top: Path) -> dict[str, str]:
                 check=False,
             ).stdout.decode(errors="replace")
         INDEXES[top] = {
-            path: meta.split()[1]
+            path: meta.split()[-2]
             for meta, _, path in (entry.partition("\t") for entry in listed.split("\0"))
-            if path
+            if path and not meta.startswith("? ")
         }
     return INDEXES[top]
 

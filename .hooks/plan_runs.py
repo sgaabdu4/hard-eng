@@ -146,7 +146,7 @@ def _skipped_test_project(text: str, plan: Path) -> tuple[str, str] | None:
     from plan_controls import plan_root
 
     root = plan_root(plan)
-    named = staging_names(root) if root is not None else {}
+    named: dict[str, str] = staging_names(root) if root is not None else {}
     words = "".join(c if c.isalnum() or c in "_-" else " " for c in text).split()
     for word in words:
         if (file := named.get(word.lower())) is not None:
@@ -430,8 +430,8 @@ def cited_run_errors(path: Path, verification: str) -> list[str]:
         return []
     if kind != "Passed" or "/actions/runs/" not in text:
         return []
-    from forge import is_ci_env
     from plan_ci_run import ci_run_errors
+    from project_files import is_ci_env
     from shipping import ShippingError, git
 
     if is_ci_env():

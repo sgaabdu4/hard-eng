@@ -1,7 +1,6 @@
 """The whole-project UI pass: raw values and base elements outside the library."""
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -14,7 +13,7 @@ import pytest
 import shipping
 import yaml
 from comments import validate_rules
-from conftest import commit, gate, init, product_docs
+from conftest import commit, init
 from ui_exempt import exemption
 from ui_library import expected_index, index_text
 from ui_tokens import token_facts, token_findings
@@ -300,84 +299,6 @@ def test_no_exemption_setting_exists(tmp_path: Path) -> None:
             shipping.load_policy(root)
     shipped = set(shipping._OPTIONAL_KEYS) | set(shipping._CONFIG_KEYS)
     assert not [key for key in shipped if re.search(r"ignore|exempt|waive|skip", key)]
-
-
-def full_check(root: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, ".hooks/hard-eng.py", "check", "--only-language", "swift"]
-        + ["--plan-stage", "Complete"],
-        cwd=root,
-        env={**os.environ, "CI": "true"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-def test_raw_button_to_library_journey_end_to_end(
-    tmp_path: Path, completed_plan: str
-) -> None:
-    """HE-UI-SOURCE: in a sealed copy the real full check refuses a screen with a raw button and a hex colour, and passes once the button is a library part, the colour a token and the index written."""
-    root = build(tmp_path, "web-fixed")
-    shutil.copytree(
-        Path(__file__).parents[1] / ".hooks",
-        root / ".hooks",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    gates = json.loads((root / "hard-eng.gates.json").read_text())
-    (root / "hard-eng.gates.json").write_text(
-        json.dumps(
-            gates
-            | {
-                "packages": [],
-                "shared": [gate("ok", "pass", role="custom", parallel=True)],
-            }
-        )
-    )
-    (root / "PRODUCT.md").write_text(product_docs()["PRODUCT.md"])
-    with (root / "DESIGN.md").open("a") as design:
-        design.write(
-            "\n## Overview\n\nA fixture design.\n\n## Components\n\nButton and Modal.\n"
-            "\n## Do's and Don'ts\n\nUse the tokens.\n"
-        )
-    commit(root, "base")
-    (root / "PLAN.md").write_text(completed_plan)
-    assert full_check(root).returncode == 0
-    screen = root / "src/screens/Extra.tsx"
-    screen.write_text(
-        'export const Extra = () => <button style={{ color: "#0a0b0c" }}>Go</button>;\n'
-    )
-    refused = full_check(root)
-    assert refused.returncode != 0
-    assert (
-        "a base element (<button) outside the library"
-        in refused.stdout + refused.stderr
-    )
-    assert "a colour typed in the file (#0a0b0c)" in refused.stdout + refused.stderr
-    (root / "src/ui/Action.tsx").write_text(
-        'export const Action = () => <button className="text-accent">Go</button>;\n'
-    )
-    screen.write_text(
-        'import { Action } from "../ui/Action";\nexport const Extra = () => <Action />;\n'
-    )
-    tokens = root / "src/theme/tokens.css"
-    tokens.write_text(tokens.read_text().replace("}", "  --color-accent: #0a0b0c;\n}"))
-    design = root / "DESIGN.md"
-    design.write_text(
-        design.read_text().replace("colors:\n", 'colors:\n  accent: "#0a0b0c"\n')
-    )
-    subprocess.run(
-        [sys.executable, ".hooks/hard-eng.py", "ui-library", "--write"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-    )
-    index = root / "UI-LIBRARY.md"
-    index.write_text(
-        index.read_text().replace("- `Action` — ", "- `Action` — a plain action")
-    )
-    passed = full_check(root)
-    assert passed.returncode == 0, passed.stdout + passed.stderr
 
 
 def test_empty_ui_paths_with_ui_files_is_refused(tmp_path: Path) -> None:

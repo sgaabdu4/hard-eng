@@ -54,7 +54,7 @@ class Semgrep:
         self.unnamed = False
         self.log = "Scan Status\nScan Summary\n"
         self.code = 0
-        self.packs = {"p/python": b"rules one"}
+        self.packs = {"p/python": b"rules: [{id: one}]\n"}
         self.tool = "tool one"
         self.fetched = 0
         self.sources = SOURCES
@@ -329,7 +329,7 @@ def test_a_changed_rule_set_scans_every_file(
 ) -> None:
     assert not semgrep.run(runner)
     if change == "registry pack":
-        semgrep.packs["p/python"] = b"rules two"
+        semgrep.packs["p/python"] = b"rules: [{id: two}]\n"
     else:
         (runner.ROOT / "rules.yml").write_text("rules: [one]\n")
     assert not semgrep.run(runner)
@@ -387,7 +387,7 @@ def test_rules_that_change_during_the_scan_record_nothing(
 ) -> None:
     def moving(name: str, _version: str) -> bytes:
         semgrep.fetched += 1
-        return semgrep.packs[name] + str(semgrep.fetched).encode()
+        return f"rules: [{{id: {name}-{semgrep.fetched}}}]\n".encode()
 
     import gate_cache
 
@@ -677,3 +677,268 @@ def test_a_run_that_failed_with_a_clean_report_for_another_reason_records_nothin
     semgrep.log, semgrep.code = "Scan Status\nScan Summary\n", 0
     assert not semgrep.run(runner)
     assert semgrep.excluded() == []
+
+
+def past_the_exclude_limit(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Forty more sources that pass in a first scan and forty notes that it does not scan, then a byte limit that the excludes and an include for each note pass, but a short include list does not."""
+    import gate_cache
+
+    more = {f"d{number:02}.py": f"D = {number:02}\n" for number in range(40)}
+    notes = {f"n{number:02}.md": "Note\n" for number in range(40)}
+    for name, text in (more | notes).items():
+        (runner.ROOT / name).write_text(text)
+    semgrep.sources = {**SOURCES, **more}
+    assert not semgrep.run(runner)
+    monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", 300)
+
+
+def scans_every_file_after_an_edit(runner: ModuleType, semgrep: Semgrep) -> None:
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert not any(part.startswith("--include") for part in semgrep.scans[-1])
+    assert semgrep.excluded() == []
+
+
+def test_past_the_exclude_limit_the_scan_names_only_files_not_yet_passed(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    (runner.ROOT / "x[1].py").write_text("X = 1\n")
+    assert not semgrep.run(runner)
+    included = [part for part in semgrep.scans[-1] if part.startswith("--include")]
+    assert sorted(included) == [
+        "--include=/a.py",
+        "--include=/b.py",
+        "--include=/x\\[1\\].py",
+    ]
+    assert semgrep.excluded() == []
+    printed = capsys.readouterr().out
+    assert "Semgrep cache: 41 of 88 listed files passed before" in printed
+    assert "44 more were offered before and not scanned" in printed
+    assert "this scan names only the other 3" in printed
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+
+
+def test_past_the_exclude_limit_a_changed_ignore_file_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / ".semgrepignore").write_text("n00.md\n")
+    scans_every_file_after_an_edit(runner, semgrep)
+
+
+def test_past_the_exclude_limit_a_listed_name_that_is_no_file_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / "gone.py").write_text("G = 1\n")
+    subprocess.run(["git", "add", "gone.py"], cwd=runner.ROOT, check=True)
+    (runner.ROOT / "gone.py").unlink()
+    scans_every_file_after_an_edit(runner, semgrep)
+
+
+@pytest.mark.parametrize("option", ["--include=*.py", "--no-git-ignore"])
+def test_past_the_exclude_limit_a_scan_with_its_own_include_or_unlisted_reach_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch, option: str
+) -> None:
+    gate: Gate = {**SECURITY, "command": [*SCAN[:2], option, *SCAN[2:]]}
+    group: Group = {"path": ".", "checks": [gate]}
+
+    def run() -> bool:
+        return runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
+
+    import gate_cache
+
+    more = {f"d{number:02}.py": f"D = {number:02}\n" for number in range(40)}
+    for name, text in more.items():
+        (runner.ROOT / name).write_text(text)
+    semgrep.sources = {**SOURCES, **more}
+    assert not run()
+    monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", 300)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not run()
+    included = [part for part in semgrep.scans[-1] if part.startswith("--include")]
+    assert included == [option][: option.startswith("--include")]
+    assert semgrep.excluded() == []
+
+
+def test_a_kept_store_folder_holds_one_folder_per_repository(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    import subprocess
+
+    import gate_cache
+
+    kept = tmp_path_factory.mktemp("kept")
+    monkeypatch.setenv("HARD_ENG_GATE_STORE", str(kept))
+
+    def origin(root: Path, url: str) -> None:
+        subprocess.run(["git", "remote", "remove", "origin"], cwd=root, check=False)
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=root, check=True)
+
+    origin(runner.ROOT, "https://github.com/owner/project.git")
+    assert not semgrep.run(runner)
+    assert not store(runner.ROOT).exists()
+    assert gate_cache.store(runner.ROOT).parent.parent == kept
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 1
+    other = tmp_path_factory.mktemp("other")
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    origin(other, "https://x-access-token:secret@github.com/owner/project.git/")
+    assert gate_cache.store(other) == gate_cache.store(runner.ROOT)
+    origin(other, "https://github.com/owner/other.git")
+    assert gate_cache.store(other).parent.parent == kept
+    assert gate_cache.store(other) != gate_cache.store(runner.ROOT)
+    subprocess.run(["git", "remote", "remove", "origin"], cwd=other, check=True)
+    assert gate_cache.store(other) == store(other)
+
+
+def test_one_pack_served_as_yaml_or_as_json_gives_one_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_cache
+
+    rule = {"id": "no-eval", "languages": ["python"], "pattern": "eval(...)"}
+    bodies = [
+        b"rules:\n- id: no-eval\n  languages:\n  - python\n  pattern: eval(...)\n",
+        json.dumps({"rules": [rule], "missed": 923}).encode(),
+        json.dumps({"rules": [{**rule, "pattern": "exec(...)"}]}).encode(),
+    ]
+    keys = []
+    for body in bodies:
+
+        def served(_name: str, _version: str, body: bytes = body) -> bytes:
+            return body
+
+        monkeypatch.setattr(gate_cache, "registry_pack", served)
+        keys.append(gate_cache.rule_material(["--config", "p/python"], tmp_path, "1"))
+    assert keys[0] == keys[1] != keys[2]
+
+
+@pytest.mark.parametrize("change", ["ignore file", "included ignore file"])
+def test_a_changed_ignore_file_in_the_package_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, change: str
+) -> None:
+    (runner.ROOT / ".semgrepignore").write_text(":include more-ignores\n")
+    (runner.ROOT / "more-ignores").write_text("")
+    assert not semgrep.run(runner)
+    if change == "ignore file":
+        (runner.ROOT / ".semgrepignore").write_text(":include more-ignores\nb.py\n")
+    else:
+        (runner.ROOT / "more-ignores").write_text("b.py\n")
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_a_time_out_retry_after_an_include_cut_names_only_the_late_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    (runner.ROOT / "e.py").write_text("E = 1\n")
+    semgrep.sources = {**semgrep.sources, "e.py": "E = 1\n"}
+    semgrep.late = {"a.py"}
+    semgrep.run(runner)
+    first, retry = semgrep.scans[1:3]
+    assert "--include=/e.py" in first
+    assert [part for part in retry if part.startswith("--include")] == [
+        "--include=/a.py"
+    ]
+
+
+def scans_in_two_runs(runner: ModuleType, semgrep: Semgrep, command: list[str]) -> int:
+    gate: Gate = {**SECURITY, "command": command}
+    group: Group = {"path": ".", "checks": [gate]}
+    for _ in range(2):
+        assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
+    return len(semgrep.scans)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        [*SCAN[:2], "--no-git-ignore", *SCAN[2:]],
+        [SCAN[0], "--no-git-ignore", *SCAN[2:]],
+        [*SCAN[:-1], "../outside"],
+    ],
+    ids=["ignored-files", "no-scan-word-ignored-files", "outside-target"],
+)
+def test_a_scan_that_reads_files_git_does_not_list_is_never_skipped(
+    runner: ModuleType, semgrep: Semgrep, command: list[str]
+) -> None:
+    assert scans_in_two_runs(runner, semgrep, command) == 2
+
+
+def test_a_scan_with_no_scan_word_that_reads_only_listed_files_reuses_its_pass(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    assert scans_in_two_runs(runner, semgrep, [SCAN[0], *SCAN[2:]]) == 1
+
+
+def test_a_config_given_with_its_short_flag_is_a_rule_source_not_a_target(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    command = [part if part != "--config" else "-f" for part in SCAN]
+    assert scans_in_two_runs(runner, semgrep, command) == 1
+
+
+def test_past_the_exclude_limit_the_include_list_counts_bytes_not_characters(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    past_the_exclude_limit(runner, semgrep, monkeypatch)
+    folder = runner.ROOT / ("é" * 100) / ("é" * 100)
+    folder.mkdir(parents=True)
+    (folder / "e.py").write_text("E = 1\n")
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert not any(part.startswith("--include") for part in semgrep.scans[-1])
+
+
+def test_the_exclude_list_limit_counts_bytes_not_characters(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_cache
+
+    wide = {f"{'é' * 60}{number}.py": f"W = {number}\n" for number in range(3)}
+    for name, text in wide.items():
+        (runner.ROOT / name).write_text(text)
+    semgrep.sources = {**SOURCES, **wide}
+    assert not semgrep.run(runner)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    excludes = [part for part in semgrep.scans[-1] if part.startswith("--exclude=/")]
+    characters = sum(len(part) + 1 for part in excludes)
+    assert characters < sum(len(part.encode()) + 1 for part in excludes)
+    monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", characters)
+    (runner.ROOT / "a.py").write_text("A = 3\n")
+    assert not semgrep.run(runner)
+    last = [part for part in semgrep.scans[-1] if part.startswith("--exclude=/")]
+    assert sum(len(part.encode()) + 1 for part in last) <= characters
+
+
+def test_an_include_line_in_a_git_ignore_file_is_a_pattern_not_a_named_file(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    (runner.ROOT / ".gitignore").write_text(":include notes\n")
+    (runner.ROOT / "notes").write_text("one\n")
+    semgrep.sources = {**SOURCES, "notes": "one\n"}
+    assert not semgrep.run(runner)
+    (runner.ROOT / "notes").write_text("two\n")
+    semgrep.sources = {**SOURCES, "notes": "two\n"}
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert semgrep.excluded() == ["--exclude=/c.py"]

@@ -36,10 +36,9 @@ from dart_boundaries import (
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
-from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
-from project_files import KEPT, keeping, problem_note, stop_keeping
+from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
 from python_setup import (
     leave_out_tests,
     require_import_contract,
@@ -426,23 +425,6 @@ def prepared_command(
     return command
 
 
-def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
-    """A gate that the stop killed left no complete log to judge."""
-    from process_group import stopped_note
-    from reports import validate_scanner_log
-
-    if not stopped_note(code):
-        validate_scanner_log(scanner, log)
-
-
-def complete_log(log: TextIO) -> bool:
-    try:
-        judge_scanner_log("semgrep", log, 0)
-    except ValueError:
-        return False
-    return True
-
-
 def run_settled(
     owner: tuple[Group, Gate],
     command: list[str],
@@ -450,9 +432,11 @@ def run_settled(
     timeout: float,
     streams: tuple[IO[str] | None, TextIO],
     report_path: Path | None,
+    uncut: list[str],
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
+    """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file added to the command before the gate store cut it, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
     from hot_paths import semgrep_retry_command
+    from process_group import complete_log
     from semgrep_report import SCANS, merge_retry, timed_out
 
     result = run_projects(*owner, command, directory, timeout, *streams)
@@ -473,7 +457,7 @@ def run_settled(
         streams[1].truncate()
         first = report_path.read_text()
         report_path.unlink()
-        retry = semgrep_retry_command(command, left, directory)
+        retry = semgrep_retry_command(uncut, left, directory)
         try:
             result = run_projects(*owner, retry, directory, timeout, *streams)
         except BaseException:
@@ -509,6 +493,7 @@ def run_limited_gate(
                 f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s"
             )
             return False
+        from process_group import judge_scanner_log, parallel_hint, stopped_note
         from reports import (
             SCANNERS,
             dart_test_failure,
@@ -538,6 +523,7 @@ def run_limited_gate(
         command, coverage_path = shard_command(
             group, gate, command, coverage_path, timeout
         )
+        uncut = command
         if gate_config.cached_role(gate):
             from gate_cache import cached_command
 
@@ -572,6 +558,7 @@ def run_limited_gate(
                         timeout,
                         (output if capture else log, log),
                         report_path if scanner == "semgrep" and not capture else None,
+                        uncut,
                     )
             finally:
                 summary = dart_test_failure(result, tests, kind, report_path)
@@ -584,12 +571,19 @@ def run_limited_gate(
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
         shard_reports(group, gate)
-        unfixed = False
-        if scanner and report_path is not None:
-            report_args = (gate, report_path, command, directory, timeout)
-            unfixed = scanner_result(result.returncode, scanner, *report_args)
-        from process_group import parallel_hint, stopped_note
-
+        unfixed = bool(
+            scanner
+            and report_path is not None
+            and scanner_result(
+                result.returncode,
+                scanner,
+                gate,
+                report_path,
+                command,
+                directory,
+                timeout,
+            )
+        )
         if result.returncode == 0 and coverage_path is not None:
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
@@ -784,7 +778,7 @@ def check(
         failed |= verify_plan and change_size.plan_skips(
             ROOT, base, groups, int(started)
         )
-        failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
+        failed |= not quick and ci_duties(ROOT, base)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:

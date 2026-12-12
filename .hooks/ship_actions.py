@@ -18,6 +18,7 @@ from xml.parsers.expat import ExpatError
 
 from challenge import known, shipping_note
 from gate_config import Group
+from generated_marks import ONE_COMMIT
 from merge_landing import (
     SENT,
     authorize_merge,
@@ -76,7 +77,7 @@ def remote_base(root: Path, branch: str | None) -> str | None:
     same_remote = bool(branch) and (
         git(root, "remote", "get-url", "origin").strip() == push_url
     )
-    advertised = (
+    advertised: list[str] = (
         git(root, "ls-remote", "--heads", "origin", reference).split()
         if same_remote
         else []
@@ -375,6 +376,7 @@ def snapshot(
                 [str(checkout.resolve()), str(root.resolve())]
             )
             environment[PUSH_REF] = ref
+            environment[ONE_COMMIT] = str(checkout.resolve())
             dart_cache = str(Path(temporary) / "dart-cache")
             environment[DART_CACHE] = dart_cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
@@ -522,7 +524,7 @@ def push_checks(
     passed: bool,
     target: str | None = None,
 ) -> int:
-    """The checks of one pushed revision; CI runs the full check and the mutation report when the base leaves them there, so only the commit secret scan stays."""
+    """The checks of one pushed revision; CI runs the full check when the base leaves it there, so only the commit secret scan stays."""
     if ci:
         scan = ["check", "--commit-secrets", *(["--base", base] if base else [])]
         named = {PUSH_TARGET: target} if target and target != base else {}

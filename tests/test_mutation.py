@@ -649,152 +649,20 @@ def test_a_missing_dart_mutation_tool_is_activated_once(
     assert [c for c in calls if "activate" in c] == [calls[1]]
 
 
-def ci_groups() -> list[Group]:
-    """A package `split` whose pytest gate runs in two shards, and a package `whole` whose tests run in one job."""
-    pytest_report = {"type": "python-tests", "path": "report.xml"}
-    split: Group = {
-        "path": "split",
-        "checks": [
-            {
-                "name": "tests",
-                "role": "tests",
-                "command": ["pytest"],
-                "report": pytest_report,
-                "shards": 2,
-            },
-            {"name": "lint", "role": "lint", "command": ["ruff"]},
-        ],
-    }
-    whole: Group = {
-        "path": "whole",
-        "checks": [{"name": "tests", "role": "tests", "command": ["pytest"]}],
-    }
-    return [split, whole]
-
-
-def ci_policy(
-    monkeypatch: pytest.MonkeyPatch, policy: dict[str, float | str] | None = None
+@pytest.mark.parametrize(
+    ("owned", "edits", "fails"),
+    [(True, False, False), (True, True, True), (False, True, False)],
+    ids=["gates-pass", "gate-edits", "local-base"],
+)
+def test_the_ci_job_runs_no_mutation_report(
+    monkeypatch: pytest.MonkeyPatch, owned: bool, edits: bool, fails: bool
 ) -> None:
-    """In CI, with a base policy of "ci", a 600 s job and a 120 s mutation limit unless `policy` changes them."""
     import process_group
-    from conftest import default_policy
-
-    held = {**default_policy(), "pre_push_checks": "ci", "ci_seconds": 600.0}
-    held |= policy or {}
-
-    def policy_at(_root: Path, _base: str) -> dict[str, object]:
-        return dict(held)
 
     monkeypatch.setenv("CI", "true")
-    monkeypatch.setattr(process_group, "policy_at", policy_at)
-
-
-def ci_run(
-    monkeypatch: pytest.MonkeyPatch,
-    shard: str | None,
-    elapsed: float = 0.0,
-    policy: dict[str, float | str] | None = None,
-) -> list[tuple[set[str], float]]:
-    """The packages and time limit of each mutation report that a CI check job of this shard prints."""
-    import shards
-
-    ci_policy(monkeypatch, policy)
-    calls: list[tuple[set[str], float]] = []
-
-    def report(
-        _root: Path, _base: str, seconds: float, _production: object, packages: set[str]
-    ) -> int:
-        calls.append((set(packages), seconds))
-        return 0
-
-    monkeypatch.setattr(mutation, "report", report)
-    groups = ci_groups() if shard is None else shards.shard_groups(ci_groups(), shard)
-    mutation.ci_report(
-        Path(), "b" * 40, groups, time.monotonic() - elapsed, lambda *_: set()
-    )
-    return calls
-
-
-def test_the_ci_jobs_print_the_mutation_report_once_for_each_package(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    layout = {
-        shard: ci_run(monkeypatch, shard) for shard in ("rest", "1", "2", "merge")
-    }
-    assert layout == {
-        "rest": [({"whole"}, 120.0)],
-        "1": [({"split"}, 120.0)],
-        "2": [],
-        "merge": [],
-    }
-    assert ci_run(monkeypatch, None) == [({"split", "whole"}, 120.0)]
-
-
-@pytest.mark.parametrize(
-    "policy",
-    [{"pre_push_checks": "local"}, {"pre_push_mutation_seconds": 0.0}],
-    ids=["local", "off"],
-)
-def test_the_ci_job_prints_no_mutation_report_unless_the_base_leaves_checks_to_ci(
-    monkeypatch: pytest.MonkeyPatch, policy: dict[str, float | str]
-) -> None:
-    assert ci_run(monkeypatch, "rest", policy=policy) == []
-
-
-def test_a_local_check_prints_no_ci_mutation_report(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = Mock()
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(mutation, "report", calls)
-    mutation.ci_report(Path(), "b" * 40, ci_groups(), time.monotonic(), Mock())
-    calls.assert_not_called()
-
-
-def test_the_ci_mutation_report_stops_before_the_job_time_limit(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    ((packages, seconds),) = ci_run(monkeypatch, "rest", elapsed=400.0)
-    assert packages == {"whole"}
-    assert seconds == pytest.approx(80.0, abs=1.0)
-    assert ci_run(monkeypatch, "rest", elapsed=500.0) == []
-    assert "too little of the CI job time is left" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize(
-    ("owned", "edits", "failed", "fails", "reports"),
-    [
-        (True, False, False, False, True),
-        (True, True, False, True, False),
-        (True, False, True, False, False),
-        (False, True, False, False, False),
-    ],
-    ids=["gates-pass", "gate-edits", "gates-fail", "local-base"],
-)
-def test_the_ci_job_prints_the_report_only_after_its_gates_pass_and_edit_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-    owned: bool,
-    edits: bool,
-    failed: bool,
-    fails: bool,
-    reports: bool,
-) -> None:
-    import process_group
-
     monkeypatch.setattr(process_group, "ci_owns_checks", Mock(return_value=owned))
     monkeypatch.setattr(process_group, "report_gate_edits", Mock(return_value=edits))
-    printed = Mock()
-    monkeypatch.setattr(mutation, "ci_report", printed)
-    groups = ci_groups()
-    assert process_group.ci_duties(Path(), "b" * 40, groups, failed, Mock()) is fails
-    assert printed.called is reports
-
-
-def test_a_failing_ci_mutation_report_never_fails_the_job(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    ci_policy(monkeypatch)
-    failing = Mock(side_effect=subprocess.CalledProcessError(128, ["git", "diff"]))
-    monkeypatch.setattr(mutation, "report", failing)
-    mutation.ci_report(Path(), "b" * 40, ci_groups(), time.monotonic(), Mock())
-    assert "Mutation testing could not run" in capsys.readouterr().out
+    report = Mock(return_value=0)
+    monkeypatch.setattr(mutation, "report", report)
+    assert process_group.ci_duties(Path(), "b" * 40) is fails
+    report.assert_not_called()

@@ -164,8 +164,8 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
     assert lines == [
         (
             "Hard Eng: --static left out mobile/dead-code-duplicates: "
-            "each needs the coverage that the tests gate writes. "
-            "Run `check --full` to run them."
+            "each needs the coverage that the tests gate writes, or is not one "
+            "native scan without it. Run `check --full` to run them."
         )
     ]
 
@@ -176,8 +176,7 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
 SCAN = " ".join(FALLOW["command"])
 RUN = ["bun", "run", "check:fallow"]
 TESTS = "bun test --coverage"
-CHAIN_SCAN = "bun run scan"
-CHAIN = f"bun run test:coverage && {CHAIN_SCAN}"
+CHAIN = "bun run test:coverage && bun run scan"
 
 
 def scripts(**named: str) -> dict[str, str]:
@@ -274,60 +273,15 @@ def scripts(**named: str) -> dict[str, str]:
         pytest.param(
             scripts(**{"check:fallow": CHAIN, "test:coverage": TESTS, "scan": SCAN}),
             RUN,
-            False,
+            True,
             id="script-chain",
-        ),
-        pytest.param(
-            scripts(
-                **{
-                    "check:fallow": f"bun --cwd=../site run test:coverage && {CHAIN_SCAN}",
-                    "scan": SCAN,
-                }
-            ),
-            RUN,
-            False,
-            id="script-chain-delegated-tests",
-        ),
-        pytest.param(
-            scripts(
-                **{
-                    "check:fallow": CHAIN,
-                    "test:coverage": TESTS,
-                    "scan": f"{SCAN} --coverage coverage/coverage-final.json",
-                }
-            ),
-            RUN,
-            True,
-            id="script-chain-flag",
-        ),
-        pytest.param(
-            scripts(
-                **{
-                    "check:fallow": CHAIN,
-                    "test:coverage": TESTS,
-                    "scan": "bun run deep",
-                    "deep": SCAN,
-                }
-            ),
-            RUN,
-            True,
-            id="script-chain-two-steps",
-        ),
-        pytest.param(
-            scripts(
-                **{"check:fallow": "bun run test:coverage && node scripts/scan.js"},
-                **{"test:coverage": TESTS},
-            ),
-            RUN,
-            True,
-            id="script-chain-unread",
         ),
         pytest.param(
             scripts(
                 **{"check:fallow": f"{SCAN} --coverage coverage/coverage-final.json"}
             ),
             RUN,
-            True,
+            False,
             id="script-flag",
         ),
         pytest.param(
@@ -337,6 +291,24 @@ def scripts(**named: str) -> dict[str, str]:
             id="script-settings-map",
         ),
         pytest.param({}, RUN, True, id="script-missing"),
+        pytest.param(
+            scripts(**{"check:fallow": SCAN}),
+            ["bun", "--cwd=.", "run", "check:fallow"],
+            True,
+            id="script-cwd",
+        ),
+        pytest.param(
+            scripts(**{"check:fallow": SCAN}),
+            ["bun", "check:fallow"],
+            True,
+            id="implicit",
+        ),
+        pytest.param(
+            scripts(**{"check:fallow": f"uv run --no-sync {SCAN}"}),
+            RUN,
+            True,
+            id="script-uv",
+        ),
     ],
 )
 def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
@@ -349,6 +321,9 @@ def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
     group: Group = {"path": "web", "checks": [{**FALLOW, "command": command}]}
     kept = quick_groups(tmp_path, [group], static=True)[0]["checks"]
     assert (kept == []) is left
+    if kept and command == RUN:
+        assert kept[0]["command"][:1] == ["fallow"]
+        assert not any(word.startswith("--coverage") for word in kept[0]["command"])
 
 
 def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(

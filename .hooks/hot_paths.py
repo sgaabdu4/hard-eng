@@ -36,6 +36,11 @@ EXCLUDED_ITEMS = re.compile(r"^( +)exclude:\n( +)(?=- )", re.MULTILINE)
 RULE_CLOCK = "0"
 
 
+def glob_literal(path: str) -> str:
+    """The path as a Semgrep pattern that matches only itself."""
+    return GLOB_SPECIAL.sub(r"\\\g<0>", path)
+
+
 def findings(root: Path, targets: list[str], timeout: float) -> list[dict[str, object]]:
     command = managed_command(
         ["semgrep", "scan", "--config", rules_skipping([], root), "--metrics=off"]
@@ -271,29 +276,37 @@ def present_in(directory: Path, reach: Reach) -> Present:
 
 def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present | None:
     """What the scan holds, or None when every rule must stay: it scans ignored files, reaches outside the folder, names a target that Git does not list, or a symlink or nested repository sits in range."""
-    if reach.mixed:
-        return None
-    found = _semgrep_scan_args(command, directory)
-    base = directory.resolve()
-    if found.no_git_ignore or any(
-        not (base / target).resolve().is_relative_to(base) for target in found.targets
-    ):
-        return None
-    if names_unlisted(found.targets, reach):
+    if reach.mixed or reads_unlisted(directory, reach.names, command):
         return None
     return present_in(directory, reach)
 
 
-def names_unlisted(targets: list[str], reach: Reach) -> bool:
+def reads_unlisted(directory: Path, names: list[str], command: list[str]) -> bool:
+    """Whether the scan may read a file that Git does not list in the folder: its Semgrep call is not found, it scans ignored files, reaches outside the folder or names a target that Git does not list."""
+    start = gate_schedule.semgrep_args_start(command)
+    found = _semgrep_args(command[start:] if start else [], directory)
+    base = directory.resolve()
+    return (
+        not start
+        or found.no_git_ignore
+        or any(
+            not (base / target).resolve().is_relative_to(base)
+            for target in found.targets
+        )
+        or names_unlisted(found.targets, names)
+    )
+
+
+def names_unlisted(targets: list[str], names: list[str]) -> bool:
     """Whether the scan names a target that Git does not list, such as an ignored file."""
     named = [os.path.normpath(target) for target in targets]
     if all(target == "." for target in named):
         return False
-    listed = set(reach.names)
+    listed = set(names)
     return any(
         target != "."
         and target not in listed
-        and not any(name.startswith(f"{target}/") for name in reach.names)
+        and not any(name.startswith(f"{target}/") for name in names)
         for target in named
     )
 
@@ -486,6 +499,7 @@ SEMGREP_VALUE_OPTIONS = frozenset(
     {
         "--config",
         "-c",
+        "-f",
         "--jobs",
         "-j",
         "--output",
@@ -582,13 +596,16 @@ def _parse_max_target_bytes(value: str) -> float | None:
 
 def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
     start = _semgrep_scan_index(command)
+    return _semgrep_args(command[start + 1 :] if start else [], directory)
+
+
+def _semgrep_args(args: list[str], directory: Path) -> _SemgrepArgs:
     configs: set[str] = set()
     targets: list[str] = []
     excluded_rules: set[str] = set()
     narrowed = False
     max_target_bytes: float | None = float(SEMGREP_DEFAULT_MAX_TARGET_BYTES)
     no_git_ignore = False
-    args = command[start + 1 :] if start else []
     index = 0
     while index < len(args):
         part = args[index]
@@ -608,7 +625,7 @@ def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
         )
         value = args[index + 1] if take_next else value
         index += 2 if take_next else 1
-        if flag in {"--config", "-c"}:
+        if flag in {"--config", "-c", "-f"}:
             configs.add(_normalize_semgrep_config(value, directory))
         elif flag == "--exclude-rule":
             excluded_rules.add(value)
@@ -805,8 +822,8 @@ def _exclude_options(
 ) -> list[str]:
     options: list[str] = []
     for child, suffixes in cuts.items():
-        folder = GLOB_SPECIAL.sub(
-            r"\\\g<0>", prefix + child.relative_to(base).as_posix().rstrip("/") + "/"
+        folder = glob_literal(
+            prefix + child.relative_to(base).as_posix().rstrip("/") + "/"
         )
         if suffixes is None:
             options.append(f"--exclude=/{folder}")
@@ -831,7 +848,7 @@ def _semgrep_child_excludes(
         return []
     base = directory.resolve()
     parent = _semgrep_scan_args(gate["command"], base)
-    if names_unlisted(parent.targets, reach):
+    if names_unlisted(parent.targets, reach.names):
         return []
     found = _covered_semgrep_children(root, base, parent, every)
     if not found:
@@ -886,10 +903,7 @@ def semgrep_retry_command(
             prefixes[target.parent] = show_prefix(target.parent)
         if (prefix := prefixes[target.parent]) is None:
             return command
-        includes.append(
-            "--include=/"
-            + GLOB_SPECIAL.sub(lambda found: "\\" + found[0], prefix + target.name)
-        )
+        includes.append("--include=/" + glob_literal(prefix + target.name))
     return [*command[:start], *includes, *command[start:]]
 
 
@@ -921,9 +935,7 @@ def semgrep_options(
         names = reach.names
         unowned = unowned_paths(names, generated_sources(directory, names))
         prefix = git_prefix(directory)
-        skipped = [
-            "/" + GLOB_SPECIAL.sub(r"\\\g<0>", prefix + name) for name in unowned
-        ]
+        skipped = ["/" + glob_literal(prefix + name) for name in unowned]
         installed_list = installed_paths(root)
         child_excludes = _semgrep_child_excludes(
             root, directory, gate, reach, installed_list, prefix, every, selected

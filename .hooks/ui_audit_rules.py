@@ -1,4 +1,4 @@
-"""Static UX audit rules: duplicate sibling React keys and DESIGN.md fontWeight token parity."""
+"""Static UX audit rules: duplicate sibling React keys, DESIGN.md fontWeight token parity, and the font families and faint text of page code against DESIGN.md."""
 
 import re
 from dataclasses import dataclass
@@ -589,7 +589,7 @@ def design_weight_findings(
     return seen
 
 
-def audit_findings(
+def weight_findings(
     root: Path,
     candidates: dict[str, list[tuple[int, str]]],
     css_entries: list[str] | None,
@@ -627,3 +627,352 @@ def audit_findings(
         for package in sorted(packages)
         for hit in design_weight_findings(root, package, css_entries, changed)
     ]
+
+
+GENERIC = frozenset(
+    (
+        "serif",
+        "sansserif",
+        "monospace",
+        "cursive",
+        "fantasy",
+        "systemui",
+        "uiserif",
+        "uisansserif",
+        "uimonospace",
+        "uirounded",
+        "emoji",
+        "math",
+        "fangsong",
+        "applesystem",
+        "blinkmacsystemfont",
+        "revertlayer",
+        "initial",
+        "inherit",
+        "unset",
+        "revert",
+    )
+)
+CSS_FAMILY = re.compile(
+    r"""(?<![\w-])font-family\s*:\s*([^;{}"'<>\n]+|"[^"\n]*"|'[^'\n]*'[^;{}"'<>\n]*)"""
+)
+SCRIPT_FAMILY = re.compile(r"""\b["']?fontFamily["']?\s*:\s*(['"`])([^'"`\n]+)\1""")
+NEXT_FONT = re.compile(
+    r"""import\s*\{([^}]*)\}\s*from\s*['"]next/font/google['"]""", re.DOTALL
+)
+ARBITRARY_FONT = re.compile(r"(?<![\w-])font-\[([^\]\s]+)\]")
+GOOGLE_FONT = re.compile(r"\bGoogleFonts\.(\w+)\(")
+GOOGLE_NAMED = re.compile(r"""\bGoogleFonts\.getFont\(\s*['"]([^'"]+)['"]""")
+GOOGLE_SETTINGS = frozenset(
+    ("config", "asMap", "pendingFonts", "getFont", "getTextTheme", "families")
+)
+CAMEL_WORDS = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+FAINT_TEXT = re.compile(
+    r"(?<![\w/-])text-([a-z][a-z0-9-]*)/(\d+(?:\.\d+)?|\[\d*\.?\d+%?\])(?![\w%.-])"
+)
+FAINT_MARK = re.compile(r"text-[a-z][\w-]*/[\d\[]")
+TEXT_SIZES = frozenset(("xs", "sm", "base", "lg", "xl"))
+SMALL_TEXT = frozenset(("text-xs", "text-sm", "text-base"))
+CLASS_WORD = re.compile(r"[\w:/.\[\]%-]+")
+STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n])*)\1""")
+HTML_COMMENT = re.compile(r"<!--[\s\S]*?-->")
+JOIN_BREAK = re.compile(r"[<>?]|\s:\s|\w\s*=(?!=)")
+WAY_OUT = (
+    "Use a font or colour that DESIGN.md already holds, or ask the person "
+    "and record their yes in a plan row first (a DESIGN.md change)"
+)
+
+
+@dataclass(frozen=True)
+class Design:
+    families: frozenset[str]
+    colours: dict[str, str]
+
+
+def read_design(text: str | None) -> Design | None:
+    """The font families and solid colours of the DESIGN.md front matter, read line by line so that a quick check needs no YAML parser."""
+    from ui_tokens import FRONT_MATTER, colours_in, first_family, plain_name
+
+    front = FRONT_MATTER.match(text or "")
+    if not front:
+        return None
+    families: set[str] = set()
+    colours: dict[str, str] = {}
+    group = ""
+    for line in front[1].splitlines():
+        key, colon, value = line.strip().partition(":")
+        key, value = key.strip("\"'"), value.strip()
+        if not colon or key.startswith("#"):
+            continue
+        if line[:1] not in (" ", "\t"):
+            group = key
+        elif key == "fontFamily" and value:
+            families |= {
+                name_key(first_family(part))
+                for part in value.partition(" #")[0].strip("\"'").split(",")
+            }
+        elif group == "colors" and value:
+            solid = [
+                hue
+                for hue in colours_in(value.partition(" #")[0])
+                if hue.endswith("ff")
+            ]
+            if solid:
+                colours[plain_name(key)] = solid[0][:6]
+    return Design(frozenset(families - GENERIC), colours)
+
+
+def is_icon_font(family: str) -> bool:
+    lower = family.lower()
+    return "icon" in lower or "symbols" in lower or "awesome" in lower
+
+
+def name_key(name: str) -> str:
+    """A family name as the letters and digits of it, of every script."""
+    return "".join(char for char in name.lower() if char.isalnum())
+
+
+def luminance(colour: tuple[float, ...]) -> float:
+    def channel(value: float) -> float:
+        value /= 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = (channel(value) for value in colour)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def rgb(colour: str) -> tuple[float, ...]:
+    return tuple(float(int(colour[at : at + 2], 16)) for at in (0, 2, 4))
+
+
+def contrast(text: str, background: str, alpha: float) -> float:
+    ground = rgb(background)
+    blended = tuple(
+        value * alpha + under * (1 - alpha) for value, under in zip(rgb(text), ground)
+    )
+    light, dark = sorted((luminance(blended), luminance(ground)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def line_of(text: str, at: int) -> int:
+    return text.count("\n", 0, at) + 1
+
+
+def blanked(text: str) -> str:
+    """The text with each comment cut out and its line breaks kept, so a line number stays true."""
+    from ui_exempt import COMMENT
+
+    return HTML_COMMENT.sub(
+        lambda hit: "\n" * hit[0].count("\n"),
+        COMMENT.sub(lambda hit: hit["string"] or "\n" * hit[0].count("\n"), text),
+    )
+
+
+def family_hits(code: str) -> list[tuple[int, str]]:
+    from ui_tokens import first_family
+
+    found = [
+        (line_of(code, hit.start()), first_family(hit[1].partition("!")[0]))
+        for hit in CSS_FAMILY.finditer(code)
+    ]
+    found += [
+        (line_of(code, hit.start()), first_family(hit[2]))
+        for hit in SCRIPT_FAMILY.finditer(code)
+        if "${" not in hit[2]
+    ]
+    for hit in NEXT_FONT.finditer(code):
+        for part in hit[1].split(","):
+            name = part.strip().split(" as ")[0].strip()
+            if name and not name.startswith("type "):
+                found.append((line_of(code, hit.start()), name.replace("_", " ")))
+    for hit in ARBITRARY_FONT.finditer(code):
+        value = hit[1].removeprefix("family-name:")
+        if (
+            ":" not in value
+            and not value.isdigit()
+            and not value.startswith(("var(", "theme("))
+        ):
+            found.append(
+                (line_of(code, hit.start()), first_family(value.replace("_", " ")))
+            )
+    for hit in GOOGLE_FONT.finditer(code):
+        name = hit[1].removesuffix("TextTheme")
+        if hit[1] not in GOOGLE_SETTINGS:
+            words = CAMEL_WORDS.split(name)
+            found.append(
+                (line_of(code, hit.start()), " ".join(w.capitalize() for w in words))
+            )
+    found += [
+        (line_of(code, hit.start()), hit[1]) for hit in GOOGLE_NAMED.finditer(code)
+    ]
+    return found
+
+
+def font_findings(
+    name: str, code: str, design: Design, lines: set[int] | None
+) -> list[str]:
+    return [
+        f"{name}:{number}: font family {family} is not in DESIGN.md. {WAY_OUT}"
+        for number, family in family_hits(code)
+        if (lines is None or number in lines)
+        and family
+        and not family.startswith(("var(", "env(", "theme(", "$"))
+        and not is_icon_font(family)
+        and (key := name_key(family)) not in GENERIC
+        and key not in design.families
+    ]
+
+
+def class_list(line: str, at: int) -> str:
+    """The quoted text of the line that holds the position, with the quotes of the same call (`cn("a", "b")`); outside a quote (an `@apply` line) the whole line."""
+    found = list(STRING.finditer(line))
+    here = next((i for i, hit in enumerate(found) if hit.start() <= at < hit.end()), -1)
+    if here < 0:
+        return line
+    low = high = here
+    while low and joined(line, found[low - 1], found[low]):
+        low -= 1
+    while high + 1 < len(found) and joined(line, found[high], found[high + 1]):
+        high += 1
+    return " ".join(hit[2] for hit in found[low : high + 1])
+
+
+def joined(line: str, before: re.Match[str], after: re.Match[str]) -> bool:
+    return JOIN_BREAK.search(line, before.end(), after.start()) is None
+
+
+def alpha_of(amount: str) -> float:
+    inner = amount.strip("[]")
+    return (
+        float(inner[:-1]) / 100
+        if inner.endswith("%")
+        else (float(inner) if amount.startswith("[") else float(inner) / 100)
+    )
+
+
+def faint_findings(
+    name: str, code: str, design: Design, lines: set[int] | None
+) -> list[str]:
+    from ui_tokens import plain_name
+
+    found: list[str] = []
+    for number, line in enumerate(code.splitlines(), 1):
+        if "text-" not in line or "/" not in line:
+            continue
+        if lines is not None and number not in lines:
+            continue
+        for hit in FAINT_TEXT.finditer(line):
+            token = plain_name(hit[1])
+            alpha = alpha_of(hit[2])
+            if hit[1] in TEXT_SIZES or token not in design.colours or alpha >= 1:
+                continue
+            classes = CLASS_WORD.findall(class_list(line, hit.start()))
+            small = any(
+                word.rsplit(":", 1)[-1].split("/")[0] in SMALL_TEXT for word in classes
+            )
+            need = 4.5 if small else 3.0
+            best = max(
+                (
+                    contrast(design.colours[token], ground, alpha)
+                    for key, ground in design.colours.items()
+                    if key != token
+                ),
+                default=need,
+            )
+            if best < need:
+                found.append(
+                    f"{name}:{number}: faint text ({hit[0]}) reads at best {best:.2f}:1 "
+                    f"on the DESIGN.md colours, under {need:g}:1. "
+                    f"Use a solid DESIGN.md text colour, or ask the person and record their yes "
+                    f"in a plan row first (a DESIGN.md change)"
+                )
+    return found
+
+
+def has_mark(text: str) -> bool:
+    return (
+        "font-family" in text
+        or "font-[" in text
+        or "fontFamily" in text
+        or "GoogleFonts" in text
+        or "next/font/google" in text
+        or ("text-" in text and FAINT_MARK.search(text) is not None)
+    )
+
+
+def design_file_findings(
+    name: str, text: str, design: Design, lines: set[int] | None = None
+) -> list[str]:
+    """The font and faint text findings of one UI file; `lines` limits them to the added lines."""
+    if not has_mark(text):
+        return []
+    from ui_exempt import exemption
+    from ui_rules import is_theme_path
+    from ui_tokens import TOKEN_READER_SUFFIXES
+
+    if (
+        not name.endswith(TOKEN_READER_SUFFIXES)
+        or is_theme_path(name)
+        or exemption(name, text) in ("pdf", "email")
+    ):
+        return []
+    code = blanked(text)
+    found = font_findings(name, code, design, lines) if design.families else []
+    if not name.endswith(".dart"):
+        found += faint_findings(name, code, design, lines)
+    return list(dict.fromkeys(found))
+
+
+def whole_design_findings(
+    texts: dict[str, str], names: list[str], design_text: str | None
+) -> list[str]:
+    design = read_design(design_text)
+    if design is None:
+        return []
+    return [
+        hit for name in names for hit in design_file_findings(name, texts[name], design)
+    ]
+
+
+def design_hits(
+    root: Path, candidates: dict[str, list[tuple[int, str]]], texts: dict[str, str]
+) -> list[str]:
+    """The font and faint text findings of the added lines against DESIGN.md; a file that the token rules already read is not opened again."""
+    from comments import UI_SUFFIXES
+    from ui_rules import UNOWNED
+
+    marked = {
+        name: {number for number, text in lines}
+        for name, lines in candidates.items()
+        if name.endswith(UI_SUFFIXES[:-1])
+        and not name.startswith(UNOWNED)
+        and not is_test_path(PurePosixPath(name))
+        and any(has_mark(text) for _, text in lines)
+    }
+    design_file = root / "DESIGN.md"
+    if not marked or not design_file.is_file():
+        return []
+    design = read_design(design_file.read_text(errors="replace"))
+    found = {
+        name: design_file_findings(
+            name,
+            texts[name] if name in texts else (root / name).read_text(errors="replace"),
+            design,
+            numbers,
+        )
+        for name, numbers in marked.items()
+        if design is not None and (name in texts or (root / name).is_file())
+    }
+    skipped = generated_sources(root, [name for name, hits in found.items() if hits])
+    return [hit for name, hits in found.items() if name not in skipped for hit in hits]
+
+
+def audit_findings(
+    root: Path,
+    candidates: dict[str, list[tuple[int, str]]],
+    css_entries: list[str] | None,
+    texts: dict[str, str],
+) -> list[str]:
+    return design_hits(root, candidates, texts) + weight_findings(
+        root, candidates, css_entries
+    )

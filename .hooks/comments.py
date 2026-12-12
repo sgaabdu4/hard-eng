@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
-from plans import default_branch_point
+from plans import default_branch_point, design_edit_refusals
 from project_files import GIT_LISTING, instruction_lint
 from source_scan import (
     JAVASCRIPT,
@@ -51,10 +51,10 @@ UI_MARKS = (
     "Color(.displayP3",
     "colorLiteral",
 )
+FONT_MARKS = ("font-family", "font-[", "fontFamily", "GoogleFonts", "font/google")
 UI_TOKEN_MARK = re.compile(
     r"text-|bg-|border-|ring-|fill-|stroke-|@theme|@font-face|--text-|font-weight|@import"
 )
-UI_TOKEN_SUFFIXES = UI_SUFFIXES[:-2]
 TEST_ATTRIBUTE = re.compile(r"@(?:Test|Suite)\s*\(")
 DIFF_HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))?")
 WALL_SUFFIXES = (".tsx", ".jsx", "hard-eng.gates.json")
@@ -803,11 +803,12 @@ def security_switch_offs(
 def ui_candidate(name: str, text: str) -> bool:
     if PurePosixPath(name).name == "DESIGN.md":
         return any(m in text for m in ("Weight", "weight", "--text-"))
+    web = name.endswith(UI_SUFFIXES[:-1])
     return (
         ("transition" in text and "all" in text)
-        or any(mark in text for mark in UI_MARKS)
+        or any(mark in text for mark in UI_MARKS + (FONT_MARKS if web else ()))
         or (name.endswith((".tsx", ".jsx")) and "key" in text)
-        or (name.endswith(UI_TOKEN_SUFFIXES) and bool(UI_TOKEN_MARK.search(text)))
+        or (web and bool(UI_TOKEN_MARK.search(text)))
     )
 
 
@@ -974,6 +975,7 @@ def validate_suppressions(
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
+    refusals += design_edit_refusals(root, changed, empty)
     if any(added.values()):
         from secret_text import one_piece_keys
 

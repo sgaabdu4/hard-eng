@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, NamedTuple
+from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 
 from project_files import clean_tree
 
@@ -43,7 +43,6 @@ INSTALLED_FILE = "hard-eng-installed"
 PASSED_FILE = "hard-eng-passed"
 PASSED_SECONDS = 1800
 INSTALL_FOLDERS = (".venv", "node_modules", ".dart_tool")
-LOADED = time.monotonic()
 
 
 def drop_git_location() -> None:
@@ -182,6 +181,22 @@ def stopped_note(code: int) -> str:
         return ""
     cause = f" by {signal.Signals(STOP_SIGNAL[0]).name}" if STOP_SIGNAL else ""
     return f"\nThe check was stopped{cause}, so this gate was ended before it finished."
+
+
+def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
+    """A gate that the stop killed left no complete log to judge."""
+    from reports import validate_scanner_log
+
+    if not stopped_note(code):
+        validate_scanner_log(scanner, log)
+
+
+def complete_log(log: TextIO) -> bool:
+    try:
+        judge_scanner_log("semgrep", log, 0)
+    except ValueError:
+        return False
+    return True
 
 
 GENERATED_FILES_NOTE = (
@@ -515,7 +530,7 @@ def leaves_full_check_to_ci(
     root: Path, quick: bool, full: bool, shard: str | None
 ) -> bool:
     """True for a local whole check when the remote base tip says CI runs the full check; the lookup runs last."""
-    from forge import is_ci_env
+    from project_files import is_ci_env
 
     if quick or full or shard or is_ci_env() or os.environ.get("CI"):
         return False
@@ -529,20 +544,6 @@ def leaves_full_check_to_ci(
     return policy is not None and base_leaves_checks_to_ci(root, policy)
 
 
-def ci_duties(
-    root: Path,
-    base: str | None,
-    groups: "list[Group]",
-    failed: bool,
-    production: "Callable[[Path, Group], set[Path]]",
-) -> bool:
-    """The CI duties of a project that leaves the push check to CI; True when one fails the job. CI has no other guard against a gate that edits files, so the job gets this one; once the gates pass, it prints the mutation report that the push no longer runs."""
-    if not ci_owns_checks(root, base):
-        return False
-    if report_gate_edits(root):
-        return True
-    if not failed:
-        from mutation import ci_report
-
-        ci_report(root, base, groups, LOADED, production)
-    return False
+def ci_duties(root: Path, base: str | None) -> bool:
+    """True when a project that leaves the push check to CI has a gate that edited files: CI has no other guard against it."""
+    return ci_owns_checks(root, base) and report_gate_edits(root)

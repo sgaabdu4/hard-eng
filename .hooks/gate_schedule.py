@@ -58,6 +58,7 @@ QUICK_ROLES = frozenset(
 )
 CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
 CI_LEAVES = threading.Event()
+STATIC_RUN = threading.Event()
 STATIC_ROLES = frozenset(
     {
         "complexity",
@@ -259,27 +260,8 @@ def reads_coverage(gate: Gate) -> bool:
     return gate.get("report", {}).get("type") in COVERAGE_READERS
 
 
-def without_coverage(gate: Gate) -> Gate:
-    """A native Fallow gate without its coverage option: Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
-    from fallow_report import native_fallow_command, split_option
-
-    if gate.get("report", {}).get("type") != "fallow" or not native_fallow_command(
-        gate["command"]
-    ):
-        return gate
-    command: list[str] = []
-    skip = False
-    for word in gate["command"]:
-        flag, value = split_option(word)
-        if skip or flag == "--coverage":
-            skip = not skip and value is None
-            continue
-        command.append(word)
-    return {**gate, "command": command}
-
-
 def needs_coverage(gate: Gate, root: Path, directory: Path) -> bool:
-    """A coverage reader that cannot run without the file the tests gate writes: Dart Decimate, or a Fallow gate whose settings or package script name a coverage file."""
+    """A coverage reader that cannot run without the file the tests gate writes: Dart Decimate, or a Fallow gate that `--static` cannot run as one native command without coverage."""
     if gate.get("report", {}).get("type") == "fallow":
         from fallow_settings import names_coverage
 

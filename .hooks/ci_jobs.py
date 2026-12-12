@@ -235,6 +235,10 @@ def impact_outputs(
             from debt import judged_update
 
             done = not judged_update(root, base)
+    from gate_cache import STORE_VARIABLE
+
+    if os.environ.get(STORE_VARIABLE):
+        print("gate_store=kept")
     if done:
         if shard is not None and shard.isdecimal():
             from shards import mark_shard
@@ -269,6 +273,72 @@ def impact_outputs(
     if bun := bootstrap_bun(tools):
         print(f"bun={bun}")
     return 0
+
+
+STORE_SKIP = "steps.impact.outputs.gate_store != 'kept'"
+
+
+def with_store_skip(text: str) -> str:
+    """Each record step, as the project has it, also skips when `impact` reports a kept gate store; the YAML parser finds each step and its whole condition, and only that condition changes."""
+    import yaml
+
+    from shards import RECORD_STEP, SAVE_STEP
+
+    names = {step.partition("name: ")[2].strip() for step in (RECORD_STEP, SAVE_STEP)}
+    try:
+        root = yaml.compose(text)
+    except yaml.YAMLError:
+        return text
+    nodes = [root] if root else []
+    edits: list[tuple[int, int, str]] = []
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, yaml.SequenceNode):
+            nodes.extend(node.value)
+        elif isinstance(node, yaml.MappingNode):
+            nodes.extend(value for _, value in node.value)
+            pairs = {
+                key.value: (key, value)
+                for key, value in node.value
+                if isinstance(key, yaml.ScalarNode)
+            }
+            named = pairs.get("name")
+            if not (
+                named
+                and isinstance(named[1], yaml.ScalarNode)
+                and named[1].value in names
+            ):
+                continue
+            if (found := pairs.get("if")) is None:
+                line = text.find("\n", named[1].end_mark.index) + 1 or len(text)
+                column = named[0].start_mark.column
+                edits.append((line, line, f"{' ' * column}if: {STORE_SKIP}\n"))
+            elif isinstance(found[1], yaml.ScalarNode) and STORE_SKIP not in (
+                found[1].value
+            ):
+                start, end = found[1].start_mark.index, found[1].end_mark.index
+                written = joined_condition(
+                    text[start:end], found[1].value, found[1].style
+                )
+                edits.append((start, end, written))
+    for start, end, value in sorted(edits, reverse=True):
+        text = text[:start] + value + text[end:]
+    return text
+
+
+def joined_condition(source: str, condition: str, style: str | None) -> str:
+    """The text that replaces a step's condition, `source`, once the kept-store skip joins it, written in its own style, or quoted when it was quoted or a block."""
+    import json
+
+    condition = condition.strip()
+    wrapped = condition.startswith("${{") and condition.endswith("}}")
+    inner = condition[3:-2].strip() if wrapped else condition
+    joined = (
+        f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
+    )
+    written = f"${{{{ {joined} }}}}" if wrapped else joined
+    tail = source[len(source.rstrip()) :]
+    return (json.dumps(written) if style else written) + tail
 
 
 LINUX_RUNNER = "vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest'"
@@ -598,7 +668,7 @@ def shard_scope(shard: str | None) -> str:
 
 
 def merging_in_workflow(shard: str | None) -> bool:
-    from forge import is_ci_env
+    from project_files import is_ci_env
 
     return shard == "merge" and is_ci_env()
 

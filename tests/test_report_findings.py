@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import fallow_settings
 import pytest
 import reports
 from gate_config import Gate, JsonObject, JsonValue
@@ -198,6 +199,60 @@ def test_a_fallow_gate_that_exits_zero_with_a_finding_prints_it(
     with pytest.raises(ValueError, match="complexity"):
         reports.scanner_result(0, "fallow", NO_GATE, path, [], tmp_path, 1.0)
     assert SLOW_LINE in capsys.readouterr().out
+
+
+def one_finding(exceeded: str, source: str) -> JsonObject:
+    """A health section with one finding over a limit, counted in its summary."""
+    finding: JsonObject = {**SLOW, "exceeded": exceeded, "coverage_source": source}
+    finding["severity"] = "moderate"
+    health = clean_fallow_report({"findings": [finding]})["health"]
+    assert isinstance(health, dict)
+    summary = health["summary"]
+    assert isinstance(summary, dict)
+    summary |= {"functions_above_threshold": 1, "severity_moderate_count": 1}
+    return health
+
+
+@pytest.mark.parametrize(
+    ("exceeded", "source", "static", "passes"),
+    [
+        ("crap", "estimated", True, True),
+        ("crap", "estimated", False, False),
+        ("crap", "istanbul", True, False),
+        ("cyclomatic", "estimated", True, False),
+    ],
+)
+def test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_the_full_check(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    exceeded: str,
+    source: str,
+    static: bool,
+    passes: bool,
+) -> None:
+    report = clean_fallow_report(one_finding(exceeded, source))
+    path = tmp_path / "fallow.json"
+    path.write_text(json.dumps(report))
+    listed: list[Path] = []
+    monkeypatch.setattr(fallow_settings, "sdk_binaries", listed.append)
+    reports.quick_groups(tmp_path, [], static=static)
+    result = reports.scanner_result(1, "fallow", NO_GATE, path, [], tmp_path, 1.0)
+    out = capsys.readouterr().out
+    note = "Fallow: 1 CRAP findings from estimated coverage are left to the full check"
+    assert listed == []
+    assert result is passes
+    assert (note in out) is passes
+    assert ("scan: src/a.ts:3 complexity route (exceeded" in out) is not passes
+
+
+def test_a_static_fallow_run_that_exits_1_and_left_nothing_to_the_full_check_fails(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "fallow.json"
+    path.write_text(json.dumps(clean_fallow_report(None)))
+    reports.quick_groups(tmp_path, [], static=True)
+    assert not reports.scanner_result(1, "fallow", NO_GATE, path, [], tmp_path, 1.0)
 
 
 def test_a_failed_fallow_gate_prints_findings_that_have_no_path_of_their_own(
@@ -581,3 +636,15 @@ def test_an_audit_with_generated_clones_and_a_dead_code_finding_still_fails(
     path.write_text(json.dumps(clones_in("audit", GENERATED, dead=1)))
     with pytest.raises(ValueError, match="passing native audit"):
         reports.validate_fallow(path, set(), member)
+
+
+def test_a_static_fallow_run_that_also_found_a_generated_clone_fails(
+    tmp_path: Path,
+) -> None:
+    member = fallow_repository(tmp_path)
+    report = clones_in("combined", GENERATED)
+    report["health"] = one_finding("crap", "estimated")
+    path = tmp_path / "fallow.json"
+    path.write_text(json.dumps(report))
+    reports.quick_groups(tmp_path, [], static=True)
+    assert not reports.scanner_result(1, "fallow", NO_GATE, path, [], member, 1.0)

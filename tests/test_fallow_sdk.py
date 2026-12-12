@@ -8,6 +8,7 @@ from pathlib import Path
 import debt
 import pytest
 import reports
+from fallow_report import sdk_binaries
 from gate_config import Gate
 from test_reports import REPORTS
 
@@ -22,13 +23,13 @@ def test_fallow_takes_the_dart_sdk_as_provided_only_in_a_dart_repository(
     repository = tmp_path / "repository"
     (repository / "web").mkdir(parents=True)
     subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
-    assert reports.sdk_binaries(repository / "web") == set()
+    assert sdk_binaries(repository / "web") == set()
     with pytest.raises(ValueError, match="passing native audit"):
-        reports.validate_fallow(path, reports.sdk_binaries(repository / "web"))
+        reports.validate_fallow(path, sdk_binaries(repository / "web"))
     (repository / "shared").mkdir()
     (repository / "shared/pubspec.yaml").write_text("name: shared\n")
     subprocess.run(["git", "add", "-A"], cwd=repository, check=True)
-    provided = reports.sdk_binaries(repository / "web")
+    provided = sdk_binaries(repository / "web")
     assert provided == {"dart", "flutter"}
     reports.validate_fallow(path, provided)
     dead = audit["dead_code"]
