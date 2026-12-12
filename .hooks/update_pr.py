@@ -192,8 +192,8 @@ def branch_worktree(root: Path) -> Path | None:
     return None
 
 
-def unfinished_update(root: Path, tip: str) -> bool:
-    """Uncommitted edits in the update branch's worktree, or fixes beyond the update commit, are someone's work."""
+def unfinished_update(root: Path, tip: str, held_elsewhere: bool = True) -> bool:
+    """Uncommitted edits in the update branch's worktree, or fixes beyond the update commit, are someone's work; with `held_elsewhere` False, commits that another branch holds are not."""
     worktree = branch_worktree(root)
     if (
         worktree is not None
@@ -203,9 +203,14 @@ def unfinished_update(root: Path, tip: str) -> bool:
         )
     ):
         return True
-    span = f"{tip}...refs/heads/{UPDATE_BRANCH}"
+    branch = f"refs/heads/{UPDATE_BRANCH}"
+    others: list[str] = []
+    if not held_elsewhere:
+        others = ["--not", f"--exclude={UPDATE_BRANCH}", "--branches"]
+        others += [f"--exclude=origin/{UPDATE_BRANCH}", "--remotes"]
     ahead = subprocess.run(
-        ["git", "rev-list", "--count", "--right-only", "--cherry-pick", span],
+        ["git", "rev-list", "--count", "--right-only", "--cherry-pick"]
+        + [f"{tip}...{branch}", *others],
         cwd=root,
         capture_output=True,
         text=True,
@@ -213,7 +218,7 @@ def unfinished_update(root: Path, tip: str) -> bool:
     )
     if ahead.returncode != 0 or int(ahead.stdout) <= 1:
         return False
-    return not landed(root, tip, f"refs/heads/{UPDATE_BRANCH}")
+    return not landed(root, tip, branch)
 
 
 def merged_update(root: Path, tip: str) -> bool:
