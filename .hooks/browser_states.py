@@ -310,6 +310,9 @@ def capture_stepped_page(
         if args.state:
             refuse_sign_in_page(root, args, str(landed), width)
     if limited:
+        from ui_shell import wait_for_app
+
+        wait_for_app(tool, folder, args.session, width, wait=False)
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
             "its record marks it",

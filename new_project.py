@@ -40,6 +40,24 @@ REPLACED_SCREEN = {
         "public/icons.svg",
     ]
 }
+FLUTTER_BOOT = '<script src="flutter_bootstrap.js" async></script>'
+EARLY_SHELLS = {
+    "vite": (
+        "index.html",
+        '<div id="root"></div>',
+        '<div id="root"><main data-early-shell><h1>Get started</h1></main></div>',
+    ),
+    "flutter": (
+        "web/index.html",
+        FLUTTER_BOOT,
+        (
+            '<p data-early-shell style="margin:45vh 0;text-align:center;font-family:sans-serif">Count: 0</p>\n'
+            '  <script>addEventListener("flutter-first-frame", () => '
+            'document.querySelector("[data-early-shell]")?.remove());</script>\n'
+            f"  {FLUTTER_BOOT}"
+        ),
+    ),
+}
 RUNNER_TESTS = (
     "ios/RunnerTests/RunnerTests.swift",
     "macos/RunnerTests/RunnerTests.swift",
@@ -99,6 +117,16 @@ def copy_starter(root: Path, stack: str) -> None:
             text = text.replace("sdk: SDK", f"sdk: {sdk[1] if sdk else 'SDK'}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
+
+
+def add_early_shell(root: Path, stack: str) -> None:
+    """Show the starter screen in the HTML entry before the app's code runs (HE-UI-SOURCE early shell): React replaces it on its first render, and Flutter's first-frame event removes it."""
+    if stack not in EARLY_SHELLS:
+        return
+    name, empty, shell = EARLY_SHELLS[stack]
+    path = root / name
+    if path.is_file() and empty in (text := path.read_text()):
+        path.write_text(text.replace(empty, shell, 1))
 
 
 def titled_svgs(root: Path) -> None:
@@ -230,6 +258,7 @@ def build(root: Path, stack: str) -> None:
     for name in REPLACED_SCREEN.get(stack, []):
         (root / name).unlink(missing_ok=True)
     copy_starter(root, stack)
+    add_early_shell(root, stack)
     if stack == "flutter":
         finish_flutter(root)
     elif stack == "python":
