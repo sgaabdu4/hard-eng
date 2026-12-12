@@ -440,6 +440,10 @@ def measured_text(measured: dict[str, object]) -> str:
         lines.append(
             f"empty area: {round(share * 100)}% of the first screen of main holds no text, control or media"
         )
+    if measured.get("canvas_app") is True:
+        lines.append(
+            "frame checks (blank-main, frame-remount, page-loading): not checked: canvas app; the page draws its content into one canvas"
+        )
     return "\n".join(lines)
 
 
