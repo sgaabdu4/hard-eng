@@ -380,23 +380,33 @@ def estimated_crap(item: object) -> bool:
     )
 
 
-def crap_only_failure(path: Path) -> bool:
+def crap_only_failure(report: JsonObject) -> bool:
     """Fallow failed only on health findings over the CRAP limit alone, scored from estimated coverage: no dead code, no clone group and no other health finding."""
-    try:
-        report = json.loads(path.read_text())
-        findings = report["health"]["findings"]
-        return (
-            report["check"]["total_issues"] == 0
-            and report["dupes"]["clone_groups"] == []
-            and bool(findings)
-            and all(estimated_crap(item) for item in findings)
-        )
-    except (OSError, ValueError, KeyError, TypeError):
+    health, check, dupes = (
+        report.get("health"),
+        report.get("check"),
+        report.get("dupes"),
+    )
+    if not (
+        isinstance(health, dict) and isinstance(check, dict) and isinstance(dupes, dict)
+    ):
         return False
+    findings = health.get("findings")
+    return (
+        check.get("total_issues") == 0
+        and dupes.get("clone_groups") == []
+        and isinstance(findings, list)
+        and bool(findings)
+        and all(estimated_crap(item) for item in findings)
+    )
 
 
-def drop_estimated_crap(report: JsonObject, estimated: bool) -> int:
-    """A static run has no measured coverage, so it leaves a finding over the CRAP limit alone, scored from estimated coverage, to the full check."""
+def drop_estimated_crap(report: JsonObject, estimated: bool, failed: bool) -> int:
+    """A static run has no measured coverage, so it leaves a finding over the CRAP limit alone, scored from estimated coverage, to the full check; a Fallow run that failed must have failed on those findings alone."""
+    if failed and not crap_only_failure(report):
+        raise ValueError(
+            "Fallow failed on more than CRAP scores from estimated coverage"
+        )
     health = report.get("health")
     found = health.get("findings") if isinstance(health, dict) else None
     if not estimated or not isinstance(health, dict) or not isinstance(found, list):
@@ -644,16 +654,17 @@ def validate_fallow(
     provided: set[str] | None = None,
     directory: Path | None = None,
     estimated: bool = False,
+    failed: bool = False,
 ) -> int:
     """Refuse a Fallow report with findings or a skipped analysis; the count is the CRAP findings from estimated coverage that a static run left to the full check."""
     try:
         report = json.loads(path.read_text())
+        dropped = drop_estimated_crap(report, estimated, failed)
         drop_sdk_binaries(report, provided or set())
         note_set_aside(set_aside_generated_clones(report, directory))
         audit = report["kind"] == "audit"
         if audit and empty_audit(report):
             return 0
-        dropped = drop_estimated_crap(report, estimated)
         if audit:
             validate_fallow_audit(report)
             dead_code = dict(report["dead_code"])
