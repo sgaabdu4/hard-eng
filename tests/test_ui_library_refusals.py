@@ -333,11 +333,16 @@ def test_script_constants_of_one_name_in_two_library_files_are_no_part_name_find
     files = {
         "src/ui/a.ts": 'export const DEFAULT_VARIANT = "primary";\nexport const styles = {};\n',
         "src/ui/b.ts": 'export const DEFAULT_VARIANT = "ghost";\nexport const styles = {};\n',
+        "src/ui/c.ts": 'export const ButtonVariant = { primary: "primary" };\n',
+        "src/ui/d.ts": 'export const ButtonVariant = { ghost: "ghost" };\n',
+        "src/ui/CTA.tsx": "export function CTA() {\n  return <a />;\n}\n",
+        "src/ui/promo/CTA.tsx": "export function CTA() {\n  return <a />;\n}\n",
         "src/ui/Chip.tsx": "export function Chip() {\n  return <span />;\n}\n",
         "src/ui/forms/Chip.tsx": "export function Chip() {\n  return <span />;\n}\n",
     }
     assert part_findings(files) == [
-        "UI library: 2 library files hold a part named Chip (src/ui/Chip.tsx, src/ui/forms/Chip.tsx). Merge them into one part or rename one"
+        "UI library: 2 library files hold a part named CTA (src/ui/CTA.tsx, src/ui/promo/CTA.tsx). Merge them into one part or rename one",
+        "UI library: 2 library files hold a part named Chip (src/ui/Chip.tsx, src/ui/forms/Chip.tsx). Merge them into one part or rename one",
     ]
 
 
