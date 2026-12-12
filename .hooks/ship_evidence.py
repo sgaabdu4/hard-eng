@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ui_proof import Change, Described
 
 BEFORE_AFTER_LABEL = re.compile(
-    r"(?m)^[ \t]*(?:Before|After):[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*)?(?:!?\[|https?://)"
+    r"(?m)^[ \t]*(?:Before|After):[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*)?(?:!?\[|https?://|/uploads/|/-/project/)"
 )
 UI_APPEARANCE_UNCHANGED = re.compile(
     r"^UI appearance: unchanged(?:[ \t]*—[ \t]*(.*))?$", re.MULTILINE
@@ -159,7 +159,8 @@ def attachment_urls(
     fault = _picture_fault(before, after, urls)
     if fault:
         upload_hint = (
-            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
+            "Before the MR exists, put a local picture path after each label in the description file; it counts for `pr-text --body-file` and the create hook. "
+            "Once the MR exists, upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
             "and place the returned `/uploads/...` links under `Before:`/`After:` with "
             "`glab mr update <iid> --description-file <body.md>` (`glab mr update --attach` appends unlabelled links at the end) "
             if gitlab_host is not None

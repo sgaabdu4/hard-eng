@@ -77,6 +77,8 @@ def pr_write_words(bare: str) -> bool:
     """Whether the command has a word ending in `gh`, then `pr`, then a word starting with `create` or `edit`, or a word ending in `glab`, then `mr`, then `create`, `new` or `update`, with only flags between."""
     words = bare.split()
     for index, word in enumerate(words):
+        if not word.endswith(("gh", "glab")):
+            continue
         for tool, noun, verbs in (
             ("gh", "pr", ("create", "edit")),
             ("glab", "mr", ("create", "new", "update")),
@@ -172,8 +174,13 @@ def pr_write_refusal(
 ) -> dict[str, object] | None:
     """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules. An ANSI-C quote can spell any word, so a command with one is always read."""
     if "$'" not in command and (
-        not ("gh" in bare or "glab" in bare)
-        or not ("create" in bare or "edit" in bare or "update" in bare or "new" in bare)
+        not (
+            ("gh" in bare and ("create" in bare or "edit" in bare))
+            or (
+                "glab" in bare
+                and ("create" in bare or "update" in bare or "new" in bare)
+            )
+        )
         or not pr_write_words(bare)
     ):
         return None
