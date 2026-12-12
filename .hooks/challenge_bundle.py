@@ -128,7 +128,7 @@ def _split_diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
 def _cut_note(
     stat: str, kept: list[tuple[str, str]], room: int, span: tuple[str, str]
 ) -> str:
-    """The note for a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out, so the reviewer reads them; the note's own bytes come out of the room."""
+    """The last line of a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out; the note's own bytes come out of the room."""
     ends: list[tuple[str, int]] = []
     offset = len(stat.encode()) + 2 if stat else 0
     for name, body in kept:
@@ -138,13 +138,11 @@ def _cut_note(
     while True:
         more = len(names) - CUT_NAMES
         listed = ", ".join(names[:CUT_NAMES]) + (
-            f" and {more} more after them in `git diff --stat` order"
-            if more > 0
-            else ""
+            f" and {more} more after them in `git diff` order" if more > 0 else ""
         )
         note = (
-            f"\n[diff cut at {room} bytes; read `git diff {span[0][:12]} {span[1][:12]} -- <file>` "
-            f"for each file it cuts or leaves out before you answer: {listed}]"
+            f"\n[diff cut at {room} bytes; files it cuts or leaves out in "
+            f"`git diff {span[0][:12]} {span[1][:12]}`: {listed}]"
         )
         found = [name for name, last in ends if last > room - len(note.encode())]
         if found == names:
@@ -199,6 +197,8 @@ def open_bundle(
             "-p",
             "--no-ext-diff",
             "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             SUBMODULES,
             "-U3",
             start,
