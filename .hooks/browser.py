@@ -553,6 +553,9 @@ def measure_page(
             f"close session {session} and open the page again with `browser --session {session} open <url>`"
         )
     axe = axe_on_screen(tool, folder, session)
+    from ui_motion import reduced_motion
+
+    still = reduced_motion(tool, folder, session)
     own = [item for item in page["found"] if item["rule"] == "contrast"]
     axe_contrast = [str(item["at"]) for item in axe if item["rule"] == "contrast"]
     if own and axe_contrast:
@@ -567,6 +570,7 @@ def measure_page(
     return [
         *others,
         *axe,
+        *still,
         *({key: value for key, value in item.items() if key != "path"} for item in own),
     ], measured
 

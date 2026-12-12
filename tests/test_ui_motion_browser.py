@@ -299,7 +299,7 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     record = measure_html(tmp_path, site, browser, OVERLAYS, OVERLAY_CSS)
-    assert sorted(item["at"] for item in found(record, "enter-motion")) == [
+    assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
         "Plain menu",
         "Plain popover",
     ]
