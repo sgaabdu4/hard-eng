@@ -21,8 +21,8 @@ def finds(*lines: str) -> str:
     return f"import sys; print({chr(10).join(lines)!r}); sys.exit(1)"
 
 
-def check(name: str, code: str) -> Gate:
-    return {"name": name, "role": "lint", "command": [sys.executable, "-c", code]}
+def check(name: str, code: str, role: str = "lint") -> Gate:
+    return {"name": name, "role": role, "command": [sys.executable, "-c", code]}
 
 
 def one_second(_root: Path) -> float:
@@ -54,14 +54,16 @@ def test_a_first_adopt_writes_no_record_when_a_gate_stops_at_its_limit(
     assert "; run it alone: `" in out
 
 
+@pytest.mark.parametrize("role", ["lint", "performance"])
 def test_a_record_stays_as_it_is_when_a_gate_stops_at_its_limit(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    role: str,
 ) -> None:
     monkeypatch.setattr(gate_times, "STOPPED_AT_LIMIT", set())
-    security = check("security", STOPS)
+    security = check("security", STOPS, role)
     lint = check("lint", finds("b.py:1 kept"))
     group: Group = {"path": ".", "checks": [security, lint]}
     recorded = {"./security": "a.py:1 old\n", "./lint": "b.py:1 kept\nc.py:1 fixed\n"}
