@@ -1,6 +1,6 @@
 # Review rounds: the necessity question from the second round with findings
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -50,7 +50,8 @@ N/A — Hard Eng internals; no visible UI.
 ## Verification
 
 Result: Passed
-Evidence: On 93d4c9fe1 (develop e861c421e): the round test failed before the fix ("This change has had 2 review rounds with findings" missing) and passes after it; `tests/test_challenge_rules.py`, `tests/test_skill_links.py`, `tests/test_agent_doc_cases.py` and `tests/test_challenge_carry.py`, the tests that read the changed rule file, 227 passed. Semgrep `performance.yaml` on `.hooks/challenge.py`: 0 findings. Not checked: the full suite (CI runs it).
+Evidence: On 93d4c9fe1 (develop e861c421e): the round test failed before the fix ("This change has had 2 review rounds with findings" missing) and passes after it; `tests/test_challenge_rules.py`, `tests/test_skill_links.py`, `tests/test_agent_doc_cases.py` and `tests/test_challenge_carry.py`, the tests that read the changed rule file, 227 passed. Semgrep `performance.yaml` on `.hooks/challenge.py`: 0 findings. The review rounds then changed only the round test, which passed after each change, 1 passed. Reviews through `challenge --local`, all by Codex: round 1, 1 point (fixed); closing round, 1 point (fixed: the first fix adds an uncited file, so round 2 is open); closing round, 1 point (declined above), settled in code. The second of those rounds printed the new question at 2 rounds with findings. Not checked: the full suite (CI runs it).
+Retro: (1) the round test needed two review rounds to reach the issue's case, as a fix to cited files only gives a closing round, where new points do not count → None — the test now sets up the open round, and the plan's Same cause records how rounds count.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
