@@ -13,6 +13,9 @@ from ui_rules import STYLE_TOKEN_SUFFIXES as STYLE_SUFFIXES
 WEB_SUFFIXES = (".js", ".ts", *MARKUP_SUFFIXES)
 UI_SOURCE = (*WEB_SUFFIXES, *STYLE_SUFFIXES, ".dart", ".swift")
 TOUCH_MOVE = re.compile(r"(?i)touchmove")
+SHORTHAND = re.compile(r"\banimation\s*:\s*([^;{}\n]+)")
+ANIMATION_WORD = re.compile(r"[\w-]+")
+SPINNER_NAMES = frozenset(("spin", "spinner", "loader", "loading", "pulse", "ping"))
 MOVE_HANDLER = re.compile(
     r"(?i)(?:\bon:?|@|v-on:|\(|['\"])(?:pointer|mouse|touch)move\b"
 )
@@ -62,7 +65,7 @@ FIELD_STEP = (
     "Keep the item compact: open its details in a panel or dialog from a small button"
 )
 MOTION = re.compile(
-    r"@keyframes|\banimation\s*:\s*(?!none\b)(?![^;{}\n]*\binfinite\b[^;{}\n]*\b(?:spin\w*|load\w*|pulse|ping)(?![\w-]))[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
+    r"@keyframes|\banimation\s*:\s*(?!none\b)[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
     r"|\banimation-name\s*:\s*(?!none\b)[\w-]"
     r"|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
     r"|\.animate\(|startViewTransition|view-transition-name|<motion\.|AnimatePresence|\buseSpring\("
@@ -311,6 +314,19 @@ def _flutter_reorder(text: str) -> bool:
     return ".removeAt(" in code and ".insert(" in code and not SDK_REORDER.search(code)
 
 
+def _spinner(part: str) -> bool:
+    words = set(ANIMATION_WORD.findall(part))
+    return "infinite" in words and bool(words & SPINNER_NAMES)
+
+
+def _without_spinners(line: str) -> str:
+    """The line with an `animation:` value removed when every animation in it is a looping spinner."""
+    found = SHORTHAND.search(line)
+    if found and all(_spinner(part) for part in found[1].split(",")):
+        return line[: found.start()] + line[found.end() :]
+    return line
+
+
 def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
     """The files whose patch adds a drag, swipe or animation line, tests and comments left out."""
     moving = []
@@ -322,7 +338,7 @@ def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
         ):
             continue
         added = [
-            line[1:]
+            _without_spinners(line[1:])
             for line in patch.splitlines()
             if line.startswith("+")
             and not line.startswith("+++")
