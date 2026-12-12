@@ -7,12 +7,13 @@ from pathlib import Path
 
 from turn_text import HANDS, OFFERS
 
+MODIFIER = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?"
 OFFER_WORDS = (
-    r"\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+"
-    r"(?:(?:also|just|then|instead|now|simply)\s+)?|\b(?:me|us)\s+to\s+|\bor\s+"
-    r"|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+"
+    r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+"
+    r"|\b(?:me|us)\s+to\s+|\bor\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+"
+    rf"|\blet's\s+){MODIFIER}"
 )
-LINE_START = r"^[ \t]*(?:[-*]\s+)?(?:(?:temporarily|just|simply|also)\s+)?"
+LINE_START = rf"^[ \t]*(?:[-*]\s+)?{MODIFIER}"
 OFFER = rf"(?:{OFFER_WORDS}|{LINE_START})"
 SKIPS = (
     ("waive", re.compile(r"\bwaiv(?:e|ing)\b"), re.compile(r"\bwaiv"), '"waive"'),
@@ -63,7 +64,7 @@ SKIPS = (
 )
 PARAGRAPH = re.compile(r"\n\s*\n")
 QUOTED = re.compile(
-    r"^[ \t]*```[\s\S]*?^[ \t]*```[^\n]*$|\"[^\"\n]*\"|“[^”\n]*”"
+    r"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|\"[^\"\n]*\"|“[^”\n]*”"
     r"|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$",
     re.MULTILINE,
 )
