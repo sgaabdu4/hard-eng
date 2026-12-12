@@ -624,19 +624,19 @@ def record_path(root: Path, head: str, hashes: list[str]) -> Path:
 
 
 def kept_verdict(
-    root: Path, head: str, digests: list[str], keys: list[str], plan: str = ""
+    root: Path,
+    head: str,
+    digests: list[str],
+    keys: list[str],
+    plan: tuple[str, str] = ("", ""),
 ) -> dict[str, object] | None:
-    """The first clean or findings record of this head for these images, when each of its images has the key of this run and, for a run with a plan, it holds that plan; a run that ended `not done` never holds a head."""
+    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head. A run with another plan moves the record to that plan, since each key holds the plan lines for its screen."""
     path = record_path(root, head, digests)
     try:
         record = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    if (
-        not isinstance(record, dict)
-        or record.get("outcome") not in VERDICT_OUTCOMES
-        or (plan and record.get("plan") != plan)
-    ):
+    if not isinstance(record, dict) or record.get("outcome") not in VERDICT_OUTCOMES:
         return None
     wanted = dict(zip(digests, keys, strict=True))
     entries = record.get("images")
@@ -645,7 +645,12 @@ def kept_verdict(
         and item.get("inputs") == wanted.get(str(item.get("sha256")))
         for item in entries
     )
-    return record if same and len(entries) == len(digests) else None
+    if not same or len(entries) != len(digests):
+        return None
+    if plan[0] and (record.get("plan"), record.get("plan_sha256")) != plan:
+        record.update(plan=plan[0], plan_sha256=plan[1])
+        path.write_text(json.dumps(record, indent=2) + "\n")
+    return record
 
 
 def held_from(
@@ -801,7 +806,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     lacking = lacks_record(root, digests)
     keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
     point = branch_point(root, head)
-    kept = kept_verdict(root, head, digests, keys, rel_plan)
+    kept = kept_verdict(root, head, digests, keys, (rel_plan, plan_digest))
     base, covered = held_from(
         root, head, point, kept, dict(zip(digests, keys, strict=True))
     )
