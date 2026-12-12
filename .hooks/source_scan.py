@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 CONTROL_KEYWORD_BEFORE = re.compile(r"(?<![.$])\b(if|while|for|with)\s*$")
 JAVASCRIPT = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
 SLASH = {".dart", ".rs", ".swift", *JAVASCRIPT}
+HASH = {".py", ".pyi", ".sh", ".bash", ".zsh"}
 CHARACTER = re.compile(r"'(\\.[^']{0,8}|[^'\\\n])'")
 NESTED_BLOCKS = {".dart", ".rs", ".swift"}
 REPLY_SUFFIXES = frozenset({*JAVASCRIPT, ".dart", ".py"})
@@ -20,6 +21,7 @@ RAW = {".rs": re.compile(r'b?r(#*)"'), ".dart": re.compile(r"r('''|\"\"\"|'|\")"
 INTERPOLATION_STOP = re.compile(r"[{}'\"]|/[/*]")
 SCAN_STOP = re.compile(r"[\n/'\"`{}]|b?r#*['\"]")
 QUOTE = re.compile(r"'''|\"\"\"|['\"]")
+QUOTE_MARKS = ("'", '"', "`")
 KEYWORD_BEFORE = r"(?<![.$])\b(return|typeof|case|default|do|else|in|of|new|delete|void|throw|yield|await)"
 REGEX_BEFORE = re.compile(
     rf"(^|[(,=:\[!&|?{{}};+\-*%<>~^]|\.\.\.|{KEYWORD_BEFORE})\s*$"

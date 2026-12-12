@@ -346,7 +346,7 @@ def env_config_findings(
 
 
 def _is_config_path(name: str) -> bool:
-    from env_config_scan import PACKAGE_MANIFESTS
+    from project_files import PACKAGE_MANIFESTS
 
     base = PurePosixPath(name).name
     low = base.lower()

@@ -17,6 +17,7 @@ from plans import _is_test as is_test_path
 from plans import default_branch_point, design_edit_refusals
 from project_files import GIT_LISTING, instruction_lint
 from source_scan import (
+    HASH,
     JAVASCRIPT,
     SLASH,
     comment_spans,
@@ -58,8 +59,7 @@ DIFF_HUNK_HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))?")
 WALL_SUFFIXES = (".tsx", ".jsx", "hard-eng.gates.json")
 STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\\n])*"')
 
-HASH = {".py", ".pyi", ".sh", ".bash", ".zsh"}
-DIRECTIVE = re.compile(
+DIRECTIVE = (
     r"^(#!|#\s*-\*-|//\s*ignore(_for_file)?:|///\s*<reference|//go:|//\s*\+build"
     r"|//\s*#(region|endregion))|(eslint|prettier|biome|jscpd|istanbul|c8|coverage)[-:]"
     r"|@ts-|deno-(?:lint|fmt)-ignore|noqa|type:\s*ignore|pyright:|pylint:|mypy:|pragma|fmt:\s*(off|on|skip)"
@@ -67,7 +67,7 @@ DIRECTIVE = re.compile(
 )
 # Delimiters, blank comment lines, JSDoc type tags and rustdoc section headings carry no narration.
 NEUTRAL = re.compile(
-    DIRECTIVE.pattern
+    DIRECTIVE
     + r"|^(/\*+|\*+/|/\*+\s*\*+/|\*|/{2,}!?|#+)$"
     + r"|^(/\*+|\*|/{2,})\s*@(param|arg|argument|returns?|type|typedef|template|property"
     + r"|prop|callback|satisfies|import|overload|this|enum|extends|augments|implements)\b"
@@ -465,6 +465,11 @@ def _unquote_path(token: str) -> str:
     return token
 
 
+type ChangedLines = tuple[
+    dict[str, list[tuple[int, str]]], dict[str, list[tuple[int, str]]]
+]
+
+
 def _diff_header_paths(line: str) -> tuple[str, ...]:
     if line.startswith(("rename from ", "rename to ")):
         return (_unquote_path(line.split(" ", 2)[2]),)
@@ -478,19 +483,31 @@ def _diff_header_paths(line: str) -> tuple[str, ...]:
     return (rest[:half],) if same and rest[:half] == rest[half + 3 :] else ()
 
 
+def _note_gone(line: str, header: tuple[str, ...], gone: dict[str, str]) -> None:
+    if line.startswith("deleted file mode ") and header:
+        gone[header[0]] = ""
+    elif line.startswith("rename from "):
+        gone[_unquote_path(line[12:])] = ""
+    elif line.startswith("rename to ") and gone:
+        gone[next(reversed(gone))] = _unquote_path(line[10:])
+
+
 def changed_lines(
     diff: str,
     joins: dict[str, list[int]] | None = None,
     files: set[str] | None = None,
-) -> tuple[dict[str, list[tuple[int, str]]], dict[str, list[tuple[int, str]]]]:
-    """Added and removed (line number, text) pairs per file of a zero-context diff."""
+    gone: dict[str, str] | None = None,
+) -> ChangedLines:
+    """Added and removed (line number, text) pairs per file of a zero-context diff; `gone` maps each path the diff deletes to "" and each path it renames to its new path."""
     added: dict[str, list[tuple[int, str]]] = {}
     removed: dict[str, list[tuple[int, str]]] = {}
     name, old, new, in_hunk = "", 0, 0, False
+    header: tuple[str, ...] = ()
     for line in diff.splitlines():
         hunk = DIFF_HUNK_HEADER.match(line)
         if line.startswith("diff --git "):
             in_hunk = False
+            header = _diff_header_paths(line) if gone is not None else header
         elif hunk:
             old, new, in_hunk = int(hunk[1]), int(hunk[2]), True
             if joins is not None and hunk[3] == "0":
@@ -507,6 +524,8 @@ def changed_lines(
             and line[4:] != "/dev/null"
         ):
             name = header_path(line[4:])
+        elif not in_hunk and gone is not None:
+            _note_gone(line, header, gone)
         if files is not None and not in_hunk:
             files.update(_diff_header_paths(line))
     return added, removed
@@ -517,12 +536,13 @@ def diff_lines(
     base: str,
     joins: dict[str, list[int]] | None = None,
     files: set[str] | None = None,
-) -> tuple[dict[str, list[tuple[int, str]]], dict[str, list[tuple[int, str]]]]:
+    gone: dict[str, str] | None = None,
+) -> ChangedLines:
     """Added and removed (line number, text) pairs per file; untracked files count as added."""
     diff = subprocess.check_output(
-        [*DIFF, base, "--"], cwd=root, text=True, errors="replace"
+        [*DIFF, "-M", base, "--"], cwd=root, text=True, errors="replace"
     )
-    added, removed = changed_lines(diff, joins, files)
+    added, removed = changed_lines(diff, joins, files, gone)
     untracked = subprocess.check_output(
         [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"],
         cwd=root,
@@ -537,169 +557,6 @@ def diff_lines(
             text = (root / other).read_text(errors="replace")
             added[other] = list(enumerate(text.splitlines(), 1))
     return added, removed
-
-
-def assertion_lines(name: str, lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    words = (
-        ("assert",)
-        if name.endswith(".py")
-        else ("assert", "expect(", "XCTAssert", "#require(")
-    )
-    mark = "#" if name.endswith(".py") else "//"
-    return [
-        (n, text)
-        for n, text in lines
-        if any(word in text for word in words) and not text.lstrip().startswith(mark)
-    ]
-
-
-WORD = re.compile(r"[A-Za-z_]\w*")
-LITERAL = re.compile(r"\"(\\.|[^\"\\\n])*\"|'(\\.|[^'\\\n])*'|`(\\.|[^`\\\n])*`")
-TEST_START = re.compile(
-    r"^\s*((async\s+)?def\s|class\s|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s"
-    r"|(Deno\.test|it|test|testWidgets|describe|group)(?:\.\w+)*\("
-    r"|Glados\d*(?:<[^>]*>)?\((?:[^()]|\([^()]*\))*\)\.test\()"
-)
-PYTHON_FUNCTION = re.compile(r"^\s*(?:async\s+)?def\s")
-PYTHON_BLOCK = re.compile(r"^\s*(?:(?:async\s+)?def|class)\s")
-IMPORT = re.compile(r"^\s*(import|from|export|use)\b|\brequire\(")
-
-
-def import_or_empty(text: str) -> bool:
-    """A line with no text, or an import line that names no test (a Swift `@testable` prefix aside)."""
-    if any(mark in text for mark in (".spec", ".test", "_test", " test_", "Test")):
-        return not text.strip()
-    return not text.strip() or bool(IMPORT.search(text.replace("@testable ", "", 1)))
-
-
-SYNTAX = {"import", "from", "as", "export", "use", "require", "const", "let", "var"}
-DEFINITION = re.compile(
-    r"\b(?:def|class|function|fn|struct|enum|trait|interface|mixin|extension)\s+(\w+)"
-    r"|^(?:export\s+)?(?:const|let|var|final|type)\s+(?:(?:[\w<>?\[\]]|,\s*)+\s+)?(\w+)\s*(?=[=:;<])"
-    r"|^(\w+)\s*(?::[^=]*)?=(?!=)|^(\w+)\s*\(\)\s*\{"
-    r"|^[A-Za-z_][\w<>?,\[\] ]*\s(\w+)\s*\("
-)
-
-
-def is_code(name: str) -> bool:
-    return Path(name).suffix in HASH | SLASH and not is_test_path(PurePosixPath(name))
-
-
-def defined_names(text: str) -> list[str]:
-    found = DEFINITION.findall(LITERAL.sub(" ", text))
-    return [name for groups in found for name in groups if name]
-
-
-def removed_blocks(lines: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
-    blocks: list[list[tuple[int, str]]] = []
-    for number, text in lines:
-        if blocks and blocks[-1][-1][0] == number - 1:
-            blocks[-1].append((number, text))
-        else:
-            blocks.append([(number, text)])
-    return blocks
-
-
-def retired_names(
-    root: Path, removed: dict[str, list[tuple[int, str]]]
-) -> tuple[set[str], set[str]]:
-    names = {
-        word
-        for name, lines in removed.items()
-        if is_code(name)
-        for _, text in lines
-        for word in defined_names(text)
-    }
-    modules = {
-        word
-        for name in removed
-        if is_code(name) and not (root / name).exists()
-        for word in WORD.findall(PurePosixPath(name).stem)
-    }
-    names |= modules
-    remaining = subprocess.check_output(
-        [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=root,
-        text=True,
-    )
-    for name in filter(None, remaining.split("\0")):
-        path = root / name
-        if names and is_code(name) and path.is_file() and not path.is_symlink():
-            names -= set(WORD.findall(path.read_text(errors="replace")))
-    return names, modules & names
-
-
-def split_tests(block: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
-    tests: list[list[tuple[int, str]]] = [[]]
-    function: int | None = None
-    for number, text in block:
-        level = len(text) - len(text.lstrip())
-        code = text.strip() and not text.lstrip().startswith(("#", ")", "]", "}"))
-        if code and function is not None and level <= function:
-            function = None
-        helper = function is not None and level > function and PYTHON_BLOCK.match(text)
-        if TEST_START.match(text) and not helper:
-            if tests[-1]:
-                tests.append([])
-            function = level if PYTHON_FUNCTION.match(text) else None
-        tests[-1].append((number, text))
-    return tests
-
-
-REMOVAL = re.compile(
-    r"^\s*(?:[-*]\s+)?Removed test:\s*(.+?)\s*::\s*(.+?)\s*::\s*(\S.*)$"
-)
-
-
-TEST_NAME = re.compile(
-    r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|class|fn)\s+(\w+)"
-    r"|\s*(?:[\w.]+|Glados\d*(?:<[^>]*>)?\((?:[^()]|\([^()]*\))*\)\.test)"
-    r"(?:\.(?:each|prop)\b.*?\)\s*)?\(\s*(['\"`])(.*?)\2",
-    re.DOTALL,
-)
-
-
-def test_name(test: list[tuple[int, str]]) -> str | None:
-    if not test or not TEST_START.match(test[0][1]):
-        return None
-    match = TEST_NAME.match("\n".join(text for _, text in test))
-    return match and (match[1] or match[3])
-
-
-def recorded_removals(added: dict[str, list[tuple[int, str]]]) -> set[tuple[str, str]]:
-    return {
-        (match[1].strip("`"), match[2].strip("`'\""))
-        for name, lines in added.items()
-        if PurePosixPath(name).name == "PLAN.md"
-        for _, text in lines
-        if (match := REMOVAL.match(text))
-    }
-
-
-def lost_assertions(
-    blocks: list[tuple[str, list[tuple[int, str]]]],
-    retired: tuple[set[str], set[str]],
-    recorded: set[tuple[str, str]],
-) -> list[str]:
-    names, modules = retired
-    imported: dict[str, set[str]] = {}
-    for name, block in blocks:
-        imported.setdefault(name, set()).update(
-            word
-            for _, text in block
-            if IMPORT.search(text) and modules.intersection(WORD.findall(text))
-            for word in WORD.findall(text)
-        )
-    lost: list[str] = []
-    for name, block in blocks:
-        gone = names | imported[name] - SYNTAX
-        for test in split_tests(block):
-            text = "\n".join(t for _, t in test)
-            if (name, test_name(test)) in recorded:
-                continue
-            if not gone.intersection(WORD.findall(text)):
-                lost += [f"{name}:{n}" for n, _ in assertion_lines(name, test)]
-    return lost
 
 
 def entry_file(root: Path, name: str, names: set[str]) -> bool:
@@ -817,22 +674,77 @@ def scoped_names(
     )
 
 
+IMPORT = re.compile(r"^\s*(import|from|export|use)\b|\brequire\(")
+
+
+def import_or_empty(text: str) -> bool:
+    """A line with no text, or an import line that names no test (a Swift `@testable` prefix aside)."""
+    if any(mark in text for mark in (".spec", ".test", "_test", " test_", "Test")):
+        return not text.strip()
+    return not text.strip() or bool(IMPORT.search(text.replace("@testable ", "", 1)))
+
+
+def assertion_lines(name: str, lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    if name.endswith(".py"):
+        return [
+            (n, text)
+            for n, text in lines
+            if "assert" in text
+            and ("#" not in text or not text.lstrip().startswith("#"))
+        ]
+    return [
+        (n, text)
+        for n, text in lines
+        if (
+            "assert" in text
+            or "expect(" in text
+            or "XCTAssert" in text
+            or "#require(" in text
+        )
+        and ("//" not in text or not text.lstrip().startswith("//"))
+    ]
+
+
 def assertion_balance(
     root: Path,
     added: dict[str, list[tuple[int, str]]],
     removed: dict[str, list[tuple[int, str]]],
     skipped: set[str],
+    base: str,
+    gone: dict[str, str],
 ) -> tuple[list[str], int]:
-    gained = 0
-    blocks: list[tuple[str, list[tuple[int, str]]]] = []
-    for name in scoped_names(added, removed):
-        if name not in skipped and is_test_path(PurePosixPath(name)):
-            gained += len(assertion_lines(name, added.get(name, [])))
-            blocks += [(name, b) for b in removed_blocks(removed.get(name, []))]
-    recorded = recorded_removals(added)
-    lost = lost_assertions(blocks, (set(), set()), recorded)
-    if len(lost) > gained:
-        lost = lost_assertions(blocks, retired_names(root, removed), recorded)
+    tests = [
+        name
+        for name in scoped_names(added, removed)
+        if name not in skipped and is_test_path(PurePosixPath(name))
+    ]
+    gained = dropped = 0
+    for name in tests:
+        gained += len(assertion_lines(name, added.get(name, [])))
+        dropped += len(assertion_lines(name, removed.get(name, [])))
+    if dropped <= gained:
+        return [], gained
+    from removed_tests import (
+        judged_tests,
+        lost_assertions,
+        package_removals,
+        recorded_removals,
+        removed_blocks,
+        retired_names,
+    )
+
+    blocks = [
+        (name, b) for name in tests for b in removed_blocks(removed.get(name, []))
+    ]
+    judged = judged_tests(blocks, recorded_removals(added))
+    retired: tuple[set[str], set[str]] = (set(), set())
+    lost = lost_assertions(blocks, judged, retired)
+    if len(lost) > gained and (retired := retired_names(root, removed))[0]:
+        lost = lost_assertions(blocks, judged, retired)
+    if len(lost) > gained and (excused := package_removals(root, removed, gone, base)):
+        blocks = [(name, block) for name, block in blocks if name not in excused]
+        judged = [test for test in judged if test[0] not in excused]
+        lost = lost_assertions(blocks, judged, retired)
     return lost, gained
 
 
@@ -853,9 +765,10 @@ def whole_branch_balance(root: Path, point: str) -> tuple[str, list[str], int] |
     whole = default_branch_point(root)
     if not whole or whole == point or not is_ancestor(root, whole, point):
         return None
-    added, removed = diff_lines(root, whole)
+    gone: dict[str, str] = {}
+    added, removed = diff_lines(root, whole, gone=gone)
     skipped = generated_sources(root, scoped_names(added, removed))
-    return whole, *assertion_balance(root, added, removed, skipped)
+    return whole, *assertion_balance(root, added, removed, skipped, whole, gone)
 
 
 def flutter_changed(root: Path, names: list[str]) -> bool:
@@ -925,16 +838,17 @@ def validate_suppressions(
 ) -> set[str]:
     joins: dict[str, list[int]] = {}
     files: set[str] = set()
+    gone: dict[str, str] = {}
     try:
         point, empty = diff_base(root, base or default_branch_point(root) or "HEAD")
-        added, removed = diff_lines(root, point, joins, files)
+        added, removed = diff_lines(root, point, joins, files, gone)
     except subprocess.CalledProcessError as error:
         raise ValueError(
             "Cannot verify suppression scope; fetch or supply a valid Git --base"
         ) from error
     names = scoped_names(added, removed)
     skipped = generated_sources(root, names)
-    lost, gained = assertion_balance(root, added, removed, skipped)
+    lost, gained = assertion_balance(root, added, removed, skipped, point, gone)
     found = (
         [] if full else added_switch_offs(root, added, names, skipped, removed, point)
     )
@@ -947,9 +861,9 @@ def validate_suppressions(
             f"removed at {', '.join(lost)}. "
             "To remove a whole test, add `Removed test: <path> :: <test name> :: "
             "<what still proves it or why it is unneeded>` to the plan; the test name "
-            "is the function name for a Python test and the text between the quotes "
-            "for it(), test() and testWidgets(). An assertion in a test that stays "
-            "must stay or get an equal check"
+            "is the function name for a Python test or for a helper with assertions, "
+            "and the text between the quotes for it(), test() and testWidgets(). An "
+            "assertion in a test that stays must stay or get an equal check"
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []

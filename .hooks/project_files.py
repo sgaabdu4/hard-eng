@@ -23,6 +23,18 @@ INSTALL_LOCKS = {
     "flutter": "pubspec.lock",
     "deno": "deno.lock",
 }
+PACKAGE_MANIFESTS = frozenset(
+    {
+        "package.json",
+        "pubspec.yaml",
+        "pyproject.toml",
+        "deno.json",
+        "deno.jsonc",
+        "Cargo.toml",
+        "go.mod",
+        "Package.swift",
+    }
+)
 MCP_FILES = (
     ".mcp.json",
     ".github/mcp.json",
@@ -459,6 +471,8 @@ SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
 def sized_source(name: str) -> bool:
     if not name.endswith(SIZED_SUFFIXES):
         return False
+    if "/." not in name and ("/" in name or name[0] != "."):
+        return True
     base = name.rpartition("/")[2]
     return base[0] != "." or PurePosixPath(base).suffix in SIZED_SUFFIXES
 
