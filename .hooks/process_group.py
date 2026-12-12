@@ -183,6 +183,22 @@ def stopped_note(code: int) -> str:
     return f"\nThe check was stopped{cause}, so this gate was ended before it finished."
 
 
+def judge_scanner_log(scanner: str | None, log: IO[str], code: int) -> None:
+    """A gate that the stop killed left no complete log to judge."""
+    from reports import validate_scanner_log
+
+    if not stopped_note(code):
+        validate_scanner_log(scanner, log)
+
+
+def complete_log(log: IO[str]) -> bool:
+    try:
+        judge_scanner_log("semgrep", log, 0)
+    except ValueError:
+        return False
+    return True
+
+
 GENERATED_FILES_NOTE = (
     "Generated Dart files are missing in this checkout. Run the code generation of "
     "this package, then run the check again. Give the gate that runs it the role "
