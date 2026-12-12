@@ -260,7 +260,9 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
         )
         assert validate_plan(plan) == "Complete"
         assert not [
-            call.args[0] for call in spy.call_args_list if "check-ignore" in call.args[0]
+            call.args[0]
+            for call in spy.call_args_list
+            if "check-ignore" in call.args[0]
         ]
     generated_marks.reset()
     monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(project.resolve()))
