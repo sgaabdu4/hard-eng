@@ -558,3 +558,36 @@ def test_the_update_is_built_on_the_base_tip_when_another_fetch_runs_in_the_chec
     assert update_runner.fetch_base(target, "main") == base
     assert update_runner.apply_update(target) == 0
     assert git(target, "rev-parse", f"{BRANCH}^") == base
+
+
+@pytest.mark.parametrize("newer", [True, False], ids=["newer release", "same release"])
+def test_an_update_branch_built_on_another_branchs_work_is_rebuilt_on_the_base(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, newer: bool
+) -> None:
+    source, target, _ = feature
+    first = newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    update_commit = git(target, "rev-parse", BRANCH)
+    integration = target.parent / "integration"
+    git(
+        target,
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "develop",
+        str(integration),
+        "origin/main",
+    )
+    (integration / "work.txt").write_text("integration work\n")
+    commit(integration, "integration work")
+    git(integration, "switch", "-q", "-C", BRANCH)
+    git(integration, "cherry-pick", update_commit)
+    git(integration, "switch", "-q", "--detach")
+    expected = newer_release(source, monkeypatch, "second update") if newer else first
+    assert update_runner.apply_update(target) == 0
+    assert "unfinished work" not in (target / update_runner.RESULT_FILE).read_text()
+    assert git(target, "rev-parse", f"{BRANCH}^") == git(
+        target, "rev-parse", "origin/main"
+    )
+    assert expected in git(target, "show", f"{BRANCH}:{update.SOURCE_FILE}")
