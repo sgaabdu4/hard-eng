@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -103,3 +104,21 @@ def test_ship_names_the_merge_state(
         shipping.verify(
             fixture.root, fixture.plan, "https://github.com/acme/widget/pull/1", "ready"
         )
+
+
+def test_merge_checks_delivery_with_the_plan_ready_found(
+    delivered_worktree: tuple[Path, shipping.Shipment],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, shipment = delivered_worktree
+    found = replace(shipment, plan=shipment.root / "features/task/PLAN.md")
+    verified = Mock(return_value=found)
+    monkeypatch.setattr(ship_actions, "verify", verified)
+    monkeypatch.setattr(ship_actions, "gh", Mock(return_value="Merged"))
+    ship_actions.run(root, None, shipment.pr_url, "merge", str(shipment.root), "rebase")
+    assert verified.call_args_list[0].args[1] is None
+    assert verified.call_args_list[-1].args[1:] == (
+        found.plan,
+        shipment.pr_url,
+        "delivered",
+    )
