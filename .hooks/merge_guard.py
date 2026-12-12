@@ -497,9 +497,7 @@ def sent_paths(arguments: list[str]) -> list[str]:
     return paths + [word.partition("=@")[2] for word in arguments if "=@" in word]
 
 
-def sent_words(
-    source: tuple[str, str] | None, arguments: list[str]
-) -> set[str] | None:
+def sent_words(source: tuple[str, str] | None, arguments: list[str]) -> set[str] | None:
     """The words of the local files an API call sends, read under the names in the unfolded command; None for stdin, a file that cannot be read, or no lone command to read them for."""
     if not sent_paths(arguments):
         return set()
@@ -531,7 +529,7 @@ def read_source(
 
 
 def gh_problem(
-    arguments: list[str], later: list[str], source: tuple[str, str] | None = None
+    arguments: list[str], later: list[str], source: tuple[str, str] | None
 ) -> str | None:
     positionals, index = list[str](), 0
     while index < len(arguments):
@@ -549,13 +547,11 @@ def gh_problem(
     if positionals[:1] == ["pr"] and "merge" in positionals[1:]:
         return PLAIN_REASON
     if positionals[:1] == ["api"]:
-        sent = sent_words(source, arguments)
-        hidden = (
-            sent is None
+        opaque = any("graphql" in word.lower() for word in positionals[1:]) and (
+            any("$" in value for value in field_values(arguments))
+            or (sent := sent_words(source, arguments)) is None
             or bool(sent & API_WORDS)
-            or any("$" in value for value in field_values(arguments))
         )
-        opaque = hidden and any("graphql" in word.lower() for word in positionals[1:])
         if opaque or words_of(arguments) & API_WORDS:
             return "a `gh api` call that merges, or that sends a file or query the guard cannot read, must go through ship."
     if positionals[:1] == ["alias"] and positionals[1:2] not in (["list"], ["delete"]):
@@ -581,7 +577,7 @@ def effective_command(segment: list[str], tool: str = "gh") -> tuple[str, list[s
 
 
 def segment_problem(
-    segment: list[str], later: list[str], source: tuple[str, str] | None = None
+    segment: list[str], later: list[str], source: tuple[str, str] | None
 ) -> tuple[str | None, bool]:
     name, rest = effective_command(segment)
     if name == "gh":
