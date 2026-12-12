@@ -8,12 +8,15 @@ from ui_requests import BLANK_JS, HOLD_KEY
 BLOCK_SCRIPTS = ("network", "route", "**", "--abort", "--resource-type", "script")
 HOLD_ON = f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, '1')"
 RELEASE = "window.__heRelease ? window.__heRelease() : false"
-FRAME_PARTS = "header,nav,h1,[role=banner],[role=navigation]"
+FRAME_PARTS = (
+    "header,nav,h1,[role=banner],[role=navigation],"
+    ":is(header,[role=banner]) :is(a,button,[role=button])"
+)
 MOVE_PX = 1
 FRAME_SCRIPT = """(() => {
 BLANK_JS
 const VISIBLE = { checkOpacity: true, checkVisibilityCSS: true };
-const NAMES = new Set(["header", "nav", "h1"]);
+const NAMES = new Set(["header", "nav", "h1", "a", "button"]);
 const counts = {};
 const parts = {};
 for (const el of document.querySelectorAll(PARTS_JSON)) {
