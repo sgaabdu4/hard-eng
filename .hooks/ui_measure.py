@@ -766,12 +766,14 @@ while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS))
 if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
 const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
 const controlBoxes = new Map(controls.map((c) => [c, c.getBoundingClientRect()]));
-const rowBoxes = pageHead ? [...lines.flatMap((run) => run.rects.map((r) => [r, run.n])), ...[...controlBoxes].map(([c, r]) => [r, c])] : [];
 const underTitle = (el, b) => {
-  if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
-  let block = pageHead.parentElement;
-  while (block && !block.contains(el)) block = block.parentElement;
-  return Boolean(block) && !block.matches("body,main,form,dialog,[role=main]") && !rowBoxes.some(([r, n]) => n !== el && r.top >= headBox.bottom - 1 && (r.bottom <= b.top + 1 || r.top >= b.bottom - 1) && block.contains(n));
+  if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("li,tr,[role=listitem],[role=row],form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
+  let block = pageHead;
+  while (block.parentElement && !block.parentElement.contains(el)) block = block.parentElement;
+  if (!block.parentElement || block.parentElement.matches("body,main,form,dialog,[role=main]")) return false;
+  let next = block.nextElementSibling;
+  while (next && !next.getClientRects().length) next = next.nextElementSibling;
+  return Boolean(next?.contains(el));
 };
 const grouped = (el, b) => {
   if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;

@@ -34,7 +34,7 @@ Hosts: the page measure runs the same in every host and in CI.
 
 ## Acceptance + steps
 
-- [ ] Regression: an action on the first row after the title block is grouped, with the list below it in the same wrapper; in the second row, or inside the first item of a list under the title, it keeps its fact → `tests/test_look_reach_browser.py::test_an_action_on_the_first_row_after_the_title_block_is_grouped_above_a_list`, fixed in `.hooks/ui_measure.py`
+- [x] Regression: an action on the first row after the title block is grouped, with the list below it in the same wrapper; in the second row, or inside the first item of a list under the title, it keeps its fact → `tests/test_look_reach_browser.py::test_an_action_on_the_first_row_after_the_title_block_is_grouped_above_a_list`, fixed in `.hooks/ui_measure.py`
 - [x] Regression: an action on the row directly under the title is grouped, also with a link beside the title, and as an input button; with a subtitle row between, or in its own form, card or region, it keeps its fact, and so does a far control further down → `tests/test_look_reach_browser.py::test_an_action_on_the_row_under_the_page_title_is_grouped`, fixed in `.hooks/ui_measure.py`
 - [x] Regression: actions at the right of the title row are grouped; a form row and a card heading row keep their facts → `tests/test_look_reach_browser.py::test_actions_at_the_right_of_the_page_title_row_are_a_page_bar`, fixed in `.hooks/ui_measure.py`
 - [x] Regression: a hidden heading before the shown title is not the page title → `tests/test_look_reach_browser.py::test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
