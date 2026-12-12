@@ -1,6 +1,6 @@
 # The size reason for a dependency file names the version-only exception
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -35,7 +35,7 @@ Authority: Autonomous — the coordinator's message of 2026-12-12: "Failing test
 
 - [x] Regression: a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change", and a workflow file still reads "which always needs a plan" → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`, fixing `.hooks/change_size.py`
 - [x] Logic: only a lock file or a manifest that the version-only rule reads names the exception; `deno.json`, `deno.jsonc` and `requirements.txt` keep "which always needs a plan" → `tests/test_change_size.py::test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it`
-- [ ] Logic: the manifests the reason names match the files `dependency_versions` can read → `tests/test_dependency_versions.py::test_the_version_read_manifests_match_the_readers`
+- [x] Logic: the manifests the reason names match the files `dependency_versions` can read → `tests/test_dependency_versions.py::test_the_version_read_manifests_match_the_readers`
 - [x] Logic: an update branch with a project edit to `package.json` names the version-only exception → `tests/test_change_size.py::test_update_branch_needs_no_plan_for_files_the_update_wrote`
 
 ## Baseline + execution
@@ -55,7 +55,7 @@ N/A — no visible UI.
 ## Verification
 
 Result: Passed
-Evidence: The two changed cases failed on develop (2 failed, 8 passed in the selected tests), then `tests/test_change_size.py` 82 passed with the fix, and 82 passed again after the rebase onto develop 126fb2cbb; ruff, ruff format, pyrefly and Semgrep `performance.yaml` passed on `.hooks/change_size.py`, which stays at 1000 lines. A search of tests/ for "always needs a plan" found 3 hits: the `uv.lock` and `package.json` cases now expect the new reason, and the workflow case keeps the old one. After review round 1: the new reason cases failed 3 of 7 on the code before that fix, then passed. Final runs: Pending.
+Evidence: The two changed cases failed on develop (2 failed, 8 passed in the selected tests), then `tests/test_change_size.py` 82 passed with the fix, and 82 passed again after the rebase onto develop 126fb2cbb; ruff, ruff format, pyrefly and Semgrep `performance.yaml` passed on `.hooks/change_size.py`, which stays at 1000 lines. A search of tests/ for "always needs a plan" found 3 hits: the `uv.lock` and `package.json` cases now expect the new reason, and the workflow case keeps the old one. After review round 1: the new reason cases failed 3 of 7 on the code before that fix, then passed. After review round 2: the pin test failed before the move (no `VERSION_MANIFESTS`), then passed. Final runs on c092f0f73, rebased onto develop 710100a8b: change size, dependency versions, ship routes and project files 180 passed; ruff, ruff format and Semgrep `performance.yaml` clean on `change_size.py`, `dependency_versions.py` and `project_files.py`; pyrefly on those files names only the existing empty-list line in `dependency_versions.py`, which the gate's type check passes; `change_size.py` stays at 1000 lines. `hook_work.py --base origin/develop` against 710100a8b: pre-push and guard counts equal, session 258,040 calls against 257,984, inside its 234-call noise, with equal imports and regex compiles; each hook says "counts head <= base: yes" and the CPU difference is inside the control band; Stop found nothing to check.
 Retro: (1) Fault on develop: every protected path got "which always needs a plan", though a version-only dependency change needs no plan → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`. (2) A first edit put the dependency test ahead of the protected test, which would have made an unprotected `Cargo.toml` edit big; the reason now sits inside the protected branch. (3) The first fix named the exception for every protected dependency file, though the version rule reads no `deno.json` or `requirements.txt`; the review caught it → `tests/test_change_size.py::test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it`. (4) A `ship` waiver grew into the review gate and help text, past the coordinator's scope; it was taken out and declined, and the open part goes to the coordinator. (5) The reason first loaded the version parsers for every protected file; the names moved to `project_files`.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
