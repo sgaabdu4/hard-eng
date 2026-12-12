@@ -213,6 +213,19 @@ def gitlab_origin(remote_url: str) -> tuple[str, str]:
     return parsed[1], parsed[2].lower()
 
 
+def pr_address(root: Path, pr: str) -> str:
+    """The URL of a PR or MR given by URL or by its number on origin."""
+    if not pr.isdecimal():
+        return pr
+    remote = remote_origin_url(root)
+    if detect_forge(root) == "gitlab":
+        host, project = gitlab_origin(remote)
+        return f"https://{host}/{project}/-/merge_requests/{pr}"
+    from shipping import origin_repository
+
+    return f"https://github.com/{origin_repository(remote)}/pull/{pr}"
+
+
 def project_api_path(project: str) -> str:
     return quote(project, safe="")
 
