@@ -1,0 +1,164 @@
+"""HE-UI loading states in a capture: the page before its code runs and the page with its data requests held keep the static frame."""
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from test_browser import session
+
+NEW_RULES = {"blank-before-code", "frame-after-code", "frame-moved"}
+STYLE = (
+    "body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}"
+    "header{padding:16px 24px;border-bottom:1px solid #ccc}main{padding:24px}"
+    "h1{font-size:28px;margin:0 0 16px}p{margin:0 0 12px}"
+    ".bone{height:20px;margin:0 0 12px;background:#e5e5e5}"
+)
+HEADER = "<header><nav><p>Garden planner</p></nav></header>"
+MAIN = "<main><h1>Plots</h1><div id=rows>BODY</div></main>"
+BONES = "<div class=bone></div>" * 3
+ROWS = "<p>North bed has tomatoes</p><p>South bed has beans</p><p>East bed has kale</p>"
+FILL = (
+    "fetch('/rows.json').then((reply) => reply.json()).then((rows) => {"
+    " document.getElementById('rows').innerHTML = rows.map((row) => `<p>${row}</p>`).join(''); });"
+)
+
+
+def page(body: str, script: str = "") -> str:
+    module = "<script type=module src=/app.js></script>" if script else ""
+    return (
+        f"<!doctype html><html lang=en><title>Plots</title><style>{STYLE}</style>"
+        f"<body>{body}{module}</body></html>"
+    )
+
+
+def write_site(tmp_path: Path, body: str, script: str) -> None:
+    pages = tmp_path / "pages"
+    (pages / "plots.html").write_text(page(body, script))
+    (pages / "app.js").write_text(script)
+    (pages / "rows.json").write_text(
+        json.dumps(
+            ["North bed has tomatoes", "South bed has beans", "East bed has kale"]
+        )
+    )
+
+
+def capture_findings(
+    tmp_path: Path, site: str, browser: ModuleType, width: int = 1280
+) -> list[dict[str, object]]:
+    code = browser.browser_command(
+        tmp_path,
+        ["capture", f"{site}/plots.html", "--session", session(), "--name", "plots"],
+    )
+    assert code == 0
+    record = json.loads(
+        (tmp_path / f".hard-eng/browser/plots-{width}.json").read_text()
+    )
+    return record["findings"]
+
+
+def new_items(found: list[dict[str, object]]) -> list[tuple[object, object]]:
+    return sorted(
+        (item["rule"], item["at"])
+        for item in found
+        if item["rule"] in NEW_RULES or item.get("state") == "loading"
+    )
+
+
+APP_SHELL = (
+    "document.getElementById('root').innerHTML = "
+    f"'{HEADER}{MAIN.replace('BODY', ROWS)}';"
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "script", "expected"),
+    [
+        ("<div id=root></div>", APP_SHELL, [("blank-before-code", "page")]),
+        (
+            MAIN.replace("BODY", BONES),
+            f"document.body.insertAdjacentHTML('afterbegin', '{HEADER}'); {FILL}",
+            [("frame-after-code", "header 1"), ("frame-after-code", "nav 1")],
+        ),
+        (HEADER + MAIN.replace("BODY", BONES), FILL, []),
+        (HEADER + MAIN.replace("BODY", ROWS), "", []),
+    ],
+    ids=["empty-mount-node", "header-from-code", "prerendered-shell", "server-markup"],
+)
+def test_page_before_its_code_shows_the_frame(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    body: str,
+    script: str,
+    expected: list[tuple[str, str]],
+) -> None:
+    write_site(tmp_path, body, script)
+    for width in (390, 1280):
+        assert new_items(capture_findings(tmp_path, site, browser, width)) == expected
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        (
+            "const header = document.querySelector('header'); header.hidden = true; "
+            + FILL.replace(
+                "then((rows) => {", "then((rows) => { header.hidden = false;"
+            ),
+            [
+                ("frame-moved", "h1 1"),
+                ("frame-moved", "header 1"),
+                ("frame-moved", "nav 1"),
+            ],
+        ),
+        (
+            FILL.replace(
+                "then((rows) => {",
+                "then((rows) => { document.querySelector('header').insertAdjacentHTML("
+                "'beforeend', '<p>Signed in as the head gardener</p>');",
+            ),
+            [("frame-moved", "h1 1"), ("frame-moved", "header 1")],
+        ),
+        (
+            "document.getElementById('rows').insertAdjacentHTML('beforeend',"
+            " '<p style=\"font-size:10px\">Rows arrive soon</p>'); " + FILL,
+            [("text-size", "Rows arrive soon")],
+        ),
+        (FILL, []),
+    ],
+    ids=[
+        "header-hidden-while-loading",
+        "header-grows-on-data",
+        "fault-only-while-loading",
+        "steady-frame",
+    ],
+)
+def test_held_requests_keep_the_frame_in_place(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    script: str,
+    expected: list[tuple[str, str]],
+) -> None:
+    write_site(tmp_path, HEADER + MAIN.replace("BODY", BONES), script)
+    found = capture_findings(tmp_path, site, browser)
+    assert new_items(found) == expected
+    assert [item for item in found if (item["rule"], item["at"]) not in expected] == []
+
+
+def test_new_findings_fail_the_capture_record(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from look_records import measure_verdict
+    from ui_measure import FINDING_RULES
+
+    write_site(tmp_path, "<div id=root></div>", APP_SHELL)
+    capture_findings(tmp_path, site, browser)
+    record = json.loads((tmp_path / ".hard-eng/browser/plots-1280.json").read_text())
+    verdict, text = measure_verdict(
+        tmp_path, str(record["commit"]), [str(record["sha256"])]
+    )
+    assert verdict == "Fail"
+    assert "blank-before-code" in text
+    assert {FINDING_RULES[rule] for rule in NEW_RULES} == {"States"}
