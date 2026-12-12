@@ -765,7 +765,9 @@ def held_class_findings(
                     line, match.start()
                 ):
                     found.append((line_no, bad, match[0], "//" in line))
-    code = _code_lines(name, text) if any(item[3] for item in found) else {}
+    code: dict[int, str] = (
+        _code_lines(name, text) if any(item[3] for item in found) else {}
+    )
     held = [
         (line_no, bad)
         for line_no, bad, quoted, commented in found
