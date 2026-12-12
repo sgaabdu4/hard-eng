@@ -621,7 +621,7 @@ def _gitlab_ready_state(
 ) -> list[dict[str, JsonValue]] | None:
     from ship_actions import require_checkout
 
-    require_checkout(pull, "MR", branch, local_head)
+    require_checkout(root, pull, "MR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
     _check_discussions(root, host, project, iid)

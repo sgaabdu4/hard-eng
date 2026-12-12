@@ -873,7 +873,7 @@ def _ready_state(
     from ship_record import route
     from ship_scope import ready_threads_and_text, run_parallel_when
 
-    require_checkout(pull, "PR", branch, local_head)
+    require_checkout(root, pull, "PR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
     found = route(root, pull, policy["base"])
