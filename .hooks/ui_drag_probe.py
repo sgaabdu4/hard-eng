@@ -51,10 +51,11 @@ ITEM_SHARE = 0.25
 TILE_SHARE = 0.5
 SETTLE_FRAMES = 40
 LOG_JS = r"""(() => {
-const item = document.querySelector(__ITEM__), to = document.querySelector(__TO__);
+const item = document.querySelector(__ITEM__), named = document.querySelector(__TO__);
 const grip = item && (__HANDLE__ === null ? item : item.querySelector(__HANDLE__));
-if (!item || !to || !grip) return JSON.stringify({ missing: !item ? __ITEM__ : !to ? __TO__ : __HANDLE__ });
+if (!item || !named || !grip) return JSON.stringify({ missing: !item ? __ITEM__ : !named ? __TO__ : __HANDLE__ });
 const list = item.parentElement;
+const to = [...list.children].find((el) => el.contains(named)) || named;
 let scroller = document.scrollingElement;
 for (let n = list; n && n !== document.body; n = n.parentElement) {
   const s = getComputedStyle(n);
