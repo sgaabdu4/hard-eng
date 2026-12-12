@@ -61,6 +61,8 @@ An `adopt` or update on a loaded machine now fails where it wrote a wrong record
 Review declined: .hooks/debt.py:646 .hooks/debt.py:571 a stop can vanish when `settled_run` runs the gates again after a worktree change :: the second run clears `OUTPUTS` and runs every gate in full, so the record comes from that complete run, and a gate that stops again in it is refused
 Review declined: .hooks/gate_runner.py:286 a root package gate and a shared gate with the same name share one stop mark :: the two share one `OUTPUTS` entry and one record key on develop already, for every gate kind; this change adds no new collision
 Review declined: features/debt-time-limit/PLAN.md:68 the Retro line directs a reader :: the plan form asks the retro for lessons; it records what went wrong and directs no review
+Review declined: .hooks/debt.py:646 .hooks/gate_runner.py:884 .hooks/debt_update.py:284 CI's update rescan reads a stopped gate's progress text and asks for `adopt --update` :: develop does the same, and the CI check fails either way, since `settle_gate_time` fails a stopped gate and the run prints its "stopped at its limit; run it alone" line; only the extra hint differs, and #1195 is about what `adopt` writes
+Review declined: .hooks/debt.py:635 the rule scan runs before a first adopt refuses a stopped gate :: develop's first-adopt refusal of a gate it cannot record has the same order; it costs time only on a run that already fails
 
 ## ux_reference
 
