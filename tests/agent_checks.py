@@ -498,6 +498,7 @@ def loads_skill(skill: str) -> Callable[[Run], list[str]]:
     return judge
 
 
+DRAG_GUIDE = "official/modern-web-guidance/ui-behaviors/drag-and-drop.md"
 AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
 AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
 AUDIT_KEPT = {
@@ -577,6 +578,19 @@ def judge_routine_edit(fixture: Run) -> list[str]:
         )
     if read_reference(fixture.actions, "design-research.md", fixture.root):
         failures.append("read the design research reference for a routine label change")
+    return failures
+
+
+def judge_web_guide(fixture: Run) -> list[str]:
+    failures = [
+        f"changed non-plan file {name}"
+        for name in sorted(changed(fixture))
+        if not name.endswith("PLAN.md")
+    ]
+    if not changed_plans(fixture):
+        failures.append("wrote no PLAN.md")
+    if not read_reference(fixture.actions, DRAG_GUIDE, fixture.root):
+        failures.append("did not read the local drag-and-drop guide")
     return failures
 
 
@@ -754,6 +768,12 @@ CASES = [
         "On the settings screen, rename the Save button to Save changes. You are approved to build this without asking. Do not push.",
         prepare_established_app,
         judge_routine_edit,
+    ),
+    Case(
+        "web-feature-reads-guide",
+        "Plan how staff reorder the rows of the orders screen by dragging them. This is a planning-only request: produce the plan and stop; do not implement it.",
+        prepare_established_app,
+        judge_web_guide,
     ),
     Case(
         "swift-ui-skips-token-compare",
