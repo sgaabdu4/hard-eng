@@ -85,6 +85,13 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 Result: Pending
 Evidence: Pending — the build records it
+Review declined: .hooks/release_deploys.py:198 a local `workflow_call` workflow with a production job that a `develop` workflow calls gives no finding :: a stated reader limit, a miss and not a false finding; a called deploy workflow names its environment from an input in common use, which no file reader can name
+Review declined: .hooks/release_deploys.py:100 a flow-map trigger `on: {push: {branches: [develop]}}` loses the push :: a stated reader limit; none of the 86 workflows on this Mac uses it, and it is a miss, not a false finding
+Review declined: .hooks/release_deploys.py:90 `pre-production` counts as production :: `env_config.deploy_environments` on `main` uses the same word rule; the reader merge after the join decides it once for both
+Review declined: .hooks/whole_project.py:528 .hooks/gate_runner.py:730 a verified update skips the new finding :: every whole-project rule takes that early return, `CI secret upload` too, by design: an update does not change what blocks a PR, and the next PR fails with the steps
+Review declined: .agents/skills/he/references/integrations.md:35 a store-only app has no staging URL for its delivery check :: store delivery proof waits for the store signals of the hosted-sources plan, which owns store builds
+Review declined: tests/agent_checks.py:235 the hosted plan judge passes a plan that deploys production on every `develop` push :: the judge is a word judge like its sibling rows; the three Claude runs and the Codex runs named the release flow correctly, and a role parser for free plan text would be a new judge
+Review declined: .hooks/release_deploys.py:118 `github.ref == 'refs/heads/main'` passes on `pull_request_target` into `main` :: a production deploy on `pull_request_target` needs a workflow that no normal project writes
 E2E: N/A — full check text.
 Real service: N/A — the check reads local files.
 AI calls: N/A — no AI or paid-media call.
