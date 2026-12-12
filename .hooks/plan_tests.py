@@ -12,7 +12,7 @@ from plans import (
     line_references,
     plan_status,
 )
-from source_scan import code_without_comments
+from source_scan import JAVASCRIPT, code_without_comments
 
 ACCEPTANCE_HEADING = re.compile(r"(?m)^## Acceptance \+ steps\s*$")
 NEXT_HEADING = re.compile(r"(?m)^## ")
@@ -105,19 +105,6 @@ def _quoted(name: str) -> str:
     return rf"[\"'`]{re.escape(name)}[\"'`]"
 
 
-TEMPLATE_SUFFIXES = {
-    ".js",
-    ".jsx",
-    ".mjs",
-    ".cjs",
-    ".ts",
-    ".tsx",
-    ".mts",
-    ".cts",
-    ".dart",
-}
-
-
 TITLE_CALLS = ("testWidgets", "test", "it", "specify")
 
 
@@ -136,10 +123,12 @@ def _title_start(text: str, found: int, call: str) -> int | None:
     return start
 
 
-def _template_literal(text: str, start: int) -> tuple[str, list[str], int] | None:
-    """The body, the fixed parts and the end of the quoted title at `start` that holds a `${...}`; None for any other argument."""
+def _template_literal(
+    text: str, start: int, quotes: str
+) -> tuple[str, list[str]] | None:
+    """The body and the decoded fixed parts of the title at `start`, quoted by one of `quotes`, that holds a `${...}`; None for any other argument."""
     quote = text[start : start + 1]
-    if not quote or quote not in "'\"`":
+    if not quote or quote not in quotes:
         return None
     parts: list[str] = []
     part, index = "", start + 1
@@ -153,32 +142,35 @@ def _template_literal(text: str, start: int) -> tuple[str, list[str], int] | Non
             parts.append(part)
             part, index = "", close + 1
             continue
-        step = 2 if text[index] == "\\" else 1
-        part += text[index : index + step]
-        index += step
+        escaped = text[index] == "\\"
+        part += text[index + escaped : index + escaped + 1]
+        index += 1 + escaped
     if index >= len(text) or not parts:
         return None
-    return text[start + 1 : index], [*parts, part], index + 1
+    return text[start + 1 : index], [*parts, part]
 
 
-def _template_end(text: str, name: str, at: int) -> int | None:
-    """Where the one template title of a test call that `name` fits ends, each `${...}` taking any text; None when no pattern or two patterns fit, for a pattern with no fixed text and for a group path."""
+def _template_fits(text: str, name: str, at: int, file: Path) -> bool:
+    """Whether exactly one template title of a test call fits `name`, each `${...}` taking any text: backtick titles in JavaScript and TypeScript, quoted ones in Dart; a pattern with no fixed text and a group path fit none."""
     if "${" not in text or any(mark in name for mark in RUNNER_GROUP_MARKS):
-        return None
-    fits: dict[str, int] = {}
+        return False
+    quotes = (
+        "`" if file.suffix in JAVASCRIPT else "'\"" if file.suffix == ".dart" else ""
+    )
+    fits: set[str] = set()
     for call in TITLE_CALLS:
         found = text.find(call, at)
         while found >= 0:
             start = _title_start(text, found, call)
-            literal = None if start is None else _template_literal(text, start)
+            literal = None if start is None else _template_literal(text, start, quotes)
             if (
                 literal
                 and "".join(literal[1]).strip()
                 and re.fullmatch(".*".join(map(re.escape, literal[1])), name)
             ):
-                fits[literal[0]] = min(fits.get(literal[0], literal[2]), literal[2])
+                fits.add(literal[0])
             found = text.find(call, found + 1)
-    return next(iter(fits.values())) if len(fits) == 1 else None
+    return len(fits) == 1
 
 
 def _group_path_found(text: str, name: str, file: Path) -> bool:
@@ -196,9 +188,7 @@ def _group_path_found(text: str, name: str, file: Path) -> bool:
     leaf = parts[-1]
     if re.compile(_quoted(leaf)).search(text, at):
         return True
-    return (
-        file.suffix in TEMPLATE_SUFFIXES and _template_end(text, leaf, at) is not None
-    )
+    return _template_fits(text, leaf, at, file)
 
 
 def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
@@ -226,7 +216,7 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
             definition is quoted
             and (
                 _group_path_found(text, name, file)
-                or (file.suffix in TEMPLATE_SUFFIXES and _template_end(text, name, 0))
+                or _template_fits(text, name, 0, file)
             )
         ):
             missing.append(f"{path}::{name}")
