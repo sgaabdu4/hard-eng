@@ -115,3 +115,5 @@ Supported by: Chrome 125 (May 2024), Edge 125 (May 2024), and Safari 26 (Sep 202
 Unsupported in: Firefox.
 
 If the browser can position the underline but cannot transition `anchor()` values, keep the anchored underline. It moves directly to the new active tab when selection changes.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

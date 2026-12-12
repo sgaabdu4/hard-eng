@@ -204,3 +204,5 @@ Loop previous and next navigation from the last slide to the first and back by k
 ```
 
 Parking only changes visual order, so the DOM order stays as the reading and focus order, and no slide is inert or aria-hidden.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

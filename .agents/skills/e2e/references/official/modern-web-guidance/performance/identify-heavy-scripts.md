@@ -65,3 +65,5 @@ Supported by: Chrome 123 (Mar 2024) and Edge 123 (Mar 2024).
 Unsupported in: Firefox and Safari..
 
 The Long Animation Frames API is ignored by browsers that do not support it, so it can be safely used without fallbacks. In most cases the performance opportunities it identifies will apply to other browsers as well.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

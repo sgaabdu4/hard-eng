@@ -82,3 +82,5 @@ scheduler.postTask(
 ```
 
 If you only use `scheduler.postTask()` to push non-urgent background work off the current turn and do not need cross-task priority reordering or dynamic `setPriority()`, you can avoid an external dependency and degrade gracefully to `setTimeout(callback, 0)` when `scheduler.postTask` is unavailable (checking `signal?.aborted` before running if passing an `AbortSignal`).
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

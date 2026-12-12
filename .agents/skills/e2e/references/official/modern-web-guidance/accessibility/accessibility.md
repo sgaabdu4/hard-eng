@@ -277,3 +277,5 @@ When the hidden content is focusable (skip links, focus-receiving wrappers), the
 ```
 
 Continued in [accessibility-2.md](accessibility-2.md).
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

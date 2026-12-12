@@ -350,3 +350,5 @@ Supported by: Chrome 86 (Oct 2020), Edge 86 (Oct 2020), and Safari 15 (Sep 2021)
 Unsupported in: Firefox.
 
 When `gl.getExtension('WEBGL_multi_draw')` returns `null`, issue the draws one by one with `gl.drawElements()`, or `gl.drawElementsInstanced()` for repeated meshes.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

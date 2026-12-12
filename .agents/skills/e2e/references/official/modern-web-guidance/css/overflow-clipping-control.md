@@ -180,3 +180,5 @@ For target environments lacking native support for `overflow: clip` or `overflow
   }
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

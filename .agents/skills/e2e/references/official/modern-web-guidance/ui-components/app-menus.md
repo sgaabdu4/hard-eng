@@ -252,3 +252,5 @@ If your Baseline target lacks `sign()`, skip `--bridge-side` and pick the edge a
   }
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

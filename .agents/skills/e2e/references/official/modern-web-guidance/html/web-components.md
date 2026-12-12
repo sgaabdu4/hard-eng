@@ -48,3 +48,5 @@ Identify the task and retrieve its guide:
 | Style across the shadow boundary (theming, `::part`, custom properties)                  | `styling-web-components` ([guide](styling-web-components.md))                   |
 | Submit a custom control's value to a surrounding `<form>`                                | `form-associated-custom-elements` ([guide](form-associated-custom-elements.md)) |
 | Make a custom element accessible (roles, focus, ARIA across shadow roots)                | `accessible-web-components` ([guide](accessible-web-components.md))             |
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

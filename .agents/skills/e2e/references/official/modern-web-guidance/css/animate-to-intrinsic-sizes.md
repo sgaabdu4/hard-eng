@@ -134,3 +134,5 @@ Unsupported in: Firefox and Safari.
   transition: block-size 0.3s ease;
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

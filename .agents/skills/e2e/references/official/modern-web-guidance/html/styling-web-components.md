@@ -151,3 +151,5 @@ Supported by: Chrome 54 (Oct 2016) and Edge 79 (Jan 2020).
 Unsupported in: Firefox and Safari.
 
 `::part`, cascade layers, and container queries are broadly available; theme primarily through inherited custom properties, which work even where these don't. As noted above, do **not** rely on `:host-context()` — it is effectively Chromium-only and not a forward-looking option.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

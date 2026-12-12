@@ -47,3 +47,5 @@ For older browsers that do not support the `image-set()` function, you **MUST** 
   );
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

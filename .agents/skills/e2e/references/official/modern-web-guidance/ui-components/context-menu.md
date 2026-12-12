@@ -282,3 +282,5 @@ if (!Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
 
 - Use the `focusgroup` and `focusgroupstart` attributes, not the `focusGroup` property, which the polyfill does not add.
 - The polyfill does not notice items hidden or shown later: add `focusgroup="none"` to an item while it is hidden.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

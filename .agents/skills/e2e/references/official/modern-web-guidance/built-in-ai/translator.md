@@ -214,3 +214,5 @@ Then verify:
 - **Language pairs:** Call `Translator.availability({ sourceLanguage, targetLanguage })` with the same pair you pass to `Translator.create()`, and confirm unsupported pairs that return `unavailable` switch to the fallback UI. In Chrome, language packs come through the component updater rather than `OptimizationHints`, so supported pairs can report `downloadable` even without the Chrome launch flags.
 - **No legacy API:** Confirm the fallback path doesn't reference the deprecated `window.ai.translator`.
 - **Input budget and output language:** Check large passages against `translator.inputQuota` with `translator.measureInputUsage()` (chunk long text or use `translateStreaming()` when needed), handle `QuotaExceededError` rejections, and confirm the translated output container carries the target BCP 47 `lang` attribute.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

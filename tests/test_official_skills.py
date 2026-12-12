@@ -72,15 +72,22 @@ def test_sync_rebuilds_the_folder_exactly_from_the_recorded_commit(
     assert tree(folder) == {
         "LICENSE": "license one\n",
         "SOURCE.json": recorded,
-        "guide.md": "# Demo\n",
-        "references/long.md": "---\ntitle: kept\n---\n"
-        + "".join(f"## Part {n}\n{'x' * 9000}\n" for n in range(3))
-        + "\nContinued in [long-2.md](long-2.md).\n",
-        "references/long-2.md": "".join(
-            f"## Part {n}\n{'x' * 9000}\n" for n in range(3, 5)
+        "guide.md": noted("# Demo\n"),
+        "references/long.md": noted(
+            "---\ntitle: kept\n---\n"
+            + "".join(f"## Part {n}\n{'x' * 9000}\n" for n in range(3))
+            + "\nContinued in [long-2.md](long-2.md).\n"
         ),
-        "references/rule.md": "rule one\n",
+        "references/long-2.md": noted(
+            "".join(f"## Part {n}\n{'x' * 9000}\n" for n in range(3, 5))
+        ),
+        "references/rule.md": noted("rule one\n"),
     }
+
+
+def noted(text: str) -> str:
+    """Apache-2.0 section 4(b): each changed file says it was changed."""
+    return f"{text}\n{official_skills.NOTICE}\n"
 
 
 def test_sync_points_guide_lookups_and_heading_ids_at_local_files(
@@ -114,9 +121,11 @@ def test_sync_points_guide_lookups_and_heading_ids_at_local_files(
     assert tree(folder) == {
         "LICENSE": "license\n",
         "SOURCE.json": json.dumps(source, indent=2) + "\n",
-        "css/grid.md": "# Grid\n\nSee [the part](#a-part) and `drag` "
-        "([guide](../ui/drag.md)); skip `secret`.\n\n## A part\n\n### Next\n",
-        "ui/drag.md": "# Drag\n",
+        "css/grid.md": noted(
+            "# Grid\n\nSee [the part](#a-part) and `drag` "
+            "([guide](../ui/drag.md)); skip `secret`.\n\n## A part\n\n### Next\n"
+        ),
+        "ui/drag.md": noted("# Drag\n"),
     }
 
 
@@ -136,7 +145,7 @@ def test_bump_moves_the_recorded_commit_to_the_upstream_head(tmp_path: Path) -> 
 
     assert json.loads((folder / "SOURCE.json").read_text())["commit"] == second
     assert (folder / "LICENSE").read_text() == "license two\n"
-    assert (folder / "references/rule.md").read_text() == "rule two\n"
+    assert (folder / "references/rule.md").read_text() == noted("rule two\n")
 
 
 def test_a_bump_whose_rebuild_fails_keeps_the_old_pin(tmp_path: Path) -> None:

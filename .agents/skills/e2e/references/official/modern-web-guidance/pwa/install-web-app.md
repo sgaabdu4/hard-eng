@@ -401,3 +401,5 @@ mechanism. Hiding the button is graceful degradation: users can still use any
 installation affordance provided by their browser. Do not replace the hidden
 button with browser-specific step-by-step instructions unless the product has a
 tested, maintained onboarding flow for those browsers.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

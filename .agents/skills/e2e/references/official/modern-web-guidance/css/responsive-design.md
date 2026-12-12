@@ -14,3 +14,5 @@ For the layout mechanics behind responsive UI (flexbox, grid, container query un
 - **DON'T** use `vw` alone for font-size without `clamp()`, as it can scale text too small or too large on extreme screens.
 
 To scale type and spacing with the container instead of the viewport, see `fluid-scaling` ([guide](fluid-scaling.md)).
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

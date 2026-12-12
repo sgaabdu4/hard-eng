@@ -190,3 +190,5 @@ To prevent popovers from showing before the polyfill loads, hide them with CSS:
 ```
 
 Browsers without support for the Popover API also do not support anchor positioning, so the tooltip will appear in the center of the screen.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

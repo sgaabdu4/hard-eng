@@ -366,3 +366,5 @@ Supported by: Chrome 102 (May 2022), Edge 102 (May 2022), and Firefox 148 (Feb 2
 Unsupported in: Safari.
 
 Where `until-found` is unsupported, the attribute behaves as plain `hidden`: the content is hidden but not findable, and the accordion still works.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

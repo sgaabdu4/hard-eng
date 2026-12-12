@@ -98,3 +98,5 @@ Unsupported in: Firefox.
 
 1. **Font Metrics**: Different fonts have different internal metrics. `cap alphabetic` is a reliable default, but some fonts or use cases may require `ex` (x-height) for better lowercase alignment.
 2. **Multi-line Text**: Trimming applies to the first and last line of the block. Internal lines are not affected.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

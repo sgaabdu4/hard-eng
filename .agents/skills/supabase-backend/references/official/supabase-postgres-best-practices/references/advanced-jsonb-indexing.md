@@ -48,3 +48,5 @@ create index idx2 on products using gin (attributes jsonb_path_ops);
 ```
 
 Reference: [JSONB Indexes](https://www.postgresql.org/docs/current/datatype-json.html#JSON-INDEXING)
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

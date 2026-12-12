@@ -411,3 +411,5 @@ form.addEventListener('submit', (e) => {
 <button type="button" onclick="history.back()" enterkeyhint="previous">Previous</button>
 <button type="submit" enterkeyhint="next">Next</button>
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -122,3 +122,5 @@ The Declarative API is best for self-contained, standard forms. It is a poor cho
 Form-associated WebMCP attributes is not natively supported by any major browser yet.
 
 The WebMCP Declarative API is safe to use in all browsers. Browsers that do not support WebMCP will ignore the `tool*` attributes, and the `<form>` will continue to function as a normal HTML form. No feature detection is required.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

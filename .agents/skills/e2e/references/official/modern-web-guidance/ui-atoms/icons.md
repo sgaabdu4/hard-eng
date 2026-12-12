@@ -291,3 +291,5 @@ WebKit bug #325900 can prevent a direct override of `--icon-start` from taking e
 ```
 
 The reset prevents the icon value from propagating to descendants. Keeping it in a layer lets unlayered icon declarations take precedence over the reset.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

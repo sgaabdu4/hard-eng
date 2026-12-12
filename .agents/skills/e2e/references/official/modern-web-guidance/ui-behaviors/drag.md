@@ -117,3 +117,5 @@ Supported by: Chrome 54 (Oct 2016), Edge 79 (Jan 2020), and Firefox 69 (Sep 2019
 Unsupported in: Safari.
 
 Include `-webkit-user-select: none` before `user-select: none` so text selection stays suppressed during dragging in Safari.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

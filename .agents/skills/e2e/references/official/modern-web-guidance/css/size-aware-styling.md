@@ -104,3 +104,5 @@ For browsers that do not support container queries, the best approach is to use 
 ```
 
 This ensures that users on older browsers still get a usable layout, even if it does not adapt perfectly to every specific container width.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

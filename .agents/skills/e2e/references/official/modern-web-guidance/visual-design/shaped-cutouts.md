@@ -157,3 +157,5 @@ If a browser does not support `mask-image` or the prefixed version:
 - **For Shaped Images**: The element will degrade gracefully, displaying as a normal rectangular element with its default fallback styles.
 - **For Shaped Cards**: The adjacent decorative `.card-accent` element will remain a solid, unmasked rectangle. Since it shares the same background color as the text container, the entire card will simply render as a standard, clean rectangular container.
 - **Progressive Enhancement**: By keeping text layers outside the mask entirely, your content is guaranteed to remain completely readable, structured, and accessible on older browsers.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

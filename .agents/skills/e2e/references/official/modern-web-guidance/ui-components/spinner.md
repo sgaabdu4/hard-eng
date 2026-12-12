@@ -172,3 +172,5 @@ For browsers that don't yet support `background-clip: border-area`, fall back to
   border: 0;
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

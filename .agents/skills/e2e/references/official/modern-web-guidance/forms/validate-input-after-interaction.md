@@ -414,3 +414,5 @@ Hide the live region with the `.visually-hidden` utility:
   white-space: nowrap !important;
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

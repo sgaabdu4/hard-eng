@@ -115,3 +115,5 @@ Note that importing `temporal-polyfill` does not automatically assign the `Tempo
 
 Baseline status for Intl.DurationFormat: Newly available. It's been Baseline since 2025-03-04.
 Supported by: Chrome 129 (Sep 2024), Edge 129 (Sep 2024), Firefox 136 (Mar 2025), and Safari 16.4 (Mar 2023).
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

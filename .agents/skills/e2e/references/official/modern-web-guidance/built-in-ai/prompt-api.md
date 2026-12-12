@@ -419,3 +419,5 @@ Then verify:
 ### Prompt API checks
 
 - **Context budget:** Inspect `session.contextUsage`, `session.contextWindow`, and `session.measureContextUsage()` before and after prompts. Confirm the UI handles `contextoverflow` or session pruning predictably, and that oversized inputs rejected with `QuotaExceededError` show an actionable message.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

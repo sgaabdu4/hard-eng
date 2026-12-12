@@ -107,3 +107,5 @@ Set the initial delay to `0s` if an interest-triggered popover is already open a
   --interest-delay-start: 0s;
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

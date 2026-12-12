@@ -182,3 +182,5 @@ You can also use `@supports` in CSS for more explicit feature detection:
   }
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

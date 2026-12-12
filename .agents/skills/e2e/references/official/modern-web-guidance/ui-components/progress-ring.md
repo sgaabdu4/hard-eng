@@ -187,3 +187,5 @@ if (!CSS.supports('width: attr(value type(<number>))')) {
   });
 }
 ```
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

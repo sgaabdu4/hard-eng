@@ -259,3 +259,5 @@ See `motion` ([guide](../ui-behaviors/motion.md)). For rendering performance (`c
 ## 11. Generated content
 
 See `accessible-generated-content` ([guide](../accessibility/accessible-generated-content.md)) for adding decorative or supplementary content with CSS without breaking screen readers or copy-paste.
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.
