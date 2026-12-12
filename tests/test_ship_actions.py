@@ -333,7 +333,7 @@ def test_ship_merge_reports_unfinished_base_ci_as_merged_not_failed(
     delivered_worktree: tuple[Path, Shipment], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, shipment = delivered_worktree
-    pending = PendingCheck("required check missing: hard-eng")
+    pending = PendingCheck("required check missing: hard-eng", "hard-eng")
     monkeypatch.setattr(ship_actions, "verify", Mock(side_effect=[shipment, pending]))
     monkeypatch.setattr(ship_actions, "gh", Mock(return_value="Merged"))
 
