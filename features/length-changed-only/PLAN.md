@@ -1,6 +1,6 @@
 # The length rule reads only content it has not counted
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -50,19 +50,19 @@ Authority: Autonomous: the coordinator's builder brief of 2026-12-11 asks for th
 
 ## Acceptance + steps
 
-- [ ] A second run on an unchanged tree opens no sized source file → `tests/test_line_counts.py::test_an_unchanged_tree_opens_no_sized_source_on_the_second_run`
-- [ ] A committed, clean file over 1000 lines still fails on the second run, with the same message → `tests/test_line_counts.py::test_a_stored_count_over_the_limit_still_fails`
-- [ ] An edited file, a racy same-second edit of the same size and a new untracked file are read again and judged on their new text → `tests/test_line_counts.py::test_an_edit_is_counted_again`, `tests/test_line_counts.py::test_a_same_second_edit_of_the_same_size_is_counted_again`, `tests/test_line_counts.py::test_a_new_untracked_file_is_counted`
-- [ ] A rename and a branch switch give the right verdict → `tests/test_line_counts.py::test_a_rename_and_a_branch_switch_keep_the_verdict`
-- [ ] Hard Eng's pre-push snapshot names its folder in `HARD_ENG_ONE_COMMIT`, which `generated_marks` owns, and lists without `--modified` and reads only blobs with no saved count → `tests/test_line_counts.py::test_a_pre_push_snapshot_reads_only_blobs_with_no_saved_count`
-- [ ] A CI job checkout, also one nested under the workspace, lists without `--modified`, reads its files from disk and saves no count, so a rewritten source cannot store a wrong count → `tests/test_line_counts.py::test_a_ci_job_checkout_reads_its_files_and_saves_no_count`
-- [ ] A CI job judges any folder from disk, also outside its workspace and inside a snapshot that it makes, as `mutation` does → `tests/test_line_counts.py::test_a_ci_job_judges_any_checkout_from_disk`, `tests/test_line_counts.py::test_a_snapshot_inside_a_ci_job_saves_no_count`
-- [ ] A new linked work tree, as pre-push makes, reuses the shared counts → `tests/test_line_counts.py::test_a_new_linked_work_tree_reuses_the_shared_counts`
-- [ ] The store keeps only the blobs of the current listing, and a damaged store (odd words, bytes that are not UTF-8, a negative count) falls back to reads → `tests/test_line_counts.py::test_the_store_drops_unlisted_blobs`, `tests/test_line_counts.py::test_a_damaged_store_reads_every_file`
-- [ ] A cold run reads each blob once, also when two paths hold it → `tests/test_line_counts.py::test_a_cold_run_reads_each_blob_once`
-- [ ] Every reader of the listing text still gets plain names for untracked files → `tests/test_line_counts.py::test_listing_readers_get_untracked_names`
-- [ ] `hook_work.py` on an installed project: session and pre-push file opens and process starts, base against head → N/A — a measure, not a test: the hook counts go in Verification
-- [ ] Warm and cold time of the rule on an 8,000-file fixture, before and after → N/A — a measure, not a test: the times go in Verification
+- [x] A second run on an unchanged tree opens no sized source file → `tests/test_line_counts.py::test_an_unchanged_tree_opens_no_sized_source_on_the_second_run`
+- [x] A committed, clean file over 1000 lines still fails on the second run, with the same message → `tests/test_line_counts.py::test_a_stored_count_over_the_limit_still_fails`
+- [x] An edited file, a racy same-second edit of the same size and a new untracked file are read again and judged on their new text → `tests/test_line_counts.py::test_an_edit_is_counted_again`, `tests/test_line_counts.py::test_a_same_second_edit_of_the_same_size_is_counted_again`, `tests/test_line_counts.py::test_a_new_untracked_file_is_counted`
+- [x] A rename and a branch switch give the right verdict → `tests/test_line_counts.py::test_a_rename_and_a_branch_switch_keep_the_verdict`
+- [x] Hard Eng's pre-push snapshot names its folder in `HARD_ENG_ONE_COMMIT`, which `generated_marks` owns, and lists without `--modified` and reads only blobs with no saved count → `tests/test_line_counts.py::test_a_pre_push_snapshot_reads_only_blobs_with_no_saved_count`
+- [x] A CI job checkout, also one nested under the workspace, lists without `--modified`, reads its files from disk and saves no count, so a rewritten source cannot store a wrong count → `tests/test_line_counts.py::test_a_ci_job_checkout_reads_its_files_and_saves_no_count`
+- [x] A CI job judges any folder from disk, also outside its workspace and inside a snapshot that it makes, as `mutation` does → `tests/test_line_counts.py::test_a_ci_job_judges_any_checkout_from_disk`, `tests/test_line_counts.py::test_a_snapshot_inside_a_ci_job_saves_no_count`
+- [x] A new linked work tree, as pre-push makes, reuses the shared counts → `tests/test_line_counts.py::test_a_new_linked_work_tree_reuses_the_shared_counts`
+- [x] The store keeps only the blobs of the current listing, and a damaged store (odd words, bytes that are not UTF-8, a negative count) falls back to reads → `tests/test_line_counts.py::test_the_store_drops_unlisted_blobs`, `tests/test_line_counts.py::test_a_damaged_store_reads_every_file`
+- [x] A cold run reads each blob once, also when two paths hold it → `tests/test_line_counts.py::test_a_cold_run_reads_each_blob_once`
+- [x] Every reader of the listing text still gets plain names for untracked files → `tests/test_line_counts.py::test_listing_readers_get_untracked_names`
+- [x] `hook_work.py` on an installed project: session and pre-push file opens and process starts, base against head → N/A — a measure, not a test: the hook counts go in Verification
+- [x] Warm and cold time of the rule on an 8,000-file fixture, before and after → N/A — a measure, not a test: the times go in Verification
 
 Steps:
 
@@ -88,7 +88,8 @@ N/A — no visible UI; a check's file reads.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: after the rebase onto origin/develop `be5259211`: 57 test files that name the changed modules plus the React Doctor hook test, 2379 passed, 0 failed (`uv run pytest -q -p no:randomly`); `ruff format --check` and `ruff check` on the 15 changed files pass; pyrefly 1.5.2 0 diagnostics; Semgrep `performance.yaml` 0 findings on the 14 changed hook files; `challenge --local` clean at `4f5501802`. The builder's runs before the rebase: 216 focused test files 8,388 passed, 0 failed; 8 challenge rounds, the last clean; `hook_work.py` run 7 on a real installed project, pre-push, session and guard all "counts head <= base: yes; CPU difference inside the control band: yes", session file opens 529 -> 139; 8,050-file fixture, rule alone warm 214-265 ms -> 7-8 ms, cold 1.08-1.29 s -> 8-9 ms, listing plus rule cold 1.27-1.69 s -> 0.20-0.25 s; pre-push snapshot, 300 MB fixture 60 -> 13 opens and case copy 204 -> 13 opens.
+Retro: Run `hook_work.py` and the fresh-tree timing before the first review, since both found a design fault (a lazy import, a racily clean work tree) that a test could not show; and put a new shared name in a module every hook already loads.
 E2E: N/A — a check's file reads, proved by tests on real Git repositories.
 Real service: N/A — no outside service is called.
