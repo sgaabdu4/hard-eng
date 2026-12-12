@@ -16,6 +16,9 @@ def test_api_file_arguments_are_read(tmp_path: Path) -> None:
     (tmp_path / "accept.json").write_text('{"merge_when_pipeline_succeeds": true}')
     (tmp_path / "query.graphql").write_text("query { viewer { login } }")
     (tmp_path / "merge.graphql").write_text("mutation { mergePullRequest(input: {}) }")
+    (tmp_path / "escaped.json").write_text(
+        '{"\\u006derge_when_pipeline_succeeds": true}'
+    )
     cwd = str(tmp_path)
     note = "glab api -X POST projects/:id/issues/3/notes --input note.json"
     assert gitlab_merge.glab_merge_problem(note, cwd) is None
@@ -34,6 +37,7 @@ def test_api_file_arguments_are_read(tmp_path: Path) -> None:
     refused = [
         note.replace("note.json", "accept.json"),
         note.replace("note.json", "missing.json"),
+        note.replace("note.json", "escaped.json"),
         note.replace("note.json", "-"),
         "printf x > note.json; " + note,
     ]
@@ -59,3 +63,10 @@ def test_the_upload_hint_passes_the_guard(tmp_path: Path) -> None:
     command = found[1].replace("<path>", "shot.png")
     assert "--form file=@shot.png" in command
     assert gitlab_merge.glab_merge_problem(command, str(tmp_path)) is None
+
+
+def test_a_refused_file_argument_names_the_file() -> None:
+    command = "glab api -X POST projects/:id/issues/3/notes --input missing.json"
+    assert "sends a file" in str(gitlab_merge.glab_merge_problem(command, "/nowhere"))
+    gh = "gh api graphql --input missing.graphql"
+    assert "sends a file" in str(merge_guard.merge_problem(gh, "/nowhere"))
