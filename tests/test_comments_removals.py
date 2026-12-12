@@ -50,21 +50,25 @@ def test_a_removed_test_file_line_covers_only_a_deleted_file(
             validate_suppressions(root, "HEAD")
 
 
-@pytest.mark.parametrize("wrap", ["", "`"])
+KEPT = "testWidgets('keeps a', (t) async {\n  expect(a(), 1);\n});\n"
+
+
+@pytest.mark.parametrize(
+    ("title", "wrap"),
+    [('clears "sent"', ""), ('clears "sent"', "`"), ("::1 is loopback", "")],
+)
 def test_a_named_removal_keeps_quote_marks_and_the_message_prints_the_name(
-    tmp_path: Path, wrap: str
+    tmp_path: Path, title: str, wrap: str
 ) -> None:
-    root = switch_root(tmp_path, "test/a_test.dart", RETIRED)
-    kept = RETIRED.replace(
-        "  testWidgets('clears \"sent\"', (t) async {\n    expect(a(), 1);\n  });\n", ""
-    )
-    (root / "test/a_test.dart").write_text(kept)
+    gone = f"testWidgets('{title}', (t) async {{\n  expect(b(), 1);\n}});\n"
+    root = switch_root(tmp_path, "test/a_test.dart", KEPT + gone)
+    (root / "test/a_test.dart").write_text(KEPT)
     with pytest.raises(ValueError, match=OFF) as error:
         validate_suppressions(root, "HEAD")
     printed = str(error.value).split("Lost tests (path :: name): ")[1].split(". ")[0]
-    assert printed == 'test/a_test.dart :: clears "sent"'
+    assert printed == f"test/a_test.dart :: {title}"
     (root / "features/x").mkdir(parents=True)
-    path, name = printed.split(" :: ")
+    path, name = printed.split(" :: ", 1)
     (root / "features/x/PLAN.md").write_text(
         f"Removed test: {path} :: {wrap}{name}{wrap} :: the form left\n"
     )

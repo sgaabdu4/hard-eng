@@ -677,12 +677,12 @@ def recorded_removals(
             continue
         for _, text in lines:
             if match := REMOVAL.match(text):
-                path = match[2].strip("`")
-                called, _, reason = match[3].partition("::")
-                if match[1] and not os.path.lexists(root / path):
-                    found.add((path, None))
-                elif not match[1] and reason.strip():
-                    found.add((path, unquoted(called.strip())))
+                path, rest = match[2].strip("`"), match[3]
+                if match[1]:
+                    if not os.path.lexists(root / path):
+                        found.add((path, None))
+                elif (cut := rest.find("::", 1)) > 0 and rest[cut + 2 :].strip():
+                    found.add((path, unquoted(rest[:cut].strip())))
     return found
 
 
