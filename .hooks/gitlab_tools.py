@@ -15,6 +15,8 @@ from forge import (
     gitlab_origin,
     glab,
     glab_api_items,
+    glab_failure,
+    glab_host_args,
     glab_host_env,
     glab_read,
     glab_repo_arg,
@@ -496,8 +498,7 @@ def glab_api_bytes(
     timeout: float = 120.0,
 ) -> bytes:
     """Run `glab api` in binary mode for non-UTF-8 attachment payloads."""
-    host_args = ["--hostname", hostname] if hostname and ":" not in hostname else []
-    cmd = ["glab", "api", *host_args, *extra, endpoint]
+    cmd = ["glab", "api", *glab_host_args(hostname), *extra, endpoint]
 
     def read() -> bytes:
         try:
@@ -516,7 +517,9 @@ def glab_api_bytes(
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             reason = stderr.rpartition("\n")[2]
-            raise ShippingError(f"glab query failed: {reason}".removesuffix(": "))
+            raise glab_failure(
+                root, hostname, f"glab query failed: {reason}".removesuffix(": ")
+            )
         return result.stdout
 
-    return glab_read(read)
+    return glab_read(read, root, hostname)
