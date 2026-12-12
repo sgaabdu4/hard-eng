@@ -39,7 +39,7 @@ WRITE_COMMANDS = (
     "tick",
     "archive",
 )
-PROOF_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+PROOF_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm")
 NAME_LIMIT = 256
 UI_RULES = (
     "idiotProof",
