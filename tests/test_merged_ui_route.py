@@ -42,14 +42,19 @@ def _commit_after(root: Path, merge: str, kind: str, removes: bool) -> str:
         if kind == "neutral"
         else ("src/App.tsx", "export const App = () => <p>Fixed</p>;\n")
     )
-    if removes:
+    if kind == "revert":
+        _native(root, "revert", "--no-commit", merge)
+    elif removes:
         _native(root, "rm", "-q", name)
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/later.md").write_text("The screen moved.\n")
+        _native(root, "add", "--all")
     else:
         (root / name).parent.mkdir(exist_ok=True)
         (root / name).write_text(text)
         _native(root, "add", "--all")
     _native(root, "commit", "-qm", "later commit")
-    if kind in {"base", "neutral"}:
+    if kind in {"base", "neutral", "revert"}:
         _native(root, "update-ref", "refs/remotes/origin/main", "HEAD")
         return _native(root, "rev-parse", "HEAD")
     return merge
@@ -67,7 +72,7 @@ def merged(
     later_removes: bool = False,
     hold: bool = False,
 ) -> Path:
-    """A merged PR whose head is an older commit than its merge commit; the captures and the look record are taken in a checkout at the merge commit, or at `taken_at`. With `later`, a second commit follows the merge commit: `base` (on the remote base), `unpushed` (holds the merge commit, not on the remote base), `side` (a branch from before the merge) or `neutral` (changes only a test). The new capture is taken there, and the look record too except for `neutral`, whose look record stays at the merge commit so only the carry of the capture can pass. With `hold`, the merge commit has a true finding and nothing is taken at the later commit until `take_the_later_step`."""
+    """A merged PR whose head is an older commit than its merge commit; the captures and the look record are taken in a checkout at the merge commit, or at `taken_at`. With `later`, a second commit follows the merge commit: `base` (on the remote base), `unpushed` (holds the merge commit, not on the remote base), `side` (a branch from before the merge), `neutral` (changes only a test) or `revert` (undoes the merge commit's diff, on the remote base). The new capture is taken there, and the look record too except for `neutral`, whose look record stays at the merge commit so only the carry of the capture can pass. With `hold`, the merge commit has a true finding and nothing is taken at the later commit until `take_the_later_step`."""
     fixture, fake = ship_setup(tmp_path, monkeypatch)
     root = fixture.root
     (root / "src").mkdir(exist_ok=True)
@@ -329,6 +334,19 @@ def test_delivered_refuses_a_clean_capture_at_a_commit_that_is_not_on_the_remote
         delivered(root)
     assert (
         f"The capture at {unpushed[:12]} is not judged: it is not on the remote base branch"
+        in str(refusal.value)
+    )
+
+
+def test_delivered_refuses_a_clean_capture_at_a_later_commit_that_reverts_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, later="revert")
+    reverted = _native(root, "rev-parse", "HEAD")
+    with pytest.raises(shipping.ShippingError) as refusal:
+        delivered(root)
+    assert (
+        f"The capture at {reverted[:12]} is not judged: a later commit reverts the merge commit"
         in str(refusal.value)
     )
 
