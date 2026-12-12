@@ -429,7 +429,7 @@ def review_mark(root: Path, identifier: str) -> Path:
 def unanswered(root: Path, identifier: str) -> str:
     """The hand-in step while the task that this session took is open; the mark of an answered, closed or dropped task is removed."""
     mark = review_mark(root, identifier)
-    token, asked = "", {}
+    token, asked = "", dict[str, object]()
     with contextlib.suppress(OSError, ValueError):
         token = mark.read_text().strip()
         asked = open_request(root, token)[1]
