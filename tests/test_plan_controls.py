@@ -175,3 +175,103 @@ def test_a_mockup_outside_the_repository_is_refused_even_with_a_look_record(
     record_look(project)
     line = f"Search box — new `src/ui/SearchField.tsx` — mockup ![M]({outside})"
     assert "a path from the repository root" in refusal(project, visual_plan, line)
+
+
+def _setup_ignored_controls(project: Path) -> None:
+    (project / ".gitignore").write_text(
+        "src/ui/Untracked.tsx\ndesign/ignored.png\nignored-dir/\ndesign/forced.png\n"
+    )
+    (project / "design/ignored.png").write_bytes(MOCKUP)
+    (project / "ignored-dir").mkdir()
+    (project / "ignored-dir/mock.png").write_bytes(MOCKUP)
+    (project / "design/link.png").symlink_to("ignored.png")
+    (project / "design/forced.png").write_bytes(MOCKUP)
+    git(project, "add", "-f", "design/forced.png")
+    commit(project, "ignore fixtures and force-track one")
+    (project / "design/untracked.png").write_bytes(MOCKUP)
+    record_look(project)
+
+
+@pytest.mark.parametrize("with_listing", [False, True], ids=["standalone", "listed"])
+def test_local_plan_check_refuses_a_gitignored_controls_path(
+    project: Path, visual_plan: str, with_listing: bool
+) -> None:
+    import generated_marks
+
+    _setup_ignored_controls(project)
+    if with_listing:
+        generated_marks.listed_with_blobs(project)
+    ignored_lines = [
+        "Search box — new `src/ui/SearchField.tsx` — mockup ![M](design/ignored.png)",
+        "Search box — new `src/ui/SearchField.tsx` — mockup ![M](ignored-dir/mock.png)",
+        "Search box — new `src/ui/SearchField.tsx` — mockup ![M](design/link.png)",
+        "Password box — reuses `src/ui/Untracked.tsx`",
+    ]
+    for line in ignored_lines:
+        assert "ignored by Git" in refusal(project, visual_plan, line), line
+    for accepted in (
+        "Search box — new `src/ui/SearchField.tsx` — mockup ![M](design/untracked.png)",
+        "Search box — new `src/ui/SearchField.tsx` — mockup ![M](design/forced.png)",
+    ):
+        plan = project / "PLAN.md"
+        plan.write_text(with_controls(visual_plan, accepted))
+        assert validate_plan(plan) == "Complete"
+    if not with_listing:
+        (project / "PLAN.md").write_text(with_controls(visual_plan, ignored_lines[0]))
+        commit(project, "plan naming ignored mockup")
+        with pytest.raises(ValueError, match="image file in the repository"):
+            plan_in_push_snapshot(project)
+        (project / "PLAN.md").write_text(
+            with_controls(
+                visual_plan,
+                "Search box — new `src/ui/SearchField.tsx` — mockup ![M](design/forced.png)",
+            )
+        )
+        commit(project, "plan naming force-tracked mockup")
+        assert plan_in_push_snapshot(project) == "Complete"
+
+
+def test_controls_ignore_check_uses_the_held_listing_without_running_git(
+    project: Path, visual_plan: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    from unittest.mock import Mock
+
+    import generated_marks
+
+    (project / "design/untracked.png").write_bytes(MOCKUP)
+    record_look(project)
+    generated_marks.listed_with_blobs(project)
+    spy = Mock(wraps=subprocess.run)
+    monkeypatch.setattr(subprocess, "run", spy)
+    plan = project / "PLAN.md"
+    plan.write_text(
+        with_controls(visual_plan, "Password box — reuses `src/ui/PasswordField.tsx`")
+    )
+    assert validate_plan(plan) == "Complete"
+    assert spy.call_args_list == []
+    for mockup in ("design/search.png", "design/untracked.png"):
+        spy.reset_mock()
+        plan.write_text(
+            with_controls(
+                visual_plan,
+                f"Search box — new `src/ui/SearchField.tsx` — mockup ![M]({mockup})",
+            )
+        )
+        assert validate_plan(plan) == "Complete"
+        assert not [
+            call.args[0] for call in spy.call_args_list if "check-ignore" in call.args[0]
+        ]
+    generated_marks.reset()
+    monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(project.resolve()))
+    spy.reset_mock()
+    plan.write_text(
+        with_controls(
+            visual_plan,
+            f"Password box — reuses `src/ui/PasswordField.tsx`; {NEW_PART}",
+        )
+    )
+    assert validate_plan(plan) == "Complete"
+    assert not [
+        call.args[0] for call in spy.call_args_list if "check-ignore" in call.args[0]
+    ]
