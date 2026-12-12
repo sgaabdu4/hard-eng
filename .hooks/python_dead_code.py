@@ -202,24 +202,30 @@ def _configured_child_prefixes(directory: Path) -> set[str]:
 
 
 def _manifest_child_prefixes(directory: Path) -> set[str]:
+    def package(folder: str) -> bool:
+        return os.path.lexists(f"{folder}/pyproject.toml") and (
+            os.path.exists(f"{folder}/uv.lock")
+            or os.path.exists(f"{folder}/poetry.lock")
+        )
+
     prefixes: set[str] = set()
     top = str(directory)
     for folder, children, _ in os.walk(top):
         rel = folder[len(top) + 1 :]
-        children[:] = (
-            []
-            if f"{rel}/" in UNOWNED
-            else [child for child in children if child not in SOURCE_FOLDERS]
-        )
-        if (
-            rel
-            and not rel.startswith(UNOWNED)
-            and os.path.lexists(f"{folder}/pyproject.toml")
-            and (
-                os.path.exists(f"{folder}/uv.lock")
-                or os.path.exists(f"{folder}/poetry.lock")
+        if not rel:
+            prefixes.update(
+                f"{child}/"
+                for child in children
+                if f"{child}/" in UNOWNED
+                and not os.path.islink(f"{top}/{child}")
+                and package(f"{top}/{child}")
             )
-        ):
+        children[:] = [
+            child
+            for child in children
+            if child not in SOURCE_FOLDERS and (rel or f"{child}/" not in UNOWNED)
+        ]
+        if rel and package(folder):
             prefixes.add(rel + "/")
     return prefixes
 
