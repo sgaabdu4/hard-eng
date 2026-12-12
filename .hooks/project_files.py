@@ -585,7 +585,7 @@ CLAUDE_TEXT = (
 
 
 def instruction_name(root: Path, name: str) -> bool:
-    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`."""
+    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`; an official copy beside its `SOURCE.json` is upstream text that `official_skills.py` rebuilds, so no edit here can change it."""
     if not name.endswith(".md"):
         return False
     base = name.rpartition("/")[2]
@@ -593,8 +593,12 @@ def instruction_name(root: Path, name: str) -> bool:
         return True
     if name.startswith(CLAUDE_TEXT):
         return True
-    skill, found, _ = f"/{name}".partition("/references/")
-    return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
+    skill, found, rest = f"/{name}".partition("/references/")
+    if not found or not (root / skill[1:] / "SKILL.md").is_file():
+        return False
+    folder, _, copied = rest.partition("/")
+    record = f"{skill[1:]}/references/official/{copied.partition('/')[0]}/SOURCE.json"
+    return folder != "official" or not (root / record).is_file()
 
 
 def instruction_lint(
