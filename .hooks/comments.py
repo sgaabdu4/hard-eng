@@ -389,7 +389,7 @@ def pattern_switch_offs(
     code = literal_free_lines(root, name)
     wrapped: list[str] = []
     if name.endswith(".rs"):
-        from rust_settings import rust_cfg_attr_hits
+        from rust_switch_offs import rust_cfg_attr_hits
 
         wrapped = rust_cfg_attr_hits(root, name, lines, verb)
     found = []
