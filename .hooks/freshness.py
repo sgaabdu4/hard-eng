@@ -320,6 +320,11 @@ def poetry_rows(text: str) -> list[Stale]:
 
 PUB_UPGRADE = ("pub", "upgrade", "--major-versions", "--unlock-transitive")
 BUMP_HINT = " To apply these steps here, run `uv run --no-project --with pyyaml python .hooks/dependency_bump.py bump <steps file>`."
+HOLD_HINT = (
+    " Or, while a release cannot be taken yet, add a hold to this freshness check's "
+    "`holds` in hard-eng.gates.json: package, version (the target above), reason, "
+    f"and until (at most {MAX_HOLD_DAYS} days ahead)."
+)
 UPGRADES = {
     "bun": "bun update {recursive}--latest --minimum-release-age={age} --ignore-scripts {names}",
     "dart": f"dart {' '.join(PUB_UPGRADE)} {{names}}",
@@ -583,5 +588,6 @@ def validate_freshness(
         from dependency_bump import OUTDATED, repair_commands
 
         message = OUTDATED + failure_text(tool, gate, path, directory, stale)
-        raise ValueError(message + (BUMP_HINT if repair_commands(message) else ""))
+        hint = BUMP_HINT if repair_commands(message) else ""
+        raise ValueError(message + HOLD_HINT + hint)
     print(f"Every direct dependency is on its newest release {words[1]}")
