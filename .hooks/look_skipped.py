@@ -32,10 +32,11 @@ def old_findings(
         for digest, records in flagged.items()
         if all(untouched(digest, captures, base, record) for record in records)
     }
-    old = {
+    old = same | {
         digest
         for digest, records in flagged.items()
-        if all(
+        if digest not in same
+        and all(
             untouched(digest, captures, base, record) or new_findings(record) is None
             for record in records
         )
