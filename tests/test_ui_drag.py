@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from comments import ui_source_check
-from ui_drag import drag_findings
+from ui_drag import drag_findings, motion_files
 
 HAND_DRAG = """export function PhotoList() {
   const [dragging, setDragging] = useState(null);
@@ -272,3 +272,56 @@ def test_the_quick_check_refuses_a_hand_drag(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="HE-UI-SOURCE: Added drag code") as raised:
         ui_source_check(tmp_path, {"src/PhotoList.tsx": added(HAND_DRAG)})
     assert "src/PhotoList.tsx:3" in str(raised.value)
+
+
+def patch(*added_lines: str) -> str:
+    return "@@ -1,1 +1,2 @@\n" + "".join(f"+{line}\n" for line in added_lines)
+
+
+@pytest.mark.parametrize(
+    ("name", "line"),
+    [
+        ("src/app.css", "@keyframes lift { from { scale: 1; } to { scale: 1.05; } }"),
+        ("src/Photo.tsx", '<li className="animate-bounce">'),
+        ("src/Photo.tsx", "item.animate([{ translate: from }, { translate: '0 0' }], 200);"),
+        ("src/Photo.tsx", "<li onPointerMove={move}>"),
+        ("src/Photo.tsx", "const { ref } = useSortable({ id, index });"),
+        ("lib/photo.dart", "final controller = AnimationController(vsync: this);"),
+        ("lib/photo.dart", "child: Dismissible(key: key, child: tile),"),
+        ("Sources/App/Photo.swift", "withAnimation { lifted = true }"),
+    ],
+)
+def test_a_motion_line_needs_a_recording(name: str, line: str) -> None:
+    assert motion_files([(name, patch(line))]) == [name]
+
+
+@pytest.mark.parametrize(
+    ("name", "line"),
+    [
+        ("src/app.css", ".card { transition: background-color 150ms; }"),
+        ("src/Photo.tsx", '<span className="animate-spin" aria-hidden />'),
+        ("src/Photo.tsx", "// item.animate() runs on drop"),
+        ("src/Photo.test.tsx", "<li onPointerMove={move}>"),
+    ],
+)
+def test_a_line_without_new_motion_needs_no_recording(name: str, line: str) -> None:
+    assert motion_files([(name, patch(line))]) == []
+
+
+def test_removed_motion_needs_no_recording() -> None:
+    assert motion_files([("src/app.css", "@@ -1 +0,0 @@\n-@keyframes lift {}\n")]) == []
+
+
+def test_ship_refuses_a_motion_change_whose_after_holds_no_video(tmp_path: Path) -> None:
+    from ui_proof import ship_problem
+
+    write(tmp_path, {"src/app.css": "@keyframes lift { to { scale: 1.05; } }\n"})
+    files: list[dict[str, object]] = [
+        {"filename": "src/app.css", "status": "modified", "patch": patch("@keyframes lift { to { scale: 1.05; } }")}
+    ]
+    stills = ship_problem(tmp_path, "HEAD", "", files, ["src/**"], "", [], "main")
+    assert stills is not None
+    assert "src/app.css" in stills
+    assert "video" in stills
+    recorded = ship_problem(tmp_path, "HEAD", "", files, ["src/**"], "", [], "main", videos=1)
+    assert recorded is None or "video of it moving" not in recorded
