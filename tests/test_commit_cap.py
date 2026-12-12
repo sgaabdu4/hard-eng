@@ -11,8 +11,9 @@ def note(root: Path) -> str:
 
 
 def add_commits(root: Path, count: int) -> None:
+    branch = git(root, "branch", "--show-current")
     for number in range(count):
-        git(root, "commit", "--allow-empty", "-qm", f"step {number}")
+        git(root, "commit", "--allow-empty", "-qm", f"{branch} step {number}")
 
 
 def test_a_full_check_warns_from_80_commits_and_never_refuses(repository: Path) -> None:
