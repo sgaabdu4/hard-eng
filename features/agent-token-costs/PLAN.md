@@ -89,6 +89,8 @@ Evidence: Pending
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
+Review declined: .hooks/process_group.py:456 .hooks/agent_hooks.py:433 a tracked folder moved during a check keeps its files' change times :: a folder move while a check runs is rare, and Stop records no pass on this path, so the next Stop, with the lock free, checks the change in full
+Review declined: .hooks/process_group.py:458 .hooks/gate_runner.py:262 hard-eng.gates.json:26 a check that makes its report folder moves the root folder's time after a root file is deleted :: the Stop then blocks, as develop does today for every held lock
 Review declined: .hooks/process_group.py:450 `git rm --cached` after a check starts leaves the file's change time older than the check :: an index-only change while a check runs is rare, and the next Stop, with the lock free, checks the change in full
 Review declined: .hooks/plan_waits.py:82 after a rebase the history step may judge a plan that the check leaves out :: needs a rebase that brings in an unrelated Ready parent plan with a Complete step; the Stop then asks for Complete, as develop does today
 Review declined: .hooks/agent_hooks.py:904 .hooks/gate_runner.py:754 a newer lock holder may run a narrower check, such as one language or the Draft stage :: the coordinator accepted any check that started after the last edit ("such a check judges the current code whoever started it"); Stop records no pass on this path, so the next Stop judges the changes in full
@@ -96,7 +98,7 @@ Review declined: .hooks/agent_hooks.py:896 .hooks/agent_hooks.py:928 a pass at a
 Review declined: .hooks/plan_waits.py:63 a branch made again from a detached HEAD at its own pushed copy counts as inherited :: git records only `HEAD` there; the usual ways to make a branch again (`switch -c x origin/x`, `worktree add -b`, a PR checkout) name the copy and are caught; pre-push, CI and `ship` still need Complete
 Review declined: .hooks/plan_waits.py:40 an all-digit colour such as `#123456` on an open line counts as an issue :: such a colour on an open acceptance line is rare, and the line still waits for Complete at pre-push, CI and `ship`; GitLab links now count
 Review declined: .hooks/agent_hooks.py:917 .hooks/gate_runner.py:777 .tests/test_stop_waits.py:117 the second check run repeats the quick gates :: it runs only on a Stop that develop refuses, which costs a whole agent turn; a plan-only run needs a new check mode; the inherited tests pass only through the second run
-Review declined: .hooks/rule_files.py:294 .hooks/rule_files.py:301 `Keep the response under 500 tokens` passes :: the coordinator decided to "keep the comment rule and output caps"; `Token budget: 2,000` and `You have 5 turns to finish` now fail
+Review declined: .hooks/rule_files.py:294 .hooks/rule_files.py:301 `Keep the response under 500 tokens` and `Keep a budget of 2,000 tokens` pass :: the coordinator decided to "keep the comment rule and output caps"; the form names only budgets and countdowns addressed to the agent (`your token budget`, `Token budget:` at the start of a line, `5 turns left`, `you have 5 turns to finish`), so API settings and setup steps pass
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
