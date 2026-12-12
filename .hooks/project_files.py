@@ -488,12 +488,18 @@ def instruction_name(root: Path, name: str) -> bool:
 
 
 def instruction_lint(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
-    if lint := {
+    lint = {
         name: lines for name, lines in added.items() if instruction_name(root, name)
-    }:
+    }
+    skills = [
+        name
+        for name in added
+        if name.startswith(".agents/skills/") and name.endswith(".md")
+    ]
+    if lint or skills:
         from rule_files import instruction_check
 
-        instruction_check(root, lint)
+        instruction_check(root, lint, skills)
 
 
 def problem_note(root: Path | str) -> str:
