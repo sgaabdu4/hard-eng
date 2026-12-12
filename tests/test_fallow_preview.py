@@ -70,6 +70,10 @@ def test_a_coverage_reader_that_needs_coverage_gets_no_preview(
     assert "preview" not in capsys.readouterr().out
 
 
+def nothing(*_arguments: object) -> None:
+    return None
+
+
 def test_a_full_check_prints_the_preview_findings_and_fails_only_on_the_tests(
     runner: ModuleType,
     tmp_path: Path,
@@ -84,8 +88,8 @@ def test_a_full_check_prints_the_preview_findings_and_fails_only_on_the_tests(
         return real(group, gate, *arguments)
 
     monkeypatch.setattr(runner, "prepare_command", prepare)
-    monkeypatch.setattr(runner, "judge_settings", lambda *_arguments: None)
-    monkeypatch.setattr(runner, "provision_tools", lambda *_arguments: None)
+    monkeypatch.setattr(runner, "judge_settings", nothing)
+    monkeypatch.setattr(runner, "provision_tools", nothing)
     tests = gate(
         "tests",
         "raise SystemExit(1)",
