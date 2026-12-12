@@ -230,15 +230,19 @@ def _base(root: Path) -> str | None:
         (
             ref
             for name in release_references(root)
-            for ref in (
-                [name]
-                if not remotes or name.partition("/")[0] in remotes
-                else [f"{remote}/{name}" for remote in remotes]
-            )
+            for ref in _remote_refs(name, remotes)
             if _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
         ),
         None,
     )
+
+
+def _remote_refs(name: str, remotes: list[str]) -> list[str]:
+    """The refs a base name may be: itself, or, for an `origin/` name in a clone with no `origin`, the same branch on each remote."""
+    head, _, branch = name.partition("/")
+    if branch and head == "origin" and remotes and "origin" not in remotes:
+        return [f"{remote}/{branch}" for remote in remotes]
+    return [name] if not remotes or head in remotes else []
 
 
 def _checkout_problem(root: Path, base: str) -> str | None:
