@@ -9,8 +9,8 @@ Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
 
-Sources: the coordinator's hosted survey note of 12 Dec, read in full; features/sentry-hosted/PLAN.md
-Reviewer: Pending — one second reader when this plan is built
+Sources: the coordinator's hosted survey note of 12 Dec, read in full; features/sentry-hosted/PLAN.md, read in full
+Reviewer: Pending
 Deliverables: None
 
 - Coordinator's survey note, the signal catches Vercel, Cloudflare, Appwrite functions and desktop or phone release builds: In scope — Logic: on the survey's 16 repos with Hard Eng, the sources above mark 15; the 2 left are a GitHub Pages docs site and a phone app with no release path in its repo
@@ -23,8 +23,8 @@ Same cause: features/sentry-hosted/PLAN.md
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: the second reader runs when this plan is built, after the #1192 hotfix merges; the coordinator picks its route
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 Hosts: the full check runs in every host and in CI.
 
@@ -36,8 +36,8 @@ Hosts: the full check runs in every host and in CI.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — recorded when this plan is built
+Result: Passed
+Evidence: the base is the #1192 hotfix branch, where `tests/test_env_config.py` passes 16 of 16 and the 16 test files that read its changed files pass 485 of 485
 Execution: one builder after the #1192 hotfix merges; the coordinator picks a hotfix or a develop PR
 
 ## Risks + recovery

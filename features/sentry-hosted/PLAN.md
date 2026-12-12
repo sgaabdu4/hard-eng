@@ -1,6 +1,6 @@
 # Sentry rule for a project that deploys from CI
 
-Status: Ready
+Status: Complete
 Hotfix: "make sure every hosted project gets sentry set up, if it's hosted it definitely needs Sentry" — the owner, 2026-12-12 session, relayed by the coordinator for issue #1192
 Follow-up: features/sentry-hosted-sources/PLAN.md
 
@@ -15,17 +15,18 @@ Sources: issue #1192, read in full; the coordinator's brief for #1192 of 12 Dec,
 Reviewer: Codex second reader, 12 Dec — 7 points; fixed: the repro runs the full check, the `["local"]` way out is gone, debt can no longer hide a missing file or DSN, a DSN test per hosted file, the recount; the rest are execution steps recorded under Baseline and Verification
 Deliverables: None
 
-- Issue #1192 problem, a project that deploys never turns HE-ENV-CONFIG on: In scope — A project with a CI job that deploys to `production` and no environments fails the full check with the deploy finding and the missing `environments/local.json` and `environments/production.json`
-- Issue #1192 suggestion 1, one signal Hard Eng already owns, no name lists: In scope — Logic: the signal is a CI job's `environment` whose name holds the word `production` or `staging`, the environment names HE-ENV-CONFIG already uses
-- Issue #1192 suggestion 2, `local.json` and `production.json`, plus `staging.json` with a staging host, with the existing Sentry DSN rule: In scope — A job that deploys to `staging` also needs `environments/staging.json`, and each hosted file needs its Sentry DSN by the existing rule
-- Issue #1192 suggestion 3, setup reports a missing DSN with the step that creates the Sentry project: In scope — Setup prints `Sentry setup pending:` with the Sentry API steps that create the project and read its DSN, for a deploying project whose hosted files hold no DSN
-- Issue #1192 suggestion 4, each project fixes itself on its next update, no fan-out PRs: In scope — The deploy finding holds while a deployed environment's file is missing or holds no Sentry DSN, and it is never recorded as old debt, so a pending update record still fails the full check
-- Issue #1192 reproduction, `.github/workflows/deploy.yml` with no environments prints `inactive` and passes: In scope — The full check fails that project with the deploy finding, and the `env-config` command prints it and exits 1
-- Issue #1192 suggestion 1, one signal, no name lists: In scope — Logic: a job environment that holds neither word (`release`, `pub-dev`, `github-pages`, `appwrite-ci`) and a `wrangler deploy` line with no job environment leave the project as it is
-- Coordinator's brief, full check only, no new work in the Stop, session, guard or pre-push hooks: In scope — Logic: the quick check reads no workflow; hook work reads "yes" on every entry
-- Coordinator's brief, count the hosted projects that turn red, with project kinds: In scope — Logic: of 34 installed-project copies on this Mac, 14 have such a job; 1 already declares its environments and holds its DSN, and 13 turn red on their next update (4 Flutter, 3 Python, 3 Node, 2 Vite, 1 Next.js); the issue's "13, 1 active" counted deploy workflows by file name
-- Coordinator's hotfix note, read each new-project flow of `release_canary.py`: In scope — Logic: no scaffold has a deploy job, and the brownfield project's only job environment is `publish`, so no canary flow reaches the new finding
-- Coordinator's survey note, the signal also catches Vercel, Cloudflare, Appwrite functions and desktop or phone release builds: Later — features/sentry-hosted-sources/PLAN.md — Authority: the hotfix limit of 6 files and 200 lines, and the `opennext` canary flow that a wrangler source reaches
+- Issue #1192 problem, a project that deploys never turns HE-ENV-CONFIG on: In scope — Regression: a project with `.github/workflows/deploy.yml` whose job deploys to `production`, and no environments, fails the full check with the deploy finding, and HE-ENV-CONFIG lists the two missing files
+- Issue #1192 suggestion 1, one signal Hard Eng already owns, no name lists: In scope — Near misses: job environments `release`, `pub-dev`, `github-pages` and `appwrite-ci`, and a `wrangler deploy` line with no job environment, stay inactive
+- Issue #1192 suggestion 2, `local.json` and `production.json`, plus `staging.json` with a staging host, with the existing Sentry DSN rule: In scope — A job that deploys to `staging`, or to an expression that names both, also needs `environments/staging.json`
+- Issue #1192 suggestion 2, the existing Sentry DSN rule in each hosted file: In scope — Each deployed environment's file needs its own DSN
+- Issue #1192 suggestion 3, setup reports a missing DSN with the step that creates the Sentry project: In scope — Setup's plan run prints `Sentry setup pending:` for a deploying project whose deployed file holds no DSN, and nothing once it holds one
+- Issue #1192 suggestion 4, each project fixes itself on its next update, no fan-out PRs: In scope — With an update's record pending, the full check still fails on the deploy finding, while the missing files pass as old debt
+- Issue #1192 reproduction, `.github/workflows/deploy.yml` with no environments prints `inactive` and passes: In scope — The `env-config` command prints the deploy finding and exits 1 for the reproduction project
+- Coordinator's brief, full check only, no new work in the Stop, session, guard or pre-push hooks: In scope — Logic: the quick check reads no workflow, so the edit and Stop paths do no new work
+- Coordinator's brief, hooks no slower: In scope — Logic: hook work reads "yes" on counts and CPU for every entry
+- Coordinator's brief, count the hosted projects that turn red, with project kinds: In scope — Logic: 13 of 34 installed-project copies on this Mac turn red on their next update (4 Flutter, 3 Python, 3 Node, 2 Vite, 1 Next.js); 14 have such a job, and 1 already declares its environments and holds its DSN
+- Coordinator's hotfix note, read each new-project flow of `release_canary.py`: In scope — Logic: no canary flow reaches the new finding: no scaffold has a deploy job, and the brownfield project's only job environment is `publish`
+- Coordinator's survey note, the signal also catches Vercel, Cloudflare, Appwrite functions and desktop or phone release builds: Proposal — these sources and the `opennext` canary step that a wrangler source needs ship in features/sentry-hosted-sources/PLAN.md, since they pass the hotfix limit of 6 files and 200 lines; yes — user, audit round 8 thread, 2026-11-11 ("This codebase is yours: what it's for and how it's built are your call")
 
 ## Repository context
 
@@ -43,16 +44,18 @@ Hosts: the full check runs in every host and in CI; setup's notice reaches Claud
 
 ## Acceptance + steps
 
-- [ ] Regression: a project with `.github/workflows/deploy.yml` whose job deploys to `production`, and no environments, fails the full check with the deploy finding, and HE-ENV-CONFIG lists the two missing files → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`, fixed in `.hooks/env_config.py`
-- [ ] A job that deploys to `staging`, or to an expression that names both, also needs `environments/staging.json`; a GitLab job with `environment: production` counts the same; a project that declares `["local"]` still needs each deployed environment → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`
-- [ ] Each deployed environment's file needs its own DSN: with a DSN in `production.json` only, the deploy finding names staging alone; with both, it is gone → `tests/test_env_config.py::test_each_deployed_environment_needs_its_dsn`
-- [ ] Near misses: job environments `release`, `pub-dev`, `github-pages` and `appwrite-ci`, and a `wrangler deploy` line with no job environment, stay inactive → `tests/test_env_config.py::test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files`
-- [ ] Logic: the quick check reads no workflow, so the edit and Stop paths do no new work → `tests/test_env_config.py::test_quick_check_skips_inactive_runs_full_on_config_and_added_lines_on_source`
-- [ ] The `env-config` command prints the deploy finding and exits 1 for the reproduction project → `tests/test_env_config.py::test_cli_command_reports_inactive_clean_and_findings`
-- [ ] With an update's record pending, the full check still fails on the deploy finding, while the missing files pass as old debt → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`, in `.hooks/debt_rules.py`
-- [ ] Setup's plan run prints `Sentry setup pending:` for a deploying project whose deployed file holds no DSN, and nothing once it holds one → `tests/test_env_config.py::test_setup_prints_the_sentry_steps_for_a_deploying_project`, in `.hooks/local_stack_setup.py`
-- [ ] Rule text: the Activation section of `.agents/skills/he/references/env-config.md` names the deploy signal, and its Sentry project section holds the API steps → `tests/test_skill_links.py`
-- [ ] Logic: hook work reads "yes" on counts and CPU for every entry → N/A — measured with `hook_work.py --base origin/main`, recorded in Verification
+- [x] Regression: a project with `.github/workflows/deploy.yml` whose job deploys to `production`, and no environments, fails the full check with the deploy finding, and HE-ENV-CONFIG lists the two missing files → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`, fixed in `.hooks/env_config.py`
+- [x] A job that deploys to `staging`, or to an expression that names both, also needs `environments/staging.json`; a GitLab job with `environment: production` counts the same; a project that declares `["local"]` still needs each deployed environment → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`
+- [x] Each deployed environment's file needs its own DSN: with a DSN in `production.json` only, the deploy finding names staging alone; with both, it is gone → `tests/test_env_config.py::test_each_deployed_environment_needs_its_dsn`
+- [x] Near misses: job environments `release`, `pub-dev`, `github-pages` and `appwrite-ci`, and a `wrangler deploy` line with no job environment, stay inactive → `tests/test_env_config.py::test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files`
+- [x] Logic: the quick check reads no workflow, so the edit and Stop paths do no new work → `tests/test_env_config.py::test_quick_check_skips_inactive_runs_full_on_config_and_added_lines_on_source`
+- [x] The `env-config` command prints the deploy finding and exits 1 for the reproduction project → `tests/test_env_config.py::test_cli_command_reports_inactive_clean_and_findings`
+- [x] With an update's record pending, the full check still fails on the deploy finding, while the missing files pass as old debt → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`, in `.hooks/debt_rules.py`
+- [x] Setup's plan run prints `Sentry setup pending:` for a deploying project whose deployed file holds no DSN, and nothing once it holds one → `tests/test_env_config.py::test_setup_prints_the_sentry_steps_for_a_deploying_project`, in `.hooks/local_stack_setup.py`
+- [x] Rule text: the Activation section of `.agents/skills/he/references/env-config.md` names the deploy signal, and its Sentry project section holds the API steps → N/A — rule text; `tests/test_skill_links.py` and `biome ci` check its links and format
+- [x] Logic: hook work reads "yes" on counts and CPU for every entry → N/A — measured with `hook_work.py --base origin/main`, recorded in Verification
+- [x] Logic: 13 of 34 installed-project copies on this Mac turn red on their next update (4 Flutter, 3 Python, 3 Node, 2 Vite, 1 Next.js); 14 have such a job, and 1 already declares its environments and holds its DSN → N/A — counted read only with a script in the task's scratch folder over the copies' default branches
+- [x] Logic: no canary flow reaches the new finding: no scaffold has a deploy job, and the brownfield project's only job environment is `publish` → N/A — read from `new_project.py` and `release_canary.py` `install_new`
 
 ## Baseline + execution
 
@@ -71,12 +74,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: [TODO: evidence]
+Result: Passed
+Evidence: `tests/test_env_config.py` 16 passed; the 16 test files that read the changed files 485 passed; `tests/test_skill_links.py` 14 passed; `biome ci .agents/skills` passed
 E2E: N/A — full check and setup text; the tests run the real check and setup functions.
 Real service: N/A — the check reads local files; the notice names the Sentry API steps and calls no service.
 AI calls: N/A — no AI or paid-media call.
-Retro: [TODO: retro]
+Retro: the second reader found that old-debt recording could hide the missing files and DSN; the deploy finding now holds on the end state and is never recorded
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
