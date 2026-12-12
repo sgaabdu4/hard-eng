@@ -62,7 +62,7 @@ def image_keys(
     unmeasured: bool,
     decisions: list[str] | None = None,
 ) -> list[str]:
-    """One key for each image: its bytes, its ring boxes and measured values, and the rules for its screen: the judged rule lines, the design documents, the plan decisions and the plan scope lines that apply to it. Prompt wording and scope lines that name no screen stay out; a decision counts by its words, not by its place in the plan."""
+    """One key for each image. Per image: its bytes, its ring boxes and measured values, and the plan Decision lines and scope lines for its screen (see `_for_route`). The same for every image: the rule lines that the reviewer judges and the design documents. Prompt wording and scope lines that name no route stay out; a Decision line counts by its words, not by its place in the plan."""
     import look
     from look_answer import judged_lines
     from look_ends import decision_text
@@ -107,7 +107,7 @@ def _recorded_routes(root: Path | None, digests: list[str]) -> dict[str, str]:
 
 
 def _for_route(lines: list[str], route: str, unnamed: bool) -> list[str]:
-    """The plan lines that apply to an image taken on `route`: those that name a route the page is on or below, and with `unnamed` those that name no route. An image with no known route keeps every line that names a route."""
+    """The plan lines for an image taken on `route`: each line that names a route the page is on or below, and, when `unnamed` is true, each line that names no route. An image with no known route keeps every line that names a route, and, when `unnamed` is true, every line that names no route too."""
     from ui_proof import on_route
 
     kept = []
