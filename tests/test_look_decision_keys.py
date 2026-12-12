@@ -144,3 +144,10 @@ def test_a_scope_line_that_names_one_screen_changes_only_its_key(
     after = keys(tmp_path, [], digests, "Board.\n/settings shows two cards.")
     assert after[0] != before[0]
     assert after[1] == before[1]
+
+
+def test_a_slash_between_words_names_no_screen(tmp_path: Path) -> None:
+    capture(tmp_path, "home", "a" * 64, "/")
+    before = keys(tmp_path, [], ["a" * 64], "Export CSV / JSON files.")
+    after = keys(tmp_path, [], ["a" * 64], "Export CSV / XML files.")
+    assert after == before
