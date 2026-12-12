@@ -771,9 +771,13 @@ def test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record(
     split = yaml.safe_load(
         gitlab_ci.render_gitlab_ci(repo, _shipping_gates(shards=4), "main", 180)
     )
-    assert one["hard-eng"]["cache"] == record
-    assert split["hard-eng-checks"]["cache"] == record
-    assert "cache" not in split["hard-eng-tests"]
+    tools = {
+        "key": {"files": [".hooks/tool_setup.py"]},
+        "paths": [".git/hard-eng/tools"],
+    }
+    assert one["hard-eng"]["cache"] == [record, tools]
+    assert split["hard-eng-checks"]["cache"] == [record, tools]
+    assert split["hard-eng-tests"]["cache"] == [tools]
     assert "cache" not in split["hard-eng"]
 
 
