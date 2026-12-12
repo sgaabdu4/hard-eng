@@ -81,15 +81,27 @@ const log = window.__heRequests || [];
 const loaded = performance.getEntriesByType("navigation").map((n) => n.loadEventEnd);
 const files = () => performance.getEntriesByType("resource").map((r) => r.responseEnd);
 const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), ...shifts.map((s) => s.startTime));
-const busy = () => log.some((e) => !e.end) || performance.now() - last() < LIMITS.action_quiet_ms;
+const inView = (i) => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+const loading = () => document.fonts.status === "loading" || [...document.images].some((i) => !i.complete && (i.loading !== "lazy" || inView(i)));
+const busy = () => log.some((e) => !e.end) || loading() || performance.now() - last() < LIMITS.action_quiet_ms;
 const stopBy = performance.now() + LIMITS.settle_ms;
 while (busy() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
+const limited = busy();
 if (observer) observer.disconnect();
+const body = document.body;
+const painted = (el) => {
+  const box = el.getBoundingClientRect();
+  const s = getComputedStyle(el);
+  return box.width > 0 && box.height > 0 && (s.backgroundImage !== "none" || s.boxShadow !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor));
+};
+const blank = !body || (!body.innerText.trim() && !body.querySelector("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea") && ![...body.querySelectorAll("*")].some((el) => el.localName.includes("-") || painted(el)));
+const page = performance.getEntriesByType("navigation")[0];
+return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, location.origin + location.pathname, limited]);
 })()"""
 
 
 def settle_script() -> str:
-    """The wait after the load event: until the page's own fetches are done and no load event, file load, request or layout shift came for the quiet window, at most the settle time; a frame's own requests are not in the page's timeline."""
+    """The wait after the load event: until the page's own fetches, images and fonts are done and no load event, file load, request or layout shift came for the quiet window, at most the settle time; a frame's own requests are not in the page's timeline. It returns the page's HTTP status (0 when unknown), whether the page shows nothing, where it landed and whether the settle time ran out."""
     return SETTLE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
 
 

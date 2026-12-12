@@ -840,6 +840,12 @@ def test_capture_fails_with_no_image_when_a_frame_slips_past(
     assert not list((tmp_path / ".hard-eng/browser").glob("*.png"))
 
 
+EVAL_REPLIES = (
+    ("data-he-ring", '{"missing": [], "boxes": []}'),
+    ("responseStatus", '[200, false, "http://x/", false]'),
+)
+
+
 @pytest.mark.parametrize("start_fails", [False, True])
 def test_capture_keeps_no_image_when_the_frame_check_fails(
     tmp_path: Path,
@@ -868,11 +874,14 @@ def test_capture_keeps_no_image_when_the_frame_check_fails(
             if len(checks) == 2:
                 return subprocess.CompletedProcess(arguments, 1, "", "session closed")
             return subprocess.CompletedProcess(arguments, 0, "0", "")
-        if arguments[:1] == ("eval",) and text and "data-he-ring" in text:
-            reply = json.dumps('{"missing": [], "boxes": []}')
-        else:
-            empty = json.dumps('{"found": [], "measured": {}}')
-            reply = empty if arguments[:1] == ("eval",) else ""
+        reply = ""
+        if arguments[:1] == ("eval",):
+            reply = json.dumps(
+                next(
+                    (answer for mark, answer in EVAL_REPLIES if mark in (text or "")),
+                    '{"found": [], "measured": {}}',
+                )
+            )
         if arguments[:1] == ("a11y",):
             reply = '{"data": {"violations": []}}'
         return subprocess.CompletedProcess(arguments, 0, reply, "")

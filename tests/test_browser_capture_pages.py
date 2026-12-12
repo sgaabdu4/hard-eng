@@ -7,7 +7,7 @@ from types import ModuleType
 
 import pytest
 from png_reader import decode
-from test_browser import Site, is_red, page, session
+from test_browser import LOGIN, Site, is_red, page, session
 
 RED_SQUARE = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
@@ -32,6 +32,8 @@ def extra_routes(handler: Site) -> None:
         handler.send_header("Content-Type", "image/svg+xml")
         handler.end_headers()
         handler.wfile.write(RED_SQUARE.encode())
+    elif handler.path.startswith("/login?"):
+        handler.reply(200, LOGIN)
     elif handler.path == "/private":
         handler.reply(302, "", ("Location", "/login?next=/private"))
     else:
@@ -100,11 +102,20 @@ def test_a_page_with_no_text_that_draws_something_is_not_blank(
     assert capture(browser, tmp_path, f"{site}/drawn.html", "drawn") == 0
 
 
+LAZY_IN_VIEW = (
+    "<p>Hi</p><img loading=lazy src=/slow.svg alt=''"
+    " style='position:absolute;left:0;top:100px;width:60px;height:60px'>"
+)
+
+
+@pytest.mark.parametrize(
+    "body", [LATE_IMAGE, LAZY_IN_VIEW], ids=["added-after-load", "lazy-in-view"]
+)
 @pytest.mark.usefixtures("routes")
 def test_a_capture_waits_for_an_image_that_the_page_adds_after_its_load(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, body: str
 ) -> None:
-    page(tmp_path, "late.html", LATE_IMAGE)
+    page(tmp_path, "late.html", body)
     assert capture(browser, tmp_path, f"{site}/late.html", "late") == 0
     for image in kept(tmp_path, "late"):
         _, _, rows, step = decode(image)
