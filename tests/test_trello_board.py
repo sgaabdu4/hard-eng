@@ -437,7 +437,9 @@ def test_a_testing_video_needs_no_picture_proof_file(
         *("--comment", str(note)),
     )
     assert result.code == 0, result.text
-    assert f"![{name}]" not in json.dumps(project.fake.writes)
+    posted = " ".join(call.form.get("text", "") for call in project.fake.writes)
+    assert f"[{name}](" in posted
+    assert f"![{name}]" not in posted
 
 
 @pytest.mark.parametrize("length", [256, 257])
