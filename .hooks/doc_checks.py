@@ -720,7 +720,7 @@ def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]
         for name in texts
         if name.endswith(".md") and any(name.startswith(f"{skill}/") for skill in own)
     ]
-    skills = [root / name for name in own if f"{name}/SKILL.md" in texts]
+    skills = [root / name for name in own]
     return [
         *link_failures(
             root,
