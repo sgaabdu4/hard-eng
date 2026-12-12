@@ -127,8 +127,8 @@ def read_site(error: BaseException) -> str:
     )
 
 
-def drop_namespace(tool: str, folder: Path, env: dict[str, str]) -> None:
-    """Remove the checkout's agent-browser namespace folder once none of its sessions is open. The tool names the folder; one that is not the namespace's own stays."""
+def drop_namespace(tool: str, folder: Path, env: dict[str, str]) -> list[str]:
+    """Remove the checkout's agent-browser namespace folder once none of its sessions is open, and give the sessions still open, none when the tool cannot say. The tool names the folder; one that is not the namespace's own stays."""
 
     def ask(step: str) -> dict[str, object]:
         done = subprocess.run(
@@ -144,21 +144,26 @@ def drop_namespace(tool: str, folder: Path, env: dict[str, str]) -> None:
         payload = json.loads(done.stdout)
         return payload.get("data") or payload
 
-    try:
-        if ask("list")["sessions"]:
-            return
-        run = Path(str(ask("info")["socketDir"]))
-    except (
+    errors = (
         ValueError,
         KeyError,
         TypeError,
         AttributeError,
         OSError,
         subprocess.SubprocessError,
-    ):
-        return
+    )
+    try:
+        sessions = ask("list")["sessions"]
+        if not isinstance(sessions, list):
+            return []
+        if sessions:
+            return [str(name) for name in sessions]
+        run = Path(str(ask("info")["socketDir"]))
+    except errors:
+        return []
     if run.name == "run" and run.parent.name == env.get("AGENT_BROWSER_NAMESPACE"):
         shutil.rmtree(run.parent, ignore_errors=True)
+    return []
 
 
 def running_commands() -> list[str] | None:
