@@ -24,6 +24,7 @@ def deploy(triggers: str, condition: str = "", environment: str = "production") 
 @pytest.fixture
 def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
     return tmp_path
 
 
@@ -40,6 +41,17 @@ def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "github.ref == 'refs/heads/develop'",
             "a push to `develop`",
         ),
+        (
+            "  push:\n    branches: [main, develop]\n",
+            "github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'",
+            "a push to `develop`",
+        ),
+        (
+            "  push:\n    branches: [main, develop]\n",
+            "github.event_name == 'push'",
+            "a push to `develop`",
+        ),
+        ("  push:\n    branches:\n    - develop\n", "", "a push to `develop`"),
     ],
 )
 def test_a_production_job_that_another_branch_starts_fails(
@@ -72,6 +84,16 @@ def test_a_production_job_that_another_branch_starts_fails(
             "  push:\n    branches: [main, develop]\n",
             "needs.check.outputs.ready == 'true'",
             "{name: production, url: 'https://example.com'}",
+        ),
+        (
+            "  push:\n    branches: [main, develop]\n",
+            "github.ref != 'refs/heads/develop'",
+            "production",
+        ),
+        (
+            "  push:\n    branches: [develop]\n",
+            "",
+            "{name: staging, url: https://x/production}",
         ),
     ],
 )
@@ -131,6 +153,22 @@ def test_the_release_flow_workflow_passes_with_staging_on_develop(
         ("  environment: production\n  script: ./deploy.sh\n  only: [main]\n", 0),
         ("  environment: production\n  extends: .release-only\n", 0),
         ("  environment: production\n  script: ./deploy.sh\n  only: [tags]\n", 0),
+        ("  environment: production\n  only: [main, develop]\n", 1),
+        ("  environment: production\n  only: [develop, tags]\n", 1),
+        ("  environment: production\n  except: [schedules]\n", 1),
+        ("  environment: Production\n  script: ./deploy.sh\n", 1),
+        ("  environment:\n    name: production\n    action: verify\n", 0),
+        (
+            "  environment: production\n  rules:\n"
+            + "    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n    - when: on_success\n",
+            1,
+        ),
+        (
+            "  environment: production\n  rules:\n"
+            + '    - if: $CI_COMMIT_BRANCH == "develop"\n      when: never\n'
+            + "    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n",
+            0,
+        ),
     ],
 )
 def test_a_gitlab_production_job_runs_only_on_the_release_branch(
@@ -138,6 +176,63 @@ def test_a_gitlab_production_job_runs_only_on_the_release_branch(
 ) -> None:
     text = f"stages: [deploy]\nship:\n  stage: deploy\n{job}"
     assert len(release_hits(released, {".gitlab-ci.yml": text})) == hits
+
+
+def test_a_gitlab_job_with_no_rules_runs_where_the_pipeline_rules_let_it(
+    released: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    generated = (
+        "workflow:\n  rules:\n"
+        "    - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n"
+        "    - if: '$CI_COMMIT_BRANCH == \"develop\"'\n"
+    )
+    job = "ship:\n  environment: production\n  script: ./deploy.sh\n"
+    image_only = (
+        ".base:\n  image: alpine\nship:\n  extends: .base\n  environment: production\n"
+    )
+    assert release_hits(released, {".gitlab-ci.yml": generated + job}) == [
+        ".gitlab-ci.yml: job `ship` deploys to production on a push to `develop`; only a push to `main` may start it"
+    ]
+    assert len(release_hits(released, {".gitlab-ci.yml": image_only})) == 1
+    monkeypatch.setenv("CI_DEFAULT_BRANCH", "develop")
+    assert release_hits(released, {".gitlab-ci.yml": generated + job}) == []
+
+
+@pytest.mark.parametrize(
+    ("condition", "environment", "hits"),
+    [
+        (
+            "github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'",
+            "${{ github.ref == 'refs/heads/develop' && 'staging' || 'production' }}",
+            0,
+        ),
+        ("", "${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}", 0),
+        (
+            "",
+            "${{ github.ref == 'refs/heads/develop' && 'production' || 'staging' }}",
+            1,
+        ),
+    ],
+)
+def test_an_environment_expression_limits_where_production_runs(
+    released: Path, condition: str, environment: str, hits: int
+) -> None:
+    text = deploy("  push:\n    branches: [main, develop]\n", condition, environment)
+    assert len(release_hits(released, {WORKFLOW: text})) == hits
+
+
+def test_a_needed_job_limits_a_job_only_when_its_skip_skips_the_job(
+    released: Path,
+) -> None:
+    def workflow(own: str) -> str:
+        return (
+            "on:\n  push:\n    branches: [main, develop]\njobs:\n"
+            "  gate:\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n"
+            f"  ship:\n    needs: gate\n{own}    environment: production\n"
+        )
+
+    assert release_hits(released, {WORKFLOW: workflow("")}) == []
+    assert len(release_hits(released, {WORKFLOW: workflow("    if: always()\n")})) == 1
 
 
 def test_a_condition_the_reader_cannot_see_passes(released: Path) -> None:
