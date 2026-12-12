@@ -5,6 +5,7 @@ import subprocess
 import tomllib
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from fallow_report import (
     HEALTH_LIMITS,
@@ -163,9 +164,10 @@ def run_preview(run: Callable[[Group, Gate], bool], group: Group, gate: Gate) ->
     """#1048: a Fallow gate that failed tests block runs once as one native command without coverage, judged as a static run, so its other findings show in the same round; the gate stays blocked."""
     from gate_schedule import STATIC_RUN
 
-    root = KEPT.get("references", {}).get(("freshness base",), (None, ""))[0]
-    if not isinstance(root, Path) or gate.get("report", {}).get("type") != "fallow":
+    named = KEPT.get("references", {}).get(("freshness base",))
+    if not isinstance(named, tuple) or gate.get("report", {}).get("type") != "fallow":
         return
+    root = cast("tuple[Path, str]", named)[0]
     directory = root / group["path"]
     preview = without_coverage(gate, directory)
     if names_coverage(preview["command"], root, directory):

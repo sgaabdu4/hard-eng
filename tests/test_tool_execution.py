@@ -456,7 +456,10 @@ def test_python_security_gate_replaces_only_the_registry_sha1_rule(
     import hot_paths
     import yaml
 
-    monkeypatch.setattr(hot_paths, "pinned_scan", lambda command: command)
+    def unpinned(command: list[str]) -> list[str]:
+        return command
+
+    monkeypatch.setattr(hot_paths, "pinned_scan", unpinned)
 
     group: Group = {"path": ".", "checks": []}
     scan = ["semgrep", "scan", "--config", "{}", "--error", "."]

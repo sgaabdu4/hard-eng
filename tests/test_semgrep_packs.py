@@ -33,7 +33,7 @@ def archive(files: dict[str, str]) -> bytes:
     return data.getvalue()
 
 
-def built_rules() -> list[object]:
+def built_rules() -> list[dict[str, object]]:
     import yaml
 
     rules = []
@@ -82,7 +82,9 @@ def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def scanned(root: Path, command: list[str]) -> list[str]:
     group = {"path": ".", "checks": []}
     return pinned_scan(
-        semgrep_options(root, group, {"name": "scan", "role": "custom"}, command)
+        semgrep_options(
+            root, group, {"name": "scan", "role": "custom", "command": []}, command
+        )
     )
 
 
@@ -107,7 +109,11 @@ def test_a_pack_whose_rules_differ_from_the_pin_fails(
 ) -> None:
     name = f"{TOP}/python/lang/a.yaml"
     changed = {**FILES, name: FILES[name].replace("eval", "compile")}
-    monkeypatch.setattr(semgrep_packs, "archive", lambda *_: archive(changed))
+
+    def changed_archive(_repository: str, _commit: str) -> bytes:
+        return archive(changed)
+
+    monkeypatch.setattr(semgrep_packs, "archive", changed_archive)
     with pytest.raises(
         ValueError,
         match="p/python at semgrep/semgrep-rules@0123 has rules that differ from the pin",
