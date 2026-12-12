@@ -282,6 +282,13 @@ def run_drag(
             ["making room"],
         ),
         (GOOD.replace("i < 30", "i < 15"), (), []),
+        (
+            GOOD.replace(
+                "</script>", "scrollTo(0, document.body.scrollHeight);</script>"
+            ),
+            ("--item", "#i25", "--to", "#i21"),
+            [],
+        ),
         (GRIP, ("--handle", ".grip"), []),
         (
             GOOD.replace("items[from + over] ||", "items[from + over + 1] ||"),
@@ -297,6 +304,7 @@ def run_drag(
         "class only",
         "text change only",
         "list just past the fold",
+        "page scrolled to the list end",
         "grip",
         "one slot off, aimed at a row part",
         "native drag",
