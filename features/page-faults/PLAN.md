@@ -100,6 +100,9 @@ Review declined: .hooks/ui_faults.py:142 a missing SVG answered by an HTML page 
 Review declined: .hooks/ui_faults.py:21 text in an inline-block span is not measured :: inline-block boxes are chips and badges with their own width, so counting them as body lines adds false lines
 Review declined: .hooks/ui_faults.py:92 square cards of one class that touch pass :: square boxes of one class stacked edge to edge read as rows of one list, a common table layout; rounded ones are judged
 Review declined: .hooks/ui_faults.py:98 a lower edge with no shared column hides a nearer edge that has one :: it needs two actions of different heights in one row and a narrow block under the shorter one; no real page showed it
+Review: round 5 (`challenge --local` on `42494b3e5`, 3 findings for #1188). Fixed with a failing test first: a hidden action does not make a field an action row.
+Review declined: .hooks/ui_faults.py:56 a toolbar whose field has a visible label escapes the action-row check :: a miss, not a false block; the label's text makes the row a form row, and no real project run showed such a toolbar
+Review declined: .hooks/ui_faults.py:37 a large decorative glyph raises a label's text size in the heading check :: it needs a glyph larger than the next block's text beside a small label; no real project run showed one
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
 
