@@ -415,8 +415,10 @@ def named_commands(span: str) -> list[tuple[str, str]]:
     """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
     import shlex
 
+    lexer = shlex.shlex(span, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
     try:
-        words = shlex.split(span)
+        words = list(lexer)
     except ValueError:
         words = span.split()
     found: list[tuple[str, str]] = []
@@ -424,7 +426,7 @@ def named_commands(span: str) -> list[tuple[str, str]]:
     for index, word in enumerate(words):
         # Only a word in command position runs; later words are arguments, such as a test filter.
         at_start = start
-        start = word in SEPARATORS or word.endswith(";")
+        start = word in SEPARATORS
         start = start or (at_start and (word == "$" or "=" in word))
         if not at_start:
             continue
