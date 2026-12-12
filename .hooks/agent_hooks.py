@@ -18,7 +18,6 @@ from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
 
-# The HE Build handoff line, not a quoted or negated mention of it.
 UNCHANGED_PASS = "Hard Eng: unchanged since last passing check; not rerun."
 SHIP_CLAIM = re.compile(r"^[*_ ]*Ready for ship[*_]*\s*[—–-]", re.MULTILINE)
 
@@ -221,7 +220,8 @@ PR_TOOL_HOOK: JsonObject = {
     "matcher": "mcp__.*pull_request_(create|update)",
     "hooks": [{"type": "command", "command": POLL_COMMAND, "timeout": 5}],
 }
-CLAUDE_TOOL_HOOKS = [POLL_HOOK, PR_TOOL_HOOK, PREVIEW_HOOK]
+QUESTION_HOOK: JsonObject = {**POLL_HOOK, "matcher": ".*AskUserQuestion"}
+CLAUDE_TOOL_HOOKS = [POLL_HOOK, PR_TOOL_HOOK, PREVIEW_HOOK, QUESTION_HOOK]
 # Its own script: hard-eng.py loads gate_runner, which loads every gate module.
 FAILURE_COMMAND = TOOL_COMMAND.format("failures")
 FAILURE_HOOK: JsonObject = {

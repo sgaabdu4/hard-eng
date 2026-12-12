@@ -431,10 +431,47 @@ def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | No
     return None
 
 
+QUESTION_TOOL = "AskUserQuestion"
+SUBAGENT_QUESTION = "Question refused: a subagent does not ask the person; decide the reversible choice and report it to your coordinator."
+
+
+def question_refusal(payload: dict[object, object]) -> dict[str, object] | None:
+    """A question card from a subagent, or one whose question or options offer a skip that the person did not name first."""
+    if payload.get("agent_id"):
+        return deny(SUBAGENT_QUESTION)
+    tool_input = payload.get("tool_input")
+    asked = tool_input.get("questions") if isinstance(tool_input, dict) else None
+    parts: list[object] = []
+    for item in asked if isinstance(asked, list) else []:
+        if isinstance(item, dict):
+            options = item.get("options")
+            parts += [item.get("question"), item.get("header")]
+            parts += [
+                option.get(key)
+                for option in (options if isinstance(options, list) else [])
+                if isinstance(option, dict)
+                for key in ("label", "description")
+            ]
+    lowered = "\n\n".join(part for part in parts if isinstance(part, str)).lower()
+    from turn_text import SKIP_WORDS
+
+    if not any(word in lowered for word in SKIP_WORDS):
+        return None
+    from functools import partial
+
+    from person_words import person_in
+    from turn_rules import skip_problem
+
+    found = skip_problem(lowered, partial(person_in, payload), "The question card")
+    return deny(f"Question refused: {found}") if found else None
+
+
 def decision(payload: object) -> dict[str, object] | None:
     if not isinstance(payload, dict):
         return None
     tool = payload.get("tool_name")
+    if isinstance(tool, str) and tool.endswith(QUESTION_TOOL):
+        return question_refusal(payload)
     if tool != "Bash" and isinstance(tool, str) and tool.endswith(PR_TOOLS):
         return pr_text_refusal(payload)
     if (parsed := _parse_command(payload)) is None:
