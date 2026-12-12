@@ -337,6 +337,11 @@ TOUCHES = {
         "",
         0,
     ),
+    "a-band-under-a-box-with-only-a-top-rule": (
+        "<section><div class=ruled><p>Try it with your team.</p></div></section><footer class=foot><p>Footer text</p></footer>",
+        "main{padding:0}section{padding:0 20px}.ruled{border-top:1px solid #ccc;padding:96px 0}.foot{background:#222;color:#fff;padding:16px}",
+        0,
+    ),
     "a-window-title-bar-over-a-preview": (
         "<div class=frame><div class=bar>App window</div><div class=view><div style='pointer-events:none'><div class=note>Drawn app header</div></div></div></div>",
         ".frame{border:1px solid #ccc;border-radius:8px}.bar{padding:8px 16px;background:#eee;border-bottom:1px solid #ccc}",
