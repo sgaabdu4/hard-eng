@@ -182,6 +182,11 @@ LINES = {
     "a-narrow-paragraph": (f"<p style='max-width:40ch'>{LONG}</p>", SCALE, 0),
     "a-table-cell": (f"<table><tr><td>{LONG}</td></tr></table>", SCALE, 0),
     "over-the-design-measure": (f"<p style='max-width:40ch'>{LONG}</p>", MEASURE, 1),
+    "two-columns-in-a-list-item": (
+        f"<ul><li style='display:flex;gap:24px'>{'word ' * 9}<span>{'word ' * 9}</span></li></ul>",
+        SCALE,
+        0,
+    ),
 }
 
 
