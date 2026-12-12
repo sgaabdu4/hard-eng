@@ -124,7 +124,8 @@ def _one_template_fits(text: str, name: str) -> bool:
     for template in text.split("`")[1::2]:
         if "${" not in template or "\n" in template:
             continue
-        parts, rest = [], template
+        parts: list[str] = []
+        rest = template
         while "${" in rest:
             head, _, rest = rest.partition("${")
             parts.append(head)
