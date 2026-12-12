@@ -47,6 +47,11 @@ HEADINGS = {
         ".eye{font-size:12px}.h{margin:4px 0 16px}",
         0,
     ),
+    "after-a-small-label-on-two-lines": (
+        "<p class=eye>Label line one<br>label line two</p><h2 class=h>Section</h2><p>Section body.</p>",
+        ".eye{font-size:12px}.h{margin:16px 0}",
+        0,
+    ),
     "first-of-its-block": (
         "<section><h2 class=h>Section</h2><p>Section body.</p></section>",
         ".h{margin:0 0 24px}",
@@ -215,11 +220,16 @@ def test_text_touching_the_page_edge(
             "<div style='pointer-events:none'><div class=card><h3>Plan</h3><p>Pro plan</p></div></div>",
             0,
         ),
+        (
+            "<div class=card><span>Window title</span><div style='pointer-events:none'><h3>Plan</h3><p>Pro plan</p></div></div>",
+            0,
+        ),
     ],
     ids=[
         "a-card-in-a-card",
         "controls-a-chip-and-a-picture-in-a-card",
         "a-card-in-a-preview-that-takes-no-pointer",
+        "a-window-frame-around-a-preview",
     ],
 )
 def test_a_card_inside_a_card(
