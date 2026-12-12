@@ -1,6 +1,7 @@
 """HE-UI-SOURCE loading states: no Loading text on screen, a skeleton in each loading branch, and the static frame outside it."""
 
 import json
+import posixpath
 import re
 from pathlib import PurePosixPath
 
@@ -24,17 +25,18 @@ STRINGS = re.compile(STRING)
 LOADING_TEXT = re.compile(r"^\s*Loading\b|\b[Ll]oading(?:\.\.\.|…|&hellip;)\s*$")
 HIDDEN_VALUE = re.compile(
     r"(?:(?:aria-[\w-]+|ariaLabel|semanticsLabel|semanticLabel)\s*[=:]\s*\{?"
-    r"|\b(?:console\.\w+|debugPrint|print|logger\.\w+)\s*\()\s*$"
+    r"|\b(?:console\.\w+|debugPrint|print|logger\.\w+)\s*\((?:[^()\"'`\n]|\([^()]*\))*)\s*$"
 )
 MARKUP_TEXT = re.compile(r"[>}]([^<>{}]+)[<{]")
-MARKUP_SUFFIXES = (".tsx", ".jsx", ".vue", ".svelte", ".html", ".astro")
-SCRIPT_SUFFIXES = (".tsx", ".jsx", ".dart")
+MARKUP_SUFFIXES = (".tsx", ".jsx", ".js", ".vue", ".svelte", ".html", ".astro")
+SCRIPT_SUFFIXES = (".tsx", ".jsx", ".js", ".dart")
 QUICK = re.compile(
     r"[Ll]oading|[Pp]ending|Suspense|#await|ConnectionState|Skeleton|Shimmer|animate-pulse"
 )
 TEXT_QUICK = re.compile(r"[\"'`>]\s*Loading\b|[Ll]oading(?:\.\.\.|…|&hellip;)")
 SKELETON_MARK = re.compile(r"[Ss]keleton|[Ss]himmer|animate-pulse")
 TAG = re.compile(r"<([A-Za-z][\w.-]*)")
+TAG_BEFORE = re.compile(r"<(/?)([A-Za-z][\w.-]*)")
 BUSY_WORD = re.compile(r"(?i)spin|progress|loader|loading")
 SHAPE_LOOK = re.compile(r"\b(?:class|className|style)\s*=")
 CHILD_VALUE = re.compile(r"(?<!=)\{\s*[\"'`]|[>}]\s*\{[^<]*?\}\s*[<{]")
@@ -83,17 +85,25 @@ SVELTE_BLOCK = re.compile(r"\{([#:/])")
 SVELTE_SHORT = re.compile(r"\s(?:then|catch)\b")
 NOT_NEWLINE = re.compile(r"[^\n]")
 AND = re.compile(r"&&")
-NEXT_LOADING = re.compile(r"(?:^|/)app/(?:.*/)?loading\.(?:tsx|jsx|js)$")
+NEXT_LOADING = re.compile(
+    r"(?:^|/)app/(?!(?:.*/)?src/)(?:.*/)?loading\.(?:tsx|jsx|js)$"
+)
 NAME = re.compile(r"\b[A-Z][\w$]*")
 WEB_FRAME = re.compile(r"<(header|nav|h1)\b")
 DART_FRAME = re.compile(r"\b(Scaffold|AppBar|SliverAppBar|NavigationBar)\s*\(")
 WEB_WRAPPER = re.compile(
-    r"<((?:[A-Z][\w$.]*)?Skeleton[\w$.]*|[a-z][\w-]*(?=[^>]*\banimate-pulse\b))"
+    r"<((?:[A-Z][\w$.]*)?Skeleton[\w$.]*"
+    r"|[a-z][\w-]*(?=[^>]*\b(?:class|className)\s*=[^>]*(?:animate-pulse|[Ss]keleton|[Ss]himmer)))"
     r"\b[^>]*?(?<!/)>"
 )
 DART_WRAPPER = re.compile(r"\b(?:Skeletonizer|Shimmer(?:\.\w+)?)\s*\(")
 DEFINITION_PREFIX = frozenset(("export", "default", "async"))
 IMPORT_ALIAS = re.compile(r"\b([A-Z][\w$]*)\s+as\s+([A-Z][\w$]*)\b")
+DEFAULT_IMPORT = re.compile(r"\bimport\s+([A-Z][\w$]*)\s+from\s+[\"'](\.[^\"']*)[\"']")
+DEFAULT_EXPORT = re.compile(
+    r"\bexport\s+default\s+(?:async\s+)?(?:function\s+|class\s+)?([A-Z][\w$]*)"
+)
+MODULE_SUFFIXES = (".tsx", ".jsx", ".ts", ".js", ".vue", ".svelte")
 WEB_DEFINITION = re.compile(r"\b(?:function|class|const|let)\s+([A-Z][\w$]*)")
 WEB_EXPORT = re.compile(
     r"\bexport\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let)\s+([A-Z][\w$]*)"
@@ -133,7 +143,8 @@ def condition_start(code: str, end: int, logic: bool) -> int:
         elif depth == 0 and code.startswith("return", at):
             return at + len("return")
         elif depth == 0 and (
-            char in ";,?:" or (logic and code.startswith(("&&", "||"), at - 1))
+            (char in ";,?:" and not code.startswith("?.", at))
+            or (logic and code.startswith(("&&", "||"), at - 1))
         ):
             return at + 1
     return max(end - CONDITION_REACH, 0)
@@ -163,7 +174,8 @@ def condition_sense(text: str) -> bool | None:
 
 
 def loading_condition(text: str) -> bool:
-    return condition_sense(text) is True
+    """A condition that holds only while data loads: a loading flag, not mixed with `||`."""
+    return condition_sense(text) is True and "||" not in without_strings(text)
 
 
 def string_part(text: str) -> bool:
@@ -185,8 +197,9 @@ def child_brace(bare: str, start: int) -> bool:
 
 
 def action_swap(body: str, other: str, dart: bool) -> bool:
-    """A busy mark that takes the place of a button is the state of an action."""
-    return bool(BUSY_WORD.search(body)) and button_at(other, dart)
+    """A busy mark with no text that takes the place of a button is the state of an action."""
+    shown = any(text.strip() for text in MARKUP_TEXT.findall(body))
+    return bool(BUSY_WORD.search(body)) and not shown and button_at(other, dart)
 
 
 def button_at(text: str, dart: bool) -> bool:
@@ -227,10 +240,12 @@ def in_button(bare: str, start: int, dart: bool) -> bool:
 
 
 def arms_shown(body: str, other: str, child: bool, dart: bool) -> bool:
-    """Both arms show a part, and at least one is markup or a widget, not two plain values."""
+    """Both arms show a part, and at least one is markup or a widget, not two plain values; in a JSX child the loaded arm can be any render expression."""
     if dart:
         return shown_part(body, True) and shown_part(other, True)
     arms = [blanked(arm).strip().lstrip("(").strip() for arm in (body, other)]
+    if child and arms[1] and (arms[0].startswith("<") or arms[0] in NOTHING):
+        return True
     return any(arm.startswith("<") for arm in arms) and all(
         shown_part(arm, False) or (child and string_part(arm)) for arm in arms
     )
@@ -333,9 +348,16 @@ def script_branches(name: str, code: str, bare: str) -> list[Branch]:
     return found
 
 
-def inside_tag(code: str, tag: str, at: int) -> bool:
-    start = code.rfind(f"<{tag}", 0, at)
-    return start >= 0 and closing_tag(code, tag, code.find(">", start) + 1) > at
+def suspense_slot(code: str, at: int) -> bool:
+    """A slot template whose own parent is `<Suspense>`: the tag just before it opens Suspense or closes a sibling template."""
+    start = code.rfind("<Suspense", 0, at)
+    tags = TAG_BEFORE.findall(code, 0, at)
+    return (
+        start >= 0
+        and closing_tag(code, "Suspense", code.find(">", start) + 1) > at
+        and bool(tags)
+        and tags[-1] in (("", "Suspense"), ("/", "template"))
+    )
 
 
 def svelte_end(code: str, start: int) -> int:
@@ -365,7 +387,7 @@ def markup_branches(name: str, code: str) -> list[Branch]:
                 None,
             )
             for hit in VUE_FALLBACK.finditer(code)
-            if inside_tag(code, "Suspense", hit.start())
+            if suspense_slot(code, hit.start())
         )
     if name.endswith(".svelte"):
         blocks = [*SVELTE_AWAIT.finditer(code)] + [
@@ -427,14 +449,13 @@ def placeholder_shapes(body: str) -> bool:
 
 
 def skeleton_mark(body: str) -> bool:
-    """A skeleton word outside comments; a pulse counts only on a part that is not a busy mark."""
-    for hit in SKELETON_MARK.finditer(body):
-        if hit[0] != "animate-pulse":
-            return True
-        tag = body[body.rfind("<", 0, hit.start()) : body.find(">", hit.end())]
-        if not BUSY_WORD.search(tag):
-            return True
-    return False
+    """A skeleton word outside comments; a pulse counts only on shapes with no text and no busy mark."""
+    plain = not BUSY_WORD.search(body) and not any(
+        text.strip() for text in MARKUP_TEXT.findall(body)
+    )
+    return any(
+        hit[0] != "animate-pulse" or plain for hit in SKELETON_MARK.finditer(body)
+    )
 
 
 def definitions(name: str, text: str, every: bool) -> list[tuple[int, str]]:
@@ -484,18 +505,37 @@ class Parts:
             return False
         text = self.texts[name]
         local = {part for _, part in definitions(name, text, every=True)}
-        imported = {
-            alias: original
+        imported: dict[str, tuple[str, str | None]] = {
+            alias: (original, None)
             for original, alias in (
                 IMPORT_ALIAS.findall(text) if " as " in text else []
             )
         }
+        imported |= {
+            alias: export
+            for alias, spec in DEFAULT_IMPORT.findall(text)
+            if (export := self.default_export(name, spec))
+        }
         for shown in set(NAME.findall(without_strings(body))):
-            part = imported.get(shown, shown)
-            owner = name if part in local else self.owner.get(part)
+            part, owner = imported.get(shown, (shown, None))
+            owner = owner or (name if part in local else self.owner.get(part))
             if owner and self.skeleton(self.part_text(owner, part), owner, depth - 1):
                 return True
         return False
+
+    def default_export(self, name: str, spec: str) -> tuple[str, str] | None:
+        """The part a relative default import names, and the file that defines it."""
+        base = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
+        for path in (base, *(f"{base}{end}" for end in MODULE_SUFFIXES)) + tuple(
+            f"{base}/index{end}" for end in MODULE_SUFFIXES
+        ):
+            if path not in self.texts:
+                continue
+            if path.endswith((".vue", ".svelte")):
+                return PurePosixPath(path).stem, path
+            hit = DEFAULT_EXPORT.search(self.texts[path])
+            return (hit[1], path) if hit else None
+        return None
 
 
 def frame_findings(name: str, code: str, bare: str) -> list[str]:
