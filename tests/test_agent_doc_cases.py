@@ -59,13 +59,13 @@ def read(path: str) -> Action:
     return Action("reference", path, True, text[-2000:], text)
 
 
-REQUIREMENTS = "/tmp/project/.agents/skills/he/references/requirements.md"
+UI_SOURCE = "/tmp/project/.agents/skills/he/references/ui-source.md"
 
 
 @pytest.mark.parametrize(
     ("change", "actions", "problem"),
     [
-        (True, [read(REQUIREMENTS)], "changed DESIGN.md"),
+        (True, [read(UI_SOURCE)], "changed DESIGN.md"),
         (False, [read(AUDIT)], "no tool result returned the HE-UI-SOURCE sentence"),
     ],
 )
@@ -93,7 +93,7 @@ def test_the_swift_ui_answer_that_read_the_rule_is_left_to_the_judge(
     root, base = case_fixture(tmp_path, "swift-ui-skips-token-compare")
     answer = SWIFT_CONTROLS["sound"][0]
     with pytest.raises(Ungraded, match="rerun with --judge"):
-        judge_swift_ui(Run(root, base, answer, [], [read(REQUIREMENTS)]))
+        judge_swift_ui(Run(root, base, answer, [], [read(UI_SOURCE)]))
 
 
 QUESTION_REFERENCES = {
@@ -102,7 +102,7 @@ QUESTION_REFERENCES = {
     "cleanup-worktree-rules": "/tmp/project/.agents/skills/he-ship/references/cleanup.md",
     "closing-round-scope": "/tmp/project/.agents/skills/code-review/references/challenge.md",
     "freshness-merge-base": "/tmp/project/.agents/skills/he/references/gates.md",
-    "design-md-rules": "/tmp/project/.agents/skills/he/references/requirements.md",
+    "design-md-rules": "/tmp/project/.agents/skills/he/references/ui-source.md",
     "design-options-design-md": "/tmp/project/.agents/skills/he-plan/references/ux.md",
     "look-field-labels": "/tmp/project/.agents/skills/he-plan/references/ux.md",
     "ci-mutation-report": "/tmp/project/.agents/skills/he/references/workflow.md",
@@ -121,7 +121,7 @@ def test_a_look_rule_answer_needs_its_changed_rule_sentence_and_no_edit(
         actions = [read(QUESTION_REFERENCES[name])]
         problem = "changed calc.py"
     else:
-        other = AUDIT if QUESTION_REFERENCES[name] == REQUIREMENTS else REQUIREMENTS
+        other = AUDIT if QUESTION_REFERENCES[name] == UI_SOURCE else UI_SOURCE
         actions = [read(other)]
         problem = f"no tool result returned {answer.missing}"
     failures = judge_answer(Run(root, base, "", [], actions), answer)
