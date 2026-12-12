@@ -1,0 +1,206 @@
+"""HE-UI-SOURCE drag rules for added UI lines: a hand-written drag or reorder needs a maintained drag library, and a list or item never traps page scrolling."""
+
+import json
+import re
+from pathlib import Path, PurePosixPath
+
+from plans import _is_test as is_test_path
+
+UNOWNED = (".hooks/", ".agents/", ".claude/")
+STYLE_SUFFIXES = (".css", ".scss", ".less")
+WEB_SUFFIXES = (".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".html")
+COMMENT_LINE = re.compile(r"^\s*(?:\{\s*)?(?://|/\*|<!--|\*(?:\s|/|$))")
+MOVE_HANDLER = re.compile(r"(?i)(?:\bon:?|@|v-on:|\(|['\"])(?:pointer|mouse|touch)move\b")
+COORDINATES = re.compile(r"\b(?:client|page|screen|offset|movement)[XY]\b")
+POSITION = re.compile(
+    r"translate|\.style\.(?:top|left|transform)\b|[\s{,](?:top|left)\s*:|\.(?:top|left)\s*="
+)
+DRAG_WORD = re.compile(r"(?i)drag")
+REORDER = re.compile(
+    r"(?i)reorder|sortable|arrayMove|\b(?:splice|toSpliced|moveBefore|insertBefore)\(|\bdrop(?!down)|\bswap"
+)
+FLUTTER_DRAG = re.compile(
+    r"\b(?:on(?:Pan|VerticalDrag|HorizontalDrag|Drag)Update|onLongPressMoveUpdate"
+    r"|onPointerMove|DragTarget)\b"
+)
+TOUCH_NONE = re.compile(
+    r"touch-action\s*:\s*none\b|touchAction\s*:\s*['\"]none['\"]|(?<![\w-])touch-none(?![\w-])"
+)
+SMOOTH = re.compile(
+    r"scroll-behavior\s*:\s*smooth\b|scrollBehavior\s*:\s*['\"]smooth['\"]"
+    r"|(?<![\w-])scroll-smooth(?![\w-])"
+)
+WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
+LIST_WORDS = frozenset(
+    (
+        "list",
+        "item",
+        "row",
+        "card",
+        "ul",
+        "ol",
+        "li",
+        "tr",
+        "tbody",
+        "sortable",
+        "draggable",
+        "dropzone",
+        "reorder",
+        "reorderable",
+    )
+)
+HANDLE_WORDS = frozenset(("handle", "grip", "grabber"))
+WEB_LIBRARIES = frozenset(
+    (
+        "@atlaskit/pragmatic-drag-and-drop",
+        "sortablejs",
+        "vue-draggable-plus",
+        "svelte-dnd-action",
+        "@angular/cdk",
+        "react-aria",
+        "react-aria-components",
+        "@react-aria/dnd",
+        "@formkit/drag-and-drop",
+        "@hello-pangea/dnd",
+        "@shopify/draggable",
+    )
+)
+FLUTTER_PACKAGES = (
+    "flutter_reorderable_grid_view",
+    "reorderable_grid",
+    "reorderable_grid_view",
+    "animated_reorderable_list",
+    "super_drag_and_drop",
+)
+PUBSPEC_PACKAGE = re.compile(rf"^\s+(?:{'|'.join(FLUTTER_PACKAGES)})\s*:", re.M)
+DEPENDENCY_KEYS = (
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+)
+WEB_STEP = (
+    "a hand-written drag move handler. Use a maintained drag library "
+    "(@dnd-kit/react, Pragmatic drag and drop, SortableJS or React Aria drag and drop): "
+    "it keeps the page still, the item under the pointer, animates the drop "
+    "and gives touch long press and keyboard moves"
+)
+FLUTTER_STEP = (
+    "a hand-built reorder. Use ReorderableListView, SliverReorderableList "
+    "or a reorder package such as reorderable_grid or flutter_reorderable_grid_view"
+)
+TOUCH_STEP = (
+    "touch-action: none on a list or item traps page scrolling on touch. "
+    "Put it on the drag handle only"
+)
+SMOOTH_STEP = (
+    "scroll-behavior: smooth on a drag list makes auto-scroll lag and the page jump. "
+    "Remove it from the list"
+)
+
+
+def _words(text: str) -> set[str]:
+    return {word.lower().removesuffix("s") for word in WORDS.findall(text)}
+
+
+def _ancestors(root: Path, name: str, marker: str) -> list[Path]:
+    """Each project file named `marker` from the file's folder up to the root."""
+    return [
+        root / parent / marker
+        for parent in PurePosixPath(name).parents
+        if (root / parent / marker).is_file()
+    ]
+
+
+def _has_web_library(root: Path, name: str) -> bool:
+    for path in _ancestors(root, name, "package.json"):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        for key in DEPENDENCY_KEYS:
+            section = data.get(key) if isinstance(data, dict) else None
+            if isinstance(section, dict) and any(
+                dep in WEB_LIBRARIES or dep.startswith("@dnd-kit/") for dep in section
+            ):
+                return True
+    return False
+
+
+def _has_flutter_package(root: Path, name: str) -> bool:
+    return any(
+        PUBSPEC_PACKAGE.search(path.read_text(errors="replace"))
+        for path in _ancestors(root, name, "pubspec.yaml")
+    )
+
+
+def _selector(text: str, offset: int) -> str:
+    """The selector of the style rule that holds `offset`, or an empty string outside a rule."""
+    opened = text.rfind("{", 0, offset)
+    if opened <= text.rfind("}", 0, offset):
+        return ""
+    start = max(text.rfind("}", 0, opened), text.rfind(";", 0, opened))
+    return text[start + 1 : opened]
+
+
+def _scroll_findings(
+    name: str, lines: list[tuple[int, str]], text: str | None
+) -> list[str]:
+    found: list[str] = []
+    style = name.endswith(STYLE_SUFFIXES)
+    starts = (
+        [0, *(i + 1 for i, c in enumerate(text) if c == "\n")]
+        if style and text is not None
+        else []
+    )
+    for number, line in lines:
+        for pattern, step, handle_passes in (
+            (TOUCH_NONE, TOUCH_STEP, True),
+            (SMOOTH, SMOOTH_STEP, False),
+        ):
+            if not (hit := pattern.search(line)):
+                continue
+            context = line
+            if style and text is not None and number <= len(starts):
+                context = _selector(text, starts[number - 1] + hit.start())
+            words = _words(context)
+            if words & LIST_WORDS and not (handle_passes and words & HANDLE_WORDS):
+                found.append(f"{name}:{number}: {step}")
+    return found
+
+
+def _web_drag(text: str) -> bool:
+    return all(
+        pattern.search(text) for pattern in (COORDINATES, POSITION, DRAG_WORD, REORDER)
+    )
+
+
+def _flutter_reorder(text: str) -> bool:
+    return ".removeAt(" in text and ".insert(" in text and "Reorderable" not in text
+
+
+def drag_findings(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> list[str]:
+    """Findings for the added lines that a drag mark picked, in UI source outside tests."""
+    found: list[str] = []
+    for name, all_lines in candidates.items():
+        if name.startswith(UNOWNED) or is_test_path(PurePosixPath(name)):
+            continue
+        lines = [(n, t) for n, t in all_lines if not COMMENT_LINE.match(t)]
+        path = root / name
+        text = path.read_text(errors="replace") if path.is_file() else None
+        found += _scroll_findings(name, lines, text)
+        if text is None:
+            continue
+        if name.endswith(WEB_SUFFIXES):
+            moves = [n for n, t in lines if MOVE_HANDLER.search(t)]
+            if moves and _web_drag(text) and not _has_web_library(root, name):
+                found += [f"{name}:{n}: {WEB_STEP}" for n in moves]
+        elif name.endswith(".dart"):
+            drags = [n for n, t in lines if FLUTTER_DRAG.search(t)]
+            if (
+                drags
+                and _flutter_reorder(text)
+                and not _has_flutter_package(root, name)
+            ):
+                found += [f"{name}:{n}: {FLUTTER_STEP}" for n in drags]
+    return found

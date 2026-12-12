@@ -12,7 +12,7 @@ HAND_DRAG = """export function PhotoList() {
   return <ul onPointerMove={(event) => {
     if (!dragging) return;
     dragging.el.style.transform = `translate(0, ${event.clientY - dragging.y}px)`;
-  }} />;
+  }} onPointerUp={() => onReorder(dragging.from, dragging.over)} />;
 }
 """
 
@@ -73,8 +73,9 @@ def test_a_library_in_the_workspace_root_passes(tmp_path: Path) -> None:
         HAND_DRAG.replace("style.transform = `translate(0, ", "dataset.y = `(")
         .replace("px)`", "`"),
         HAND_DRAG.replace("dragging", "drawing").replace("Dragging", "Drawing"),
+        HAND_DRAG.replace("onReorder(dragging.from, dragging.over)", "onPull(0)"),
     ],
-    ids=["no coordinates", "no position write", "no drag word"],
+    ids=["no coordinates", "no position write", "no drag word", "no reorder"],
 )
 def test_one_part_missing_from_a_hand_drag_passes(tmp_path: Path, text: str) -> None:
     write(tmp_path, {"package.json": package({})})
@@ -100,6 +101,7 @@ def test_each_framework_move_handler_hits(
     body = (
         f"{handler}\n"
         "function move(event) { if (dragItem) dragItem.style.top = event.clientY + 'px'; }\n"
+        "function drop(to) { items.splice(to, 0, dragItem); }\n"
     )
     write(tmp_path, {"package.json": package({})})
     found = findings(tmp_path, {name: body})
