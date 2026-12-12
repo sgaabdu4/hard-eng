@@ -650,3 +650,43 @@ def test_a_regression_test_added_before_the_fix_passes(
     order_problem(repository, base)
     assert len(reads) == 1
     assert {PLAN, TEST, FIX} <= reads[0]
+
+
+def test_a_regression_row_may_name_a_root_file_without_a_dot(
+    repository: Path,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan(REGRESSION.replace(f"`{FIX}`", "`Makefile`")))
+    commit(repository, "plan first")
+    order_problem(repository, base)
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "failing test")
+    write(repository, "Makefile", "test:\n\tpytest\n")
+    commit(repository, "fix")
+    order_problem(repository, base)
+
+
+def test_a_fix_plan_from_the_base_is_judged_when_the_branch_builds_it(
+    repository: Path,
+) -> None:
+    write(repository, PLAN, fix_plan())
+    base = commit(repository, "approved plan")
+    write(repository, FIX, "TOTAL = 1\n")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    write(repository, PLAN, fix_plan(REGRESSION.replace("- [ ]", "- [x]")))
+    commit(repository, "build the plan with its test")
+    with pytest.raises(ValueError, match="regression first"):
+        order_problem(repository, base)
+
+
+def test_a_fix_plan_written_before_the_regression_rule_is_not_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan(""))
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+    commit(repository, "an old fix plan")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    write(repository, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
+    commit(repository, "install the Regression rule")
+    order_problem(repository, base)
