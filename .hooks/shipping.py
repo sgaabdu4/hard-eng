@@ -7,8 +7,7 @@ import math
 import os
 import re
 import subprocess
-import time
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -83,8 +82,6 @@ def require_checkout(pull: _PullRequest, noun: str, branch: str, head: str) -> N
     if head != pull.head_sha:
         raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
 
-
-CHECK_POLL_SECONDS = 15
 
 _CONFIG_KEYS = {
     "base",
@@ -677,22 +674,6 @@ def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None
         raise ShippingError(f"required check is outside the CI budget: {name}")
 
 
-def wait_for_delivered_checks(limit: float, check: Callable[[], None]) -> None:
-    """Poll delivered base-branch checks until they pass or ci_seconds expires."""
-    deadline = time.monotonic() + limit
-    while True:
-        try:
-            return check()
-        except PendingCheck as pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise PendingCheck(
-                    f"{pending}; the time limit of {limit:g} seconds "
-                    "(shipping ci_seconds) ended first"
-                ) from pending
-        time.sleep(min(CHECK_POLL_SECONDS, remaining))
-
-
 def _stage_checks(
     root: Path,
     repository: str,
@@ -702,6 +683,8 @@ def _stage_checks(
     branch: str,
 ) -> None:
     """Ready judges the PR head at once; delivered waits while a base check is not done."""
+    from delivered_wait import wait_for_delivered_checks
+
     if stage != "delivered":
         return _checks(root, repository, revision, policy, True)
     wait_for_delivered_checks(
