@@ -419,7 +419,7 @@ def _key_line(text: str, key: str) -> int:
             number
             for number, line in enumerate(text.splitlines(), 1)
             for form in forms
-            if line.startswith(form) and line[len(form) :].strip()[:1] in ("", "#")
+            if line.startswith(form) and line[len(form) :].strip()[:1] in ("", "#", "&")
         ),
         1,
     )
