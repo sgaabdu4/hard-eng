@@ -30,7 +30,7 @@ TOOL_STEPS = re.compile(
 )
 TOP_LEVEL_AFTER_JOBS = re.compile(r"(?m)^\S")
 STACK_START_MINUTES = 10
-STARTED = ".git/hard-eng-local-stack-started"
+STARTED = ".git/hard-eng-local-stack-$CI_JOB_ID"
 STACK_NAME = (
     "          LOCAL_STACK_NAME: ls-${{ github.run_id }}-${{ github.run_attempt }}\n"
 )
