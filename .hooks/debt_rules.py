@@ -267,8 +267,6 @@ def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
 
 def ordered_findings(lines: list[str], directory: Path) -> list[str]:
     """#1042: the findings that name a line the change adds, then the rest, then both counts; as they are when the check names no base."""
-    from comments import diff_lines
-
     kept = KEPT.get("references", {})
     named = cast("tuple[Path, str] | None", kept.get(("freshness base",)))
     if not lines or named is None or not named[1]:
@@ -276,8 +274,10 @@ def ordered_findings(lines: list[str], directory: Path) -> list[str]:
     root, base = named
     added = cast("dict[str, set[int]] | None", kept.get(("added lines", base)))
     if added is None:
-        found = diff_lines(root, base)[0]
-        added = {name: {number for number, _ in rows} for name, rows in found.items()}
+        try:
+            added = added_places(root, base)
+        except subprocess.CalledProcessError:
+            return lines
         kept[("added lines", base)] = added
     own: list[str] = []
     rest: list[str] = []
