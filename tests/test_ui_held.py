@@ -353,7 +353,7 @@ def test_an_object_exported_as_default_by_a_list_is_not_a_default_class_string(
 
 def test_template_lines_read_every_template_before_the_last_backtick() -> None:
     """#959 timing: the template scan stops after the file's last backtick, and still reads each multi-line template up to it, also one inside a value."""
-    from ui_held import template_lines
+    from ui_whole import template_lines
 
     text = (
         "const a = `\n  px-4 ${b ? `\n  py-2\n` : ''}\n`;\n"
