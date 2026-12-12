@@ -171,7 +171,7 @@ def listed_issue(row: Json) -> Obj:
     issue = obj(row)
     events = text(issue.get("count"))
     return {
-        "id": text(issue.get("shortId")) or text(issue.get("id")),
+        "id": text(issue.get("shortId")),
         "title": text(issue.get("title")),
         "firstSeen": text(issue.get("firstSeen")),
         "lastSeen": text(issue.get("lastSeen")),
@@ -194,10 +194,11 @@ def unresolved_issues(
     )
     total = 0
     listed: list[Json] = []
-    for _ in range(PAGE_LIMIT):
+    for page in range(PAGE_LIMIT):
         rows, url = fetch(url, token)
         total += len(rows)
-        listed = listed or [listed_issue(row) for row in rows]
+        if page == 0:
+            listed = [listed_issue(row) for row in rows]
         if not url:
             return total, listed
     raise TrelloError(
