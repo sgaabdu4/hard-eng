@@ -30,6 +30,7 @@ TOOL_STEPS = re.compile(
 )
 TOP_LEVEL_AFTER_JOBS = re.compile(r"(?m)^\S")
 STACK_START_MINUTES = 10
+STARTED = ".git/hard-eng-local-stack-started"
 STACK_NAME = (
     "          LOCAL_STACK_NAME: ls-${{ github.run_id }}-${{ github.run_attempt }}\n"
 )
@@ -125,7 +126,7 @@ def gitlab_local_stack_job(
     ci_seconds: float,
 ) -> str:
     """The job for a managed .gitlab-ci.yml, which setup renders again on each run; empty when the project needs none."""
-    from ci_setup import BOOTSTRAP_TOOLS
+    from ci_setup import workflow_tools
     from gitlab_ci import GITLAB_CI_FILE, mise_lines
     from tool_setup import TOOL_VERSIONS
 
@@ -135,19 +136,25 @@ def gitlab_local_stack_job(
     _require_job(config, wanted)
     if not wanted:
         return ""
-    tools = [*BOOTSTRAP_TOOLS, f"bun@{TOOL_VERSIONS['bun']}", *_flutter(suite)]
+    tools = workflow_tools(root, config)
+    if not any(tool.startswith("bun@") for tool in tools):
+        tools.append(f"bun@{TOOL_VERSIONS['bun']}")
+    tools += _flutter(suite)
     setup = mise_lines()
     run = [
         *setup,
+        'proven=$(python3 .hooks/hard-eng.py impact --base "$BASE_SHA" | sed -n "s/^proven=//p")',
+        'if [ "$proven" = true ]; then echo "Hard Eng already proved this tree."; exit 0; fi',
         'run=$(python3 .hooks/hard-eng.py local-stack changed --base "$BASE_SHA" | sed -n "s/^run=//p")',
         'if [ "$run" != true ]; then echo "No backend, environment or app file changed."; exit 0; fi',
+        f"touch {STARTED}",
         'read -r -a tools <<< "$LOCAL_STACK_TOOLS"',
         'mise --no-config install "${tools[@]}" &&',
         f'mise --no-config exec "${{tools[@]}}" -- {CI_RUN}',
     ]
     stop = [
         *setup,
-        "[ -f .local-stack/name ] || exit 0",
+        f"[ -f {STARTED} ] || exit 0",
         'read -r -a tools <<< "$LOCAL_STACK_TOOLS"',
         f'mise --no-config exec "${{tools[@]}}" -- {CI_STOP}',
     ]

@@ -903,7 +903,7 @@ def test_the_gitlab_job_skips_a_proven_tree_and_stops_any_stack_it_started(
     assert proven < changed
     assert ".local-stack/name" not in stop
     started = next(line for line in lines if line.startswith("touch "))
-    assert started.split()[1] in stop.splitlines()[-4]
+    assert f"[ -f {started.split()[1]} ] || exit 0" in stop.splitlines()
 
 
 @pytest.mark.parametrize(
