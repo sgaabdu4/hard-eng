@@ -397,6 +397,26 @@ function MarkGhost() {
         },
         [("src/pages/Notes.tsx", TEXT)],
     ),
+    (
+        "flags-that-are-not-only-loading",
+        {
+            "src/pages/Bills.tsx": """export function Bills({ loading, hasPending, tab, pending, sortMode }: Props) {
+  return (
+    <main>
+      {loading || guestOnly ? null : <footer className="bar"><BillLinks /></footer>}
+      {hasPending && !uploading ? <p>Send the upload once more.</p> : null}
+      {!loading && rows.length === 0 ? <p>No bills yet.</p> : null}
+      {tab === "pending" ? <PendingBills /> : <AllBills />}
+      {pending.oldPrice === null ? <b>{money(pending.price)}</b> : <OldPrice />}
+      {sortMode === "pending" ? <div className="panel">{labels.queuedOn}</div> : null}
+      {isLoading ? <span className="amount">{money(total)}</span> : <BillTotals />}
+    </main>
+  );
+}
+"""
+        },
+        [("src/pages/Bills.tsx", NO_SKELETON)],
+    ),
 ]
 
 
