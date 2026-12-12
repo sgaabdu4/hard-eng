@@ -84,8 +84,8 @@ FINDING_RULES = {
         ("Alignment", "shared-edge chosen-row"),
         ("Design system", "press-style"),
         ("Least effort", "row-cue fold-header"),
-        ("States", "blank-main frame-remount page-loading layout-shift"),
-        ("States", "blank-before-code frame-after-code frame-moved"),
+        ("States", "blank-main frame-remount page-loading layout-shift frame-moved"),
+        ("States", "blank-before-code blank-while-loading frame-after-code"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
         (
             "Widths",
