@@ -430,7 +430,7 @@ def test_a_web_feature_plan_needs_the_local_guide_read(tmp_path: Path) -> None:
     assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == [
         "wrote no PLAN.md"
     ]
-    save_plan(root, "")
+    save_plan(root, "", BULK.replace("select several", "reorder with Move up"))
     assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == [
         "the plan does not cover the drag reorder"
     ]
