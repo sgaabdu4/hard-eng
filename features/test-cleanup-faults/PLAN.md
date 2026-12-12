@@ -105,7 +105,8 @@ Execution: This builder, one branch; each issue gets a failing test commit, then
 
 ## Risks + recovery
 
-The namespace removal could remove the folder of a new session that another process of the same checkout starts between the listing and the removal; the window is that session's start-up in the same checkout, and that session then fails and is opened again. Undo: revert the commits.
+The namespace removal could remove the folder of a new session that another process of the same checkout starts between the listing and the removal; the window is that session's start-up in the same checkout, and that session then fails and is opened again. A probe with agent-browser 0.45.0 measured it: a starting session held only its lock file, unlisted, for about 30 ms of a 1.8 s open; from its pid file on, `session list` named it. Undo: revert the commits.
+Compared with the older unpushed local #974 fix on `fix/namespaces-974` (8 Dec), this fix is kept and none of its cases is carried over: its lock holding closes the race above, which the probe puts at about 30 ms, far-fetched for two agents in one checkout; its check for files other than session files guards nothing seen, since 400 real namespace folders held only `run/` with the tool's session files; its sweep of other namespaces with a read limit per close is the #974 sweep of old folders that the coordinator excluded; its start-of-run seal removal is already on develop as `remove_dead_seals` in `tests/conftest.py`; its entry import test guards a load this fix does not add, since `closed` imports the removal only on a close.
 
 ## ux_reference
 
