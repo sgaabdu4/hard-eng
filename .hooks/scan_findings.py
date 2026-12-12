@@ -97,8 +97,23 @@ def repository_root(path: Path) -> Path | None:
     )
 
 
+def jscpd_targets(command: list[str]) -> list[str]:
+    """The paths a jscpd command scans: its words that are neither an option nor an option's value."""
+    from deno_jscpd import split_jscpd_flag
+
+    targets: list[str] = []
+    index = 1
+    while index < len(command):
+        if command[index][:1] == "-":
+            index = split_jscpd_flag(command, index)[2]
+        else:
+            targets.append(command[index])
+            index += 1
+    return targets
+
+
 def scanned_by(path: Path, root: Path) -> tuple[Path, list[str]] | None:
-    """The folder and the words of the jscpd gate that wrote the report; an option value among them names no file, so it never matches a copy."""
+    """The folder and the scanned paths of the jscpd gate that wrote the report."""
     config = json.loads((root / "hard-eng.gates.json").read_text())
     for group in config["packages"]:
         folder = root / group["path"]
@@ -110,8 +125,7 @@ def scanned_by(path: Path, root: Path) -> tuple[Path, list[str]] | None:
                 and report
                 and (folder / report["path"]).resolve() == path.resolve()
             ):
-                words = command[1:]
-                return folder, [word for word in words if word[:1] != "-"]
+                return folder, jscpd_targets(command)
     return None
 
 
