@@ -873,7 +873,9 @@ def adopt(
         provision_tools(ROOT, run, timeout)
         RECORDING.set()
         try:
-            settled_run(ROOT, lambda: run_gates(unrun(run), timeout, None), update)
+            settled_run(
+                ROOT, lambda: run_gates(unrun(run), timeout, None), update, judged
+            )
         finally:
             RECORDING.clear()
         found = set(FAILED_GATES), OUTPUTS

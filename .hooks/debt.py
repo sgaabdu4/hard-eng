@@ -553,11 +553,16 @@ def worktree(root: Path) -> bytes:
     )
 
 
-def settled_run(root: Path, run: Callable[[], object], update: bool = False) -> None:
-    """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none."""
+def settled_run(
+    root: Path,
+    run: Callable[[], object],
+    update: bool = False,
+    judged: str | None = None,
+) -> None:
+    """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none. `judged`: the base CI judges an update against."""
     from debt_change import Waiting, recording_base, refuse_new_debt
 
-    base = refuse_new_debt(root, None)
+    base = refuse_new_debt(root, judged)
     try:
         before, updating, merged = recording_base(root, base, update)
     except Waiting:
