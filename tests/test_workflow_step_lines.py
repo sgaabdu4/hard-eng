@@ -117,3 +117,26 @@ def test_a_gitlab_job_key_with_an_anchor_is_named_at_its_key() -> None:
         "  artifacts:\n    when: on_failure\n    paths:\n      - test-results/\n"
     )
     assert lines_of(secret_upload_hits(".gitlab-ci.yml", text)) == [3]
+
+
+def test_a_folded_mise_step_before_a_reusable_workflow_job_is_named_at_its_own_line() -> (
+    None
+):
+    text = (
+        "on: push\njobs:\n"
+        + JOB.format(name="first")
+        + "      - run: >-\n          mise\n          install\n"
+        + "  mise install:\n    uses: ./.github/workflows/reuse.yml\n"
+    )
+    assert lines_of(mise_token_hits(".github/workflows/ci.yml", text)) == [6]
+
+
+def test_a_gitlab_job_made_from_an_alias_is_named_at_its_key() -> None:
+    text = (
+        "stages:\n  - test\n"
+        ".browser_tests: &browser_tests\n  stage: test\n  script:\n    - npx playwright test\n"
+        "    - ./scripts/sign-in.sh $ADMIN_PASSWORD\n"
+        "  artifacts:\n    when: on_failure\n    paths:\n      - test-results/\n"
+        "e2e: *browser_tests\n"
+    )
+    assert lines_of(secret_upload_hits(".gitlab-ci.yml", text)) == [12]
