@@ -11,7 +11,8 @@ HOLDER = re.compile(
 )
 EXPORT_LIST = re.compile(r"^export\s*\{([^}]*)\}(?!\s*from\b)", re.MULTILINE)
 IMPORT_CLAUSE = re.compile(
-    r"""^\s*import\s+(?!type\b)([^'";]+?)\s*\bfrom\s*(['"])([^'"]+)\2""", re.MULTILINE
+    r"""^[ \t]*import\s+(?!type\b)([^'";]+?)\s*\bfrom\s*(['"])([^'"]+)\2""",
+    re.MULTILINE,
 )
 NAMESPACE = re.compile(r"\*\s*as\s+(\w+)")
 BARE_UTILITY = re.compile(
@@ -50,8 +51,8 @@ def held_classes(body: str, allowed: set[str]) -> list[str]:
     custom = False
     for tok in tokens:
         if tok in allowed:
-            continue
-        if _utility(tok):
+            custom = True
+        elif _utility(tok):
             bad.append(tok)
         elif CLASS_WORD.fullmatch(tok):
             custom = True
@@ -153,14 +154,13 @@ def imported_class_strings(
     return found
 
 
-def _attribute_value(line: str, start: int) -> bool:
-    from ui_rules import NON_CLASS_ATTR_OPEN
+def _code_lines(name: str, text: str) -> dict[int, str]:
+    from source_scan import code_without_comments
+    from ui_rules import _mask_non_class_attrs
 
-    before = line[:start].rstrip().removesuffix("{").rstrip()
-    last = None
-    for last in NON_CLASS_ATTR_OPEN.finditer(before):
-        pass
-    return last is not None and last.end() == len(before)
+    suffix = PurePosixPath(name).suffix
+    masked = code_without_comments(_mask_non_class_attrs(text, suffix), suffix)
+    return dict(enumerate(masked.splitlines(), 1))
 
 
 def _bare_lead(body: str, allowed: set[str]) -> bool:
@@ -216,7 +216,7 @@ def held_class_findings(
     """Class strings on a screen outside class attributes and helpers: constants, object values, helper returns and templates."""
     from ui_rules import STRING_TOKEN
 
-    held: list[tuple[int, list[str]]] = []
+    found: list[tuple[int, list[str], int, str]] = []
     for line_no, line in lines:
         if '"' not in line and "'" not in line and "`" not in line:
             continue
@@ -230,10 +230,14 @@ def held_class_findings(
             ) and (bad := held_classes(body, allowed)):
                 if judged is None:
                     judged = {hit.start(2) for hit in CLASS_STRING.finditer(line)}
-                if match.start(2) not in judged and not _attribute_value(
-                    line, match.start()
-                ):
-                    held.append((line_no, bad))
+                if match.start(2) not in judged:
+                    found.append((line_no, bad, match.start(2), body))
+    code = _code_lines(name, text) if found else {}
+    held = [
+        (line_no, bad)
+        for line_no, bad, start, body in found
+        if code.get(line_no, "")[start : start + len(body)] == body
+    ]
     if "`" in text and any("\n" in hit[0] for hit in TEMPLATE_PAIR.finditer(text)):
         every = {number for number, _ in lines}
         held += [
