@@ -36,6 +36,10 @@ FAILS = [
     ("You have 500 tokens left", "countdown"),
     ("Stop when 3 turns remain", "countdown"),
     ("You have 10 minutes left", "countdown"),
+    ("Your token budget of 500 is fixed", "token budget"),
+    ("Finish with 4 steps remaining", "countdown"),
+    ("You have 2 tool calls left", "countdown"),
+    ("Only 3 messages remaining", "countdown"),
 ]
 PASSES = [
     "IMPORTANT: run the tests",

@@ -20,10 +20,17 @@ def ready(lines: str = "") -> str:
 
 
 def stop(
-    repository: Path, plan: str, *, helper: bool, edit_plan: bool = False
+    repository: Path,
+    plan: str,
+    *,
+    branch: str,
+    edit_plan: bool = False,
+    gate: str = "",
 ) -> JsonObject:
-    """A branch adds the plan; a helper branch made from it, or the branch itself, then changes 200 code lines."""
-    install_native_hooks(repository, "")
+    """A branch adds the plan; then a helper made from it, the branch made again from its pushed copy, or the branch itself changes 200 code lines."""
+    install_native_hooks(repository, gate)
+    gates = repository / "hard-eng.gates.json"
+    gates.write_text(gates.read_text().replace('"name"', '"role": "lint", "name"'))
     (repository / ".git/info/exclude").write_text(".hard-eng/\n__pycache__/\n")
     (repository / "a.py").write_text("value = 0\n")
     commit(repository, "the base")
@@ -32,9 +39,14 @@ def stop(
     git(repository, "switch", "-qc", "parent")
     (repository / "PLAN.md").write_text(plan)
     commit(repository, "the parent plan")
-    if helper:
+    if branch == "helper":
         git(repository, "switch", "-qc", "helper")
-    payload: JsonObject = {"session_id": "helper" if helper else "parent"}
+    if branch == "again":
+        git(repository, "push", "-q", "origin", "parent")
+        git(repository, "switch", "-q", "--detach")
+        git(repository, "branch", "-qD", "parent")
+        git(repository, "switch", "-qc", "parent", "origin/parent")
+    payload: JsonObject = {"session_id": branch}
     assert agent_hooks.record_session(repository, payload)
     (repository / "b.py").write_text("".join(f"value_{n} = {n}\n" for n in range(200)))
     if edit_plan:
@@ -44,13 +56,17 @@ def stop(
 
 @pytest.mark.parametrize(
     ("lines", "passes"),
-    [(f"{WAITING}\n", True), (f"{UNNAMED}\n", False), (f"{WAITING}\n{UNNAMED}\n", False)],
+    [
+        (f"{WAITING}\n", True),
+        (f"{UNNAMED}\n", False),
+        (f"{WAITING}\n{UNNAMED}\n", False),
+    ],
     ids=["names-an-issue", "names-none", "one-line-names-none"],
 )
 def test_a_ready_plan_that_waits_on_an_outside_issue_counts_as_mid_build_at_stop(
     repository: Path, lines: str, passes: bool
 ) -> None:
-    response = stop(repository, ready(lines), helper=False)
+    response = stop(repository, ready(lines), branch="parent")
     assert ("decision" not in response) is passes, response
     assert (REQUIRES_COMPLETE in str(response)) is not passes, response
     if passes:
@@ -58,45 +74,65 @@ def test_a_ready_plan_that_waits_on_an_outside_issue_counts_as_mid_build_at_stop
 
 
 @pytest.mark.parametrize(
-    ("helper", "edit_plan", "passes"),
-    [(True, False, True), (False, False, False), (True, True, False)],
-    ids=["inherited", "own-branch", "helper-changed-it"],
+    ("branch", "edit_plan", "passes"),
+    [
+        ("helper", False, True),
+        ("parent", False, False),
+        ("again", False, False),
+        ("helper", True, False),
+    ],
+    ids=["inherited", "own-branch", "own-branch-made-again", "helper-changed-it"],
 )
 def test_a_ready_plan_inherited_from_the_fork_point_counts_as_mid_build_at_stop(
-    repository: Path, helper: bool, edit_plan: bool, passes: bool
+    repository: Path, branch: str, edit_plan: bool, passes: bool
 ) -> None:
-    response = stop(repository, ready(), helper=helper, edit_plan=edit_plan)
+    response = stop(repository, ready(), branch=branch, edit_plan=edit_plan)
     assert ("decision" not in response) is passes, response
     assert (REQUIRES_COMPLETE in str(response)) is not passes, response
 
 
 @pytest.mark.parametrize(
-    ("helper", "passes"), [(True, True), (False, False)], ids=["inherited", "own"]
+    ("branch", "passes"),
+    [("helper", True), ("parent", False), ("again", False)],
+    ids=["inherited", "own", "own-made-again"],
 )
 def test_a_draft_plan_inherited_from_the_fork_point_is_judged_at_draft_at_stop(
-    repository: Path, helper: bool, passes: bool
+    repository: Path, branch: str, passes: bool
 ) -> None:
     plan = draft_plan(plan_document(), "Clarification", "Who signs off the export?")
-    response = stop(repository, plan, helper=helper)
+    response = stop(repository, plan, branch=branch)
     assert ("decision" not in response) is passes, response
     assert ("plan is Draft" in str(response)) is not passes, response
 
 
-def test_a_stop_whose_plans_are_mid_build_reads_no_reflog(
+@pytest.mark.parametrize("status", ["Draft", "Ready"])
+def test_an_inherited_plan_still_runs_the_code_checks_at_stop(
+    repository: Path, status: str
+) -> None:
+    plan = (
+        draft_plan(plan_document(), "Clarification", "Who signs off the export?")
+        if status == "Draft"
+        else ready()
+    )
+    response = stop(repository, plan, branch="helper", gate="raise SystemExit(1)")
+    assert response["decision"] == "block", response
+    assert "fixture-check" in str(response["reason"]), response
+    assert f"plan is {status}" not in str(response["reason"]), response
+
+
+def test_a_stop_that_passes_reads_no_branch_history(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import challenge
     import plan_waits
+    from test_stop_checks import small_edit_after_plan
 
-    def unread(*_: object) -> list[tuple[str, bool]]:
-        raise AssertionError("the reflog was read")
+    def unread(*_: object) -> set[Path]:
+        raise AssertionError("the branch history was read")
 
-    monkeypatch.setattr(challenge, "branch_reflog", unread)
-    pending = ready().replace(
-        "## Verification\nResult: Passed", "## Verification\nResult: Pending"
-    )
-    (repository / "PLAN.md").write_text(pending)
-    assert plan_waits.stop_stage(repository, set()) == "Ready"
+    monkeypatch.setattr(plan_waits, "inherited", unread)
+    response = small_edit_after_plan(repository, ready(), own_plan=False)
+    assert "decision" not in response, response
+    assert "quick checks passed" in str(response), response
 
 
 def held_stop(repository: Path, *, check_first: bool) -> list[JsonObject]:
@@ -115,7 +151,9 @@ def held_stop(repository: Path, *, check_first: bool) -> list[JsonObject]:
         return [agent_hooks.completion(repository, payload) for _ in range(2)]
 
 
-@pytest.mark.parametrize("check_first", [False, True], ids=["after-edit", "before-edit"])
+@pytest.mark.parametrize(
+    "check_first", [False, True], ids=["after-edit", "before-edit"]
+)
 def test_a_stop_passes_while_a_check_that_started_after_the_last_edit_holds_the_lock(
     repository: Path, check_first: bool
 ) -> None:
