@@ -13,33 +13,38 @@ MOTION_RULES = {
 }
 KEYFRAMES_JS = r"""const seconds = (v) => (v.endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000);
 const frameProps = new Map();
+let unreadSheets = false;
+const applies = (media) => !media || !media.mediaText || matchMedia(media.mediaText).matches;
+const readSheet = (sheet) => { try { readFrames(sheet.cssRules); } catch { unreadSheets = true; } };
 const readFrames = (rules) => {
   for (const r of rules) {
     if (r instanceof CSSKeyframesRule) frameProps.set(r.name, new Set([...r.cssRules].flatMap((k) => [...k.style])));
-    else if (r.cssRules && (!r.media || matchMedia(r.media.mediaText).matches) && !(r instanceof CSSSupportsRule && !CSS.supports(r.conditionText))) readFrames(r.cssRules);
+    else if (r.styleSheet) { if (applies(r.media)) readSheet(r.styleSheet); }
+    else if (r.cssRules && applies(r.media) && !(r instanceof CSSSupportsRule && !CSS.supports(r.conditionText))) readFrames(r.cssRules);
   }
 };
-for (const sheet of document.styleSheets) { try { readFrames(sheet.cssRules); } catch (e) { continue; } }
-const MOVES = /^(transform|translate|scale|rotate)$/;
+for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) if (!sheet.disabled && applies(sheet.media)) readSheet(sheet);
 """
 MEDIA_STATE = "JSON.stringify([matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches])"
 REDUCED_JS = r"""(() => {
 HIDE_JS
 KEYFRAMES_JS
+const MOVES = /^(transform|translate|scale|rotate)$/;
 const found = [], seen = new Set();
-const busy = (el) => !!el.closest("[role=status],[role=progressbar],[aria-busy=true]");
+const judged = (el) => el.checkVisibility({ visibilityProperty: true }) && !el.closest("[role=status],[role=progressbar],[aria-busy=true],[data-hard-eng-frame],iframe,frame");
 const nameOf = (el) => { const t = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " "); return t ? Array.from(hide(t).slice(0, 60)).slice(0, 30).join("") : el.tagName.toLowerCase(); };
 const report = (el) => { const at = nameOf(el); if (!seen.has(at)) { seen.add(at); found.push({ rule: "motion-guard", at, why: "reduced" }); } };
 for (const el of document.body.querySelectorAll("*")) {
   const s = getComputedStyle(el);
-  if (s.animationName === "none" || busy(el) || !el.checkVisibility()) continue;
+  if (s.animationName === "none" || !judged(el)) continue;
   const durations = s.animationDuration.split(",").map((d) => seconds(d.trim()));
-  s.animationName.split(",").forEach((name, i) => { const props = frameProps.get(name.trim()); if (durations[i % durations.length] > 0 && props && [...props].some((p) => MOVES.test(p))) report(el); });
+  const states = s.animationPlayState.split(",").map((p) => p.trim());
+  s.animationName.split(",").forEach((name, i) => { const props = frameProps.get(name.trim()); if (durations[i % durations.length] > 0 && states[i % states.length] !== "paused" && props && [...props].some((p) => MOVES.test(p))) report(el); });
 }
 for (const a of document.getAnimations()) {
   if (a.playState !== "running" || a instanceof CSSAnimation || a instanceof CSSTransition) continue;
   const el = a.effect && a.effect.target;
-  if (el && !busy(el) && a.effect.getKeyframes().some((k) => Object.keys(k).some((p) => MOVES.test(p)))) report(el);
+  if (el && judged(el) && a.effect.getKeyframes().some((k) => Object.keys(k).some((p) => MOVES.test(p)))) report(el);
 }
 return JSON.stringify(found);
 })()"""
@@ -62,12 +67,12 @@ for (const el of els) {
       const ms = durations[i % durations.length];
       if (name.trim() === "none" || !(ms > 0)) return;
       moves = true;
-      if (busy) return;
-      if (counts[i % counts.length] === "infinite") report({ rule: "motion-limits", at: gist(el), why: "endless" });
-      else if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
       for (const property of frameProps.get(name.trim()) || []) {
         if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest("[role=progressbar]")) report({ rule: "motion-limits", at: gist(el), why: property, ms });
       }
+      if (busy) return;
+      if (counts[i % counts.length] === "infinite") report({ rule: "motion-limits", at: gist(el), why: "endless" });
+      else if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
     });
   }
   if (s.transitionDuration === "0s") continue;
@@ -90,12 +95,13 @@ const guard = [...document.styleSheets].some((sheet) => { try { return guarded(s
 if (moves && !guard) report({ rule: "motion-guard" });
 const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
 const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => {
+  if (!n.checkVisibility({ visibilityProperty: true })) return false;
   const s = getComputedStyle(n);
   const spans = s.animationDuration.split(",").map((d) => seconds(d.trim()));
-  if (s.animationName.split(",").some((name, i) => name.trim() !== "none" && spans[i % spans.length] > 0 && [...(frameProps.get(name.trim()) || ["opacity"])].some((p) => ENTRY.test(p)))) return true;
+  if (s.animationName.split(",").some((name, i) => name.trim() !== "none" && spans[i % spans.length] > 0 && [...(frameProps.get(name.trim()) || (unreadSheets ? ["opacity"] : []))].some((p) => ENTRY.test(p)))) return true;
   const waits = s.transitionDuration.split(",").map((d) => seconds(d.trim()));
   if (s.transitionProperty.split(",").some((p, i) => ENTRY.test(p.trim()) && waits[i % waits.length] > 0)) return true;
-  return ["opacity", "transform", "translate", "scale"].some((p) => n.style[p] !== "");
+  return n.style.opacity !== "";
 });
 if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   for (const el of els) {
@@ -119,11 +125,12 @@ if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryT
       setTimeout(() => { after.push(...obs.takeRecords()); obs.disconnect(); resolve(); }, 0);
     } catch { resolve(); }
   });
-  for (const entry of after.filter((e) => e.hadRecentInput)) {
+  const lastStep = taken.length ? taken[taken.length - 1].t : 0;
+  for (const entry of after.filter((e) => e.hadRecentInput && e.startTime >= lastStep)) {
     for (const source of entry.sources || []) {
       const node = source.node && (source.node.nodeType === 1 ? source.node : source.node.parentElement);
       const px = source.currentRect.top - source.previousRect.top;
-      if (node && node.contains(pressed) && Math.abs(px) > MO.press_px) report({ rule: "pressed-shift", at: gist(pressed), px: Math.round(px) });
+      if (node && node.contains(pressed) && Math.abs(px) > MO.press_px) report({ rule: "pressed-shift", at: gist(pressed), px: Math.round(px * 10) / 10 });
     }
   }
 }
@@ -156,16 +163,10 @@ def motion_script() -> str:
 
 
 def reduced_motion(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
-    """The elements that still move with reduced motion on; the page keeps its colour scheme, and a page that has reduced motion on already is read as it is."""
-    from browser import HIDE_JS, require, run_tool
+    """The elements that still move with reduced motion on; the page keeps its colour scheme, and a page that has reduced motion on already is read as it is. It runs before the measure script, whose wait lets an animation that the restored setting starts again end before the page is read and shot."""
+    from browser import HIDE_JS, eval_flags, require, run_tool
 
-    dark, already = json.loads(
-        json.loads(
-            require(
-                run_tool(tool, folder, session, "eval", "--stdin", text=MEDIA_STATE)
-            )
-        )
-    )
+    dark, already = eval_flags(tool, folder, session, MEDIA_STATE)
     scheme = ["dark"] if dark else []
     script = REDUCED_JS.replace("HIDE_JS", HIDE_JS).replace(
         "KEYFRAMES_JS", KEYFRAMES_JS

@@ -429,8 +429,10 @@ CLOSED = {
         "document.querySelector('details').open = true",
     ),
     "dialog": (
-        "<style>dialog{transition:opacity .2s ease-out}"
-        "@media (prefers-reduced-motion: reduce){dialog{transition:none}}</style><dialog>MAP</dialog>",
+        (
+            "<style>dialog{transition:opacity .2s ease-out,display .2s allow-discrete}@starting-style{dialog[open]{opacity:0}}"
+            "@media (prefers-reduced-motion: reduce){dialog{transition:none}}</style><dialog>MAP</dialog>"
+        ),
         "document.querySelector('dialog').show()",
     ),
     "tab panel": (
