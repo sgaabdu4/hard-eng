@@ -148,7 +148,8 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
 def _deploy_workflow(
     root: Path, environment: str, path: str = ".github/workflows/deploy.yml"
 ) -> None:
-    job = {"runs-on": "ubuntu-latest", "environment": environment}
+    steps = [{"run": "make deploy"}]
+    job = {"runs-on": "ubuntu-latest", "environment": environment, "steps": steps}
     _write(root, path, json.dumps({"on": "push", "jobs": {"deploy": job}}))
 
 
@@ -226,9 +227,7 @@ def test_setup_prints_the_sentry_steps_for_a_deploying_project(
     import local_stack_setup
 
     _make_clean_hosted_repo(tmp_path)
-    local_stack_setup.plan_local_stack(tmp_path, {})
-    assert "Sentry setup pending:" not in capsys.readouterr().err
-
+    production = (tmp_path / "environments/production.json").read_text()
     _deploy_workflow(tmp_path, "production")
     _write(tmp_path, "environments/production.json", '{"apiUrl": "https://x.io"}\n')
     _commit_all(tmp_path, "deploy")
@@ -236,6 +235,9 @@ def test_setup_prints_the_sentry_steps_for_a_deploying_project(
     notice = capsys.readouterr().err
     assert f"Sentry setup pending: {_deploys('production')}" in notice
     assert "env-config.md#sentry-project" in notice
+    _write(tmp_path, "environments/production.json", production)
+    local_stack_setup.plan_local_stack(tmp_path, {})
+    assert "Sentry setup pending:" not in capsys.readouterr().err
 
 
 def _declare_environments(root: Path, envs: list[str] | None) -> None:
