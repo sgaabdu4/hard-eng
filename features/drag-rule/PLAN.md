@@ -1,6 +1,6 @@
 # Drag rule: hand-written drags, scroll traps and stills-only motion proof are refused
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
