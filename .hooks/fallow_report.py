@@ -372,6 +372,30 @@ def validate_health(report: JsonObject) -> None:
     validate_complexity(report["health"])
 
 
+def drop_estimated_crap(report: JsonObject, estimated: bool) -> int:
+    """A static run has no measured coverage, so it leaves a finding over the CRAP limit alone, scored from estimated coverage, to the full check."""
+    health = report.get("health")
+    found = health.get("findings") if isinstance(health, dict) else None
+    if not estimated or not isinstance(health, dict) or not isinstance(found, list):
+        return 0
+    guessed = [
+        isinstance(item, dict)
+        and item.get("exceeded") == "crap"
+        and item.get("coverage_source") == "estimated"
+        for item in found
+    ]
+    for item, skip in zip(found, guessed, strict=True):
+        if skip and isinstance(item, dict):
+            severity = f"severity_{item.get('severity')}_count"
+            lower(health.get("summary"), (severity,), 1)
+    dropped = sum(guessed)
+    lower(health.get("summary"), ("functions_above_threshold",), dropped)
+    health["findings"] = [
+        item for item, skip in zip(found, guessed, strict=True) if not skip
+    ]
+    return dropped
+
+
 def _validate_inline_overrides(complexity: JsonObject) -> None:
     if complexity.get("inline_threshold_overrides") or complexity.get(
         "inline_threshold_override_problems"
@@ -598,15 +622,20 @@ def optional_notes(directory: Path | None) -> set[str]:
 
 
 def validate_fallow(
-    path: Path, provided: set[str] | None = None, directory: Path | None = None
-) -> None:
+    path: Path,
+    provided: set[str] | None = None,
+    directory: Path | None = None,
+    estimated: bool = False,
+) -> int:
+    """Refuse a Fallow report with findings or a skipped analysis; the count is the CRAP findings from estimated coverage that a static run left to the full check."""
     try:
         report = json.loads(path.read_text())
         drop_sdk_binaries(report, provided or set())
         note_set_aside(set_aside_generated_clones(report, directory))
         audit = report["kind"] == "audit"
         if audit and empty_audit(report):
-            return
+            return 0
+        dropped = drop_estimated_crap(report, estimated)
         if audit:
             validate_fallow_audit(report)
             dead_code = dict(report["dead_code"])
@@ -653,6 +682,7 @@ def validate_fallow(
                 raise ValueError("Fallow report lacks a valid analysis scope")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Fallow report is incomplete") from error
+    return dropped
 
 
 def located(path: object, line: object) -> str:
