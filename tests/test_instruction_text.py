@@ -31,6 +31,11 @@ FAILS = [
     ("Call claude-3-opus-20240229 for the summary", "retired model"),
     ("Set the model to `claude-3-opus-20240229`", "retired model"),
     ("claude-3-opus-20240229: use it for code review", "retired model"),
+    ("Keep a budget of 2,000 tokens for the plan", "token budget"),
+    ("Your token budget is 8k tokens", "token budget"),
+    ("You have 500 tokens left", "countdown"),
+    ("Stop when 3 turns remain", "countdown"),
+    ("You have 10 minutes left", "countdown"),
 ]
 PASSES = [
     "IMPORTANT: run the tests",
@@ -64,6 +69,11 @@ PASSES = [
     "Reverify affected work afterwards",
     "Fix the images and re-verify before sharing",
     "Do not impose a token budget",
+    "Do not write a budget of 2,000 tokens into a brief",
+    "The model reads up to 200k tokens",
+    "Set `max_tokens` to 4096",
+    "Read the exit notice; it names the time left",
+    "Count the turns that remain open in the log",
     "Use claude-opus-5-5",
     "Bedrock still serves claude-sonnet-4-5-20250929",
     "The alias claude-3-5-sonnet-latest",
