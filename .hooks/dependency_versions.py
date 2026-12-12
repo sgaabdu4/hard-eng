@@ -88,6 +88,13 @@ READERS: dict[str, Callable[[str], object]] = {
 }
 
 
+def plan_need(path: PurePosixPath) -> str:
+    """Why a protected file needs a plan: a lock file or a manifest this module reads needs none when only versions change."""
+    if _is_dependency_file(path) and (path.name in LOCKS or path.name in READERS):
+        return "needs a plan unless only dependency versions change"
+    return "always needs a plan"
+
+
 def version(value: object) -> object:
     """A version range is masked; an alias, path, URL or git source stays, so swapping one is not a bump."""
     if isinstance(value, int | float):
