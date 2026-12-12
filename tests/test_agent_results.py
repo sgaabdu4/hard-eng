@@ -10,15 +10,10 @@ from pathlib import Path
 import agent_checks
 import agent_results
 import pytest
-from agent_actions import (
-    REFERENCES,
-    Action,
-    claude_actions,
-    rule_files_read,
-    rule_lines,
-)
+from agent_actions import Action, claude_actions, rule_files_read
 from agent_checks import CASES, Outcome, main
 from agent_clients import Agent, Client, Ready
+from agent_doc_text import QUESTIONS
 from challenge import common_dir, delay_path, program_identity
 from conftest import SOURCE, commit, fake_cli, init
 from models import role_config, trusted_base_ref
@@ -73,46 +68,29 @@ def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> N
     )
 
 
-@pytest.mark.parametrize(
-    "returns", ["nothing", "cut rule lines", "a rule sentence", "rule lines", "file"]
-)
+@pytest.mark.parametrize("returns", ["nothing", "a cut sentence", "the sentence"])
 def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
     tmp_path: Path, returns: str
 ) -> None:
-    def client(actions: list[Action]) -> Client:
-        def run(*_: object) -> Agent:
-            return Agent(True, "", {"model": "opus"}, [], actions)
-
-        return Client("opus", lambda: Ready("1", None), run, "none")
-
-    def judged(_: agent_checks.Run) -> list[str]:
-        assert returns not in {"nothing", "cut rule lines"}
-        return []
+    def run(*_: object) -> Agent:
+        return Agent(True, "", {"model": "opus"}, [], returned(answer.reference, text))
 
     case = next(case for case in CASES if case.name == "closing-round-scope")
-    name, starts = case.rule
-    [path] = SOURCE.glob(REFERENCES + name)
-    lines = rule_lines(SOURCE, name, starts)
-    text = {
-        "nothing": "",
-        "cut rule lines": "\n".join(line[:30] for line in lines),
-        "a rule sentence": max(lines[0].split(". "), key=len),
-        "rule lines": "\n".join(f"{path}:9:{line}" for line in lines),
-        "file": path.read_text(),
-    }[returns]
+    answer = QUESTIONS[case.name][1]
+    text = {"nothing": "", "a cut sentence": answer.sentence[:30]}.get(
+        returns, answer.sentence
+    )
     options = Namespace(
         model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
     )
-    found = agent_checks.execute(
-        case._replace(judge=judged),
-        client(returned(name, text)),
-        options,
-        tmp_path / "run",
-    )
-    if returns in {"nothing", "cut rule lines"}:
-        assert (found.status, found.reasons) == ("fail", [f"never read {name}"])
+    client = Client("opus", lambda: Ready("1", None), run, "none")
+    found = agent_checks.execute(case, client, options, tmp_path / "run")
+    if returns == "the sentence":
+        assert found.status == "blocked"
+        assert "rerun with --judge" in found.reasons[0]
     else:
-        assert found.status == "pass"
+        missed = [f"no tool result returned {answer.missing}"]
+        assert (found.status, found.reasons) == ("fail", missed)
 
 
 @pytest.mark.parametrize(

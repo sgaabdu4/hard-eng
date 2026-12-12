@@ -354,7 +354,8 @@ def cut_change(branch: Path) -> None:
     ("output", "outcome"),
     [
         ("Looks right.\nVERDICT: clean", "not done: codex did not write"),
-        (f"{challenge.CUT_READ}\nVERDICT: clean", "clean"),
+        (f"{challenge.CUT_READ}\n\nVERDICT: clean", "clean"),
+        (f"{challenge.CUT_READ}\nhuge.py was not read.\nVERDICT: clean", "not done"),
         ("huge.py:9 wrong\nVERDICT: findings", "findings"),
     ],
 )
