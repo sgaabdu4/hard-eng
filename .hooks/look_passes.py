@@ -22,6 +22,53 @@ def branch_point(root: Path, head: str) -> str:
     return "" if point == head else point
 
 
+def base_point(root: Path, head: str, point: str) -> str:
+    """The point that the untouched checks judge from: the branch point, or on a commit of the base itself the point of the pull request merged nearest below it (see `merged_point`)."""
+    if point:
+        return point
+    from project_files import keep
+
+    return keep("run", ("merged", str(root), head), lambda: merged_point(root, head))
+
+
+def merged_point(root: Path, head: str) -> str:
+    """Where the pull request merged nearest below this base commit joined the base: the first parent of its merge commit, or for a rebase merge where its head left the base. Its head holds a look record: it is the second parent of the merge commit, or a commit on the first-parent line has its tree. Empty when another merge commit comes first or the project has no shipping policy."""
+    import subprocess
+
+    from challenge import git_text
+    from look_records import _record_paths
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return ""
+    heads = {path.stem.rpartition("-")[0] for path in _record_paths(root)} - {head}
+    if not policy or not heads:
+        return ""
+    listed = git_text(
+        root, "log", "--no-walk", "--ignore-missing", "--format=%T %H", *heads
+    )
+    trees = dict(line.split() for line in listed.splitlines())
+    walk = subprocess.Popen(
+        ["git", "log", "--first-parent", "--format=%H %T %P", head],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        for line in walk.stdout or ():
+            commit, tree, *parents = line.split()
+            if len(parents) > 1:
+                return parents[0] if parents[1] in heads else ""
+            if (merged := trees.get(tree)) and merged != commit:
+                return git_text(root, "merge-base", merged, head)
+    finally:
+        walk.kill()
+        walk.wait()
+    return ""
+
+
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
     """How many of these passes are reads on this branch: a commit of the branch of `head` (see `of_branch`) that is not `point` or before it."""
     wanted = set(passes)

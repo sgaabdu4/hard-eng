@@ -170,11 +170,13 @@ def ends_of(
     known: Pictures,
 ) -> Ends:
     """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`)."""
-    if not point:
+    from look_passes import base_point
+
+    if not (start := base_point(root, head, point)):
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
     done = read_pictures(root, head, point, known)
-    base = clean_commits(root, point, known.captures) if point else set()
+    base = clean_commits(root, start, known.captures) if start else set()
     return Ends(
         closing=frozenset(
             name
