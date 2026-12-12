@@ -1,6 +1,7 @@
 """The Semgrep registry packs that scans name, pinned to one commit of the public rules repository. The pin file holds each pack's rule ids and a hash of its rules, never rule text, as the rules license forbids distribution. A machine fetches the commit once, builds each pack and keeps it in its temp folder."""
 
 import hashlib
+import http.client
 import io
 import itertools
 import json
@@ -22,6 +23,10 @@ VALUE_FLAGS = frozenset({*CONFIG_FLAGS, "--exclude-rule"})
 RULE_SUFFIXES = frozenset({".yaml", ".yml"})
 
 Rule = dict[str, object]
+
+
+class PackError(OSError):
+    """A pinned pack that could not be fetched or built: the gate fails, and the runner never records the text as debt."""
 
 
 class Pack(TypedDict):
@@ -57,13 +62,21 @@ def archive(repository: str, commit: str) -> bytes:
 
 def commit_rules(repository: str, commit: str, wanted: set[str]) -> dict[str, Rule]:
     """The rules of the commit that the wanted registry ids name, by registry id: the registry names a rule by its file's path, dotted and in lower case, then the rule's own id."""
+    keys = {name.rpartition(".")[0] for name in wanted}
+    try:
+        return archive_rules(archive(repository, commit), keys)
+    except (http.client.HTTPException, tarfile.TarError, EOFError) as error:
+        raise PackError(
+            f"Semgrep packs at {repository}@{commit} could not be read: {error!r}"
+        ) from error
+
+
+def archive_rules(body: bytes, keys: set[str]) -> dict[str, Rule]:
     import yaml
 
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    keys = {name.rpartition(".")[0] for name in wanted}
     found: dict[str, Rule] = {}
-    data = io.BytesIO(archive(repository, commit))
-    with tarfile.open(fileobj=data, mode="r:gz") as bundle:
+    with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as bundle:
         for member in bundle.getmembers():
             path = Path(member.name)
             if path.suffix not in RULE_SUFFIXES or ".test." in path.name:
@@ -97,26 +110,34 @@ def kept_rules(path: Path, pack: Pack) -> list[Rule] | None:
 
 
 def built_packs(names: list[str], pinned: Pins) -> dict[str, list[Rule]]:
-    """Each named pack's rules, read from the kept build or built from one fetch of the commit; rules that differ from the pin fail, with no fall back to the registry."""
+    """Each named pack's rules, read from the kept build or built from one fetch of the commit, which builds every pinned pack so a later gate fetches nothing; rules that differ from the pin fail, with no fall back to the registry."""
     repository, commit, packs = pinned["repository"], pinned["commit"], pinned["packs"]
     folder = Path(tempfile.gettempdir()) / FOLDER / commit
     kept: dict[str, list[Rule]] = {}
     for name in names:
         if (rules := kept_rules(folder / pack_file(name), packs[name])) is not None:
             kept[name] = rules
-    missing = [name for name in names if name not in kept]
+    if all(name in kept for name in names):
+        return kept
+    missing = [
+        name
+        for name in sorted(packs)
+        if name not in kept
+        and (name in names or kept_rules(folder / pack_file(name), packs[name]) is None)
+    ]
     wanted = {rule for name in missing for rule in packs[name]["rules"]}
-    found = commit_rules(repository, commit, wanted) if missing else {}
+    found = commit_rules(repository, commit, wanted)
     for name in missing:
         rules = [found[rule] for rule in packs[name]["rules"] if rule in found]
-        if len(rules) < len(packs[name]["rules"]) or (
-            rules_hash(rules) != packs[name]["sha256"]
+        if len(rules) == len(packs[name]["rules"]) and (
+            rules_hash(rules) == packs[name]["sha256"]
         ):
-            raise ValueError(
+            written(folder / pack_file(name), json.dumps({"rules": rules}))
+            kept[name] = rules
+        elif name in names:
+            raise PackError(
                 f"Semgrep pack {name} at {repository}@{commit} has rules that differ from the pin in {PINS.name}"
             )
-        written(folder / pack_file(name), json.dumps({"rules": rules}))
-        kept[name] = rules
     return kept
 
 
