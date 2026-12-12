@@ -137,13 +137,7 @@ def scan_unjudged(output: str) -> bool:
 
 def unjudged(root: Path, group: Group, gate: Gate, output: str) -> bool:
     """A failure that says the check itself was not made in full; it is never an old finding to keep."""
-    from gate_times import stopped
-
-    return (
-        stopped(group, gate)
-        or scan_unjudged(output)
-        or unrecordable_performance(root, group, gate, output)
-    )
+    return scan_unjudged(output) or unrecordable_performance(root, group, gate, output)
 
 
 def held(
@@ -648,9 +642,10 @@ def record(
     )
     from gate_times import STOPPED_AT_LIMIT
 
-    if refused and (head is None or not STOPPED_AT_LIMIT.isdisjoint(refused)):
+    first: list[str] = refused if head is None else []
+    if blocked := first + sorted((STOPPED_AT_LIMIT & failed) - set(first)):
         print(
-            f"These checks must pass before adoption; fix them first: {', '.join(refused)}"
+            f"These checks must pass before adoption; fix them first: {', '.join(blocked)}"
         )
         return 1
     if beside_other_work(root, base, before, updating, new):
