@@ -193,10 +193,15 @@ def test_closing_the_last_session_of_a_checkout_removes_its_namespace_and_keeps_
         for folder, name in opened:
             browser.require(browser.run_tool(tool, folder, name, "open", "about:blank"))
         space = namespace_folder(browser, tool, mine)
+        shot = mine / "kept.png"
+        plain_step(tmp_path / "a", opened[1][1], "screenshot", str(shot))
+        plain_step(tmp_path / "a", opened[1][1], "click", "body")
         browser.run_tool(tool, mine, opened[0][1], "close")
         assert space.is_dir()
         plain_step(tmp_path / "a", opened[1][1], "close")
         assert not space.exists()
+        assert shot.is_file()
+        assert browser.actions_file(mine, opened[1][1]).is_file()
         answer = browser.run_tool(tool, other, opened[2][1], "eval", "1 + 1")
         assert browser.require(answer).strip() == "2"
     finally:
