@@ -515,11 +515,13 @@ def _release_base(root: Path, base: str | None, shipping_base: str) -> bool:
     )
 
 
-def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
+def local_body_problems(
+    root: Path, body: str, base: str | None, pictures: Path | None
+) -> list[str]:
+    """What CI's text and screen checks find in a body that is not sent yet; a local picture path counts when it exists under `pictures`."""
     from plans import default_branch_point
     from shipping import ShippingError, load_policy
 
-    body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
     problems = body_problems(body)
     try:
         policy = load_policy(root, required=False)
@@ -551,9 +553,7 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                     policy["ui_paths"],
                     lambda plan: (root / plan).read_text(),
                     gitlab=_local_gitlab_context(root),
-                    pictures=Path(body_file).resolve().parent
-                    if body_file != "-"
-                    else Path.cwd(),
+                    pictures=pictures,
                     read_before=lambda old_name: [
                         held_text(root, reference, old_name)
                         for reference in before_refs
@@ -561,6 +561,13 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                     root=root,
                 )
             )
+    return problems
+
+
+def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
+    body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
+    pictures = Path.cwd() if body_file == "-" else Path(body_file).resolve().parent
+    problems = local_body_problems(root, body, base, pictures)
     if problems:
         joined = "\n".join(problems)
         print(f"Hard Eng: {joined}", file=sys.stderr)

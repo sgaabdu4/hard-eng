@@ -76,14 +76,14 @@ def _this_repository(root: Path, named: str) -> bool:
 
 
 def _value(
-    arguments: list[str], flags: list[int], names: tuple[str, str]
+    arguments: list[str], flags: list[int], names: tuple[str, ...]
 ) -> str | None:
     for index in flags:
         word = arguments[index]
         if word in names and index + 1 < len(arguments):
             return arguments[index + 1]
         if (flag := _flag(word, names)) is not None:
-            return word.removeprefix(flag).removeprefix("=")
+            return word.removeprefix(flag).removeprefix("=") or None
     return None
 
 
@@ -202,22 +202,24 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     named = _value(arguments, flags, ("--repo", "-R"))
     if named is not None and not _this_repository(root, named):
         return None
-    if segments[0][2] == "create" and any(
+    create = segments[0][2] == "create"
+    if create and any(
         _flag(arguments[index], ("--draft", "-d"))
         and arguments[index] != "--draft=false"
         for index in flags
     ):
         return DRAFT
-    path = _body_file(arguments, flags, segments[0][2] == "create")
+    path = _body_file(arguments, flags, create)
     if path is None:
         return f"the body must come from one `--body-file`. {PASS_FORM}"
     try:
         body = (Path(cwd) / path).read_text()
     except (OSError, UnicodeDecodeError):
         return f"the body file {path} cannot be read now. {PASS_FORM}"
-    if (problem := _body_problem(body)) or segments[0][2] != "create":
+    base = _value(arguments, flags, ("--base", "-B")) if create else None
+    folder = (Path(cwd) / path).resolve().parent
+    if (problem := _body_problem(body, root, base, folder)) or not create:
         return problem
-    base = _value(arguments, flags, ("--base", "-B"))
     return base_problem(root, cwd, base, _value(arguments, flags, ("--head", "-H")))
 
 
@@ -234,7 +236,7 @@ def pr_tool_problem(
         return None
     if draft:
         return DRAFT
-    if not isinstance(body, str) or (problem := _body_problem(body)):
+    if not isinstance(body, str) or (problem := _body_problem(body, root)):
         return problem if isinstance(body, str) else None
     base, head = tool_input.get("base"), tool_input.get("head")
     if cwd is None or not tool.endswith("create"):
@@ -247,12 +249,14 @@ def pr_tool_problem(
     )
 
 
-def _body_problem(body: str) -> str | None:
-    from pr_text import body_problem
+def _body_problem(
+    body: str, root: Path, base: str | None = None, pictures: Path | None = None
+) -> str | None:
+    from pr_text import local_body_problems
 
-    problem = body_problem(body)
+    problems = local_body_problems(root, body, base, pictures)
     return (
-        None
-        if problem is None
-        else f"{problem}\nFix the body, then run the command again."
+        f"{'\n'.join(problems)}\nFix the body, then run the command again."
+        if problems
+        else None
     )
