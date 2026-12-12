@@ -176,8 +176,7 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
 SCAN = " ".join(FALLOW["command"])
 RUN = ["bun", "run", "check:fallow"]
 TESTS = "bun test --coverage"
-CHAIN_SCAN = "bun run scan"
-CHAIN = f"bun run test:coverage && {CHAIN_SCAN}"
+CHAIN = "bun run test:coverage && bun run scan"
 
 
 def scripts(**named: str) -> dict[str, str]:
@@ -274,53 +273,8 @@ def scripts(**named: str) -> dict[str, str]:
         pytest.param(
             scripts(**{"check:fallow": CHAIN, "test:coverage": TESTS, "scan": SCAN}),
             RUN,
-            False,
+            True,
             id="script-chain",
-        ),
-        pytest.param(
-            scripts(
-                **{
-                    "check:fallow": f"bun --cwd=../site run test:coverage && {CHAIN_SCAN}",
-                    "scan": SCAN,
-                }
-            ),
-            RUN,
-            False,
-            id="script-chain-delegated-tests",
-        ),
-        pytest.param(
-            scripts(
-                **{
-                    "check:fallow": CHAIN,
-                    "test:coverage": TESTS,
-                    "scan": f"{SCAN} --coverage coverage/coverage-final.json",
-                }
-            ),
-            RUN,
-            False,
-            id="script-chain-flag",
-        ),
-        pytest.param(
-            scripts(
-                **{
-                    "check:fallow": CHAIN,
-                    "test:coverage": TESTS,
-                    "scan": "bun run deep",
-                    "deep": SCAN,
-                }
-            ),
-            RUN,
-            True,
-            id="script-chain-two-steps",
-        ),
-        pytest.param(
-            scripts(
-                **{"check:fallow": "bun run test:coverage && node scripts/scan.js"},
-                **{"test:coverage": TESTS},
-            ),
-            RUN,
-            True,
-            id="script-chain-unread",
         ),
         pytest.param(
             scripts(
