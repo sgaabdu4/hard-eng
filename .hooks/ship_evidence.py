@@ -152,15 +152,18 @@ def after_attachment_count(
     return len(dict.fromkeys(urls))
 
 
-def motion_problem(
-    changes: Sequence[Change], visible: Sequence[str], videos: int
-) -> str | None:
-    """A visible change that adds a drag, swipe or animation needs an After video, since stills cannot show it move."""
+def motion_problem(root: Path, changes: Sequence[Change], videos: int) -> str | None:
+    """A UI change that adds a drag, swipe or animation needs an After video, since stills cannot show it move."""
     if videos:
         return None
     from ui_drag import motion_files
 
-    moving = motion_files((c.path, c.patch) for c in changes if c.path in visible)
+    moving = motion_files((c.path, c.patch) for c in changes)
+    if moving:
+        from gate_config import generated_sources
+
+        skipped = generated_sources(root, moving)
+        moving = [name for name in moving if name not in skipped]
     if not moving:
         return None
     return (

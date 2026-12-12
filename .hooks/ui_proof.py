@@ -739,7 +739,7 @@ def ship_problem(
     from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
     changes, visible = visible_changes(root, files, patterns)
-    if problem := motion_problem(changes, visible, videos):
+    if problem := motion_problem(root, changes, videos):
         return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
