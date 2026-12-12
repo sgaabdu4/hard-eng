@@ -212,6 +212,7 @@ _PICTURE = "![shot](https://github.com/user-attachments/assets/shot)"
         ("{}:", _PICTURE, False),
         ("{}: " + _PICTURE, "", False),
         ("{}:", "https://github.com/user-attachments/assets/shot", False),
+        ("{}:", f"/uploads/{'a' * 32}/shot.png", False),
     ],
     ids=[
         "bold-diagram",
@@ -220,6 +221,7 @@ _PICTURE = "![shot](https://github.com/user-attachments/assets/shot)"
         "label-picture",
         "same-line-picture",
         "label-link",
+        "label-gitlab-upload",
     ],
 )
 def test_bold_diagram_labels_are_no_ui_evidence_labels(
@@ -301,3 +303,15 @@ def test_each_missing_picture_fault_has_its_own_message(body: str, fault: str) -
         assert (other in message) is (other in fault)
     assert "`pr-text --body-file`" in message
     assert "Once the PR exists" in message
+
+
+def test_the_gitlab_hint_names_a_description_that_is_not_sent_yet() -> None:
+    from ship_evidence import attachment_urls
+
+    with pytest.raises(ValueError, match="Before the MR exists"):
+        attachment_urls(
+            "Pictures to follow.",
+            ["src/App.ts"],
+            ["src/**"],
+            gitlab=("gitlab.example.com", "group/app"),
+        )

@@ -598,3 +598,31 @@ print(*(name in sys.modules for name in ("pr_text", "pr_create_check")))
         [sys.executable, "-I", "-c", script], capture_output=True, text=True, check=True
     )
     assert done.stdout.split() == ["False", "False"]
+
+
+def test_the_create_hook_ignores_a_base_that_names_no_branch_here(
+    tmp_path: Path,
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (tmp_path / "body.md").write_text(_VALID)
+    for command in (
+        "gh pr create --title T --base nowhere --body-file body.md",
+        "glab mr create --title T --target-branch nowhere --description-file body.md",
+    ):
+        assert pr_create_check.pr_write_problem(command, str(tmp_path), root) is None
+
+
+def test_the_pr_tool_runs_the_screen_check(tmp_path: Path) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    tool = "mcp__t3-code__pull_request_create"
+    problem = pr_create_check.pr_tool_problem(tool, {"body": _VALID}, root, None)
+    assert problem is not None
+    assert problem.startswith("UI changes require distinct Before and After")
