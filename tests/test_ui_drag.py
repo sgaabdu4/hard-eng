@@ -202,6 +202,11 @@ SORTABLE_ROW = """export function PhotoRow({ photo }) {
             3,
         ),
         (
+            "src/PhotoRow.tsx",
+            '<li draggable>\n  <ControlInput value={caption} />\n</li>\n',
+            2,
+        ),
+        (
             "src/PhotoList.vue",
             '<VueDraggable v-model="photos">\n  <div v-for="p in photos">\n'
             '    <input v-model="p.caption">\n  </div>\n</VueDraggable>\n',

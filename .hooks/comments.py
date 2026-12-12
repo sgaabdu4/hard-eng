@@ -69,6 +69,21 @@ DRAG_MARKS = (
     "onPanUpdate",
     "MoveUpdate",
     "DragTarget",
+    "raggable",
+    "NodeRef",
+    "useSortable",
+    "cdkDrag",
+    "dndzone",
+    "Reorderable",
+    "<input",
+    "<textarea",
+    "Input",
+    "TextField",
+    "TextArea",
+    "Textarea",
+    "TextFormField(",
+    "ontenteditable",
+    "ontentEditable",
 )
 UI_TOKEN_MARK = re.compile(
     r"text-|bg-|border-|ring-|fill-|stroke-|@theme|@font-face|--text-|font-weight|@import"
