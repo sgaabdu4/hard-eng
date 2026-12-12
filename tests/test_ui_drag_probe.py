@@ -272,6 +272,11 @@ def run_drag(
         (GOOD, (), []),
         (BROKEN, (), ["page jump", "no animation"]),
         (SHORT, (), ["does not overflow"]),
+        (
+            SHORT.replace("</script>", "scrollTo(0, 160);</script>"),
+            ("--item", "#i4", "--to", "#i7"),
+            ["does not overflow"],
+        ),
         (STILL_SIBLINGS, (), ["making room"]),
         (
             STILL_SIBLINGS.replace(
@@ -301,6 +306,7 @@ def run_drag(
         "good",
         "broken",
         "short list",
+        "short list on a scrolled page",
         "class only",
         "text change only",
         "list just past the fold",
