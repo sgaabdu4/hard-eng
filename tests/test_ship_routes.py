@@ -10,7 +10,7 @@ import push_text
 import pytest
 import ship_status
 import shipping
-from conftest import commit, default_policy, git, record_challenge
+from conftest import SOURCE, commit, default_policy, git, record_challenge
 from gate_config import JsonValue
 from test_push_check import project
 from test_shipping import (
@@ -39,6 +39,23 @@ def develop_policy(
         git(fixture.root, "add", "added.txt")
         git(fixture.root, "commit", "-qm", "big change")
     return fixture
+
+
+def develop_with_hooks(
+    fixture: Fixture, start: str, files: dict[str, str] | None = None, hooks: bool = True
+) -> None:
+    """origin/develop: `start` with Hard Eng's real hooks and these file edits, as a project's develop branch holds them."""
+    root = fixture.root
+    branch = git(root, "branch", "--show-current")
+    git(root, "switch", "-qc", "develop", start)
+    if hooks:
+        (root / ".hooks").symlink_to(SOURCE / ".hooks")
+    for name, text in (files or {}).items():
+        (root / name).write_text(text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--allow-empty", "-m", "develop moves on")
+    git(root, "switch", "-q", branch)
+    git(root, "update-ref", "refs/remotes/origin/develop", "develop")
 
 
 def _route_pull(
@@ -153,7 +170,8 @@ def test_a_hotfix_passes_ship_with_a_merge_commit_and_keeps_its_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture = develop_policy(tmp_path, "hotfix/repair")
-    _origin_refs(fixture, "parent")
+    _origin_refs(fixture, "head")
+    develop_with_hooks(fixture, "HEAD")
     pull = _route_pull(fixture, "hotfix/repair", "main", 3)
     pull["rebaseable"] = False
     shipment = _ship(monkeypatch, fixture, pull, plan=fixture.plan)
