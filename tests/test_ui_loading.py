@@ -438,6 +438,57 @@ export function Rows({ isLoading }: Props) {
         },
         [],
     ),
+    (
+        "closing-review-forms",
+        {
+            "src/pages/Orders.tsx": """export function Orders({ query, rows, isLoading }: Props) {
+  return (
+    <main>
+      <h1>Orders</h1>
+      {isLoading ? <Spinner /> : rows.map(renderRow)}
+      {query?.isLoading ? <Spinner /> : <OrderList />}
+      {query?.isLoading && <Spinner />}
+      {isLoading ? <span data-testid="loading">Please wait</span> : <Button>Open order</Button>}
+      {isLoading ? <div className="animate-pulse"><Spinner /></div> : <OrderList />}
+      {isLoading ? <div className="skeleton"><header><b>Orders</b></header></div> : <OrderList />}
+    </main>
+  );
+}
+""",
+            "src/pages/Status.tsx": """export function Status({ isLoading, hasError, orderId }: Props) {
+  logger.info({ orderId }, "Loading orders");
+  if (isLoading || hasError) return <ErrorPanel />;
+  return <main><h1>Status</h1></main>;
+}
+""",
+            "src/views/Status.vue": """<template>
+  <ErrorPanel v-if="isLoading || hasError" />
+  <Suspense><ErrorBoundary><template #fallback><ErrorPanel /></template></ErrorBoundary></Suspense>
+</template>
+""",
+            "src/routes/Status.svelte": "{#if isLoading || hasError}<ErrorPanel />{/if}\n",
+            "src/ui/Placeholder.tsx": """export default function OrdersPlaceholder() {
+  return <div className="row-skeleton" />;
+}
+""",
+            "src/pages/Waiting.tsx": """import WaitingRows from "../ui/Placeholder";
+
+export function Waiting({ isLoading }: Props) {
+  return <main><h1>Rows</h1>{isLoading ? <WaitingRows /> : <RowList />}</main>;
+}
+""",
+            "app/orders/page.js": """export default function Page({ isLoading }) {
+  return isLoading ? <Spinner /> : <OrderList />;
+}
+""",
+            "packages/app/src/components/loading.jsx": """export function Busy() {
+  return <Spinner />;
+}
+""",
+        },
+        [("src/pages/Orders.tsx", NO_SKELETON)] * 5
+        + [("src/pages/Orders.tsx", FRAME), ("app/orders/page.js", NO_SKELETON)],
+    ),
 ]
 
 

@@ -10,7 +10,12 @@ import pytest
 from test_browser import session
 from ui_capture import PRESS_STYLE
 
-NEW_RULES = {"blank-before-code", "frame-after-code", "frame-moved"}
+NEW_RULES = {
+    "blank-before-code",
+    "blank-while-loading",
+    "frame-after-code",
+    "frame-moved",
+}
 STYLE = (
     "body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}"
     "header{display:flex;align-items:flex-start;gap:16px;min-height:80px;box-sizing:border-box;"
@@ -159,6 +164,13 @@ def test_page_before_its_code_shows_the_frame(
             [("text-size", "Rows arrive soon")],
         ),
         (FILL, []),
+        (
+            FILL.replace(
+                "`<p>${row}</p>`",
+                "`<article><header><p>${row}</p><button>Edit bed</button></header></article>`",
+            ),
+            [],
+        ),
     ],
     ids=[
         "header-hidden-while-loading",
@@ -166,6 +178,7 @@ def test_page_before_its_code_shows_the_frame(
         "action-appears-in-header-row",
         "fault-only-while-loading",
         "steady-frame",
+        "card-headers-arrive-with-data",
     ],
 )
 def test_held_requests_keep_the_frame_in_place(
@@ -179,6 +192,28 @@ def test_held_requests_keep_the_frame_in_place(
     found = capture_findings(tmp_path, site, browser)[1280]
     assert new_items(found) == expected
     assert [item for item in found if (item["rule"], item["at"]) not in expected] == []
+
+
+def test_a_page_blank_while_its_requests_are_held_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    write_site(
+        tmp_path,
+        "<div id=rows><p>Plots from the last visit</p></div>",
+        "document.getElementById('rows').innerHTML = ''; " + FILL,
+    )
+    found = capture_findings(tmp_path, site, browser)[1280]
+    assert new_items(found) == [("blank-while-loading", "page")]
+
+
+def test_each_loading_only_finding_counts_once_for_each_copy() -> None:
+    from ui_load_frames import loading_only
+
+    small = {"rule": "tap-size", "at": "Details"}
+    assert loading_only([small, small, small], [small]) == [
+        {**small, "state": "loading"},
+        {**small, "state": "loading"},
+    ]
 
 
 def test_a_script_file_that_ran_past_the_block_stops_the_capture(
