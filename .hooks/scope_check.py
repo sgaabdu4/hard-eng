@@ -139,10 +139,10 @@ def requires_python(directory: Path) -> tuple[int, int] | None:
         project = tomllib.loads((directory / "pyproject.toml").read_text())
     except (OSError, tomllib.TOMLDecodeError):
         return None
-    found = MINIMUM_VERSION.search(
+    bounds = MINIMUM_VERSION.findall(
         str(project.get("project", {}).get("requires-python", ""))
     )
-    return (int(found[1]), int(found[2])) if found else None
+    return max(((int(major), int(minor)) for major, minor in bounds), default=None)
 
 
 def requires_python_of(directory: Path, sample: str | None) -> tuple[int, int] | None:
