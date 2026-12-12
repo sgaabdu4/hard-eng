@@ -19,6 +19,7 @@ def frame(
     scroll: float = 0,
     sibs: list[list[float]] | None = None,
     anims: int = 0,
+    cover: bool = False,
 ) -> Frame:
     return {
         "down": down,
@@ -26,6 +27,7 @@ def frame(
         "scroll": scroll,
         "page": 0,
         "head": HEAD,
+        "cover": cover,
         "moving": moving,
         "sibs": sibs or [[16.0, 256.0, 300.0, 56.0]],
         "anims": anims,
@@ -123,10 +125,20 @@ def test_coming_back_from_the_edge_after_a_scroll_is_no_page_jump() -> None:
     assert not [item for item in drag_faults(log) if "page jump" in item]
 
 
-def test_an_item_that_covers_the_header_mid_drag_is_a_fault() -> None:
+@pytest.mark.parametrize("native", [False, True], ids=["pointer drag", "native drag"])
+def test_an_item_painted_over_the_header_mid_drag_is_a_fault(native: bool) -> None:
+    log = good_log()
+    log["native"] = native
+    log["frames"][6] = frame(
+        True, [40.0, 40.0], [ITEM, [16.0, 20.0, 300.0, 56.0]], cover=True
+    )
+    assert [item for item in drag_faults(log) if "covered" in item]
+
+
+def test_an_item_under_a_sticky_header_does_not_cover_it() -> None:
     log = good_log()
     log["frames"][6] = frame(True, [40.0, 40.0], [ITEM, [16.0, 20.0, 300.0, 56.0]])
-    assert [item for item in drag_faults(log) if "covered" in item]
+    assert not [item for item in drag_faults(log) if "covered" in item]
 
 
 def test_a_drop_that_leaves_the_item_in_place_is_a_fault() -> None:
@@ -261,10 +273,28 @@ def run_drag(
         (BROKEN, (), ["page jump", "no animation"]),
         (SHORT, (), ["does not overflow"]),
         (STILL_SIBLINGS, (), ["making room"]),
+        (
+            STILL_SIBLINGS.replace(
+                'li.classList.add("lift");',
+                'li.classList.add("lift"); li.querySelector(".grip").textContent = "Release";',
+            ),
+            (),
+            ["making room"],
+        ),
+        (GOOD.replace("i < 30", "i < 15"), (), []),
         (GRIP, ("--handle", ".grip"), []),
         (NATIVE, (), []),
     ],
-    ids=["good", "broken", "short list", "class only", "grip", "native drag"],
+    ids=[
+        "good",
+        "broken",
+        "short list",
+        "class only",
+        "text change only",
+        "list just past the fold",
+        "grip",
+        "native drag",
+    ],
 )
 def test_a_real_mouse_drag_is_judged_frame_by_frame(
     tmp_path: Path,
@@ -288,14 +318,23 @@ def test_the_probe_leaves_no_frame_log_running(
     assert json.loads(running) == "false"
 
 
-@pytest.mark.parametrize("target", ["#i29", "#i14"], ids=["off screen", "edge zone"])
-def test_a_drop_target_off_screen_or_at_its_edge_is_refused(
+@pytest.mark.parametrize(
+    ("named", "extra"),
+    [
+        ("#i29", ("--to", "#i29")),
+        ("#i14", ("--to", "#i14")),
+        ("#i14", ("--item", "#i14", "--to", "#i7")),
+    ],
+    ids=["target off screen", "target at the edge", "item at the edge"],
+)
+def test_a_drag_from_or_to_the_screen_edge_is_refused(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     capsys: pytest.CaptureFixture[str],
-    target: str,
+    named: str,
+    extra: tuple[str, ...],
 ) -> None:
-    code, found, _ = run_drag(tmp_path, site, browser, GOOD, "--to", target)
+    code, found, _ = run_drag(tmp_path, site, browser, GOOD, *extra)
     assert (code, found) == (1, [])
-    assert f"{target} is off screen or at its edge" in capsys.readouterr().err
+    assert f"{named} is off screen or at its edge" in capsys.readouterr().err

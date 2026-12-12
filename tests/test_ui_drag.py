@@ -207,6 +207,7 @@ def test_a_class_named_reorderable_is_no_reorder_widget(tmp_path: Path) -> None:
     for text in (
         REORDER.replace("class PhotoGrid", "class ReorderablePhotoGrid"),
         "// A pan, not ReorderableListView, keeps the grid.\n" + REORDER,
+        "// ReorderableListView.builder(...) only handles lists.\n" + REORDER,
     ):
         found = findings(tmp_path, {"lib/photo_grid.dart": text})
         assert [item.split(":", 2)[1] for item in found] == [
@@ -230,6 +231,13 @@ SORTABLE_ROW = """export function PhotoRow({ photo }) {
     ("name", "text", "line"),
     [
         ("src/PhotoRow.tsx", SORTABLE_ROW, 6),
+        (
+            "src/PhotoRow.tsx",
+            SORTABLE_ROW.replace("const { ref }", "const sortable").replace(
+                "ref={ref}", "ref={sortable.setNodeRef}"
+            ),
+            6,
+        ),
         (
             "src/PhotoRow.tsx",
             '<li draggable="true">\n  <span>{name}</span>\n  <input value={name} />\n</li>\n',
@@ -417,6 +425,7 @@ def patch(*added_lines: str) -> str:
         ),
         ("src/Photo.tsx", "<li onPointerMove={moveDragged}>"),
         ("src/Photo.tsx", "const { ref } = useSortable({ id, index });"),
+        ("src/Card.tsx", "<div onTouchStart={start} onTouchMove={follow}>"),
         ("src/app.css", ".toast { animation: 200ms ease-out fade-in; }"),
         ("lib/photo.dart", "final controller = AnimationController(vsync: this);"),
         ("lib/photo.dart", "child: Dismissible(key: key, child: tile),"),
@@ -432,6 +441,8 @@ def test_a_motion_line_needs_a_recording(name: str, line: str) -> None:
     [
         ("src/app.css", ".card { transition: background-color 150ms; }"),
         ("src/Photo.tsx", '<span className="animate-spin" aria-hidden />'),
+        ("src/app.css", ".spinner { animation: 1s linear infinite spin; }"),
+        ("src/README.md", "row.animate([{ opacity: 0 }, { opacity: 1 }], 200);"),
         ("src/Photo.tsx", "// item.animate() runs on drop"),
         ("src/Photo.test.tsx", "<li onPointerMove={move}>"),
         ("lib/l10n/app_en.dart", "'Swipe down from the top right, then tap +.';"),
