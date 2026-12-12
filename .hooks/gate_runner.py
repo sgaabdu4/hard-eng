@@ -577,13 +577,14 @@ def run_limited_gate(
 
 @contextmanager
 def check_lock(root: Path) -> Generator[IO[str]]:
-    """Gates write fixed report paths, so one check runs per checkout at a time."""
+    """Gates write fixed report paths, so one check runs per checkout at a time; the lock's change time marks when the holder started."""
     from process_group import check_lock_file
 
     with check_lock_file(root) as (lock, held):
         if held:
             print("Waiting for another Hard Eng check in this checkout", flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
+        os.utime(lock.name)
         yield lock
 
 

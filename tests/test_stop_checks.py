@@ -12,6 +12,7 @@ import agent_hooks
 import debt
 import failed_gates
 import failures
+import gate_runner
 import process_group
 import pytest
 from conftest import SOURCE, add_origin, commit, git, gone, plan_document
@@ -854,7 +855,7 @@ def test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again(
     (repository / "work.py").write_text("value = 1\n")
     agent_hooks.completion(repository, payload)
     kept = agent_hooks.completion(repository, payload)
-    with process_group.check_lock_file(repository):
+    with gate_runner.check_lock(repository):
         pass
     agent_hooks.completion(repository, payload)
     assert runs.read_text().count("run") == 2

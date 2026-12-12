@@ -144,9 +144,11 @@ def test_a_stop_that_passes_reads_no_branch_history(
 
 
 def held_stop(
-    repository: Path, *, check_first: bool, deleted: bool = False
+    repository: Path, *, check_first: bool, deleted: bool = False, queued: bool = False
 ) -> list[JsonObject]:
     import fcntl
+
+    import process_group
 
     (repository / ".git/info/exclude").write_text(".hard-eng/\n")
     work, lock = repository / "src/work.py", repository / ".git/hard-eng-check.lock"
@@ -166,18 +168,36 @@ def held_stop(
         edited = (work.parent if deleted else work).stat().st_ctime_ns
         moment = edited + (-1 if check_first else 1) * 10**9
         os.utime(lock, ns=(moment, moment))
+        if queued:
+            with process_group.check_lock_file(repository) as (_, busy):
+                assert busy
         return [agent_hooks.completion(repository, payload) for _ in range(2)]
 
 
 @pytest.mark.parametrize(
-    ("check_first", "deleted"),
-    [(False, False), (True, False), (False, True), (True, True)],
-    ids=["after-edit", "before-edit", "after-delete", "before-delete"],
+    ("check_first", "deleted", "queued"),
+    [
+        (False, False, False),
+        (True, False, False),
+        (False, True, False),
+        (True, True, False),
+        (True, False, True),
+    ],
+    ids=[
+        "after-edit",
+        "before-edit",
+        "after-delete",
+        "before-delete",
+        "before-edit-with-a-newer-check-queued",
+    ],
 )
 def test_a_stop_passes_while_a_check_that_started_after_the_last_edit_holds_the_lock(
-    repository: Path, check_first: bool, deleted: bool
+    repository: Path, check_first: bool, deleted: bool, queued: bool
 ) -> None:
-    for response in held_stop(repository, check_first=check_first, deleted=deleted):
+    responses = held_stop(
+        repository, check_first=check_first, deleted=deleted, queued=queued
+    )
+    for response in responses:
         assert ("decision" in response) is check_first, response
         if not check_first:
             assert "started after your last edit" in str(response["systemMessage"])

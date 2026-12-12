@@ -698,9 +698,9 @@ def state_path(root: Path, name: str) -> Path:
 
 
 @contextmanager
-def check_lock_file(root: Path, mark: bool = True) -> Generator[tuple[IO[str], bool]]:
-    """Open this checkout's check lock and try to take it; the flag says another check holds it. A check marks the lock's change time as it opens it; a reader does not."""
-    with state_path(root, "hard-eng-check.lock").open("w" if mark else "a") as lock:
+def check_lock_file(root: Path) -> Generator[tuple[IO[str], bool]]:
+    """Open this checkout's check lock and try to take it; the flag says another check holds it. Opening leaves the lock's change time alone."""
+    with state_path(root, "hard-eng-check.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -881,8 +881,8 @@ def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | N
 
 
 def lock_and_pass(root: Path) -> tuple[bool, tuple[str, str, int] | None, str]:
-    """Whether another check holds this checkout's lock, the fresh full pass of the record beside it, and the lock's path; each check opens the lock, which marks its change time."""
-    with check_lock_file(root, mark=False) as (lock, held):
+    """Whether another check holds this checkout's lock, the fresh full pass of the record beside it, and the lock's path; each check marks the lock's change time once it holds the lock."""
+    with check_lock_file(root) as (lock, held):
         return held, fresh_pass(Path(lock.name).with_name(PASSED_FILE)), lock.name
 
 
@@ -903,7 +903,7 @@ def check_after_edits(root: Path, lock: str, names: list[str]) -> bool:
         while not path.exists(follow_symlinks=False) and path != root:
             path = path.parent
         edits.append(path.lstat().st_ctime_ns)
-    return started is not None and all(edit < started for edit in edits)
+    return started is not None and bool(edits) and all(edit < started for edit in edits)
 
 
 def covering_minutes(
