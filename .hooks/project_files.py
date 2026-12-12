@@ -63,10 +63,41 @@ DEPENDENCY_LOCKS = frozenset(
         "composer.lock",
     }
 )
-VERSION_MANIFESTS = frozenset(
-    {"package.json", "pubspec.yaml", "pyproject.toml", "Cargo.toml"}
-)
-VERSION_READ_FILES = DEPENDENCY_LOCKS | VERSION_MANIFESTS
+TABLE, REQUIREMENTS = "table", "requirements"
+VERSION_MANIFESTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
+    "package.json": (
+        (("dependencies",), TABLE),
+        (("devDependencies",), TABLE),
+        (("peerDependencies",), TABLE),
+        (("optionalDependencies",), TABLE),
+    ),
+    "pubspec.yaml": (
+        (("dependencies",), TABLE),
+        (("dev_dependencies",), TABLE),
+        (("dependency_overrides",), TABLE),
+    ),
+    "pyproject.toml": (
+        (("project", "dependencies"), REQUIREMENTS),
+        (("project", "optional-dependencies", "*"), REQUIREMENTS),
+        (("dependency-groups", "*"), REQUIREMENTS),
+        (("tool", "uv", "dev-dependencies"), REQUIREMENTS),
+        (("tool", "uv", "constraint-dependencies"), REQUIREMENTS),
+        (("tool", "uv", "override-dependencies"), REQUIREMENTS),
+        (("build-system", "requires"), REQUIREMENTS),
+        (("tool", "poetry", "dependencies"), TABLE),
+        (("tool", "poetry", "group", "*", "dependencies"), TABLE),
+    ),
+    "Cargo.toml": (
+        (("dependencies",), TABLE),
+        (("dev-dependencies",), TABLE),
+        (("build-dependencies",), TABLE),
+        (("workspace", "dependencies"), TABLE),
+        (("target", "*", "dependencies"), TABLE),
+        (("target", "*", "dev-dependencies"), TABLE),
+        (("target", "*", "build-dependencies"), TABLE),
+    ),
+}
+VERSION_READ_FILES = DEPENDENCY_LOCKS | frozenset(VERSION_MANIFESTS)
 DEPENDENCY_MANIFEST_FILES = VERSION_READ_FILES | {
     "Pipfile",
     "setup.cfg",
