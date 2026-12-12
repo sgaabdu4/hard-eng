@@ -44,9 +44,9 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/plans.py` (`build_in_progress`, `validate_plan`, `validate_plans`), `.hooks/plan_coverage.py` (`source_errors`), `.hooks/agent_hooks.py` (`checked_changes`), `.hooks/process_group.py` (`lock_and_pass`, `lock_time`).
+Owners: `.hooks/plan_parent.py` (`stop_stage`, moved there from `build_in_progress` in `.hooks/plans.py`, which the hook already loads), `.hooks/plan_waits.py` (`inherited`, loaded only after a Complete check refuses a plan's stage), `.hooks/plans.py` (`validate_plan`, `validate_plans`, `planning_feedback`), `.hooks/plan_coverage.py` (`source_errors`), `.hooks/agent_hooks.py` (`checked_changes`), `.hooks/process_group.py` (`lock_and_pass`, `lock_time`).
 Same cause: `build_in_progress` lowers the Stop check to the Ready stage only for a Ready plan whose Verification is Pending, so every other Ready plan, one that waits on an outside fix or one that a helper branch inherited, is asked to be Complete at each Stop (#962, #999 part 1; probed on c6239c58c: both a helper branch and the plan's own branch get "plan is Ready; this check requires Complete"). `validate_plan` runs no active-plan check on a Draft plan, and `source_errors` returns the reader error before the row errors (#1094). `checked_changes` blocks whenever another check holds the lock, even one that started after the last edit (#999 part 2).
-Single source: the mid-build test stays `build_in_progress`, the only Stop caller; the lock's change time stays `lock_time`; the Ready errors of a Draft plan come from `active_plan_errors`, the same function that judges a Ready plan.
+Single source: the mid-build test stays one function, `stop_stage`, the only Stop caller; the lock's change time stays `lock_time`; the Ready errors of a Draft plan come from `active_plan_errors`, the same function that judges a Ready plan.
 
 ## Decisions + authorization
 
@@ -90,6 +90,14 @@ Evidence: Pending
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
+Review declined: .hooks/agent_hooks.py:904 .hooks/gate_runner.py:754 a newer lock holder may run a narrower check, such as one language or the Draft stage :: the coordinator accepted any check that started after the last edit ("such a check judges the current code whoever started it"); Stop records no pass on this path, so the next Stop judges the changes in full
+Review declined: .hooks/agent_hooks.py:896 .hooks/agent_hooks.py:928 a pass at an inherited plan's stage is reused after a switch to the owning branch :: needs a branch switch at the same commit with the same uncommitted edits in one session; pre-push, CI and `ship` still need Complete
+Review declined: .hooks/plan_waits.py:63 a branch made again from a detached HEAD at its own pushed copy counts as inherited :: git records only `HEAD` there; the usual ways to make a branch again (`switch -c x origin/x`, `worktree add -b`, a PR checkout) name the copy and are caught; pre-push, CI and `ship` still need Complete
+Review declined: .hooks/plan_waits.py:40 an all-digit colour such as `#123456` on an open line counts as an issue :: such a colour on an open acceptance line is rare, and the line still waits for Complete at pre-push, CI and `ship`; GitLab links now count
+Review declined: .hooks/agent_hooks.py:917 .hooks/gate_runner.py:777 .tests/test_stop_waits.py:117 the second check run repeats the quick gates :: it runs only on a Stop that develop refuses, which costs a whole agent turn; a plan-only run needs a new check mode; the inherited tests pass only through the second run
+Review declined: .hooks/plans.py:816 .hooks/plans.py:831 a Draft plan with a missing section lists only that error :: the template holds every section, and the error names the section; the next run lists the rest
+Review declined: .hooks/plan_runs.py:429 .hooks/plans.py:646 .hooks/plan_e2e.py:76 the Draft preview leaves out the delivery target and journey checks :: those judge the project and its changed files, not the plan text, and still run at Ready
+Review declined: .hooks/rule_files.py:294 .hooks/rule_files.py:301 `Keep the response under 500 tokens` passes :: the coordinator decided to "keep the comment rule and output caps"; `Token budget: 2,000` and `You have 5 turns to finish` now fail
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
