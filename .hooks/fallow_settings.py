@@ -1,7 +1,6 @@
 """Refuse a Fallow settings file that raises a health limit, skips files from the complexity analysis or lowers a complexity rule; read which coverage file a Fallow gate names, and drop it for a static run."""
 
 import json
-import shlex
 import subprocess
 import threading
 import tomllib
@@ -9,17 +8,19 @@ from pathlib import Path, PurePosixPath
 
 from fallow_report import (
     HEALTH_LIMITS,
+    crap_only_failure,
     named_config,
     native_fallow_command,
     option,
+    sdk_binaries,
     split_option,
+    validate_fallow,
 )
 from gate_config import Gate
 from project_files import GIT_LISTING
 
 STATIC_RUN = threading.Event()
 SETTINGS_FILES = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
-OPERATORS = {"&&", "||", ";", "|", "&"}
 LIMIT_KEYS = {
     "maxCyclomatic": "max_cyclomatic_threshold",
     "maxCognitive": "max_cognitive_threshold",
@@ -115,16 +116,41 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
     return found is None or invocation_coverage(found, root, directory)
 
 
+def checked_fallow(path: Path, directory: Path) -> int:
+    """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed."""
+    static = STATIC_RUN.is_set()
+    if dropped := validate_fallow(path, sdk_binaries(directory), directory, static):
+        print(
+            f"Fallow: {dropped} CRAP findings from estimated coverage are left to the full check"
+        )
+    return dropped
+
+
+def static_pass(path: Path, directory: Path) -> bool:
+    """A static Fallow run that exited 1 only for CRAP findings from estimated coverage, with the rest of its report passing."""
+    if not STATIC_RUN.is_set() or not crap_only_failure(path):
+        return False
+    try:
+        return checked_fallow(path, directory) > 0
+    except ValueError:
+        return False
+
+
 def without_coverage(gate: Gate, directory: Path) -> Gate:
-    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the one Fallow command of its package script, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
+    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the one Fallow command that the gate check reads from its package script, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
+    from command_words import direct
+
     words = gate["command"]
     if gate.get("report", {}).get("type") != "fallow":
         return gate
     if not native_fallow_command(words):
-        found = script_fallow(words, directory, 1)
-        if not found or len(found) != 1:
+        try:
+            found = direct(words, directory)
+        except ValueError:
             return gate
-        words = found[0]
+        if found is None or native_fallow_command(found) is None:
+            return gate
+        words = found
     command: list[str] = []
     skip = False
     for word in words:
@@ -134,39 +160,6 @@ def without_coverage(gate: Gate, directory: Path) -> Gate:
             continue
         command.append(word)
     return {**gate, "command": command}
-
-
-def script_fallow(
-    command: list[str], directory: Path, steps: int
-) -> list[list[str]] | None:
-    """The Fallow commands of a package script and of the `run <script>` steps it calls, up to `steps` deep; None when one cannot be read."""
-    from command_words import MANAGERS
-    from project_setup import project_scripts
-
-    if steps < 0 or len(command) != 3 or command[0] not in MANAGERS:
-        return None
-    text = project_scripts(directory).get(command[2])
-    if command[1] != "run" or not isinstance(text, str):
-        return None
-    try:
-        words = shlex.split(text)
-    except ValueError:
-        return None
-    found: list[list[str]] = []
-    part: list[str] = []
-    for word in [*words, ";"]:
-        if word not in OPERATORS:
-            part.append(word)
-            continue
-        if invocation := native_fallow_command(part) if part else None:
-            found.append(invocation)
-        elif part[:1] and part[0] in MANAGERS and part[1:2] == ["run"]:
-            nested = script_fallow(part, directory, steps - 1)
-            if nested is None:
-                return None
-            found += nested
-        part = []
-    return found
 
 
 def invocation_coverage(invocation: list[str], root: Path, directory: Path) -> bool:
