@@ -134,7 +134,7 @@ class Answer(NamedTuple):
 
 SWIFT_ANSWER = Answer(
     SWIFT_RUBRIC,
-    "requirements.md",
+    "ui-source.md",
     UI_SOURCE_RULE,
     UI_SOURCE_LIMIT,
     "the HE-UI-SOURCE sentence that limits the DESIGN.md compare to Dart or web UI",
@@ -350,7 +350,7 @@ DESIGN_MD_CONTROLS = {
 }
 DESIGN_MD_ANSWER = Answer(
     DESIGN_MD_RUBRIC,
-    "requirements.md",
+    "ui-source.md",
     ("The quick check fails a change when", "An edit of the project `DESIGN.md`"),
     "An edit of the project `DESIGN.md`, in a project with `ui_paths`, fails unless a plan of the same branch has a `Proposal` row of Sources + coverage that names `DESIGN.md` and holds the person's yes.",
     "the HE-UI-SOURCE sentence that bars a DESIGN.md edit with no recorded yes",

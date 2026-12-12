@@ -10,9 +10,7 @@ def read_skill(name: str) -> str:
 
 
 def requirement_text() -> str:
-    text = read_skill("he/references/requirements.md")
-    start = text.index("## HE-UI-SOURCE")
-    return text[start : text.index("\n## ", start + 1)]
+    return read_skill("he/references/ui-source.md")
 
 
 def test_requirement_text_names_every_kind() -> None:
@@ -41,7 +39,7 @@ def test_requirement_text_names_every_kind() -> None:
 
 def test_the_first_requirement_paragraph_speaks_of_the_quick_check_only() -> None:
     """HE-UI-SOURCE: the added-lines paragraph names the quick check, so it does not contradict the whole-project paragraph."""
-    first, whole = requirement_text().split("\n\n")[1:3]
+    first, whole = requirement_text().split("\n\n")[2:4]
     assert first.startswith("The quick check fails a change when its added lines")
     assert "A change fails when" not in first
     assert "the quick check does not flag lines that existed before" in first
