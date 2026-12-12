@@ -213,7 +213,10 @@ def test_a_page_blank_while_its_requests_are_held_fails(
     )
     found = capture_findings(tmp_path, site, browser)[1280]
     assert new_items(found) == [("blank-state", "page")]
-    assert state_items(found) == [("error", "blank-state", "page")]
+    assert state_items(found) == [
+        ("empty", "blank-state", "page"),
+        ("error", "blank-state", "page"),
+    ]
 
 
 def test_each_state_only_finding_counts_once_for_each_copy() -> None:

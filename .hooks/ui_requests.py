@@ -17,7 +17,21 @@ const SIGNS = SIGNS_JSON;
 const log = [];
 const held = [];
 let holdAll = false;
-try { holdAll = sessionStorage.getItem(HOLD_KEY_JSON) === "1"; sessionStorage.removeItem(HOLD_KEY_JSON); } catch { holdAll = false; }
+let emptyAll = false;
+try {
+  const mode = sessionStorage.getItem(HOLD_KEY_JSON);
+  holdAll = mode === "hold";
+  emptyAll = mode === "empty";
+  sessionStorage.removeItem(HOLD_KEY_JSON);
+} catch { holdAll = false; }
+const emptied = (value) => Array.isArray(value) ? [] : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, emptied(item)])) : value;
+const emptyText = (text) => { try { return JSON.stringify(emptied(JSON.parse(text))); } catch { return text; } };
+const jsonReply = (status, type) => emptyAll && status >= 200 && status < 300 && status !== 204 && /json/i.test(type || "");
+const emptyReply = (reply) => reply.clone().text().then((text) => {
+  const copy = new Response(emptyText(text), { status: reply.status, statusText: reply.statusText, headers: reply.headers });
+  Object.defineProperty(copy, "url", { value: reply.url });
+  return copy;
+}, () => reply);
 const later = (entry, send) => {
   if (!holdAll) { setTimeout(send, HOLD); return; }
   entry.held = true;
@@ -51,7 +65,7 @@ window.fetch = (input, init) => {
   log.push(entry);
   return new Promise((resolve, reject) => later(entry, () => {
     realFetch(input, init).then(
-      (reply) => { entry.end = performance.now(); resolve(reply); },
+      (reply) => { entry.end = performance.now(); resolve(jsonReply(reply.status, reply.headers.get("content-type")) ? emptyReply(reply) : reply); },
       (error) => { entry.end = performance.now(); reject(error); },
     );
   }));
@@ -59,6 +73,16 @@ window.fetch = (input, init) => {
 const states = new WeakMap();
 const proto = XMLHttpRequest.prototype;
 const realOpen = proto.open, realSend = proto.send, realSet = proto.setRequestHeader;
+const textOf = Object.getOwnPropertyDescriptor(proto, "responseText").get;
+const valueOf = Object.getOwnPropertyDescriptor(proto, "response").get;
+const emptyXhr = (xhr) => {
+  const done = () => xhr.readyState === 4 && jsonReply(xhr.status, xhr.getResponseHeader("content-type"));
+  Object.defineProperty(xhr, "responseText", { configurable: true, get: () => { const text = textOf.call(xhr); return done() ? emptyText(text) : text; } });
+  Object.defineProperty(xhr, "response", { configurable: true, get: () => {
+    const value = valueOf.call(xhr);
+    return !done() ? value : typeof value === "string" ? emptyText(value) : xhr.responseType === "json" ? emptied(value) : value;
+  } });
+};
 proto.open = function (method, url, async = true, ...rest) {
   const state = { sync: async === false, headers: new Headers(), entry: null, method, url };
   states.set(this, state);
@@ -75,6 +99,7 @@ proto.send = function (body) {
   if (!state || state.sync) return realSend.call(this, body);
   state.entry = { start: performance.now(), end: 0, prefetch: prefetching(state.headers), key: keyOf(state.method, state.url, body) };
   log.push(state.entry);
+  if (emptyAll) emptyXhr(this);
   later(state.entry, () => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } });
 };
 })()"""
@@ -119,7 +144,7 @@ def settle_script() -> str:
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; a page opened with the hold key in session storage holds every request until `__heRelease()`."""
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; a page opened with the hold key set to `hold` in session storage holds every request until `__heRelease()`, and one opened with it set to `empty` gets every list in a JSON reply emptied."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
         "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
     )
