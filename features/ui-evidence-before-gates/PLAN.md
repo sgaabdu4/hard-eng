@@ -54,6 +54,7 @@ Execution: one builder; failing tests first, then the fix in `comments.validate_
 
 - A Complete check with no UI evidence now spends the gate time before it fails. That is the asked behavior: each later fault shows in the same run.
 - Recovery: revert the fix commit.
+- Review declined: .hooks/comments.py:903 .hooks/ui_whole.py:228 .hooks/ui_rules.py:869 .hooks/ui_whole.py:477 .hooks/ui_audit_rules.py:938 a colour, font or faint-text line can show in both the whole-project block and the changed-line UI block :: the check fails either way and both lines name the same fault and fix; on develop the changed-line block already ran in the full check whenever the whole-project scan found nothing else
 - Review declined: .hooks/comments.py:903 the late rule refusals now wait for the gates in every full check, also at Ready and in CI :: #1074 already makes every rule finding of a full check wait for the gates; these refusals join that same list, and the quick check still stops at once
 - Review declined: .hooks/comments.py:838 .hooks/push_text.py:294 the full check that pre-push starts with no saved pass now runs the gates before it refuses missing UI evidence :: pre-push runs the same full check, so it lists every failure in one run, which is what #944 asks; a push with no clean look record is still refused first, at the challenge step
 

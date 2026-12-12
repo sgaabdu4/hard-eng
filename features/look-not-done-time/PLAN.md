@@ -51,6 +51,7 @@ Execution: one builder; failing test first, then the fix.
 ## Risks + recovery
 
 - A time record and one status clause; a wrong value changes only the status text.
+- Review declined: .hooks/look.py:894 .hooks/look_reviewer.py:225 .hooks/look_reviewer.py:243 carry a launch flag across reviewer attempts instead of reading the refusal text :: the refusal text is the one status that `run_first_reviewer` returns; a flag needs a new return value through `review` and the record; the two not-launched texts each have one owner (`look_reviewer`, `models.too_long`) and tests pin both
 - Review declined: .hooks/ship_status.py:147 the total line says other steps have no timed run :: the total adds finished runs only, as its words say; the look line names the not done time
 
 ## ux_reference
