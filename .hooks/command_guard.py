@@ -462,10 +462,13 @@ def shared_refusal(
     command: str, agy: bool, kills: bool, stages: bool, comments: bool
 ) -> dict[str, object] | None:
     """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell; the caller names which ones the command may hold."""
-    from merge_guard import command_segments
-
     try:
-        segments = command_segments(command, fold=False)
+        if "<<" in command or "$(" in command or "`" in command:
+            from merge_guard import command_segments
+
+            segments = command_segments(command, fold=False)
+        else:
+            segments = shell_segments(command.replace("\\\n", ""))
     except ValueError:
         return None
     if kills and ({lead_word(w) for w in segments} & KILLERS or fed_kill(segments)):
