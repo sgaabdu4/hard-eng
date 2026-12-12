@@ -463,7 +463,7 @@ def shared_refusal(
 ) -> dict[str, object] | None:
     """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell; the caller names which ones the command may hold."""
     try:
-        if "<<" in command or "$(" in command or "`" in command:
+        if any(mark in command for mark in ("<<", "$(", "`", "#", "$'")):
             from merge_guard import command_segments
 
             segments = command_segments(command, fold=False)
