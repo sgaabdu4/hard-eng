@@ -171,7 +171,7 @@ def test_a_dart_pdf_builder_skips_screen_styling(
     reindex(root)
     try:
         validate_whole_project(root)
-        lines = []
+        lines: list[str] = []
     except ValueError as error:
         lines = [line for line in str(error).splitlines() if name in line]
     assert any("a screen sets direct styling" in line for line in lines) is found
