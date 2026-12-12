@@ -290,10 +290,7 @@ PROSE_FORMS = (
 )
 BUDGET_FORMS = (
     (
-        re.compile(
-            r"(?i)\btoken budget\s*(?:of|is|:)\s*~?\d"
-            r"|\byour budget\s*(?:of|is)\s*~?\d"
-        ),
+        re.compile(r"(?i)\byour (?:token )?budget\s*(?:of|is|:)\s*~?\d"),
         "a token budget written into the prompt (token budget)",
     ),
     (
@@ -326,6 +323,12 @@ def retired_model(line: str) -> str | None:
     return found[0] if found else None
 
 
+def negated(before: str) -> bool:
+    """A not, never, no or don't in the clause just before a form."""
+    clause = before[max(before.rfind(mark) for mark in ",;:") + 1 :]
+    return bool(NEGATED.search(clause))
+
+
 def line_forms(line: str) -> list[str]:
     """The over-applied forms of one prose line; a code span quotes a form, so only a model ID counts inside one."""
     prose = CODE_SPAN.sub("", line)
@@ -339,8 +342,7 @@ def line_forms(line: str) -> list[str]:
         label
         for pattern, label in BUDGET_FORMS
         if any(
-            (found := pattern.search(part))
-            and not NEGATED.search(part[: found.start()])
+            (found := pattern.search(part)) and not negated(part[: found.start()])
             for part in SENTENCE_END.split(plain)
         )
     ]
