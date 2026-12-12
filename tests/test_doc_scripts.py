@@ -28,6 +28,9 @@ def test_a_core_doc_that_names_a_missing_script_or_target_fails(
         "Makefile": MAKEFILE,
         "apps/web/package.json": json.dumps({"scripts": {"start": "next start"}}),
         "apps/web/README.md": "# Web\n\nUse `pnpm run start` or `npm run lint`.\n",
+        "ops/deploy.md": "# Deploy\n\nSteps.\n",
+        "ops/Makefile": "build:\n\techo\n",
+        "ops/README.md": "# Ops\n\nSee [deploy](deploy.md), then `make deploy`.\n",
     }
     message = refusal(project(tmp_path, files))
     assert "README.md:3 names `npm run seed`; package.json has no `seed` script" in (
@@ -38,7 +41,8 @@ def test_a_core_doc_that_names_a_missing_script_or_target_fails(
         "apps/web/README.md:3 names `npm run lint`; apps/web/package.json has no "
         "`lint` script" in message
     )
-    assert message.count(" names `") == 3
+    assert "ops/README.md:3 names `make deploy`; ops/Makefile has no" in message
+    assert message.count(" names `") == 4
 
 
 def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) -> None:
@@ -60,8 +64,9 @@ def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) ->
         "cli/Makefile": "ifdef DEBUG\n  spaced:\n\techo\nendif\nall:\n\techo\n",
         "cli/tool.c": "int main(void) { return 0; }\n",
         "cli/README.md": (
-            "# Cli\n\n`make spaced`, `make tool`, `$ make all`,\n"
-            "`npm run dev -- --grep make install`, `npm run env`.\n"
+            "# Cli\n\n`make spaced`, `make tool`, `make tool.o`, `$ make all`,\n"
+            "`npm run dev -- --grep make install`, `npm run env`,\n"
+            '`npm run dev -- --grep "setup; make install flow"`.\n'
         ),
         "lib/README.md": "# Lib\n\n<!--\n`npm run old`\n-->\n`make local`\n",
     }
