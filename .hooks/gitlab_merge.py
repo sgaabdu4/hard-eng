@@ -401,7 +401,7 @@ def _glab_api_problem(
     )
     if opaque or _decoded_words(arguments) & GLAB_API_WORDS:
         return (
-            "a `glab api` call that merges, or that reads its query from a file, "
+            "a `glab api` call that merges, or that sends a file or query the guard cannot read, "
             "must go through ship."
         )
     return None
