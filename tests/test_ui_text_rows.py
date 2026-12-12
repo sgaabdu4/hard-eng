@@ -18,7 +18,14 @@ def test_requirement_text_names_every_kind() -> None:
     text = requirement_text()
     exempt = read_skill("codebase-design/references/ui.md")
     assert "as ui.md lists them" in text
-    for word in ("email", "standalone page", "PDF"):
+    for word in (
+        "email",
+        "standalone page",
+        "PDF",
+        "A class string is",
+        "import a library export that holds a class string",
+        "one `Disclosure` part",
+    ):
         assert word in exempt, word
     for word in (
         "whole project",
@@ -33,6 +40,10 @@ def test_requirement_text_names_every_kind() -> None:
         "component file",
         "generated",
         "no waiver",
+        "two library parts of one language",
+        "is built on it, not a second one",
+        "one part name",
+        "the one `Disclosure` part",
     ):
         assert word in text, word
 
