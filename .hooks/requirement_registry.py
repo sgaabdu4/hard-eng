@@ -407,10 +407,11 @@ def normalized_words(text: str) -> str:
 
 def copied_requirements(root: Path, entries: dict[str, tuple[str, str]]) -> list[str]:
     sentences = [
-        (requirement, normalized_words(sentence))
+        (requirement, words, frozenset(words.split()))
         for requirement, (_, definition) in entries.items()
         for sentence in SENTENCE_BOUNDARY.split(definition)
         if len(sentence.split()) >= 8
+        for words in (normalized_words(sentence),)
     ]
     if not sentences:
         return []
@@ -430,11 +431,16 @@ def copied_requirements(root: Path, entries: dict[str, tuple[str, str]]) -> list
         path = root / name
         if name in REQUIREMENT_FILES or not regular_file(path):
             continue
-        content = f" {normalized_words(path.read_text(errors='replace'))} "
+        words = normalized_words(path.read_text(errors="replace"))
+        held, content = set(words.split()), f" {words} "
         errors += [
             f"{name} copies {requirement}; link the ID instead"
             for requirement in sorted(
-                {found for found, sentence in sentences if f" {sentence} " in content}
+                {
+                    found
+                    for found, sentence, need in sentences
+                    if need <= held and f" {sentence} " in content
+                }
             )
         ]
     return errors
