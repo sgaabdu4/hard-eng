@@ -1,6 +1,6 @@
 # Measure nine page faults that code can see
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -68,8 +68,8 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On the rebased #1184 head with the #1188 tests (`a64321929`, over develop `6e3f195a8`), in a clean detached checkout: the 50 test files that name `ui_measure`, `ui_needs`, `capture_fresh`, `ui_view`, `ui_regress`, `look_prepare` or `view_pages`, plus the new test file, gave 1165 passed and 21 failed. The 21: the 15 failing pages of `tests/test_ui_faults_browser.py` and the 5 new rows of `tests/test_look_proof_kinds.py`, which need the #1188 code, and `tests/test_look_craft.py::test_always_loaded_text_keeps_its_size`, which reads a skill submodule that the clean checkout had not set up; it passes in the branch checkout. Every near miss passed.
 Execution: one builder, after #1184 on the same branch; the failing tests first, then the module, then the DESIGN.md keys.
 
 ## Risks + recovery
