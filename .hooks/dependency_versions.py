@@ -11,7 +11,9 @@ from change_size import _is_dependency_file, _pin_file
 from project_files import (
     DEPENDENCY_LOCKS,
     MCP_FILES,
+    REQUIREMENTS,
     SKILL_SUBMODULES,
+    TABLE,
     VERSION_MANIFESTS,
 )
 
@@ -20,40 +22,7 @@ REQUIREMENT = re.compile(
 )
 MASK = "<version>"
 VERSION = re.compile(r"\*|any|[\s^~<>=|,v]*\d[\w.+\-\s^~<>=|,*]*")
-TABLE, REQUIREMENTS = "table", "requirements"
-CARGO = ("dependencies", "dev-dependencies", "build-dependencies")
 Steps = tuple[str, ...]
-PATHS: dict[str, list[tuple[Steps, str]]] = {
-    "package.json": [
-        ((section,), TABLE)
-        for section in (
-            "dependencies",
-            "devDependencies",
-            "peerDependencies",
-            "optionalDependencies",
-        )
-    ],
-    "pubspec.yaml": [
-        ((section,), TABLE)
-        for section in ("dependencies", "dev_dependencies", "dependency_overrides")
-    ],
-    "pyproject.toml": [
-        (("project", "dependencies"), REQUIREMENTS),
-        (("project", "optional-dependencies", "*"), REQUIREMENTS),
-        (("dependency-groups", "*"), REQUIREMENTS),
-        (("tool", "uv", "dev-dependencies"), REQUIREMENTS),
-        (("tool", "uv", "constraint-dependencies"), REQUIREMENTS),
-        (("tool", "uv", "override-dependencies"), REQUIREMENTS),
-        (("build-system", "requires"), REQUIREMENTS),
-        (("tool", "poetry", "dependencies"), TABLE),
-        (("tool", "poetry", "group", "*", "dependencies"), TABLE),
-    ],
-    "Cargo.toml": [
-        *(((section,), TABLE) for section in CARGO),
-        (("workspace", "dependencies"), TABLE),
-        *((("target", "*", section), TABLE) for section in CARGO),
-    ],
-}
 
 
 def load_yaml(text: str) -> object:
@@ -70,7 +39,6 @@ PARSERS: dict[str, Callable[[str], object]] = {
     ".yaml": load_yaml,
     ".toml": tomllib.loads,
 }
-READERS = {name: PARSERS[PurePosixPath(name).suffix] for name in VERSION_MANIFESTS}
 
 
 def version(value: object) -> object:
@@ -112,8 +80,8 @@ def masked(node: object, steps: Steps, kind: str) -> object:
 
 def shape(name: str, text: str) -> object:
     """The manifest with every dependency version masked."""
-    document = READERS[name](text)
-    for steps, kind in PATHS[name]:
+    document = PARSERS[PurePosixPath(name).suffix](text)
+    for steps, kind in VERSION_MANIFESTS[name]:
         document = masked(document, steps, kind)
     return document
 
@@ -161,7 +129,7 @@ def changed_only_versions(root: Path, base: str, name: str) -> bool:
             from dependency_bump import MARIONETTE
 
             return MARIONETTE.sub(MASK, before) == MARIONETTE.sub(MASK, after)
-        return file in READERS and shape(file, before) == shape(file, after)
+        return file in VERSION_MANIFESTS and shape(file, before) == shape(file, after)
     except ValueError:
         return False
 
