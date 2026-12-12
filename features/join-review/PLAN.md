@@ -1,6 +1,6 @@
 # A clean join of the default branch needs no second review
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -39,8 +39,8 @@ Hosts: the push guard and `ship` run in every host.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — the build records it
+Result: Passed
+Evidence: on origin/develop 9ee369adf the clean-join case failed with "has no independent review", and the edited-merge and own-commit cases were refused as they should be (1 failed, 2 passed); the coordinator's real join of the #1200 hotfix was refused the same way.
 Execution: one builder on `fix/join-review` from origin/develop in its own worktree: the failing test, then the fix, then the reviews; no new mode or option; hook work keeps counts head <= base; the PR into develop says `Closes #1206` after `pr-text` passes, and the coordinator merges it.
 
 ## Risks + recovery
@@ -59,12 +59,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the build records it
+Result: Passed
+Evidence: at 65c21f0f8, rebased on origin/develop 6e3f195a8: `tests/test_ship_routes.py` 18 passed; the 23 test files that reach `checked_review`, `shipping_note`, `ship_record` and the push guard 1133 passed (before the rebase); the 9 test files that read `AGENTS.override.md` with `tests/test_skill_links.py` 836 passed; Semgrep `performance.yaml` on the two hook files 0 findings; hook work against origin/develop reads "counts head <= base: yes" for pre-push, session and guard, with the pre-push counts equal to base; second reader and two review rounds answered above.
 E2E: N/A — a push and ship rule, proved by the tests above.
 Real service: N/A — no service is called.
 AI calls: N/A — no AI or paid-media call.
-Retro: Pending — the build runs it
+Retro: Escaped bug: the join route (`ship_record.route`) learned joins, but the review check that the push guard and ship share did not, and no test pushed a big join; the new route test covers a clean join, a fast-forward join and three refused joins, so a review check that forgets joins fails it. No lasting decision beyond the rule text in `AGENTS.override.md`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
