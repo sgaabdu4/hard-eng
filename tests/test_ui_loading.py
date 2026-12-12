@@ -507,6 +507,21 @@ export function Waiting({ isLoading }: Props) {
         },
         [("src/pages/Plans.tsx", NO_SKELETON), ("src/pages/Plans.tsx", FRAME)],
     ),
+    (
+        "shimmer-part-wraps-the-frame",
+        {
+            "src/pages/Teams.tsx": """export function Teams({ isLoading, teams }: Props) {
+  return (
+    <main>
+      <Shimmer><header><h1>Teams</h1></header></Shimmer>
+      {isLoading ? <TeamRowsSkeleton /> : <TeamRows teams={teams} />}
+    </main>
+  );
+}
+""",
+        },
+        [("src/pages/Teams.tsx", FRAME)],
+    ),
 ]
 
 
