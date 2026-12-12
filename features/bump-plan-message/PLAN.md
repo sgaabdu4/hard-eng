@@ -1,0 +1,60 @@
+# The size reason for a dependency file names the version-only exception
+
+Status: Ready
+
+## Outcome + scope
+
+When a change is big because it changes a dependency manifest or lockfile, the size reason says that the file needs a plan unless only dependency versions change, in place of "which always needs a plan" (#1211). Every other protected file, such as a workflow or a gate configuration, keeps "which always needs a plan". Non-goals: a new message for a version-only change beside a plan (#1211's second suggestion, set aside in the Decision below).
+Journeys: N/A — one line of check output; no user screen.
+
+## Sources + coverage
+
+Sources: hard-eng issue #1211, read in full; the coordinator's message of 2026-12-12 and the common builder brief, read in full.
+Reviewer: N/A — a one-line text change with a stated set of files that keep the old text.
+Deliverables: None
+- #1211 the reason for a dependency file names the version-only exception: In scope — a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change"
+- #1211 every other protected file keeps its reason: In scope — a workflow file still reads "which always needs a plan"
+- #1211 a version-only change beside a plan says no plan is needed: Later — user, the coordinator's message of 2026-12-12: "Change only the reason for dependency manifests and lockfiles, as the issue suggests; every other protected file keeps its text."
+
+## Repository context
+
+Owners: `.hooks/change_size.py` (`_file_reason`, `_is_dependency_file`). Read only: `.hooks/project_files.py` (`DEPENDENCY_MANIFEST_FILES`).
+Same cause: `_file_reason` gives every protected path the same reason, "which always needs a plan", though `dependency_bump_needs_no_plan` lets a version-only change of a dependency file through with no plan.
+Single source: `_is_dependency_file` already owns which paths are dependency files for the bump rule; the reason reads the same function.
+Decision: the change keeps to the reason text; a separate message for a version-only change beside a plan waits — coordinator, "Change only the reason for dependency manifests and lockfiles, as the issue suggests; every other protected file keeps its text.", 2026-12-12
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the coordinator's message of 2026-12-12: "Failing test first. Change only the reason for dependency manifests and lockfiles, as the issue suggests".
+
+## Acceptance + steps
+
+- [ ] Regression: a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change", and a workflow file still reads "which always needs a plan" → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`, fixing `.hooks/change_size.py`
+- [ ] Logic: an update branch with a project edit to `package.json` names the version-only exception → `tests/test_change_size.py::test_update_branch_needs_no_plan_for_files_the_update_wrote`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `tests/test_change_size.py` on develop 6e3f195a8: 82 passed.
+Execution: One builder, this session; reviews through `challenge`.
+
+## Risks + recovery
+
+An agent could read the new reason as leave to skip a plan for a dependency change that is not version-only. Recovery: the size rule still asks for the plan; only the text changes.
+
+## ux_reference
+
+N/A — no visible UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey changes.
+Real service: N/A — the change calls no outside service.
+AI calls: N/A — no AI call.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
