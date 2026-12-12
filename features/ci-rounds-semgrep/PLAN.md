@@ -44,7 +44,7 @@ Deliverables: None
 - #1003 a cache entry for the tool root, keyed by the tool pins: In scope — The GitLab job caches its tools under a key from the pins
 - #1003 a 403 fails freshness with the token hint: In scope — A GitHub rate limit in freshness names the token variable
 - #1003 setup names the CI variable for a read-only GitHub token: In scope — Setup names the GitHub token variable when it writes the GitLab job
-- #1003 `update.py:65` calls `api.github.com` with no token: In scope — A GitHub rate limit in freshness names the token variable
+- #1003 `update.py:65` calls `api.github.com` with no token: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md line 12); those calls run in setup and the update PR flow, not in the GitLab check job, and they read the same `GITHUB_TOKEN` that the job passes once the project sets it, as the setup notice now asks
 - #1003 a notice when the file has no managed marker but names Hard Eng: In scope — Setup names a kept GitLab job that no longer updates
 - #1003 these run only in CI and setup, so no hook gets slower: In scope — The hook work counts of head are at most base
 
