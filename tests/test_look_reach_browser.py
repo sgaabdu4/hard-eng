@@ -228,6 +228,8 @@ TITLE_ROW = (
     "</div></div>"
     "<form><h2>Contact</h2><div class=bar style='width:1200px'><span>Email</span>"
     f"<button style='{BUTTON}'>Verify email</button></div></form>"
+    "<article><div class=bar style='width:1200px'><h2>Revenue</h2>"
+    f"<button style='{BUTTON}'>View revenue</button></div></article>"
     "</main></body>"
 )
 
@@ -238,3 +240,29 @@ def test_actions_at_the_right_of_the_page_title_row_are_a_page_bar(
     _, marked, far = reach_of(tmp_path, site, browser, "title", TITLE_ROW)
     assert marked == ["Export", "New unit"], marked
     assert far["Verify email"] is False
+    assert far["View revenue"] is False
+
+
+def test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = TITLE_ROW.replace("<main>", "<main><h1 style='display:none'>Units</h1>", 1)
+    _, marked, _ = reach_of(tmp_path, site, browser, "hidden", page)
+    assert marked == ["Export", "New unit"], marked
+
+
+APP_HEADER = (
+    "<!doctype html><html lang=en><title>App header</title>"
+    f"{STYLE}<body><div id=root>"
+    "<header class=bar><h1>Acme</h1><a href='#'>Account</a></header>"
+    "<main><div class=bar><h2>Units</h2>"
+    f"<button style='{BUTTON}'>Export units</button></div></main>"
+    "</div></body>"
+)
+
+
+def test_a_logo_heading_in_the_app_header_is_not_the_page_title(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, _ = reach_of(tmp_path, site, browser, "app", APP_HEADER)
+    assert "Export units" in marked, marked
