@@ -30,8 +30,8 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the coordinator's brief for this builder in this session: confirm both faults with a failing test, fix them on one branch from develop `c6239c58c`, one PR into develop; do not watch or merge.
 
-Decision: a spinner name is `pulse`, `ping`, or a name with a hyphen part `spin`, `spinner`, `loader` or `loading` (`loader-spin` is one; `attention-pulse` and `ping-pong` are not). One rule serves `animation:` values and `@keyframes` names.
-Decision: a CSS variable counts as a duration in an `animation:` value, and any `animation-duration:` other than `0s` is motion: a variable may hold any time, and a changed duration changes how a thing moves.
+Decision: spinner keyframes = an `@keyframes` name with a hyphen part `spin` or `spinner` (`spin`, `loader-spin`); `@keyframes pulse` and `loader-exit` stay motion, since a live dot or an overlay exit is not a spinner. The `animation:` value rule is unchanged: a looping animation whose whole name is `spin`, `spinner`, `loader`, `loading`, `pulse` or `ping` (so `logo-spin` stays motion).
+Decision: a CSS variable counts as a duration in an `animation:` value (spaces inside `var( )` allowed), and an `animation-duration:` list with a variable anywhere is motion, as a written time in the shorthand is. A written `animation-duration` alone stays as before (no video), so a reduced-motion `0s` override needs none. A custom property such as `--toast-animation` is not an animation.
 
 ## Acceptance + steps
 
@@ -48,6 +48,9 @@ Execution: one builder (this session) on fix/motion-rule-gaps.
 ## Risks + recovery
 
 A broader motion pattern asks more PRs for a video → the variable form needs `var(--` in an `animation:` value or an `animation-duration:` line, both real motion.
+
+Review declined: .hooks/ui_drag.py:364 an `animation:` value split over several added lines, with each variable on its own line, passes :: every motion pattern reads one added line, as every HE-UI-SOURCE check does; one-line declarations are the form in the fixtures and the replay of 1,839 UI commits. Stated limit.
+Review declined: .hooks/ui_drag.py:18 .hooks/comments.py:707 features/motion-rule-gaps/PLAN.md:40 a new module-level regex adds a compile when the drag module loads :: fixed: the keyframes name is read with string methods, and the change adds no `re.compile` (`git diff c6239c58c -- .hooks/ui_drag.py`).
 
 ## ux_reference
 
