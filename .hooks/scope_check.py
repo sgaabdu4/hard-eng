@@ -170,7 +170,7 @@ def ruff_config_of(folder: Path) -> bool:
     return isinstance(tool, dict) and "ruff" in tool
 
 
-MINIMUM_VERSION = re.compile(r"(?:>=|~=)\s*(\d+)\.(\d+)")
+MINIMUM_VERSION = re.compile(r"(?:>=|~=|>)\s*(\d+)\.(\d+)")
 TARGET_VERSION = re.compile(r"py(\d)(\d+)")
 RUFF_SUFFIXES = (".py", ".pyi", ".pyw", ".ipynb")
 
