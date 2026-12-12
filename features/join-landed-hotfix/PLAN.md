@@ -56,7 +56,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_plan_hotfix.py` 16 passed; the 7 test files that reach the hotfix rule 240 passed; Semgrep `performance.yaml` on `.hooks/plan_hotfix.py` 0 findings; hook work against origin/develop reads "counts head <= base: yes" for pre-push, session and guard; four review rounds answered above, the last one clean.
+Evidence: `tests/test_plan_hotfix.py` 17 passed; the 7 test files that reach the hotfix rule 241 passed; Semgrep `performance.yaml` on `.hooks/plan_hotfix.py` 0 findings; hook work against origin/develop reads "counts head <= base: yes" for pre-push, session and guard; six review rounds answered above, the last one clean.
 E2E: N/A — a plan check rule, proved by the tests above.
 Real service: N/A — no service is called.
 AI calls: N/A — no AI or paid-media call.
