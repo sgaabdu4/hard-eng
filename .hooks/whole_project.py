@@ -555,14 +555,15 @@ def workflow_kinds(
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
     kinds += e2e_project_kinds(root, texts)
-    if any(
-        "production" in text
+    if deploys := {
+        name: text
         for name, text in texts.items()
-        if is_workflow(name) or name == ".gitlab-ci.yml"
-    ):
+        if (is_workflow(name) or name == ".gitlab-ci.yml")
+        and "production" in text.lower()
+    }:
         from release_deploys import RELEASE_HEADER, release_hits
 
-        kinds.append((RELEASE_HEADER, release_hits(root, texts)))
+        kinds.append((RELEASE_HEADER, release_hits(root, deploys)))
     return kinds
 
 
