@@ -58,3 +58,19 @@ def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) ->
     validate_whole_project(project(tmp_path, files))
     bare = {"README.md": "# Bare\n\n`npm run anything` and `make anything`.\n"}
     validate_whole_project(project(tmp_path, bare, "bare"))
+
+
+def test_a_script_counts_only_in_the_package_that_the_folder_runs(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "README.md": "# App\n\n`bun run seed` and `pnpm run seed.ts`.\n",
+        "seed.ts": "console.log(1)\n",
+        "package.json": PACKAGE,
+        "apps/web/package.json": json.dumps({"scripts": {"start": "next start"}}),
+        "apps/web/README.md": "# Web\n\n`npm run dev`\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert "README.md:3 names `pnpm run seed.ts`; package.json has no" in message
+    assert "apps/web/README.md:3 names `npm run dev`; apps/web/package.json" in message
+    assert "bun run seed" not in message
