@@ -116,15 +116,15 @@ def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     return judged_runs(entries)
 
 
-def base_blocked(root: Path, base: str) -> str | None:
-    """The update PR when it and the task PR both target `base`, and every check the update PR fails, a skipped required one too, also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
+def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
+    """The update PR and its base when the update PR and the task PR at `task` both target the update base, and every check the update PR fails, a skipped required one too, also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
     from forge import detect_forge
 
     if detect_forge(root) == "gitlab":
         return None
     try:
-        pull = open_pull(root)
-        if pull is None or base != update_base(root) or pull.get("baseRefName") != base:
+        pull, base = open_pull(root), update_base(root)
+        if pull is None or pull.get("baseRefName") != base:
             return None
         policy = load_policy(root, required=False)
         required = set(policy["checks"]) if policy else set()
@@ -137,6 +137,9 @@ def base_blocked(root: Path, base: str) -> str | None:
             if outcome in FAILED or (outcome in SKIPPED and name in required):
                 failed.add(name)
         if not failed or None in failed:
+            return None
+        viewed = json.loads(gh(root, "pr", "view", task, "--json", "baseRefName"))
+        if not isinstance(viewed, dict) or viewed.get("baseRefName") != base:
             return None
         runs = f"repos/{{owner}}/{{repo}}/commits/{fetch_base(root, base)}/check-runs"
         pages = json.loads(
@@ -152,7 +155,7 @@ def base_blocked(root: Path, base: str) -> str | None:
         if isinstance(run, dict) and str(run.get("conclusion")).upper() in FAILED
     }
     url = pull.get("url")
-    return url if isinstance(url, str) and failed <= on_base else None
+    return (url, base) if isinstance(url, str) and failed <= on_base else None
 
 
 def check_state(pull: dict[str, JsonValue], required: list[str] | None = None) -> str:

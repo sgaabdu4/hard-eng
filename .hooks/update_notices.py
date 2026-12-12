@@ -18,14 +18,15 @@ UNFINISHED = (
 )
 
 
-def base_first_note(root: Path, revision: str, base: str) -> str | None:
-    """Ship goes on for a PR into `base` when the update PR fails only where the base fails, since only a task PR can repair the base."""
+def base_first_note(root: Path, revision: str, task: str) -> str | None:
+    """Ship goes on for the task PR at `task` when it targets the update base and the update PR fails only where that base fails, since only a task PR can repair the base."""
     if update_running(root):
         return None
     from update_pr import base_blocked
 
-    if (url := base_blocked(root, base)) is None:
+    if (blocked := base_blocked(root, task)) is None:
         return None
+    url, base = blocked
     return (
         f"Hard Eng: newer verified revision {revision} came before this PR opened, but the update "
         f"PR {url} fails only on checks that also fail on origin/{base}, so this PR ships first. "
