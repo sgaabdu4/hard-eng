@@ -362,7 +362,7 @@ LEADS = frozenset(
     + ("if", "then", "else", "elif", "do", "while", "until")
 )
 KILLERS = frozenset(("pkill", "killall"))
-BLANKET_ADDS = ("-A", "--all", ".", "./", "-u", "--update")
+BLANKET_ADDS = ("-A", "--all", ".", "./")
 VALUE_FLAGS = frozenset(("-m", "-F", "-c", "-C", "-t", "--message", "--file"))
 FIELD_FLAGS = frozenset(("-f", "-F", "--field", "--raw-field"))
 
@@ -378,10 +378,14 @@ def lead_word(words: list[str]) -> str:
 
 
 def blanket(words: list[str]) -> bool:
-    """Whether a `git add` stages everything or a `git commit` stages every tracked change with `-a` or `--all`."""
+    """Whether a `git add` stages everything, with `.` or with `-A` or `-u` and no path, or a `git commit` stages every tracked change with `-a` or `--all`."""
     if "add" in words:
         tail = words[words.index("add") + 1 :]
-        return any(w in BLANKET_ADDS or short_flag(w, "Au") for w in tail)
+        paths = [w for w in tail if w[:1] != "-"]
+        flags = [w for w in tail if w in BLANKET_ADDS or w == "--update"]
+        return any(w in (".", "./") for w in paths) or (
+            not paths and bool(flags or [w for w in tail if short_flag(w, "Au")])
+        )
     if "commit" not in words:
         return False
     tail = words[words.index("commit") + 1 :]
@@ -412,16 +416,17 @@ def flag_values(words: list[str]) -> list[str]:
         if sep and head in ("--field", "--raw-field", "--body"):
             split += [head, tail]
         elif word[:2] in ("-f", "-F", "-b") and len(word) > 2:
-            split += [word[:2], word[2:]]
+            split += [word[:2], word[2:].removeprefix("=")]
         else:
             split.append(word)
     return split
 
 
 def inline_body(words: list[str]) -> bool:
-    """Whether a `gh` comment write sets its body in shell text, not from a file."""
-    words = flag_values(words)
-    if "api" in words:
+    """Whether a `gh` comment write sets its body in shell text, not from a file; the subcommand words right after `gh` choose the form."""
+    at = next((i for i, w in enumerate(words) if w.rsplit("/", 1)[-1] == "gh"), 0)
+    sub, words = words[at + 1 : at + 3], flag_values(words[at + 1 :])
+    if sub[:1] == ["api"]:
         from itertools import pairwise
 
         return "comments" in "/".join(words).split("/") and any(
@@ -430,13 +435,13 @@ def inline_body(words: list[str]) -> bool:
             and not (flag in ("-F", "--field") and value.startswith("body=@"))
             for flag, value in pairwise(words)
         )
-    return "comment" in words and any(w in ("--body", "-b") for w in words)
+    return "comment" in sub and any(w in ("--body", "-b") for w in words)
 
 
 def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | None:
     """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell."""
     kills = "pkill" in bare or "killall" in bare or "pgrep" in bare
-    stages = "git" in bare and ("add" in bare or "-a" in bare or "--all" in bare)
+    stages = "git" in bare and ("add" in bare or "commit" in bare)
     comments = "gh" in bare and "comment" in bare and ("body" in bare or " -b" in bare)
     if not (kills or stages or comments):
         return None
@@ -447,8 +452,10 @@ def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | No
     except ValueError:
         return None
     leads = {lead_word(words) for words in segments}
+    substituted = "$(pgrep" in bare or "`pgrep" in bare
     fed = "pgrep" in leads and any(
-        lead_word(words) == "kill" and (words[0] == "xargs" or "$" in words)
+        lead_word(words) == "kill"
+        and (words[0] == "xargs" or ("$" in words and substituted))
         for words in segments
     )
     if kills and (leads & KILLERS or fed):
