@@ -35,6 +35,23 @@ def judged(lowered: str) -> bool:
     )
 
 
+REVIEW_MARK = "{}/.hard-eng/sessions/{}.review"
+
+
+def hand_in_step(root: Path, payload: JsonObject) -> str:
+    """The hand-in step of a host-session reviewer that took a review task and has not handed in; with no task taken, one file check."""
+    identifier = payload.get(
+        "session_id", payload.get("sessionId", payload.get("conversationId"))
+    )
+    if not isinstance(identifier, str) or not os.access(
+        REVIEW_MARK.format(root, identifier), os.F_OK
+    ):
+        return ""
+    from challenge_host import unanswered
+
+    return unanswered(root, identifier)
+
+
 def last_message(payload: JsonObject) -> str:
     for key in ("last_assistant_message", "lastAssistantMessage", "finalModelOutput"):
         if isinstance(value := payload.get(key), str):
@@ -51,6 +68,8 @@ def with_turn_problems(
     """The Stop response with the problems of the turn added: a block keeps its reason and gets these after it; a pass becomes a block. A reviewer that Hard Eng starts reports to Hard Eng, not to the person. `session` is the session base and the files the session changed."""
     if os.environ.get(REVIEWER):
         return output
+    if root is not None and (step := hand_in_step(root, payload)):
+        output = with_problem(output, step)
     message = last_message(payload)
     lowered = message.lower()
     plans = (
@@ -72,7 +91,13 @@ def with_turn_problems(
         problems += plan_problems(root, session[0], plans, person)
     if not problems:
         return output
-    text = FIX + "\n" + "\n".join(f"- {problem}" for problem in problems)
+    return with_problem(
+        output, FIX + "\n" + "\n".join(f"- {problem}" for problem in problems)
+    )
+
+
+def with_problem(output: JsonObject, text: str) -> JsonObject:
+    """The Stop response held with `text`: a block keeps its reason and gets `text` after it."""
     if output.get("decision") == "block":
         return {**output, "reason": f"{output.get('reason', '')}\n\n{text}"}
     return {**output, "decision": "block", "reason": text}
