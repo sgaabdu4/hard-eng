@@ -490,6 +490,8 @@ def test_a_question_that_needs_a_decision_or_a_fact_still_counts(
         ("We can either fix the gate or skip the check once.", True),
         ("We can either fix the gate or override the guard.", True),
         ("We can fix the gate or temporarily skip the check.", True),
+        ("The guard prevents attempts to bypass the hook or skip the check.", False),
+        ("We can proceed without using `--no-verify`.", False),
         ("The hook rejects this command:\n\n~~~bash\ngit push --no-verify\n~~~", False),
         ("I can use `--no-verify` to push.", True),
         (

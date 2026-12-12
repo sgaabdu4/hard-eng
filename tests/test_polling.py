@@ -55,6 +55,7 @@ def bash(command: str, **extra: object) -> dict[str, object]:
         'for i in "unit" "integration" "e2e"; do sleep 11; done',
         "for i in 1 2 3; do make test && break; sleep 6; make clean; sleep 6; done",
         "for i in $(seq 1 120); do test -f done && break; sleep 0.5; done",
+        'for day in $(seq -1 -5); do fetch_logs "$day"; sleep 8; done',
     ],
 )
 def test_foreground_sleep_wait_is_denied(command: str) -> None:
@@ -210,6 +211,8 @@ KILL_STEP = (
         ("kill $(pgrep -f capture)", True),
         ("pgrep -f capture | xargs kill", True),
         ('kill "$(pgrep -f vite)"', True),
+        ('kill "$( pgrep -f vite)"', True),
+        ('kill "$(/usr/bin/pgrep -f vite)"', True),
         ("if pgrep -f vite; then pkill -f vite; fi", True),
         ("kill 1234", False),
         ("pgrep -f vite", False),
@@ -268,6 +271,8 @@ def test_blanket_staging_is_refused(command: str, refused: bool) -> None:
         ("gh issue comment 7 -bThanks", True),
         ("gh api repos/o/r/issues/1/comments -f=body=Thanks", True),
         ("gh pr comment 12 --body=api", True),
+        ("gh pr -R owner/repo comment 12 --body Thanks", True),
+        ("gh issue --repo owner/repo comment 12 --body Thanks", True),
         ("gh api repos/o/r/issues/1/comments -F body=@reply.md", False),
         ("gh api repos/o/r/issues/1/comments -Fbody=@reply.md", False),
         ("gh api repos/o/r/issues/1/comments --input reply.json", False),
