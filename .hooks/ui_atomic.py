@@ -356,7 +356,7 @@ def native_screen_style_findings(
     return found
 
 
-DETAILS_TAG = re.compile(r"<details\b")
+DETAILS_TAG = re.compile(r"<details(?![\w-])")
 EXPANDED = re.compile(r"(?<![\w-])aria-expanded(?![\w:-])")
 STYLE_BLOCK = re.compile(r"<style\b[^>]*>.*?</style\s*>", re.DOTALL | re.IGNORECASE)
 TAG_START = re.compile(r"<([A-Za-z][\w.]*)")
@@ -365,6 +365,7 @@ CHEVRON = re.compile(
     re.IGNORECASE,
 )
 POPUP = re.compile(r"\baria-haspopup\b|\brole\s*=\s*[{]?\s*['\"]combobox")
+POPUP_STEP = ", or add aria-haspopup to a toggle that opens a popup"
 
 
 def _toggle_span(text: str, at: int) -> tuple[str, str]:
@@ -431,7 +432,8 @@ def disclosure_findings(
             holders.setdefault(entry, []).append(name)
         elif hits:
             found += [
-                f"{name}:{line}: a hand-made disclosure toggle ({what}) outside the shared disclosure part; use that library part, or add aria-haspopup to a toggle that opens a popup"
+                f"{name}:{line}: a hand-made disclosure toggle ({what}) outside the shared disclosure part; use that library part"
+                + ("" if what == "<details>" else POPUP_STEP)
                 for line, what in hits
             ]
     found += [
