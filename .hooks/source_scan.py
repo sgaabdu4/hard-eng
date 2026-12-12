@@ -433,3 +433,24 @@ def reply_candidates(
         if text is not None and any(mark in text for mark in REPLY_MARKS):
             found[name] = text
     return found
+
+
+def split_outside(line: str) -> list[str]:
+    """Split a line at semicolons that are outside quotes and brackets."""
+    parts: list[str] = []
+    depth = 0
+    closer = ""
+    start = 0
+    for index, char in enumerate(line):
+        if closer:
+            closer = "" if char == closer else closer
+        elif char in '"“':
+            closer = "”" if char == "“" else '"'
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth = max(depth - 1, 0)
+        elif char == ";" and depth == 0:
+            parts.append(line[start:index])
+            start = index + 1
+    return [*parts, line[start:]]

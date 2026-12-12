@@ -296,7 +296,7 @@ def ux_proof_errors(
         )
     ):
         errors.append(
-            "UX Before needs the actual baseline image; only a new app or design-system mock may explain its absence"
+            "UX Before needs exactly one Markdown image, one picture of the actual baseline; only a new app or design-system mock may explain its absence"
         )
     proposed_raw = _try_field(content, "Proposed", errors)
     proposed = UX_IMAGE.fullmatch(proposed_raw) if proposed_raw is not None else None
@@ -420,6 +420,15 @@ def active_plan_errors(
             if changed and "/actions/runs/" in verification:
                 errors.extend(cited_run_errors(path, verification))
     return errors
+
+
+def ready_gaps(path: Path, status: str, stage: str) -> str:
+    if (status, stage) != ("Draft", "Ready"):
+        return ""
+    content = path.read_text()
+    sections, errors = plans._parse_sections(content)
+    errors += active_plan_errors(path, content, sections, "Ready", changed=True)
+    return f". As Ready it also needs: {'; '.join(errors)}" if errors else ""
 
 
 def cited_run_errors(path: Path, verification: str) -> list[str]:

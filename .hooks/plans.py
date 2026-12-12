@@ -3,7 +3,6 @@
 import re
 import subprocess
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
@@ -20,7 +19,6 @@ STATIC_PASS = (
     "Hard Eng: static checks passed; the quick check runs format, lint and types, "
     "and the full check runs the tests."
 )
-LABEL_FILLER = str.maketrans("", "", "_+/ ")
 NOT_APPLICABLE_PROOF = re.compile(r"\bN/A — \S")
 NOT_APPLICABLE_WORD = re.compile(r"(?i)\bN/A\b")
 TITLE_LINE = re.compile(r"(?m)^# \S.+$")
@@ -205,6 +203,16 @@ def evidence_field(content: str, name: str) -> str:
     return value
 
 
+def _answers(line: str, marker: re.Match[str]) -> bool:
+    after = line[marker.end() :].lstrip("`*_")
+    if NOT_APPLICABLE_REASON_SEPARATOR.match(after):
+        return False
+    head = line[: marker.start()].rstrip(" `*_")
+    if not (bare := head.lstrip(" -*+")) or head.endswith((":", ";", "|", "→", "->")):
+        return True
+    return bare[0] + bare[-1] == "[]" or after.strip(" `*_") in {"", ".", "!", "?"}
+
+
 def _parse_sections(
     content: str, *, allow_placeholders: bool = False
 ) -> tuple[dict[str, str], list[str]]:
@@ -224,6 +232,7 @@ def _parse_sections(
         for number, line in enumerate(content.splitlines(), 1)
         if any(
             not NOT_APPLICABLE_REASON_SEPARATOR.match(line[marker.end() :])
+            and _answers(line, marker)
             for marker in NOT_APPLICABLE_WORD.finditer(line)
         )
     ]
@@ -538,53 +547,22 @@ def build_in_progress(root: Path, changed: set[str]) -> bool:
 
 
 def touched_since_update(path: Path) -> bool:
-    """A long-lived branch differs from its base in every plan; only edits after the last Hard Eng update count."""
-    root = path.parent
+    """A long-lived branch differs from its base in every plan; only a commit after the last Hard Eng update that touches the plan counts, and an update with no parent in this history counts every plan."""
+    log = (path.parent, "log", "-1", "--format=%H %P")
     try:
-        if _git_output(root, "status", "--porcelain", "--", path.name).strip():
+        if _git_output(path.parent, "status", "--porcelain", "--", path.name).strip():
             return True
-        updated = _git_output(
-            root, "log", "-1", "--format=%cI", "--", f":/{SOURCE_FILE}"
-        ).strip()
-        written = _git_output(
-            root, "log", "-1", "--format=%aI", "--", path.name
-        ).strip()
+        updated, *parents = _git_output(*log, "--", f":/{SOURCE_FILE}").split() or [""]
+        after = ("--no-merges", "--ancestry-path", f"{updated}..HEAD", "--", path.name)
+        return not parents or bool(_git_output(*log, *after).strip())
     except (subprocess.CalledProcessError, OSError):
         return True
-    return (
-        not updated
-        or not written
-        or datetime.fromisoformat(written) > datetime.fromisoformat(updated)
-    )
 
 
 def reasoned(value: str, name: str) -> None:
     lowered = value.lower()
     if lowered.startswith("none") and not lowered[4:].strip(" \t—–-.:,;"):
         raise ValueError(f"'{name}:' needs a reason; write `None — <reason>`")
-
-
-def claimed_tests(sections: dict[str, str]) -> dict[str, list[tuple[str, str]]]:
-    """The `path::test` names of test files in each Same cause and Retro value, by field."""
-    from plan_tests import names_tests
-
-    found: dict[str, list[tuple[str, str]]] = {}
-    for text in (sections["Repository context"], sections["Verification"]):
-        name = ""
-        for line in text.split("\n"):
-            label = line.partition(":")[0]
-            titled = "A" <= label[:1] <= "Z" and label.translate(LABEL_FILLER).isalnum()
-            if line[:1] == "#" or (titled and label != line):
-                name = label if label in {"Same cause", "Retro"} else ""
-            if name:
-                found.setdefault(name, []).extend(
-                    (path, test.split("[", 1)[0])
-                    for path, test in TEST_REFERENCE.findall(line)
-                    if (names_tests if name == "Retro" else _is_test)(
-                        PurePosixPath(path)
-                    )
-                )
-    return found
 
 
 def validate_plan(path: Path, *, changed: bool = True) -> str:
@@ -677,7 +655,7 @@ def _validate_shipping(root: Path, path: Path, status: str) -> None:
 
 
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
-    from plan_tests import missing_tests
+    from plan_tests import claimed_tests, missing_tests
 
     try:
         edited = str(path.relative_to(root)) in changed
@@ -848,8 +826,10 @@ def validate_plans(
                 continue
             steps = {"Draft": DRAFT_STEP, "Ready": f". {BUILD_STEP}" * typed}
             step = steps[status] if stage == "Complete" and not explicit_stage else ""
+            from plan_runs import ready_gaps
+
             raise ValueError(
-                f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{step}{OTHER_PLAN * asks_size}"
+                f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{ready_gaps(path, status, stage) or step}{OTHER_PLAN * asks_size}"
             )
         effective_stage = min(effective_stage, status, key=STAGES.index)
     return stage if explicit_stage or not applicable else effective_stage

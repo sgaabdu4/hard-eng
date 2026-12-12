@@ -174,4 +174,4 @@ def test_a_mockup_outside_the_repository_is_refused_even_with_a_look_record(
     outside.write_bytes(MOCKUP)
     record_look(project)
     line = f"Search box — new `src/ui/SearchField.tsx` — mockup ![M]({outside})"
-    assert "image file in the repository" in refusal(project, visual_plan, line)
+    assert "a path from the repository root" in refusal(project, visual_plan, line)

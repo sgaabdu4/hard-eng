@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import re
 from pathlib import Path
 
 import gitlab_ship
@@ -66,7 +67,7 @@ def test_a_repointed_or_reformatted_old_complete_plan_is_no_active_plan(
 def test_a_colon_row_without_an_arrow_repoints_as_unchanged(
     completed_plan: str,
 ) -> None:
-    """A checkbox row that names its test after a colon, with no `→`, repoints like an arrow row; its other words stay strict."""
+    """A checkbox row that names its test after a colon, with no `→`, repoints like an arrow row; a name in the prose before the colon or after the proof repoints too (#987), and the other words stay strict."""
     from plan_tests import plan_text_unchanged
 
     colon = completed_plan.replace(
@@ -77,12 +78,52 @@ def test_a_colon_row_without_an_arrow_repoints_as_unchanged(
     edited = colon.replace("command exit:", "command result:")
     assert plan_text_unchanged(colon, edited) is False
     prose = colon.replace("exit: `", "exit of `tests/test_one.py::test_kept`: `")
-    assert plan_text_unchanged(prose, prose.replace("test_kept", "test_gone")) is False
+    assert plan_text_unchanged(prose, prose.replace("test_kept", "test_gone")) is True
+    assert plan_text_unchanged(prose, prose.replace("exit of", "result of")) is False
     later = colon.replace(
         "test_old`.", "test_old`. The job must run `tests/test_one.py::test_kept`."
     )
     assert plan_text_unchanged(later, later.replace("test_old", "test_new")) is True
-    assert plan_text_unchanged(later, later.replace("test_kept", "test_gone")) is False
+    assert plan_text_unchanged(later, later.replace("test_kept", "test_gone")) is True
+    assert plan_text_unchanged(later, later.replace("must run", "may run")) is False
+
+
+BACKTICK_ROW = (
+    "- [x] Old credentials fail after deletion. "
+    "`pkg/test/delete_test.dart::Auth is deleted last`"
+)
+TWO_REF_ROW = (
+    "- [x] Both stores drop the user. `pkg/test/store_test.dart::drops the row` "
+    "and `pkg/test/cache_test.dart::drops the entry`."
+)
+
+
+def test_a_backtick_row_without_an_arrow_or_colon_repoints_as_unchanged(
+    completed_plan: str,
+) -> None:
+    """#987: a row that names its tests in backticks after a sentence, with no `→` and no colon, repoints like an arrow row; its words stay strict, and only a Complete plan is read this way."""
+    from plan_tests import plan_text_unchanged
+
+    one = completed_plan.replace(ROW, BACKTICK_ROW)
+    repointed = one.replace("Auth is deleted last", "Auth goes last")
+    assert plan_text_unchanged(one, repointed) is True
+    assert (
+        plan_text_unchanged(one, one.replace("Old credentials", "Credentials")) is False
+    )
+    two = completed_plan.replace(ROW, TWO_REF_ROW)
+    both = two.replace("drops the row", "removes the row").replace(
+        "drops the entry", "removes the entry"
+    )
+    assert plan_text_unchanged(two, both) is True
+    assert plan_text_unchanged(two, both.replace("Both stores", "All stores")) is False
+    dropped = two.replace(" and `pkg/test/cache_test.dart::drops the entry`", "")
+    assert plan_text_unchanged(two, dropped) is False
+    assert plan_text_unchanged(two, two.replace("` and `", "` or `")) is False
+    for stage in ("Draft", "Ready"):
+        early = one.replace("Status: Complete", f"Status: {stage}")
+        assert (
+            plan_text_unchanged(early, early.replace("deleted last", "gone")) is False
+        )
 
 
 def test_repointing_an_old_plan_with_a_legacy_delivery_target_gives_the_untouched_result(
@@ -148,6 +189,21 @@ def test_a_pr_that_adds_or_edits_a_plan_still_names_it(
     assert plan_in(root, base, edited, files_of((NAME, "modified"))) == NAME
     assert plan_in(root, base, edited, files_of((NAME, "added"))) == NAME
     assert plan_in(root, base, "0" * 40, files_of((NAME, "modified"))) == NAME
+
+
+def test_a_pr_that_adds_one_plan_and_edits_another_names_the_added_plan(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root, old, base = repository(tmp_path, completed_plan)
+    (root / NAME).write_text(old.replace("Verify fixture", "Verify a changed fixture"))
+    (root / ACTIVE_NAME).parent.mkdir(parents=True)
+    (root / ACTIVE_NAME).write_text(completed_plan)
+    head = commit(root, "add one plan and edit another")
+    both = files_of((NAME, "modified"), (ACTIVE_NAME, "added"))
+    assert plan_in(root, base, head, both) == ACTIVE_NAME
+    assert plan_in(root, base, head, files_of((NAME, "modified"))) == NAME
+    two = files_of((NAME, "added"), (ACTIVE_NAME, "added"))
+    assert plan_in(root, base, head, two) == NAME
 
 
 def _historical_ui_plans(completed_plan: str) -> tuple[str, str, str]:
@@ -648,111 +704,112 @@ def test_pr_text_remote_fails_closed_when_compare_cannot_resolve_merge_base(
     assert "ux_reference says N/A" in capsys.readouterr().err
 
 
-def test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_has_prose(
+STRICT_WORD_ROWS = [
+    (
+        (
+            "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job "
+            "→ `tests/ci.py::test_old` (passes on Linux)."
+        ),
+        "smoke job",
+    ),
+    (
+        (
+            "- [x] Ruff settings fail → `tests/test_strict.py::test_ruff_old`; "
+            "gate flags for `tests/smoke.py::test_auth` → "
+            "`tests/test_setup.py::test_gate_old` (proved by `tests/test_setup.py::test_ok`)."
+        ),
+        "gate flags",
+    ),
+    (
+        (
+            "- [x] Ruff settings fail → `tests/test_strict.py::test_ruff_old`; "
+            "smoke job runs `tests/smoke.py::test_auth`; "
+            "gate flags → `tests/test_setup.py::test_gate_old`."
+        ),
+        "smoke job runs",
+    ),
+    (
+        (
+            "- [x] Check both → `tests/a.py::test_one` and `tests/b.py::test_two`; "
+            "`tests/smoke.py::test_auth` runs in smoke → `tests/c.py::test_three`."
+        ),
+        "runs in smoke",
+    ),
+    (
+        (
+            "- [x] Unknown commit refuses → `tests/a.py::test_one` refuses; "
+            "`tests/b.py::test_two` still refuses, unchanged."
+        ),
+        "still refuses",
+    ),
+    (
+        (
+            "- [x] Rule A → `tests/a.py::test_one`. "
+            "Proposal B → new `tests/b.py::test_two`."
+        ),
+        "Proposal B",
+    ),
+    ("- [x] Run `tests/smoke.py::test_auth` in src/ smoke job.", "smoke job"),
+    (
+        (
+            "- [x] Saved files keep their mode: `tests/a.py::test_mode`; "
+            "a second save stays blocked: `tests/b.py::test_retry`."
+        ),
+        "stays blocked",
+    ),
+    (
+        (
+            "- [x] Lists return every field. `tests/a.py::test_fields` passes. "
+            "The lookup keeps its index: `tests/a.py::test_index`."
+        ),
+        "keeps its index",
+    ),
+    (
+        "- [x] `tests/a.py::test_menu` passes on its fakes → it failed on 2 cases before.",
+        "on its fakes",
+    ),
+    (
+        (
+            "- [x] The user turns sync off → E2E "
+            "`tests/e2e/a.spec.ts::sync stays off at ${width}px`; "
+            "a report opens → `tests/e2e/b.spec.ts::opens a report`."
+        ),
+        "sync off",
+    ),
+    (
+        (
+            "- [x] A failed upload counts as a try (`tests/a.py::test_three_tries`, "
+            "and `tests/b.py::test_stop`) → the retries stop."
+        ),
+        "counts as a try",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("row", "words"), STRICT_WORD_ROWS, ids=[words for _, words in STRICT_WORD_ROWS]
+)
+def test_every_test_name_on_a_row_repoints_and_its_words_stay_strict(
+    completed_plan: str, row: str, words: str
+) -> None:
+    """#987: every name that the missing-test check reads may repoint, before or after an arrow, after a colon or in prose; a changed word outside the names is still a change."""
+    from plan_tests import plan_text_unchanged
+
+    base = completed_plan.replace(ROW, row)
+    for name in re.findall(r"::([^`]+)`", row):
+        repointed = base.replace(f"::{name}`", f"::{name} renamed`")
+        assert plan_text_unchanged(base, repointed) is True, name
+    assert plan_text_unchanged(base, base.replace(words, f"{words} too")) is False
+
+
+def test_an_edited_old_plan_with_a_name_before_its_arrow_is_still_the_changes_plan(
     tmp_path: Path,
     completed_plan: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Only test references after each clause's `→` arrow are normalized, even when a row has multiple clauses or trailing prose."""
-    from plan_tests import plan_text_unchanged
-
-    prose_row = (
-        "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job "
-        "→ `tests/ci.py::test_old` (passes on Linux)."
-    )
-    old_base = completed_plan.replace(ROW, prose_row)
-    repointed_after = old_base.replace("test_old", "test_new")
-    edited_before = old_base.replace("test_auth", "test_noop")
-    assert plan_text_unchanged(old_base, repointed_after) is True
-    assert plan_text_unchanged(old_base, edited_before) is False
-
-    multi_row = (
-        "- [x] Ruff settings fail → `tests/test_strict.py::test_ruff_old`; "
-        "gate flags for `tests/smoke.py::test_auth` → "
-        "`tests/test_setup.py::test_gate_old` (proved by `tests/test_setup.py::test_ok`)."
-    )
-    multi_base = completed_plan.replace(ROW, multi_row)
-    assert (
-        plan_text_unchanged(
-            multi_base, multi_base.replace("test_ruff_old", "test_ruff_new")
-        )
-        is True
-    )
-    assert (
-        plan_text_unchanged(
-            multi_base, multi_base.replace("test_gate_old", "test_gate_new")
-        )
-        is True
-    )
-    assert (
-        plan_text_unchanged(multi_base, multi_base.replace("test_auth", "test_noop"))
-        is False
-    )
-
-    middle_req = (
-        "- [x] Ruff settings fail → `tests/test_strict.py::test_ruff_old`; "
-        "smoke job runs `tests/smoke.py::test_auth`; "
-        "gate flags → `tests/test_setup.py::test_gate_old`."
-    )
-    middle_base = completed_plan.replace(ROW, middle_req)
-    assert (
-        plan_text_unchanged(middle_base, middle_base.replace("test_auth", "test_noop"))
-        is False
-    )
-    assert (
-        plan_text_unchanged(
-            middle_base, middle_base.replace("test_ruff_old", "test_ruff_new")
-        )
-        is True
-    )
-
-    and_refs = (
-        "- [x] Check both → `tests/a.py::test_one` and `tests/b.py::test_two`; "
-        "`tests/smoke.py::test_auth` runs in smoke → `tests/c.py::test_three`."
-    )
-    and_base = completed_plan.replace(ROW, and_refs)
-    assert (
-        plan_text_unchanged(and_base, and_base.replace("test_two", "test_two_new"))
-        is True
-    )
-    assert (
-        plan_text_unchanged(and_base, and_base.replace("test_auth", "test_noop"))
-        is False
-    )
-
-    single_arrow_semi_prose = (
-        "- [x] Unknown commit refuses → `tests/a.py::test_one` refuses; "
-        "`tests/b.py::test_two` still refuses, unchanged."
-    )
-    semi_prose_base = completed_plan.replace(ROW, single_arrow_semi_prose)
-    assert (
-        plan_text_unchanged(
-            semi_prose_base, semi_prose_base.replace("test_two", "test_two_new")
-        )
-        is True
-    )
-
-    period_multi = (
-        "- [x] Rule A → `tests/a.py::test_one`. "
-        "Proposal B → new `tests/b.py::test_two`."
-    )
-    period_base = completed_plan.replace(ROW, period_multi)
-    assert (
-        plan_text_unchanged(
-            period_base, period_base.replace("test_one", "test_one_new")
-        )
-        is True
-    )
-
-    no_arrow = completed_plan.replace(
-        ROW, "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job."
-    )
-    assert (
-        plan_text_unchanged(no_arrow, no_arrow.replace("test_auth", "test_noop"))
-        is False
-    )
-
+    old_base = completed_plan.replace(ROW, STRICT_WORD_ROWS[0][0])
+    edited_before = old_base.replace("smoke job", "nightly job")
     _, _, active_ui = _historical_ui_plans(completed_plan)
     files: list[dict[str, object]] = [
         VISIBLE_FILE,

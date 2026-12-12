@@ -416,6 +416,11 @@ def test_a_branch_that_edits_the_open_plan_is_judged_by_it(
         ),
         (
             "Retro: None — fixture command, no check failed.",
+            "Retro: None — no test or N/A reason was missing.",
+            None,
+        ),
+        (
+            "Retro: None — fixture command, no check failed.",
             "Retro: Fixed in `tests/test_gone.py::test_gone`.",
             "tests that do not exist: tests/test_gone.py::test_gone",
         ),
@@ -464,7 +469,7 @@ def test_a_retro_or_same_cause_line_needs_a_reason_and_real_tests(
 def test_the_missing_reason_refusal_names_its_line(
     repository: Path, completed_plan: str
 ) -> None:
-    line = "Evidence: The test asserts the exit, N/A for the rest of this long line"
+    line = "Evidence: The test asserts the exit; N/A for the rest of this long line"
     (repository / "PLAN.md").write_text(
         completed_plan.replace(
             "Evidence: The test asserts the observed command exit; this is fixture data.",

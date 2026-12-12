@@ -235,6 +235,95 @@ def test_a_repoint_with_another_change_is_still_judged_as_a_changed_plan(
         change_size.judged_stage(root, base, None)
 
 
+DART_TESTS = "test('Auth is deleted last', () {});\ntest('Auth goes last', () {});\n"
+
+
+@pytest.mark.parametrize(
+    ("row", "name", "expected"),
+    [
+        (
+            "- [x] Old credentials fail after deletion. `pkg/test/delete_test.dart::{}`",
+            "Auth goes last",
+            None,
+        ),
+        (
+            "- [x] Old credentials fail after deletion. `pkg/test/delete_test.dart::{}`",
+            "Auth is missing",
+            "acceptance names tests that do not exist",
+        ),
+        (
+            "- [x] Run `pkg/test/delete_test.dart::{}` in the smoke job.",
+            "Auth is missing",
+            "acceptance names tests that do not exist",
+        ),
+        (
+            "- [x] `pkg/test/delete_test.dart::{}` passes → it failed before.",
+            "Auth is missing",
+            "acceptance names tests that do not exist",
+        ),
+        (
+            (
+                "- [x] Keys stay: `pkg/test/delete_test.dart::Auth goes last`; "
+                "old keys fail: `pkg/test/delete_test.dart::{}`."
+            ),
+            "Auth goes last",
+            None,
+        ),
+        (
+            (
+                "- [x] Keys stay: `pkg/test/delete_test.dart::Auth goes last`; "
+                "old keys fail: `pkg/test/delete_test.dart::{}`."
+            ),
+            "Auth is missing",
+            "acceptance names tests that do not exist",
+        ),
+        (
+            (
+                "- [x] Both stores drop the user. "
+                "`pkg/test/delete_test.dart::Auth goes last` "
+                "and `pkg/test/delete_test.dart::{}`."
+            ),
+            "Auth is missing",
+            "acceptance names tests that do not exist",
+        ),
+    ],
+    ids=[
+        "exists",
+        "missing",
+        "missing_inside_prose",
+        "missing_before_an_arrow",
+        "exists_in_a_later_colon_run",
+        "missing_in_a_later_colon_run",
+        "missing_in_a_two_name_row",
+    ],
+)
+def test_a_repoint_on_any_row_form_checks_the_new_name(
+    tmp_path: Path, completed_plan: str, row: str, name: str, expected: str | None
+) -> None:
+    """#987: the repoint gives the untouched result only when the new name exists."""
+    root = tmp_path / "project"
+    old = plan_from_before_newer_fields(
+        completed_plan.replace(
+            "- [x] Observe the configured command exit → N/A — fixture plan has no product test.",
+            row.format("Auth is deleted last"),
+        )
+    )
+    finished_before_the_update(root, old)
+    (root / "pkg/test").mkdir(parents=True)
+    (root / "pkg/test/delete_test.dart").write_text(DART_TESTS)
+    dated(root, 3, "add test")
+    base = git(root, "rev-parse", "HEAD")
+    untouched = change_size.judged_stage(root, base, None)
+
+    (root / OLD_NAME).write_text(old.replace("Auth is deleted last", name))
+
+    if expected is None:
+        assert change_size.judged_stage(root, base, None) == untouched
+    else:
+        with pytest.raises(ValueError, match=expected):
+            change_size.judged_stage(root, base, None)
+
+
 @pytest.mark.parametrize("form", ["no ux_reference section", "a bare N/A"])
 def test_repointing_an_old_plan_of_an_old_form_gives_the_untouched_result(
     tmp_path: Path, completed_plan: str, form: str
