@@ -54,3 +54,6 @@ def test_an_emphasised_mark_that_answers_a_field_still_needs_its_reason(
     plan.write_text(plan_document().replace("Blockers: None\n", f"Notes: {mark}\n"))
     with pytest.raises(ValueError, match="N/A needs an inline reason"):
         plans.validate_plan(plan)
+    answered = f"Blockers: None\nNotes: {mark} — no rollout\n"
+    plan.write_text(plan_document().replace("Blockers: None\n", answered))
+    plans.validate_plan(plan)

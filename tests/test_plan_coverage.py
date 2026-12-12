@@ -400,6 +400,11 @@ def test_a_semicolon_inside_brackets_or_quotes_does_not_split_a_source(
     split = linked.replace("price sheet, read in full", "price sheet; read in full")
     with pytest.raises(ValueError, match="'price sheet' is not read in full"):
         stage(tmp_path, ready(with_part(bare, split)))
+    inches = PART.replace("call of 3 March", "call about a 27” display").replace(
+        "price sheet, read in full", "price sheet"
+    )
+    with pytest.raises(ValueError, match=r"'price sheet\.' is not read in full"):
+        stage(tmp_path, ready(with_part(bare, inches)))
 
 
 def test_a_draft_plan_checked_for_ready_names_every_ready_error(
