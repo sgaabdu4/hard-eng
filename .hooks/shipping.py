@@ -81,15 +81,6 @@ class NotOpen(ShippingError):
         self.pull = pull
 
 
-def require_checkout(pull: _PullRequest, noun: str, branch: str, head: str) -> None:
-    if pull.state != "open" or pull.draft:
-        raise NotOpen(noun, pull)
-    if branch != pull.head_ref:
-        raise ShippingError(f"ship from the {noun} branch: git switch {pull.head_ref}")
-    if head != pull.head_sha:
-        raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
-
-
 _CONFIG_KEYS = {
     "base",
     "checks",
@@ -878,6 +869,7 @@ def _ready_state(
     identity: tuple[str, str, int],
 ) -> bool:
     """Verify the open PR; True when only an author-unsatisfiable review blocks it."""
+    from ship_actions import require_checkout
     from ship_record import route
     from ship_scope import ready_threads_and_text, run_parallel_when
 

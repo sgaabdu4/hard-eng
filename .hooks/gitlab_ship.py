@@ -49,7 +49,6 @@ from shipping import (
     load_policy,
     newest_run,
     raise_first,
-    require_checkout,
 )
 
 GITLAB_PENDING_STATUSES = frozenset(
@@ -620,6 +619,8 @@ def _gitlab_ready_state(
     project: str,
     iid: int,
 ) -> list[dict[str, JsonValue]] | None:
+    from ship_actions import require_checkout
+
     require_checkout(pull, "MR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
