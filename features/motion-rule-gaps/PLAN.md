@@ -1,6 +1,6 @@
 # Motion rule gaps: a variable duration needs a video, spinner keyframes do not
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -22,7 +22,7 @@ Deliverables: None
 
 Owners: `.hooks/ui_drag.py` (`MOTION`, `_spinner`, `_without_spinners`, `motion_files`), called by `.hooks/ship_evidence.py::motion_problem`.
 Same cause: both faults sit in the one motion pattern owner, `ui_drag.py`. Searched it for every duration and spinner test: the `animation:` shorthand needed a number duration, `animation-duration` had no pattern, and the spinner rule covered `animation:` values and Tailwind classes but not `@keyframes`; no other file holds a motion pattern. The Stop check refused this plan once for a source entry without "read in full", and the review then found that two sources need a second reader; the one source is the coordinator's message, and #1202 is only named as the parent issue.
-Single source: spinner names have one home, `_spinner_name` in `ui_drag.py`, used for both `animation:` values and `@keyframes`.
+Single source: spinner names live in `ui_drag.py`: `SPINNER_NAMES` for `animation:` values and `SPINNER_FRAMES` for `@keyframes` names.
 
 ## Decisions + authorization
 
@@ -35,9 +35,9 @@ Decision: a CSS variable counts as a duration in an `animation:` value (spaces i
 
 ## Acceptance + steps
 
-- [ ] Logic: An animation timed by a CSS variable needs a video → `tests/test_ui_drag.py::test_a_motion_line_needs_a_recording`
-- [ ] Logic: Spinner keyframes need no video → `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording`
-- [ ] Logic: No added hook work → N/A — measured, not tested: `hook_work.py` gives one verdict line per hook entry, each "counts head <= base: yes"
+- [x] Logic: An animation timed by a CSS variable needs a video → `tests/test_ui_drag.py::test_a_motion_line_needs_a_recording`
+- [x] Logic: Spinner keyframes need no video → `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording`
+- [x] Logic: No added hook work → N/A — measured, not tested: `hook_work.py` gives one verdict line per hook entry, each "counts head <= base: yes"
 
 ## Baseline + execution
 
@@ -47,21 +47,22 @@ Execution: one builder (this session) on fix/motion-rule-gaps.
 
 ## Risks + recovery
 
-A broader motion pattern asks more PRs for a video → the variable form needs `var(--` in an `animation:` value or an `animation-duration:` line, both real motion.
+A broader motion pattern asks more PRs for a video → the variable form needs `var(--` in an `animation:` value or in an `animation-duration:` list, both real motion.
 
 Review declined: .hooks/ui_drag.py:364 an `animation:` value split over several added lines, with each variable on its own line, passes :: every motion pattern reads one added line, as every HE-UI-SOURCE check does; one-line declarations are the form in the fixtures and the replay of 1,839 UI commits. Stated limit.
+
 ## ux_reference
 
 N/A — no screen changes; a ship refusal only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On develop `c6239c58c` the first four cases fail (`gaps-red1.log` in the scratch log folder), so both faults are real; the review's eight further cases fail on the first fix (`gaps-red2.log`). At `8faf3b79d`: the drag, probe and ship UI evidence tests, 176 passed; ruff, ruff format and pyrefly on the changed files and Semgrep `performance.yaml` on `.hooks/ui_drag.py` give 0 findings. Hook work on an installed project over `c6239c58c`: counts head <= base: yes for pre-push, session and guard, with equal regex compiles; the stop hook had nothing to check. Reviews: at `6991a46cf` 7 findings, 5 fixed with a red test each, 1 declined (line in Risks + recovery), 1 the plan's second source (now one source); clean at `8faf3b79d`.
 E2E: N/A — no user journey; the rule runs as a Python function on patch text.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) Escaped bug, both faults passed #1230's gates; the gate that should catch them is `tests/test_ui_drag.py`, whose motion cases held only written times and `animation:` spinner values → the new cases there fail on develop `c6239c58c` and pass now. (2) Procedure, a plan commit during the review moved HEAD and voided the run → step: no commits while a review runs; this round kept to it.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
