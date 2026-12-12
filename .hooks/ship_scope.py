@@ -348,7 +348,7 @@ def plan_in(
 ) -> str | None:
     """The one plan that the PR adds, else the first plan that it adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
     from change_size import held_text
-    from plan_tests import plan_item_unchanged
+    from plan_tests import plan_item_unchanged, plan_text_unchanged
     from plans import is_plan_path
 
     def _read_before(old_name: str) -> str | None:
@@ -361,7 +361,23 @@ def plan_in(
         if item.get("status") != "removed"
         and is_plan_path(Path(cast(str, item["filename"])))
     ]
+    edited = [name for name, item in listed if item.get("status") == "modified"]
     added = [name for name, item in listed if item.get("status") == "added"]
+    if base_sha and edited and added:
+        sources = [held_text(root, base_sha, name) for name in edited]
+
+        def _carried(name: str) -> bool:
+            after = held_text(root, head_sha, name)
+            return after is not None and any(
+                plan_text_unchanged(before, after) for before in sources
+            )
+
+        added = [name for name in added if not _carried(name)]
+        listed = [
+            (name, item)
+            for name, item in listed
+            if item.get("status") != "added" or name in added
+        ]
     if len(added) == 1:
         return added[0]
     for name, item in listed:
