@@ -132,9 +132,9 @@ def keep_hosted_sandbox(
         fcntl.flock(handle, fcntl.LOCK_EX)
         if not needed():
             return False
-        import browser
+        from browser_engine import root_step
 
-        run(browser.root_step())
+        run(root_step())
     return True
 
 
