@@ -26,8 +26,24 @@ def tool_error(path: Path, directory: Path) -> str:
         report = json.loads(path.read_text())
         if report["error"] is True and isinstance(report["message"], str):
             return one_line(report["message"])
-    shown = path.relative_to(directory) if path.is_relative_to(directory) else path
-    return f"the tool wrote its output to {shown.as_posix()}"
+    return f"the tool wrote its output to {report_name(path, directory)}"
+
+
+def report_name(path: Path, directory: Path) -> str:
+    return (
+        path.relative_to(directory) if path.is_relative_to(directory) else path
+    ).as_posix()
+
+
+def read_error(path: Path, directory: Path) -> str:
+    """Why a failed scan's report gives no finding line: it cannot be read, or its JSON is cut short; empty when it reads."""
+    try:
+        text = path.read_text()
+        if text.lstrip()[:1] in ("{", "["):
+            json.loads(text)
+    except (OSError, ValueError) as error:
+        return f"its report {report_name(path, directory)} could not be read: {one_line(error)}"
+    return ""
 
 
 def semgrep_findings(path: Path) -> list[str]:
