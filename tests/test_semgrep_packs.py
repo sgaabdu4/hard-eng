@@ -6,6 +6,8 @@ import io
 import json
 import tarfile
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import gate_cache
@@ -218,3 +220,39 @@ def test_setup_installs_the_pin_file_with_each_template_pack() -> None:
     assert semgrep_packs.PINS.relative_to(SOURCE).as_posix() in scaffold_files(SOURCE)
     packs = semgrep_packs.pins()["packs"]
     assert {"p/python", "p/javascript", "p/typescript", "p/react"} <= set(packs)
+
+
+def test_parallel_scans_on_a_cold_runner_fetch_once(
+    tmp_path: Path, pinned: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sibling packages run their security gates at once; the second waits for the first build."""
+    fetch = semgrep_packs.archive
+
+    def slow(repository: str, commit: str) -> bytes:
+        time.sleep(0.3)
+        return fetch(repository, commit)
+
+    monkeypatch.setattr(semgrep_packs, "archive", slow)
+    with ThreadPoolExecutor(2) as pool:
+        commands = list(pool.map(lambda _: scanned(tmp_path, SCAN), range(2)))
+    assert commands[0] == commands[1]
+    assert pinned == ["semgrep/semgrep-rules@0123"]
+
+
+def test_a_pin_changed_at_the_same_commit_fetches_once(
+    tmp_path: Path, pinned: list[str]
+) -> None:
+    scanned(tmp_path, SCAN)
+    pins = json.loads(semgrep_packs.PINS.read_text())
+    rules = built_rules()[:1]
+    pins["packs"]["p/python"] = {
+        "sha256": hashlib.sha256(
+            json.dumps(rules, sort_keys=True).encode()
+        ).hexdigest(),
+        "rules": IDS[:1],
+    }
+    semgrep_packs.PINS.write_text(json.dumps(pins))
+    scanned(tmp_path, SCAN)
+    command = scanned(tmp_path, SCAN)
+    assert json.loads(config_of(command).read_text())["rules"] == rules
+    assert len(pinned) == 2
