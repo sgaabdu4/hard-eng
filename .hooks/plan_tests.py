@@ -94,7 +94,6 @@ RUST_TEST = (
 
 
 RUNNER_GROUP_MARKS = (" > ", " › ")
-TITLE_CALLS = {"it", "test", "it.concurrent", "test.concurrent"}
 
 
 def names_tests(path: PurePosixPath) -> bool:
@@ -106,39 +105,46 @@ def _quoted(name: str) -> str:
     return rf"[\"'`]{re.escape(name)}[\"'`]"
 
 
-def _group_path_found(text: str, name: str) -> bool:
-    """A runner's `group > test` name: each part quoted in the file, in that order."""
+TEMPLATE_SUFFIXES = {
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".dart",
+}
+
+
+def _template_end(text: str, name: str, at: int) -> int | None:
+    """Where the one template title of a test call that `name` fits ends; a group path fits no whole template."""
+    if "${" not in text or any(mark in name for mark in RUNNER_GROUP_MARKS):
+        return None
+    from template_names import template_end
+
+    return template_end(text, name, at)
+
+
+def _group_path_found(text: str, name: str, file: Path) -> bool:
+    """A runner's `group > test` name: each part quoted in the file, in that order; the last part may be the one template that fits it."""
     if not any(mark in name for mark in RUNNER_GROUP_MARKS):
         return False
     at = 0
-    for part in name.replace(RUNNER_GROUP_MARKS[1], RUNNER_GROUP_MARKS[0]).split(
+    parts = name.replace(RUNNER_GROUP_MARKS[1], RUNNER_GROUP_MARKS[0]).split(
         RUNNER_GROUP_MARKS[0]
-    ):
+    )
+    for part in parts[:-1]:
         if not (found := re.compile(_quoted(part)).search(text, at)):
             return False
         at = found.end()
-    return True
-
-
-def _one_template_fits(text: str, name: str) -> bool:
-    fits = set()
-    pieces = text.split("`")
-    for before, template in zip(pieces[::2], pieces[1::2], strict=False):
-        words = before.rstrip().removesuffix("(").split()
-        call = words[-1].lstrip("{(;,") if words else ""
-        if not before.rstrip().endswith("(") or call not in TITLE_CALLS:
-            continue
-        if "${" not in template or "\n" in template:
-            continue
-        parts: list[str] = []
-        rest = template
-        while "${" in rest:
-            head, _, rest = rest.partition("${")
-            parts.append(head)
-            rest = rest.partition("}")[2]
-        if re.fullmatch(".*".join(map(re.escape, [*parts, rest])), name):
-            fits.add(template)
-    return len(fits) == 1
+    leaf = parts[-1]
+    if re.compile(_quoted(leaf)).search(text, at):
+        return True
+    return (
+        file.suffix in TEMPLATE_SUFFIXES and _template_end(text, leaf, at) is not None
+    )
 
 
 def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
@@ -164,7 +170,10 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
         )
         if not re.search(definition, text) and not (
             definition is quoted
-            and (_group_path_found(text, name) or _one_template_fits(text, name))
+            and (
+                _group_path_found(text, name, file)
+                or (file.suffix in TEMPLATE_SUFFIXES and _template_end(text, name, 0))
+            )
         ):
             missing.append(f"{path}::{name}")
     return missing
