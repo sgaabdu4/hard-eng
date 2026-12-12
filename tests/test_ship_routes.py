@@ -10,7 +10,7 @@ import push_text
 import pytest
 import ship_status
 import shipping
-from conftest import commit, default_policy, git
+from conftest import commit, default_policy, git, record_challenge
 from gate_config import JsonValue
 from test_push_check import project
 from test_shipping import (
@@ -301,7 +301,14 @@ def test_the_delivered_stage_needs_no_plan_for_a_merged_join_but_asks_for_one_ot
 
 @pytest.mark.parametrize(
     "join",
-    ["clean", "fast forward", "edited merge", "own commit", "resolved conflict"],
+    [
+        "clean",
+        "fast forward",
+        "findings record",
+        "edited merge",
+        "own commit",
+        "resolved conflict",
+    ],
 )
 def test_a_clean_join_of_the_default_branch_needs_no_review(
     tmp_path: Path, completed_plan: str, join: str
@@ -342,7 +349,10 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
     policy = default_policy()
     policy["base"] = "develop"
     target = "refs/heads/join/main"
-    if join in ("clean", "fast forward"):
+    if join == "findings record":
+        found = "app.py:1 leaks a handle\nVERDICT: findings\n"
+        record_challenge(root, head, develop, "findings", found)
+    if join in ("clean", "fast forward", "findings record"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
         assert challenge.shipping_note(root, head) is None
         assert ship_status.reviewed(root, head)
