@@ -93,6 +93,7 @@ WEB_WRAPPER = re.compile(
 )
 DART_WRAPPER = re.compile(r"\b(?:Skeletonizer|Shimmer(?:\.\w+)?)\s*\(")
 DEFINITION_PREFIX = frozenset(("export", "default", "async"))
+IMPORT_ALIAS = re.compile(r"\b([A-Z][\w$]*)\s+as\s+([A-Z][\w$]*)\b")
 WEB_DEFINITION = re.compile(r"\b(?:function|class|const|let)\s+([A-Z][\w$]*)")
 WEB_EXPORT = re.compile(
     r"\bexport\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let)\s+([A-Z][\w$]*)"
@@ -456,16 +457,10 @@ class Parts:
 
     def __init__(self, texts: dict[str, str], names: list[str]) -> None:
         self.texts = texts
-        self.bare_text: dict[str, str] = {}
         self.owner: dict[str, str] = {}
         for name in names:
             for _, part in definitions(name, texts[name], every=False):
                 self.owner.setdefault(part, name)
-
-    def bare(self, name: str) -> str:
-        if name not in self.bare_text:
-            self.bare_text[name] = without_strings(self.texts[name])
-        return self.bare_text[name]
 
     def part_text(self, name: str, part: str) -> str:
         """From the part's definition to the next definition in its file."""
@@ -487,8 +482,16 @@ class Parts:
             return True
         if not depth:
             return False
-        local = {part for _, part in definitions(name, self.texts[name], every=True)}
-        for part in set(NAME.findall(without_strings(body))):
+        text = self.texts[name]
+        local = {part for _, part in definitions(name, text, every=True)}
+        imported = {
+            alias: original
+            for original, alias in (
+                IMPORT_ALIAS.findall(text) if " as " in text else []
+            )
+        }
+        for shown in set(NAME.findall(without_strings(body))):
+            part = imported.get(shown, shown)
             owner = name if part in local else self.owner.get(part)
             if owner and self.skeleton(self.part_text(owner, part), owner, depth - 1):
                 return True
@@ -520,8 +523,9 @@ def file_findings(name: str, parts: Parts) -> list[str]:
     if not route_fallback and not QUICK.search(code):
         return []
     found = text_findings(name, blanked(code)) if TEXT_QUICK.search(code) else []
+    bare = without_strings(code)
     if route_fallback or name.endswith(SCRIPT_SUFFIXES):
-        branches = script_branches(name, code, parts.bare(name))
+        branches = script_branches(name, code, bare)
     else:
         branches = markup_branches(name, code)
     frame = DART_FRAME if name.endswith(".dart") else WEB_FRAME
@@ -533,7 +537,7 @@ def file_findings(name: str, parts: Parts) -> list[str]:
             found.append(
                 f"{name}:{line}: a loading branch that hides the static frame; {FRAME_STEP}"
             )
-    return found + frame_findings(name, code, parts.bare(name))
+    return found + frame_findings(name, code, bare)
 
 
 def loading_findings(
