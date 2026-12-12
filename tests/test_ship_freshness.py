@@ -202,11 +202,16 @@ def test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step(
 
 
 def base_answers(
-    base_conclusion: str, *more: dict[str, str], into: str = "main"
+    base_conclusion: str,
+    *more: dict[str, str],
+    into: str = "main",
+    task: str = "main",
 ) -> Mock:
-    """The update PR into `into` fails `ci`, with the `more` checks beside it; the base tip's `ci` run, on the second page of runs, ends with `base_conclusion`."""
+    """The update PR into `into` fails `ci`, with the `more` checks beside it; the task PR targets `task`; the base tip's `ci` run, on the second page of runs, ends with `base_conclusion`."""
 
     def answer(_root: Path, *args: str) -> str:
+        if args[:2] == ("pr", "view"):
+            return json.dumps({"baseRefName": task})
         if args[0] == "api":
             run = {"name": "ci", "status": "completed", "conclusion": base_conclusion}
             other = {"name": "lint", "status": "completed", "conclusion": "success"}
@@ -225,10 +230,8 @@ REFUSALS: dict[str, Callable[[pytest.MonkeyPatch], Mock]] = {
     "the update PR targets another base": lambda monkeypatch: base_answers(
         "failure", into="old"
     ),
-    "the task PR targets another base": lambda monkeypatch: (
-        monkeypatch.setattr(update_pr, "update_base", Mock(return_value="develop"))
-        or monkeypatch.setattr(update_pr, "fetch_base", Mock(return_value="c" * 40))
-        or base_answers("failure", into="develop")
+    "the task PR targets another base": lambda monkeypatch: base_answers(
+        "failure", task="release"
     ),
     "a required check is skipped": lambda monkeypatch: (
         monkeypatch.setattr(
