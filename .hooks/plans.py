@@ -28,7 +28,7 @@ SURFACE_FIELD = re.compile(r"(?m)^Surface:")
 UX_REFERENCE = ".agents/skills/he-plan/references/ux.md"
 NOT_APPLICABLE_WITH_TEXT = re.compile(r"N/A — \S.+")
 TEST_FILE_SUFFIX = re.compile(r"\.(?:test|spec)\.|_test\.(?:py|dart|[mc]?[jt]sx?)$")
-NOT_APPLICABLE_REASON_SEPARATOR = re.compile(r"[`*_]*\s+—\s+\S")
+NOT_APPLICABLE_REASON_SEPARATOR = re.compile(r"\s+—\s+\S")
 SECTION_HEADING = re.compile(r"(?m)^## +([^\n]+)\n")
 DOCUMENT_SECTION = re.compile(r"(?m)^##[ \t]+([^\n]+)\n")
 NOT_APPLICABLE_WITH_REASON = re.compile(r"N/A — [^\n]+")
@@ -204,12 +204,15 @@ def evidence_field(content: str, name: str) -> str:
     return value
 
 
-def _answers(line: str, start: int, end: int) -> bool:
-    head = line[:start].rstrip(" `*_")
+def _answers(line: str, marker: re.Match[str]) -> bool:
+    head = line[: marker.start()].rstrip(" `*_")
+    after = line[marker.end() :].lstrip("`*_")
     bare = head.lstrip(" -*+")
+    if NOT_APPLICABLE_REASON_SEPARATOR.match(after):
+        return False
     if not bare or bare[0] + bare[-1] == "[]" or head.endswith((":", ";", "|", "→")):
         return True
-    return head.endswith("->") or line[end:].strip(" `*_") in {"", ".", "!", "?"}
+    return head.endswith("->") or after.strip(" `*_") in {"", ".", "!", "?"}
 
 
 def _parse_sections(
@@ -229,11 +232,7 @@ def _parse_sections(
     bare = [
         f"line {number}: {line.strip()[:60]}"
         for number, line in enumerate(content.splitlines(), 1)
-        if any(
-            not NOT_APPLICABLE_REASON_SEPARATOR.match(line[marker.end() :])
-            and _answers(line, marker.start(), marker.end())
-            for marker in NOT_APPLICABLE_WORD.finditer(line)
-        )
+        if any(_answers(line, m) for m in NOT_APPLICABLE_WORD.finditer(line))
     ]
     if bare:
         errors.append(
