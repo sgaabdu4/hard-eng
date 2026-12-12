@@ -43,7 +43,7 @@ REGRESSION_FORM = (
     "that starts `- [ ] Regression:` and names, each in backticks, the test as "
     "`<test path>::<test>` and each file that the fix changes"
 )
-Regression = tuple[tuple[str, str], list[str]]
+Regression = tuple[tuple[str, str], frozenset[str]]
 
 
 @dataclass
@@ -474,11 +474,11 @@ def regressions(sections: dict[str, str]) -> list[Regression] | None:
         if not rest.strip().startswith("Regression:"):
             continue
         tests = line_references(rest)
-        files = [
+        files = frozenset(
             word
             for word in rest.split("`")[1::2]
             if "::" not in word and ("/" in word or "." in word)
-        ]
+        )
         found += [(test, files) for test in tests]
     return found
 
@@ -506,7 +506,7 @@ def _judged(
 
 
 def _late_regression(
-    branch: Branch, plan: str, test: tuple[str, str], files: set[str]
+    branch: Branch, plan: str, test: tuple[str, str], files: frozenset[str]
 ) -> str | None:
     path, name = test
     fixed = next(
@@ -529,7 +529,7 @@ def _late_regression(
 
 def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list[str]:
     """A plan whose branch writes its Same cause line names a Regression test, which lands before the first commit that changes a file the row names."""
-    problems = []
+    problems: list[str] = []
     for plan, rows in fixes.items():
         if not any(
             line.startswith("Same cause:")
@@ -548,7 +548,7 @@ def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list
         problems += [
             problem
             for test, files in rows
-            if (problem := _late_regression(branch, plan, test, set(files)))
+            if (problem := _late_regression(branch, plan, test, files))
         ]
     return problems
 
