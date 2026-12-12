@@ -589,11 +589,9 @@ def shoot_page(
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
     from browser_notes import pointer_held, session_actions
     from ui_measure import write_record
-    from ui_shell import wait_for_app
 
     folder = output_folder(root)
     require_readable_document(tool, folder, session)
-    wait_for_app(tool, folder, session, width)
     if not pointer_held(folder, session):
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
     from ui_scale import design_scale
@@ -668,6 +666,7 @@ def capture_page(
         return capture_stepped_page(tool, root, args, width), "", ""
     import ui_load_frames as load
     from browser_notes import pointer_file
+    from ui_shell import wait_for_app
 
     folder = output_folder(root)
     step, measure = tool_steps(tool, root, args)
@@ -679,6 +678,7 @@ def capture_page(
     if args.state:
         refuse_sign_in_page(root, args, landed, width)
     if limited:
+        wait_for_app(tool, folder, args.session, width, wait=False)
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
             "its record marks it",
@@ -842,6 +842,9 @@ def measure(root: Path, argv: list[str]) -> int:
     width = int(
         json.loads(require(run_tool(tool, folder, args.session, "eval", "innerWidth")))
     )
+    from ui_shell import wait_for_app
+
+    wait_for_app(tool, folder, args.session, width)
     image = shoot_page(tool, root, args.session, args.ring, args.name, width)
     print(image)
     line, found = page_line(args.name, [image])

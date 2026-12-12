@@ -8,32 +8,24 @@ EARLY_SHELL = "[data-early-shell]"
 BLANK_ENTRY = (
     "HE-UI-SOURCE: this HTML entry shows nothing before the app's code runs, so each route without its "
     "own prerendered page is a blank screen until then; put the static frame (header, navigation, page "
-    "title) in the body as a build-time shell, picked by an inline script for a signed-in role, and mark "
-    "it with `data-early-shell`, which the app removes when it takes over"
+    "title) in the body as a build-time shell, and mark it with `data-early-shell`, which the app removes "
+    "when it takes over"
 )
+COMMENT = re.compile(r"<!--(?!\s*(?:ssr-outlet|app-html)\s*-->).*?-->", re.DOTALL)
 APP_SCRIPT = re.compile(
     r"<script\b[^>]*\btype\s*=\s*[\"']?module\b|<script\b[^>]*\bsrc\s*=\s*[\"']?[^\"'>]*flutter(?:_bootstrap)?\.js",
     re.IGNORECASE,
 )
 BODY = re.compile(r"<body\b[^>]*>(.*?)(?:</body>|$)", re.IGNORECASE | re.DOTALL)
 HIDDEN = re.compile(
-    r"<(script|noscript|style|template)\b.*?</\1\s*>|<!--(?!\s*(?:ssr-outlet|app-html)\s*-->).*?-->",
+    r"<(script|noscript|style|template)\b.*?</\1\s*>"
+    r"|<([\w-]+)\b[^>]*\shidden(?=[\s=>/])[^>]*>.*?</\2\s*>"
+    r"|<input\b[^>]*\btype\s*=\s*[\"']?hidden\b[^>]*>",
     re.IGNORECASE | re.DOTALL,
 )
-EMPTY_TAG = re.compile(r"<(\w+)\b[^>]*>\s*</\1\s*>", re.DOTALL)
+EMPTY_TAG = re.compile(r"<([\w-]+)\b[^>]*>\s*</\1\s*>", re.DOTALL)
 SKIPPED_FOLDERS = frozenset(
-    {
-        "public",
-        "static",
-        "dist",
-        "build",
-        "out",
-        ".output",
-        "node_modules",
-        "test",
-        "tests",
-        "fixtures",
-    }
+    {"public", "dist", "build", "out", ".output", "node_modules"}
 )
 PRERENDER_TOOLS = frozenset(
     {
@@ -53,38 +45,40 @@ return document.querySelector(MARK_JSON) !== null;
 
 
 def prerendered(texts: dict[str, str], folder: PurePosixPath) -> bool:
-    """Whether the package of this folder, or one above it, depends on a known prerender tool."""
+    """Whether the package that owns this folder (its nearest `package.json`) depends on a known prerender tool."""
     for place in (folder, *folder.parents):
+        if (text := texts.get(str(place / "package.json"))) is None:
+            continue
         try:
-            manifest = json.loads(texts.get(str(place / "package.json"), "{}"))
+            manifest = json.loads(text)
         except ValueError:
-            continue
-        if not isinstance(manifest, dict):
-            continue
+            return False
         names = {
             name
             for key in ("dependencies", "devDependencies")
-            if isinstance(manifest.get(key), dict)
+            if isinstance(manifest, dict) and isinstance(manifest.get(key), dict)
             for name in manifest[key]
         }
-        if names & PRERENDER_TOOLS:
-            return True
+        return bool(names & PRERENDER_TOOLS)
     return False
 
 
 def shell_findings(texts: dict[str, str]) -> list[str]:
-    """One finding for each HTML entry of an app whose body, without scripts, styles, templates and comments, shows no text and no element but empty ones; a server outlet comment counts as content."""
+    """One finding for each HTML entry of an app whose body, without scripts, styles, templates, comments and hidden markup, shows no text and no element but empty ones; a server outlet comment counts as content."""
+    from plans import _is_test as is_test_path
+
     found: list[str] = []
     for name, text in texts.items():
         path = PurePosixPath(name)
         if (
             path.suffix != ".html"
             or SKIPPED_FOLDERS & set(path.parts[:-1])
-            or not APP_SCRIPT.search(text)
+            or is_test_path(path)
+            or not APP_SCRIPT.search(COMMENT.sub("", text))
             or not (body := BODY.search(text))
         ):
             continue
-        shown = HIDDEN.sub("", body[1])
+        shown = HIDDEN.sub("", COMMENT.sub("", body[1]))
         while (smaller := EMPTY_TAG.sub("", shown)) != shown:
             shown = smaller
         if not shown.strip() and not prerendered(texts, path.parent):
@@ -93,12 +87,15 @@ def shell_findings(texts: dict[str, str]) -> list[str]:
     return found
 
 
-def wait_for_app(tool: str, folder: Path, session: str, width: int) -> None:
-    """Wait while the open page shows its early shell, at most the settle time; a page that still shows it keeps no image."""
+def wait_for_app(
+    tool: str, folder: Path, session: str, width: int, wait: bool = True
+) -> None:
+    """Wait while the open page shows its early shell, at most the settle time, or with `wait` off only look; a page that still shows it keeps no image."""
     from browser import require, run_tool
     from ui_measure import LIMITS
 
-    script = WAIT_SCRIPT.replace("SETTLE_MS", str(LIMITS["settle_ms"])).replace(
+    limit = LIMITS["settle_ms"] if wait else 0
+    script = WAIT_SCRIPT.replace("SETTLE_MS", str(limit)).replace(
         "MARK_JSON", json.dumps(EARLY_SHELL)
     )
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
