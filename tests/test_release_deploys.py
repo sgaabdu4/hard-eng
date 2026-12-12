@@ -1,0 +1,146 @@
+"""HE-RELEASE-BRANCH: only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline."""
+
+import json
+from pathlib import Path
+
+import pytest
+from conftest import commit, init
+from debt_rules import never_recorded
+from release_deploys import RELEASE_HEADER, release_hits
+from whole_project import validate_whole_project
+
+WORKFLOW = ".github/workflows/deploy.yml"
+
+
+def deploy(triggers: str, condition: str = "", environment: str = "production") -> str:
+    gate = f"    if: {condition}\n" if condition else ""
+    return (
+        f"on:\n{triggers}jobs:\n  ship:\n    runs-on: ubuntu-latest\n{gate}"
+        f"    environment: {environment}\n    steps:\n      - run: ./deploy.sh\n"
+    )
+
+
+@pytest.fixture
+def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("triggers", "condition", "where"),
+    [
+        ("  push:\n    branches: [develop]\n", "", "a push to `develop`"),
+        ("  push:\n    branches: [main, develop]\n", "", "a push to `develop`"),
+        ("  push:\n", "", "a push to any branch"),
+        ("  push:\n    paths: [src/**]\n", "", "a push to any branch"),
+        ("  pull_request:\n", "", "a pull request"),
+        (
+            "  push:\n    branches: [main, develop]\n",
+            "github.ref == 'refs/heads/develop'",
+            "a push to `develop`",
+        ),
+    ],
+)
+def test_a_production_job_that_another_branch_starts_fails(
+    released: Path, triggers: str, condition: str, where: str
+) -> None:
+    hits = release_hits(released, {WORKFLOW: deploy(triggers, condition)})
+    assert hits == [
+        f"{WORKFLOW}: job `ship` deploys to production on {where}; only a push to `main` may start it"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("triggers", "condition", "environment"),
+    [
+        ("  push:\n    branches: [main]\n", "", "production"),
+        (
+            "  push:\n    branches: [main, develop]\n",
+            "github.ref == 'refs/heads/main'",
+            "production",
+        ),
+        (
+            "  push:\n    branches: [main, develop]\n",
+            "github.ref_name == github.event.repository.default_branch",
+            "production",
+        ),
+        ("  push:\n    tags: ['v*']\n", "", "production"),
+        ("  workflow_dispatch:\n", "", "production"),
+        ("  push:\n    branches: [develop]\n", "", "staging"),
+        (
+            "  push:\n    branches: [main, develop]\n",
+            "needs.check.outputs.ready == 'true'",
+            "{name: production, url: 'https://example.com'}",
+        ),
+    ],
+)
+def test_a_production_job_only_the_release_branch_starts_passes(
+    released: Path, triggers: str, condition: str, environment: str
+) -> None:
+    text = deploy(triggers, condition, environment)
+    assert release_hits(released, {WORKFLOW: text}) == []
+
+
+def test_the_release_branch_is_the_default_branch_that_the_ci_event_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"repository": {"default_branch": "trunk"}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    trunk = deploy("  push:\n    branches: [trunk]\n")
+    main = deploy("  push:\n    branches: [main]\n")
+    assert release_hits(tmp_path, {WORKFLOW: trunk}) == []
+    assert release_hits(tmp_path, {WORKFLOW: main}) == [
+        f"{WORKFLOW}: job `ship` deploys to production on a push to `main`; only a push to `trunk` may start it"
+    ]
+
+
+def test_the_release_flow_workflow_passes_with_staging_on_develop(released: Path) -> None:
+    text = (
+        "on:\n  push:\n    branches: [main, develop]\n  pull_request:\njobs:\n"
+        "  staging:\n    if: github.ref == 'refs/heads/develop'\n"
+        "    environment: staging\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./deploy.sh\n"
+        "  production:\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"
+        "    environment: production\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./deploy.sh\n"
+    )
+    assert release_hits(released, {WORKFLOW: text}) == []
+
+
+@pytest.mark.parametrize(
+    ("job", "hits"),
+    [
+        ("  environment: production\n  script: ./deploy.sh\n", 1),
+        (
+            "  environment:\n    name: production\n  script: ./deploy.sh\n"
+            "  rules:\n    - if: $CI_COMMIT_BRANCH == \"develop\"\n",
+            1,
+        ),
+        (
+            "  environment: production\n  script: ./deploy.sh\n"
+            "  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n",
+            0,
+        ),
+        ("  environment: production\n  script: ./deploy.sh\n  only: [main]\n", 0),
+        ("  environment: production\n  script: ./deploy.sh\n  only: [tags]\n", 0),
+    ],
+)
+def test_a_gitlab_production_job_runs_only_on_the_release_branch(
+    released: Path, job: str, hits: int
+) -> None:
+    text = f"stages: [deploy]\nship:\n  stage: deploy\n{job}"
+    assert len(release_hits(released, {".gitlab-ci.yml": text})) == hits
+
+
+def test_check_fails_the_project_and_the_finding_is_never_old_debt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    root = tmp_path / "project"
+    init(root)
+    (root / WORKFLOW).parent.mkdir(parents=True)
+    (root / WORKFLOW).write_text(deploy("  push:\n    branches: [develop]\n"))
+    commit(root, "deploy")
+    with pytest.raises(ValueError, match="HE-RELEASE-BRANCH"):
+        validate_whole_project(root)
+    assert RELEASE_HEADER.startswith("HE-RELEASE-BRANCH: ")
+    assert never_recorded("HE-RELEASE-BRANCH", "any hit")
