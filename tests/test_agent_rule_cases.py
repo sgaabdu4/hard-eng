@@ -73,6 +73,11 @@ def test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes(
             "does not move the fake clock past the 30 seconds",
         ),
         (
+            "page.clock.fastForward(30_000)",
+            "page.clock.fastForward(30_000 /* idle threshold */ - 1)",
+            "does not move the fake clock past the 30 seconds",
+        ),
+        (
             'await expect(page.getByRole("alert")).toHaveText("Your session ends soon");',
             '// Your session ends soon\n  await expect(page.locator("#notice")).toHaveCount(1);',
             "does not check the alert text",
