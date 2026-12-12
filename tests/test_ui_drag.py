@@ -435,6 +435,7 @@ def patch(*added_lines: str) -> str:
         ("src/Card.tsx", "<div onTouchStart={start} onTouchMove={follow}>"),
         ("src/app.css", ".toast { animation: 200ms ease-out fade-in; }"),
         ("src/app.css", ".news { animation: 20s linear infinite marquee; }"),
+        ("src/app.css", ".slides { animation: 4s ease-in-out infinite ping-pong; }"),
         ("lib/photo.dart", "final controller = AnimationController(vsync: this);"),
         ("lib/photo.dart", "child: Dismissible(key: key, child: tile),"),
         ("Sources/App/Photo.swift", "withAnimation { lifted = true }"),
