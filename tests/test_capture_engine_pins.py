@@ -48,8 +48,14 @@ def test_a_change_to_the_tool_setup_keeps_the_capture_current(tmp_path: Path) ->
         ("pins", "SHELL_VERSION", "999.0.0.0"),
         ("tools", "agent-browser", "9.9.9"),
         ("packages", "agent-browser", "npm:another-browser"),
+        ("hashes", "mac-arm64", "0" * 64),
     ],
-    ids=["the-headless-shell", "agent-browser", "the-agent-browser-package"],
+    ids=[
+        "the-headless-shell",
+        "agent-browser",
+        "the-agent-browser-package",
+        "a-headless-shell-hash",
+    ],
 )
 def test_a_move_of_an_engine_pin_makes_the_capture_stale(
     tmp_path: Path,
@@ -65,7 +71,11 @@ def test_a_move_of_an_engine_pin_makes_the_capture_stale(
     if owner == "pins":
         monkeypatch.setattr(tool_setup, name, value)
     else:
-        table = {"tools": tool_setup.TOOL_VERSIONS, "packages": tool_setup.PACKAGES}
+        table = {
+            "tools": tool_setup.TOOL_VERSIONS,
+            "packages": tool_setup.PACKAGES,
+            "hashes": tool_setup.SHELL_SHA256,
+        }
         monkeypatch.setitem(table[owner], name, value)
     problem = after_problem(root)
     assert problem is not None and "browser engine" in problem
