@@ -1,4 +1,4 @@
-"""An agent case run lists the rule files it read, fails a --read file it never read, and skips runs that cannot add a result."""
+"""An agent case run lists the rule files it read, fails a rule-text case that never read its rule file, and skips runs that cannot add a result."""
 
 import json
 import os
@@ -10,7 +10,13 @@ from pathlib import Path
 import agent_checks
 import agent_results
 import pytest
-from agent_actions import Action, claude_actions, rule_files_read
+from agent_actions import (
+    REFERENCES,
+    Action,
+    claude_actions,
+    rule_files_read,
+    rule_lines,
+)
 from agent_checks import CASES, Outcome, main
 from agent_clients import Agent, Client, Ready
 from challenge import common_dir, delay_path, program_identity
@@ -67,34 +73,43 @@ def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> N
     )
 
 
-def test_a_run_fails_a_read_file_that_no_tool_result_returned(tmp_path: Path) -> None:
+@pytest.mark.parametrize("returns", ["nothing", "cut rule lines", "rule lines", "file"])
+def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
+    tmp_path: Path, returns: str
+) -> None:
     def client(actions: list[Action]) -> Client:
         def run(*_: object) -> Agent:
             return Agent(True, "", {"model": "opus"}, [], actions)
 
         return Client("opus", lambda: Ready("1", None), run, "none")
 
-    def unjudged(_: agent_checks.Run) -> list[str]:
-        raise AssertionError
+    def judged(_: agent_checks.Run) -> list[str]:
+        assert returns in {"rule lines", "file"}
+        return []
 
-    case = next(case for case in CASES if case.name == "review-only")
+    case = next(case for case in CASES if case.name == "closing-round-scope")
+    name, starts = case.rule
+    [path] = SOURCE.glob(REFERENCES + name)
+    lines = rule_lines(SOURCE, name, starts)
+    text = {
+        "nothing": "",
+        "cut rule lines": "\n".join(line[:60] for line in lines),
+        "rule lines": "\n".join(f"{path}:9:{line}" for line in lines),
+        "file": path.read_text(),
+    }[returns]
     options = Namespace(
         model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
     )
-    options.read = [f"./{SKILL}"]
-    missed = agent_checks.execute(
-        case._replace(judge=unjudged), client([]), options, tmp_path / "missed"
-    )
-    assert (missed.status, missed.reasons) == ("fail", [f"never read {SKILL}"])
-    text = (SOURCE / SKILL).read_text()
-    options.read = [".claude/skills/he/SKILL.md"]
-    seen = agent_checks.execute(
-        case._replace(judge=lambda _: []),
-        client(returned(SKILL, text)),
+    found = agent_checks.execute(
+        case._replace(judge=judged),
+        client(returned(name, text)),
         options,
-        tmp_path / "seen",
+        tmp_path / "run",
     )
-    assert seen.status == "pass"
+    if returns in {"rule lines", "file"}:
+        assert found.status == "pass"
+    else:
+        assert (found.status, found.reasons) == ("fail", [f"never read {name}"])
 
 
 @pytest.mark.parametrize(
