@@ -135,6 +135,10 @@ RULE_PROOFS = {
         ".hooks/rule_files.py::dead_links",
         "tests/test_rule_proofs.py::dead_rule_link",
     ),
+    "HE-RELEASE-BRANCH": (
+        ".hooks/release_deploys.py::release_hits",
+        "tests/test_rule_proofs.py::production_on_develop",
+    ),
 }
 DELIM_DELTA = {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}
 Reference = tuple[str, int, str]

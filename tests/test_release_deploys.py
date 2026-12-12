@@ -95,7 +95,9 @@ def test_the_release_branch_is_the_default_branch_that_the_ci_event_names(
     ]
 
 
-def test_the_release_flow_workflow_passes_with_staging_on_develop(released: Path) -> None:
+def test_the_release_flow_workflow_passes_with_staging_on_develop(
+    released: Path,
+) -> None:
     text = (
         "on:\n  push:\n    branches: [main, develop]\n  pull_request:\njobs:\n"
         "  staging:\n    if: github.ref == 'refs/heads/develop'\n"
@@ -111,13 +113,18 @@ def test_the_release_flow_workflow_passes_with_staging_on_develop(released: Path
     [
         ("  environment: production\n  script: ./deploy.sh\n", 1),
         (
+            "  environment: production\n  script: ./deploy.sh\n"
+            + "  rules:\n    - changes: [src/**]\n",
+            1,
+        ),
+        (
             "  environment:\n    name: production\n  script: ./deploy.sh\n"
-            "  rules:\n    - if: $CI_COMMIT_BRANCH == \"develop\"\n",
+            + '  rules:\n    - if: $CI_COMMIT_BRANCH == "develop"\n',
             1,
         ),
         (
             "  environment: production\n  script: ./deploy.sh\n"
-            "  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n",
+            + "  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n",
             0,
         ),
         ("  environment: production\n  script: ./deploy.sh\n  only: [main]\n", 0),
