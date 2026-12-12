@@ -36,7 +36,7 @@ def shell_text(found: re.Match[str]) -> str:
     if quote is None:
         return ""
     runs = found[1] or (quote[0] == '"' and ("$(" in quote or "`" in quote))
-    return f"\n{quote[1:-1]}\n" if runs else " _ "
+    return f"\n{quote[1:-1]}\n" if runs else "_"
 
 
 def run_text(command: str) -> str:
@@ -59,7 +59,7 @@ def rounds(loop: re.Match[str]) -> float:
     if loop[1] or words is None:
         return float("inf")
     parts = words.replace("$(", " ").replace(")", " ").split()
-    numbers = [int(part) for part in parts[1:] if part.isdigit()]
+    numbers = [int(part) for part in parts[1:] if part.lstrip("-").isdigit()]
     if parts[:1] == ["seq"] and 1 <= len(numbers) == len(parts) - 1 <= 3:
         step = numbers[1] if len(numbers) == 3 else 1
         first = numbers[0] if len(numbers) > 1 else 1
