@@ -852,6 +852,13 @@ def test_every_report_list_has_a_run_action(mods: Mods) -> None:
     assert acted == {*mods.report.FIELDS, "mergedInDoing", "unresolvedErrors"}
 
 
+def test_every_host_that_starts_workers_says_how_to_read_their_run_state() -> None:
+    hosts = sections((SKILL / "references/hosts.md").read_text())
+    starting = [name for name, text in hosts.items() if "\n- Workers =" in text]
+    assert starting
+    assert [name for name in starting if "\n- Run state =" not in hosts[name]] == []
+
+
 def test_cli_matches_the_reference_contract(mods: Mods) -> None:
     parts = sections((SKILL / "references/commands.md").read_text())
     _, subcommands = mods.commands.build_parser()
