@@ -164,8 +164,8 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
     assert lines == [
         (
             "Hard Eng: --static left out mobile/dead-code-duplicates: "
-            "each needs the coverage that the tests gate writes. "
-            "Run `check --full` to run them."
+            "each needs the coverage that the tests gate writes, or is not one "
+            "native scan without it. Run `check --full` to run them."
         )
     ]
 
@@ -291,6 +291,24 @@ def scripts(**named: str) -> dict[str, str]:
             id="script-settings-map",
         ),
         pytest.param({}, RUN, True, id="script-missing"),
+        pytest.param(
+            scripts(**{"check:fallow": SCAN}),
+            ["bun", "--cwd=.", "run", "check:fallow"],
+            True,
+            id="script-cwd",
+        ),
+        pytest.param(
+            scripts(**{"check:fallow": SCAN}),
+            ["bun", "check:fallow"],
+            True,
+            id="implicit",
+        ),
+        pytest.param(
+            scripts(**{"check:fallow": f"uv run --no-sync {SCAN}"}),
+            RUN,
+            True,
+            id="script-uv",
+        ),
     ],
 )
 def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
