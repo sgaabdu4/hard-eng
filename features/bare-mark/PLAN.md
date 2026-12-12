@@ -34,7 +34,7 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 - [x] CI refuses an update PR whose waiting mark records nothing while the update changed a gate, and accepts it once `adopt --update` records the old findings → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
 - [x] The probe runs in CI only, so the local pre-push path starts no new process, and the record that holds the gate's finding is folded into the update commit, as `update-pr` folds it → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`
 - [x] The installed-project canary records the old findings with `update-pr`'s record step before its update PR check → `tests/test_release_canary.py::test_the_installed_canary_records_the_old_findings_before_its_update_pr_check`
-- [ ] The canary runs the installed update runner with no fallback for an updater older than it, since 33 of 33 installed projects run a release that has it; the fallback's own test goes with it, and the real update runner path stays proved → `tests/test_release_canary.py::test_the_update_target_moves_an_installed_project_to_the_candidate_from_a_local_host`
+- [x] The canary runs the installed update runner with no fallback for an updater older than it, since 33 of 33 installed projects run a release that has it; the fallback's own test goes with it, and the real update runner path stays proved → `tests/test_release_canary.py::test_the_update_target_moves_an_installed_project_to_the_candidate_from_a_local_host`
 
 ## Baseline + execution
 
