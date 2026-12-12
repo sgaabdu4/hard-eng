@@ -10,16 +10,17 @@ Journeys: N/A — Hard Eng is a command-line gate with no screens; the change ad
 
 ## Sources + coverage
 
-Sources: issue #1201 read in full; coordinator task message of 12 Dec 2026 read in full; coordinator message with the owner's words on any skeleton form read in full.
-Reviewer: Pending — the coordinator starts the second reader at the plan commit.
+Sources: issue #1201 read in full, comments included; coordinator task message of 12 Dec 2026 read in full; coordinator message with the owner's words on any skeleton form read in full; coordinator's common builder brief of 12 Dec 2026 read in full.
+Reviewer: the second reader of the parent plan read this plan too; its items for this step are repaired here (placeholder shapes pass in code, text-only and bare-spinner proof, the action-state exception as a Proposal row, authority words, the privacy and one-call rows); see the parent's Reviewer line for the rest.
 Deliverables: None
 
-- #1201 Rule 1 and Check 1, no Loading text and a skeleton in each loading state: In scope — "A visible Loading string fails" and "A loading branch that shows no skeleton fails"
-- Owner's words via the coordinator: "When loading it needs to be some kind of form of skeleton. Could be any type of skeleton but some kind of skeleton shouldn't have this loading text.": In scope — "Any skeleton form passes"
-- #1201 Rule 2, skeletons only on parts that wait for data: In scope — "A loading branch that drops or wraps the static frame fails"
-- Every installed project kind (React, Vue or Svelte single-page apps, Next.js, Flutter): In scope — "A loading branch that shows no skeleton fails" names one fixture per kind
-- An update never changes what blocks a PR (owner rule): In scope — "Old findings are recorded and an added one still fails"
-- No client names anywhere: In scope — fixtures are written from nothing; real-project comparison reports counts only
+- #1201 Rule 1, no Loading text: In scope — A visible Loading string fails
+- #1201 Check 1, a skeleton in each loading state: In scope — A loading branch that shows no skeleton fails
+- Owner's words via the coordinator: "When loading it needs to be some kind of form of skeleton. Could be any type of skeleton but some kind of skeleton shouldn't have this loading text.": In scope — Any skeleton form passes
+- #1201 Rule 2, skeletons only on parts that wait for data: In scope — A loading branch that drops or wraps the static frame fails
+- Every installed project kind (React, Vue or Svelte single-page apps, Next.js, Flutter): In scope — one red and one fixed fixture per kind
+- Coordinator task message: "Put it in a new module beside the UI source checks; touch the existing owner only to call it.": In scope — The whole-project UI check reports the new findings through one call
+- No client names anywhere: In scope — No client or project name, local path or project revision appears in code, tests, plans or PR text
 
 ## Repository context
 
@@ -31,16 +32,19 @@ Single source: the loading words, skeleton marks and frame names live only in `.
 
 Blockers: None
 Decision: a loading branch is one of these syntax forms: a ternary, `&&` or early `if (...) return` whose condition names a loading or pending state; `<Suspense fallback>`; a Next.js `app/**/loading.tsx`; a Vue `v-if`, `v-else-if` or `v-show` with a loading condition, or a `#fallback` slot; a Svelte `{#await}` pending block or `{#if}` with a loading condition; a Flutter `AsyncLoading()` case, `loading: () =>` callback or early return. A skeleton is any skeleton, shimmer or `animate-pulse` mark in the branch or in a part it shows, followed two parts deep. `aria-label` and Flutter semantics labels are not screen text, so they pass. A busy mark inside a button, or a spinner that swaps with a button, is an action state and passes.
-Authority: Autonomous — coordinator task message of 12 Dec 2026: "Order of work: 1. Source check ..."; build, commit and push to a PR into develop; no merge.
+Decision: busy marks on actions (a spinner inside a button, or a spinner that swaps with a button) are an action state, not a content load, so they pass.
+Decision: old findings in installed projects pass through the debt record, so an update records them and only added lines block.
+Authority: Autonomous — coordinator's common builder brief of 12 Dec 2026: "You build; the coordinator merges." and "Do not merge and do not watch the PR."; coordinator task message: "Order of work: 1. Source check ...".
 
 ## Acceptance + steps
 
 - [x] Logic: A visible Loading string fails: a string literal or markup text that starts with the word Loading, a text that ends in "loading..." or "loading…", and an `.arb` value that starts with Loading; lower-case state values, names such as `isLoading`, comments and `aria-label` values pass (#1201 Rule 1) → `tests/test_ui_loading.py::test_visible_loading_text_fails_and_names_pass`
 - [x] Logic: A loading branch that shows no skeleton fails, one red and one fixed fixture per kind: React single-page app, Vue, Svelte, Next.js `loading.tsx`, Flutter (#1201 Rule 1, Check 1); a loading part from another file passes when it uses a skeleton → `tests/test_ui_loading.py::test_loading_branch_needs_a_skeleton` + `tests/test_ui_loading.py::test_a_loading_part_defined_in_another_file_passes_when_it_uses_a_skeleton`
-- [x] Logic: Any skeleton form passes: a part defined in the same file, placeholder shapes (`animate-pulse`, a skeleton class) and a shimmer; a branch that shows nothing (`null`, `fallback={null}`) fails (owner's words via the coordinator) → `tests/test_ui_loading.py::test_any_skeleton_form_passes_and_nothing_fails`
+- [x] Logic: Any skeleton form passes: a part defined in the same file, placeholder shapes (plain tags with no text, `animate-pulse`, a skeleton class) and a shimmer; text only, a bare spinner, a part with no skeleton and a branch that shows nothing (`null`, `fallback={null}`) fail (owner's words via the coordinator) → `tests/test_ui_loading.py::test_any_skeleton_form_passes_and_nothing_fails`
 - [x] Logic: A busy mark inside a button, a spinner that swaps with a button, a `fallback` prop of a part that is not Suspense, a Flutter listener's `case AsyncLoading(): return;`, a state name that only starts with pending and a pending value compared with null are no loading branch (found in the read-only run on installed projects) → `tests/test_ui_loading.py::test_action_states_and_other_fallbacks_are_no_loading_branch`
 - [x] Logic: A loading branch that drops or wraps the static frame fails: an early loading return in a component whose main return holds the frame, and a skeleton wrapper around the frame (#1201 Rule 2) → `tests/test_ui_loading.py::test_loading_branch_keeps_static_frame`
-- [x] Logic: The whole-project UI check reports the new findings (#1201 Check 1) → `tests/test_ui_loading.py::test_whole_project_reports_loading_findings`
+- [x] Logic: The whole-project UI check reports the new findings through one call in `ui_whole.ui_findings_whole` (#1201 Check 1) → `tests/test_ui_loading.py::test_whole_project_reports_loading_findings`
+- [x] Logic: No client or project name, local path or project revision appears in code, tests, plans or PR text → N/A — no test proves an absence; a search of the branch diff and the PR text for the name of each local installed project found none, and `pr-text` passes
 - [x] Logic: Old findings are recorded and an added one still fails: the record step's rule table holds the old findings, the rule check then lists none of them, and an added Loading line is still listed (owner rule: an update never changes what blocks a PR) → `tests/test_ui_loading.py::test_old_loading_findings_are_recorded_and_an_added_one_still_fails`
 
 ## Baseline + execution
@@ -53,7 +57,7 @@ Execution: one builder (this session); research subagent for check 2 facts; seco
 
 - Risk: false findings in installed projects from a loose branch match. Recovery: only the listed syntax forms count; a read-only run on 30 local installed checkouts with UI paths judged samples by hand and added six pass forms.
 - Risk: new whole-project findings block installed projects at update. Recovery: they pass through `recorded_rules`, so an update records them as old findings.
-- Limits: a loading state named another way (for example `!data`) is not read; `!isLoading && <X />` is not read; string tables in `.ts` files and locale JSON files other than `.arb` are not read; a part is followed by its bare name across the project, so two parts with one name can pass; commented-out branches are read; plain placeholder shapes need a skeleton, shimmer or `animate-pulse` mark.
+- Limits: a loading state named another way (for example `!data`) is not read; `!isLoading && <X />` is not read; string tables in `.ts` files and locale JSON files other than `.arb` are not read; a part is followed by its bare name across the project, so two parts with one name can pass; commented-out branches are read; in Flutter, plain placeholder shapes need a skeleton or shimmer mark (on the web, plain tags with no text pass); these stay on #1201 (parent plan, Rule 1 limits row).
 
 ## ux_reference
 
