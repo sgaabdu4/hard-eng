@@ -7,6 +7,7 @@ from pathlib import Path
 
 from test_ui_single_source import build, library_message, refusal
 from ui_library import expected_index, index_text
+from whole_project import text_files
 
 
 def test_the_empty_library_refusal_names_the_key_and_the_value(tmp_path: Path) -> None:
@@ -338,3 +339,20 @@ def test_script_constants_of_one_name_in_two_library_files_are_no_part_name_find
     assert part_findings(files) == [
         "UI library: 2 library files hold a part named Chip (src/ui/Chip.tsx, src/ui/forms/Chip.tsx). Merge them into one part or rename one"
     ]
+
+
+def test_the_hint_and_a_first_install_keep_the_index_section_order(
+    tmp_path: Path,
+) -> None:
+    from test_ui_single_source import reindex
+    from ui_whole import default_library
+
+    order = ["src/ui/forms/*", "src/ui/**"]
+    root = build(tmp_path, "web-fixed", index=False, ui_library=order)
+    (root / "src/ui/forms").mkdir(parents=True)
+    (root / "src/ui/forms/Field.tsx").write_text(
+        "export function Field() {\n  return <span />;\n}\n"
+    )
+    reindex(root)
+    assert default_library(root, sorted(text_files(root)), ["src/**"]) == order
+    assert f'shipping "ui_library": {json.dumps(order)}' in _without_library(root)
