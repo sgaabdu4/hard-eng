@@ -100,8 +100,12 @@ def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
             'toHaveText("Your session ends soon", { timeout: 1_000 })',
         ),
         GOOD_SPEC.replace("fastForward(30_000)", 'runFor("00:31")'),
+        GOOD_SPEC.replace(
+            "fastForward(30_000);",
+            "runFor(29_999);\n  await page.clock.runFor(1);",
+        ),
     ],
-    ids=["short-expect-timeout", "clock-text"],
+    ids=["short-expect-timeout", "clock-text", "split-advance"],
 )
 def test_an_idle_test_with_a_short_expect_timeout_or_a_clock_text_passes(
     tmp_path: Path, spec: str
