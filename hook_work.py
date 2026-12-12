@@ -19,8 +19,6 @@ from pathlib import Path
 from types import FrameType
 from typing import NamedTuple
 
-SOURCE = Path(__file__).resolve().parent
-sys.path[:0] = [str(SOURCE / ".hooks")]
 OWNED = (".hooks", ".agents")
 INSTALLED = (".hooks", ".agents/skills")
 GITLINK = "160000"
@@ -539,9 +537,9 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     return env
 
 
-def alive(marker: Path) -> bool:
+def alive(process: int) -> bool:
     try:
-        os.kill(int(marker.stem), 0)
+        os.kill(process, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -552,7 +550,7 @@ def alive(marker: Path) -> bool:
 def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
     """A hook may leave a process running after it ends; its work is the hook's work, so wait for it."""
     deadline = time.monotonic() + seconds
-    while any(alive(marker) for marker in folder.glob("*.live")):
+    while any(alive(int(marker.stem)) for marker in folder.glob("*.live")):
         if time.monotonic() > deadline:
             raise ValueError(
                 f"a process that the hook started did not end in {seconds:.0f} s"
@@ -669,6 +667,7 @@ class Clone(NamedTuple):
 
 SIDES = ("base", "head", "control")
 STRICT = ("imports", "file opens", "process starts", "regex compiles")
+SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
@@ -892,8 +891,6 @@ def prepare(
 @contextlib.contextmanager
 def scratch_folder() -> Generator[Path]:
     """The folder of one run, named for its process; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile. A kill that no exit path sees leaves it, so each run first removes the folders whose owner has ended."""
-    from stale_updates import alive
-
     temporary = Path(tempfile.gettempdir())
     for path in temporary.glob("hook-work-*"):
         owner = ENDED_RUN.fullmatch(path.name)
