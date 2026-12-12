@@ -55,7 +55,11 @@ def skip_cases(kind: str) -> str:
         f'{thing} as `{start}"<the person\'s words>"`. For a short answer such as '
         f'`yes`, write `{start}asked "<your question>", the user said "yes"`. Copy '
         "the person's words and your question exactly as they were written."
-        "\n  - The person decided it in another place, such as an earlier chat, "
+        "\n  - The person decided it in another session on this machine, such as "
+        "the coordinator's, and you have their exact words: write it as above and "
+        "add `(session <that session's ID>)`."
+        "\n  - The person decided it in another place, such as a chat you have no "
+        "ID or exact words for, "
         f"or you cannot tell: do not change {thing} before the person answers. Ask "
         "the person to confirm the skip. Use one question for all the skips and "
         f"exclusions of the plan that need this. After a yes, write {thing} as "
@@ -82,7 +86,8 @@ REAL_HELP = (
     "no outside service>`. With no approved test account, keep Required, set the "
     "plan to Draft and ask the user for one. If the user decides to skip the run, write "
     "`Real service: N/A — user, this session: <reason>, \"<the person's "
-    'own sentence from this session that decides the skip>"`'
+    'own sentence from this session that decides the skip>"`, or with that sentence '
+    "from the session where the person decided, and `(session <its ID>)`"
 )
 FORMS = {
     E2E: (

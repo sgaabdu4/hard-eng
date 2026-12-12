@@ -1,6 +1,7 @@
 """What the agent's own transcript (Claude Code's session log, Codex's rollout) shows: the words the person typed in this session, and whether Hard Eng refused a merge of the agent. Hook feedback, tool results, summaries and notices are not the person's words."""
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -87,6 +88,27 @@ def person_in(payload: JsonObject) -> str | None:
     """The folded words of the person in the transcript that the hook names, or None when it names none that can be read."""
     data = transcript(payload)
     return None if data is None else person_words(data)
+
+
+def cited_words(payload: JsonObject, session: str) -> str | None:
+    """The folded words of the person in the cited session's transcript on this machine, or None when none is found: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
+    if len(session) != 36 or not session.replace("-", "").isalnum():
+        return None
+    own = payload.get("transcript_path")
+    here = Path(own).parent.parent if isinstance(own, str) and own else None
+    home = Path.home()
+    codex = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "sessions"
+    for place in (
+        *((here.glob(f"*/*{session}.jsonl"),) if here else ()),
+        home.glob(f".claude*/projects/*/{session}.jsonl"),
+        codex.rglob(f"*{session}.jsonl"),
+    ):
+        for found in place:
+            try:
+                return person_words(found.read_bytes())
+            except OSError:
+                continue
+    return None
 
 
 def refused_in(payload: JsonObject) -> bool:
