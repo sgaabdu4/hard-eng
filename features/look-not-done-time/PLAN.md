@@ -34,6 +34,7 @@ Authority: Coordinator brief of 12 Dec 2026: land #1027 on the same branch as #9
 ## Acceptance + steps
 
 - [ ] Regression: a look run that ends not done records its time as its own step, and `ship --status` names it on the look line (`.hooks/look.py`, `.hooks/ship_status.py`) → `tests/test_ship_status.py::test_a_look_run_that_ends_not_done_records_its_time_as_its_own_step`
+- [ ] Logic: a look run whose reviewer never starts keeps the last not done time (review round 1) → `tests/test_ship_status.py::test_a_look_run_whose_reviewer_never_starts_keeps_the_last_not_done_time`
 - [ ] Logic: a not done run still never replaces the time of a finished look run → `tests/test_look_fail_fast.py::test_only_a_finished_reviewer_read_replaces_the_timed_look_run`
 - [ ] Logic: a form refusal gets one corrected answer, on develop → `tests/test_look_not_done.py::test_a_form_refusal_gets_one_corrected_answer_with_no_pictures`
 - [ ] Logic: a not done run keeps the pictures that no problem names, on develop → `tests/test_look_not_done.py::test_a_not_done_run_keeps_the_pictures_that_no_problem_names`
@@ -47,7 +48,8 @@ Execution: one builder; failing test first, then the fix.
 
 ## Risks + recovery
 
-N/A — a time record and one status clause; a wrong value changes only the status text.
+- A time record and one status clause; a wrong value changes only the status text.
+- Review declined: .hooks/ship_status.py:147 the total line says other steps have no timed run :: the total adds finished runs only, as its words say; the look line names the not done time
 
 ## ux_reference
 

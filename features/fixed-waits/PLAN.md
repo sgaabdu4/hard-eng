@@ -22,7 +22,7 @@ Deliverables: None
 - #924 fix: the message names the line and the replacement: wait for the element, the network call or the state: In scope — each fixed wait form in a UI or E2E test fails
 - #924 acceptance: a near miss passes: a wait for a locator, a fake clock advance, a timer in app code: In scope — waits for a condition, fake clock advances and app timers pass
 - #924 acceptance: the check runs on three real installed projects; every hit is judged: In scope — The scan ran on real installed projects and every hit is judged
-- #924 acceptance: no added time in hooks beyond noise: In scope — No session, Stop or pre-push hook does more work
+- #924 acceptance: no added time in hooks beyond noise: In scope — No session or Stop hook runs the new scan, and no hook does more work
 - #924 comment of 9 Dec: refuse positional selectors (`nth-child`, indexed XPath, hashed CSS-module classes, coordinate clicks) after a real-project proof: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); it needs its own real-project survey, which this port does not hold
 - #924 which tests the Promise and sleep forms cover: Proposal — UI and E2E tests only (E2E folder, `.tsx` or `.jsx`, or a UI test library import), from the issue title; Playwright's fixed wait counts in any test; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - #924 when `pump(Duration)` is a real wait: Proposal — only on the live binding (`integration_test`, `test_driver`, or a file that names the integration or live binding); the widget test binding moves a fake clock; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
@@ -52,9 +52,9 @@ Authority: Coordinator brief of 12 Dec 2026: land #924 on one branch from develo
 - [ ] Logic: a loop of fixed waits with no check, or with a computed wait, still fails → `tests/test_real_clock.py::test_a_loop_of_fixed_waits_with_no_check_or_a_computed_wait_still_fails` + `tests/test_real_clock.py::test_a_fixed_wait_after_a_do_loop_with_no_semicolon_still_fails`
 - [ ] Logic: the message names the fake clock of the file's test runner → `tests/test_real_clock.py::test_the_message_names_the_fake_clock_of_the_file_test_runner`
 - [ ] Logic: the fixed-wait message cites the Waits + timeouts row, and that row holds the wait rule → `tests/test_real_clock_messages.py::test_each_testing_rule_row_a_message_cites_holds_its_topic`
-- [ ] Logic: the wait agent case passes only on a test that moves a fake clock after a read of the wait row → `tests/test_agent_rule_cases.py::test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes` + `tests/test_agent_rule_cases.py::test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails` + `tests/test_agent_rule_cases.py::test_an_idle_test_with_no_read_of_the_wait_row_fails`
+- [ ] Logic: the wait agent case passes only on a test that moves a fake clock after a read of the wait row → `tests/test_agent_rule_cases.py::test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes` + `tests/test_agent_rule_cases.py::test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails` + `tests/test_agent_rule_cases.py::test_an_idle_test_with_no_read_of_the_wait_row_fails` + `tests/test_agent_rule_cases.py::test_an_idle_test_with_a_short_expect_timeout_or_a_clock_text_passes`
 - [ ] The scan ran on real installed projects and every hit is judged → N/A — not checked by a test; read-only runs of the scan over each project's tracked files; the Verification evidence gives the counts
-- [ ] No session, Stop or pre-push hook does more work → N/A — not checked by a test; `hook_work.py` against develop
+- [ ] No session or Stop hook runs the new scan, and no hook does more work → N/A — not checked by a test; `real_clock` loads only in the whole-project pass of a full check; `hook_work.py` against develop
 - [ ] One Claude and one Codex run of the wait agent case read the new row and pass → N/A — not checked by a test; `tests/agent_checks.py --judge` runs
 
 ## Baseline + execution
@@ -65,7 +65,23 @@ Execution: one builder; failing tests first, then the rule, then the rule row an
 
 ## Risks + recovery
 
-- A project with fixed waits fails its next full check after the update. Each project fixes its own waits then; the update PR lists the new rows.
+- A project with fixed waits gets new whole-project rows at its next update. The update PR lists them, and the update's `adopt` records them as debt, which later PRs clear in shares like every other recorded finding; a wait that a branch adds fails its full check.
+- Review declined: .hooks/real_clock.py:602 the full check that pre-push starts with no saved pass now runs the wait scan :: a new whole-project rule runs in every full check by design; session and Stop hooks never load `real_clock`, and `hook_work.py` gives counts head <= base for session, pre-push and guard
+- Review declined: .hooks/real_clock.py:75 .hooks/debt.py:37 an update can record an existing fixed wait as debt :: that is the debt flow every whole-project rule takes at an update; the Risks line now says so
+- Review declined: .hooks/real_clock.py:556 a Python UI poll with `time.sleep` fails :: outside the documented scope (the poll exception covers JavaScript and Dart loops); 0 Python hits in 24 installed projects
+- Review declined: .hooks/real_clock.py:436 an unbraced `while` with no semicolons takes the next line into its body :: no hit of that form among the 232 real hits; a rare layout
+- Review declined: .hooks/real_clock.py:448 a counter stepped by `attempts = attempts + 1` reads as a state check :: the counter forms of real loops (`++`, `+=`, `--`, a `for` header) are covered; no real hit has this form
+- Review declined: .hooks/real_clock.py:512 `await setTimeout(delay, 100)` from `node:timers/promises` in a poll reads `100` as the interval :: 0 `await setTimeout(` hits in 24 installed projects
+- Review declined: .hooks/real_clock.py:563 a promise timer that `vi.advanceTimersByTimeAsync` moves is refused :: the hit files that use fake timers await the timer directly, where a fake timer would never fire, so no real hit is fake-driven
+- Review declined: .hooks/real_clock.py:387 `sleep(DEBOUNCE_MS)` and `delays.sleep(300)` pass :: documented limit, a wait needs a number literal; 0 such sleeps in the tests of 24 installed projects
+- Review declined: .hooks/real_clock.py:380 `setTimeout(() => resolve(), 500)` passes :: 0 such timers in the tests of 24 installed projects
+- Review declined: .hooks/real_clock.py:119 a `.test.ts` that imports a React type counts as a UI test :: every one of the 232 real hits was judged a real fixed wait; no false hit came from this rule
+- Review declined: .hooks/real_clock.py:530 a Selenium or WebdriverIO test is told about the Playwright clock :: 0 Python hits and no WebdriverIO project among the 24 installed projects
+- Review declined: .hooks/real_clock.py:390 `masked_text` copies `source_scan.blank_spans` :: `blank_spans` keeps line breaks and takes no overlapping spans; `masked_text` needs both, so a shared call adds a filter and a pattern
+- Review declined: tests/agent_rule_cases.py:61 the rule read may come after the spec is written :: every rule case reads the pooled tool results through `missing_rules`; the earlier base run failed only on the read
+- Review declined: tests/agent_rule_cases.py:32 tests/agent_checks.py:534 `rule_failures` copies `missing_rule_failures` :: `agent_checks` imports `agent_rule_cases`, so an import back is circular
+- Review declined: tests/agent_checks.py:787 tests/agent_rule_cases.py:64 the `RULE_CASES` tuple is a second way to list a case :: `tests/agent_checks.py` holds 998 lines, and an inline case passes the 1000-line limit
+- Review declined: tests/test_real_clock_messages.py:10 the Clock + zone case is outside #924 :: one parametrize row keeps the other cited row honest at no cost
 - A UI library name inside a string after `from` or `import` makes a test count as a UI test. This repository has 0 hits from it.
 - Recovery: revert the rule commits.
 
