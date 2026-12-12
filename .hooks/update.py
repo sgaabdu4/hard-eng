@@ -4,7 +4,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
 from datetime import datetime
@@ -217,8 +216,8 @@ def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, 
         check=True,
         timeout=60,
     )
-    update_submodules(source, stdout=sys.stderr, timeout=120)
-    update_submodules(old, source, stdout=sys.stderr, timeout=120)
+    update_submodules(source, timeout=120)
+    update_submodules(old, source, timeout=120)
     return source, old
 
 

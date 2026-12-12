@@ -845,13 +845,14 @@ def test_update_fetches_each_revisions_pinned_skill_submodule(
     source, old = update.fetch_sources(checkout, current, previous)
     output = capfd.readouterr()
     assert output.out == ""
-    assert "Submodule path" in output.err
     name = ".agents/skills/canonical/SKILL.md"
     assert (source / name).read_text() == "second revision\n"
     assert (old / name).read_text() == "first revision\n"
     assert name in update.scaffold_files(source)
     for tree in (source, old):
         module = tree / ".agents/skill-sources/canonical"
+        pinned = git(tree, "rev-parse", "HEAD:.agents/skill-sources/canonical")
+        assert git(module, "rev-parse", "HEAD") == pinned
         assert (module / "dependency/contract.txt").read_text() == "pinned dependency\n"
         for checkout in (module, module / "dependency"):
             assert git(checkout, "rev-parse", "--is-shallow-repository") == "true"
