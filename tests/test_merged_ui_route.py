@@ -155,7 +155,9 @@ def test_delivered_refuses_when_the_task_capture_is_gone_and_names_the_merge_com
     text = str(refusal.value)
     assert "was not taken at the head" in text
     assert f"merge commit ({_native(root, 'rev-parse', 'HEAD')[:12]})" in text
-    assert "`browser capture`" in text and "`look" in text
+    assert "`browser capture`" in text
+    assert "`look <After images>`" not in text
+    assert text.count("`look --plan <plan file> <After images>`") == 2
 
 
 def test_delivered_still_refuses_a_merge_commit_capture_with_findings(
