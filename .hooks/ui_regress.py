@@ -163,13 +163,13 @@ def _base_record(
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
-    """The commit the local proof compares with: the merge base with the base branch, else the local default branch point; read one time while the references are kept."""
+    """The commit the local proof compares with: the merge base with the base branch, else the local default branch point; read one time while the capture records are kept."""
     from plans import default_branch_point
     from project_files import keep
     from ui_proof import merge_base
 
     return keep(
-        "references",
+        "records",
         ("branch_base", str(root), base_branch, head),
         lambda: (
             merge_base(root, base_branch, head=head) or default_branch_point(root) or ""
