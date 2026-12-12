@@ -422,7 +422,9 @@ def active_plan_errors(
     return errors
 
 
-def ready_gaps(path: Path) -> str:
+def ready_gaps(path: Path, status: str, stage: str) -> str:
+    if (status, stage) != ("Draft", "Ready"):
+        return ""
     content = path.read_text()
     sections, errors = plans._parse_sections(content)
     errors += active_plan_errors(path, content, sections, "Ready", changed=True)
