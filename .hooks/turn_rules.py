@@ -7,11 +7,13 @@ from pathlib import Path
 
 from turn_text import HANDS, OFFERS
 
-OFFER = (
-    r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+"
-    r"(?:(?:also|just|then|instead|now|simply)\s+)?|\b(?:me|us)\s+to\s+"
-    r"|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+|^[ \t]*(?:[-*]\s+)?)"
+OFFER_WORDS = (
+    r"\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+"
+    r"(?:(?:also|just|then|instead|now|simply)\s+)?|\b(?:me|us)\s+to\s+|\bor\s+"
+    r"|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+"
 )
+LINE_START = r"^[ \t]*(?:[-*]\s+)?(?:(?:temporarily|just|simply|also)\s+)?"
+OFFER = rf"(?:{OFFER_WORDS}|{LINE_START})"
 SKIPS = (
     ("waive", re.compile(r"\bwaiv(?:e|ing)\b"), re.compile(r"\bwaiv"), '"waive"'),
     (
@@ -51,7 +53,8 @@ SKIPS = (
     (
         "--no-verify",
         re.compile(
-            OFFER + r"(?:run\s+)?`?(?:git\s+)?(?:push|commit)\b[^\n]{0,40}?--no-verify",
+            rf"(?:{OFFER_WORDS})(?:[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify"
+            rf"|{LINE_START}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify",
             re.MULTILINE,
         ),
         re.compile(r"no-verify"),
@@ -60,7 +63,8 @@ SKIPS = (
 )
 PARAGRAPH = re.compile(r"\n\s*\n")
 QUOTED = re.compile(
-    r"\"[^\"\n]*\"|“[^”\n]*”|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$",
+    r"^[ \t]*```[\s\S]*?^[ \t]*```[^\n]*$|\"[^\"\n]*\"|“[^”\n]*”"
+    r"|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$",
     re.MULTILINE,
 )
 FIX = (
