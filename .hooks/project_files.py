@@ -594,11 +594,13 @@ def instruction_name(root: Path, name: str) -> bool:
     if name.startswith(CLAUDE_TEXT):
         return True
     skill, found, rest = f"/{name}".partition("/references/")
-    if not found or not (root / skill[1:] / "SKILL.md").is_file():
+    if not found:
         return False
-    folder, _, copied = rest.partition("/")
-    record = f"{skill[1:]}/references/official/{copied.partition('/')[0]}/SOURCE.json"
-    return folder != "official" or not (root / record).is_file()
+    if rest.startswith("official/") and os.path.isfile(
+        f"{root}{skill}/references/official/{rest[9:].partition('/')[0]}/SOURCE.json"
+    ):
+        return False
+    return (root / skill[1:] / "SKILL.md").is_file()
 
 
 def instruction_lint(
