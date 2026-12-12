@@ -88,5 +88,15 @@ int countTags(List<Row> rows, List<String> allowed) {
     // ruleid: set-built-in-loop-dart
     count += allowed.toSet().contains(row.name) ? 1 : 0;
   }
+  for (final row in rows) {
+    tags = allowed;
+    // ruleid: set-built-in-loop-dart
+    count += tags.toSet().contains(row.name) ? 1 : 0;
+  }
+  for (Row row in rows) {
+    tags = allowed;
+    // ruleid: set-built-in-loop-dart
+    count += Set.of(tags).contains(row.name) ? 1 : 0;
+  }
   return count;
 }

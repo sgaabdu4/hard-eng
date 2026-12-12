@@ -136,6 +136,10 @@ SWIFT_KEEP = (
     "        XCTAssertEqual(a(), 1)\n    }\n}\n"
 )
 SWIFT_HELPER = "func assertRow(_ row: Row) {\n    XCTAssertEqual(row.total, 1)\n}\n\n"
+SWIFT_SUITE = (
+    '@Suite("Rows") struct RowTests {\n    @Test func keeps() throws {\n'
+    "        try #require(a() == 1)\n    }\n}\n"
+)
 PYTHON_KEEP = "def test_keeps():\n    assert a() == 1\n"
 
 
@@ -158,6 +162,31 @@ PYTHON_KEEP = "def test_keeps():\n    assert a() == 1\n"
             None,
             ["assertRow"],
             False,
+        ),
+        (
+            "Tests/AppTests/RowTests.swift",
+            f"import Testing\n\n{SWIFT_HELPER}{SWIFT_SUITE}",
+            None,
+            ["assertRow"],
+            False,
+        ),
+        (
+            "test/a_test.dart",
+            dart(
+                KEEP_DART,
+                "\n  void expectRow(Row row) {\n    expect(row.total, 1);\n  }\n",
+            ),
+            dart(KEEP_DART),
+            ["expectRow"],
+            True,
+        ),
+        (
+            "src/a.test.ts",
+            "const checkRows = <T>(rows: T[]) => {\n  expect(rows.length).toBe(1);\n};\n\n"
+            + KEEP_TS,
+            KEEP_TS,
+            ["checkRows"],
+            True,
         ),
         (
             "src/a.test.ts",
@@ -229,6 +258,8 @@ def test_a_helper_with_assertions_is_named_by_its_function_name(
         ("const rows = async row => {", "rows"),
         ("const rows = row.map(cell => cell)", None),
         ("const rows = row >= 1", None),
+        ("const rows = <T>(", "rows"),
+        ("const rows = <Row />", None),
         ("const rows == (", None),
     ],
 )
@@ -281,6 +312,12 @@ def test_a_python_line_opens_a_function_or_block_only_in_its_own_form(
         ("final  class Rows {", ("class", "Rows", None)),
         ("final classes = rows;", None),
         ("finalclass Rows {", None),
+        ('@Suite("Rows") struct RowTests {', ("class", "RowTests", None)),
+        ("@MainActor public final class Rows {", ("class", "Rows", None)),
+        ("@pytest.fixture", None),
+        ("@Suite structs Rows {", None),
+        ("structure = rows", None),
+        ("public func rows() {", None),
     ],
 )
 def test_a_line_starts_a_test_only_in_a_test_start_form(
@@ -558,6 +595,30 @@ def test_a_go_package_whose_code_moved_keeps_its_test_balance(tmp_path: Path) ->
     git(root, "mv", "pkg/value.go", "value.go")
     git(root, "rm", "-rq", "pkg")
     judged(root, False, base)
+
+
+def test_a_swift_package_whose_c_target_moved_keeps_its_test_balance(
+    tmp_path: Path,
+) -> None:
+    root, _ = package_root(tmp_path, "Package.swift")
+    put(root, "pkg/Sources/clib/value.c", "int value(void) { return 1; }\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "a C target")
+    base = git(root, "rev-parse", "HEAD")
+    (root / "clib").mkdir()
+    git(root, "mv", "pkg/Sources/clib/value.c", "clib/value.c")
+    git(root, "rm", "-rq", "pkg")
+    judged(root, False, base)
+
+
+def test_a_manifest_paired_with_a_new_package_is_not_moved_code(tmp_path: Path) -> None:
+    root, base = package_root(tmp_path, "Package.swift")
+    manifest = (root / "pkg/Package.swift").read_text()
+    git(root, "rm", "-rq", "pkg")
+    put(root, "new/Package.swift", manifest)
+    put(root, "new/Sources/new/other.swift", "public func other() -> Int {\n    2\n}\n")
+    git(root, "add", "new")
+    judged(root, True, base)
 
 
 def test_a_move_to_untracked_files_passes_until_they_are_added(tmp_path: Path) -> None:
