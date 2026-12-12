@@ -1,6 +1,6 @@
 # A failed UI evidence step no longer stops the gates
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -34,13 +34,13 @@ Authority: Coordinator brief of 12 Dec 2026: land #944 on the same branch as #92
 
 ## Acceptance + steps
 
-- [ ] Regression: a failed UI evidence step still runs the gates and lists both (`.hooks/comments.py`) → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_still_runs_the_gates_and_lists_both`
-- [ ] Logic: a failed UI evidence step alone fails the check after the gates have run → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_alone_fails_the_check_after_the_gates`
-- [ ] Logic: a failed UI evidence step is listed beside the rule findings → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_is_listed_beside_rule_findings`
-- [ ] Logic: the quick check never runs the UI evidence step → `tests/test_local_ui_proof.py::test_the_quick_check_never_runs_the_local_ui_proof`
-- [ ] Logic: a text wall refusal waits for the gates beside a failed UI evidence step (review round 1) → `tests/test_rules_then_gates.py::test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_step`
-- [ ] Logic: a plan refusal waits until the gates have run (on develop since #1028) → `tests/test_quick_check.py::test_the_full_and_quick_checks_run_their_gates_before_they_report_a_plan_refusal`
-- [ ] The gates run in the same parallel schedule → N/A — not checked by a test; the change moves no gate and touches no scheduler code
+- [x] Regression: a failed UI evidence step still runs the gates and lists both (`.hooks/comments.py`) → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_still_runs_the_gates_and_lists_both`
+- [x] Logic: a failed UI evidence step alone fails the check after the gates have run → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_alone_fails_the_check_after_the_gates`
+- [x] Logic: a failed UI evidence step is listed beside the rule findings → `tests/test_rules_then_gates.py::test_a_failed_ui_evidence_step_is_listed_beside_rule_findings`
+- [x] Logic: the quick check never runs the UI evidence step → `tests/test_local_ui_proof.py::test_the_quick_check_never_runs_the_local_ui_proof`
+- [x] Logic: a text wall refusal waits for the gates beside a failed UI evidence step (review round 1) → `tests/test_rules_then_gates.py::test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_step`
+- [x] Logic: a plan refusal waits until the gates have run (on develop since #1028) → `tests/test_quick_check.py::test_the_full_and_quick_checks_run_their_gates_before_they_report_a_plan_refusal`
+- [x] The gates run in the same parallel schedule → N/A — not checked by a test; the change moves no gate and touches no scheduler code
 
 ## Baseline + execution
 
@@ -60,12 +60,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red on develop `9932c10d2`: 3 failed, 2 passed in `tests/test_rules_then_gates.py`; the text wall case of review round 1 failed with `ValueError: old.py:1 holds a text wall` raised before the gates. Green: `tests/test_rules_then_gates.py` 7 passed; focused run of 61 test files that read the changed modules, 2879 passed; after review round 1, 18 files, 1174 passed. Ruff check and format clean. Semgrep `performance.yaml` and `p/python` on `.hooks/comments.py`: 0 findings, its time-outs rescanned with no limit: 0. `hook_work.py --base origin/develop` on one installed project: counts head <= base for session, pre-push and guard; Stop had nothing to check there. Review: challenge round 1 (codex) found the text wall order, fixed; one pre-push finding declined below; closing round clean.
 E2E: N/A — a check; proved by focused tests.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: the UI evidence step and the text wall, UI source and instruction checks still raised a plain error after #1074 and #1028 → the deferral now holds every rule check of the full check, `tests/test_rules_then_gates.py::test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_step`; the Stop check refused source rows whose words did not match the acceptance line by case → None — HE-SOURCE-COVERAGE caught it before any push.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
