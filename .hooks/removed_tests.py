@@ -712,8 +712,6 @@ def name_changes(root: Path, base: str, point: str) -> tuple[list[str], dict[str
     fields = subprocess.check_output(
         [
             "git",
-            "-c",
-            "core.quotepath=off",
             "diff",
             "-M",
             "--name-status",
@@ -729,7 +727,7 @@ def name_changes(root: Path, base: str, point: str) -> tuple[list[str], dict[str
     moves: dict[str, str] = {}
     index = 0
     while index < len(fields) - 1:
-        if fields[index][:1] in {"R", "C"}:
+        if fields[index][:1] == "R":
             moves[fields[index + 1]] = fields[index + 2]
             index += 3
         else:
