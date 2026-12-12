@@ -24,8 +24,9 @@ from rule_files import (
 
 DOC_HEADER = (
     "HE-LIVING-DOCS: A core doc links only files that exist, names no file that this branch "
-    "removed and keeps no starter README text: fix the doc at the cause, so repair the link, "
-    "name or text, or delete the line; never suppress it."
+    "removed, names only package scripts and make targets that exist and keeps no starter "
+    "README text: fix the doc at the cause, so repair the link, name, command or text, or "
+    "delete the line; never suppress it."
 )
 CORE_NAMES = frozenset(
     {
@@ -52,6 +53,12 @@ PATH_TOKEN = re.compile(r"(?:[\w./-]|\([\w.-]+\)|\[{1,2}[\w.-]+\]{1,2})+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
+RUNNERS = frozenset({"npm", "pnpm", "bun", "yarn"})
+MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
+NAME_LETTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-@"
+)
+SCRIPT_FILES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx")
 SKILL_HEADER = (
     "HE-LIVING-DOCS: A project's own skill links only files and sections that exist, "
     "has frontmatter that hosts load and fits the size that hosts read: fix the skill; "
@@ -385,7 +392,123 @@ def doc_hits(
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
         *starter_hits(names, texts, docs),
+        *script_hits(texts, docs),
     ]
+
+
+def named_commands(span: str) -> list[tuple[str, str]]:
+    """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
+    words = span.split()
+    found: list[tuple[str, str]] = []
+    for index, word in enumerate(words):
+        if word in RUNNERS and words[index + 1 : index + 2] == ["run"]:
+            name, command = words[index + 2 : index + 3], f"{word} run"
+        elif word == "make":
+            name, command = words[index + 1 : index + 2], "make"
+        else:
+            continue
+        plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
+        if plain and not name[0].endswith(SCRIPT_FILES):
+            found.append((command, name[0]))
+    return found
+
+
+def _package_names(text: str, runner: str) -> set[str] | None:
+    try:
+        manifest = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(manifest, dict):
+        return None
+    fields = ("scripts", "dependencies", "devDependencies")
+    kept = fields if runner in ("yarn run", "bun run") else fields[:1]
+    return {
+        key
+        for field in kept
+        if isinstance(found := manifest.get(field), dict)
+        for key in found
+    }
+
+
+def _make_targets(text: str) -> set[str] | None:
+    """The targets of a Makefile; None when an `include`, a variable or a pattern rule can make more."""
+    targets: set[str] = set()
+    for line in text.splitlines():
+        if line.startswith(("include ", "-include ", "sinclude ")):
+            return None
+        head, colon, rest = line.partition(":")
+        if not colon or line[:1] in "\t #" or "=" in head or rest.startswith("="):
+            continue
+        if "$" in head or "%" in head:
+            return None
+        targets.update(head.split())
+        if head.strip() == ".PHONY":
+            targets.update(rest.split())
+    return targets
+
+
+def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
+    """The package scripts and make targets that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
+    named = [
+        (doc, number, command, name)
+        for doc in docs
+        for number, line in prose_lines(texts[doc])
+        if "`" in line
+        for span in line.split("`")[1::2]
+        for command, name in named_commands(span)
+    ]
+    if not named:
+        return []
+    manifests = [
+        name
+        for name in texts
+        if posixpath.basename(name) in MAKEFILES or name.endswith("package.json")
+    ]
+    hits = []
+    for doc, number, command, name in named:
+        folder = posixpath.dirname(doc)
+        files = MAKEFILES if command == "make" else ("package.json",)
+        near = sorted(
+            (
+                manifest
+                for manifest in manifests
+                if posixpath.basename(manifest) in files
+                and _related(posixpath.dirname(manifest), folder)
+            ),
+            key=lambda manifest: _distance(posixpath.dirname(manifest), folder),
+        )
+        known = [
+            _make_targets(texts[m])
+            if command == "make"
+            else _package_names(texts[m], command)
+            for m in near
+        ]
+        if not near or any(found is None or name in found for found in known):
+            continue
+        kind = "target" if command == "make" else "script"
+        hits.append(
+            f"{doc}:{number} names `{command} {name}`; {near[0]} has no `{name}` {kind}"
+        )
+    return hits
+
+
+def _related(manifest_folder: str, doc_folder: str) -> bool:
+    return any(
+        not outer or inner == outer or inner.startswith(f"{outer}/")
+        for outer, inner in (
+            (manifest_folder, doc_folder),
+            (doc_folder, manifest_folder),
+        )
+    )
+
+
+def _distance(manifest_folder: str, doc_folder: str) -> int:
+    return abs(
+        manifest_folder.count("/")
+        + bool(manifest_folder)
+        - doc_folder.count("/")
+        - bool(doc_folder)
+    )
 
 
 @cache
