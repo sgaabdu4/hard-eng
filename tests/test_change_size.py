@@ -890,6 +890,30 @@ def test_pre_push_refuses_a_branch_over_the_commit_cap(
     assert f"Hard Eng: {change_size.commits_problem(101)}" in capsys.readouterr().out
 
 
+def test_released_commits_on_the_default_branch_never_count(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-PR-COMMITS counts what the default branch does not hold, as ship counts a PR's own commits: a hotfix or a join counts its own; 101 commits of a branch's own still count 101."""
+    monkeypatch.setattr(change_size, "default_branch_point", Mock(return_value=None))
+    git(repository, "branch", "-M", "main")
+    git(repository, "branch", "develop")
+    add_commits(repository, 102)
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(repository, "remote", "add", "origin", str(remote))
+    git(repository, "push", "-q", "origin", "main", "develop")
+    git(repository, "remote", "set-head", "origin", "main")
+    git(repository, "switch", "-qc", "hotfix/one", "origin/main")
+    add_commits(repository, 1)
+    assert change_size.branch_commits(repository, "origin/develop") == 1
+    git(repository, "switch", "-qc", "join/main", "origin/develop")
+    git(repository, "merge", "-q", "--no-ff", "-m", "Join main", "origin/main")
+    assert change_size.branch_commits(repository, "origin/develop") == 1
+    git(repository, "switch", "-qc", "task", "origin/develop")
+    add_commits(repository, 101)
+    assert change_size.branch_commits(repository, "origin/develop") == 101
+
+
 def test_the_commit_warning_counts_a_merge_commit_as_github_does(
     repository: Path,
 ) -> None:

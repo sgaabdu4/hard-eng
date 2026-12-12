@@ -53,13 +53,13 @@ def bash(command: str, **extra: object) -> dict[str, object]:
         "for f in $(ls jobs); do sleep 2; done",
         "for i in $(seq 1 50); do perl -e 'select(undef,undef,undef,10)'; done",
         'for i in "unit" "integration" "e2e"; do sleep 11; done',
-        "for i in 1 2 3; do make test && break; sleep 6; make clean; sleep 6; done",
-        "for i in $(seq 1 120); do test -f done && break; sleep 0.5; done",
-        'for day in $(seq -1 -5); do fetch_logs "$day"; sleep 8; done',
+        "for i in 1 2 3; do sleep 9; done",
+        "for i in 1 2 3; do git push && break; sleep 8; done",
+        'for page in $(seq 0 10 40); do gh api "items?page=$page"; sleep 1; done',
     ],
 )
 def test_foreground_sleep_wait_is_denied(command: str) -> None:
-    """HE-NO-FOREGROUND-POLL denies a main-session sleep loop or a long wait in total."""
+    """HE-NO-FOREGROUND-POLL denies a main-session sleep loop, also a short `for` retry whose body sleeps, or a long wait in total."""
     output = json.loads(run(bash(command)))["hookSpecificOutput"]
     assert output["permissionDecision"] == "deny"
     assert "run_in_background" in output["permissionDecisionReason"]
@@ -71,23 +71,33 @@ def test_foreground_sleep_wait_is_denied(command: str) -> None:
         bash("until grep -q done log; do sleep 5; done", run_in_background=True),
         {**bash("sleep 600; cat log"), "agent_id": "worker"},
         bash("while kill -0 123; do sleep 0.2; done"),
-        bash("for i in 1 2 3; do git push && break; sleep 8; done"),
         bash("for f in a b c; do echo $f; done"),
         bash("for i in $(seq 1 50); do echo $i; done"),
         bash("for i in $(seq 1 50); do sleep 10; done", run_in_background=True),
         bash("perl -e 'select(undef,undef,undef,10)'; git status"),
         bash("for f in src/*.py; do wc -l $f; done; sleep 2"),
-        bash('for p in $(seq 0 10 40); do gh api "items?page=$p"; sleep 1; done'),
-        bash('for t in "$p"-unit "$p"-integration "$p"-e2e; do run $t; sleep 6; done'),
-        bash("for page in $(seq 5 -1 1); do gh api items; sleep 1; done"),
         bash("npm start & sleep 3; curl localhost:3000"),
         bash("pytest -x"),
         {"tool_name": "Read", "tool_input": {"file_path": "sleep 600"}},
     ],
 )
 def test_background_subagent_and_short_waits_pass(payload: object) -> None:
-    """A background job, a subagent, a short settle wait or a bounded retry is allowed."""
+    """A background job, a subagent, a short settle wait or a loop whose body does not sleep is allowed."""
     assert run(payload) == ""
+
+
+def test_the_subagent_rule_asks_for_a_background_run_and_its_notice() -> None:
+    """#993: the installed rule told subagents to poll in a foreground loop first, which this hook refuses a builder in its own thread; the end-notice wait comes first, and a foreground poll stays only for a run with no notice."""
+    text = (SOURCE / ".claude/rules/subagents.md").read_text()
+    line = next(line for line in text.splitlines() if "long run" in line)
+    for words in ("background", "end notice", "never end your turn"):
+        assert words in line, words
+    clauses = line.split(";")
+    waits = [n for n, clause in enumerate(clauses) if "end notice" in clause]
+    polls = [n for n, clause in enumerate(clauses) if "poll" in clause]
+    assert waits and polls and waits[0] < polls[0]
+    for n in polls:
+        assert "no notice" in clauses[n], clauses[n]
 
 
 @pytest.mark.parametrize(
