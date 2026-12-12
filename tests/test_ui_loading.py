@@ -215,6 +215,14 @@ export function Orders({ isLoading, orders }: Props) {
       <h1>Orders</h1>
       {isLoading && <OrdersPlaceholder />}
       {isLoading ? <div className="order-skeleton" /> : <OrderRows orders={orders} />}
+      {isLoading ? (
+        <ul>
+          <li className="h-4 w-48 rounded bg-muted" />
+          <li className="h-4 w-32 rounded bg-muted" />
+        </ul>
+      ) : (
+        <OrderRows orders={orders} />
+      )}
     </main>
   );
 }
@@ -228,6 +236,9 @@ export function Orders({ isLoading, orders }: Props) {
       <Suspense fallback={null}>
         <TotalChart />
       </Suspense>
+      {isLoading ? <p>Please wait</p> : <TotalNotes totals={totals} />}
+      {isLoading ? <div className="spinner" /> : <TotalNotes totals={totals} />}
+      {isLoading ? <TotalsWaiting /> : <TotalNotes totals={totals} />}
     </main>
   );
 }
@@ -243,7 +254,7 @@ export function Orders({ isLoading, orders }: Props) {
 """,
     }
     assert kinds_of(findings(files)) == Counter(
-        {("src/pages/Totals.tsx", NO_SKELETON): 3, ("src/pages/Totals.tsx", FRAME): 1}
+        {("src/pages/Totals.tsx", NO_SKELETON): 6, ("src/pages/Totals.tsx", FRAME): 1}
     )
 
 
