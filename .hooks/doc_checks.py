@@ -55,6 +55,7 @@ MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 # `yarn run` and `bun run` also start a package program, whose name no tracked file holds.
 RUNNERS = frozenset({"npm", "pnpm"})
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
+INCLUDES = (["include"], ["-include"], ["sinclude"])
 NAME_LETTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-@"
 )
@@ -213,6 +214,11 @@ def beyond_a_symlink(root: Path, path: str) -> bool:
     )
 
 
+def shown_text(text: str) -> str:
+    """The text that a reader sees: each HTML comment becomes its line breaks, so line numbers hold."""
+    return HTML_COMMENT.sub(lambda hidden: "\n" * hidden.group().count("\n"), text)
+
+
 def dead_link_hits(
     root: Path, names: list[str], texts: dict[str, str], docs: list[str]
 ) -> list[str]:
@@ -227,10 +233,7 @@ def dead_link_hits(
         if doc == COPILOT_RULES:
             refused += dead_links(root, doc, texts[doc], known)
             continue
-        shown = HTML_COMMENT.sub(
-            lambda hidden: "\n" * hidden.group().count("\n"), texts[doc]
-        )
-        for number, line in prose_lines(shown):
+        for number, line in prose_lines(shown_text(texts[doc])):
             for target in link_targets(line):
                 if target.lower().startswith("file:"):
                     refused.append(
@@ -420,7 +423,7 @@ def _make_targets(text: str) -> set[str] | None:
     """The targets of a Makefile; None when an `include`, a variable or a pattern rule can make more."""
     targets: set[str] = set()
     for line in text.splitlines():
-        if line.startswith(("include ", "-include ", "sinclude ")):
+        if not line.startswith("\t") and line.split()[:1] in INCLUDES:
             return None
         head, colon, rest = line.partition(":")
         if not colon or line[:1] in "\t #" or "=" in head or rest.startswith("="):
@@ -438,7 +441,7 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
     named = [
         (doc, number, command, name)
         for doc in docs
-        for number, line in prose_lines(texts[doc])
+        for number, line in prose_lines(shown_text(texts[doc]))
         if "`" in line
         for span in line.split("`")[1::2]
         for command, name in named_commands(span)
