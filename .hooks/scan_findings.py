@@ -1,6 +1,8 @@
 """Read the findings of a failed scanner gate from its report, one line each, and judge what a Semgrep log must show."""
 
 import json
+import os
+import re
 from contextlib import suppress
 from pathlib import Path
 from typing import TextIO
@@ -8,6 +10,7 @@ from typing import TextIO
 from dart_test_report import failure_summary
 from fallow_report import located
 
+PLACE = r"(?<!\S)([^\s:]+):(\d+)(?:-(\d+))?"
 READ_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError)
 # Semgrep prints this when its own engine rejects a rule file and a weaker check takes over.
 SEMGREP_FELL_BACK = "semgrep-core rule validation failed"
@@ -213,3 +216,38 @@ def validate_semgrep_log(log: TextIO) -> None:
             "check instead. Run the same scan with --debug to see which rule and why, "
             "then fix that rule file"
         )
+
+
+def changed_first(
+    lines: list[str], directory: Path
+) -> tuple[list[str], list[str]] | None:
+    """#1042: the findings that name a line the change adds, then the rest; None when the check names no base."""
+    from project_files import KEPT
+
+    kept = KEPT.get("references", {})
+    root, base = kept.get(("freshness base",), (None, ""))
+    if not lines or root is None or not base:
+        return None
+    added = kept.get(("added lines", base))
+    if added is None:
+        from comments import diff_lines
+
+        found = diff_lines(root, base)[0]
+        added = {name: {number for number, _ in rows} for name, rows in found.items()}
+        kept[("added lines", base)] = added
+    own: list[str] = []
+    rest: list[str] = []
+    for line in lines:
+        (own if names_added(line, directory, root, added) else rest).append(line)
+    return own, rest
+
+
+def names_added(
+    line: str, directory: Path, root: Path, added: dict[str, set[int]]
+) -> bool:
+    for place in re.finditer(PLACE, line):
+        name = os.path.relpath(directory / place[1], root).replace(os.sep, "/")
+        first = int(place[2])
+        if added.get(name, set()) & set(range(first, int(place[3] or first) + 1)):
+            return True
+    return False
