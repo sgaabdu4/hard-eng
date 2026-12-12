@@ -72,7 +72,63 @@ def looked_hashes(root: Path) -> set[str]:
     return found
 
 
-def mockup_problem(entry: str, mockup: str, root: Path) -> str | None:
+def relative_paths(path: str, root: Path) -> set[str]:
+    """The normalized repository path and its resolved target when both sit under root."""
+    top = root.resolve()
+    resolved = (root / path).resolve()
+    if not resolved.is_relative_to(top):
+        return set()
+    found = {resolved.relative_to(top).as_posix()}
+    if not Path(path).is_absolute():
+        normalized = Path(os.path.normpath(top / path))
+        if normalized.is_relative_to(top):
+            found.add(normalized.relative_to(top).as_posix())
+    return found
+
+
+def non_ignored_listing(root: Path) -> set[str] | None:
+    """The non-ignored paths from the check's cached listing, or None when none is held."""
+    from generated_marks import (
+        held_listing,
+        listed_paths,
+        pre_push_snapshot,
+        repository_top,
+    )
+
+    if pre_push_snapshot(repository_top(root)):
+        return None
+    held = held_listing(root)
+    return None if held is None else listed_paths(held)
+
+
+def is_ignored(path: str, root: Path, listed: set[str] | None = None) -> bool:
+    """Whether Git ignores `path` or its resolved target inside `root`, reusing any held listing."""
+    from generated_marks import pre_push_snapshot, repository_top
+
+    if pre_push_snapshot(repository_top(root)):
+        return False
+    names = relative_paths(path, root)
+    if not names:
+        return False
+    if listed is None:
+        listed = non_ignored_listing(root)
+    unchecked = [name for name in sorted(names) if listed is None or name not in listed]
+    if not unchecked:
+        return False
+    import subprocess
+
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--", *unchecked],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    return ignored.returncode == 0
+
+
+def mockup_problem(
+    entry: str, mockup: str, root: Path, listed: set[str] | None = None
+) -> str | None:
     image = root / mockup
     if (
         mockup.startswith(("http://", "https://"))
@@ -82,6 +138,8 @@ def mockup_problem(entry: str, mockup: str, root: Path) -> str | None:
         return f"Controls: the mockup in `{entry}` must be an image file in the repository, written as a path from the repository root, and `{mockup}` is not"
     import hashlib
 
+    if is_ignored(mockup, root, listed):
+        return f"Controls: the mockup `{mockup}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
         return None
     if hashlib.sha256(image.read_bytes()).hexdigest() not in looked_hashes(root):
@@ -101,11 +159,19 @@ def is_tracked(part: str, root: Path) -> bool:
     return listed.returncode == 0
 
 
-def part_problem(part: str, root: Path, tracked: bool = False) -> str | None:
+def part_problem(
+    part: str,
+    root: Path,
+    tracked: bool = False,
+    listed: set[str] | None = None,
+) -> str | None:
     """The shared part must be a file under the project's `ui_paths` when it has any, and not a test file; the full gate also needs it tracked."""
     from plans import _is_test
 
-    if not (root / part).is_file():
+    candidate = root / part
+    if not candidate.is_file() or not candidate.resolve().is_relative_to(
+        root.resolve()
+    ):
         return f"Controls: the shared part `{part}` must be one file of the repository"
     if _is_test(PurePosixPath(part)):
         return (
@@ -113,6 +179,8 @@ def part_problem(part: str, root: Path, tracked: bool = False) -> str | None:
         )
     if tracked and not is_tracked(part, root):
         return f"Controls: the shared part `{part}` is not a tracked file"
+    if not tracked and is_ignored(part, root, listed):
+        return f"Controls: the shared part `{part}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     import fnmatch
     import json
 
@@ -126,15 +194,20 @@ def part_problem(part: str, root: Path, tracked: bool = False) -> str | None:
     return None
 
 
-def entry_problem(entry: str, root: Path | None, tracked: bool = False) -> str | None:
+def entry_problem(
+    entry: str,
+    root: Path | None,
+    tracked: bool = False,
+    listed: set[str] | None = None,
+) -> str | None:
     if reused := reused_part(entry):
-        return None if root is None else part_problem(reused, root, tracked)
+        return None if root is None else part_problem(reused, root, tracked, listed)
     is_new, mockup = new_part(entry)
     if not is_new:
         return f"Controls: `{entry}` needs `— reuses `<repo path>`` or `— new `<repo path>` — mockup ![..](..)``"
     if mockup is None:
         return f"Controls: the new shared part in `{entry}` needs a mockup image"
-    return None if root is None else mockup_problem(entry, mockup, root)
+    return None if root is None else mockup_problem(entry, mockup, root, listed)
 
 
 def controls_problem(
@@ -146,7 +219,10 @@ def controls_problem(
     line = found[0].strip()
     if line.startswith("None — ") and line[7:8].strip():
         return None
-    problems = (entry_problem(entry, root, tracked) for entry in line.split("; "))
+    listed = None if root is None else non_ignored_listing(root)
+    problems = (
+        entry_problem(entry, root, tracked, listed) for entry in line.split("; ")
+    )
     return next((problem for problem in problems if problem), None)
 
 
