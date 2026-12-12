@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
@@ -200,18 +201,42 @@ def test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step(
     assert "before this PR was opened" in str(blocked.value)
 
 
-def base_answers(base_conclusion: str) -> Mock:
-    """The update PR fails `ci`; the base tip's `ci` run ends with `base_conclusion`."""
+def base_answers(
+    base_conclusion: str, *more: dict[str, str], into: str = "main"
+) -> Mock:
+    """The update PR into `into` fails `ci`, with the `more` checks beside it; the base tip's `ci` run, on the second page of runs, ends with `base_conclusion`."""
 
     def answer(_root: Path, *args: str) -> str:
         if args[0] == "api":
             run = {"name": "ci", "status": "completed", "conclusion": base_conclusion}
-            return json.dumps({"check_runs": [run]})
-        return update_pull(
-            {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
-        )
+            other = {"name": "lint", "status": "completed", "conclusion": "success"}
+            return json.dumps([{"check_runs": [other]}, {"check_runs": [run]}])
+        failed = {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
+        pulls = json.loads(update_pull(failed, *more))
+        pulls[0]["baseRefName"] = into
+        return json.dumps(pulls)
 
     return Mock(side_effect=answer)
+
+
+SKIPPED_LINT = {"name": "lint", "status": "COMPLETED", "conclusion": "SKIPPED"}
+REFUSALS: dict[str, Callable[[pytest.MonkeyPatch], Mock]] = {
+    "the base passes": lambda monkeypatch: base_answers("success"),
+    "the update PR targets another base": lambda monkeypatch: base_answers(
+        "failure", into="old"
+    ),
+    "the task PR targets another base": lambda monkeypatch: (
+        monkeypatch.setattr(update_pr, "update_base", Mock(return_value="develop"))
+        or monkeypatch.setattr(update_pr, "fetch_base", Mock(return_value="c" * 40))
+        or base_answers("failure", into="develop")
+    ),
+    "a required check is skipped": lambda monkeypatch: (
+        monkeypatch.setattr(
+            update_pr, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+        )
+        or base_answers("failure", SKIPPED_LINT)
+    ),
+}
 
 
 @pytest.mark.parametrize("stage", ["ready", "merge"])
@@ -230,13 +255,15 @@ def test_shipping_goes_on_when_the_update_pr_fails_only_where_the_base_fails(
     assert "After it merges, run `python3 .hooks/hard-eng.py update-pr`" in out
 
 
+@pytest.mark.parametrize("cause", REFUSALS)
 @pytest.mark.parametrize("stage", ["ready", "merge"])
 def test_shipping_still_refuses_when_the_update_pr_fails_a_check_the_base_passes(
     delivered_worktree: tuple[Path, Shipment],
     monkeypatch: pytest.MonkeyPatch,
     stage: str,
+    cause: str,
 ) -> None:
-    monkeypatch.setattr(update_pr, "gh", base_answers("success"))
+    monkeypatch.setattr(update_pr, "gh", REFUSALS[cause](monkeypatch))
     newer = Mock(return_value=("c" * 40, "b" * 40))
     with pytest.raises(ValueError, match="Shipping stays blocked"):
         ship_with_marker(delivered_worktree, monkeypatch, stage, newer)
