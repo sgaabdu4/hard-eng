@@ -7,10 +7,10 @@ import re
 from pathlib import Path, PurePosixPath
 
 from comments import UNOWNED
+from env_config_names import ENV_DIR
 from env_config_parity import safe_owner_pattern
 from env_config_reads import env_read_lines, string_literals
 from env_config_values import (
-    ENV_DIR,
     PROJECT_ID_KEYS,
     FlatEnv,
     canonical_bare_domain,

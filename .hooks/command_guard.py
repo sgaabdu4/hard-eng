@@ -40,6 +40,7 @@ CONFIG_UNSETS = frozenset(("--unset", "--unset-all", "unset"))
 CONFIG_SECTION_REMOVALS = frozenset(
     ("--remove-section", "remove-section", "--rename-section", "rename-section")
 )
+PRODUCTION_HINTS = ("prod", "npm", "yarn", "bun")
 
 
 def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
@@ -523,6 +524,15 @@ def question_refusal(payload: dict[object, object]) -> dict[str, object] | None:
     return deny(f"Question refused: {found}") if found else None
 
 
+def production_refusal(
+    command: str, bare_lower: str, cwd: str, agy: bool
+) -> dict[str, object] | None:
+    from production_scan import production_problem
+
+    problem = production_problem(command, bare_lower, cwd)
+    return deny(f"Production data change refused: {problem}", agy) if problem else None
+
+
 def decision(payload: object) -> dict[str, object] | None:
     if not isinstance(payload, dict):
         return None
@@ -549,6 +559,14 @@ def decision(payload: object) -> dict[str, object] | None:
     if (kills or stages or comments) and (
         refusal := shared_refusal(command, agy, kills, stages, comments)
     ):
+        return refusal
+    prod, npm, yarn, bun = PRODUCTION_HINTS
+    if (
+        prod in bare_lower
+        or npm in bare_lower
+        or yarn in bare_lower
+        or bun in bare_lower
+    ) and (refusal := production_refusal(command, bare_lower, cwd, agy)):
         return refusal
     if skip_poll or ("sleep" not in command and "select(" not in command):
         return None

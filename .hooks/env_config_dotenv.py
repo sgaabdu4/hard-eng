@@ -6,20 +6,17 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from comments import UNOWNED
-from env_config_values import ENV_DIR, TRACKED_LOCAL_ENV, has_symlink_component
+from env_config_names import ENV_DIR, PRODUCTION_DOTENVS
+from env_config_values import TRACKED_LOCAL_ENV, has_symlink_component
 
 DOTENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
-DOTENV_BASE_VARIANTS = frozenset(
-    {
-        ".env.development",
-        ".env.dev",
-        ".env.staging",
-        ".env.stage",
-        ".env.preview",
-        ".env.production",
-        ".env.prod",
-    }
-)
+DOTENV_BASE_VARIANTS = PRODUCTION_DOTENVS | {
+    ".env.development",
+    ".env.dev",
+    ".env.staging",
+    ".env.stage",
+    ".env.preview",
+}
 GITIGNORE_SAMPLE_PATHS = (
     ".env.local",
     ".env.staging.local",

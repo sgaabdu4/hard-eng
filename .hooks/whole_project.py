@@ -604,6 +604,10 @@ def whole_kinds(
         from changed_scans import scan_kinds
 
         kinds += scan_kinds(root, own, texts)
+    from e2e_writes import E2E_WRITE_HEADER, e2e_write_hits
+
+    journeys = [name for name in scanned if not name.startswith(UNOWNED)]
+    kinds.append((E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)))
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))
