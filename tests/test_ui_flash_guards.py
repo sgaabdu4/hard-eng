@@ -420,8 +420,20 @@ BONES = '<div style="height:20px;margin:8px 0;background:#e5e5e5"></div>' * 4
             ("go", "go"),
             [],
         ),
+        (
+            "filter-then-refresh",
+            (
+                "const few = '<h1>Board</h1><p>Unit 0B rent paid on time</p><p>Unit 1B rent paid on time</p>'; "
+                "let n = 0; document.getElementById('go').onclick = () => { n++; "
+                "if (n === 1) { app.innerHTML = few; window.done = 1; } "
+                f"else {{ app.innerHTML = '<h1>Board</h1>{BONES}'; "
+                "setTimeout(() => { app.innerHTML = few; window.done = 2; }, 300); } };"
+            ),
+            ("go", "go"),
+            [("page-loading", "/filter-then-refresh.html")],
+        ),
     ],
-    ids=["drop-and-recovery", "drop-alone", "action-between"],
+    ids=["drop-and-recovery", "drop-alone", "action-between", "filter-then-refresh"],
 )
 def test_unmarked_placeholder_counts_by_text_drop_and_recovery(
     tmp_path: Path,
