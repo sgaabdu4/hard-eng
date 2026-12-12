@@ -167,12 +167,25 @@ def fetch_page(url: str, token: str) -> tuple[list[Json], str]:
     )
 
 
+def listed_issue(row: Json) -> Obj:
+    issue = obj(row)
+    events = text(issue.get("count"))
+    return {
+        "id": text(issue.get("shortId")) or text(issue.get("id")),
+        "title": text(issue.get("title")),
+        "firstSeen": text(issue.get("firstSeen")),
+        "lastSeen": text(issue.get("lastSeen")),
+        "events": int(events) if events.isdigit() else 0,
+        "cameBack": issue.get("substatus") == "regressed",
+    }
+
+
 def unresolved_issues(
     tracker: dict[str, str],
     token: str,
     fetch: Callable[[str, str], tuple[list[Json], str]],
-) -> int:
-    """The number of unresolved issues in the tracker's project, counted over every page."""
+) -> tuple[int, list[Json]]:
+    """The unresolved issues in the tracker's project: their count over every page, and the first page's issues as the tracker sorts them."""
     organization = urllib.parse.quote(tracker["organization"], safe="")
     project = urllib.parse.quote(tracker["project"], safe="")
     url = (
@@ -180,11 +193,13 @@ def unresolved_issues(
         "?query=is%3Aunresolved&limit=100"
     )
     total = 0
+    listed: list[Json] = []
     for _ in range(PAGE_LIMIT):
         rows, url = fetch(url, token)
         total += len(rows)
+        listed = listed or [listed_issue(row) for row in rows]
         if not url:
-            return total
+            return total, listed
     raise TrelloError(
         f"The error tracker has more than {PAGE_LIMIT * 100} unresolved issues"
     )
@@ -218,13 +233,13 @@ def health_report(
         )
     else:
         try:
-            count = unresolved_issues(tracker, token, fetch_page)
+            count, issues = unresolved_issues(tracker, token, fetch_page)
         except (TrelloError, OSError, ValueError) as error:
             unread = True
             not_checked.append(f"Error tracker: {error}")
         else:
             name = f"{tracker['organization']}/{tracker['project']}"
-            errors.append({"project": name, "unresolved": count})
+            errors.append({"project": name, "unresolved": count, "issues": issues})
     unresolved = sum(int(obj(row).get("unresolved") or 0) for row in errors)
     quiet = not merged and not unread and unresolved == 0
     return {
