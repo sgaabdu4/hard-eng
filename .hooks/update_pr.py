@@ -417,14 +417,16 @@ def branch_commits(
     return generated_commits(listing or [])
 
 
-def update_commits_only(root: Path, base: str) -> bool:
-    """Whether every commit since base is one that an update writes, so the change holds no project commit."""
-    from update import commit_subjects
+def project_setup_edit(root: Path, base: str, names: set[str]) -> bool:
+    """Whether a commit since base that no update wrote changes a file that setup writes and the release does not install, so the change mixes project work with the update."""
+    from update import maybe_installed
 
     written = (UPDATE_SUBJECT, REPAIR_SUBJECT, RECORD_SUBJECT, REPAIR_TITLE)
-    return all(
-        any(mark in subject for mark in written)
-        for subject in commit_subjects(root, base)
+    rest = {name for name in names if not maybe_installed(name)}
+    listing = ["log", "--format=%x01%H%x1f%s", "--name-only", f"{base}..HEAD"]
+    return any(
+        not any(mark in subject for mark in written) and bool(rest & set(files))
+        for _, subject, files in generated_commits(git_lines(root, *listing) or [])
     )
 
 
