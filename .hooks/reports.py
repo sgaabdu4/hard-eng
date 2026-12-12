@@ -8,6 +8,7 @@ import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import TextIO
 
@@ -23,6 +24,7 @@ from dart_coverage import erased_dart
 from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
+from fallow_settings import STATIC_RUN, without_coverage
 from gate_config import Gate, Group, JsonObject
 from gate_schedule import (
     CI_LEAVES,
@@ -31,7 +33,6 @@ from gate_schedule import (
     leave_out,
     left_to_ci,
     needs_coverage,
-    without_coverage,
 )
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
@@ -87,6 +88,7 @@ def quick_groups(
     ci_owned: bool = False,
 ) -> list[Group]:
     (CI_LEAVES.set if ci_owned else CI_LEAVES.clear)()
+    (STATIC_RUN.set if static else STATIC_RUN.clear)()
     if not quick:
         return leave_to_ci(groups) if ci_owned else groups
     from process_group import INSTALL_ROLES, install_key
@@ -746,7 +748,11 @@ def validate_scanner_report(
         waiting = freshness_waiting(gate, directory)
         validate_freshness(path, gate, waiting=waiting, directory=directory)
     elif scanner == "fallow":
-        validate_fallow(path, sdk_binaries(directory), directory)
+        static = STATIC_RUN.is_set()
+        if dropped := validate_fallow(path, sdk_binaries(directory), directory, static):
+            print(
+                f"Fallow: {dropped} CRAP findings from estimated coverage are left to the full check"
+            )
     elif scanner == "semgrep":
         validate_semgrep(path, directory)
     elif scanner == "deno-audit":
@@ -766,11 +772,16 @@ def scanner_result(
 ) -> bool:
     """A failed scan shows its findings from its report, as the tool prints none.
 
-    True when the scanner exited 1 and no release fixes any vulnerability it reported.
+    True when the scanner exited 1 and no release fixes any vulnerability it reported, or a static Fallow run found only CRAP scores from estimated coverage.
     """
+    report_args = (gate, path, command, directory, timeout)
+    if code == 1 and scanner == "fallow" and STATIC_RUN.is_set() and path.is_file():
+        with suppress(ValueError):
+            validate_scanner_report(scanner, *report_args)
+            return True
     if code == 0:
         try:
-            validate_scanner_report(scanner, gate, path, command, directory, timeout)
+            validate_scanner_report(scanner, *report_args)
         except ValueError:
             print_findings(scanner, gate, path, directory)
             raise

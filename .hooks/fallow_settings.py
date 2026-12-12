@@ -1,14 +1,23 @@
-"""Refuse a Fallow settings file that raises a health limit, skips files from the complexity analysis or lowers a complexity rule."""
+"""Refuse a Fallow settings file that raises a health limit, skips files from the complexity analysis or lowers a complexity rule; read which coverage file a Fallow gate names, and drop it for a static run."""
 
 import json
 import shlex
 import subprocess
+import threading
 import tomllib
 from pathlib import Path, PurePosixPath
 
-from fallow_report import HEALTH_LIMITS, named_config, native_fallow_command, option
+from fallow_report import (
+    HEALTH_LIMITS,
+    named_config,
+    native_fallow_command,
+    option,
+    split_option,
+)
+from gate_config import Gate
 from project_files import GIT_LISTING
 
+STATIC_RUN = threading.Event()
 SETTINGS_FILES = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
 OPERATORS = {"&&", "||", ";", "|", "&"}
 LIMIT_KEYS = {
@@ -107,6 +116,27 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
     if not invocations:
         return True
     return any(invocation_coverage(item, root, directory) for item in invocations)
+
+
+def without_coverage(gate: Gate, directory: Path) -> Gate:
+    """A Fallow gate without its coverage option: a native command, or the one Fallow command of a Bun package script run through `bun x`. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
+    words = gate["command"]
+    if gate.get("report", {}).get("type") != "fallow":
+        return gate
+    if not native_fallow_command(words):
+        found = script_fallow(words, directory, 1) if words[:1] == ["bun"] else None
+        if not found or len(found) != 1:
+            return gate
+        words = ["bun", "x", *found[0]]
+    command: list[str] = []
+    skip = False
+    for word in words:
+        flag, value = split_option(word)
+        if skip or flag == "--coverage":
+            skip = not skip and value is None
+            continue
+        command.append(word)
+    return {**gate, "command": command}
 
 
 def script_fallow(
