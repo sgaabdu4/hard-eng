@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import stale_updates
 import tidy_guards
-from conftest import OLD, SOURCE, age_branch, commit, git
+from conftest import OLD, SOURCE, age_branch, commit, git, init
 from test_tidy import (
     add_vendor,
     age,
@@ -197,6 +197,41 @@ def test_a_killed_tidy_leaves_one_scratch_folder_that_the_next_tidy_removes(
     tidy(session)
     assert not list(own_temporary.glob("hard-eng-tidy-*"))
     assert not scratch.exists()
+
+
+def test_a_tidy_whose_open_fails_after_its_scratch_folder_leaves_no_folder(
+    primary: Path, own_temporary: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = primary / ".git" / stale_updates.SCRATCH
+
+    def fail(_cls: type, _root: Path, _removed: object) -> None:
+        scratch.mkdir()
+        (scratch / "left").write_text("from the failed open\n")
+        raise stale_updates.TidyStop("the scratch repository could not be made")
+
+    monkeypatch.setattr(stale_updates.Tidy, "open", classmethod(fail))
+    tidy(linked(primary, "session"))
+    assert not scratch.exists()
+    assert not list(own_temporary.glob("hard-eng-tidy-*"))
+
+
+def test_two_repositories_never_share_a_tidy_scratch_folder(
+    primary: Path, tmp_path: Path, own_temporary: Path
+) -> None:
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_TIDY, str(linked(primary, "session"))],
+        env=os.environ | {"PYTHONPATH": str(SOURCE / ".hooks")},
+        check=False,
+        timeout=120,
+    )
+    assert killed.returncode == 9
+    other = tmp_path / "other"
+    init(other)
+    (other / "a.txt").write_text("a\n")
+    commit(other, "start")
+    tidy(other)
+    assert (primary / ".git" / stale_updates.SCRATCH).is_dir()
+    assert not (other / ".git" / stale_updates.SCRATCH).exists()
 
 
 def gh_calls(calls: Path) -> list[str]:
