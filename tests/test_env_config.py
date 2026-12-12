@@ -129,7 +129,7 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     }
     _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": shipping_policy}))
     _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
-    block = "env:\n  C: |\n    environment: staging\njobs:\n  d:\n    steps:\n      - run: wrangler deploy\n"
+    block = "on: push\nenv:\n  C: |\n    environment: staging\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - run: wrangler deploy\n"
     _write(tmp_path, ".github/workflows/deploy.yml", block)
     _deploy_workflow(tmp_path, "production", ".github/workflows/old.yml.off")
     for name in ("release", "pub-dev", "github-pages", "appwrite-ci"):
