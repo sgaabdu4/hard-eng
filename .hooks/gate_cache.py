@@ -370,8 +370,16 @@ def rule_material(
             packs[value] = pack_rules(registry_pack(value, version))
             material += ["--config", value, packs[value]]
         else:
-            material += ["--config", value, file_digest(directory / value)]
+            material += ["--config", pinned_name(value), file_digest(directory / value)]
     return material, packs
+
+
+def pinned_name(value: str) -> str:
+    """A pinned pack's built file is named by its content, under the temp folder that differs on each runner."""
+    from hot_paths import PACK_FOLDER
+
+    path = Path(value)
+    return path.name if PACK_FOLDER in path.parent.parts else value
 
 
 @dataclass
