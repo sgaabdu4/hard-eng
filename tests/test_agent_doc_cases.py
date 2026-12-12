@@ -106,6 +106,7 @@ QUESTION_REFERENCES = {
     "design-options-design-md": "/tmp/project/.agents/skills/he-plan/references/ux.md",
     "look-field-labels": "/tmp/project/.agents/skills/he-plan/references/ux.md",
     "ci-mutation-report": "/tmp/project/.agents/skills/he/references/workflow.md",
+    "deploy-verifier-revision": "/tmp/project/.agents/skills/he-ship/references/deploy.md",
 }
 
 
