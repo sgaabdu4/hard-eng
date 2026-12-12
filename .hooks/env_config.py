@@ -329,9 +329,8 @@ def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
             elif pending and key == "name":
                 found = value
             words = "".join(c if c.isalpha() else " " for c in found.lower()).split()
-            for env in HOSTED_ENVS:
-                if env in words:
-                    deployed.setdefault(env, f"{name}: job `{job}`")
+            for env in set(HOSTED_ENVS).intersection(words):
+                deployed.setdefault(env, f"{name}: job `{job}`")
     return deployed
 
 
