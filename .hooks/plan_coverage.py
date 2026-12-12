@@ -24,7 +24,7 @@ ROWS = (
 ASK = "The plan is not Ready before the answer"
 PAUSE = "in Blockers, and set the plan to Draft with `Handoff: Clarification`"
 NO_READER = ("pending", "n/a", "none")
-ENTRY_END = re.compile(r';(?=(?:[^"]*"[^"]*")*[^"]*$)')
+ENTRY = re.compile(r'(?:"[^"\n]*"|\[[^]\n]*\]|\([^)\n]*\)|[^;])+')
 AUTHORITY = ' — Authority: "([^"\n]{3,})" \\(([^()\n]+)\\)'
 BY_COORDINATOR, LATER = "excluded by the coordinator", ": Later — coordinator"
 COORDINATOR_FORMS = {
@@ -233,7 +233,7 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
     ]
     if missing_lines:
         return missing_lines
-    entries = [entry.strip() for entry in ENTRY_END.split(sources[0]) if entry.strip()]
+    entries = [entry.strip() for entry in ENTRY.findall(sources[0]) if entry.strip()]
     unread = [entry for entry in entries if not read_state(entry)]
     if unread:
         return [
