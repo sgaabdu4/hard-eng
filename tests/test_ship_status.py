@@ -123,7 +123,11 @@ def test_a_look_run_that_ends_not_done_records_its_time_as_its_own_step(
     times = ship_status.recorded(project)
     assert "look" not in times
     assert [step for step in times if "not done" in step]
-    monkeypatch.setattr(challenge_host, "look_first", lambda *_: "screens changed")
+
+    def screens_changed(*_: object) -> str:
+        return "screens changed"
+
+    monkeypatch.setattr(challenge_host, "look_first", screens_changed)
     ship_status.status(project)
     shown = capsys.readouterr().out
     assert "look <After screenshots of this commit>: no run of it was timed" in shown
