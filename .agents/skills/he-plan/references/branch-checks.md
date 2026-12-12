@@ -28,7 +28,7 @@ A test, screen change or new route, screen or message file never fails when its 
   - Fails: commit 1 changes the markup of `src/Cart.tsx`; commit 2 adds the two lines.
   - Passes: commit 1 adds the two lines; commit 2 changes `src/Cart.tsx`.
   - Passes: a commit changes only `src/Cart.test.tsx`.
-- Regression first: a plan whose `Same cause:` line the branch writes, and that does not start with `N/A`, fixes a bug. It needs an acceptance row `- [ ] Regression: <what broke>; `<fixed file>` → `<test path>::<test>``. `check` fails the plan when no such row names both a test and a fixed file, or when the branch adds the test in or after the first commit that changes a fixed file the row names.
+- Regression first: a plan whose `Same cause:` line the branch writes, and that does not start with `N/A`, fixes a bug. It needs an acceptance row that starts `- [ ] Regression:` and names, each in backticks, the test as `<test path>::<test>` and each file that the fix changes. `check` fails the plan when no such row names both a test and a fixed file, or when the branch adds the test in or after the first commit that changes a fixed file the row names.
   - Fails: commit 1 adds the plan; commit 2 adds `test_tax` and changes `src/cart.py`.
   - Passes: commit 1 adds the plan; commit 2 adds `test_tax`; commit 3 changes `src/cart.py`.
 - `check` does not count a row or mock line that still holds `[TODO:`, or a `Mock approval:` line whose quote is still a `<...>` slot. It cannot tell other copied placeholder words from real words, so write the real words.

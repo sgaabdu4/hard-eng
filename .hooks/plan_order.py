@@ -40,7 +40,8 @@ MOCK_FORM = (
 )
 REWRITE = "rebuild the branch so that this commit comes first, then push it again"
 REGRESSION_FORM = (
-    "`- [ ] Regression: <what broke>; `<fixed file>` → `<test path>::<test>``"
+    "that starts `- [ ] Regression:` and names, each in backticks, the test as "
+    "`<test path>::<test>` and each file that the fix changes"
 )
 Regression = tuple[tuple[str, str], list[str]]
 
@@ -539,10 +540,9 @@ def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list
             continue
         if not rows or not all(files for _, files in rows):
             problems.append(
-                f"{plan}: the Same cause line names a fix, so an acceptance row "
-                f"{REGRESSION_FORM} names the test that fails before the fix and the "
-                "file it fixes; a change that fixes no bug writes `Same cause: N/A — "
-                "<reason>`"
+                f"{plan}: the Same cause line names a fix, so it needs an acceptance "
+                f"row {REGRESSION_FORM}; the test fails before the fix. A change that "
+                "fixes no bug writes `Same cause: N/A — <reason>`"
             )
             continue
         problems += [

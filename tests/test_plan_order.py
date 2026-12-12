@@ -601,7 +601,7 @@ def test_a_fix_plan_without_a_regression_row_fails(repository: Path) -> None:
     for row in ("", f"- [ ] Regression: the total skips tax → `{TEST}::test_tax`"):
         write(repository, PLAN, fix_plan(row))
         commit(repository, "fix plan")
-        with pytest.raises(ValueError, match=f"{PLAN}: .*`- \\[ \\] Regression: "):
+        with pytest.raises(ValueError, match=f"{PLAN}: .*`- \\[ \\] Regression:`"):
             order_problem(repository, base)
 
 
