@@ -422,6 +422,22 @@ function MarkGhost() {
         },
         [("src/pages/Bills.tsx", NO_SKELETON), ("src/App.tsx", NO_SKELETON)],
     ),
+    (
+        "part-imported-under-another-name",
+        {
+            "src/ui/Placeholders.tsx": """export function RowsPlaceholder() {
+  return <div className="row-skeleton" />;
+}
+""",
+            "src/pages/Rows.tsx": """import { RowsPlaceholder as WaitingRows } from "../ui/Placeholders";
+
+export function Rows({ isLoading }: Props) {
+  return <main><h1>Rows</h1>{isLoading ? <WaitingRows /> : <RowList />}</main>;
+}
+""",
+        },
+        [],
+    ),
 ]
 
 
