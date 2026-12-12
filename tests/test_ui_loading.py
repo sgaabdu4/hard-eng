@@ -505,7 +505,7 @@ export function Waiting({ isLoading }: Props) {
 }
 """,
         },
-        [("src/pages/Plans.tsx", NO_SKELETON)],
+        [("src/pages/Plans.tsx", NO_SKELETON), ("src/pages/Plans.tsx", FRAME)],
     ),
 ]
 

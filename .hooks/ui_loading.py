@@ -52,6 +52,9 @@ STATUS_PENDING = re.compile(
     r"(?:[Ss]tatus|[Ss]tate|[Vv]iew|[Ss]tep|[Pp]hase)\s*(?:(!)=|==)=?\s*[\"']pending[\"']"
 )
 LOGIC = re.compile(r"&&|\|\|")
+NO_DATA = re.compile(
+    r"\s*\(?\s*(?:![\w$?.]+|[\w$?.]+\s*[!=]==?\s*(?:null|undefined))\s*\)?\s*$"
+)
 LOADING_WORD = re.compile(r"[Ll]oading|[Pp]ending|ConnectionState|AsyncLoading")
 QUESTION = re.compile(r"(?<!\?)\?")
 NOT_TERNARY = re.compile(r"[?.]|\s*[:),;=]")
@@ -173,9 +176,17 @@ def condition_sense(text: str) -> bool | None:
     return not negated[0]
 
 
+def mixed_or(text: str) -> bool:
+    """An `||` with a part that is neither a loading test nor a "no data yet" test, so its arm also shows when nothing loads."""
+    parts = without_strings(text).split("||")
+    return len(parts) > 1 and any(
+        not condition_sense(part) and not NO_DATA.match(part) for part in parts
+    )
+
+
 def loading_condition(text: str) -> bool:
-    """A condition that holds only while data loads: a loading flag, not mixed with `||`."""
-    return condition_sense(text) is True and "||" not in without_strings(text)
+    """A condition that holds only while data loads: a loading flag, alone or with "no data yet" tests."""
+    return condition_sense(text) is True and not mixed_or(text)
 
 
 def string_part(text: str) -> bool:
@@ -191,9 +202,12 @@ def shown_part(body: str, dart: bool) -> bool:
 
 
 def child_brace(bare: str, start: int) -> bool:
-    """The condition opens a JSX child brace, not an attribute value or a call."""
+    """The condition opens a JSX child brace (after a tag or another child), not an attribute value, a call or a block."""
     before = bare[:start].rstrip()
-    return before.endswith("{") and not before[:-1].rstrip().endswith("=")
+    after = before[:-1].rstrip()
+    return (
+        before.endswith("{") and after.endswith((">", "}")) and not after.endswith("=>")
+    )
 
 
 def action_swap(body: str, other: str, dart: bool) -> bool:
@@ -260,8 +274,8 @@ def ternary_branches(bare: str, code: str, dart: bool) -> list[Branch]:
             continue
         start = condition_start(bare, at, logic=False)
         sense = condition_sense(code[start:at])
-        logic = set(LOGIC.findall(bare, start, at))
-        if sense is None or ("||" in logic if sense else logic):
+        mixed = mixed_or(code[start:at]) if sense else LOGIC.search(bare, start, at)
+        if sense is None or mixed:
             continue
         colon = expression_end(bare, at + 1, ":;,")
         end = expression_end(bare, colon + 1, ":;,")
@@ -563,6 +577,8 @@ def file_findings(name: str, parts: Parts) -> list[str]:
     if not route_fallback and not QUICK.search(code):
         return []
     found = text_findings(name, blanked(code)) if TEXT_QUICK.search(code) else []
+    if PurePosixPath(name).stem.lower().endswith("button"):
+        return found
     bare = without_strings(code)
     if route_fallback or name.endswith(SCRIPT_SUFFIXES):
         branches = script_branches(name, code, bare)
