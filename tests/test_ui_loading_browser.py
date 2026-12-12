@@ -12,7 +12,7 @@ from ui_capture import PRESS_STYLE
 
 NEW_RULES = {
     "blank-before-code",
-    "blank-while-loading",
+    "blank-state",
     "frame-after-code",
     "frame-moved",
 }
@@ -75,7 +75,16 @@ def new_items(found: list[dict[str, object]]) -> list[tuple[object, object]]:
     return sorted(
         (item["rule"], item["at"])
         for item in found
-        if item["rule"] in NEW_RULES or item.get("state") == "loading"
+        if item.get("state", "loading") == "loading"
+        and (item["rule"] in NEW_RULES or "state" in item)
+    )
+
+
+def state_items(found: list[dict[str, object]]) -> list[tuple[object, object, object]]:
+    return sorted(
+        (item["state"], item["rule"], item["at"])
+        for item in found
+        if item.get("state") in ("empty", "error")
     )
 
 
@@ -203,17 +212,137 @@ def test_a_page_blank_while_its_requests_are_held_fails(
         "document.getElementById('rows').innerHTML = ''; " + FILL,
     )
     found = capture_findings(tmp_path, site, browser)[1280]
-    assert new_items(found) == [("blank-while-loading", "page")]
+    assert new_items(found) == [("blank-state", "page")]
+    assert state_items(found) == [("error", "blank-state", "page")]
 
 
-def test_each_loading_only_finding_counts_once_for_each_copy() -> None:
-    from ui_load_frames import loading_only
+def test_each_state_only_finding_counts_once_for_each_copy() -> None:
+    from ui_load_frames import state_only
 
     small: dict[str, object] = {"rule": "tap-size", "at": "Details"}
-    assert loading_only([small, small, small], [small]) == [
-        {**small, "state": "loading"},
-        {**small, "state": "loading"},
+    assert state_only("empty", [small, small, small], [small]) == [
+        {**small, "state": "empty"},
+        {**small, "state": "empty"},
     ]
+
+
+SMALL = '<p style="font-size:10px">{}</p>'
+NOTICE = "<p>{}</p>"
+SHOW = "document.getElementById('rows').innerHTML = "
+LIST_PAGE = (
+    "const show = (rows) => { "
+    + SHOW
+    + "rows.length ? rows.map((row) => `<p>${row}</p>`).join('')"
+    " : 'EMPTY'; };"
+)
+FETCH_ROWS = "fetch('/rows.json').then((reply) => reply.json()).then((data) => show(PICK), () => { FAILED });"
+XHR_ROWS = (
+    "const request = new XMLHttpRequest(); request.open('GET', '/rows.json');"
+    " request.responseType = 'json'; request.onload = () => show(request.response.garden.rows);"
+    " request.onerror = () => { FAILED }; request.send();"
+)
+
+
+def state_script(load: str, pick: str, empty: str, failed: str) -> str:
+    return LIST_PAGE.replace("EMPTY", empty) + load.replace("PICK", pick).replace(
+        "FAILED", failed
+    )
+
+
+@pytest.mark.parametrize(
+    ("reply", "script", "expected"),
+    [
+        (
+            ["North bed"],
+            state_script(
+                FETCH_ROWS,
+                "data",
+                SMALL.format("No plots yet"),
+                SHOW + "'Plots failed';",
+            ),
+            [("empty", "text-size", "No plots yet")],
+        ),
+        (
+            {"rows": ["North bed"], "total": 1},
+            state_script(
+                FETCH_ROWS,
+                "data.rows",
+                NOTICE.format("No plots yet"),
+                SHOW + f"'{SMALL.format('Plots failed to load')}';",
+            ),
+            [("error", "text-size", "Plots failed to load")],
+        ),
+        (
+            {"garden": {"rows": ["North bed"]}},
+            state_script(
+                XHR_ROWS,
+                "",
+                SMALL.format("No plots yet"),
+                SHOW + f"'{NOTICE.format('Plots failed to load')}';",
+            ),
+            [("empty", "text-size", "No plots yet")],
+        ),
+        (
+            ["North bed"],
+            state_script(
+                FETCH_ROWS,
+                "data",
+                NOTICE.format("No plots yet"),
+                "document.body.innerHTML = '';",
+            ),
+            [("error", "blank-state", "page")],
+        ),
+        (
+            ["North bed"],
+            state_script(
+                FETCH_ROWS,
+                "data",
+                NOTICE.format("No plots yet"),
+                "location.replace('/signin.html');",
+            ),
+            [],
+        ),
+        (
+            {"rows": ["North bed"]},
+            state_script(
+                FETCH_ROWS,
+                "data.rows",
+                NOTICE.format("No plots yet"),
+                SHOW + f"'{NOTICE.format('Plots failed to load')}';",
+            ),
+            [],
+        ),
+    ],
+    ids=[
+        "fault-only-when-empty",
+        "fault-only-on-error",
+        "nested-list-by-xhr",
+        "blank-on-error",
+        "error-sends-to-sign-in",
+        "steady-notices",
+    ],
+)
+def test_empty_and_error_states_pass_the_same_measure_rules(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    reply: object,
+    script: str,
+    expected: list[tuple[str, str, str]],
+) -> None:
+    write_site(tmp_path, HEADER + MAIN.replace("BODY", BONES), script)
+    (tmp_path / "pages/rows.json").write_text(json.dumps(reply))
+    (tmp_path / "pages/signin.html").write_text(
+        page(f"<main><h1>Sign in</h1>{SMALL.format('Use your garden account')}</main>")
+    )
+    found = capture_findings(tmp_path, site, browser)
+    assert {width: state_items(items) for width, items in found.items()} == {
+        width: expected for width in browser.WIDTHS
+    }
+    record = json.loads((tmp_path / ".hard-eng/browser/plots-1280.json").read_text())
+    assert record.get("states_not_reached", []) == (
+        ["error"] if "signin" in script else []
+    )
 
 
 def test_a_script_file_that_ran_past_the_block_stops_the_capture(
