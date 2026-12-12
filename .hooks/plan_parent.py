@@ -318,3 +318,65 @@ def close_problem(root: Path, path: Path) -> None:
                 f"step {step.relative_to(root)} is {status}; "
                 "a parent closes after every step is Complete"
             )
+
+
+def building(text: str) -> bool:
+    from plans import field, header_status, plan_sections
+
+    sections = plan_sections(text, allow_placeholders=True)
+    return (
+        header_status(text) == "Ready"
+        and field(sections["Verification"], "Result") == "Pending"
+    )
+
+
+def waits_outside(text: str) -> bool:
+    """A Ready plan whose open checkbox lines, the ones a Complete plan refuses, each name an issue, PR or merge request."""
+    from plans import CHECKBOX_LABEL, header_status
+
+    open_lines = [
+        line
+        for line in text.splitlines()
+        if (box := CHECKBOX_LABEL.match(line)) and box[1].lower() != "x"
+    ]
+    return (
+        header_status(text) == "Ready"
+        and bool(open_lines)
+        and all(names_outside(line) for line in open_lines)
+    )
+
+
+def names_outside(line: str) -> bool:
+    return any(part[:1].isdigit() for part in line.split("#")[1:]) or (
+        "https://" in line
+        and any(kind in line for kind in ("/issues/", "/pull/", "/merge_requests/"))
+    )
+
+
+def mid_build(text: str) -> bool:
+    return building(text) or waits_outside(text)
+
+
+def stop_stage(root: Path, changed: set[str], history: bool = False) -> str | None:
+    """The lowest stage of the unfinished plans when each is mid-build, waits outside or, with `history`, came unchanged with the branch; None asks for Complete. With `history` every plan counts, as the check judges plans beyond the session's own."""
+    from plans import STAGES, header_status, plan_files, plan_status
+
+    paths = plan_files(root)
+    selected = [path for path in paths if str(path.relative_to(root)) in changed]
+    try:
+        carried = carried_by_steps(root, (not history and selected) or paths, mid_build)
+        active = {
+            path: text
+            for path, text in carried.items()
+            if plan_status(text) not in {None, "Complete"}
+        }
+        rest = [path for path, text in active.items() if not mid_build(text)]
+        if rest and history:
+            from plan_waits import inherited
+
+            rest = sorted(set(rest) - inherited(root, rest))
+        if not active or rest:
+            return None
+        return min(map(header_status, active.values()), key=STAGES.index)
+    except (OSError, ValueError, KeyError):
+        return None

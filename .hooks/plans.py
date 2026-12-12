@@ -437,8 +437,9 @@ def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
         errors, stuck = _draft_errors(content)
         if stuck and not selected:
             from change_size import held_by_base
+            from plan_waits import inherited
 
-            if held_by_base(root, path):
+            if held_by_base(root, path) or inherited(root, [path]):
                 continue
         unfinished |= (noted := design_notice(root, path, errors, stuck))[1]
         messages.append(f"{path.relative_to(root)}: {noted[0]}")

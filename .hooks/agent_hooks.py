@@ -901,7 +901,7 @@ def checked_changes(
     scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
-    from plan_waits import stop_stage
+    from plan_parent import stop_stage
     from plans import QUICK_PASS, SMALL_SIZE
     from process_group import (
         check_after_edits,
@@ -925,6 +925,8 @@ def checked_changes(
         return kept
     held, passed, lock = lock_and_pass(root)
     if held and check_after_edits(root, lock, changed):
+        if decisions := show_decisions(root, changed, state):
+            return {"decision": "block", "reason": NEWER_CHECK + decisions}
         return {"systemMessage": NEWER_CHECK}
     if held:
         step = f"check --plan-stage {building}" if building else "check"

@@ -92,14 +92,22 @@ def test_a_ready_plan_inherited_from_the_fork_point_counts_as_mid_build_at_stop(
 
 
 @pytest.mark.parametrize(
-    ("branch", "passes"),
-    [("helper", True), ("parent", False), ("again", False)],
-    ids=["inherited", "own", "own-made-again"],
+    ("branch", "handoff", "passes"),
+    [
+        ("helper", "Clarification", True),
+        ("helper", "Approval", True),
+        ("parent", "Clarification", False),
+        ("again", "Clarification", False),
+    ],
+    ids=["inherited", "inherited-approval", "own", "own-made-again"],
 )
 def test_a_draft_plan_inherited_from_the_fork_point_is_judged_at_draft_at_stop(
-    repository: Path, branch: str, passes: bool
+    repository: Path, branch: str, handoff: str, passes: bool
 ) -> None:
-    plan = draft_plan(plan_document(), "Clarification", "Who signs off the export?")
+    blockers = "Who signs off the export?" if handoff == "Clarification" else "None"
+    plan = draft_plan(plan_document(), handoff, blockers).replace(
+        "Result: Passed\nEvidence: Controlled", "Result: Pending\nEvidence: Controlled"
+    )
     response = stop(repository, plan, branch=branch)
     assert ("decision" not in response) is passes, response
     assert ("plan is Draft" in str(response)) is not passes, response
@@ -135,29 +143,41 @@ def test_a_stop_that_passes_reads_no_branch_history(
     assert "quick checks passed" in str(response), response
 
 
-def held_stop(repository: Path, *, check_first: bool) -> list[JsonObject]:
+def held_stop(
+    repository: Path, *, check_first: bool, deleted: bool = False
+) -> list[JsonObject]:
     import fcntl
 
     (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    work, lock = repository / "src/work.py", repository / ".git/hard-eng-check.lock"
+    work.parent.mkdir()
+    (work.parent / "keep.py").write_text("kept = 1\n")
+    if deleted:
+        work.write_text("value = 0\n")
+    commit(repository, "the base")
     payload: JsonObject = {"session_id": "busy"}
     assert agent_hooks.record_session(repository, payload)
-    work, lock = repository / "work.py", repository / ".git/hard-eng-check.lock"
-    work.write_text("value = 1\n")
+    if deleted:
+        work.unlink()
+    else:
+        work.write_text("value = 1\n")
     with lock.open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        edited = work.stat().st_mtime_ns
+        edited = (work.parent if deleted else work).stat().st_ctime_ns
         moment = edited + (-1 if check_first else 1) * 10**9
         os.utime(lock, ns=(moment, moment))
         return [agent_hooks.completion(repository, payload) for _ in range(2)]
 
 
 @pytest.mark.parametrize(
-    "check_first", [False, True], ids=["after-edit", "before-edit"]
+    ("check_first", "deleted"),
+    [(False, False), (True, False), (False, True), (True, True)],
+    ids=["after-edit", "before-edit", "after-delete", "before-delete"],
 )
 def test_a_stop_passes_while_a_check_that_started_after_the_last_edit_holds_the_lock(
-    repository: Path, check_first: bool
+    repository: Path, check_first: bool, deleted: bool
 ) -> None:
-    for response in held_stop(repository, check_first=check_first):
+    for response in held_stop(repository, check_first=check_first, deleted=deleted):
         assert ("decision" in response) is check_first, response
         if not check_first:
             assert "started after your last edit" in str(response["systemMessage"])

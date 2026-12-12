@@ -91,7 +91,7 @@ def test_unchanged_turn_after_a_passing_check_does_not_rerun_it(
 def test_unchanged_turn_during_a_build_reuses_the_pass_for_that_stage(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import plan_waits
+    import plan_parent
 
     def building(*_: object) -> str:
         return "Ready"
@@ -100,14 +100,14 @@ def test_unchanged_turn_during_a_build_reuses_the_pass_for_that_stage(
         return None
 
     runs = install_check(repository, "raise SystemExit(0)\n")
-    monkeypatch.setattr(plan_waits, "stop_stage", building)
+    monkeypatch.setattr(plan_parent, "stop_stage", building)
     payload: JsonObject = {"session_id": "known"}
     assert agent_hooks.record_session(repository, payload)
     (repository / "work.py").write_text("value = 1\n")
     assert "build in progress" in str(agent_hooks.completion(repository, payload))
     assert "not rerun" in str(agent_hooks.completion(repository, payload))
     assert runs.read_text().count("run") == 1
-    monkeypatch.setattr(plan_waits, "stop_stage", finished)
+    monkeypatch.setattr(plan_parent, "stop_stage", finished)
     assert "not rerun" not in str(agent_hooks.completion(repository, payload))
     assert runs.read_text().count("run") == 2
 
@@ -118,12 +118,12 @@ def test_the_lock_message_names_the_check_that_runs_gates_in_a_build(
 ) -> None:
     import fcntl
 
-    import plan_waits
+    import plan_parent
 
     def build_state(*_: object) -> str | None:
         return "Ready" if building else None
 
-    monkeypatch.setattr(plan_waits, "stop_stage", build_state)
+    monkeypatch.setattr(plan_parent, "stop_stage", build_state)
     (repository / ".git/info/exclude").write_text(".hard-eng/\n")
     payload: JsonObject = {"session_id": "busy"}
     assert agent_hooks.record_session(repository, payload)

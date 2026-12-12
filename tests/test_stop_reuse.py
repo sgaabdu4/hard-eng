@@ -7,7 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import agent_hooks
-import plan_waits
+import plan_parent
 import pytest
 from conftest import PASSED_AT, add_origin, commit, freeze_pass_clock, git
 from gate_config import JsonObject
@@ -109,7 +109,7 @@ def test_a_stop_runs_its_check_when_no_full_pass_covers_it(
         def building(*_: object) -> str:
             return "Ready"
 
-        monkeypatch.setattr(plan_waits, "stop_stage", building)
+        monkeypatch.setattr(plan_parent, "stop_stage", building)
     shown: list[JsonObject] = []
 
     def stop() -> int:

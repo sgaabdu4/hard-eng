@@ -426,7 +426,7 @@ def mid_build(root: Path, completed_plan: str) -> tuple[str, str]:
 def test_a_ready_step_under_a_parent_that_waits_on_design_is_a_build_in_progress(
     repository: Path, completed_plan: str, session_files: set[str]
 ) -> None:
-    from plan_waits import stop_stage
+    from plan_parent import stop_stage
 
     building, draft = mid_build(repository, completed_plan)
     write(repository, CHILD, building)
@@ -435,10 +435,23 @@ def test_a_ready_step_under_a_parent_that_waits_on_design_is_a_build_in_progress
     assert not stop_stage(repository, session_files)
 
 
+def test_a_ready_step_that_waits_on_an_outside_issue_is_a_build_in_progress(
+    repository: Path, completed_plan: str
+) -> None:
+    from plan_parent import stop_stage
+
+    draft = mid_build(repository, completed_plan)[1]
+    waiting = draft.replace("Status: Draft", "Status: Ready").replace(
+        "no product test.", "no product test; waits on #12."
+    )
+    write(repository, CHILD, waiting)
+    assert stop_stage(repository, {PARENT, "server/prices.py"}) == "Ready"
+
+
 def test_a_draft_step_beside_the_build_hides_it_only_when_the_session_edits_it(
     repository: Path, completed_plan: str
 ) -> None:
-    from plan_waits import stop_stage
+    from plan_parent import stop_stage
 
     building, draft = mid_build(repository, completed_plan)
     other = "features/effort/step-2/PLAN.md"

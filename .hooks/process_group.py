@@ -895,12 +895,14 @@ def lock_time(lock: object) -> int | None:
 
 
 def check_after_edits(root: Path, lock: str, names: list[str]) -> bool:
-    """The check that holds the lock started after the last edit of each changed file; a deleted file has no edit time, so then it did not."""
+    """The check that holds the lock started after the last change of each changed file, its mode too; a deleted file's last change is its folder's."""
     started = lock_time(lock)
-    try:
-        edits = [(root / name).lstat().st_mtime_ns for name in names]
-    except OSError:
-        return False
+    edits = []
+    for name in names:
+        path = root / name
+        while not path.exists(follow_symlinks=False) and path != root:
+            path = path.parent
+        edits.append(path.lstat().st_ctime_ns)
     return started is not None and all(edit < started for edit in edits)
 
 
