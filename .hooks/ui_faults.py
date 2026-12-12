@@ -34,7 +34,8 @@ const lineBoxes = (nodes) => {
   return rows;
 };
 const textSize = (el) => { const t = hasText(el) ? el : textParts(el)[0]; return t ? parseFloat(info.get(t).s.fontSize) : 0; };
-const grouped = (el, next) => (textParts(el).length >= 2 || lineBoxes(textNodes(el)).length >= 2) && textSize(el) >= textSize(next);
+const largest = (el) => Math.max(0, ...[el, ...textParts(el)].filter((t) => info.has(t) && hasText(t)).map((t) => parseFloat(info.get(t).s.fontSize)));
+const grouped = (el, next) => (textParts(el).length >= 2 || lineBoxes(textNodes(el)).length >= 2) && largest(el) >= textSize(next);
 for (const h of els) {
   if (!h.matches(HEADING) || !stacked(h) || preview(h)) continue;
   const up = sibling(h, "previousElementSibling"), down = sibling(h, "nextElementSibling");
@@ -52,7 +53,7 @@ const nextBlock = (el) => {
   }
   return null;
 };
-const actionRow = (el) => !el.matches(FIELDS) && !el.querySelector(FIELDS) && (el.matches(CONTROLS) || (!!el.querySelector(CONTROLS) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS))));
+const actionRow = (el) => !el.matches(FIELDS) && (el.matches(CONTROLS) || ([...el.querySelectorAll(CONTROLS)].some((c) => !c.matches(FIELDS)) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS))));
 for (const row of els) {
   if (!actionRow(row) || !stacked(row) || preview(row)) continue;
   const up = sibling(row, "previousElementSibling"), down = nextBlock(row);
@@ -152,8 +153,7 @@ for (const el of main.querySelectorAll("*")) {
   if (b.width <= 1 || b.height <= 1 || b.bottom <= 0 || b.top >= innerHeight || named.some((t) => t.contains(el))) continue;
   let hider = el;
   while (hider.parentElement && hider.parentElement !== main && veiled(hider.parentElement)) hider = hider.parentElement;
-  const hb = hider.getBoundingClientRect(), over = (q) => Math.min(q.right, hb.right) > Math.max(q.left, hb.left) && Math.min(q.bottom, hb.bottom) > Math.max(q.top, hb.top);
-  const twin = hider.parentElement && [...hider.parentElement.children].some((k) => k !== hider && k.tagName === hider.tagName && k.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && over(k.getBoundingClientRect()));
+  const twin = hider.parentElement && [...hider.parentElement.children].some((k) => k !== hider && k.tagName === hider.tagName && k.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
   if (!twin && !hiders.has(hider)) { hiders.add(hider); report({ rule: "stuck-hidden", at: gist(hider) }); }
 }
 }

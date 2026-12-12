@@ -223,6 +223,7 @@ def ui_evidence(
         if any(group.problem for group in groups):
             return UiEvidence(head, groups, saved_sign_ins=saved_sign_ins(evidence))
         routes = sorted({route for group in plan_routes.values() for route in group})
+        from plans import default_branch_point
         from ui_regress import regress_problem
 
         screens = [(list(group.clean), group.plans) for group in groups]
@@ -238,7 +239,11 @@ def ui_evidence(
             evidence,
             screens,
             active,
-            lambda: merge_base(root, base_branch, head=head, base_sha=base),
+            lambda: (
+                merge_base(root, base_branch, head=head)
+                or default_branch_point(root)
+                or ""
+            ),
         ):
             return UiEvidence(head, groups, drift=drift)
     scopes = [*plan_routes.values(), *(routes for _, routes in unchanged)]
