@@ -101,6 +101,7 @@ def test_a_test_that_only_names_playwright_in_a_string_is_not_read(
     other = JOURNEY.replace(
         'import { expect, test } from "@playwright/test";',
         'import { expect, test } from "bun:test";\nconst runner = "@playwright/test";\n'
-        '// was: import { test } from "@playwright/test";',
+        '// was: import { test } from "@playwright/test";\n'
+        "const starter = 'import { test } from \"@playwright/test\";';",
     )
     validate_whole_project(seed_repo(tmp_path, {"e2e/orders.test.ts": other}))
