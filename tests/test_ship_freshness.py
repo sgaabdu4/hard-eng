@@ -200,6 +200,48 @@ def test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step(
     assert "before this PR was opened" in str(blocked.value)
 
 
+def base_answers(base_conclusion: str) -> Mock:
+    """The update PR fails `ci`; the base tip's `ci` run ends with `base_conclusion`."""
+
+    def answer(_root: Path, *args: str) -> str:
+        if args[0] == "api":
+            run = {"name": "ci", "status": "completed", "conclusion": base_conclusion}
+            return json.dumps({"check_runs": [run]})
+        return update_pull(
+            {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
+        )
+
+    return Mock(side_effect=answer)
+
+
+@pytest.mark.parametrize("stage", ["ready", "merge"])
+def test_shipping_goes_on_when_the_update_pr_fails_only_where_the_base_fails(
+    delivered_worktree: tuple[Path, Shipment],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stage: str,
+) -> None:
+    monkeypatch.setattr(update_pr, "gh", base_answers("failure"))
+    newer = Mock(return_value=("c" * 40, "b" * 40))
+    with pytest.raises(Reached):
+        ship_with_marker(delivered_worktree, monkeypatch, stage, newer)
+    out = capsys.readouterr().out
+    assert "fails only on checks that also fail on origin/main" in out
+    assert "After it merges, run `python3 .hooks/hard-eng.py update-pr`" in out
+
+
+@pytest.mark.parametrize("stage", ["ready", "merge"])
+def test_shipping_still_refuses_when_the_update_pr_fails_a_check_the_base_passes(
+    delivered_worktree: tuple[Path, Shipment],
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    monkeypatch.setattr(update_pr, "gh", base_answers("success"))
+    newer = Mock(return_value=("c" * 40, "b" * 40))
+    with pytest.raises(ValueError, match="Shipping stays blocked"):
+        ship_with_marker(delivered_worktree, monkeypatch, stage, newer)
+
+
 @pytest.mark.parametrize("stage", ["ready", "merge"])
 def test_shipping_refuses_an_installed_revision_that_is_not_verified(
     delivered_worktree: tuple[Path, Shipment],
