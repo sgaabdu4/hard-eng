@@ -279,9 +279,12 @@ def _field_findings(name: str, numbers: set[int], text: str) -> list[str]:
     for first, last in _item_regions(name, rows):
         lines = set(range(first, last + 1))
         if dart:
-            for n in range(first, last + 1):
-                if rows[n - 1].lstrip().startswith(("header:", "footer:")):
-                    lines -= set(range(n, _block_end(rows, n - 1) + 2))
+            lines -= {
+                m
+                for n in range(first, last + 1)
+                if rows[n - 1].lstrip().startswith(("header:", "footer:"))
+                for m in range(n, _block_end(rows, n - 1) + 2)
+            }
         fields = [n for n in sorted(lines) if field.search(rows[n - 1])]
         if fields and (numbers & lines):
             found.update(fields)
