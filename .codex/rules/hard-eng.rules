@@ -97,82 +97,82 @@ prefix_rule(
 prefix_rule(
     pattern = ["pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["env", "pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["command", "pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["xargs", "pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["exec", "pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["/opt/homebrew/bin/pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["/usr/local/bin/pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["/usr/bin/pkill"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["env", "killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["command", "killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["xargs", "killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["exec", "killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["/opt/homebrew/bin/killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["/usr/local/bin/killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = ["/usr/bin/killall"],
     decision = "forbidden",
-    justification = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session.",
+    justification = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name.",
 )
 prefix_rule(
     pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "add", ["-A", "--all", ".", "./"]],

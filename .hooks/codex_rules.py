@@ -28,7 +28,7 @@ SHARED_NOTE = (
     "# leading words are caught;\n"
     "# kill $(pgrep ...), a later blanket flag and inline comment bodies are not caught here.\n"
 )
-KILL_STEP = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session."
+KILL_STEP = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name."
 STAGE_STEP = "Stage named paths: git add <paths>."
 
 
