@@ -109,7 +109,9 @@ def test_look_prepare_takes_every_missing_capture_and_the_look_so_the_push_check
         "http://127.0.0.1:9/settings",
         "http://127.0.0.1:9/c/abc",
     ]
-    assert "the route groups name 3 plans" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "the route groups name 3 plans" in out
+    assert "reads no Decision or scope line of a plan" in out
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
     monkeypatch.setenv("PATH", tools)
     assert push_check(gate_runner, root, monkeypatch) == 0
