@@ -130,6 +130,8 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": shipping_policy}))
     _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
     _write(tmp_path, ".github/workflows/deploy.yml", "run: wrangler deploy\n")
+    for name in ("release", "pub-dev", "github-pages", "appwrite-ci"):
+        _deploy_workflow(tmp_path, name, f".github/workflows/{name}.yml")
     _write(tmp_path, "src/app.ts", "export const key = process.env.API_KEY;\n")
     _write(tmp_path, ".gitignore", ".env.local\n.env.*.local\n")
     _commit_all(tmp_path)
@@ -141,6 +143,99 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     assert any("environments/local.json:1 is missing" in f for f in findings)
     assert any("environments/production.json:1 is missing" in f for f in findings)
     assert any("src/app.ts:1 reads environment variables" in f for f in findings)
+
+
+def _deploy_workflow(
+    root: Path, environment: str, path: str = ".github/workflows/deploy.yml"
+) -> None:
+    job = {"runs-on": "ubuntu-latest", "environment": environment, "steps": []}
+    _write(root, path, json.dumps({"on": "push", "jobs": {"deploy": job}}))
+
+
+def _deploy_lines(findings: list[str]) -> list[str]:
+    return [f for f in findings if " deploys to the " in f]
+
+
+def _deploys(env: str) -> str:
+    return (
+        f".github/workflows/deploy.yml: job `deploy` deploys to the {env} environment, "
+        f'so environments/{env}.json must hold a Sentry DSN tagged "{env}"'
+    )
+
+
+def test_a_project_that_deploys_from_ci_needs_its_environments(
+    tmp_path: Path,
+) -> None:
+    _init_git(tmp_path)
+    _deploy_workflow(tmp_path, "production")
+    _write(tmp_path, "src/app.py", "VALUE = 1\n")
+    pending = (
+        '{"version": 1, "gates": {}, "rules": {}, "schedules": [], "pending": "x"}'
+    )
+    _write(tmp_path, "hard-eng.debt.json", pending)
+    _commit_all(tmp_path)
+    with pytest.raises(ValueError, match="HE-ENV-CONFIG:") as refused:
+        whole_project.validate_whole_project(tmp_path)
+    assert _deploys("production") in str(refused.value)
+    assert "environments/local.json:1 is missing" not in str(refused.value)
+    findings = env_config.env_config_findings(tmp_path)
+    assert any("environments/local.json:1 is missing" in f for f in findings)
+    assert any("environments/production.json:1 is missing" in f for f in findings)
+
+    _deploy_workflow(
+        tmp_path, "${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}"
+    )
+    findings = env_config.env_config_findings(tmp_path)
+    assert _deploy_lines(findings) == [_deploys("production"), _deploys("staging")]
+    assert any("environments/staging.json:1 is missing" in f for f in findings)
+
+    (tmp_path / ".github/workflows/deploy.yml").unlink()
+    _write(
+        tmp_path,
+        ".gitlab-ci.yml",
+        "deploy:\n  script: [make]\n  environment: production\n",
+    )
+    assert _deploy_lines(env_config.env_config_findings(tmp_path)) == [
+        _deploys("production").replace(".github/workflows/deploy.yml", ".gitlab-ci.yml")
+    ]
+
+    _declare_environments(tmp_path, ["local"])
+    _write(tmp_path, "environments/local.json", '{"sentry": {"dsn": null}}\n')
+    findings = env_config.env_config_findings(tmp_path)
+    assert any("environments/production.json:1 is missing" in f for f in findings)
+
+
+def test_each_deployed_environment_needs_its_dsn(tmp_path: Path) -> None:
+    _make_clean_hosted_repo(tmp_path, with_staging=True)
+    _deploy_workflow(
+        tmp_path, "${{ inputs.target == 'staging' && 'staging' || 'production' }}"
+    )
+    _commit_all(tmp_path, "deploy")
+    assert _deploy_lines(env_config.env_config_findings(tmp_path)) == []
+
+    staging = json.loads((tmp_path / "environments/staging.json").read_text())
+    _write(tmp_path, "environments/staging.json", json.dumps({**staging, "sentry": {}}))
+    assert _deploy_lines(env_config.env_config_findings(tmp_path)) == [
+        _deploys("staging")
+    ]
+
+
+def test_setup_prints_the_sentry_steps_for_a_deploying_project(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import local_stack_setup
+
+    _make_clean_hosted_repo(tmp_path)
+    local_stack_setup.plan_local_stack(tmp_path, {})
+    assert "Sentry setup pending:" not in capsys.readouterr().err
+
+    _deploy_workflow(tmp_path, "production")
+    _write(tmp_path, "environments/production.json", '{"apiUrl": "https://x.io"}\n')
+    _commit_all(tmp_path, "deploy")
+    local_stack_setup.plan_local_stack(tmp_path, {})
+    notice = capsys.readouterr().err
+    assert f"Sentry setup pending: {_deploys('production')}" in notice
+    assert "env-config.md#sentry-project" in notice
 
 
 def _declare_environments(root: Path, envs: list[str] | None) -> None:
@@ -319,6 +414,9 @@ def test_cli_command_reports_inactive_clean_and_findings(
     _commit_all(tmp_path)
     assert env_config.env_config_command(tmp_path) == 0
     assert "inactive" in capsys.readouterr().out
+    _deploy_workflow(tmp_path, "production")
+    assert env_config.env_config_command(tmp_path) == 1
+    assert _deploys("production") in capsys.readouterr().out
 
     _make_clean_hosted_repo(tmp_path)
     assert env_config.env_config_command(tmp_path) == 0
@@ -342,6 +440,10 @@ def test_quick_check_skips_inactive_runs_full_on_config_and_added_lines_on_sourc
     )
 
     _make_clean_hosted_repo(tmp_path)
+    _deploy_workflow(tmp_path, "staging")
+    env_config.env_config_quick_check(
+        tmp_path, {"hard-eng.gates.json": [(1, "{}")]}, {"hard-eng.gates.json"}
+    )
     _write(
         tmp_path,
         "src/app.ts",
