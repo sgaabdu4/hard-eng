@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import ship_actions
@@ -66,11 +67,14 @@ def test_ship_uses_the_one_plan_in_the_branch_diff(
     plan.write_text(plan_document() + "Delivery target: Merge\n")
     commit(root, "the task plan")
     monkeypatch.setattr(change_size, "size_verdict", big_change)
-    assert delivery_scope(root, None, []) == (plan.resolve(), "Merge")
-    (root / "PLAN.md").write_text(plan_document() + "Delivery target: Merge\n")
-    commit(root, "a second plan")
+    head = git(root, "rev-parse", "HEAD")
+    assert delivery_scope(root, None, [], head) == (plan.resolve(), "Merge")
     with pytest.raises(shipping.ShippingError, match="pass --plan"):
-        delivery_scope(root, None, [])
+        delivery_scope(root, None, [], git(root, "rev-parse", "main"))
+    (root / "PLAN.md").write_text(plan_document() + "Delivery target: Merge\n")
+    head = commit(root, "a second plan")
+    with pytest.raises(shipping.ShippingError, match="pass --plan"):
+        delivery_scope(root, None, [], head)
 
 
 def test_delivered_names_the_base_branch_when_the_plan_is_missing(
@@ -89,6 +93,14 @@ def test_ship_names_the_merge_state(
     pull = _pull(fixture, mergeable=False, mergeable_state="dirty")
     _patch_gh(monkeypatch, FakeGitHub(pull, [_check(fixture.head)]))
     with pytest.raises(shipping.ShippingError, match=r"not clean: dirty"):
+        shipping.verify(
+            fixture.root, fixture.plan, "https://github.com/acme/widget/pull/1", "ready"
+        )
+    review = "a review from another collaborator is required"
+    monkeypatch.setattr("review_bypass.bypass_problem", Mock(return_value=review))
+    pull = _pull(fixture, mergeable=True, mergeable_state="blocked")
+    _patch_gh(monkeypatch, FakeGitHub(pull, [_check(fixture.head)]))
+    with pytest.raises(shipping.ShippingError, match=f"not clean: blocked: {review}"):
         shipping.verify(
             fixture.root, fixture.plan, "https://github.com/acme/widget/pull/1", "ready"
         )
