@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-On the hotfix route (a PR into the default branch while the shipping base is a develop branch), `ship --stage ready` makes a trial join in a scratch copy: develop merged with the default branch, then the head merged on top. The trial's own Hard Eng code, which is develop's, judges the plans with `change_size.judged_stage` against the first merge, so only the hotfix's own changes are judged. A plan failure refuses the ship and names the plan; any other failure of that run also refuses. A file that the head conflicts with develop in is named in a printed notice, because only the join can port it; the judged tree keeps develop's side of a conflicting part, so conflict markers never count as changed lines. Non-goals: the plan rules themselves, the join route, other routes, and GitLab's ship, whose tests hold no route harness for a hotfix.
+On the hotfix route (a PR into the default branch while the shipping base is a develop branch), `ship --stage ready` fetches develop and the default branch and runs develop's own `change_size.judged_stage`, from a snapshot of develop, on the hotfix's checkout, from the hotfix's branch point on the default branch, with no stored pass. So develop's rules judge only the hotfix's own changes and history. A plan failure refuses the ship and names the plan; a develop with no Hard Eng plan check, or a run that fails another way, also refuses. A trial join (develop merged with the default branch, then the head) only names each file that the head conflicts with develop in, because only the join can port it; a conflicted tree is never judged, since every way to resolve it mixes develop's drift into the hotfix's diff. Develop's code reads the hotfix checkout's own reference files. Non-goals: the plan rules themselves, the join route, other routes, and GitLab's ship, whose tests hold no route harness for a hotfix.
 Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
@@ -18,9 +18,9 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/ship_scope.py` (ready-stage scope: `hotfix_join`, `_joined`, `_tree`); the call in `ship_scope.verify_stage_files_and_checks` after the cheaper checks; the scratch copy → `ship_actions.snapshot`; the plan judgement → `change_size.judged_stage`.
-Same cause: `ship --stage ready` judged a hotfix only with the default branch's own code, so a plan rule that only develop holds failed after the merge, in the join, where the hotfix could no longer change; the fix judges the hotfix with develop's code on a trial join before the merge. Searched `route(` callers in `.hooks`; GitHub's ready runs `ship_scope.verify_stage_files_and_checks`, and no other step judges a hotfix with the base branch's code.
-Single source: the plan rules → the trial tree's own `change_size.judged_stage`; the route → `ship_record.route`.
+Owners: `.hooks/ship_scope.py` (ready-stage scope: `hotfix_join`, `_merged`); the call in `ship_scope.verify_stage_files_and_checks` after the cheaper checks, only for a PR into the default branch; the fetch → `shipping._fetch_remote_base`; develop's code → `ship_actions.snapshot`; the plan judgement → develop's `change_size.judged_stage`.
+Same cause: `ship --stage ready` judged a hotfix only with the default branch's own code, so a plan rule that only develop holds failed after the merge, in the join, where the hotfix could no longer change; the fix judges the hotfix with develop's code before the merge. Searched `route(` callers in `.hooks`; GitHub's ready runs `ship_scope.verify_stage_files_and_checks`, and no other step judges a hotfix with the base branch's code.
+Single source: the plan rules → develop's own `change_size.judged_stage`; the route → `ship_record.route`.
 
 ## Decisions + authorization
 
@@ -32,7 +32,8 @@ Hosts: ship runs in every host.
 ## Acceptance + steps
 
 - [ ] A hotfix whose plan fails develop's plan rules is refused at ship ready with the plan's problem → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, in `.hooks/ship_scope.py`
-- [ ] A hotfix whose file conflicts with develop passes ship ready and prints the conflicted file → `tests/test_hotfix_join.py::test_a_hotfix_that_meets_the_base_branch_plan_rules_passes_and_names_a_conflict`
+- [ ] A hotfix whose file conflicts with develop passes ship ready and prints the conflicted file → `tests/test_hotfix_join.py::test_a_hotfix_that_meets_the_base_branch_plan_rules_passes_and_names_a_conflict`, for a code file and for a test file that both branches add to
+- [ ] A develop branch with no Hard Eng plan check refuses the hotfix → `tests/test_hotfix_join.py::test_a_base_branch_with_no_plan_check_refuses_the_hotfix`
 - [ ] Regression: a hotfix plan with no Regression row passes ship ready and fails only in the join → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, fixed in `.hooks/ship_scope.py`
 
 ## Baseline + execution
@@ -43,7 +44,12 @@ Execution: one builder on `fix/hotfix-develop-rules` beside #1237, in its own wo
 
 ## Risks + recovery
 
-- A hotfix ship now fetches develop and the default branch and judges a scratch copy, which adds seconds to `ship ready` on the hotfix route only. Recovery: revert the commits.
+- A hotfix ship now fetches develop and the default branch, checks out develop's code and runs its plan check, which adds seconds to `ship ready` on the hotfix route only. Recovery: revert the commits.
+- Develop's code reads the default branch's reference files, such as the UX rule labels, from the hotfix checkout; a rule that needs a reference file only develop holds judges with the default branch's copy until the join.
+
+Review fixed: round 1 of the trial-tree design, .hooks/ship_scope.py:449 the trial loaded the hotfix's own validator, .hooks/ship_scope.py:450 a missing validator passed, .hooks/ship_scope.py:400 an earlier hotfix's plan came into scope, .hooks/ship_scope.py:428 `-X ours` left modify/delete conflicts and needs Git 2.43, .hooks/ship_scope.py:448 the trial lacked submodules, .hooks/ship_scope.py:385 the route lookup ran for every PR; develop's code now judges the prepared hotfix checkout from its branch point, a missing plan check refuses, and the lookup runs only for a PR into the default branch.
+
+Review declined: .hooks/ship_scope.py:459 .hooks/ship_actions.py:874 .hooks/merge_guard.py:103 a refused `ship ready` leaves an earlier passed record for the same head, which the merge guard still accepts :: every ready refusal keeps the earlier record today, such as a new review thread or a failed check, and the record proves only that this same head passed ship ready once; a change to that rule belongs to the ship record, not to the hotfix check.
 
 ## ux_reference
 
