@@ -31,8 +31,8 @@ GITLAB_GLOBAL_KEYS = frozenset(
 )
 SAFE_FALSE = {False, "false", "False"}
 RETAINED_JOB = "Existing GitLab CI retained: integrate missing Hard Eng checks into .gitlab-ci.yml and require those results in shipping.checks; do not add a duplicate pipeline."
-KEPT_JOB = f"Existing GitLab CI kept: {GITLAB_CI_FILE} runs Hard Eng but has no Hard Eng managed marker, so setup leaves it as it is and later Hard Eng fixes to the job do not reach it; delete it and rerun setup to get the managed job."
-TOOL_CACHE = "    - key:\n        files:\n          - .hooks/tool_setup.py\n      paths:\n        - .git/hard-eng/tools\n"
+KEPT_JOB = f"Existing GitLab CI kept: {GITLAB_CI_FILE} runs Hard Eng but has no Hard Eng managed marker, so setup leaves it as it is and later Hard Eng fixes to the job do not reach it; copy later changes of the generated job into it by hand."
+TOOL_CACHE = "    - key:\n        files:\n          - .hooks/tool_setup.py\n      paths:\n        - .git/hard-eng/tools\n      when: always\n"
 GATE_RECORD = "  cache:\n    - key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n      fallback_keys:\n        - hard-eng-gates-$CI_DEFAULT_BRANCH\n      paths:\n        - .git/hard-eng/gate-cache\n      when: always\n"
 ZERO_SHA = "0" * 40
 FIX = (
