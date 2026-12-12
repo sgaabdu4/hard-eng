@@ -362,7 +362,7 @@ def shared_only(shared: Group, names: set[str]) -> Group:
 def shared_for(
     root: Path, groups: list[Group], names: set[str], base: str
 ) -> list[Group]:
-    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check after each package's install gates, as a shared gate may run a package's tools."""
+    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check, after each package install whose tool a shared check runs, so a shared `uv run` finds what `uv sync` installs."""
     from debt import shared_names
     from plans import is_documentation, is_plan_capture, plan_folders
 
@@ -375,12 +375,16 @@ def shared_for(
     ):
         return [shared_only(groups[-1], names)]
     print("No package reads this change; running the shared checks.")
+    tools = {Path(gate["command"][0]).name for gate in groups[-1]["checks"]}
     installs: list[Group] = [
         {**group, "checks": setup}
         for group in groups[:-1]
         if (
             setup := [
-                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
+                gate
+                for gate in group["checks"]
+                if gate.get("role") == "lockfiles"
+                and Path(gate["command"][0]).name in tools
             ]
         )
     ]

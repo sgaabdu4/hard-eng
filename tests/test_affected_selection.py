@@ -606,22 +606,32 @@ def test_a_debt_change_to_a_shared_gate_line_runs_the_shared_group(
     assert [group["path"] for group in selected[:-1]] == ([] if root == "a" else ["."])
 
 
-DEBT_INSTALL: Gate = {"name": "install", "role": "lockfiles", "command": ["x"]}
+UV_SYNC: Gate = {"name": "install", "role": "lockfiles", "command": ["uv", "sync"]}
+POD_INSTALL: Gate = {"name": "pods", "role": "lockfiles", "command": ["pod", "install"]}
+SHARED_MYPY: Gate = {
+    "name": "legacy",
+    "role": "types",
+    "command": ["uv", "run", "mypy"],
+}
 
 
 @pytest.mark.parametrize("shared_line", [True, False])
 def test_shared_checks_with_no_package_selected_run_each_package_install(
     repository: Path, shared_line: bool
 ) -> None:
+    shared: Group = {"path": ".", "checks": [DEBT_SECRETS, SHARED_MYPY]}
     groups: list[Group] = [
-        {"path": "a", "checks": [DEBT_INSTALL, DEBT_LEGACY], "depends_on": []},
-        {"path": "b", "checks": [DEBT_LEGACY], "depends_on": []},
-        DEBT_SHARED,
+        {"path": "a", "checks": [UV_SYNC, DEBT_LEGACY], "depends_on": []},
+        {"path": "b", "checks": [UV_SYNC], "depends_on": []},
+        {"path": "ios", "checks": [POD_INSTALL], "depends_on": []},
+        shared,
     ]
     same = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
     debt_change(repository, {"b/lint": {"b.py:N bad": 1}} if shared_line else same)
-    install: Group = {"path": "a", "checks": [DEBT_INSTALL], "depends_on": []}
-    expected = [install, DEBT_SHARED] if shared_line else [SECRET_SCAN]
+    installs: list[Group] = [
+        {"path": path, "checks": [UV_SYNC], "depends_on": []} for path in ("a", "b")
+    ]
+    expected = [*installs, shared] if shared_line else [SECRET_SCAN]
     assert affected_groups(repository, groups, "HEAD") == expected
 
 
