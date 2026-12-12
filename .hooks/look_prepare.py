@@ -117,9 +117,10 @@ def prepare(root: Path, argv: list[str]) -> int:
         if len(plans) > 1:
             print(
                 f"Hard Eng: look prepare: the route groups name {len(plans)} plans "
-                f"({', '.join(plans)}), so look runs with no plan and no earlier "
-                "verdict carries; to carry one, run `python3 .hooks/hard-eng.py look "
-                "--plan <plan> <images>` on the images of that plan's routes.",
+                f"({', '.join(plans)}), so look runs with no plan and reads no "
+                "Decision or scope line of a plan; to judge with one plan, run "
+                "`python3 .hooks/hard-eng.py look --plan <plan> <images>` on the "
+                "images of that plan's routes.",
                 flush=True,
             )
         scope = ["--plan", plans[0]] if len(plans) == 1 else []
