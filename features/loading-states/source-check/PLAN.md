@@ -1,6 +1,6 @@
 # Loading states, step 1: the source check
 
-Status: Complete
+Status: Ready
 Parent: features/loading-states/PLAN.md
 
 ## Outcome + scope
