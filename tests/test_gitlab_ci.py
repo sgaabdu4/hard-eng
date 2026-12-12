@@ -777,24 +777,27 @@ def test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record(
     assert "cache" not in split["hard-eng"]
 
 
-TOOL_CACHE = {
-    "key": {"files": [".hooks/tool_setup.py"]},
-    "paths": [".git/hard-eng/tools"],
-    "when": "always",
-}
+TOOL_PATHS = [".git/hard-eng/tools"]
 
 
 def test_the_gitlab_job_caches_its_tools_under_a_key_from_the_pins(
     tmp_path: Path,
 ) -> None:
-    """#1003: each job that installs tools keeps them in a cache keyed by the pins file, inside the project so GitLab can cache it, also when a check fails, so a retry installs nothing."""
+    """#1003: each job that installs tools keeps them in a cache keyed by the pins file, inside the project so GitLab can cache it, also when a check fails, so a retry installs nothing. The checks job and the test shards install different tools, so each keeps its own entry."""
     for shards in (0, 4):
-        for job in _rendered_jobs(tmp_path / str(shards), shards):
-            cache = job["cache"]
-            assert isinstance(cache, list) and TOOL_CACHE in cache
+        jobs = _rendered_jobs(tmp_path / str(shards), shards)
+        prefixes = set()
+        for job in jobs:
+            cache = cast(list[dict[str, object]], job["cache"])
+            [tools] = [entry for entry in cache if entry["paths"] == TOOL_PATHS]
+            key = cast(dict[str, object], tools["key"])
+            assert key["files"] == [".hooks/tool_setup.py"]
+            assert tools["when"] == "always"
+            prefixes.add(key["prefix"])
             script = cast(list[str], job["script"])[0]
             assert 'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"' in script
             assert 'UV_CACHE_DIR="${UV_CACHE_DIR:-$TOOL_ROOT/uv}"' in script
+        assert len(prefixes) == len(jobs)
 
 
 def _configured(tmp_path: Path, existing: str | None) -> dict[str, str]:
