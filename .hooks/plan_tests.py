@@ -94,7 +94,7 @@ RUST_TEST = (
 
 
 RUNNER_GROUP_MARKS = (" > ", " › ")
-TITLE_CALLS = {"it", "test", "describe"}
+TITLE_CALLS = {"it", "test", "it.only", "test.only"}
 
 
 def names_tests(path: PurePosixPath) -> bool:
@@ -125,7 +125,7 @@ def _one_template_fits(text: str, name: str) -> bool:
     pieces = text.split("`")
     for before, template in zip(pieces[::2], pieces[1::2], strict=False):
         words = before.rstrip().removesuffix("(").split()
-        call = words[-1].lstrip("{(;,").split(".")[0] if words else ""
+        call = words[-1].lstrip("{(;,") if words else ""
         if not before.rstrip().endswith("(") or call not in TITLE_CALLS:
             continue
         if "${" not in template or "\n" in template:
