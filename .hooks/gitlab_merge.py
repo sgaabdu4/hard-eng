@@ -89,6 +89,7 @@ VALUE_FLAGS_GLAB = frozenset(
         "--field",
         "--raw-field",
         "--form",
+        "--input",
         "-x",
         "--method",
         "-h",
