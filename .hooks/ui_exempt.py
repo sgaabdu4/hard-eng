@@ -1,10 +1,15 @@
 """HE-UI-SOURCE: which files the repository itself marks as email, standalone page, PDF, server or image code."""
 
+import posixpath
 import re
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte")
-PDF_MODULE = r"(?:@react-pdf/renderer|jspdf|pdfmake|pdf-lib)(?:/[^'\"]*)?"
+PDF_PACKAGES = ("@react-pdf/renderer", "jspdf", "pdfmake", "pdf-lib")
+PDF_MODULE = rf"(?:{'|'.join(PDF_PACKAGES)})(?:/[^'\"]*)?"
+LOCAL_MODULE = r"(?P<module>\.{1,2}/[^'\"]*)"
+TAG = re.compile(r"(?<![\w$.\])])<([A-Za-z_$][\w$.-]*)")
 EMAIL_MODULE = r"(?:@react-email/[^'\"]+|mjml)(?:/[^'\"]*)?"
 STRING = r"(?P<string>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"
 COMMENT = re.compile(
@@ -36,7 +41,7 @@ PDF_IMPORTS = import_forms(PDF_MODULE)
 EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
-USED_NAME = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*")
+USED_NAME = re.compile(r"(?:(?<=\.\.\.)|(?<![\w$.]))[A-Za-z_$][\w$]*")
 
 
 def server_file(name: str) -> bool:
@@ -69,17 +74,78 @@ def used_import(code: str, patterns: list[re.Pattern[str]]) -> bool:
     return False
 
 
+def pdf_scripts(texts: Mapping[str, str]) -> frozenset[str]:
+    """The held scripts that use a PDF import themselves, worked out once for each scan."""
+    return frozenset(
+        name
+        for name, text in texts.items()
+        if name.endswith(SCRIPT_SUFFIXES)
+        and any(word in text for word in PDF_PACKAGES)
+        and used_import(code_of(text), PDF_IMPORTS)
+    )
+
+
+def module_files(base: str) -> set[str]:
+    """The files a local import can name; `./theme.js` also names `theme.ts`, as TypeScript resolves it."""
+    stem, dot, suffix = base.rpartition(".")
+    typed = {f"{stem}.ts", f"{stem}.tsx"} if dot and suffix in ("js", "jsx") else set()
+    return {
+        base,
+        *typed,
+        *(f"{base}{suffix}" for suffix in SCRIPT_SUFFIXES),
+        *(f"{base}/index{suffix}" for suffix in SCRIPT_SUFFIXES),
+    }
+
+
+def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
+    """A part that uses a value of a held PDF script one import away, and draws only tags named by that script's values or by a parameter (`pdf.View`); a screen of HTML or library parts that calls a PDF helper stays a screen."""
+    if not pdf_names:
+        return False
+    local, every = import_forms(LOCAL_MODULE), import_forms(r"[^'\"]+")
+    folder = posixpath.dirname(name)
+    hits = [
+        hit
+        for pattern in local
+        for hit in pattern.finditer(code)
+        if pdf_names
+        & module_files(posixpath.normpath(posixpath.join(folder, hit["module"])))
+    ]
+    if not hits:
+        return False
+    rest = code
+    for hit in hits:
+        rest = rest.replace(hit[0], "")
+    used = set().union(*(bound_names(hit["bound"]) for hit in hits)) & set(
+        USED_NAME.findall(rest)
+    )
+    if not used:
+        return False
+    imported = {
+        bound
+        for pattern in every
+        for hit in pattern.finditer(code)
+        for bound in bound_names(hit["bound"])
+    }
+    return all(
+        tag.split(".")[0] in used or ("." in tag and tag.split(".")[0] not in imported)
+        for tag in TAG.findall(code)
+    )
+
+
 def code_of(text: str) -> str:
     """The text without comments; a string is read whole, so a /* inside it opens nothing, and a line comment is matched before a block comment, so a // line that holds /* hides nothing."""
     return COMMENT.sub(lambda hit: hit["string"] or "", text)
 
 
-def exemption(name: str, text: str) -> str | None:
+def exemption(
+    name: str, text: str, pdf_names: frozenset[str] = frozenset()
+) -> str | None:
     path = PurePosixPath(name)
     script = name.endswith(SCRIPT_SUFFIXES)
     code = code_of(text) if script or name.endswith(".dart") else ""
     if (name.endswith(".dart") and DART_PDF.search(code)) or (
-        script and used_import(code, PDF_IMPORTS)
+        script
+        and (used_import(code, PDF_IMPORTS) or local_pdf_part(name, code, pdf_names))
     ):
         return "pdf"
     if (
