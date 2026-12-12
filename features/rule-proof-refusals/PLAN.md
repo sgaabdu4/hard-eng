@@ -123,5 +123,5 @@ Review declined: .hooks/doc_checks.py:576 .hooks/doc_checks.py:588 comment marke
 Review declined: .hooks/doc_checks.py:558 an underlined line in an indented code block counts as a heading :: fails open: a link to that name passes, and the check never refuses a correct skill.
 Review declined: .hooks/doc_checks.py:690 .hooks/whole_project.py:124 a skill folder whose SKILL.md is a file link is not read :: fails open: the shared entry file is checked where it lives, and the folder gives no finding.
 
-Delivery target: PR
+Delivery target: Merge
 Delivery: Pending — required remote proof.
