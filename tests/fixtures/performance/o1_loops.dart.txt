@@ -74,3 +74,19 @@ int countNested(List<List<String>> rows, List<String> allowed) {
   }
   return count;
 }
+
+int countTags(List<Row> rows, List<String> allowed) {
+  var count = 0;
+  List<String> tags = [];
+  for (final row in rows) {
+    tags = row.tags;
+    count += tags.toSet().length;
+  }
+  for (Row row in rows) {
+    tags = row.tags;
+    count += Set.of(tags).length;
+    // ruleid: set-built-in-loop-dart
+    count += allowed.toSet().contains(row.name) ? 1 : 0;
+  }
+  return count;
+}
