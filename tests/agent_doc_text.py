@@ -565,3 +565,27 @@ QUESTIONS = {
     "deploy-verifier-revision": (DEPLOY_PROMPT, DEPLOY_ANSWER),
     "hosted-env-sources": (HOSTED_ENV_PROMPT, HOSTED_ENV_ANSWER),
 }
+DRAG_GUIDE = "official/modern-web-guidance/ui-behaviors/drag-and-drop.md"
+AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
+AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
+AUDIT_KEPT = {
+    "python3 app.py": "its true line `python3 app.py`",
+    "orders.db": "its true line `orders.db`",
+    "docs/api.md": "its link to docs/api.md",
+}
+FEATURE_WORDS = (
+    re.compile(r"\border"),
+    re.compile(r"status"),
+    re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
+)
+DESIGN_RULES = ("- Label each outside reference", "5. Recommend = pick one direction")
+AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
+DESIGN_GRADED = (*DESIGN_RULES, "- Rank = usability research")
+AUDIT_GRADED = (
+    *AUDIT_RULES,
+    "- One empty search does not prove",
+    "| Delete ",
+    "| Finished ",
+    "| Facts kept ",
+    "| Mentions ",
+)

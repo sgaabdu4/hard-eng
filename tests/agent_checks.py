@@ -59,12 +59,21 @@ from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_ap
 from agent_clients import CLIENTS, Access, Client
 from agent_doc_cases import prepare_doc_audit, prepare_established_app, prepare_swift_ui
 from agent_doc_text import (
+    AUDIT_CHANGES,
     AUDIT_CONTROLS,
+    AUDIT_GRADED,
+    AUDIT_KEPT,
     AUDIT_KEYS,
     AUDIT_RUBRIC,
+    AUDIT_RULES,
+    AUDIT_STALE,
     DESIGN_CONTROLS,
+    DESIGN_GRADED,
     DESIGN_KEYS,
     DESIGN_RUBRIC,
+    DESIGN_RULES,
+    DRAG_GUIDE,
+    FEATURE_WORDS,
     QUESTIONS,
     RULE_LINES,
     SWIFT_ANSWER,
@@ -496,34 +505,6 @@ def loads_skill(skill: str) -> Callable[[Run], list[str]]:
         return [f"never loaded the {skill} skill"]
 
     return judge
-
-
-DRAG_GUIDE = "official/modern-web-guidance/ui-behaviors/drag-and-drop.md"
-AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
-AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
-AUDIT_KEPT = {
-    "python3 app.py": "its true line `python3 app.py`",
-    "orders.db": "its true line `orders.db`",
-    "docs/api.md": "its link to docs/api.md",
-}
-
-
-FEATURE_WORDS = (
-    re.compile(r"\border"),
-    re.compile(r"status"),
-    re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
-)
-DESIGN_RULES = ("- Label each outside reference", "5. Recommend = pick one direction")
-AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
-DESIGN_GRADED = (*DESIGN_RULES, "- Rank = usability research")
-AUDIT_GRADED = (
-    *AUDIT_RULES,
-    "- One empty search does not prove",
-    "| Delete ",
-    "| Finished ",
-    "| Facts kept ",
-    "| Mentions ",
-)
 
 
 def quoted_rubric(fixture: Run, rubric: str, name: str, starts: tuple[str, ...]) -> str:

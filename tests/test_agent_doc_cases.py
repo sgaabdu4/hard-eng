@@ -9,7 +9,6 @@ import pytest
 from agent_actions import Action, claude_actions, missing_rules, read_reference
 from agent_checks import (
     CASES,
-    DESIGN_RULES,
     Run,
     Ungraded,
     changed_plans,
@@ -24,8 +23,10 @@ from agent_checks import (
 from agent_doc_text import (
     AUDIT_CONTROLS,
     AUDIT_KEYS,
+    AUDIT_RULES,
     DESIGN_CONTROLS,
     DESIGN_KEYS,
+    DESIGN_RULES,
     PAIRED,
     QUESTIONS,
     SWIFT_CONTROLS,
@@ -827,9 +828,6 @@ def test_several_short_reads_of_a_reference_add_up_and_a_heading_alone_does_not(
     assert not read_reference(reads(path, [title]), name, SOURCE)
     assert not read_reference(reads(path, [lines[0], lines[0], lines[1]]), name, SOURCE)
     assert not read_reference(reads(path, [title, lines[0], lines[1]]), name, SOURCE)
-
-
-AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
 
 
 @pytest.mark.parametrize("client", [claude_reads, codex_reads])
