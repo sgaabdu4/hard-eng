@@ -5,7 +5,6 @@ from pathlib import Path, PurePosixPath
 
 from deno_guards import DENO_SUFFIXES, is_deno_test_file
 from source_scan import scanned_spans, unescape_js_string
-from untrusted_input import CAST_RULE
 
 DENO_TEST_CALL = re.compile(
     r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*(?:\?\.\s*)?\("""
@@ -441,33 +440,6 @@ def wrapped_deno_command(command: list[str], directory: Path | None) -> bool:
         ):
             return True
     return False
-
-
-def validate_deno_biome_typing(command: list[str]) -> None:
-    """Require a direct bare `biome lint` gate enforcing noUnsafeTypeAssertion across the whole Deno package."""
-    if not command or command[0] != "biome" or command[1:2] != ["lint"]:
-        actual = command[0] if command else ""
-        raise ValueError(
-            f"HE-NO-SWITCH-OFF: Deno typing-style gate must invoke `biome lint` directly instead of {actual!r}"
-        )
-    args = command[2:]
-    if CAST_RULE not in args:
-        raise ValueError(
-            f"HE-NO-SWITCH-OFF: Deno typing-style gate must pass {CAST_RULE}"
-        )
-    if "--error-on-warnings" not in args:
-        raise ValueError(
-            "HE-NO-SWITCH-OFF: Deno typing-style gate must pass --error-on-warnings"
-        )
-    if "." not in args:
-        raise ValueError(
-            "HE-NO-SWITCH-OFF: Deno typing-style gate must target `.` to check the whole package"
-        )
-    for arg in args:
-        if arg not in {".", "--error-on-warnings"} and not arg.startswith("--only="):
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: Deno typing-style gate cannot pass {arg!r}"
-            )
 
 
 def deno_isolated_biome_config() -> Path:
