@@ -8,7 +8,8 @@ from gate_config import JsonObject
 
 REVIEWER = "HARD_ENG_REVIEWER"
 HANDS = ("click", "tap", "merge", "reply", "respond")
-WORDS = (*HANDS, "let me know", "waiv", "n/a", "excluded by")
+SKIP_WORDS = ("waiv", "n/a", "excluded by", "skip", "overrid", "no-verify")
+WORDS = (*HANDS, "let me know", *SKIP_WORDS)
 OFFERS = (
     "want me",
     "want us",
