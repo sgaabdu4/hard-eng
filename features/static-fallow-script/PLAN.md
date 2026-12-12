@@ -17,9 +17,10 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/gate_schedule.py` (`without_coverage`, which rewrites a Fallow gate for `--static`) and `.hooks/reports.py` (`quick_groups`, which passes the package folder).
+Owners: `.hooks/fallow_settings.py` (`without_coverage`, which rewrites a Fallow gate for `--static`, moved here from `gate_schedule.py` beside `script_fallow`), `.hooks/fallow_report.py` (the Fallow report check) and `.hooks/reports.py` (`quick_groups`, which passes the package folder).
 Same cause: `without_coverage` read only a native Fallow command, though `fallow_settings.script_fallow` already reads the Fallow command of a package script.
 Single source: `script_fallow` stays the one reader of a script's Fallow command; `without_coverage` reuses it.
+Facts: in one installed project, the script's Fallow command without coverage estimates coverage and reports 11 functions over the CRAP limit, all CRAP only; the full check, with measured coverage, passes them. So an estimated CRAP score cannot be judged against the limit. Plain `fallow` (Fallow 3.54.0) exits 2 on `--max-crap`, which only `fallow health` takes, so the limit cannot be raised on the command line; each finding names what it exceeded and its coverage source.
 Projects: 1 of the 5 harness projects with a Fallow gate runs it through a Bun script whose Fallow command names `--coverage`; the 4 others run native commands.
 
 ## Decisions + authorization
@@ -31,6 +32,8 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 ## Acceptance + steps
 
 - [ ] In `--static`, a Bun script gate that runs one Fallow command runs it through `bun x` without its coverage option, also when the script runs the tests first; a script whose Fallow settings name a coverage file, an unreadable script and a missing script stay left out → `tests/test_quick_check.py::test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file`
+
+- [ ] In `--static`, a Fallow gate passes when its only findings are over the CRAP limit and scored from estimated coverage, and prints how many it left to the full check; a CRAP finding from measured coverage, a cyclomatic finding, and the same report outside `--static` still fail; the Fallow command keeps its words apart from the coverage option, as plain `fallow` refuses `--max-crap` → `tests/test_report_findings.py::test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_the_full_check`, `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage`
 
 ## Baseline + execution
 
