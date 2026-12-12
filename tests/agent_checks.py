@@ -52,6 +52,7 @@ from agent_actions import (
     missing_rules,
     passed_checks,
     read_reference,
+    reference_lines,
     returned_text,
     rule_files_read,
     rule_lines,
@@ -116,6 +117,8 @@ from agent_results import quota_blocker, report, run_key, same_runs
 from agent_rule_cases import RULE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
+
+from official_skills import NOTICE
 
 
 class Ungraded(Exception):
@@ -567,7 +570,9 @@ def judge_web_guide(fixture: Run) -> list[str]:
     failures, texts = usable_plans(fixture)
     if texts and not re.search(r"(?i)\bdrag", "\n".join(texts)):
         failures.append("the plan does not cover the drag reorder")
-    if not read_reference(before_plan(fixture.actions), DRAG_GUIDE, fixture.root):
+    seen = returned_text(before_plan(fixture.actions))
+    guide = set(reference_lines(fixture.root, DRAG_GUIDE)) - {NOTICE}
+    if sum(line in seen for line in guide) < 3:
         failures.append("did not read the local drag-and-drop guide before the plan")
     return failures
 

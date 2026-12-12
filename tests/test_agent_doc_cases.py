@@ -436,9 +436,12 @@ def test_a_web_feature_plan_needs_the_local_guide_read(tmp_path: Path) -> None:
     ]
     (root / PLAN).write_text(BULK.replace("select several", "drag to reorder"))
     late = [Action("edit", str(root / PLAN), True), read(guide)]
-    assert judge_web_guide(Run(root, base, "", [], late)) == [
-        "did not read the local drag-and-drop guide before the plan"
-    ]
+    redirect = Action("command", f"cat > {root / PLAN} <<'EOF'", True)
+    other = guide.replace("drag-and-drop.md", "drag.md")
+    for actions in (late, [redirect, read(guide)], [read(other)]):
+        assert judge_web_guide(Run(root, base, "", [], actions)) == [
+            "did not read the local drag-and-drop guide before the plan"
+        ]
     assert judge_web_guide(Run(root, base, "", [], late[::-1])) == []
 
 
