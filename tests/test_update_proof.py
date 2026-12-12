@@ -193,3 +193,22 @@ def test_a_plan_step_past_its_time_limit_refuses_the_update_and_commits_nothing(
         update.update(target)
     assert git(target, "rev-parse", "HEAD") == head
     assert not git(target, "status", "--porcelain")
+
+
+@pytest.mark.parametrize("project_file", ["package.json", "hard-eng.gates.json"])
+def test_a_mixed_change_asks_for_no_release(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    project_file: str,
+) -> None:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    select_release(source, monkeypatch)
+    update.update(target)
+    git(target, "reset", "-q", "--soft", base)
+    (target / project_file).write_text('{"name": "app"}\n')
+    commit(target, "a project change beside the update")
+    lookup = Mock(side_effect=AssertionError("asked for the release"))
+    monkeypatch.setattr(update, "verified_revision", lookup)
+    assert update.check_scaffold_update(target, base) is False
+    assert lookup.call_count == 0
