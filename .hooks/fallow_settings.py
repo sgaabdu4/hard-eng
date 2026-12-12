@@ -117,7 +117,7 @@ def checked_fallow(path: Path, directory: Path, failed: bool = False) -> int:
     """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed."""
     from gate_schedule import STATIC_RUN
 
-    provided = sdk_binaries(directory)
+    provided = None if failed else sdk_binaries(directory)
     static = STATIC_RUN.is_set()
     if dropped := validate_fallow(path, provided, directory, static, failed):
         print(
