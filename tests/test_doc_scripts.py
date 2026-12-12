@@ -63,11 +63,13 @@ def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) ->
         "lib/Makefile": "sinclude local.mk\n",
         "cli/Makefile": "ifdef DEBUG\n  spaced:\n\techo\nendif\nall:\n\techo\n",
         "cli/tool.c": "int main(void) { return 0; }\n",
+        "cli/cli.sh": "echo cli\n",
         "cli/README.md": (
             "# Cli\n\n`make spaced`, `make tool`, `make tool.o`, `$ make all`,\n"
             "`npm run dev -- --grep make install`, `npm run env`,\n"
             '`npm run dev -- --grep "setup; make install flow"`,\n'
-            "`npm run dev -- --grep 'setup;' make install`.\n"
+            "`npm run dev -- --grep 'setup;' make install`, `make cli`,\n"
+            '`npm run dev -- --grep "renders \\"setup; make install flow\\""`.\n'
         ),
         "lib/README.md": "# Lib\n\n<!--\n`npm run old`\n-->\n`make local`\n",
     }
