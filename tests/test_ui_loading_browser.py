@@ -1,8 +1,6 @@
 """HE-UI loading states in a capture: the page before its code runs and the page with its data requests held keep the static frame."""
 
-import argparse
 import json
-import subprocess
 from pathlib import Path
 from types import ModuleType
 
@@ -525,19 +523,19 @@ def test_state_opens_leave_the_held_and_loaded_pages_alone(
 
 
 def test_a_script_file_that_ran_past_the_block_stops_the_capture(
-    tmp_path: Path, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def reply(*_: object, **__: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess([], 0, "", "")
+    import ui_load_frames
+
+    def reply(*_: object, **__: object) -> str:
+        return ""
 
     def kept(*_: object) -> dict[str, object]:
         return {"blank": False, "parts": {}, "ran": True}
 
-    monkeypatch.setattr(browser, "run_tool", reply)
-    monkeypatch.setattr(browser, "page_frame", kept)
-    args = argparse.Namespace(url="http://127.0.0.1:1/", session="kept", state=None)
+    monkeypatch.setattr(ui_load_frames, "page_frame", kept)
     with pytest.raises(ValueError, match="close session kept and capture again"):
-        browser.frames_before_code("tool", tmp_path, args)
+        ui_load_frames.frames_before_code(reply, "http://127.0.0.1:1/", None, "kept")
 
 
 def test_new_findings_fail_the_capture_record(

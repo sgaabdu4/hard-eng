@@ -652,42 +652,6 @@ def shoot_page(
     return image
 
 
-def page_frame(tool: str, folder: Path, session: str) -> dict[str, object]:
-    from ui_load_frames import frame_script
-
-    reply = run_tool(tool, folder, session, "eval", "--stdin", text=frame_script())
-    return json.loads(json.loads(require(reply)))
-
-
-def frames_before_code(
-    tool: str, root: Path, args: argparse.Namespace
-) -> dict[int, dict[str, object]]:
-    """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block."""
-    from ui_load_frames import BLOCK_SCRIPTS
-
-    folder = output_folder(root)
-    state = ["--state", args.state] if args.state else []
-    frames: dict[int, dict[str, object]] = {}
-    for width in WIDTHS:
-        first = width == WIDTHS[0]
-        for arguments in (
-            (*(state if first else []), "set", "viewport", str(width), "900"),
-            *([BLOCK_SCRIPTS] if first else []),
-            ("open", args.url),
-            ("wait", "--load", "load"),
-        ):
-            require(run_tool(tool, folder, args.session, *arguments))
-        frames[width] = page_frame(tool, folder, args.session)
-        if frames[width]["ran"]:
-            raise ValueError(
-                f"a script file of the page ran at width {width} although the capture blocked "
-                f"script requests, because the browser kept it from an earlier open; close session "
-                f"{args.session} and capture again"
-            )
-    require(run_tool(tool, folder, args.session, "network", "unroute", "**"))
-    return frames
-
-
 def capture_page(
     tool: str,
     root: Path,
@@ -695,34 +659,21 @@ def capture_page(
     width: int,
     before: dict[str, object],
 ) -> tuple[Path, str, str]:
-    """Open the page with its data requests held and measure it; then open it again and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open. It returns the image, where the page landed and the held page's text."""
+    """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text."""
+    if getattr(args, "steps", None):
+        from browser_states import capture_stepped_page
+
+        return capture_stepped_page(tool, root, args, width), "", ""
     import ui_load_frames as load
     from browser_notes import pointer_file
 
     folder = output_folder(root)
     step, measure = tool_steps(tool, root, args)
     step("set", "viewport", str(width), "900")
-    held = load.state_open(step, args.url, ("eval", load.HOLD_ON), "hold")
-    if held is None:
-        raise ValueError(
-            f"the capture could not hold the page's data requests at width {width}; "
-            f"close session {args.session} and capture again"
-        )
-    loading = page_frame(tool, folder, args.session)
-    held_found = measure()
-    held_text = json.loads(step("eval", load.PAGE_TEXT))
-    step("open", args.url)
-    step("wait", "--load", "load")
-    status, blank, landed, limited = load.settled_after_moves(step)
-    if status >= 400:
-        raise ValueError(
-            f"the page answered HTTP {status} at width {width}, so no image was kept"
-        )
-    if blank:
-        raise ValueError(
-            f"the page is blank at width {width}: it shows no text and draws nothing, "
-            "so no image was kept"
-        )
+    blank, loading, held_found, held_text = load.held_page(
+        step, measure, args.url, width, args.session
+    )
+    landed, limited = load.loaded_open(step, args.url, width)
     if args.state:
         refuse_sign_in_page(root, args, landed, width)
     if limited:
@@ -731,8 +682,7 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
-    loaded = page_frame(tool, folder, args.session)
-    frames = load.frame_findings(before, loading, loaded)
+    frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
     image = shoot_page(
         tool,
@@ -743,7 +693,7 @@ def capture_page(
         width,
         settle_limit=limited,
         tap=True,
-        loading=(held[0], held_found),
+        loading=(blank, held_found),
         frames=frames,
     )
     return image, landed, held_text
@@ -824,23 +774,27 @@ def refuse_dead_local_server(url: str) -> None:
 
 
 def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
-    from ui_load_frames import add_states, state_pages
+    from ui_load_frames import add_states, frames_before_code, state_pages
 
     images: list[Path] = []
     try:
-        if getattr(args, "steps", None):
-            from browser_states import capture_stepped_page
-
-            for width in WIDTHS:
-                images.append(capture_stepped_page(tool, root, args, width))
-            return images
-        before = frames_before_code(tool, root, args)
+        stepped = bool(getattr(args, "steps", None))
+        before: dict[int, dict[str, object]] = (
+            {width: {} for width in WIDTHS}
+            if stepped
+            else frames_before_code(
+                tool_steps(tool, root, args)[0], args.url, args.state, args.session
+            )
+        )
         places: dict[int, tuple[Path, str, str]] = {}
         for width in WIDTHS:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)
             places[width] = (image.with_suffix(".json"), landed, held)
-        add_states(state_pages(*tool_steps(tool, root, args), args.url, places), places)
+        if not stepped:
+            add_states(
+                state_pages(*tool_steps(tool, root, args), args.url, places), places
+            )
     except BaseException:
         forget(images)
         raise

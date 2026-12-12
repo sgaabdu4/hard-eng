@@ -37,7 +37,7 @@ def stub_capture(
     monkeypatch.setattr(browser, "ensure_tool", tool)
     monkeypatch.setattr(browser, "limit_sessions", no_limit)
     monkeypatch.setattr(browser, "run_tool", no_run)
-    monkeypatch.setattr(browser, "frames_before_code", no_frames)
+    monkeypatch.setattr(ui_load_frames, "frames_before_code", no_frames)
     monkeypatch.setattr(browser, "capture_page", page)
     monkeypatch.setattr(ui_load_frames, "state_pages", no_states)
     monkeypatch.setattr(ui_load_frames, "add_states", no_states)
