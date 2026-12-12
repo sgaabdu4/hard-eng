@@ -43,3 +43,26 @@ def test_a_failed_report_gate_lists_the_changes_own_findings_first(
         "security: app/a.py:3 rule finding 3",
         "security: on lines this change adds: 1; elsewhere: 2",
     ]
+
+
+@pytest.mark.parametrize("base", ["0" * 40, "missing-base"])
+def test_a_base_the_diff_cannot_read_still_prints_every_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], base: str
+) -> None:
+    """A zero base counts the whole tree as added; a base that names no commit prints the findings as they are."""
+    root = tmp_path / "repo"
+    init(root)
+    source = root / "app/a.py"
+    source.parent.mkdir()
+    source.write_text("x = 1\n")
+    commit(root, "base")
+    report = tmp_path / "semgrep.json"
+    report.write_text(json.dumps({"results": [result(1)]}))
+    gate = {"name": "security", "command": []}
+    with keeping("references"):
+        KEPT["references"][("freshness base",)] = (root, base)
+        print_findings("semgrep", gate, report, root)
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[0] == "security: app/a.py:1 rule finding 1"
+    counted = "security: on lines this change adds: 1; elsewhere: 0"
+    assert shown[1:] == ([counted] if base == "0" * 40 else [])
