@@ -905,10 +905,14 @@ def release_installed(
 def check_scaffold_update(
     root: Path, base: str, *, sources: bool = True, rules_proven: bool = True
 ) -> bool:
+    from update_pr import update_commits_only
+
     found = update_in_diff(root, base)
     if found is None or (not rules_proven and found[2] & RULE_FILES):
         return False
     names = found[2] - {DEBT_FILE}
+    if not update_commits_only(root, base):
+        return False
     if update_wrote(root, base, names, found[:2], whole=True) != names:
         return False
     if sources:
