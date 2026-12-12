@@ -7,6 +7,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlparse
 
 from gate_config import JsonValue
 from ship_record import SETTING_NAMES
@@ -24,6 +25,10 @@ from shipping import (
     load_policy,
     merge_settings,
 )
+
+HTTP_STATUS_LINE = re.compile(r"(?im)^HTTP/\S+\s+(\d{3})\b")
+CONTENT_TYPE_HEADER = re.compile(r"(?im)^content-type:\s*([^\r\n]+)")
+CONTENT_LENGTH_HEADER = re.compile(r"(?im)^content-length:\s*([^\r\n]+)")
 
 
 def rebase_step(base: str) -> str:
@@ -355,6 +360,48 @@ def run_parallel_when(
         job.result()
 
 
+def check_attachment(root: Path, url: str) -> str:
+    """The content type of a PR attachment on GitHub; refuses a missing, empty or non-image, non-video one."""
+    from shipping import gh
+
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "github.com"
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith("/user-attachments/assets/")
+    ):
+        raise ShippingError("UI evidence URL is not an allowed GitHub attachment")
+    # Signed attachment redirects can reject HEAD; keep binary data out of stdout.
+    request = ("api", "--method", "GET", "--include", "--silent")
+    try:
+        response = gh(root, *request, "-H", "Range: bytes=0-0", url)
+    except ShippingError:
+        # GitHub can time out ranged requests while a plain GET succeeds.
+        try:
+            response = gh(root, *request, url)
+        except ShippingError as error:
+            raise ShippingError(
+                f"UI evidence attachment is unavailable: {url} ({error})"
+            ) from error
+    statuses = HTTP_STATUS_LINE.findall(response)
+    if not statuses or not 200 <= int(statuses[-1]) < 300:
+        raise ShippingError(f"UI evidence attachment is unavailable: {url}")
+    content_types = CONTENT_TYPE_HEADER.findall(response)
+    content_type = content_types[-1].lower() if content_types else ""
+    if not content_type.startswith(("image/", "video/")):
+        raise ShippingError("UI evidence attachment is not image or video")
+    lengths = CONTENT_LENGTH_HEADER.findall(response)
+    if lengths:
+        try:
+            if int(lengths[-1]) <= 0:
+                raise ValueError
+        except ValueError as error:
+            raise ShippingError("UI evidence attachment has invalid length") from error
+    return content_type
+
+
 def _ui_evidence(
     root: Path,
     pull: _PullRequest,
@@ -363,7 +410,7 @@ def _ui_evidence(
     plan: Path | None,
     merged: str | None,
 ) -> None:
-    from ui_proof import check_attachment, ui_evidence
+    from ui_proof import ui_evidence
 
     try:
         ui_evidence(

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import look
 import pytest
+import ship_scope
 import shipping
 from test_shipping import (
     _PR_URL,
@@ -185,7 +186,7 @@ def test_ready_does_not_take_the_merge_commit_route(
     files = ui_proof.changed_files(root, "acme", "widget", 1)
     with pytest.raises(ValueError, match="UI evidence: no"):
         ui_proof.ui_evidence(
-            root, pull, files, ["src/**"], root / "PLAN.md", ui_proof.check_attachment
+            root, pull, files, ["src/**"], root / "PLAN.md", ship_scope.check_attachment
         )
     assert asked == [pull.head_sha]
 
@@ -209,9 +210,7 @@ def test_a_merged_pr_with_a_deleted_screenshot_is_told_the_merge_commit_route(
     def gone(_root: Path, url: str) -> str:
         raise shipping.ShippingError(f"UI evidence attachment is unavailable: {url}")
 
-    import ui_proof
-
-    monkeypatch.setattr(ui_proof, "check_attachment", gone)
+    monkeypatch.setattr(ship_scope, "check_attachment", gone)
     with pytest.raises(shipping.ShippingError, match="is unavailable") as refusal:
         delivered(root)
     assert f"merge commit ({_native(root, 'rev-parse', 'HEAD')[:12]})" in str(
