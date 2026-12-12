@@ -2,7 +2,6 @@
 
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import time
@@ -204,14 +203,13 @@ def rerun_behind_utc(
     group: "Group",
     gate: "Gate",
     ran: list[str],
-    outcome: tuple[float, subprocess.CompletedProcess[bytes], str | None],
+    timeout: float,
 ) -> None:
-    """After a tests gate passes in `check` or CI, run its changed test files again at UTC-12; a result that changes fails with the zone and the files named. A related run, a quick check and a run with no base run nothing."""
+    """After a tests gate passes in `check` or CI, run its changed test files again at UTC-12; a result that changes fails with the zone and the files named. A run with no base runs nothing."""
     from project_files import keep
 
-    timeout, passed, related_base = outcome
     base = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
-    if gate.get("role") != "tests" or passed.returncode or related_base or not base:
+    if not base:
         return
     directory = root / group["path"]
     kind = gate.get("report", {}).get("type", "")

@@ -53,7 +53,6 @@ from untrusted_input import (
     typescript_projects,
     validate_typescript,
 )
-from zone_rerun import rerun_behind_utc
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -549,7 +548,10 @@ def run_limited_gate(
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
-        rerun_behind_utc(ROOT, group, gate, command, (timeout, result, related_base))
+        if tests and not result.returncode and not related_base:
+            from zone_rerun import rerun_behind_utc
+
+            rerun_behind_utc(ROOT, group, gate, command, timeout)
         line = gate_status_line(
             (group, gate),
             (result.returncode, unfixed),
