@@ -8,10 +8,7 @@ from unittest.mock import Mock
 import pytest
 from conftest import commit, git
 
-TEXT_STEP_FAILED = (
-    "Hard Eng: the plan, debt or changed-line text checks failed, "
-    "not the commit secret scan:"
-)
+TEXT_STEP_FAILED = "Hard Eng: a pre-push check failed, not the commit secret scan:"
 
 
 def work_branch(root: Path, plan: str, source: str, script: str = "") -> None:
