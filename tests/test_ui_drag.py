@@ -48,7 +48,12 @@ def test_hand_drag_without_a_library_fails(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "library",
-    ["@dnd-kit/react", "@dnd-kit/core", "@atlaskit/pragmatic-drag-and-drop", "sortablejs"],
+    [
+        "@dnd-kit/react",
+        "@dnd-kit/core",
+        "@atlaskit/pragmatic-drag-and-drop",
+        "sortablejs",
+    ],
 )
 def test_hand_drag_with_a_library_passes(tmp_path: Path, library: str) -> None:
     write(tmp_path, {"package.json": package({library: "1.0.0"})})
@@ -70,8 +75,9 @@ def test_a_library_in_the_workspace_root_passes(tmp_path: Path) -> None:
     "text",
     [
         HAND_DRAG.replace("event.clientY - dragging.y", "dragging.offset"),
-        HAND_DRAG.replace("style.transform = `translate(0, ", "dataset.y = `(")
-        .replace("px)`", "`"),
+        HAND_DRAG.replace("style.transform = `translate(0, ", "dataset.y = `(").replace(
+            "px)`", "`"
+        ),
         HAND_DRAG.replace("dragging", "drawing").replace("Dragging", "Drawing"),
         HAND_DRAG.replace("onReorder(dragging.from, dragging.over)", "onPull(0)"),
     ],
@@ -155,7 +161,10 @@ REORDER = """class PhotoGrid extends StatefulWidget {
 
 
 def test_flutter_hand_reorder_fails(tmp_path: Path) -> None:
-    write(tmp_path, {"pubspec.yaml": "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"})
+    write(
+        tmp_path,
+        {"pubspec.yaml": "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"},
+    )
     found = findings(tmp_path, {"lib/photo_grid.dart": REORDER})
     assert [item.split(": ", 1)[0] for item in found] == ["lib/photo_grid.dart:3"]
     assert "ReorderableListView" in found[0]
@@ -175,7 +184,9 @@ def test_flutter_reorder_with_a_widget_or_package_passes(
 ) -> None:
     write(
         tmp_path,
-        {"pubspec.yaml": f"name: app\ndependencies:\n  flutter:\n    sdk: flutter\n{pubspec}"},
+        {
+            "pubspec.yaml": f"name: app\ndependencies:\n  flutter:\n    sdk: flutter\n{pubspec}"
+        },
     )
     assert findings(tmp_path, {"lib/photo_grid.dart": text}) == []
 
@@ -203,19 +214,23 @@ SORTABLE_ROW = """export function PhotoRow({ photo }) {
         ),
         (
             "src/PhotoRow.tsx",
-            '<li draggable>\n  <ControlInput value={caption} />\n</li>\n',
+            "<li draggable>\n  <ControlInput value={caption} />\n</li>\n",
             2,
         ),
         (
             "src/PhotoList.vue",
-            '<VueDraggable v-model="photos">\n  <div v-for="p in photos">\n'
-            '    <input v-model="p.caption">\n  </div>\n</VueDraggable>\n',
+            (
+                '<VueDraggable v-model="photos">\n  <div v-for="p in photos">\n'
+                '    <input v-model="p.caption">\n  </div>\n</VueDraggable>\n'
+            ),
             3,
         ),
         (
             "lib/photos.dart",
-            "ReorderableListView.builder(\n  itemBuilder: (context, i) => ListTile(\n"
-            "    key: ValueKey(i),\n    title: TextField(controller: captions[i]),\n  ),\n)\n",
+            (
+                "ReorderableListView.builder(\n  itemBuilder: (context, i) => ListTile(\n"
+                "    key: ValueKey(i),\n    title: TextField(controller: captions[i]),\n  ),\n)\n"
+            ),
             4,
         ),
     ],
@@ -232,13 +247,21 @@ def test_a_text_field_inside_a_draggable_item_fails(
 @pytest.mark.parametrize(
     ("name", "text"),
     [
-        ("src/PhotoRow.tsx", SORTABLE_ROW.replace("<textarea value={photo.caption} />", "<CaptionButton />")),
+        (
+            "src/PhotoRow.tsx",
+            SORTABLE_ROW.replace(
+                "<textarea value={photo.caption} />", "<CaptionButton />"
+            ),
+        ),
         (
             "src/List.tsx",
             '<form>\n  <input value={title} />\n</form>\n<li draggable="true">\n  <span>{name}</span>\n</li>\n',
         ),
-        ("src/List.tsx", '<li draggable="true">\n  <input type="checkbox" checked={done} />\n</li>\n'),
-        ("src/List.tsx", '<li draggable={false}>\n  <input value={name} />\n</li>\n'),
+        (
+            "src/List.tsx",
+            '<li draggable="true">\n  <input type="checkbox" checked={done} />\n</li>\n',
+        ),
+        ("src/List.tsx", "<li draggable={false}>\n  <input value={name} />\n</li>\n"),
     ],
     ids=["no field", "field outside the item", "checkbox", "not draggable"],
 )
@@ -251,7 +274,9 @@ def test_a_draggable_item_without_a_text_field_passes(
 
 def test_a_field_added_into_an_old_draggable_item_fails(tmp_path: Path) -> None:
     write(tmp_path, {"package.json": package({}), "src/PhotoRow.tsx": SORTABLE_ROW})
-    found = drag_findings(tmp_path, {"src/PhotoRow.tsx": [(6, SORTABLE_ROW.splitlines()[5])]})
+    found = drag_findings(
+        tmp_path, {"src/PhotoRow.tsx": [(6, SORTABLE_ROW.splitlines()[5])]}
+    )
     assert [item.split(": ", 1)[0] for item in found] == ["src/PhotoRow.tsx:6"]
 
 
@@ -264,7 +289,12 @@ def test_removing_a_move_handler_is_not_a_second_finding(tmp_path: Path) -> None
 def test_tests_and_comments_are_exempt(tmp_path: Path) -> None:
     write(tmp_path, {"package.json": package({})})
     assert findings(tmp_path, {"src/PhotoList.test.tsx": HAND_DRAG}) == []
-    assert findings(tmp_path, {"src/list.css": "/* .photo-list { touch-action: none; } */\n"}) == []
+    assert (
+        findings(
+            tmp_path, {"src/list.css": "/* .photo-list { touch-action: none; } */\n"}
+        )
+        == []
+    )
 
 
 def test_the_quick_check_refuses_a_hand_drag(tmp_path: Path) -> None:
@@ -283,7 +313,10 @@ def patch(*added_lines: str) -> str:
     [
         ("src/app.css", "@keyframes lift { from { scale: 1; } to { scale: 1.05; } }"),
         ("src/Photo.tsx", '<li className="animate-bounce">'),
-        ("src/Photo.tsx", "item.animate([{ translate: from }, { translate: '0 0' }], 200);"),
+        (
+            "src/Photo.tsx",
+            "item.animate([{ translate: from }, { translate: '0 0' }], 200);",
+        ),
         ("src/Photo.tsx", "<li onPointerMove={move}>"),
         ("src/Photo.tsx", "const { ref } = useSortable({ id, index });"),
         ("lib/photo.dart", "final controller = AnimationController(vsync: this);"),
@@ -312,16 +345,24 @@ def test_removed_motion_needs_no_recording() -> None:
     assert motion_files([("src/app.css", "@@ -1 +0,0 @@\n-@keyframes lift {}\n")]) == []
 
 
-def test_ship_refuses_a_motion_change_whose_after_holds_no_video(tmp_path: Path) -> None:
+def test_ship_refuses_a_motion_change_whose_after_holds_no_video(
+    tmp_path: Path,
+) -> None:
     from ui_proof import ship_problem
 
     write(tmp_path, {"src/app.css": "@keyframes lift { to { scale: 1.05; } }\n"})
     files: list[dict[str, object]] = [
-        {"filename": "src/app.css", "status": "modified", "patch": patch("@keyframes lift { to { scale: 1.05; } }")}
+        {
+            "filename": "src/app.css",
+            "status": "modified",
+            "patch": patch("@keyframes lift { to { scale: 1.05; } }"),
+        }
     ]
     stills = ship_problem(tmp_path, "HEAD", "", files, ["src/**"], "", [], "main")
     assert stills is not None
     assert "src/app.css" in stills
     assert "video" in stills
-    recorded = ship_problem(tmp_path, "HEAD", "", files, ["src/**"], "", [], "main", videos=1)
+    recorded = ship_problem(
+        tmp_path, "HEAD", "", files, ["src/**"], "", [], "main", videos=1
+    )
     assert recorded is None or "video of it moving" not in recorded
