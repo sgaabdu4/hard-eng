@@ -323,7 +323,8 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
         (root / "extra.py").write_text("y = 1\n")
         commit(root, "own work")
     head = git(root, "rev-parse", "HEAD").strip()
-    policy = {**default_policy(), "base": "develop"}
+    policy = default_policy()
+    policy["base"] = "develop"
     target = "refs/heads/join/main"
     if join == "clean":
         push_text.enforce_push_challenge(root, head, target, policy, develop)

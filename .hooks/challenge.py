@@ -944,11 +944,15 @@ def checked_review(
     point: str | None = None,
     verdict: tuple[bool, str] | None = None,
 ) -> str | dict[str, str] | None:
-    """The stored review of a big change, or the line for one that was not done; a clean review carries as `challenge` would carry it; raises when its review is missing."""
+    """The stored review of a big change, or the line for one that was not done; a clean review carries as `challenge` would carry it; a clean join of the default branch needs none; raises when its review is missing."""
     from challenge_carry import carried
+    from ship_record import joins_cleanly
 
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
+        return None
+    branch_start = default_branch_point(root) if point is None else point
+    if joins_cleanly(root, revision, branch_start):
         return None
     path = store(root, revision).with_suffix(".json")
     if not path.is_file() and not (path.parent.is_dir() and carried(root, revision)):
@@ -957,7 +961,6 @@ def checked_review(
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
     record = json.loads(path.read_text())
-    branch_start = default_branch_point(root) if point is None else point
     if branch_start is not None and record.get("covers") != branch_start:
         raise ValueError(
             f"This change is big ({reason}) and the review of revision {revision} does not "

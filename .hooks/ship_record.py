@@ -52,9 +52,9 @@ def _remote_tip(root: Path, branch: str) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def _carries_own_work(root: Path, pull: Pull, tip: str, base_tip: str) -> bool:
+def _carries_own_work(root: Path, head: str, tip: str, base_tip: str) -> bool:
     """Whether a non-merge commit between the base and the head is not on the default branch."""
-    span = base_tip + ".." + pull.head_sha
+    span = base_tip + ".." + head
     done = subprocess.run(
         ["git", "rev-list", "--no-merges", span, "--not", tip],
         cwd=root,
@@ -87,9 +87,54 @@ def is_join(root: Path, pull: Pull, default: str, before: str | None = None) -> 
     return (
         tip is not None
         and base_tip is not None
-        and _contains(root, tip, pull.head_sha)
+        and _adds_only(root, pull.head_sha, tip, base_tip)
+    )
+
+
+def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
+    return (
+        _contains(root, tip, head)
         and not _contains(root, tip, base_tip)
-        and not _carries_own_work(root, pull, tip, base_tip)
+        and not _carries_own_work(root, head, tip, base_tip)
+    )
+
+
+def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
+    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents."""
+    from forge import release_branch
+
+    tip = _remote_tip(root, release_branch(root))
+    if point is None or tip is None or not _adds_only(root, head, tip, point):
+        return False
+    merges = subprocess.run(
+        ["git", "rev-list", "--merges", "--parents", point + ".." + head, "--not", tip],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.splitlines()
+    return bool(merges) and all(_unedited(root, *line.split()) for line in merges)
+
+
+def _unedited(root: Path, merge: str, *parents: str) -> bool:
+    joined = subprocess.run(
+        ["git", "merge-tree", "--write-tree", *parents],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    tree = subprocess.run(
+        ["git", "rev-parse", merge + "^{tree}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return (
+        len(parents) == 2
+        and joined.returncode == 0
+        and joined.stdout.split()[:1] == [tree]
     )
 
 
