@@ -1,6 +1,6 @@
 # A failed UI evidence step no longer stops the gates
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 

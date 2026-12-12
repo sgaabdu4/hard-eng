@@ -1,6 +1,6 @@
 # The time of a not done look run
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
