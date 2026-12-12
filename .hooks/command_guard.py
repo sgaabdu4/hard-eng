@@ -357,8 +357,10 @@ def gate_skip_refusal(
     return None
 
 
-KILL_STEP = "Kill refused: killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name."
-STAGE_STEP = "Staging refused: stage named paths: `git add <paths>`."
+KILL_WHY = "killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name."
+STAGE_WHY = "stage named paths: `git add <paths>`."
+KILL_STEP = f"Kill refused: {KILL_WHY}"
+STAGE_STEP = f"Staging refused: {STAGE_WHY}"
 COMMENT_STEP = "Comment refused: write the comment from a file: `--input <file>` or `-F body=@<file>`."
 LEADS = frozenset(
     ("sudo", "env", "xargs", "nohup", "exec", "command", "time", "!", "{", "(")

@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agent_hooks import CODEX_RULES_FILE
-from command_guard import BLANKET_ADDS
+from command_guard import BLANKET_ADDS, KILL_WHY, STAGE_WHY
 
 WRAPPERS = ("env", "command", "xargs", "exec")
 HOMES = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
@@ -28,8 +28,8 @@ SHARED_NOTE = (
     "# leading words are caught;\n"
     "# kill $(pgrep ...), a later blanket flag and inline comment bodies are not caught here.\n"
 )
-KILL_STEP = "Killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name."
-STAGE_STEP = "Stage named paths: git add <paths>."
+KILL_STEP = KILL_WHY[0].upper() + KILL_WHY[1:]
+STAGE_STEP = STAGE_WHY[0].upper() + STAGE_WHY[1:]
 
 
 def leads(tool: str) -> list[list[str]]:

@@ -177,20 +177,20 @@ prefix_rule(
 prefix_rule(
     pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "add", ["-A", "--all", ".", "./"]],
     decision = "forbidden",
-    justification = "Stage named paths: git add <paths>.",
+    justification = "Stage named paths: `git add <paths>`.",
 )
 prefix_rule(
     pattern = [["env", "command", "xargs", "exec"], ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "add", ["-A", "--all", ".", "./"]],
     decision = "forbidden",
-    justification = "Stage named paths: git add <paths>.",
+    justification = "Stage named paths: `git add <paths>`.",
 )
 prefix_rule(
     pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "commit", ["-a", "-am", "--all"]],
     decision = "forbidden",
-    justification = "Stage named paths: git add <paths>.",
+    justification = "Stage named paths: `git add <paths>`.",
 )
 prefix_rule(
     pattern = [["env", "command", "xargs", "exec"], ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "commit", ["-a", "-am", "--all"]],
     decision = "forbidden",
-    justification = "Stage named paths: git add <paths>.",
+    justification = "Stage named paths: `git add <paths>`.",
 )
