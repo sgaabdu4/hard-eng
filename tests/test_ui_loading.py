@@ -489,6 +489,24 @@ export function Waiting({ isLoading }: Props) {
         [("src/pages/Orders.tsx", NO_SKELETON)] * 5
         + [("src/pages/Orders.tsx", FRAME), ("app/orders/page.js", NO_SKELETON)],
     ),
+    (
+        "no-data-yet-button-parts-and-value-ternaries",
+        {
+            "src/ui/ActionButton.tsx": """function ButtonContent({ loading, Icon }: Props) {
+  return <>{loading ? <Spinner /> : Icon ? <Icon /> : null}</>;
+}
+""",
+            "src/pages/Plans.tsx": """export function Plans({ isLoading, plans, pauses, consultations }: Props) {
+  if (isLoading || !consultations) return <Spinner />;
+  return <main><h1>Plans</h1>{plans.map((plan) => {
+    const pause = isLoading ? undefined : pauses.find(plan.id);
+    return <PlanRow key={plan.id} pause={pause} />;
+  })}</main>;
+}
+""",
+        },
+        [("src/pages/Plans.tsx", NO_SKELETON)],
+    ),
 ]
 
 
