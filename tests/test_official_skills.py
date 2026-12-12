@@ -148,10 +148,14 @@ def test_bump_moves_the_recorded_commit_to_the_upstream_head(tmp_path: Path) -> 
     assert (folder / "references/rule.md").read_text() == noted("rule two\n")
 
 
-def test_a_bump_whose_rebuild_fails_keeps_the_old_pin(tmp_path: Path) -> None:
+def test_a_bump_whose_rebuild_fails_keeps_the_old_pin_and_guides(
+    tmp_path: Path,
+) -> None:
     url, first, _ = upstream(tmp_path)
     folder = tmp_path / "official/demo"
-    recorded = record(folder, first)
+    record(folder, first)
+    official_skills.sync(folder, url=url, formatter=unformatted)
+    before = tree(folder)
 
     def broken(_: Path) -> None:
         raise RuntimeError("formatter failed")
@@ -159,7 +163,8 @@ def test_a_bump_whose_rebuild_fails_keeps_the_old_pin(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError):
         official_skills.sync(folder, url=url, bump=True, formatter=broken)
 
-    assert (folder / "SOURCE.json").read_text() == recorded
+    assert tree(folder) == before
+    assert [path.name for path in folder.parent.iterdir()] == ["demo"]
 
 
 def test_an_oversized_reference_splits_at_headings_the_same_way_every_time() -> None:
