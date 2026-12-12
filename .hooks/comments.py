@@ -894,8 +894,15 @@ def validate_suppressions(
 
         env_config_quick_check(root, added, changed)
     if not empty:
-        ui_source_check(root, added)
-        instruction_lint(root, added, changed)
-        if screens:
-            text_walls_check(root, point, joins, added, removed)
+        try:
+            ui_source_check(root, added)
+            instruction_lint(root, added, changed)
+            if screens:
+                text_walls_check(root, point, joins, added, removed)
+        except ValueError as error:
+            if not full:
+                raise
+            from debt import RuleFindings
+
+            raise RuleFindings(str(error), changed) from error
     return changed
