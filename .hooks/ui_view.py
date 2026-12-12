@@ -3,15 +3,16 @@
 _VIEW_JS = r"""const viewPort = { left: 0, top: 0, right: innerWidth, bottom: innerHeight, by: ["", "", "", ""] };
 const viewRooms = new Map(), viewInsides = new Map();
 const pageBox = (n) => n === document.body || n === document.documentElement;
+const holdsFixed = (t) => t.transform !== "none" || t.filter !== "none" || t.perspective !== "none" || /paint|layout|strict|content/.test(t.contain) || /transform|filter|perspective/.test(t.willChange);
 const holderOf = (el, s) => {
-  if (s.position !== "absolute") return el.parentElement;
+  if (s.position !== "absolute" && s.position !== "fixed") return el.parentElement;
   let n = el.parentElement;
-  while (n && !pageBox(n)) { const t = getComputedStyle(n); if (t.position !== "static" || t.transform !== "none") return n; n = n.parentElement; }
+  while (n && !pageBox(n)) { const t = getComputedStyle(n); if ((s.position === "absolute" && t.position !== "static") || holdsFixed(t)) return n; n = n.parentElement; }
   return null;
 };
 const roomOf = (el) => {
   if (!viewRooms.has(el)) {
-    const s = getComputedStyle(el), holder = s.position === "fixed" ? null : holderOf(el, s);
+    const s = getComputedStyle(el), holder = holderOf(el, s);
     viewRooms.set(el, holder && !pageBox(holder) ? insideOf(holder) : viewPort);
   }
   return viewRooms.get(el);
@@ -30,7 +31,7 @@ const insideOf = (n) => {
   }
   return viewInsides.get(n);
 };
-const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas")].filter(visible)]);
+const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas,svg")].filter((el) => shownOf(el) && !el.closest('[aria-hidden="true"]') && !el.closest(CONTROLS) && !el.parentElement.closest("svg"))]);
 const viewCounts = new Map();
 const viewItems = [];
 for (const el of document.body.querySelectorAll("*")) {
