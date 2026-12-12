@@ -815,7 +815,7 @@ def print_findings(scanner: str, gate: Gate, path: Path, directory: Path) -> lis
     lines = fallow_findings(path, directory) if read is fallow_findings else read(path)
     from debt_rules import ordered_findings
 
-    for line in ordered_findings(lines, directory):
+    for line in ordered_findings(lines, directory, from_root=read is jscpd_findings):
         print(f"{gate['name']}: {line}")
     return lines
 
