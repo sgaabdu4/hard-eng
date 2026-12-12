@@ -595,7 +595,8 @@ def closed(tool: str, folder: Path, session: str, space: dict[str, str]) -> None
     from browser_engine import drop_namespace
 
     still_open = drop_namespace(tool, folder, space)
-    if SESSION_NAME.fullmatch(session) and session not in still_open:
+    known = still_open is not None and session not in still_open
+    if known and SESSION_NAME.fullmatch(session):
         forget_session(folder, session)
 
 
