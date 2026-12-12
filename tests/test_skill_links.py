@@ -1,5 +1,6 @@
 """Keep distributed skills loadable: readable frontmatter, whole bodies, resolvable links."""
 
+import json
 import os
 import re
 import shlex
@@ -436,3 +437,56 @@ def test_an_oversized_reference_fails_unless_a_submodule_owns_it(
             f"Codex may cut it at {REFERENCE_BYTES}"
         )
     ]
+
+
+FRONT = "---\nname: {}\ndescription: A skill.\n---\n"
+
+
+def project_skill(root: Path, folder: str, name: str, text: str) -> None:
+    (root / folder / name).mkdir(parents=True)
+    (root / folder / name / "SKILL.md").write_text(text)
+
+
+def full_check_refusal(root: Path) -> str:
+    from whole_project import validate_whole_project
+
+    with pytest.raises(ValueError) as refused:
+        validate_whole_project(root)
+    return str(refused.value)
+
+
+def test_a_project_skill_with_a_dead_link_bad_frontmatter_or_size_fails_the_full_check(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "docs").mkdir()
+    (root / "docs/guide.md").write_text("# Guide\n")
+    mine = (
+        FRONT.format("mine") + "\n[guide](../../../docs/guide.md) [gone](missing.md)\n"
+    )
+    project_skill(root, ".agents/skills", "mine", mine)
+    project_skill(root, ".claude/skills", "notes", FRONT.format("other"))
+    project_skill(root, ".codex/skills", "big", FRONT.format("big") + "x" * SKILL_BYTES)
+    message = full_check_refusal(root)
+    assert ".agents/skills/mine/SKILL.md:6 missing.md: missing file" in message
+    assert "guide.md" not in message
+    assert ".claude/skills/notes: name must match its directory" in message
+    assert ".codex/skills/big: SKILL.md has 8" in message
+
+
+def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / ".hooks").mkdir()
+    (root / ".hooks/hard-eng-source.json").write_text(
+        json.dumps({"revision": "a" * 40, "skills": ["he"]})
+    )
+    project_skill(root, ".agents/skills", "he", "No frontmatter.\n[gone](lost.md)\n")
+    (root / ".claude/skills").mkdir(parents=True)
+    (root / ".claude/skills/he").symlink_to("../../.agents/skills/he")
+    project_skill(root, ".agents/skills", "mine", FRONT.format("mine") + "[x](y.md)\n")
+    message = full_check_refusal(root)
+    assert ".agents/skills/mine/SKILL.md:5 y.md: missing file" in message
+    assert "lost.md" not in message
+    assert "skills/he" not in message
