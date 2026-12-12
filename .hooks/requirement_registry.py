@@ -45,6 +45,97 @@ RUST_TEST_ATTR = re.compile(
 CALL_TEST_SUFFIXES = frozenset(
     {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".dart"}
 )
+NO_CHECK = "No check because:"
+RULE_PROOFS = {
+    "HE-REQUIREMENT-REGISTRY": (
+        ".hooks/requirement_registry.py::validate_requirements",
+        "tests/test_rule_proofs.py::registry_without_test",
+    ),
+    "HE-COVERAGE-MIN": (
+        ".hooks/reports.py::check_coverage",
+        "tests/test_rule_proofs.py::low_coverage",
+    ),
+    "HE-FILE-LENGTH": (
+        ".hooks/gate_config.py::validate_file_sizes",
+        "tests/test_rule_proofs.py::long_file",
+    ),
+    "HE-PERFORMANCE-SUITE": (
+        ".hooks/gate_config.py::validate_performance",
+        "tests/test_rule_proofs.py::no_performance_suite",
+    ),
+    "HE-DEBT-SHRINK-ONLY": (
+        ".hooks/debt_change.py::refuse_new_debt",
+        "tests/test_rule_proofs.py::new_debt_file",
+    ),
+    "HE-COMMENT-LINES": (
+        ".hooks/comments.py::block_hits",
+        "tests/test_rule_proofs.py::comment_block",
+    ),
+    "HE-NO-SWITCH-OFF": (
+        ".hooks/rust_settings.py::validate_rust_command",
+        "tests/test_rule_proofs.py::rust_lint_allowed",
+    ),
+    "HE-NAMED-MARKDOWN": (
+        ".hooks/whole_project.py::unnamed_markdown",
+        "tests/test_rule_proofs.py::unnamed_markdown",
+    ),
+    "HE-LIVING-DOCS": (
+        ".hooks/doc_checks.py::script_hits",
+        "tests/test_rule_proofs.py::missing_script",
+    ),
+    "HE-UI-SOURCE": (
+        ".hooks/comments.py::ui_source_check",
+        "tests/test_rule_proofs.py::transition_all",
+    ),
+    "HE-NO-TEXT-WALLS": (
+        ".hooks/text_walls.py::judged",
+        "tests/test_rule_proofs.py::text_wall",
+    ),
+    "HE-UNTRUSTED-JSON": (
+        ".hooks/untrusted_input.py::validate_typescript",
+        "tests/test_rule_proofs.py::untyped_json",
+    ),
+    "HE-ADR-SCOPE": (
+        ".hooks/plans.py::validate_decisions",
+        "tests/test_rule_proofs.py::decision_without_scope",
+    ),
+    "HE-NO-FOREGROUND-POLL": (
+        ".hooks/command_guard.py::decision",
+        "tests/test_rule_proofs.py::foreground_sleep",
+    ),
+    "HE-REAL-APP-PREVIEW": (
+        ".hooks/previews.py::decision",
+        "tests/test_rule_proofs.py::artifact_page",
+    ),
+    "HE-HOT-PATH": (
+        ".hooks/semgrep_report.py::refuse_hidden_deferrals",
+        "tests/test_rule_proofs.py::hidden_timer",
+    ),
+    "HE-PR-COMMITS": (
+        ".hooks/change_size.py::commits_problem",
+        "tests/test_rule_proofs.py::too_many_commits",
+    ),
+    "HE-SOURCE-COVERAGE": (
+        ".hooks/plan_coverage.py::form_errors",
+        "tests/test_rule_proofs.py::unread_source",
+    ),
+    "HE-REAL-SERVICE-RUN": (
+        ".hooks/plan_runs.py::run_errors",
+        "tests/test_rule_proofs.py::no_real_service_line",
+    ),
+    "HE-TEST-SETUP-ONCE": (
+        ".hooks/temp_budget.py::space_problem",
+        "tests/test_rule_proofs.py::full_temp_folder",
+    ),
+    "HE-ENV-CONFIG": (
+        ".hooks/env_config.py::env_config_findings",
+        "tests/test_rule_proofs.py::undeclared_environment",
+    ),
+    "HE-LEAN-RULE-FILES": (
+        ".hooks/rule_files.py::dead_links",
+        "tests/test_rule_proofs.py::dead_rule_link",
+    ),
+}
 DELIM_DELTA = {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}
 Reference = tuple[str, int, str]
 
@@ -283,6 +374,30 @@ def unproven_requirements(
             errors.append(f"{requirement} has no enforcing source that names it")
         if proof == "guidance" and requirement not in linked:
             errors.append(f"{requirement} has no skill or AGENTS.md link")
+    return errors + ([] if installed else proof_rows(entries))
+
+
+def proof_rows(entries: dict[str, tuple[str, str]]) -> list[str]:
+    """Hard Eng's own rules: each checked rule has a `RULE_PROOFS` row, whose fixture its check fails in `tests/test_rule_proofs.py`, and each guidance rule says why no check holds it."""
+    errors = []
+    for requirement, (proof, definition) in entries.items():
+        if not requirement.startswith("HE-"):
+            continue
+        if proof == "check" and requirement not in RULE_PROOFS:
+            errors.append(
+                f"{requirement} names no check and no fixture; add a row "
+                f'"{requirement}": (".hooks/<file>.py::<function>", '
+                '"tests/test_rule_proofs.py::<fixture>") to RULE_PROOFS in '
+                ".hooks/requirement_registry.py, with a fixture that the check fails"
+            )
+        elif proof in ("guidance", "retired") and requirement in RULE_PROOFS:
+            errors.append(
+                f"{requirement} is not a checked rule; remove its RULE_PROOFS row"
+            )
+        if proof == "guidance" and NO_CHECK not in definition:
+            errors.append(
+                f"{requirement} needs a `{NO_CHECK} <what a check cannot see>` line"
+            )
     return errors
 
 

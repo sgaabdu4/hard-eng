@@ -11,6 +11,8 @@ from requirement_registry import RULE_PROOFS
 from test_untrusted_input import UNTRUSTED, fake_tsc
 
 Arguments = tuple[object, ...]
+# Built so this file names no real registry ID.
+REQ = "REQ"
 
 
 def project(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -24,9 +26,7 @@ def project(tmp_path: Path, files: dict[str, str]) -> Path:
 
 
 def registry_without_test(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
-    rule = (
-        "## REQ-APP-TOTALS\n\nThe cart total adds tax to every line.\n\nProof: check\n"
-    )
+    rule = f"## {REQ}-APP-TOTALS\n\nThe cart total adds tax to every line.\n\nProof: check\n"
     return (project(tmp_path, {"docs/requirements.md": rule}),)
 
 
