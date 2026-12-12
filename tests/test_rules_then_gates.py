@@ -1,5 +1,6 @@
 """#1074: rule findings wait until the gates have run, so one check shows both."""
 
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -99,6 +100,33 @@ def test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_ste
     shown = capfd.readouterr().err
     assert "old.py:1 holds a text wall" in shown
     assert "UI evidence: capture the changed screen" in shown
+
+
+def test_an_instruction_refusal_and_a_text_wall_refusal_are_both_listed(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    import comments
+
+    def refuse(text: str) -> Callable[..., None]:
+        def check(*_arguments: object) -> None:
+            raise ValueError(text)
+
+        return check
+
+    monkeypatch.setattr(
+        comments, "instruction_lint", refuse("AGENTS.md:1 asks for steps")
+    )
+    monkeypatch.setattr(
+        comments, "text_walls_check", refuse("old.py:1 holds a text wall")
+    )
+    (tmp_path / "old.py").write_text("value = 1\n")
+    assert failed_ui_evidence(runner, tmp_path, monkeypatch, "pass") == 1
+    shown = capfd.readouterr().err
+    assert "AGENTS.md:1 asks for steps" in shown
+    assert "old.py:1 holds a text wall" in shown
 
 
 def test_a_gate_configuration_that_does_not_load_still_stops_first(
