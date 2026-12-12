@@ -488,8 +488,10 @@ def test_setup_installs_codex_rules_for_the_skip_forms_a_prefix_can_catch(
     rules = changes[".codex/rules/hard-eng.rules"]
     skips = [
         json.loads(found)
-        for found in re.findall(r"pattern = (\[.*\]),", rules)
-        if found.startswith("[[")
+        for found, why in re.findall(
+            r"pattern = (\[.*\]),\n.*\n    justification = (.*),", rules
+        )
+        if "skips a Git hook" in why
     ]
     gits = ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"]
     wrappers = ["env", "command", "xargs", "exec"]
@@ -508,3 +510,32 @@ def test_setup_installs_codex_rules_for_the_skip_forms_a_prefix_can_catch(
     assert rules.count("fix the finding the hook reports") == len(skips)
     assert "git config core.hooksPath and other wrappers are not caught" in rules
     assert rules == (SOURCE / ".codex/rules/hard-eng.rules").read_text()
+
+
+def test_codex_rules_forbid_kill_by_name_and_blanket_staging(tmp_path: Path) -> None:
+    """Codex refuses the kill-by-name and blanket staging prefixes and its note names what a prefix cannot catch."""
+    import codex_rules
+
+    root = tmp_path / "project"
+    init(root)
+    rules = codex_rules.rules(root)
+    found = {
+        json.dumps(json.loads(pattern)): why
+        for pattern, why in re.findall(
+            r"pattern = (\[.*\]),\n.*\n    justification = (.*),", rules
+        )
+    }
+    gits = ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"]
+    wrappers = ["env", "command", "xargs", "exec"]
+    for tool in ("pkill", "killall"):
+        for pattern in ([tool], ["xargs", tool], [f"/usr/bin/{tool}"]):
+            assert "by its PID or session" in found[json.dumps(pattern)]
+    for lead in ([gits], [wrappers, gits]):
+        add = json.dumps([*lead, "add", ["-A", "--all", "."]])
+        commit = json.dumps([*lead, "commit", ["-a", "-am"]])
+        assert "git add <paths>" in found[add]
+        assert "git add <paths>" in found[commit]
+    assert (
+        "kill $(pgrep ...), a later blanket flag and inline comment bodies are not "
+        "caught here" in rules
+    )

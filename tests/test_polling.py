@@ -177,3 +177,81 @@ def test_agy_run_command_foreground_sleep_wait_is_denied() -> None:
         },
     ):
         assert run(allowed) == ""
+
+
+def refusal(command: str) -> str:
+    output = run(bash(command))
+    if not output:
+        return ""
+    decided = json.loads(output)["hookSpecificOutput"]
+    assert decided["permissionDecision"] == "deny"
+    return decided["permissionDecisionReason"]
+
+
+KILL_STEP = (
+    "killing by name can stop other agents' processes: stop the process you "
+    "started, by its PID or session."
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("pkill -f vite", True),
+        ("killall node", True),
+        ("sudo /usr/bin/pkill -9 node", True),
+        ("kill $(pgrep -f capture)", True),
+        ("pgrep -f capture | xargs kill", True),
+        ("kill 1234", False),
+        ("pgrep -f vite", False),
+        ("grep -rn pkill notes.md", False),
+    ],
+)
+def test_killing_by_name_is_refused(command: str, refused: bool) -> None:
+    """A kill by name can stop other agents' servers and runs; a kill by PID and a read of the process list pass."""
+    assert (KILL_STEP in refusal(command)) is refused
+    assert bool(refusal(command)) is refused
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("git add -A", True),
+        ("git add --all", True),
+        ("git add .", True),
+        ("git commit -a -m 'wip'", True),
+        ("git commit -am 'wip'", True),
+        ("cd app && git add -A && git commit -m wip", True),
+        ("git add src/a.py", False),
+        ("git add ./src/a.py", False),
+        ("git commit --amend --no-edit", False),
+        ("git commit -m '-a flag notes'", False),
+    ],
+)
+def test_blanket_staging_is_refused(command: str, refused: bool) -> None:
+    """Blanket staging picks up other agents' files; staging named paths passes."""
+    assert ("stage named paths: `git add <paths>`." in refusal(command)) is refused
+    assert bool(refusal(command)) is refused
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        (
+            'gh api repos/o/r/issues/1/comments -f body="$(cat reply.md)"',
+            True,
+        ),
+        ("gh api repos/o/r/pulls/2/comments --raw-field body='Thanks'", True),
+        ('gh pr comment 12 --body "$(cat reply.md)"', True),
+        ("gh issue comment 7 -b 'Done'", True),
+        ("gh api repos/o/r/issues/1/comments -F body=@reply.md", False),
+        ("gh api repos/o/r/issues/1/comments --input reply.json", False),
+        ("gh pr comment 12 --body-file reply.md", False),
+        ("gh api repos/o/r/issues/1/comments --jq '.[].body'", False),
+    ],
+)
+def test_inline_comment_bodies_are_refused(command: str, refused: bool) -> None:
+    """A PR or issue comment body built in shell text is an injection path; a body from a file passes."""
+    step = "write the comment from a file: `--input <file>` or `-F body=@<file>`."
+    assert (step in refusal(command)) is refused
+    assert bool(refusal(command)) is refused
