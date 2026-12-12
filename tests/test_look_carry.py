@@ -436,30 +436,6 @@ def test_a_plan_wording_or_prompt_wording_edit_keeps_the_verdict_and_starts_no_r
     assert [item.get("carried_from") for item in listed(record, "images")] == [old]
 
 
-def test_a_rerun_with_another_plan_on_the_same_head_records_that_plan(
-    tmp_path: Path, project: Path
-) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    for name in ("first", "second"):
-        plan_file = project / f"features/{name}/PLAN.md"
-        plan_file.parent.mkdir(parents=True)
-        plan_file.write_text(full_plan(f"The {name} board."))
-    commit(project, "two plans")
-    images = make_images(project, 1)
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
-    first = run_look(
-        project, "claude", images, extra=["--plan", "features/first/PLAN.md"]
-    )
-    log.unlink()
-    record = run_look(
-        project, "claude", images, extra=["--plan", "features/second/PLAN.md"]
-    )
-    assert not log.exists()
-    assert record["plan"] == "features/second/PLAN.md"
-    assert record["outcome"] == "clean"
-    assert record["images"] == first["images"]
-
-
 def a_look_that_found_the_badge_fault(tmp_path: Path, project: Path) -> list[Path]:
     """One image that a first look run failed on Alignment."""
     (project / ".gitignore").write_text(".hard-eng/\n")
