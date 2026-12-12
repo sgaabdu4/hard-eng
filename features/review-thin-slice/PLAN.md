@@ -31,7 +31,7 @@ Authority: Autonomous — the coordinator's task message: "Keep it small and det
 
 ## Acceptance + steps
 
-- [ ] Regression: The second review with findings on one change asks whether the part is needed, also when its findings sit on a line that the fix round added; the first review with findings and a clean round do not ask → `tests/test_challenge_rules.py::test_the_second_round_with_findings_asks_whether_the_part_is_needed` (fails before the fix in `.hooks/challenge.py`)
+- [x] Regression: The second review with findings on one change asks whether the part is needed, also when its findings sit on a line that the fix round added; the first review with findings and a clean round do not ask → `tests/test_challenge_rules.py::test_the_second_round_with_findings_asks_whether_the_part_is_needed` (fails before the fix in `.hooks/challenge.py`)
 ## Baseline + execution
 
 Result: Passed
@@ -48,8 +48,8 @@ N/A — Hard Eng internals; no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On 93d4c9fe1 (develop e861c421e): the round test failed before the fix ("This change has had 2 review rounds with findings" missing) and passes after it; `tests/test_challenge_rules.py`, `tests/test_skill_links.py`, `tests/test_agent_doc_cases.py` and `tests/test_challenge_carry.py`, the tests that read the changed rule file, 227 passed. Semgrep `performance.yaml` on `.hooks/challenge.py`: 0 findings. Not checked: the full suite (CI runs it).
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
