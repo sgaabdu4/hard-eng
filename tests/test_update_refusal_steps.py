@@ -45,11 +45,8 @@ def test_already_differs_names_the_commit_and_the_restore_step(
     assert f"{WORKFLOW} already differs" in text
     assert "built from integration" in text
     assert f"commit {edited} changed it last" in text
-    if project_file:
-        assert f"git checkout {edited}^ -- {WORKFLOW}" in text
-        assert "git revert" not in text
-    else:
-        assert f"git revert {edited}" in text
+    assert f"git checkout {edited}^ -- {WORKFLOW}" in text
+    assert "git revert" not in text
     assert "report the fault to Hard Eng" in text
     assert git(target, "status", "--porcelain") == ""
 
@@ -65,6 +62,30 @@ def test_an_install_that_passes_builds_no_refusal(
     )
     installer.install(tmp_path)
     assert (tmp_path / WORKFLOW).is_file()
+
+
+@pytest.mark.parametrize(
+    ("subject", "step"), [("add notes", "git rm notes.md"), ("Install Hard Eng", None)]
+)
+def test_the_restore_step_fits_the_last_commit(
+    tmp_path: Path, subject: str, step: str | None
+) -> None:
+    import local_edits
+
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "user.email", "test@example.invalid")
+    git(tmp_path, "config", "user.name", "Refusal Test")
+    (tmp_path / "keep.md").write_text("base\n")
+    commit(tmp_path, "base")
+    (tmp_path / "notes.md").write_text("project notes\n")
+    (tmp_path / "other.md").write_text("other\n")
+    edited = commit(tmp_path, subject)[:7]
+    text = str(local_edits.differs(tmp_path, "notes.md"))
+    if step is None:
+        assert "changed it last" not in text
+    else:
+        assert f"commit {edited} changed it last" in text
+        assert f"`{step}`" in text
 
 
 def test_already_differs_names_no_update_commit(
