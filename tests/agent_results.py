@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from challenge import common_dir, delayed_reviewers
 from models import role_config, trusted_base_ref
@@ -15,15 +15,6 @@ def quota_blocker(root: Path, client: str) -> str | None:
     if client in delayed_reviewers(common_dir(root), (client,), profiles, ("quota",)):
         return f"challenge saw {client} at its usage limit in the last 10 minutes; run the case on the other client"
     return None
-
-
-def rule_path(name: str) -> str:
-    """A rule file path as the run lists it: no `./`, and an installed `.claude/skills` alias as its `.agents/skills` file."""
-    path = PurePosixPath(name).as_posix()
-    alias = ".claude/skills/"
-    return (
-        ".agents/skills/" + path.removeprefix(alias) if path.startswith(alias) else path
-    )
 
 
 def run_key(
@@ -39,7 +30,6 @@ def run_key(
         "source": options.source or "checkout",
         "bare": options.bare,
         "feature_map": options.feature_map,
-        "read": sorted(map(rule_path, options.read)),
         "timeout": options.timeout,
         "client": {
             "name": options.client,

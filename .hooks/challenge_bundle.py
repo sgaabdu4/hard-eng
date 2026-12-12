@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from challenge import FINDING_START, store, undotted
+from challenge import CUT_READ, FINDING_START, VERDICTS, store, undotted
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
@@ -18,7 +18,17 @@ CLOSING_DIFF_BYTES = 20_000
 CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
-CUT_NAMES = 60
+CUT_MARK = "\n[diff cut at "
+
+
+def verdict_of(reviewer: str, cut: bool, output: str) -> str:
+    """The outcome a review's last line gives; a clean review of a cut diff counts only with the line that says it read each cut file."""
+    lines = [line.strip() for line in output.strip().splitlines()] or [""]
+    if lines[-1] not in VERDICTS:
+        return f"not done: {reviewer} gave no exact VERDICT line"
+    if cut and lines[-1] == "VERDICT: clean" and CUT_READ not in lines:
+        return f"not done: {reviewer} did not write `{CUT_READ}` after it read each cut file"
+    return VERDICTS[lines[-1]]
 
 
 def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
@@ -136,13 +146,9 @@ def _cut_note(
         ends.append((name, offset))
     names: list[str] = []
     while True:
-        more = len(names) - CUT_NAMES
-        listed = ", ".join(names[:CUT_NAMES]) + (
-            f" and {more} more after them in `git diff` order" if more > 0 else ""
-        )
         note = (
-            f"\n[diff cut at {room} bytes; files it cuts or leaves out in "
-            f"`git diff {span[0][:12]} {span[1][:12]}`: {listed}]"
+            f"{CUT_MARK}{room} bytes; files it cuts or leaves out in "
+            f"`git diff {span[0][:12]} {span[1][:12]}`: {', '.join(names)}]"
         )
         found = [name for name, last in ends if last > room - len(note.encode())]
         if found == names:

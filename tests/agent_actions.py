@@ -2,12 +2,13 @@
 
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 REFERENCE_FILE = re.compile(r"skills/[\w-]+/[\w./-]+\.md$")
 SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
+REFERENCES = ".agents/skills/*/references/"
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
@@ -124,7 +125,7 @@ def reference_lines(root: Path, name: str) -> list[str]:
     """The long lines of the installed reference file; a command that returns one of them read the file."""
     return [
         line
-        for path in root.glob(f".agents/skills/*/references/{name}")
+        for path in root.glob(REFERENCES + name)
         for raw in path.read_text().splitlines()
         if len(line := raw.strip()) >= 40
     ]
@@ -134,7 +135,7 @@ def rule_lines(root: Path, name: str, starts: tuple[str, ...]) -> list[str]:
     """The one line of the reference under root that each start names, at any length; a start that names no line or several raises ValueError with the start."""
     lines = [
         raw.strip()
-        for path in root.glob(f".agents/skills/*/references/{name}")
+        for path in root.glob(REFERENCES + name)
         for raw in path.read_text().splitlines()
     ]
     found = []
@@ -183,6 +184,24 @@ def rule_files_read(actions: list[Action], root: Path) -> list[str]:
         if (path.name == "SKILL.md" and path.parent.name in loaded)
         or read_file(seen, path)
     )
+
+
+def unread_rule(
+    actions: list[Action],
+    read: list[str],
+    source: Path,
+    rule: tuple[str, tuple[str, ...]],
+) -> list[str]:
+    """The failure of a run that never read its case's rule file: the read list lacks it, and the tool results did not return each rule line the case grades by whole. A rule line the source lacks is left to the judge, which blocks the case."""
+    name, starts = rule
+    if not name or any(PurePosixPath(path).match(REFERENCES + name) for path in read):
+        return []
+    seen = returned_text(actions)
+    try:
+        found = all(line in seen for line in rule_lines(source, name, starts))
+    except ValueError:
+        return []
+    return [] if found else [f"never read {name}"]
 
 
 def missing_rules(
