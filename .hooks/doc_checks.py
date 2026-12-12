@@ -56,7 +56,6 @@ MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 RUNNERS = frozenset({"npm", "pnpm"})
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 INCLUDES = (["include"], ["-include"], ["sinclude"])
-SEPARATORS = frozenset({"&&", "||", ";", "|"})
 BUILT_IN = frozenset({("npm run", "env")})
 # GNU Make's built-in rules make `x` and `x.o` from these sources.
 MAKE_SOURCES = (
@@ -411,29 +410,42 @@ def doc_hits(
     ]
 
 
-def named_commands(span: str) -> list[tuple[str, str]]:
-    """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
+def _commands(span: str) -> list[list[str]]:
+    """The words of each command in a span; only an unquoted `;`, `&` or `|` ends a command, so a test filter stays one argument."""
     import shlex
 
-    lexer = shlex.shlex(span, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        words = list(lexer)
-    except ValueError:
-        words = span.split()
-    found: list[tuple[str, str]] = []
-    start = True
-    for index, word in enumerate(words):
-        # Only a word in command position runs; later words are arguments, such as a test filter.
-        at_start = start
-        start = word in SEPARATORS
-        start = start or (at_start and (word == "$" or "=" in word))
-        if not at_start:
+    parts: list[str] = []
+    current = quote = ""
+    for char in span:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in ";&|":
+            parts.append(current)
+            current = ""
             continue
-        if word in RUNNERS and words[index + 1 : index + 2] == ["run"]:
-            name, command = words[index + 2 : index + 3], f"{word} run"
-        elif word == "make":
-            name, command = words[index + 1 : index + 2], "make"
+        current += char
+    commands: list[list[str]] = []
+    for part in [*parts, current]:
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = part.split()
+        while words and (words[0] == "$" or "=" in words[0]):
+            words = words[1:]
+        commands.append(words)
+    return commands
+
+
+def named_commands(span: str) -> list[tuple[str, str]]:
+    """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
+    found: list[tuple[str, str]] = []
+    for words in _commands(span):
+        if words[:1] and words[0] in RUNNERS and words[1:2] == ["run"]:
+            name, command = words[2:3], f"{words[0]} run"
+        elif words[:1] == ["make"]:
+            name, command = words[1:2], "make"
         else:
             continue
         plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
