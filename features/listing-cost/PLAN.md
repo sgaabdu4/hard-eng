@@ -42,6 +42,7 @@ Proposal — `.claude/`, a project's own skills and other `.agents/` files stay 
 - [x] Logic: for pre-push, guard and stop, hook_work gives each tree an empty file at each installed path that only the other holds, and none outside the installed folders; session keeps the trees as they are, as its listing still holds the installed folders → `tests/test_hook_work.py::test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds`
 - [x] Logic: a skill folder that became a link on one side gets no empty file, and the link stays as it is → `tests/test_hook_work.py::test_a_skill_folder_that_became_a_link_gets_no_empty_file`
 - [x] Logic: hook_work fills each submodule skill from the source's own checkout, as setup installs it, so a measured pre-push passes the skill links instead of stopping at "Unresolved skill link" → `tests/test_hook_work.py::test_a_submodule_skill_is_filled_from_the_source_checkout`
+- [x] Logic: the push check takes its narrow options from `ci_jobs.py` alone when that file holds both, so a push opens two files fewer, which offsets the source-file read that the install listing adds; an older revision still reads its runner → `tests/test_push_text_checks.py::test_a_current_revision_reads_its_push_options_from_ci_jobs_alone`
 - [x] Logic: two added installed files cost +9 pre-push calls with the source file kept, the floor named in the Decision; with equal installed path sets, hook_work reports 0 → N/A — a measure; numbers in Verification
 
 ## Baseline + execution
