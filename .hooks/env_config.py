@@ -316,13 +316,9 @@ def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
     """Each hosted environment a CI job deploys to, with the file and job that deploy there."""
     from ci_jobs import parse_workflows, workflow_jobs
 
-    texts = {
-        name: text
-        for name, text in sorted(texts.items())
-        if _ci_file(name) and "environment" in text
-    }
+    ci = {n: t for n, t in sorted(texts.items()) if _ci_file(n) and "environment" in t}
     deployed: dict[str, str] = {}
-    for name, doc in parse_workflows(texts).items():
+    for name, doc in parse_workflows(ci).items():
         jobs = doc if name == ".gitlab-ci.yml" else workflow_jobs(doc)
         for job_id, job in jobs.items() if isinstance(jobs, dict) else ():
             target = job.get("environment") if isinstance(job, dict) else None
@@ -512,8 +508,7 @@ def env_config_command(root: Path) -> int:
         return 1
     if not active and not deploy_environments(texts):
         print(
-            "HE-ENV-CONFIG: inactive (no environments/ files, no shipping.environments "
-            "and no CI job that deploys to production or staging)."
+            "HE-ENV-CONFIG: inactive (no environments/ files, shipping.environments or CI deploy)."
         )
         return 0
     if found := env_config_findings(root, names, texts):
