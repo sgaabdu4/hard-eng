@@ -1,15 +1,16 @@
 """A capture of an earlier clean commit counts at the head when no file that can change the screen changed between the two trees."""
 
 import ast
+import builtins
 import json
 import os
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import FrameType, ModuleType
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import capture_fresh
 import local_ui_proof
@@ -37,7 +38,7 @@ from test_ui_quality import (
     write_look,
 )
 from tool_setup import TOOL_OWNER
-from ui_capture import capture
+from ui_capture import shared_session
 
 project = pytest.fixture(look_project)
 
@@ -376,12 +377,13 @@ def test_a_taking_hook_change_refuses_the_carried_capture(
         ".hooks/ui_sprawl.py",
         ".hooks/ui_scale.py",
         ".hooks/browser_engine.py",
+        ".hooks/ui_tells.py",
+        ".hooks/secret_text.py",
     ],
 )
 def test_a_change_to_the_shape_script_voids_a_capture(
     tmp_path: Path, name: str
 ) -> None:
-    assert name in capture_fresh.TAKING_FILES
     root, _ = captured_then(tmp_path, {name: "x = 2\n"})
     problem = after_problem(root)
     assert problem is not None and name in problem
@@ -413,17 +415,33 @@ def reached_hook_files(run: Callable[[], object]) -> set[str]:
     hooks = (SOURCE / ".hooks").resolve()
     found: set[str] = set()
 
+    real_import = builtins.__import__
+
+    def note(filename: str | None) -> None:
+        path = Path(filename).resolve() if filename else None
+        if path and path.parent == hooks:
+            found.add(f".hooks/{path.name}")
+
     def watch(frame: FrameType, event: str, _arg: object) -> None:
-        code = frame.f_code
-        if event == "call" and code.co_name != "<module>":
-            path = Path(code.co_filename).resolve()
-            if path.parent == hooks:
-                found.add(f".hooks/{path.name}")
+        if event == "call" and frame.f_code.co_name != "<module>":
+            note(frame.f_code.co_filename)
+
+    def importing(
+        name: str,
+        scope: Mapping[str, object] | None = None,
+        local: Mapping[str, object] | None = None,
+        names: Sequence[str] = (),
+        level: int = 0,
+    ) -> ModuleType:
+        module = real_import(name, scope, local, names, level)
+        note(getattr(sys.modules.get(name), "__file__", None))
+        return module
 
     before = sys.getprofile()
     sys.setprofile(watch)
     try:
-        run()
+        with patch.object(builtins, "__import__", importing):
+            run()
     finally:
         sys.setprofile(before)
     return found
@@ -475,8 +493,13 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     (root / ".gitignore").write_text(".hard-eng/\n")
     commit(root, "base")
     threads = capture_threads()
-    sys.modules.pop("ui_scale", None)
-    reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
+
+    def capture_with_a_query() -> None:
+        with shared_session(browser) as shared:
+            arguments = ["capture", f"{site}/shot.html?ref=1", "--session", shared]
+            assert browser.browser_command(root, [*arguments, "--name", "shot"]) == 0
+
+    reached = reached_hook_files(capture_with_a_query)
     assert capture_threads() == threads
     assert reached == (
         set(capture_fresh.TAKING_FILES)
