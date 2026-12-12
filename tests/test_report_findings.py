@@ -200,6 +200,18 @@ def test_a_fallow_gate_that_exits_zero_with_a_finding_prints_it(
     assert SLOW_LINE in capsys.readouterr().out
 
 
+def one_finding(exceeded: str, source: str) -> JsonObject:
+    """A health section with one finding over a limit, counted in its summary."""
+    finding: JsonObject = {**SLOW, "exceeded": exceeded, "coverage_source": source}
+    finding["severity"] = "moderate"
+    health = clean_fallow_report({"findings": [finding]})["health"]
+    assert isinstance(health, dict)
+    summary = health["summary"]
+    assert isinstance(summary, dict)
+    summary |= {"functions_above_threshold": 1, "severity_moderate_count": 1}
+    return health
+
+
 @pytest.mark.parametrize(
     ("exceeded", "source", "static", "passes"),
     [
@@ -217,14 +229,7 @@ def test_a_static_fallow_run_leaves_only_crap_scores_from_estimated_coverage_to_
     static: bool,
     passes: bool,
 ) -> None:
-    finding: JsonObject = {**SLOW, "exceeded": exceeded, "coverage_source": source}
-    finding["severity"] = "moderate"
-    report = clean_fallow_report({"findings": [finding]})
-    health = report["health"]
-    assert isinstance(health, dict)
-    summary = health["summary"]
-    assert isinstance(summary, dict)
-    summary |= {"functions_above_threshold": 1, "severity_moderate_count": 1}
+    report = clean_fallow_report(one_finding(exceeded, source))
     path = tmp_path / "fallow.json"
     path.write_text(json.dumps(report))
     reports.quick_groups(tmp_path, [], static=static)
@@ -626,3 +631,15 @@ def test_an_audit_with_generated_clones_and_a_dead_code_finding_still_fails(
     path.write_text(json.dumps(clones_in("audit", GENERATED, dead=1)))
     with pytest.raises(ValueError, match="passing native audit"):
         reports.validate_fallow(path, set(), member)
+
+
+def test_a_static_fallow_run_that_also_found_a_generated_clone_fails(
+    tmp_path: Path,
+) -> None:
+    member = fallow_repository(tmp_path)
+    report = clones_in("combined", GENERATED)
+    report["health"] = one_finding("crap", "estimated")
+    path = tmp_path / "fallow.json"
+    path.write_text(json.dumps(report))
+    reports.quick_groups(tmp_path, [], static=True)
+    assert not reports.scanner_result(1, "fallow", NO_GATE, path, [], member, 1.0)
