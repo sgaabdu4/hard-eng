@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from comments import ui_source_check
+from conftest import git
 from ui_drag import drag_findings, motion_files
 
 HAND_DRAG = """export function PhotoList() {
@@ -366,6 +367,7 @@ def test_a_line_the_ui_rules_refuse_stops_before_the_drag_scan(
 
 
 def test_a_generated_file_is_not_judged(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
     write(
         tmp_path,
         {

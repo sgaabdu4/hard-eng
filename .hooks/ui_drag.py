@@ -38,7 +38,11 @@ WEB_ITEM = re.compile(
     r"|ref=\{set\w*NodeRef\}|<(?:VueDraggable|draggable)\b|v-draggable|use:dndzone|\bcdkDrag(?![A-Za-z])"
 )
 HOOK_ITEM = re.compile(r"\buse(?:Sortable|Draggable)\(|\bdraggable\(\{")
-HOOK_REF = re.compile(r"\sref=\{")
+HOOK_REFS = re.compile(r"\{([^{}]*)\}\s*=\s*use(?:Sortable|Draggable)\(")
+ELEMENT_REF = re.compile(r"\bdraggable\(\{[^}]*?\belement:\s*(\w+)")
+SDK_REORDER = re.compile(
+    r"\b(?:Sliver)?Reorderable(?:ListView|List|DragStartListener|DelayedDragStartListener)\b"
+)
 WEB_FIELD = re.compile(
     r"<(?:(?:input|(?:[A-Z]\w*)?Input)\b(?![^>]*type=[\"'](?:checkbox|radio|hidden|file|range)[\"'])"
     r"|textarea\b|(?:[A-Z]\w*)?(?:TextField|TextArea|Textarea)\b)|(?i:contenteditable)"
@@ -52,13 +56,15 @@ FIELD_STEP = (
     "Keep the item compact: open its details in a panel or dialog from a small button"
 )
 MOTION = re.compile(
-    r"@keyframes|\banimation\s*:\s*[\"'`]?[\w-]+\s+[\d.]+m?s\b|\banimation-name\s*:\s*(?!none\b)[\w-]"
+    r"@keyframes|\banimation\s*:\s*(?!none\b)[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
+    r"|\banimation-name\s*:\s*(?!none\b)[\w-]"
     r"|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
     r"|\.animate\(|startViewTransition|view-transition-name|<motion\.|AnimatePresence|\buseSpring\("
     r"|\bonSwipe\w*|\buseSwipe\w*|\bSwipe(?:able|r)\b|\bswiper\b|\bAnimationController\(|\bAnimated[A-Z]\w*\(|\bHero\(|\bDismissible\(|\bPageView\b"
     r"|\bwithAnimation\b|\.animation\(|\bDragGesture\b|matchedGeometryEffect"
 )
-DRAG_MOTION = (MOVE_HANDLER, FLUTTER_DRAG, FLUTTER_ITEM, WEB_ITEM, HOOK_ITEM)
+MOTION_LINES = (MOTION, WEB_ITEM, HOOK_ITEM)
+FLUTTER_MOTION = (MOTION, FLUTTER_DRAG, FLUTTER_ITEM)
 WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 LIST_WORDS = frozenset(
     (
@@ -176,28 +182,51 @@ def _selector(text: str, offset: int) -> str:
     return text[start + 1 : opened]
 
 
+def _tag_start(rows: list[str], i: int) -> int:
+    """The line that opens the markup tag holding line `i`, or `i` when no open tag is near."""
+    for j in range(i, max(-1, i - 10), -1):
+        row = rows[j].strip()
+        if j < i and row.endswith(">") and not row.endswith("=>"):
+            return i
+        if row.startswith("<") and not row.startswith("</"):
+            return j
+    return i
+
+
+def _block_end(rows: list[str], start: int) -> int:
+    """The last line of the block that line `start` opens; a closing bracket at its indent still belongs to it."""
+    end = start
+    for j in range(start + 1, len(rows)):
+        row = rows[j].strip()
+        if row and _indent(rows[j]) <= _indent(rows[start]) and row[0] not in ">)]}/":
+            break
+        end = j
+    return end
+
+
 def _scroll_findings(
     name: str, lines: list[tuple[int, str]], text: str | None
 ) -> list[str]:
     found: list[str] = []
     style = name.endswith(STYLE_SUFFIXES)
+    rows = text.splitlines() if text is not None else []
     starts = (
         [0, *(i + 1 for i, c in enumerate(text) if c == "\n")]
         if style and text is not None
         else []
     )
+    dragged = text is None or bool(DRAG_WORD.search(text) or REORDER.search(text))
     for number, line in lines:
-        for pattern, step, handle_passes in (
-            (TOUCH_NONE, TOUCH_STEP, True),
-            (SMOOTH, SMOOTH_STEP, False),
-        ):
-            if not (hit := pattern.search(line)):
+        for pattern, step in ((TOUCH_NONE, TOUCH_STEP), (SMOOTH, SMOOTH_STEP)):
+            if not (hit := pattern.search(line)) or (pattern is SMOOTH and not dragged):
                 continue
             context = line
             if style and text is not None and number <= len(starts):
                 context = _selector(text, starts[number - 1] + hit.start())
+            elif name.endswith(MARKUP_SUFFIXES) and number <= len(rows):
+                context = "\n".join(rows[_tag_start(rows, number - 1) : number])
             words = _words(context)
-            if words & LIST_WORDS and not (handle_passes and words & HANDLE_WORDS):
+            if words & LIST_WORDS and not words & HANDLE_WORDS:
                 found.append(f"{name}:{number}: {step}")
     return found
 
@@ -212,56 +241,55 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
+def _hook_refs(text: str) -> re.Pattern[str] | None:
+    """The `ref={…}` of an element that a drag hook made draggable, by the ref names the hook hands back."""
+    names = {
+        part.split(":")[-1].strip()
+        for found in HOOK_REFS.finditer(text)
+        for part in found[1].split(",")
+    }
+    names = {name for name in names if name.lower().endswith("ref")}
+    names.update(ELEMENT_REF.findall(text))
+    if not names:
+        return None
+    return re.compile(rf"\sref=\{{(?:{'|'.join(map(re.escape, sorted(names)))})\}}")
+
+
 def _item_regions(name: str, rows: list[str]) -> list[tuple[int, int]]:
     """The first and last line numbers of each draggable item; indentation marks where an item ends."""
     if name.endswith(".dart"):
-        anchors = [i for i, row in enumerate(rows) if FLUTTER_ITEM.search(row)]
-        starts = anchors
+        starts = [i for i, row in enumerate(rows) if FLUTTER_ITEM.search(row)]
     elif name.endswith(MARKUP_SUFFIXES):
-        hooked = any(HOOK_ITEM.search(row) for row in rows)
-        anchors = [
-            i
-            for i, row in enumerate(rows)
-            if WEB_ITEM.search(row) or (hooked and HOOK_REF.search(row))
-        ]
+        refs = _hook_refs("\n".join(rows))
         starts = [
-            next(
-                (
-                    j
-                    for j in range(i, max(-1, i - 10), -1)
-                    if rows[j].lstrip().startswith("<")
-                    and not rows[j].lstrip().startswith("</")
-                ),
-                i,
-            )
-            for i in anchors
+            _tag_start(rows, i)
+            for i, row in enumerate(rows)
+            if WEB_ITEM.search(row) or (refs and refs.search(row))
         ]
     else:
         return []
-    regions: list[tuple[int, int]] = []
-    for start in starts:
-        end = start
-        for j in range(start + 1, len(rows)):
-            if rows[j].strip() and _indent(rows[j]) <= _indent(rows[start]):
-                break
-            end = j
-        regions.append((start + 1, end + 1))
-    return regions
+    return [(start + 1, _block_end(rows, start) + 1) for start in starts]
 
 
 def _field_findings(name: str, numbers: set[int], text: str) -> list[str]:
     rows = text.splitlines()
-    field = FLUTTER_FIELD if name.endswith(".dart") else WEB_FIELD
+    dart = name.endswith(".dart")
+    field = FLUTTER_FIELD if dart else WEB_FIELD
     found = set()
     for first, last in _item_regions(name, rows):
-        fields = [n for n in range(first, last + 1) if field.search(rows[n - 1])]
-        if fields and (numbers & set(range(first, last + 1))):
+        lines = set(range(first, last + 1))
+        if dart:
+            for n in range(first, last + 1):
+                if rows[n - 1].lstrip().startswith(("header:", "footer:")):
+                    lines -= set(range(n, _block_end(rows, n - 1) + 2))
+        fields = [n for n in sorted(lines) if field.search(rows[n - 1])]
+        if fields and (numbers & lines):
             found.update(fields)
     return [f"{name}:{n}: {FIELD_STEP}" for n in sorted(found)]
 
 
 def _flutter_reorder(text: str) -> bool:
-    return ".removeAt(" in text and ".insert(" in text and "Reorderable" not in text
+    return ".removeAt(" in text and ".insert(" in text and not SDK_REORDER.search(text)
 
 
 def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
@@ -270,14 +298,22 @@ def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
     for name, patch in changes:
         if patch is None or is_test_path(PurePosixPath(name)):
             continue
-        added = (
+        added = [
             line[1:]
             for line in patch.splitlines()
-            if line.startswith("+") and not line.startswith("+++")
-        )
+            if line.startswith("+")
+            and not line.startswith("+++")
+            and not COMMENT_LINE.match(line[1:])
+        ]
+        dragged = any(DRAG_WORD.search(line) for line in added)
+        patterns = FLUTTER_MOTION if name.endswith(".dart") else MOTION_LINES
         if any(
-            not COMMENT_LINE.match(line)
-            and any(pattern.search(line) for pattern in (MOTION, *DRAG_MOTION))
+            any(pattern.search(line) for pattern in patterns)
+            or (
+                dragged
+                and MOVE_HANDLER.search(line)
+                and "removeEventListener" not in line
+            )
             for line in added
         ):
             moving.append(name)
@@ -319,4 +355,9 @@ def drag_findings(
                 and not _has_flutter_package(root, name)
             ):
                 found += [f"{name}:{n}: {FLUTTER_STEP}" for n in drags]
-    return found
+    if not found:
+        return found
+    from generated_marks import generated_sources
+
+    skipped = generated_sources(root, sorted({item.split(":", 1)[0] for item in found}))
+    return [item for item in found if item.split(":", 1)[0] not in skipped]

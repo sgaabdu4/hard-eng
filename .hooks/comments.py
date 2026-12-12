@@ -688,12 +688,11 @@ def ui_source_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> None
         for name, lines in added.items()
         if name.endswith(UI_SUFFIXES) or PurePosixPath(name).name == "DESIGN.md"
     }
-    refusals: list[str] = []
     if candidates := {name: lines for name, lines in marked.items() if lines}:
         from ui_rules import ui_findings
 
         if found := ui_findings(root, candidates):
-            refusals.append(
+            raise ValueError(
                 "HE-UI-SOURCE: Added UI lines must hold no transition on every property, "
                 "no colour literal outside a theme or token file and no undefined Tailwind theme token. "
                 + "; ".join(found)
@@ -708,12 +707,10 @@ def ui_source_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> None
         from ui_drag import drag_findings
 
         if found := drag_findings(root, dragged):
-            refusals.append(
+            raise ValueError(
                 "HE-UI-SOURCE: Added drag code must use a maintained drag library, "
                 "and no list or item may trap page scrolling. " + "; ".join(found)
             )
-    if refusals:
-        raise ValueError("\n".join(refusals))
 
 
 def scoped_names(
