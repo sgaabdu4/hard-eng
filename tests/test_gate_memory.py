@@ -37,6 +37,7 @@ def packages_of(count: int) -> list[Group]:
 def widest_run(
     monkeypatch: pytest.MonkeyPatch,
     count: int,
+    target: int,
     *,
     cpus: int,
     memory: int | None,
@@ -44,7 +45,7 @@ def widest_run(
     observed: Callable[[Group, Gate], int | None] | None = None,
     readings: Callable[[], int | None] | None = None,
 ) -> int:
-    """The most gates that ever ran at once for `count` independent heavy gates."""
+    """The most gates that ever ran at once for `count` independent heavy gates; each holds until `target` run together."""
 
     def fixed() -> int | None:
         return memory
@@ -52,16 +53,16 @@ def widest_run(
     monkeypatch.setattr(gate_schedule.os, "cpu_count", lambda: cpus)
     monkeypatch.setattr(gate_schedule, "available_memory_bytes", readings or fixed)
     packages = packages_of(count)
-    lock = threading.Lock()
+    together = threading.Condition()
     active = widest = 0
 
     def run(_group: Group, _gate: Gate) -> bool:
         nonlocal active, widest
-        with lock:
+        with together:
             active += 1
             widest = max(widest, active)
-        time.sleep(0.03)
-        with lock:
+            together.notify_all()
+            together.wait_for(lambda: widest >= target, timeout=5)
             active -= 1
         return False
 
@@ -121,16 +122,18 @@ def test_gates_with_no_record_run_as_many_at_once_as_the_old_budget_allowed(
         return None
 
     assert (
-        widest_run(monkeypatch, 10, cpus=cpus, memory=memory, history=none_recorded)
+        widest_run(
+            monkeypatch, 10, expected, cpus=cpus, memory=memory, history=none_recorded
+        )
         == expected
     )
-    assert widest_run(monkeypatch, 10, cpus=cpus, memory=memory) == expected
+    assert widest_run(monkeypatch, 10, expected, cpus=cpus, memory=memory) == expected
 
 
 def test_gates_with_no_memory_reading_keep_the_unknown_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert widest_run(monkeypatch, 10, cpus=16, memory=None) == 2
+    assert widest_run(monkeypatch, 10, 2, cpus=16, memory=None) == 2
 
 
 def test_recorded_peaks_let_more_gates_run_up_to_the_cpu_budget(
@@ -139,8 +142,8 @@ def test_recorded_peaks_let_more_gates_run_up_to_the_cpu_budget(
     def history(_group: Group, _gate: Gate) -> int | None:
         return GIB
 
-    assert widest_run(monkeypatch, 10, cpus=8, memory=14 * GIB) == 2
-    assert widest_run(monkeypatch, 10, cpus=8, memory=14 * GIB, history=history) == 4
+    assert widest_run(monkeypatch, 10, 2, cpus=8, memory=14 * GIB) == 2
+    assert widest_run(monkeypatch, 10, 4, cpus=8, memory=14 * GIB, history=history) == 4
 
 
 def test_the_first_gate_starts_when_nothing_runs_whatever_its_booking(
@@ -149,7 +152,7 @@ def test_the_first_gate_starts_when_nothing_runs_whatever_its_booking(
     def history(_group: Group, _gate: Gate) -> int | None:
         return 100 * GIB
 
-    assert widest_run(monkeypatch, 3, cpus=8, memory=GIB, history=history) == 1
+    assert widest_run(monkeypatch, 3, 1, cpus=8, memory=GIB, history=history) == 1
 
 
 def test_a_measured_gate_waits_when_memory_available_now_is_short(
@@ -169,6 +172,7 @@ def test_a_measured_gate_waits_when_memory_available_now_is_short(
     widest = widest_run(
         monkeypatch,
         4,
+        1,
         cpus=8,
         memory=None,
         history=history,
