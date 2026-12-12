@@ -1,0 +1,75 @@
+# A look verdict stays while the pixels and the rules for its screen stay
+
+Status: Ready
+
+## Outcome + scope
+
+The key of each kept `look` verdict holds the picture bytes, its rings, its measured values and the rules that apply to its screen: the rule lines that the reviewer judges, the design documents, the plan Decision lines for its screen and the plan scope lines that name its screen. Before, the key held the whole look prompt, so a change to plan wording that names no screen, or to prompt wording with no rule change, reopened every picture, and fresh reads of the same pixels drifted (#1163). Non-goals: no change to how a fresh read is judged, to the open and closing reads, or to the debt record; no fallback to the old key form.
+Journeys: N/A — no product user journey; `look` is an agent tool command.
+
+## Sources + coverage
+
+Sources: issue #1163, read in full
+Reviewer: N/A — one issue with one comment, read in full
+Deliverables: None
+
+- #1163, keep a picture's verdict while its bytes, measured values and the design rules that apply to its screen stay the same: In scope — A plan scope edit that names no screen, or a prompt wording edit, keeps the clean verdict and starts no reviewer
+- #1163, a change to plan wording that names no screen does not reopen a picture: In scope — A scope line that names no screen leaves every key the same
+- #1163, a change to prompt wording with no rule change does not reopen a picture: In scope — A prompt wording edit with no rule change leaves every key the same
+- #1163, a rule change still reopens: In scope — A judged rule line edit changes every key
+- #1163, a scope line that names a screen reopens only that screen: In scope — A scope line that names one screen changes only the key of that screen
+- #1163, when a fresh read is due, judge only the pictures whose pixels changed: In scope — A judgement item on a picture that the change did not touch does not count, and an unchanged picture is not sent again
+- #1163, a finding on an unchanged screen is an old finding, not a new item for this PR: In scope — A judgement item on a picture that the change did not touch does not count, and an unchanged picture is not sent again
+- #1163 comment, requirement 1, a finding that contradicts an earlier finding on the same picture does not count as a new item: In scope — A new judgement item in a later read of a picture is not counted
+- #1163 comment, requirement 2, a fresh read judges only changed pictures and a point on an unchanged part is old debt: In scope — A judgement item on a picture that the change did not touch does not count, and an unchanged picture is not sent again
+- #1163, the notice that names a changed input: In scope — The notice names the plan scope only when a scope line that names a screen changed
+
+## Repository context
+
+Owners: `.hooks/look_records.py` (`image_keys`, `_for_route`, `changed_input`, `_scope_changed`, `carried_record`); `.hooks/look.py` (`review`, `look_command`, the two callers of `image_keys`); `.hooks/look_answer.py` (`judged_lines`, the rule lines that the reviewer judges); `.hooks/decision_lines.py` (`DECISION_ROUTE`, the route pattern that Decision lines already use).
+Same cause: the key took the whole prompt text since the image key was added, so every later prompt or scope edit reopened every picture. Other places that compare look inputs: `kept_verdict` and `covering_record` compare the stored key only, so they follow the new key; `changed_input` compared the whole scope text and now compares the same screen lines that the key holds. `look_dispute` reads Decision routes for disputes, not for keys, so it is not this cause.
+Single source: the lines of the plan text that apply to a screen are chosen by one helper, `look_records._for_route`, for the Decision lines and the scope lines of the key and for the scope compare of `changed_input`. Paths searched for other copies: `.hooks/look*.py`, `.hooks/decision_lines.py`, `.hooks/ui_proof.py` (`on_route`). The old `_decisions_for` merges into `_for_route`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the coordinator's brief gives full authority for design choices inside issue #1163: "You have full authority for design choices inside this issue." A Decision line that names no screen stays in every key, since it is a rule for every screen (kept from `tests/test_look_decision_keys.py`); a picture with no known route keeps every scope line that names a screen.
+
+## Acceptance + steps
+
+- [ ] Logic: A prompt wording edit with no rule change leaves every key the same → `tests/test_look_decision_keys.py::test_a_prompt_wording_edit_with_no_rule_change_keeps_every_key`
+- [ ] Logic: A judged rule line edit changes every key → `tests/test_look_decision_keys.py::test_a_judged_rule_line_edit_changes_every_key`
+- [ ] Logic: A scope line that names no screen leaves every key the same → `tests/test_look_decision_keys.py::test_a_scope_line_that_names_no_screen_keeps_every_key`
+- [ ] Logic: A scope line that names one screen changes only the key of that screen → `tests/test_look_decision_keys.py::test_a_scope_line_that_names_one_screen_changes_only_its_key`
+- [ ] A plan scope edit that names no screen, or a prompt wording edit, keeps the clean verdict and starts no reviewer → `tests/test_look_carry.py::test_a_plan_wording_or_prompt_wording_edit_keeps_the_verdict_and_starts_no_reviewer`
+- [ ] The notice names the plan scope only when a scope line that names a screen changed → `tests/test_look_facts.py::test_a_changed_input_is_named_before_all_images_are_reviewed_again`
+- [ ] A judgement item on a picture that the change did not touch does not count, and an unchanged picture is not sent again → `tests/test_look_ends.py::test_a_judgement_item_on_a_picture_that_the_change_did_not_touch_does_not_count`, `tests/test_look_carry.py::test_an_unchanged_image_is_not_sent_to_the_reviewer_again`
+- [ ] A new judgement item in a later read of a picture is not counted → `tests/test_look_ends.py::test_a_new_judgement_item_in_a_closing_read_is_not_counted_and_the_read_is_clean`
+- [ ] Logic: A Decision line edit for one screen still changes only that key, and a scope line or rule change still stops a carry → `tests/test_look_decision_keys.py::test_a_decision_edit_for_one_screen_rereads_only_that_screen`, `tests/test_look_carry.py::test_a_look_record_does_not_carry_when_one_reviewer_input_changed`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `check --base origin/develop --plan-stage Draft` on the starting code (develop `be5259211` plus this plan): exit 0; no package reads the change, so the secret scans ran and passed (secrets-history, secrets-files).
+Execution: the task owner builds it alone; a red test commit, then the fix commit; focused tests, static checks, `hook_work.py` and `challenge --local` run at the end.
+
+## Risks + recovery
+
+The key form changes, so each kept verdict made before this release reopens one time after the update; there is no fallback to the old form, since the old key holds the prompt that this change takes out. A scope line with no route that adds a required element no longer reopens a picture; the closing read and the measured checks still run. Recovery: revert the fix commit.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — Hard Eng commands with no user journey; the tests run the real `look` command on fixture repositories.
+Real service: N/A — the change calls no outside service; the tests use a fake reviewer program.
+AI calls: N/A — the change adds no AI call; it changes when the existing look reviewer runs.
+Retro: Pending
+
+Delivery target: PR
+Delivery: Pending — required remote proof.
