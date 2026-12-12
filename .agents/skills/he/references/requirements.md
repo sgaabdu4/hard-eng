@@ -113,7 +113,7 @@ Proof: guidance
 
 ## HE-NO-FOREGROUND-POLL
 
-An agent starts a long job in the background and reads the host's exit notice when the notice comes. While the job runs, the agent does other work that is ready, and it never ends its turn only to wait when other work is ready. No hook checks those two sentences. The agent never waits in a foreground sleep loop or a long foreground sleep, and in Claude Code and Antigravity a hook enforces that part. The hook denies a foreground shell command of the main session that holds a sleep of at least 1 second in a `while` or `until` loop, or in a `for` loop that may run its sleeps to 30 seconds, or sleeps that add up to at least 30 seconds. The hook ignores comments. It also ignores text in quotes and heredoc bodies, with three exceptions: the text counts when `sh`, `bash`, `zsh`, `python`, `perl`, `ruby`, `node` or `ssh` runs it, when `eval` runs quoted text, or when double-quoted text holds a command substitution. A subagent may wait in the foreground, because nothing watches its background job after its turn ends. Codex has no such hook; it waits on a long command's session.
+An agent starts a long job in the background and reads the host's exit notice when the notice comes. While the job runs, the agent does other work that is ready, and it never ends its turn only to wait when other work is ready. No hook checks those two sentences. The agent never waits in a foreground sleep loop or a long foreground sleep, and in Claude Code and Antigravity a hook enforces that part. The hook denies a foreground shell command of the main session that holds a sleep of at least 1 second in the body of a `while`, `until` or `for` loop, or sleeps that add up to at least 30 seconds. The hook ignores comments. It also ignores text in quotes and heredoc bodies, with three exceptions: the text counts when `sh`, `bash`, `zsh`, `python`, `perl`, `ruby`, `node` or `ssh` runs it, when `eval` runs quoted text, or when double-quoted text holds a command substitution. A subagent may wait in the foreground, because nothing watches its background job after its turn ends. Codex has no such hook; it waits on a long command's session.
 
 Proof: check
 
@@ -139,7 +139,7 @@ Proof: guidance
 
 ## HE-PR-COMMITS
 
-A PR holds at most 100 commits; GitHub can refuse to rebase more. `ship` and pre-push refuse above the cap, and every `check` except `--quick` warns from 80. Above the cap, move the oldest finished commits to a branch and PR of their own. Merge it, then rebase the rest onto the base. Or join neighbour commits on the same base commit; `git diff <old head> <new head>` must then print nothing. Push the joined branch with `--force-with-lease`, and never pull the old commits back in. Pre-push counts from `shipping.base`; in `ship`, the Hard Eng update PR and a PR into another branch never reach the cap.
+A PR holds at most 100 commits; GitHub can refuse to rebase more. `ship` and pre-push refuse above the cap, and every `check` except `--quick` warns from 80. Above the cap, move the oldest finished commits to a branch and PR of their own. Merge it, then rebase the rest onto the base. Or join neighbour commits on the same base commit; `git diff <old head> <new head>` must then print nothing. Push the joined branch with `--force-with-lease`, and never pull the old commits back in. Pre-push counts from `shipping.base` and skips what the default branch holds; in `ship`, the Hard Eng update PR and a PR into another branch never reach the cap.
 
 Proof: check
 
