@@ -273,23 +273,18 @@ def _normalize_final_tail(tail: str) -> str:
 def _normalize_colon_row(line: str) -> str:
     for match in TEST_REFERENCE.finditer(line):
         head, rest = line[: match.start()], line[match.start() :]
-        if not (span := _leading_proof_span(rest)):
-            continue
-        sentence = head.rstrip().endswith((".", "!", "?")) and head[-1:].isspace()
-        if COLON_PROOF_PREFIX.search(head) or (
-            sentence and not rest[span[1] :].strip(" .")
-        ):
+        if COLON_PROOF_PREFIX.search(head) and (span := _leading_proof_span(rest)):
             return f"{head}<TEST_REFS>{rest[span[1] :]}"
     return line
 
 
 def normalize_acceptance_line(line: str) -> str:
-    """Normalize proof test references on a checkbox row: after `→`, contiguous non-semicolon proof runs between arrows and test references after the final arrow; on a row with no `→`, the first contiguous non-semicolon run that a colon introduces. Prose before an arrow or a colon, prose after a colon run and unmatched inter-arrow prose stay strict."""
-    if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
+    """Normalize every test reference on a checkbox row, the names the missing-test check reads: the proof forms first (after `→`, a names-only final tail whole; with no `→`, the first run a colon introduces), then each name still left, one marker per name, so the words between names stay strict."""
+    if "::" not in line or not CHECKBOX_REST.match(line):
         return line
     arrows = list(ACCEPTANCE_ARROW.finditer(line))
     if not arrows:
-        return _normalize_colon_row(line)
+        return TEST_REFERENCE.sub("<TEST_REF>", _normalize_colon_row(line))
     parts = [line[: arrows[0].end()]]
     for index, arrow in enumerate(arrows):
         if index + 1 < len(arrows):
@@ -299,7 +294,7 @@ def normalize_acceptance_line(line: str) -> str:
             parts.append(between + arrows[index + 1].group())
         else:
             parts.append(_normalize_final_tail(line[arrow.end() :]))
-    return "".join(parts)
+    return TEST_REFERENCE.sub("<TEST_REF>", "".join(parts))
 
 
 def words_without_acceptance_refs(text: str) -> list[str] | None:
