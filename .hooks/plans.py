@@ -854,10 +854,9 @@ def validate_plans(
                 continue
             steps = {"Draft": DRAFT_STEP, "Ready": f". {BUILD_STEP}" * typed}
             step = steps[status] if stage == "Complete" and not explicit_stage else ""
-            if (status, stage) == ("Draft", "Ready"):
-                from plan_runs import ready_gaps
+            from plan_runs import ready_gaps
 
-                step = ready_gaps(path)
+            step = ready_gaps(path, status, stage) or step
             raise ValueError(
                 f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{step}{OTHER_PLAN * asks_size}"
             )
