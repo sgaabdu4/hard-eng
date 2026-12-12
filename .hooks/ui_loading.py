@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import PurePosixPath
 
+from plans import _is_test as is_test_path
 from ui_audit_rules import blanked, line_of
 from ui_exempt import STRING
 
@@ -20,36 +21,46 @@ FRAME_STEP = (
 )
 NO_SKELETON = "a loading branch that shows no skeleton"
 STRINGS = re.compile(STRING)
-LOADING_TEXT = re.compile(r"^\s*Loading\b|\b[Ll]oading(?:\.\.\.|…|&hellip;)")
+LOADING_TEXT = re.compile(r"^\s*Loading\b|\b[Ll]oading(?:\.\.\.|…|&hellip;)\s*$")
 HIDDEN_VALUE = re.compile(
-    r"(?:aria-[\w-]+|ariaLabel|semanticsLabel|semanticLabel)\s*[=:]\s*\{?\s*$"
+    r"(?:(?:aria-[\w-]+|ariaLabel|semanticsLabel|semanticLabel)\s*[=:]\s*\{?"
+    r"|\b(?:console\.\w+|debugPrint|print|logger\.\w+)\s*\()\s*$"
 )
-MARKUP_TEXT = re.compile(r">([^<>{}]+)[<{]")
+MARKUP_TEXT = re.compile(r"[>}]([^<>{}]+)[<{]")
 MARKUP_SUFFIXES = (".tsx", ".jsx", ".vue", ".svelte", ".html", ".astro")
 SCRIPT_SUFFIXES = (".tsx", ".jsx", ".dart")
-QUICK = re.compile(r"[Ll]oading|[Pp]ending|Suspense|#await|ConnectionState|Skeleton")
+QUICK = re.compile(
+    r"[Ll]oading|[Pp]ending|Suspense|#await|ConnectionState|Skeleton|Shimmer|animate-pulse"
+)
 TEXT_QUICK = re.compile(r"[\"'`>]\s*Loading\b|[Ll]oading(?:\.\.\.|…|&hellip;)")
 SKELETON_MARK = re.compile(r"[Ss]keleton|[Ss]himmer|animate-pulse")
 TAG = re.compile(r"<([A-Za-z][\w.-]*)")
 BUSY_WORD = re.compile(r"(?i)spin|progress|loader|loading")
+SHAPE_LOOK = re.compile(r"\b(?:class|className|style)\s*=")
+CHILD_STRING = re.compile(r"(?<!=)\{\s*[\"'`]")
+VUE_DIRECTIVE = re.compile(r"\bv-[\w:.-]+\s*=\s*(?:\"[^\"]*\"|'[^']*')")
 CONDITION = re.compile(
     r"(?<![\w$.])(!\s*)?(?:[\w$]+\??\.)*[\w$]*(?:Loading|Pending|loading|pending)\b"
     r"(?!\s*\(|\s*[!=]==?\s*(?:null|undefined)\b)"
     r"|ConnectionState\.waiting|\bis\s+AsyncLoading\b"
 )
-STATE_COMPARE = re.compile(r"(!)?==?=?\s*[\"'](?:loading|pending)[\"']")
+STATE_COMPARE = re.compile(r"(?:(!)=|==)=?\s*[\"'](?:loading|pending)[\"']")
 LOADING_WORD = re.compile(r"[Ll]oading|[Pp]ending|ConnectionState|AsyncLoading")
 QUESTION = re.compile(r"(?<!\?)\?")
 NOT_TERNARY = re.compile(r"[?.]|\s*[:),;=]")
 IF_RETURN = re.compile(r"\bif\s*\(")
 EARLY_RETURN = re.compile(r"\s*\{?\s*return\b")
 MARKUP_RETURN = re.compile(r"\breturn\s*\(?\s*<")
-FALLBACK = re.compile(r"<Suspense\b(?:[^>{]|\{[^{}]*\})*?\bfallback\s*=\s*\{")
+RETURN_VALUE = re.compile(r"\breturn\b\s*\(?\s*")
+NEXT_STATEMENT = re.compile(r"\n\s*(?:return|if|const|let|var|throw|final)\b")
+FALLBACK = re.compile(
+    r"<(?:React\.)?Suspense\b(?:[^>{]|\{[^{}]*\})*?\bfallback\s*=\s*(?=[{\"'])"
+)
 DART_LOADING = re.compile(
     r"\bAsyncLoading\s*\(\s*\)\s*=>|\b(case)\s+AsyncLoading\s*\(\s*\)\s*:"
     r"|\bloading\s*:\s*\(\s*\)\s*=>"
 )
-DART_WIDGET = re.compile(r"(?:return\s+)?(?:const\s+)?[A-Z]")
+DART_WIDGET = re.compile(r"(?:return\s+)?(?:const\s+)?(?!Async[A-Z])[A-Z]")
 NOTHING = frozenset(("null", "undefined", "false", "<></>"))
 WEB_BUTTON = re.compile(r"<(button|(?:[A-Z][\w$.]*)?Button)\b")
 DART_BUTTON = re.compile(r"\b(?:[A-Z]\w*)?Button(?:\.\w+)?\s*\(")
@@ -57,22 +68,26 @@ TAG_END = re.compile(r"(?:[^>{]|\{[^{}]*\})*?(/?)>")
 BUTTON_REACH = 800
 CONDITION_REACH = 400
 VUE_BRANCH = re.compile(
-    r"<([\w.-]+)\b[^>]*?\bv-(?:if|else-if|show)\s*=\s*\"([^\"]*)\"[^>]*?(/?)>"
+    r"<([\w.-]+)\b[^>]*?\bv-(?:if|else-if|show)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"
+    r"[^>]*?(/?)>"
 )
 VUE_FALLBACK = re.compile(r"<template\b[^>]*(?:#fallback|v-slot:fallback)[^>]*>")
 SVELTE_AWAIT = re.compile(r"\{#await\b[^}]*\}")
 SVELTE_IF = re.compile(r"\{#if\s+([^}]*)\}")
-SVELTE_AWAIT_END = re.compile(r"\{[:/]")
-SVELTE_IF_END = re.compile(r"\{:else|\{/if\}")
+SVELTE_BLOCK = re.compile(r"\{([#:/])")
 SVELTE_SHORT = re.compile(r"\s(?:then|catch)\b")
 NOT_NEWLINE = re.compile(r"[^\n]")
 AND = re.compile(r"&&")
 NEXT_LOADING = re.compile(r"(?:^|/)app/(?:.*/)?loading\.(?:tsx|jsx|js)$")
 NAME = re.compile(r"\b[A-Z][\w$]*")
-WEB_FRAME = re.compile(r"<(?:header|nav|h1)\b")
-DART_FRAME = re.compile(r"\b(?:Scaffold|AppBar|SliverAppBar|NavigationBar)\s*\(")
-WEB_WRAPPER = re.compile(r"<([A-Z][\w$.]*Skeleton[\w$.]*)\b[^>]*?(?<!/)>")
-DART_WRAPPER = re.compile(r"\bSkeletonizer\s*\(")
+WEB_FRAME = re.compile(r"<(header|nav|h1)\b")
+DART_FRAME = re.compile(r"\b(Scaffold|AppBar|SliverAppBar|NavigationBar)\s*\(")
+WEB_WRAPPER = re.compile(
+    r"<((?:[A-Z][\w$.]*)?Skeleton[\w$.]*|[a-z][\w-]*(?=[^>]*\banimate-pulse\b))"
+    r"\b[^>]*?(?<!/)>"
+)
+DART_WRAPPER = re.compile(r"\b(?:Skeletonizer|Shimmer(?:\.\w+)?)\s*\(")
+DEFINITION_PREFIX = frozenset(("export", "default", "async"))
 WEB_DEFINITION = re.compile(r"\b(?:function|class|const|let)\s+([A-Z][\w$]*)")
 WEB_EXPORT = re.compile(
     r"\bexport\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let)\s+([A-Z][\w$]*)"
@@ -98,7 +113,8 @@ def expression_end(code: str, start: int, stops: str) -> int:
     return len(code)
 
 
-def condition_start(code: str, end: int) -> int:
+def condition_start(code: str, end: int, logic: bool) -> int:
+    """Where the condition before `end` starts; `logic` stops at `&&` and `||` as well."""
     depth = 0
     for at in range(end - 1, max(end - CONDITION_REACH, 0) - 1, -1):
         char = code[at]
@@ -110,7 +126,9 @@ def condition_start(code: str, end: int) -> int:
             depth -= 1
         elif depth == 0 and code.startswith("return", at):
             return at + len("return")
-        elif depth == 0 and (char in ";,?:" or code.startswith(("&&", "||"), at - 1)):
+        elif depth == 0 and (
+            char in ";,?:" or (logic and code.startswith(("&&", "||"), at - 1))
+        ):
             return at + 1
     return max(end - CONDITION_REACH, 0)
 
@@ -125,17 +143,40 @@ def without_strings(code: str) -> str:
     return STRINGS.sub(lambda hit: blank_string(hit[0]), code)
 
 
-def loading_condition(text: str) -> bool:
+def condition_sense(text: str) -> bool | None:
+    """True for a loading condition, False for one that is only negated, None for neither."""
     hits = [*CONDITION.finditer(without_strings(text)), *STATE_COMPARE.finditer(text)]
-    return bool(hits) and not any(hit[1] for hit in hits)
+    negated = [bool(hit[1]) for hit in hits]
+    if not hits or (any(negated) and not all(negated)):
+        return None
+    return not negated[0]
+
+
+def loading_condition(text: str) -> bool:
+    return condition_sense(text) is True
+
+
+def string_part(text: str) -> bool:
+    return len(text) > 1 and text[0] in "\"'`" and text[-1] == text[0]
 
 
 def shown_part(body: str, dart: bool) -> bool:
     """A widget or markup, or nothing at all: each is what the screen shows while it waits."""
-    text = body.strip().lstrip("(").strip()
+    text = blanked(body).strip().lstrip("(").strip()
     if dart:
         return bool(DART_WIDGET.match(text))
     return text.startswith("<") or text in NOTHING
+
+
+def child_brace(bare: str, start: int) -> bool:
+    """The condition opens a JSX child brace, not an attribute value or a call."""
+    before = bare[:start].rstrip()
+    return before.endswith("{") and not before[:-1].rstrip().endswith("=")
+
+
+def action_swap(body: str, other: str, dart: bool) -> bool:
+    """A busy mark that takes the place of a button is the state of an action."""
+    return bool(BUSY_WORD.search(body)) and button_at(other, dart)
 
 
 def button_at(text: str, dart: bool) -> bool:
@@ -175,6 +216,16 @@ def in_button(bare: str, start: int, dart: bool) -> bool:
     return False
 
 
+def arms_shown(body: str, other: str, child: bool, dart: bool) -> bool:
+    """Both arms show a part, and at least one is markup or a widget, not two plain values."""
+    if dart:
+        return shown_part(body, True) and shown_part(other, True)
+    arms = [blanked(arm).strip().lstrip("(").strip() for arm in (body, other)]
+    return any(arm.startswith("<") for arm in arms) and all(
+        shown_part(arm, False) or (child and string_part(arm)) for arm in arms
+    )
+
+
 def ternary_branches(bare: str, code: str, dart: bool) -> list[Branch]:
     found: list[Branch] = []
     for at in (hit.start() for hit in QUESTION.finditer(bare)):
@@ -182,36 +233,44 @@ def ternary_branches(bare: str, code: str, dart: bool) -> list[Branch]:
             code, max(at - CONDITION_REACH, 0), at
         ):
             continue
-        start = condition_start(bare, at)
-        if not loading_condition(code[start:at]):
+        start = condition_start(bare, at, logic=False)
+        sense = condition_sense(code[start:at])
+        if sense is None:
             continue
         colon = expression_end(bare, at + 1, ":;,")
-        body = code[at + 1 : colon]
-        other = bare[colon + 1 : expression_end(bare, colon + 1, ":;,")]
+        end = expression_end(bare, colon + 1, ":;,")
+        body, other = code[at + 1 : colon], code[colon + 1 : end]
+        if not sense:
+            body, other = other, body
         if (
-            shown_part(body, dart)
-            and shown_part(other, dart)
-            and other.strip() not in NOTHING
-            and not button_at(other, dart)
+            arms_shown(body, other, child_brace(bare, start), dart)
+            and not action_swap(body, other, dart)
             and not in_button(bare, start, dart)
         ):
-            found.append((start, body, None))
+            found.append((start, body, other))
     return found
+
+
+def fallback_body(bare: str, code: str, start: int) -> str:
+    if bare[start] == "{":
+        return code[start + 1 : expression_end(bare, start + 1, "")]
+    return code[start : bare.find(bare[start], start + 1) + 1]
 
 
 def jsx_branches(bare: str, code: str) -> list[Branch]:
     found: list[Branch] = []
     for hit in AND.finditer(bare):
-        start = condition_start(bare, hit.start())
+        start = condition_start(bare, hit.start(), logic=True)
         if not loading_condition(code[start : hit.start()]):
             continue
         body = code[hit.end() : expression_end(bare, hit.end(), ";,")]
-        if body.strip().lstrip("(").strip().startswith("<") and not in_button(
-            bare, start, False
-        ):
+        shown = body.strip().lstrip("(").strip()
+        if (
+            shown.startswith("<") or (string_part(shown) and child_brace(bare, start))
+        ) and not in_button(bare, start, False):
             found.append((start, body, None))
     found.extend(
-        (hit.start(), code[hit.end() : expression_end(bare, hit.end(), "")], None)
+        (hit.start(), fallback_body(bare, code, hit.end()), None)
         for hit in FALLBACK.finditer(bare)
     )
     return found
@@ -228,6 +287,9 @@ def early_returns(bare: str, code: str, dart: bool) -> list[Branch]:
         if returned is None or not loading_condition(code[hit.end() : close]):
             continue
         body_end = expression_end(bare, returned.end(), ";")
+        statement = NEXT_STATEMENT.search(bare, returned.end(), body_end)
+        if statement:
+            body_end = statement.start()
         body = code[returned.end() : body_end]
         if not shown_part(body, dart):
             continue
@@ -235,6 +297,9 @@ def early_returns(bare: str, code: str, dart: bool) -> list[Branch]:
         if returned[0].strip().startswith("{"):
             block_end = expression_end(bare, block_end + 1, "")
         rest = code[body_end:block_end]
+        value = RETURN_VALUE.search(rest)
+        if value and action_swap(body, rest[value.end() :], dart):
+            continue
         if body.strip() not in NOTHING or MARKUP_RETURN.search(rest):
             found.append((hit.start(), body, rest))
     return found
@@ -257,12 +322,30 @@ def script_branches(name: str, code: str, bare: str) -> list[Branch]:
     return found
 
 
+def inside_tag(code: str, tag: str, at: int) -> bool:
+    start = code.rfind(f"<{tag}", 0, at)
+    return start >= 0 and closing_tag(code, tag, code.find(">", start) + 1) > at
+
+
+def svelte_end(code: str, start: int) -> int:
+    """The end of a block's first part: its first `{:` or `{/` at the same depth."""
+    depth = 0
+    for hit in SVELTE_BLOCK.finditer(code, start):
+        if hit[1] == "#":
+            depth += 1
+        elif depth == 0:
+            return hit.start()
+        elif hit[1] == "/":
+            depth -= 1
+    return len(code)
+
+
 def markup_branches(name: str, code: str) -> list[Branch]:
     found: list[Branch] = []
     if name.endswith(".vue"):
         for hit in VUE_BRANCH.finditer(code):
-            if loading_condition(hit[2]):
-                end = hit.end() if hit[3] else closing_tag(code, hit[1], hit.end())
+            if loading_condition(hit[2] or hit[3] or ""):
+                end = hit.end() if hit[4] else closing_tag(code, hit[1], hit.end())
                 found.append((hit.start(), code[hit.start() : end], None))
         found.extend(
             (
@@ -271,19 +354,18 @@ def markup_branches(name: str, code: str) -> list[Branch]:
                 None,
             )
             for hit in VUE_FALLBACK.finditer(code)
+            if inside_tag(code, "Suspense", hit.start())
         )
     if name.endswith(".svelte"):
-        blocks = [(hit, SVELTE_AWAIT_END) for hit in SVELTE_AWAIT.finditer(code)] + [
-            (hit, SVELTE_IF_END)
-            for hit in SVELTE_IF.finditer(code)
-            if loading_condition(hit[1])
+        blocks = [*SVELTE_AWAIT.finditer(code)] + [
+            hit for hit in SVELTE_IF.finditer(code) if loading_condition(hit[1])
         ]
-        for hit, ending in blocks:
-            pending = "" if SVELTE_SHORT.search(hit[0]) else None
-            stop = ending.search(code, hit.end())
-            body = code[hit.end() : stop.start() if stop else len(code)]
-            found.append((hit.start(), body if pending is None else pending, None))
-    return found
+        for hit in blocks:
+            body = code[hit.end() : svelte_end(code, hit.end())]
+            found.append(
+                (hit.start(), "" if SVELTE_SHORT.search(hit[0]) else body, None)
+            )
+    return [branch for branch in found if not in_button(code, branch[0], False)]
 
 
 def text_findings(name: str, code: str) -> list[str]:
@@ -321,14 +403,27 @@ def arb_findings(name: str, text: str) -> list[str]:
 
 
 def placeholder_shapes(body: str) -> bool:
-    """Plain markup tags with no text and no busy mark draw the shapes of the content that will arrive."""
+    """Plain markup tags with a look, no text and no busy mark draw the shapes of the content that will arrive."""
     tags = TAG.findall(body)
     return (
         bool(tags)
         and all(tag[0].islower() for tag in tags)
+        and bool(SHAPE_LOOK.search(body))
         and not any(text.strip() for text in MARKUP_TEXT.findall(body))
-        and not BUSY_WORD.search(body)
+        and not CHILD_STRING.search(body)
+        and not BUSY_WORD.search(VUE_DIRECTIVE.sub("", body))
     )
+
+
+def skeleton_mark(body: str) -> bool:
+    """A skeleton word outside comments; a pulse counts only on a part that is not a busy mark."""
+    for hit in SKELETON_MARK.finditer(body):
+        if hit[0] != "animate-pulse":
+            return True
+        tag = body[body.rfind("<", 0, hit.start()) : body.find(">", hit.end())]
+        if not BUSY_WORD.search(tag):
+            return True
+    return False
 
 
 def definitions(name: str, text: str, every: bool) -> list[tuple[int, str]]:
@@ -339,6 +434,11 @@ def definitions(name: str, text: str, every: bool) -> list[tuple[int, str]]:
     else:
         pattern = WEB_DEFINITION if every else WEB_EXPORT
     return [(hit.start(), hit[1]) for hit in pattern.finditer(text)]
+
+
+def top_level(text: str, start: int) -> bool:
+    prefix = text[text.rfind("\n", 0, start) + 1 : start]
+    return prefix == prefix.lstrip() and set(prefix.split()) <= DEFINITION_PREFIX
 
 
 class Parts:
@@ -360,7 +460,11 @@ class Parts:
     def part_text(self, name: str, part: str) -> str:
         """From the part's definition to the next definition in its file."""
         text = self.texts[name]
-        starts = definitions(name, text, every=True)
+        starts = [
+            (start, defined)
+            for start, defined in definitions(name, text, every=True)
+            if top_level(text, start)
+        ]
         for index, (start, defined) in enumerate(starts):
             if defined == part:
                 end = starts[index + 1][0] if index + 1 < len(starts) else len(text)
@@ -369,7 +473,7 @@ class Parts:
 
     def skeleton(self, body: str, name: str, depth: int = 2) -> bool:
         """A skeleton mark in the branch, or in a part it shows, followed two parts deep."""
-        if SKELETON_MARK.search(body) or placeholder_shapes(body):
+        if skeleton_mark(blanked(body)) or placeholder_shapes(body):
             return True
         if not depth:
             return False
@@ -402,10 +506,11 @@ def frame_findings(name: str, code: str, bare: str) -> list[str]:
 
 def file_findings(name: str, parts: Parts) -> list[str]:
     code = parts.texts[name]
-    if not QUICK.search(code):
+    route_fallback = bool(NEXT_LOADING.search(name))
+    if not route_fallback and not QUICK.search(code):
         return []
     found = text_findings(name, blanked(code)) if TEXT_QUICK.search(code) else []
-    if name.endswith(SCRIPT_SUFFIXES):
+    if route_fallback or name.endswith(SCRIPT_SUFFIXES):
         branches = script_branches(name, code, parts.bare(name))
     else:
         branches = markup_branches(name, code)
@@ -414,7 +519,7 @@ def file_findings(name: str, parts: Parts) -> list[str]:
         line = line_of(code, start)
         if not parts.skeleton(body, name):
             found.append(f"{name}:{line}: {NO_SKELETON}; {SKELETON_STEP}")
-        if rest is not None and frame.search(rest) and not frame.search(body):
+        if rest is not None and set(frame.findall(rest)) - set(frame.findall(body)):
             found.append(
                 f"{name}:{line}: a loading branch that hides the static frame; {FRAME_STEP}"
             )
@@ -426,10 +531,18 @@ def loading_findings(
 ) -> list[str]:
     from ui_whole import inside
 
-    names = [name for name in judged if name.endswith((*MARKUP_SUFFIXES, ".dart"))]
+    names = [
+        name
+        for name in judged
+        if name.endswith((*MARKUP_SUFFIXES, ".dart")) or NEXT_LOADING.search(name)
+    ]
     parts = Parts(texts, names)
     found = [item for name in names for item in file_findings(name, parts)]
     for name in sorted(texts):
-        if name.endswith(".arb") and inside(name, ui_paths):
+        if (
+            name.endswith(".arb")
+            and inside(name, ui_paths)
+            and not is_test_path(PurePosixPath(name))
+        ):
             found.extend(arb_findings(name, texts[name]))
     return found
