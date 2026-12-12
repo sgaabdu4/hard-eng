@@ -1,6 +1,6 @@
 # Agent harness cost faults: a same-model review carries across plan edits, a cut review diff names its files and needs them read, agent cases prove their reads and skip repeat runs
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no user-facing journey; Hard Eng's review records and its own 
 ## Sources + coverage
 
 Sources: the coordinator's task brief in this session, read in full; the common builder brief `builder-brief-common-1212.md`, read in full; issue #1096 with its comment, read in full; issue #1135, read in full; issue #1055 and the first point of its first comment, read in full; issue #1056 with its comment, read in full; the coordinator's decisions of 12 Dec 2026 after the second reader, read in full
-Reviewer: Pending — the coordinator starts the second reader on this plan's first commit
+Reviewer: second reader started by the coordinator, 1 round on 12 Dec: 9 items (triage comments used as authority, quoted words that did not cover their item, row 8 half done with a capped note, an opt-in read check, wrong rows for one issue, missing rows, and reasons that restated the gap); the coordinator ruled on them the same day, and each is repaired here: two issues left the branch, every Later row quotes the coordinator, row 8 is done, the read check is on by default, and the Hard Eng update row and its test are added
 Deliverables: None
 
 - #1096, a clean same-model review of a big change carries across plan/docs-only commits with no model run: In scope — A clean same-model review of a big change carries across plan/docs-only commits, and no reviewer runs
@@ -56,8 +56,8 @@ Single source: the plan/docs-only test is `_plan_or_doc_only`, reused for the fo
 
 ## Decisions + authorization
 
-Blockers: Second reader — the coordinator starts it on this plan's first commit; its findings come back to this builder
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — the coordinator's task brief: "agent harness cost faults on one new branch fix/agent-harness from origin/develop" and "Do not overengineer: the smallest change that removes the cost."
 
 ## Acceptance + steps
@@ -112,7 +112,7 @@ N/A — Hard Eng internals; no visible UI.
 ## Verification
 
 Result: Passed
-Evidence: On head 1d8d41017 (develop 9ee369adf): the agent case, bundle and doc case tests, 192 passed; the challenge, carry, host, delta and same-model tests, 214 passed. Red runs before each fix: the four #1096 tests and the rewritten-history test failed on the code before their fixes; the cut note test was not run on the code before its fix. Quick check (format, lint, types, annotations, secrets): pass. Semgrep `performance.yaml` on the changed hook files: 0 findings. hook_work against develop on an installed project: pre-push, session and guard "counts head <= base: yes" with CPU inside the control band (session calls +16, noise 360); stop found nothing to check. Reviews through `challenge --local`: round 1 by Codex, 19 points (9 fixed, 10 declined); closing round by Codex, 6 points (5 fixed, 1 declined); round 3 on the final head, clean, by Claude as a same-model closing round, as Codex hit its 1,800 s limit and agy failed. Not checked: the full suite (CI runs it); a real agent case run (no model run was needed to prove the runner logic).
+Evidence: Before the rebase, on 7d07c8c87 (develop 9ee369adf): the challenge, carry, host, delta, rules and same-model tests, 242 passed; the agent case, action and doc case tests, 174 passed. After the rebase onto develop 126fb2cbb and the review fixes, on c7749ea39: the agent result, doc case and cut tests, 128 passed. Red runs before each fix: the four #1096 tests and the rewritten-history test failed on the code before their fixes. The new cut tests first stopped at an import error, as the read line did not exist yet. The rule-text case test was not run on the code before its fix. The Hard Eng update test passed with no code change, as it guards a carry rule that develop already had. A replay of 11 stored passed agent runs found 3 that a whole-line read gate would fail; that gate was removed. Quick check (format, lint, types, annotations, secrets): pass. Semgrep `performance.yaml` on the four changed hook files: 0 findings. Reviews through `challenge --local`: round 1 by Codex, 19 points (9 fixed, 10 declined); closing round by Codex, 6 points (5 fixed, 1 declined); round 3, clean, by Claude as a same-model closing round; round 4 after the coordinator's repairs, by Codex, 6 points (2 fixed, 4 declined); closing round on c7749ea39 by Codex, clean. Not checked: the full suite (CI runs it); a new agent case run with a model (the runner logic is proven with fake clients).
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added; the change removes model runs.
