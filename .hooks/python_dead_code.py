@@ -2,6 +2,7 @@
 
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import tomllib
@@ -202,15 +203,24 @@ def _configured_child_prefixes(directory: Path) -> set[str]:
 
 def _manifest_child_prefixes(directory: Path) -> set[str]:
     prefixes: set[str] = set()
-    for manifest in directory.rglob("pyproject.toml"):
-        parent = manifest.parent
-        if parent == directory:
-            continue
-        rel = parent.relative_to(directory)
-        if SOURCE_FOLDERS & set(rel.parts) or rel.as_posix().startswith(UNOWNED):
-            continue
-        if (parent / "uv.lock").exists() or (parent / "poetry.lock").exists():
-            prefixes.add(rel.as_posix().rstrip("/") + "/")
+    top = str(directory)
+    for folder, children, _ in os.walk(top):
+        rel = folder[len(top) + 1 :]
+        children[:] = (
+            []
+            if f"{rel}/" in UNOWNED
+            else [child for child in children if child not in SOURCE_FOLDERS]
+        )
+        if (
+            rel
+            and not rel.startswith(UNOWNED)
+            and os.path.lexists(f"{folder}/pyproject.toml")
+            and (
+                os.path.exists(f"{folder}/uv.lock")
+                or os.path.exists(f"{folder}/poetry.lock")
+            )
+        ):
+            prefixes.add(rel + "/")
     return prefixes
 
 
