@@ -62,7 +62,7 @@ FIELD_STEP = (
     "Keep the item compact: open its details in a panel or dialog from a small button"
 )
 MOTION = re.compile(
-    r"@keyframes|\banimation\s*:\s*(?!none\b)(?![^;{}\n]*\binfinite\b[^;{}\n]*\b(?:spin|load|pulse|ping)\w*)[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
+    r"@keyframes|\banimation\s*:\s*(?!none\b)(?![^;{}\n]*\binfinite\b[^;{}\n]*\b(?:spin\w*|load\w*|pulse|ping)(?![\w-]))[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
     r"|\banimation-name\s*:\s*(?!none\b)[\w-]"
     r"|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
     r"|\.animate\(|startViewTransition|view-transition-name|<motion\.|AnimatePresence|\buseSpring\("
