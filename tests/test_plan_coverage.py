@@ -385,3 +385,16 @@ def test_a_coordinator_exclusion_fails_without_the_persons_recorded_words(
     plan = plan.replace(old, new, 1) if old else plan
     with pytest.raises(ValueError, match=re.escape(error)):
         stage(tmp_path, plan)
+
+
+def test_a_semicolon_inside_brackets_or_quotes_does_not_split_a_source(
+    tmp_path: Path, bare: str
+) -> None:
+    linked = PART.replace(
+        "client call of 3 March, read in full",
+        '[client call; 3 March](https://example.test/call), "notes; one", read in full',
+    )
+    assert stage(tmp_path, ready(with_part(bare, linked))) == "Ready"
+    split = linked.replace("price sheet, read in full", "price sheet; read in full")
+    with pytest.raises(ValueError, match="'price sheet' is not read in full"):
+        stage(tmp_path, ready(with_part(bare, split)))

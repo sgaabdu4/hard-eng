@@ -638,3 +638,14 @@ def test_the_runner_refuses_the_skip_in_the_full_check_and_reads_no_name_in_the_
 
     monkeypatch.setattr(plan_runs, "staging_names", no_read)
     gate_runner.changed_file_rules({"PLAN.md"}, quick=True, verify_plan=True)
+
+
+def test_a_before_line_with_two_pictures_is_told_to_keep_one(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    two = visual_plan.replace(
+        "Before: ![Before](https://example.test/account-before.png)",
+        "Before: ![a](https://example.test/a.png) ![b](https://example.test/b.png)",
+    )
+    with pytest.raises(ValueError, match="needs exactly one Markdown image"):
+        stage(tmp_path, two)
