@@ -14,6 +14,7 @@ const drawn = (el) => {
 const shownMedia = (root) => [root, ...[root, ...root.querySelectorAll("*")].flatMap((el) => (el.shadowRoot ? [el.shadowRoot] : []))]
   .flatMap((part) => [...part.querySelectorAll(MEDIA)]).filter((el) => el.checkVisibility(VISIBLE) && drawn(el));
 const area = (el) => { const b = el.getBoundingClientRect(); return b.width * b.height; };
+let canvasOn = false;
 const canvasApp = (media) => media.length > 0 && media.every((el) => el.localName === "canvas") && Math.max(...media.map(area)) >= 0.5 * innerWidth * innerHeight;
 const barText = (el) => (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
 const barsOf = (node, outer) => {
@@ -52,7 +53,8 @@ const sample = () => {
   const root = main || (hadMain ? null : document.body);
   const text = root && root.checkVisibility(VISIBLE) ? root.innerText : "";
   const media = root && !/\S/.test(text) ? shownMedia(root) : [];
-  if (canvasApp(media) && !frames.some((entry) => entry.kind === "canvas" && entry.path === location.pathname)) frames.push({ kind: "canvas", t: now, path: location.pathname });
+  const app = canvasApp(media);
+  if (app !== canvasOn) { canvasOn = app; frames.push({ kind: "canvas", t: now, on: app }); }
   const blank = !root || !(/\S/.test(text) || media.length);
   if (blank) {
     if (!blankRun) { blankRun = { kind: "blank", t: now, frames: 0 }; frames.push(blankRun); }
