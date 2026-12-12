@@ -185,7 +185,12 @@ def judged(condition: str, release: str) -> list[str] | None:
             if not s.endswith("ref_name")
         ]
         release_side = bool(sides & RELEASE_SIDES) or (branch and release in names)
-        if branch and any(n.startswith("$") or "(" in n for n in names):
+        quoted = {
+            unquoted(s) for s in (left.strip(), right.strip()) if s[:1] in ("'", '"')
+        }
+        if branch and any(
+            f"refs/heads/{n}" not in quoted and n not in quoted for n in names
+        ):
             unknown = True
         elif op == "==" and release_side and not set(names) - {release}:
             limited = True
@@ -252,7 +257,9 @@ def overlaps(first: str, second: str) -> bool:
 
 
 def matches(pattern: str, name: str) -> bool:
-    """Whether a branch filter admits the branch: a GitLab `/regex/`, a GitHub glob, or the name itself."""
+    """Whether a branch filter admits the branch: a GitLab `/regex/`, a GitHub glob, or the name itself; a GitHub `+` or `!` form it cannot read may admit it."""
+    if "+" in pattern or pattern.startswith("!"):
+        return True
     if len(pattern) > 1 and pattern[0] == pattern[-1] == "/":
         import re
 
@@ -299,14 +306,16 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
 
 
 def push_only(conditions: list[str]) -> bool:
-    """A condition that runs the job only on a push, so a pull request never reaches it; one with `||` that also reads a pull request may admit it."""
+    """A condition whose every `||` arm tests for an event other than a pull request, so a pull request never reaches the job."""
     texts = [" ".join(c.replace('"', "'").split()) for c in conditions]
-    forms = ("event_name == 'push'", "event_name != 'pull_request'")
-    return any(
-        any(form in text for form in forms)
-        and ("||" not in text or "pull_request" not in text.replace(forms[1], ""))
-        for text in texts
-    )
+    return any(all(not_pull_request(arm) for arm in text.split("||")) for text in texts)
+
+
+def not_pull_request(arm: str) -> bool:
+    if "event_name != 'pull_request'" in arm:
+        return True
+    _, found, event = arm.partition("event_name == '")
+    return bool(found) and not event.startswith("pull_request")
 
 
 def chosen(
@@ -345,7 +354,8 @@ def rule_ways(rules: Node | None, release: str, open_ways: list[str]) -> list[st
         condition = inline(child(rule, "if"))
         found = judged(condition, release) if condition else None
         never = unquoted(inline(child(rule, "when"))) == "never"
-        if found is UNREADABLE:
+        partial = child(rule, "changes") or child(rule, "exists")
+        if found is UNREADABLE or never and partial is not None:
             continue
         if found is None or never and ANY in found:
             ways += [] if never else [w for w in open_ways if w not in closed]
@@ -445,11 +455,12 @@ def shipping_base(gates: str) -> str:
 def move_steps(where: str, release: str) -> str:
     return (
         f"{where} deploys to production, and `shipping.base` is `{release}`, so each merge releases. "
-        f"Move to the release flow: 1. run `git push origin {release}:develop`; "
-        "2. on a branch from `develop`, set `shipping.base` to `develop` in hard-eng.gates.json, "
-        f"gate each production job on `{release}`, add the PR check on `{release}` "
-        "(.agents/skills/he/references/integrations.md, Release flow), and merge it into `develop`; "
-        f"3. open a release PR from `develop` into `{release}` and merge it with `ship --stage merge`"
+        f"Move to the release flow: 1. on a branch `hotfix/release-flow` from `{release}`, "
+        f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
+        f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
+        f"and merge it into `{release}`; 2. run `git push origin {release}:develop`; "
+        f"3. merge work into `develop`, then open a release PR from `develop` into `{release}` "
+        "and merge it with `ship --stage merge`"
     )
 
 
