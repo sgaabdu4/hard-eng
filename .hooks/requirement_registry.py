@@ -394,7 +394,7 @@ def proof_rows(entries: dict[str, tuple[str, str]]) -> list[str]:
             errors.append(
                 f"{requirement} is not a checked rule; remove its RULE_PROOFS row"
             )
-        if proof == "guidance" and NO_CHECK not in definition:
+        if proof == "guidance" and not definition.partition(NO_CHECK)[2].strip():
             errors.append(
                 f"{requirement} needs a `{NO_CHECK} <what a check cannot see>` line"
             )
