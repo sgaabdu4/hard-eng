@@ -32,7 +32,7 @@ BRANCH_SIDES = {"github.ref", "$CI_COMMIT_BRANCH", "$CI_COMMIT_REF_NAME"}
 RELEASE_SIDES = {"github.event.repository.default_branch", "$CI_DEFAULT_BRANCH"}
 NARROWING = ("ref", "needs.", "inputs.", "vars.", "env.", "steps.", "$CI_", "$")
 STATUS_CALLS = ("always()", "cancelled()", "failure()")
-UNREAD = "!="
+UNREADABLE = ["a limit the reader cannot follow"]
 ANY = "a push to any branch"
 ITEMS = "-"
 NODES = "-:"
@@ -125,7 +125,7 @@ def keys(node: Node | None) -> list[str]:
 
 
 def production(node: Node | None) -> bool:
-    if inline(child(node, "action")) in NOT_DEPLOYS:
+    if unquoted(inline(child(node, "action"))) in NOT_DEPLOYS:
         return False
     target = inline(node)
     if target.startswith("{"):
@@ -138,33 +138,36 @@ def production(node: Node | None) -> bool:
 
 
 def judged(condition: str, release: str) -> list[str] | None:
-    """Each other branch the condition admits by name, [] when it limits the job to the release branch or cannot be read, None when it sets no branch limit."""
+    """Each other way the condition admits; [] when it limits the job to the release branch; UNREADABLE when it may limit the branch in a way the reader cannot follow; None when it sets no branch limit."""
     clauses = condition.replace("${{", " ").replace("}}", " ")
     for joint in ("&&", "||", "(", ")"):
         clauses = clauses.replace(joint, "\n")
-    others: list[str] = []
-    narrowed = False
+    ways: list[str] = []
+    limited = unknown = False
     for clause in clauses.split("\n"):
-        left, equal, right = clause.partition("==")
+        op = "!=" if "!=" in clause else "==" if "==" in clause else ""
+        left, _, right = clause.partition(op) if op else (clause, "", "")
         sides = {unquoted(left).removeprefix("!"), unquoted(right)}
-        if equal and sides & RELEASE_SIDES:
-            narrowed = True
-            continue
-        if equal and (
-            sides & BRANCH_SIDES or any(s.endswith("ref_name") for s in sides)
-        ):
-            names = [
-                s.removeprefix("refs/heads/")
-                for s in sides - BRANCH_SIDES
-                if not s.endswith("ref_name")
-            ]
-            others += [n for n in names if n != release]
-            narrowed = True
-        elif "!=" in clause or any(word in clause for word in NARROWING):
-            narrowed = True
-    if others:
-        return [f"a push to `{n}`" for n in dict.fromkeys(others)]
-    return [] if narrowed else None
+        branch = bool(sides & BRANCH_SIDES) or any(
+            s.endswith("ref_name") for s in sides
+        )
+        names = [
+            s.removeprefix("refs/heads/")
+            for s in sides - BRANCH_SIDES - RELEASE_SIDES
+            if not s.endswith("ref_name")
+        ]
+        release_side = bool(sides & RELEASE_SIDES) or (branch and release in names)
+        if op == "==" and release_side and not set(names) - {release}:
+            limited = True
+        elif op == "==" and branch:
+            ways += [f"a push to `{n}`" for n in names if n != release]
+        elif op == "!=" and release_side:
+            ways.append(ANY)
+        elif op == "!=" and branch or any(word in clause for word in NARROWING):
+            unknown = True
+    if ways:
+        return list(dict.fromkeys(ways))
+    return [] if limited else UNREADABLE if unknown else None
 
 
 def pushed_branches(triggers: Node | None, release: str) -> list[str]:
@@ -199,46 +202,63 @@ def github_hits(name: str, doc: Node, release: str) -> list[str]:
         if not production(child(job, "environment")):
             continue
         own = inline(child(job, "if"))
-        conditions = [own, chosen(child(job, "environment"))]
+        picks, skips = chosen(child(job, "environment"), release)
+        results = [judged(own, release), picks]
         if not any(s in own for s in STATUS_CALLS):
-            needed = listed(child(job, "needs"))
-            conditions += [inline(child(child(jobs, n), "if")) for n in needed]
-        ways = all_of([judged(c, release) for c in conditions if c])
-        hits += findings(name, job_id, reached if ways is None else ways, release)
+            for needed in listed(child(job, "needs")):
+                results.append(
+                    judged(inline(child(child(jobs, needed), "if")), release)
+                )
+        ways = all_of(results)
+        ways = reached if ways is None else ways
+        hits += findings(name, job_id, [w for w in ways if w not in skips], release)
     return hits
 
 
-def chosen(environment: Node | None) -> str:
-    """The condition under which an expression such as `${{ cond && 'production' || 'staging' }}` picks production; a choice the reader cannot split counts as a limit it cannot read."""
+def chosen(
+    environment: Node | None, release: str
+) -> tuple[list[str] | None, list[str]]:
+    """Where an expression such as `${{ cond && 'production' || 'staging' }}` picks production, and the ways where `${{ cond && 'staging' || 'production' }}` picks the other name; a choice the reader cannot split is a limit it cannot read."""
     value = inline(environment) or inline(child(environment, "name"))
     if "${{" not in value:
-        return ""
-    for mark in ("&& 'production'", '&& "production"'):
-        if mark in value:
-            return value.partition(mark)[0].rpartition("||")[2]
-    return UNREAD
+        return None, []
+    for quote in "'\"":
+        if f"&& {quote}production{quote}" in value:
+            condition = value.partition(f"&& {quote}production{quote}")[0]
+            return judged(condition.rpartition("||")[2], release), []
+        if f"|| {quote}production{quote}" in value:
+            condition = value.partition(f"|| {quote}production{quote}")[0]
+            other = judged(condition.rpartition("&&")[0], release)
+            return None, [] if other is None or other is UNREADABLE else other
+    return UNREADABLE, []
 
 
 def all_of(results: list[list[str] | None]) -> list[str] | None:
-    """Conditions that must all hold: any limit to the release branch wins; else the ways every limiting condition admits."""
-    limits = [r for r in results if r is not None]
-    if not limits:
-        return None
-    return [w for w in limits[0] if all(w in other for other in limits[1:])]
+    """Conditions that must all hold: a limit to the release branch wins; else the ways every readable limit admits; else a limit the reader cannot follow passes."""
+    limits = [r for r in results if r is not None and r is not UNREADABLE]
+    if any(not r for r in limits):
+        return []
+    if limits:
+        return [w for w in limits[0] if all(w in other for other in limits[1:])]
+    return [] if any(r is UNREADABLE for r in results) else None
 
 
 def rule_ways(rules: Node | None, release: str, open_ways: list[str]) -> list[str]:
-    """The ways a GitLab `rules` list admits, read in order: a `when: never` rule excludes, a rule with no `if` admits the rest."""
+    """The ways a GitLab `rules` list admits, read in order: a `when: never` rule excludes what it names, a rule with no `if` admits the rest."""
     ways: list[str] = []
+    excluded: list[str] = []
     for rule in mappings(rules):
-        if inline(child(rule, "when")) == "never":
-            continue
         condition = inline(child(rule, "if"))
         found = judged(condition, release) if condition else None
+        if unquoted(inline(child(rule, "when"))) == "never":
+            excluded += [] if found is None or found is UNREADABLE else found
+            continue
         if found is None:
-            return [*ways, *open_ways]
-        ways += found
-    return ways
+            ways += open_ways
+            break
+        if found is not UNREADABLE:
+            ways += found
+    return [w for w in dict.fromkeys(ways) if w not in excluded]
 
 
 def gitlab_reach(doc: Node, release: str) -> list[str]:
@@ -254,42 +274,58 @@ def gitlab_reach(doc: Node, release: str) -> list[str]:
 def gitlab_ways(job: Node | None, release: str, reach: list[str]) -> list[str]:
     only = child(job, "only")
     if only is not None:
-        refs = listed(child(only, "refs")) if child(only, "refs") else listed(only)
-        if "branches" in refs:
-            return reach
-        return [
-            f"a push to `{r}`" for r in refs if r not in GITLAB_REFS and r != release
-        ]
-    if child(job, "rules") is not None:
-        return rule_ways(child(job, "rules"), release, reach)
-    return reach
+        refs = refs_of(only)
+        ways = (
+            reach
+            if "branches" in refs
+            else [
+                f"a push to `{r}`"
+                for r in refs
+                if r not in GITLAB_REFS and r != release
+            ]
+        )
+    elif child(job, "rules") is not None:
+        ways = rule_ways(child(job, "rules"), release, reach)
+    else:
+        ways = reach
+    excluded = [f"a push to `{r}`" for r in refs_of(child(job, "except"))]
+    return [w for w in ways if w not in excluded]
+
+
+def refs_of(node: Node | None) -> list[str]:
+    return listed(child(node, "refs")) if child(node, "refs") else listed(node)
+
+
+def inherited(
+    doc: Node, job: Node | None, seen: frozenset[str] = frozenset()
+) -> tuple[Node, bool]:
+    """The job with the keys its local `extends` templates give it; False when a template is not in this file."""
+    merged: Node = {}
+    complete = True
+    for name in listed(child(job, "extends")):
+        template = child(doc, name)
+        if template is None or name in seen:
+            complete = False
+            continue
+        inner, whole = inherited(doc, template, seen | {name})
+        merged.update(inner)
+        complete = complete and whole
+    merged.update(job or {})
+    return merged, complete
 
 
 def gitlab_hits(name: str, doc: Node, release: str) -> list[str]:
     reach = gitlab_reach(doc, release)
     hits: list[str] = []
     for job_id in keys(doc):
-        job = child(doc, job_id)
-        if (
-            job_id in GITLAB_KEYS
-            or job_id.startswith(".")
-            or not production(child(job, "environment"))
-        ):
+        if job_id in GITLAB_KEYS or job_id.startswith("."):
             continue
-        source = job
-        if (
-            child(job, "rules") is None
-            and child(job, "only") is None
-            and child(job, "extends")
-        ):
-            templates = [child(doc, t) for t in listed(child(job, "extends"))]
-            if None in templates:
-                continue
-            source = next(
-                (t for t in templates[::-1] if child(t, "rules") or child(t, "only")),
-                job,
-            )
-        hits += findings(name, job_id, gitlab_ways(source, release, reach), release)
+        job, complete = inherited(doc, child(doc, job_id))
+        if not production(child(job, "environment")):
+            continue
+        if not complete and not {"rules", "only", "except"} & job.keys():
+            continue
+        hits += findings(name, job_id, gitlab_ways(job, release, reach), release)
     return hits
 
 

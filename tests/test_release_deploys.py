@@ -235,6 +235,51 @@ def test_a_needed_job_limits_a_job_only_when_its_skip_skips_the_job(
     assert len(release_hits(released, {WORKFLOW: workflow("    if: always()\n")})) == 1
 
 
+PIPELINE = 'workflow:\n  rules:\n    - if: $CI_COMMIT_BRANCH == "main"\n    - if: $CI_COMMIT_BRANCH == "develop"\n'
+
+
+@pytest.mark.parametrize(
+    ("jobs", "hits"),
+    [
+        (
+            "ship:\n  environment: production\n  rules:\n    - if: $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH\n",
+            1,
+        ),
+        (
+            "ship:\n  environment: production\n  rules:\n"
+            + '    - if: $CI_COMMIT_BRANCH == "develop"\n      when: never\n    - when: on_success\n',
+            0,
+        ),
+        (
+            "ship:\n  environment: production\n  only: [branches]\n  except: [develop]\n",
+            0,
+        ),
+        (
+            ".deploy:\n  environment: production\n"
+            + 'ship:\n  extends: .deploy\n  rules:\n    - if: $CI_COMMIT_BRANCH == "develop"\n',
+            1,
+        ),
+        ('ship:\n  environment:\n    name: production\n    action: "verify"\n', 0),
+    ],
+)
+def test_a_gitlab_job_in_a_main_and_develop_pipeline(
+    released: Path, jobs: str, hits: int
+) -> None:
+    assert len(release_hits(released, {".gitlab-ci.yml": PIPELINE + jobs})) == hits
+
+
+def test_a_pull_request_guard_on_a_needed_job_does_not_hide_a_develop_deploy(
+    released: Path,
+) -> None:
+    text = (
+        "on:\n  push:\n    branches: [main, develop]\n  pull_request:\njobs:\n"
+        "  build:\n    if: github.event_name != 'pull_request'\n"
+        "  ship:\n    needs: build\n    if: github.ref == 'refs/heads/develop'\n"
+        "    environment: production\n"
+    )
+    assert len(release_hits(released, {WORKFLOW: text})) == 1
+
+
 def test_a_condition_the_reader_cannot_see_passes(released: Path) -> None:
     pipeline = (
         "workflow:\n  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n"
