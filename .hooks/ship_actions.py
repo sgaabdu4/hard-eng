@@ -4,6 +4,7 @@ import os
 import plistlib
 import posixpath
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -746,7 +747,7 @@ def require_checkout(
     if branch != pull.head_ref:
         ref = f"refs/heads/{pull.head_ref}"
         held = [w["worktree"] for w in worktrees(root) if w.get("branch") == ref]
-        step = f"cd {held[0]}" if held else f"git switch {pull.head_ref}"
+        step = f"cd {shlex.quote(held[0])}" if held else f"git switch {pull.head_ref}"
         raise ShippingError(f"ship from the {noun} branch: {step}")
     if head != pull.head_sha:
         raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
