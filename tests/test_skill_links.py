@@ -363,13 +363,19 @@ def test_a_project_skill_with_a_dead_link_or_bad_frontmatter_fails_the_full_chec
     root = guided_project(tmp_path)
     mine = (
         FRONT.format("mine") + "\n[guide](../../../docs/guide.md) [gone](missing.md)\n"
+        "[hidden](references/hidden.md#hidden)\n"
     )
     project_skill(root, ".agents/skills", "mine", mine)
+    (root / ".agents/skills/mine/references").mkdir()
+    (root / ".agents/skills/mine/references/hidden.md").write_text(
+        "<!--\n# Hidden\n-->\n"
+    )
     project_skill(root, ".claude/skills", "notes", FRONT.format("other"))
     project_skill(root, ".codex/skills", "bad", "No frontmatter.\n")
     message = full_check_refusal(root)
     assert ".agents/skills/mine/SKILL.md:6 missing.md: missing file" in message
     assert "guide.md" not in message
+    assert "references/hidden.md#hidden: missing section" in message
     assert ".claude/skills/notes: name must match its directory" in message
     assert ".codex/skills/bad: frontmatter must open on line 1 and close" in message
 
@@ -396,12 +402,17 @@ def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None
 def test_a_project_skill_fails_only_for_what_a_host_cannot_load(tmp_path: Path) -> None:
     root = guided_project(tmp_path)
     head = FRONT.format("mine").replace("A skill.", "Make fixtures. # keep it short")
-    links = "[g](/docs/guide.md) [s](references/Setup%20Guide.md)\n"
+    links = (
+        "[g](/docs/guide.md) [s](references/Setup%20Guide.md#setup)\n"
+        "<!-- [old](retired.md) -->\n"
+    )
     chart = "```mermaid\nflowchart LR\n  A[build/report.json] --> B\n```\n"
     project_skill(root, ".agents/skills", "mine", f"{head}\n{links}\n{chart}")
     skill = root / ".agents/skills/mine"
     (skill / "references").mkdir()
-    (skill / "references/Setup Guide.md").write_text("# Setup\n")
+    (skill / "references/Setup Guide.md").write_text("Setup\n-----\n\nSteps.\n")
+    (root / ".agents/skills/templates").mkdir()
+    (root / ".agents/skills/templates/example.md").write_text("[x](missing.md)\n")
     (skill / "references/old.md").write_text("# Old\n")
     (skill / "agents").mkdir()
     (skill / "agents/openai.yaml").write_text("policy: [\n")
