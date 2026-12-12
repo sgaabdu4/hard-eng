@@ -154,7 +154,8 @@ def test_wrong_account_is_refused(
     arguments = {"comment": ["1", str(note)], "check": []}
     project.fake.account = "intruder"
     project.fake.cards = [make_card(1, "#1 Card", "l-todo")]
-    result = project.run(command, *arguments[command])
+    run = project.write if command == "comment" else project.run
+    result = run(command, *arguments[command])
     assert result.code == 1
     assert "another account" in str(result.payload["error"])
     assert project.fake.writes == []
@@ -292,8 +293,8 @@ def test_comment_posts_new_and_blocks_private_data(
     project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
     note, image = tmp_path / "note.txt", picture(tmp_path / "shot.png")
     note.write_text("The fix is live.")
-    first = project.run("comment", "1", str(note), "--image", str(image))
-    second = project.run("comment", "#1", str(note))
+    first = project.write("comment", "1", str(note), "--image", str(image))
+    second = project.write("comment", "#1", str(note))
     assert (first.code, second.code) == (0, 0), first.text + second.text
     assert project.fake.writes[0].path == "/cards/card1/attachments"
     assert project.fake.writes[0].form == {"multipart": "yes"}
@@ -313,7 +314,7 @@ def test_comment_posts_new_and_blocks_private_data(
         "About Project  Zed",
     ):
         note.write_text(private)
-        result = project.run("comment", "1", str(note))
+        result = project.write("comment", "1", str(note))
         assert result.code == 1, private
     note.write_text("Planned for 2026-11-05 10:00 as #12")
     assert project.run("comment", "1", str(note), "--dry-run").code == 0
@@ -345,28 +346,28 @@ def test_testing_move_needs_proof(project: Project, tmp_path: Path) -> None:
     proof = picture(tmp_path / "proof.png")
     note = write_note(tmp_path)
     shows = "The saved total now shows on the list"
-    refused = project.run("move", "5", "testing", "--comment", str(note))
+    refused = project.write("move", "5", "testing", "--comment", str(note))
     assert refused.code == 1
     assert "proof" in str(refused.payload["error"])
-    unnamed = project.run(
+    unnamed = project.write(
         "move", "5", "testing", "--proof", str(proof), "--comment", str(note)
     )
     assert unnamed.code == 1
     assert "--shows" in str(unnamed.payload["error"])
-    uncommented = project.run(
+    uncommented = project.write(
         "move", "5", "testing", "--proof", str(proof), "--shows", shows
     )
     assert uncommented.code == 1
     assert "--comment" in str(uncommented.payload["error"])
     for body in ("Ready to try.", "@ghost please check the total."):
-        untagged = project.run(
+        untagged = project.write(
             "move",
             *("5", "testing", "--proof", str(proof), "--shows", shows),
             *("--comment", str(write_note(tmp_path, body))),
         )
         assert untagged.code == 1, body
         assert "board member" in str(untagged.payload["error"])
-    private = project.run(
+    private = project.write(
         "move",
         *("5", "testing", "--proof", str(proof), "--shows", "Call +44 7700 900123"),
         *("--comment", str(note)),
@@ -379,7 +380,7 @@ def test_testing_move_needs_proof(project: Project, tmp_path: Path) -> None:
     writes = planned.payload["dryRun"]
     assert isinstance(writes, list)
     assert writes[0]["params"] == {"name": shows}
-    moved = project.run(*args, "--comment", str(note))
+    moved = project.write(*args, "--comment", str(note))
     assert moved.code == 0, moved.text
     steps = [(c.method, c.path) for c in project.fake.writes]
     assert steps == [
@@ -403,8 +404,8 @@ def test_testing_move_takes_a_written_check_for_work_with_no_screen(
     project.fake.cards = [make_card(5, "#5 Job", "l-doing")]
     note = write_note(tmp_path)
     check = "Open Orders and tap Export. A file downloads."
-    assert project.run("move", "5", "testing", "--check", check).code == 1
-    private = project.run(
+    assert project.write("move", "5", "testing", "--check", check).code == 1
+    private = project.write(
         "move",
         "5",
         "testing",
@@ -415,7 +416,7 @@ def test_testing_move_takes_a_written_check_for_work_with_no_screen(
     )
     assert private.code == 1
     assert project.fake.writes == []
-    moved = project.run(
+    moved = project.write(
         "move", "5", "testing", "--check", check, "--comment", str(note)
     )
     assert moved.code == 0, moved.text
@@ -426,7 +427,7 @@ def test_testing_move_takes_a_written_check_for_work_with_no_screen(
     assert (
         project.fake.writes[0].form["text"] == f"{note.read_text()}\n\nTo try: {check}"
     )
-    other = project.run("move", "5", "doing", "--check", check)
+    other = project.write("move", "5", "doing", "--check", check)
     assert other.code == 1
 
 
@@ -443,18 +444,18 @@ def test_move_refuses_open_checklist_items(project: Project, tmp_path: Path) -> 
         ["move", "5", "done"],
         ["move", "5", "testing", "--check", "Tap Export.", "--comment", str(note)],
     ):
-        refused = project.run(*argv)
+        refused = project.write(*argv)
         assert refused.code == 1
         assert "Check export" in str(refused.payload["error"])
         assert "Check total" not in str(refused.payload["error"])
     assert project.fake.writes == []
-    assert project.run("move", "5", "doing").code == 0
+    assert project.write("move", "5", "doing").code == 0
     project.fake.checklists = {
         "card5": checklist(
             ("ci1", "Check total", "complete"), ("ci2", "Check export", "complete")
         )
     }
-    assert project.run("move", "5", "done").code == 0
+    assert project.write("move", "5", "done").code == 0
 
 
 def test_tick_marks_one_checklist_item(project: Project) -> None:
@@ -467,11 +468,11 @@ def test_tick_marks_one_checklist_item(project: Project) -> None:
         )
     }
     for argv in (["tick", "5", "check"], ["tick", "5", "nothing like it"]):
-        assert project.run(*argv).code == 1
+        assert project.write(*argv).code == 1
     assert project.fake.writes == []
-    done = project.run("tick", "5", "check total", "--undo")
+    done = project.write("tick", "5", "check total", "--undo")
     assert done.code == 0, done.text
-    exact = project.run("tick", "5", "check export")
+    exact = project.write("tick", "5", "check export")
     assert exact.code == 0, exact.text
     first, second = project.fake.writes
     assert (first.method, first.path) == ("PUT", "/cards/card5/checkItem/ci1")
@@ -490,7 +491,7 @@ def test_member_adds_and_removes_a_person(project: Project) -> None:
         make_card(1, "#1 Card", "l-doing"),
         make_card(2, "#2 Card", "l-doing", idMembers=["m-sam"]),
     ]
-    added = project.run("member", "1", "add", "Sam")
+    added = project.write("member", "1", "add", "Sam")
     assert added.code == 0, added.text
     (post,) = project.fake.writes
     assert (post.method, post.path, post.form) == (
@@ -498,13 +499,13 @@ def test_member_adds_and_removes_a_person(project: Project) -> None:
         "/cards/card1/idMembers",
         {"value": "m-sam"},
     )
-    assert project.run("member", "2", "add", "sam").payload == {"unchanged": True}
-    assert project.run("member", "1", "remove", "sam").payload == {"unchanged": True}
-    assert project.run("member", "2", "remove", "sam").code == 0
+    assert project.write("member", "2", "add", "sam").payload == {"unchanged": True}
+    assert project.write("member", "1", "remove", "sam").payload == {"unchanged": True}
+    assert project.write("member", "2", "remove", "sam").code == 0
     delete = project.fake.writes[-1]
     assert (delete.method, delete.path) == ("DELETE", "/cards/card2/idMembers/m-sam")
     writes = len(project.fake.writes)
-    ghost = project.run("member", "1", "add", "ghost")
+    ghost = project.write("member", "1", "add", "ghost")
     assert ghost.code == 1
     assert "ghost" in str(ghost.payload["error"])
     assert len(project.fake.writes) == writes
@@ -516,7 +517,7 @@ def test_a_comment_never_moves_a_card(project: Project, tmp_path: Path) -> None:
     note.write_text(
         "**Not built yet.**\n\nI am fixing the total. I will tell you when it is live."
     )
-    result = project.run("comment", "1", str(note))
+    result = project.write("comment", "1", str(note))
     assert result.code == 0, result.text
     assert "movedTo" not in result.payload
     assert not [c for c in project.fake.writes if c.method == "PUT"]
@@ -540,7 +541,7 @@ def test_label_upload_and_member_dry_runs_write_nothing(
 
 def test_done_move_clears_needs_labels(project: Project) -> None:
     project.fake.cards = [make_card(5, "#5 Move", "l-testing", idLabels=["lb-sam"])]
-    assert project.run("move", "5", "done").code == 0
+    assert project.write("move", "5", "done").code == 0
     put, delete = project.fake.writes
     assert put.form["idList"] == "l-done"
     assert (delete.method, delete.path) == ("DELETE", "/cards/card5/idLabels/lb-sam")
@@ -555,7 +556,7 @@ def test_a_needs_label_missing_from_the_board_fails_before_any_write(
     note = str(write_note(tmp_path))
     proof = ("--proof", str(picture(tmp_path / "proof.png")), "--shows", "The total")
     move = ("move", "5", "testing", *proof, "--comment", note)
-    refused = project.run(*(move if moving else ("comment", "5", note)))
+    refused = project.write(*(move if moving else ("comment", "5", note)))
     assert refused.code == 1
     assert "Needs Sam" in str(refused.payload["error"])
     assert project.fake.writes == []
@@ -569,14 +570,16 @@ def test_label_upload_and_download_use_the_card_endpoints(
         {"id": "att9", "name": "shot.png", "date": ago(1), "isUpload": True},
         {"id": "att8", "name": "old.png", "date": ago(100), "isUpload": True},
     ]
-    assert project.run("label", "1", "add", "Needs Sam").code == 0
+    assert project.write("label", "1", "add", "Needs Sam").code == 0
     assert project.fake.writes[-1].form == {"value": "lb-sam"}
     project.fake.cards = [make_card(1, "#1 Card", "l-doing", idLabels=["lb-sam"])]
-    assert project.run("label", "1", "add", "Needs Sam").payload == {"unchanged": True}
-    assert project.run("label", "1", "remove", "Needs Sam").code == 0
+    assert project.write("label", "1", "add", "Needs Sam").payload == {
+        "unchanged": True
+    }
+    assert project.write("label", "1", "remove", "Needs Sam").code == 0
     assert project.fake.writes[-1].method == "DELETE"
-    assert project.run("label", "1", "add", "Needs Nobody").code == 1
-    real = project.run("label", "1", "add", "Waiting for real case")
+    assert project.write("label", "1", "add", "Needs Nobody").code == 1
+    real = project.write("label", "1", "add", "Waiting for real case")
     assert real.code == 0, real.text
     create, add = project.fake.writes[-2:]
     assert (create.path, create.form["name"]) == (
@@ -585,12 +588,12 @@ def test_label_upload_and_download_use_the_card_endpoints(
     )
     assert (add.path, add.form) == ("/cards/card1/idLabels", {"value": "lb-new-1"})
     shot = picture(tmp_path / "shot.png")
-    uploaded = project.run("upload", "1", str(shot))
+    uploaded = project.write("upload", "1", str(shot))
     assert uploaded.payload["markdown"] == (
         "![shot.png](https://files.example.test/att-1.png)"
     )
     other = picture(tmp_path / "other.png")
-    both = project.run("upload", "1", str(shot), str(other))
+    both = project.write("upload", "1", str(shot), str(other))
     assert both.payload["markdown"] == (
         "![shot.png](https://files.example.test/att-2.png)\n\n"
         "![other.png](https://files.example.test/att-3.png)"
@@ -643,7 +646,12 @@ def make_note(tmp_path: Path) -> Path:
 def run_and_remember(project: Project, tmp_path: Path) -> None:
     project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
     assert project.run("check").code == 0
-    assert project.run("comment", "1", str(make_note(tmp_path))).code == 0
+    assert (
+        project.run(
+            "comment", "1", str(make_note(tmp_path)), "--run", project.run_id
+        ).code
+        == 0
+    )
     (project.state / "handover.md").write_text("card 1: worker thread t1\n")
     assert project.finish().payload == {"finished": True}
 
@@ -669,7 +677,7 @@ def test_a_second_machine_is_skipped_and_cannot_write(
     assert skipped.payload["heldSince"]
     assert len(project.fake.calls) == calls
     assert not (other.state / "lease").exists()
-    refused = other.run("comment", "1", str(make_note(tmp_path)))
+    refused = other.write("comment", "1", str(make_note(tmp_path)))
     assert refused.code == 1
     assert "claim" in str(refused.payload["error"])
     planned = other.run("comment", "1", str(make_note(tmp_path)), "--dry-run")
@@ -681,7 +689,9 @@ def test_a_second_machine_is_skipped_and_cannot_write(
     fixed = "trello-coordinator <trello-coordinator@invalid>"
     assert who == f"{fixed}|{fixed}"
     assert (
-        enter(monkeypatch, project).run("comment", "1", str(make_note(tmp_path))).code
+        enter(monkeypatch, project)
+        .run("comment", "1", str(make_note(tmp_path)), "--run", project.run_id)
+        .code
         == 0
     )
 
@@ -717,7 +727,7 @@ def test_takeover_moves_the_claim_and_memory(
     old = enter(monkeypatch, project)
     assert old.run("check").payload["heldElsewhere"] is True
     assert not (old.state / "lease").exists()
-    assert old.run("comment", "1", str(make_note(tmp_path))).code == 1
+    assert old.write("comment", "1", str(make_note(tmp_path))).code == 1
     (old.state / "handover.md").write_text("late note\n")
     lost = old.run("finish", "late")
     assert lost.code == 1
@@ -765,12 +775,13 @@ def test_a_lost_local_record_is_rebuilt_from_the_claim(
     project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
     (project.state / "claim-record").unlink()
     note = make_note(tmp_path)
-    assert project.run("comment", "1", str(note)).code == 1
+    assert project.write("comment", "1", str(note)).code == 1
+    assert project.finish().payload == {"finished": True}
     held = claim_commit(project)
     again = project.run("check")
     assert again.code == 0 and "skipped" not in again.payload
     assert claim_commit(project) == held
-    assert project.run("comment", "1", str(note)).code == 0
+    assert project.run("comment", "1", str(note), "--run", project.run_id).code == 0
 
 
 def test_unchanged_memory_pushes_nothing(
@@ -895,7 +906,14 @@ def test_cli_matches_the_reference_contract(mods: Mods) -> None:
         actions = subcommands[name]._actions
         assert len([a for a in actions if not a.option_strings]) == count, name
         options = {s for a in actions for s in a.option_strings if s.startswith("--")}
-        assert options - {"--help", "--dry-run"} == flags, name
+        shared = (
+            {"--help", "--dry-run", "--run"}
+            if name in mods.commands.WRITE_COMMANDS
+            else {"--help"}
+        )
+        if name in mods.commands.WRITE_COMMANDS:
+            assert {"--dry-run", "--run"} <= options, name
+        assert options - shared == flags, name
     assert set(first_cells(parts["`trello.json`"])) == set(mods.config.FIELDS)
     assert tuple(first_cells(parts["`check` report"])) == mods.report.FIELDS
     assert set(mods.report.CHECKS) == set(mods.report.FIELDS)
@@ -936,10 +954,10 @@ def test_archive_links_the_original_and_closes_the_copy(project: Project) -> Non
         make_card(1, "#1 Card", "l-doing"),
         make_card(2, "#1 Card copy", "l-doing", idLabels=["lb-sam"]),
     ]
-    assert project.run("archive", "1", "--into", "sl1").code == 1
-    assert project.run("archive", "sl2", "--into", "sl2").code == 1
+    assert project.write("archive", "1", "--into", "sl1").code == 1
+    assert project.write("archive", "sl2", "--into", "sl2").code == 1
     assert project.fake.writes == []
-    done = project.run("archive", "sl2", "--into", "sl1")
+    done = project.write("archive", "sl2", "--into", "sl1")
     assert done.code == 0, done.text
     post, delete, close = project.fake.writes
     assert post.path == "/cards/card2/actions/comments"

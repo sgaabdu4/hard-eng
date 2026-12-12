@@ -108,10 +108,11 @@ def test_a_testing_comment_keeps_the_tester_label(
     project.fake.cards = [make_card(5, "#5 Job", "l-doing")]
     note = tmp_path / "n.txt"
     note.write_text("**Ready to try.**\n\n@sam the export is live now.")
-    moved = project.run(
+    moved = project.write(
         "move", "5", "testing", "--comment", str(note), "--check", "Tap Export."
     )
     assert moved.code == 0, moved.text
+    project.finish()
     project.fake.cards[0]["idLabels"] = ["lb-sam"]
     report = project.report()
     assert report["labels"] == []

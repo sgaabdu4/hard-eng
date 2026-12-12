@@ -1,13 +1,46 @@
 import re
+import urllib.parse
 from collections.abc import Collection
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta
 
 from .api import Client, TrelloError, redact
-from .config import Config
+from .config import LINK, Config
 from .shapes import Json, Obj, obj, objs, parse_time, text
 
 CARD_FIELDS = (
     "idList,name,due,dueComplete,idLabels,idMembers,shortLink,dateLastActivity"
+)
+ALL_CARD_FIELDS = "name,desc,shortLink,closed,dateLastActivity"
+RECENT_ARCHIVE = timedelta(days=30)
+CARD_NUMBER = re.compile(r"^\s*#(\d+)")
+WORD = re.compile(r"[a-z0-9]+")
+QUESTION_SENTENCE = re.compile(r"(?:[^.!?\n]|\.(?=\S))+\?")
+TRAILING_PUNCT = ".,;:!?)\"'`]"
+STOP_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "has",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "to",
+        "with",
+    }
 )
 PAGE = 1000
 TAG = re.compile(r"(?<![\w@])@(\w+)")
@@ -68,6 +101,112 @@ def fetch_cards(client: Client, board: str) -> list[Obj]:
     return objs(
         client.request("GET", f"/boards/{board}/cards/open", {"fields": CARD_FIELDS})
     )
+
+
+def fetch_all_cards(client: Client, board: str) -> list[Obj]:
+    return objs(
+        client.request("GET", f"/boards/{board}/cards/all", {"fields": ALL_CARD_FIELDS})
+    )
+
+
+def card_ref(card: Obj) -> tuple[str, str]:
+    found = CARD_NUMBER.match(text(card.get("name")))
+    if found:
+        return found.group(1), f"#{found.group(1)}"
+    short = text(card.get("shortLink"))
+    return short, short
+
+
+def source_links(*pieces: str) -> set[str]:
+    found: set[str] = set()
+    for piece in pieces:
+        for raw in LINK.findall(piece):
+            parts = urllib.parse.urlsplit(raw.rstrip(TRAILING_PUNCT))
+            path = parts.path.rstrip("/")
+            if not parts.netloc or (not path and not parts.query):
+                continue
+            found.add(
+                urllib.parse.urlunsplit(
+                    (parts.scheme.lower(), parts.netloc.lower(), path, parts.query, "")
+                )
+            )
+    return found
+
+
+def title_words(title: str) -> frozenset[str]:
+    plain = LINK.sub("", CARD_NUMBER.sub("", title))
+    tokens = WORD.findall(plain.casefold())
+    kept = frozenset(word for word in tokens if word not in STOP_WORDS)
+    return kept or frozenset(tokens)
+
+
+def same_title(first: frozenset[str], second: frozenset[str]) -> bool:
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    shared = len(first & second)
+    return shared >= 2 and shared * 5 >= 3 * len(first | second)
+
+
+def is_duplicate_candidate(card: Obj, now: datetime) -> bool:
+    if not card.get("closed"):
+        return True
+    active = text(card.get("dateLastActivity"))
+    if not active:
+        return False
+    try:
+        return now - parse_time(active) <= RECENT_ARCHIVE
+    except ValueError:
+        return False
+
+
+def matches_card_ref(card: Obj, refs: frozenset[str]) -> bool:
+    if not refs:
+        return False
+    number = CARD_NUMBER.match(text(card.get("name")))
+    return text(card.get("shortLink")) in refs or (
+        number is not None and number.group(1) in refs
+    )
+
+
+def find_duplicate(
+    cards: list[Obj],
+    title: str,
+    details: str,
+    now: datetime,
+    ignored: frozenset[str] = frozenset(),
+) -> Obj | None:
+    wanted_words = title_words(title)
+    wanted_links = source_links(title, details)
+    for card in sorted(cards, key=lambda item: bool(item.get("closed"))):
+        if not is_duplicate_candidate(card, now) or matches_card_ref(card, ignored):
+            continue
+        name, desc = text(card.get("name")), text(card.get("desc"))
+        if (wanted_links and wanted_links & source_links(name, desc)) or same_title(
+            wanted_words, title_words(name)
+        ):
+            return card
+    return None
+
+
+def description_questions(
+    details: str, members: Collection[str], own: str
+) -> list[str]:
+    sentences = QUESTION_SENTENCE.findall(LINK.sub("", details))
+    if not sentences:
+        return []
+    others = sorted(
+        {name.lower() for name in members if name and name.lower() != own.lower()}
+    )
+    return [
+        name
+        for name in others
+        if any(
+            re.search(rf"(?<!\w)@?{re.escape(name)}(?!\w)", sentence, re.IGNORECASE)
+            for sentence in sentences
+        )
+    ]
 
 
 def fetch_names(client: Client, board: str, kind: str, name: str) -> dict[str, str]:

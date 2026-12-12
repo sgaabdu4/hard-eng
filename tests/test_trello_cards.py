@@ -107,11 +107,11 @@ def test_new_refuses_likely_duplicate_unless_overridden_with_reason(
     assert dry.code == 1, dry.text
     want_12 = (
         "card #12 looks the same: comment there, or pass --not-duplicate-of 12 "
-        "with the reason"
+        "with the reason."
     )
     want_13 = (
         "card #13 looks the same: comment there, or pass --not-duplicate-of 13 "
-        "with the reason"
+        "with the reason."
     )
     assert want_12 in str(dry.payload["error"])
 
@@ -144,6 +144,16 @@ def test_new_refuses_likely_duplicate_unless_overridden_with_reason(
 
     for bad in (
         ("new", "todo", "Fix checkout total", "--not-duplicate-of", "12", *run),
+        (
+            "new",
+            "todo",
+            "Fix checkout total",
+            "--not-duplicate-of",
+            "12",
+            "--reason",
+            "   ",
+            *run,
+        ),
         ("new", "todo", "Fix checkout total", "--reason", "Different flow", *run),
         (
             "new",

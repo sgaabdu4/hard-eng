@@ -22,6 +22,7 @@ from trello_fakes import (
     write_lease,
 )
 from trello_fixtures import (
+    load_claim,
     load_health,
     load_mods,
     make_project,
@@ -401,13 +402,29 @@ def test_board_writes_refuse_a_linked_worktree(
         refused = project.run(command, *arguments)
         assert refused.code == 1
         assert WORKER in str(refused.payload["error"]), command
-        assert "runs only in the main checkout" in str(refused.payload["error"])
+        assert "main checkout, live --run id from check" in str(
+            refused.payload["error"]
+        )
     assert project.fake.calls == []
     project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
     for allowed in (("comment", "1", "note.md", "--dry-run"), ("card", "1")):
         assert project.run(*allowed).code == 0, allowed
     monkeypatch.chdir(project.main)
-    assert project.run("comment", "1", "note.md").code == 0
+    assert project.write("comment", "1", "note.md").code == 0
+
+
+def count_calls(
+    monkeypatch: pytest.MonkeyPatch, target: object, name: str
+) -> list[int]:
+    real = getattr(target, name)
+    seen = [0]
+
+    def wrapped(*args: object, **kwargs: object) -> object:
+        seen[0] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, wrapped)
+    return seen
 
 
 def test_check_reports_missing_or_empty_key_files_before_workers_start(
@@ -547,21 +564,26 @@ def test_board_writes_require_a_live_run_id_in_the_main_checkout(
         make_card(1, "#1 Card", "l-doing"),
         make_card(2, "#2 Other", "l-doing"),
     ]
+    remote_calls = count_calls(monkeypatch, load_claim(), "remote_sha")
     assert set(WRITES) == set(project.mods.commands.WRITE_COMMANDS)
     for command, arguments in WRITES.items():
         want = (
             f"{command} runs only in the coordinator's run "
             "(main checkout, live --run id from check); "
-            "a worker reports to the coordinator instead"
+            "a worker reports to the coordinator instead."
         )
         refused = project.run(command, *arguments)
         assert refused.code == 1, command
         assert str(refused.payload["error"]) == want
+    assert project.run("comment", "1", "note.md", "--run", "missing-lease").code == 1
     assert project.fake.calls == []
+    assert remote_calls[0] == 0
 
     assert project.run("check").code == 0
     run_id = project.run_id
+    before_remote = remote_calls[0]
     assert project.run("comment", "1", "note.md", "--run", "wrong-id").code == 1
+    assert remote_calls[0] == before_remote
 
     monkeypatch.chdir(worktree)
     calls = len(project.fake.calls)
@@ -569,6 +591,7 @@ def test_board_writes_require_a_live_run_id_in_the_main_checkout(
     assert in_wt.code == 1
     assert "live --run id from check" in str(in_wt.payload["error"])
     assert len(project.fake.calls) == calls
+    assert remote_calls[0] == before_remote
     for allowed in (
         ("probe",),
         ("card", "1"),
@@ -578,11 +601,17 @@ def test_board_writes_require_a_live_run_id_in_the_main_checkout(
         assert project.run(*allowed).code == 0, allowed
 
     monkeypatch.chdir(project.main)
+    lease_reads = count_calls(monkeypatch, project.mods.state, "live_lease")
     assert project.run("comment", "1", "note.md", "--run", run_id).code == 0
+    assert lease_reads[0] == 1
 
     write_lease(project, run_id, 31)
+    before_remote = remote_calls[0]
     assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
+    assert remote_calls[0] == before_remote
 
     write_lease(project, run_id, 1)
     assert project.finish().payload == {"finished": True}
+    before_remote = remote_calls[0]
     assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
+    assert remote_calls[0] == before_remote
