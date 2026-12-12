@@ -1,6 +1,7 @@
 """Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -25,6 +26,7 @@ def deploy(triggers: str, condition: str = "", environment: str = "production") 
 def released(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
     monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
+    monkeypatch.delenv("GITLAB_CI", raising=False)
     return tmp_path
 
 
@@ -196,6 +198,7 @@ def test_a_gitlab_job_with_no_rules_runs_where_the_pipeline_rules_let_it(
     assert len(release_hits(released, {".gitlab-ci.yml": image_only})) == 1
     trunk = "ship:\n  environment: production\n  only: [trunk]\n"
     assert len(release_hits(released, {".gitlab-ci.yml": trunk})) == 1
+    monkeypatch.setenv("GITLAB_CI", "true")
     monkeypatch.setenv("CI_DEFAULT_BRANCH", "trunk")
     assert release_hits(released, {".gitlab-ci.yml": trunk}) == []
 
@@ -351,6 +354,7 @@ def test_a_staging_only_project_keeps_its_base_branch(released: Path) -> None:
 def test_a_default_branch_named_develop_releases_from_main(
     released: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("GITLAB_CI", "true")
     monkeypatch.setenv("CI_DEFAULT_BRANCH", "develop")
     text = deploy(
         "  push:\n    branches: [main, develop]\n", "github.ref == 'refs/heads/main'"
@@ -413,3 +417,95 @@ def test_a_gitlab_job_reads_the_pipeline_and_its_own_rules(
 def test_an_inline_verify_action_does_not_deploy(released: Path) -> None:
     text = "ship:\n  environment: {name: production, action: verify}\n"
     assert release_hits(released, {".gitlab-ci.yml": text}) == []
+
+
+def test_a_reftable_clone_still_names_its_default_branch(released: Path) -> None:
+    from forge import release_branch
+
+    root = released / "repo"
+    git = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+    subprocess.run([*git, "init", "-q", "--ref-format=reftable", str(root)], check=True)
+    for step in (
+        ["commit", "-q", "--allow-empty", "-m", "start"],
+        ["update-ref", "refs/remotes/origin/trunk", "HEAD"],
+        ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+    ):
+        subprocess.run([*git, "-C", str(root), *step], check=True)
+    assert release_branch(root) == "trunk"
+
+
+def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
+    released: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITLAB_CI", "true")
+    monkeypatch.setenv("CI_DEFAULT_BRANCH", "develop")
+    text = (
+        'workflow:\n  rules:\n    - if: $CI_COMMIT_BRANCH == "main"\n'
+        "    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n"
+        "ship:\n  environment: production\n"
+        "  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n"
+    )
+    assert release_hits(released, {".gitlab-ci.yml": text}) == [
+        ".gitlab-ci.yml: job `ship` deploys to production on a push to `develop`; only a push to `main` may start it"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("triggers", "condition", "where"),
+    [
+        (
+            "  push:\n  pull_request:\n",
+            "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+            [],
+        ),
+        (
+            "  push:\n    branches: [main]\n  pull_request:\n    types: [closed]\n",
+            "github.event_name == 'push' || github.event.pull_request.merged",
+            ["a pull request"],
+        ),
+        (
+            "  push:\n    branches: [main, 'release/**']\n",
+            "github.ref == 'refs/heads/release/stable'",
+            ["a push to `release/stable`"],
+        ),
+    ],
+)
+def test_a_github_condition_is_read_as_github_runs_it(
+    released: Path, triggers: str, condition: str, where: list[str]
+) -> None:
+    assert release_hits(released, {WORKFLOW: deploy(triggers, condition)}) == [
+        f"{WORKFLOW}: job `ship` deploys to production on {way}; only a push to `main` may start it"
+        for way in where
+    ]
+
+
+@pytest.mark.parametrize(
+    ("job", "where"),
+    [
+        ("  only: ['/^main$/']\n", []),
+        (
+            '  rules:\n    - if: $CI_COMMIT_BRANCH == "develop"\n'
+            + "    - if: $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH\n      when: never\n"
+            + "    - when: on_success\n",
+            ["a push to `develop`"],
+        ),
+    ],
+)
+def test_a_gitlab_job_is_read_as_gitlab_runs_it(
+    released: Path, job: str, where: list[str]
+) -> None:
+    text = f"ship:\n  environment: production\n{job}"
+    assert release_hits(released, {".gitlab-ci.yml": text}) == [
+        f".gitlab-ci.yml: job `ship` deploys to production on {way}; only a push to `main` may start it"
+        for way in where
+    ]
+
+
+def test_a_quoted_job_name_keeps_its_colon(released: Path) -> None:
+    text = (
+        '"deploy: production":\n  environment: production\n  only: [develop]\n'
+        '"deploy: staging":\n  environment: staging\n  only: [develop]\n'
+    )
+    assert release_hits(released, {".gitlab-ci.yml": text}) == [
+        ".gitlab-ci.yml: job `deploy: production` deploys to production on a push to `develop`; only a push to `main` may start it"
+    ]

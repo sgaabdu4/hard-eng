@@ -105,10 +105,11 @@ def add_item(
 
 
 def split_key(text: str) -> tuple[str, str]:
-    """A YAML key and its value: the key ends at the first `: ` or a final `:`, so a job named `deploy:production` keeps its name."""
-    if ": " in text:
-        key, _, value = text.partition(": ")
-        return key, value
+    """A YAML key and its value: the key ends at the first `: ` or a final `:` after any quoted name, so jobs named `deploy:production` and `"deploy: production"` keep their names."""
+    start = text.find(text[0], 1) + 1 if text[:1] in ("'", '"') else 0
+    if ": " in text[start:]:
+        cut = text.index(": ", start)
+        return text[:cut], text[cut + 2 :]
     return (text[:-1], "") if text.endswith(":") else (text, "")
 
 
@@ -162,8 +163,12 @@ def production(node: Node | None) -> bool:
 
 def judged(condition: str, release: str) -> list[str] | None:
     """Each other way the condition admits; [] when it limits the job to the release branch; UNREADABLE when it may limit the branch in a way the reader cannot follow; None when it sets no branch limit."""
-    clauses = condition.replace("${{", " ").replace("}}", " ")
-    for joint in ("&&", "||", "(", ")"):
+    text = condition.replace("${{", " ").replace("}}", " ")
+    clauses = "".join(
+        "\n" if c == ")" or c == "(" and not text[i - 1 : i].isidentifier() else c
+        for i, c in enumerate(text)
+    )
+    for joint in ("&&", "||"):
         clauses = clauses.replace(joint, "\n")
     ways: list[str] = []
     limited = unknown = False
@@ -203,7 +208,11 @@ def pushed_branches(triggers: Node | None, release: str) -> list[str]:
         push = child(triggers, "push")
         branches = child(push, "branches")
         if branches is not None:
-            found += [f"a push to `{b}`" for b in listed(branches) if b != release]
+            found += [
+                f"a push to `{b}`"
+                for b in listed(branches)
+                if not release_only(b, release)
+            ]
         elif child(push, "tags") is None or child(push, "branches-ignore") is not None:
             found.append(ANY)
     if {"pull_request", "pull_request_target"} & set(events):
@@ -222,11 +231,46 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
     """The ways that the workflow or pipeline also lets run; a job open to any push runs wherever the pipeline does."""
     if ANY in ways:
         return reach
-    return [w for w in ways if w in reach or (ANY in reach and w.startswith("a push"))]
+    return [
+        w
+        for w in ways
+        if w in reach
+        or w.startswith("a push")
+        and any(r == ANY or overlaps(branch(w), branch(r)) for r in reach)
+    ]
 
 
-def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], list[str]]:
-    """The findings, and the production jobs, of one workflow."""
+def branch(way: str) -> str:
+    return way.removeprefix("a push to `").removesuffix("`")
+
+
+def overlaps(first: str, second: str) -> bool:
+    return matches(first, second) or matches(second, first)
+
+
+def matches(pattern: str, name: str) -> bool:
+    """Whether a branch filter admits the branch: a GitLab `/regex/`, a GitHub glob, or the name itself."""
+    if len(pattern) > 1 and pattern[0] == pattern[-1] == "/":
+        import re
+
+        try:
+            return re.search(pattern[1:-1], name) is not None
+        except re.error:
+            return True
+    if any(c in pattern for c in "*?["):
+        from fnmatch import fnmatchcase
+
+        return fnmatchcase(name, pattern)
+    return pattern == name
+
+
+def release_only(pattern: str, release: str) -> bool:
+    """A filter that admits the release branch and not `develop`, the work branch, counts as the release branch."""
+    return matches(pattern, release) and not matches(pattern, "develop")
+
+
+def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
+    """The findings, and the first production job, of one workflow."""
     reached = pushed_branches(child(doc, "on"), release)
     hits: list[str] = []
     jobs = child(doc, "jobs")
@@ -248,14 +292,15 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], list[str
         ways = all_of(results)
         ways = reach if ways is None else within(ways, reach)
         hits += findings(name, job_id, [w for w in ways if w not in skips], release)
-    return hits, deploying
+    return hits, next(iter(deploying), "")
 
 
 def push_only(conditions: list[str]) -> bool:
-    """A condition that runs the job only on a push, so a pull request never reaches it."""
-    text = " ".join(" ".join(c.replace('"', "'").split()) for c in conditions)
+    """A condition that runs the job only on a push, so a pull request never reaches it; a condition with `||` may admit one."""
+    texts = [" ".join(c.replace('"', "'").split()) for c in conditions]
     return any(
-        form in text
+        form in text and "||" not in text
+        for text in texts
         for form in ("event_name == 'push'", "event_name != 'pull_request'")
     )
 
@@ -289,23 +334,23 @@ def all_of(results: list[list[str] | None]) -> list[str] | None:
 
 
 def rule_ways(rules: Node | None, release: str, open_ways: list[str]) -> list[str]:
-    """The ways a GitLab `rules` list admits, read in order: a `when: never` rule excludes what it names, a rule with no `if` admits the rest."""
+    """The ways a GitLab `rules` list admits, read in order as GitLab does: the first rule that matches decides, so a `when: never` rule closes what it names to the rules after it, and a rule with no `if` decides the rest."""
     ways: list[str] = []
-    excluded: list[str] = []
+    closed: list[str] = []
     for rule in mappings(rules):
         condition = inline(child(rule, "if"))
         found = judged(condition, release) if condition else None
-        if unquoted(inline(child(rule, "when"))) == "never":
-            excluded += [] if found is None or found is UNREADABLE else found
+        never = unquoted(inline(child(rule, "when"))) == "never"
+        if found is UNREADABLE:
             continue
-        if found is None:
-            ways += open_ways
+        if found is None or never and ANY in found:
+            ways += [] if never else [w for w in open_ways if w not in closed]
             break
-        if found is not UNREADABLE:
-            ways += found
-    if ANY in excluded:
-        return []
-    return [w for w in dict.fromkeys(ways) if w not in excluded]
+        if never:
+            closed += found
+        else:
+            ways += [w for w in found if w not in closed]
+    return list(dict.fromkeys(ways))
 
 
 def gitlab_reach(doc: Node, release: str) -> list[str]:
@@ -324,7 +369,7 @@ def gitlab_ways(job: Node | None, release: str, reach: list[str]) -> list[str]:
             else [
                 f"a push to `{r}`"
                 for r in refs
-                if r not in GITLAB_REFS and r != release
+                if r not in GITLAB_REFS and not release_only(r, release)
             ]
         )
     elif child(job, "rules") is not None:
@@ -363,22 +408,22 @@ def inherited(
     return merged, complete
 
 
-def gitlab_hits(name: str, doc: Node, release: str) -> tuple[list[str], list[str]]:
-    """The findings, and the production jobs, of the pipeline."""
+def gitlab_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
+    """The findings, and the first production job, of the pipeline."""
     reach = gitlab_reach(doc, release)
     hits: list[str] = []
-    deploying: list[str] = []
+    first = ""
     for job_id in keys(doc):
         if job_id in GITLAB_KEYS or job_id.startswith("."):
             continue
         job, complete = inherited(doc, child(doc, job_id))
         if not production(child(job, "environment")):
             continue
-        deploying.append(job_id)
+        first = first or job_id
         if not complete and not {"rules", "only", "except"} & job.keys():
             continue
         hits += findings(name, job_id, gitlab_ways(job, release, reach), release)
-    return hits, deploying
+    return hits, first
 
 
 def shipping_base(gates: str) -> str:
@@ -408,15 +453,19 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`."""
     from forge import release_branch
 
-    release = release_branch(root) or "main"
-    release = "main" if release == "develop" else release
+    default = release_branch(root)
+    release = "main" if default in ("", "develop") else default
     hits: list[str] = []
     first = ""
     for name, text in sorted(ci.items()):
         read = gitlab_hits if name == ".gitlab-ci.yml" else github_hits
-        found, deploying = read(name, outline(text), release)
+        if default == "develop":
+            text = text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
+                "github.event.repository.default_branch", "'develop'"
+            )
+        found, job = read(name, outline(text), release)
         hits += found
-        first = first or next((f"{name}: job `{j}`" for j in deploying), "")
+        first = first or (f"{name}: job `{job}`" if job else "")
     if first and shipping_base(gates) == release:
         hits.append(move_steps(first, release))
     return hits
