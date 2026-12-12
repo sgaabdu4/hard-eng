@@ -71,3 +71,38 @@ def test_a_body_that_does_not_open_with_summary_fails() -> None:
         "    ## Summary\n\n",
     ):
         assert any("`## Summary`" in found for found in body_problems(opening + rest))
+
+
+def test_a_local_picture_path_counts_in_a_body_file_not_sent_yet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import look
+    from test_pr_text import _ui_problem
+
+    monkeypatch.setattr(look, "block_problem", lambda *_arguments: None)
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    folder = tmp_path / "pictures"
+    folder.mkdir()
+    for name in ("before.png", "after.png"):
+        (folder / name).write_bytes(b"png")
+    body = folder / "body.md"
+    pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
+    body.write_text(_VALID + pair)
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 0
+    assert "PASS pr-text:" in capsys.readouterr().out
+    (folder / "after.png").unlink()
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 1
+    assert "after.png" in capsys.readouterr().err
+    (tmp_path / "remote").mkdir()
+    problem, _ = _ui_problem(
+        tmp_path / "remote",
+        monkeypatch,
+        _VALID + pair,
+        [{"filename": "src/App.ts", "patch": "+export const a = 2;"}],
+    )
+    assert problem is not None
+    assert problem.startswith("UI changes require distinct Before and After")
