@@ -14,6 +14,7 @@ from trello_fakes import (
     SKILL,
     TOKEN,
     Project,
+    Result,
     ago,
     checklist,
     make_card,
@@ -169,14 +170,111 @@ def test_unresolved_tracker_issues_block_a_healthy_report(
     monkeypatch.setattr(load_health(), "fetch_page", fetch)
     result = project.run("check")
     assert result.code == 0, result.text
-    assert result.payload["unresolvedErrors"] == [
-        {"project": "acme/web", "unresolved": total}
-    ]
+    row = tracker_row(result)
+    assert (row["project"], row["unresolved"], len(listed(row))) == (
+        "acme/web",
+        total,
+        pages[0],
+    )
     assert result.payload["healthy"] is healthy
     assert asked[0] == (
         "https://sentry.example/api/0/projects/acme/web/issues/?query=is%3Aunresolved&limit=100"
     )
     assert "tracker-token" not in result.text
+
+
+def tracker_row(result: Result) -> dict[str, object]:
+    rows = result.payload["unresolvedErrors"]
+    assert isinstance(rows, list) and len(rows) == 1
+    assert isinstance(rows[0], dict)
+    return rows[0]
+
+
+def listed(row: dict[str, object]) -> list[dict[str, object]]:
+    issues = row["issues"]
+    assert isinstance(issues, list)
+    return [issue for issue in issues if isinstance(issue, dict)]
+
+
+REGRESSED = {
+    "id": "4501",
+    "shortId": "WEB-3F",
+    "title": "TypeError: checkout total is undefined",
+    "firstSeen": "2026-11-02T09:00:00Z",
+    "lastSeen": "2026-12-12T08:40:00Z",
+    "count": "65",
+    "substatus": "regressed",
+}
+ONGOING = REGRESSED | {
+    "id": "4502",
+    "shortId": "WEB-3G",
+    "title": "Page stuck loading",
+    "count": "3",
+    "substatus": "ongoing",
+}
+
+
+def serve_issues(
+    project: Project, monkeypatch: pytest.MonkeyPatch, issues: list[dict[str, str]]
+) -> list[str]:
+    project.configure(errorTracker=TRACKER)
+    (project.main / ".env.trello.local").write_text(
+        f"TRELLO_KEY={KEY}\nTRELLO_TOKEN={TOKEN}\nSENTRY_ACCESS_TOKEN=tracker-token\n"
+    )
+    asked: list[str] = []
+
+    def fetch(url: str, _token: str) -> tuple[list[object], str]:
+        asked.append(url)
+        return list[object](issues), ""
+
+    monkeypatch.setattr(load_health(), "fetch_page", fetch)
+    return asked
+
+
+def test_check_lists_each_open_issue_and_whether_it_came_back(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = serve_issues(project, monkeypatch, [REGRESSED, ONGOING])
+    result = project.run("check")
+    assert result.code == 0, result.text
+    assert result.payload["unresolvedErrors"] == [
+        {
+            "project": "acme/web",
+            "unresolved": 2,
+            "issues": [
+                {
+                    "id": "WEB-3F",
+                    "title": "TypeError: checkout total is undefined",
+                    "firstSeen": "2026-11-02T09:00:00Z",
+                    "lastSeen": "2026-12-12T08:40:00Z",
+                    "events": 65,
+                    "cameBack": True,
+                },
+                {
+                    "id": "WEB-3G",
+                    "title": "Page stuck loading",
+                    "firstSeen": "2026-11-02T09:00:00Z",
+                    "lastSeen": "2026-12-12T08:40:00Z",
+                    "events": 3,
+                    "cameBack": False,
+                },
+            ],
+        }
+    ]
+    assert len(asked) == 1
+
+
+def test_an_unchanged_count_still_lists_each_open_issue(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve_issues(project, monkeypatch, [ONGOING])
+    ids: list[list[object]] = []
+    for _ in range(2):
+        result = project.run("check")
+        assert result.code == 0, result.text
+        ids.append([issue["id"] for issue in listed(tracker_row(result))])
+        assert project.run("finish", project.run_id).payload == {"finished": True}
+    assert ids == [["WEB-3G"], ["WEB-3G"]]
 
 
 def test_a_named_tracker_without_its_token_stops_check(project: Project) -> None:
