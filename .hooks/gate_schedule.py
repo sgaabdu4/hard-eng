@@ -260,7 +260,7 @@ def reads_coverage(gate: Gate) -> bool:
 
 
 def needs_coverage(gate: Gate, root: Path, directory: Path) -> bool:
-    """A coverage reader that cannot run without the file the tests gate writes: Dart Decimate, or a Fallow gate whose settings or package script name a coverage file."""
+    """A coverage reader that cannot run without the file the tests gate writes: Dart Decimate, or a Fallow gate that `--static` cannot run as one native command without coverage."""
     if gate.get("report", {}).get("type") == "fallow":
         from fallow_settings import names_coverage
 

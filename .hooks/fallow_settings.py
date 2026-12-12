@@ -110,24 +110,21 @@ def extended_names(config: dict[str, object]) -> list[str]:
 
 
 def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
-    """A Fallow gate that may read a named coverage file, or whose Fallow command cannot be read here."""
+    """A Fallow gate that is not one native Fallow command after `without_coverage`, or whose settings may name a coverage file."""
     found = native_fallow_command(command)
-    invocations = [found] if found else script_fallow(command, directory, 1)
-    if not invocations:
-        return True
-    return any(invocation_coverage(item, root, directory) for item in invocations)
+    return found is None or invocation_coverage(found, root, directory)
 
 
 def without_coverage(gate: Gate, directory: Path) -> Gate:
-    """A Fallow gate without its coverage option: a native command, or the one Fallow command of a Bun package script run through `bun x`. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
+    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the one Fallow command of its package script, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
     words = gate["command"]
     if gate.get("report", {}).get("type") != "fallow":
         return gate
     if not native_fallow_command(words):
-        found = script_fallow(words, directory, 1) if words[:1] == ["bun"] else None
+        found = script_fallow(words, directory, 1)
         if not found or len(found) != 1:
             return gate
-        words = ["bun", "x", *found[0]]
+        words = found[0]
     command: list[str] = []
     skip = False
     for word in words:
