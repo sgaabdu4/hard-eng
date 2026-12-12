@@ -460,9 +460,11 @@ JUDGE = (
     "sys.path.insert(0, sys.argv[1])\n"
     "from pathlib import Path\n"
     "import branch_cache\n"
+    "import plans\n"
     "from change_size import judged_stage\n"
     "branch_cache.passed = lambda key: False\n"
     "branch_cache.remember = lambda key: None\n"
+    "plans._references = lambda root: (f'origin/{sys.argv[3]}', sys.argv[3])\n"
     "try:\n"
     "    judged_stage(Path.cwd(), sys.argv[2], None, quick=False)\n"
     "except ValueError as error:\n"
@@ -487,7 +489,7 @@ def _merged(root: Path, ours: str, theirs: str) -> list[str]:
 
 
 def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
-    """#1221: the base branch's own plan check, with no stored pass, judges the hotfix's checkout from its branch point; a file that the hotfix conflicts with in a trial join is only named, since the join ports it."""
+    """#1221: the base branch's own plan check, with no stored pass and the default branch as the release point, judges the hotfix's checkout from its branch point; a file that the hotfix conflicts with in a trial join is only named, since the join ports it."""
     from ship_actions import snapshot
     from shipping import _fetch_remote_base, git
 
@@ -508,7 +510,7 @@ def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
                 f"{base} holds no Hard Eng plan check, so this hotfix cannot meet its plan rules"
             )
         judged = subprocess.run(
-            [sys.executable, "-c", JUDGE, str(hooks), point],
+            [sys.executable, "-c", JUDGE, str(hooks), point, default],
             cwd=root,
             capture_output=True,
             text=True,
