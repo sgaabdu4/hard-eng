@@ -112,6 +112,21 @@ def root_step() -> str:
     )
 
 
+def read_site(error: BaseException) -> str:
+    """Where a Hard Eng line read bytes as text, so a decode fault names its file read or command."""
+    import traceback
+
+    if not isinstance(error, UnicodeDecodeError):
+        return ""
+    own = Path(__file__).parent
+    frames = traceback.extract_tb(error.__traceback__)
+    site = [frame for frame in frames if Path(frame.filename).parent == own][-1:]
+    return "".join(
+        f"; read at {Path(frame.filename).name}:{frame.lineno}: {frame.line}"
+        for frame in site
+    )
+
+
 def drop_namespace(tool: str, folder: Path, env: dict[str, str]) -> None:
     """Remove the checkout's agent-browser namespace folder once none of its sessions is open. The tool names the folder; one that is not the namespace's own stays."""
 
