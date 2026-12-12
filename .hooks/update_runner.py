@@ -761,7 +761,7 @@ def build_update(root: Path, base: str, repair: bool) -> str:
     if update_blocker(root) is None and revision_at(root, tip) is None:
         return NOT_PUBLISHED
     expected = update_branch_tip(root)
-    if unfinished_update(root, tip, held_elsewhere=False):
+    if unfinished_update(root, tip, own_only=True):
         return (
             f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
             f"`{UPDATE_COMMAND}` before a newer update is prepared."
