@@ -46,11 +46,6 @@ SHARED = (
     "`close --all`, because parallel agents share the tool."
 )
 USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
-PROFILE = (
-    "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
-    "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
-)
 NO_SANDBOX = re.compile(r"(?:^|[\s,])--no-sandbox(?=$|[\s,=])")
 SESSION_NAME = re.compile(r"[\w-]+")
 INPUT_VERBS = frozenset(
@@ -312,37 +307,16 @@ def sandbox_refusal(steps: list[str]) -> str | None:
             "browser: --no-sandbox is refused, because it lets a page reach this "
             "machine and the signed-in session files."
         )
-    if (
-        USERNS_LIMIT.is_file()
-        and USERNS_LIMIT.read_text().strip() == "1"
-        and not profile_current()
-    ):
-        return (
-            "browser: this Linux limits user namespaces through AppArmor, so Chrome "
-            "cannot start its sandbox. Never pass --no-sandbox. Ask the user to run "
-            f"once, as root:\n{root_step()}"
-        )
+    if USERNS_LIMIT.is_file() and USERNS_LIMIT.read_text().strip() == "1":
+        from browser_engine import profile_current, root_step
+
+        if not profile_current():
+            return (
+                "browser: this Linux limits user namespaces through AppArmor, so Chrome "
+                "cannot start its sandbox. Never pass --no-sandbox. Ask the user to run "
+                f"once, as root:\n{root_step()}"
+            )
     return None
-
-
-def profile_current() -> bool:
-    """The AppArmor profile is there and lets the pinned headless shell keep its sandbox."""
-    from browser_engine import LINUX_SHELLS
-
-    try:
-        return LINUX_SHELLS in CHROME_PROFILE.read_text()
-    except OSError:
-        return False
-
-
-def root_step() -> str:
-    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor."""
-    from browser_engine import LINUX_SHELLS
-
-    return (
-        f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
-        f" && sudo apparmor_parser -r {CHROME_PROFILE}"
-    )
 
 
 def refusal(steps: list[str]) -> str | None:

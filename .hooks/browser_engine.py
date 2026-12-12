@@ -1,4 +1,4 @@
-"""The pinned headless shell that every browser step runs on: its path, its checked install, and the removal of old browser copies."""
+"""The pinned headless shell that every browser step runs on: its path, its checked install, its AppArmor sandbox profile, and the removal of old browser copies."""
 
 import hashlib
 import platform
@@ -20,6 +20,11 @@ PLATFORMS = {
     ("linux", "arm64"): "linux-arm64",
 }
 LINUX_SHELLS = f"@{{HOME}}/.agent-browser/browsers/{SHELL}-*/{SHELL}-linux*/{SHELL}"
+CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
+PROFILE = (
+    "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
+    "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
+)
 FETCH = (
     "import shutil, sys, urllib.request\n"
     "with urllib.request.urlopen(sys.argv[1], timeout=60) as reply, open(sys.argv[2], 'wb') as out:\n"
@@ -88,6 +93,22 @@ def install_shell(timeout: float) -> bool:
                     (unpacked / item.filename).chmod(mode)
         unpacked.rename(folder)
     return True
+
+
+def profile_current() -> bool:
+    """The AppArmor profile is there and lets the pinned headless shell keep its sandbox."""
+    try:
+        return LINUX_SHELLS in CHROME_PROFILE.read_text()
+    except OSError:
+        return False
+
+
+def root_step() -> str:
+    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor."""
+    return (
+        f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
+        f" && sudo apparmor_parser -r {CHROME_PROFILE}"
+    )
 
 
 def running_commands() -> list[str] | None:
