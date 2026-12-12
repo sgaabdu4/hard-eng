@@ -444,7 +444,7 @@ VISIBLE_CHANGES = {
     ),
     "dart-button-removal": (
         file_change("app/lib/ui/card.dart", "-  IconButton(onPressed: onDelete),"),
-        {"app/lib/ui/card.dart": "final a = 1;\n"},
+        {"app/lib/ui/card.dart": "Widget card() => const Row();\n"},
     ),
     "lit-template-removal": (
         file_change("src/card.ts", "-<button @click=${this.no}>Decline</button>"),
@@ -452,7 +452,7 @@ VISIBLE_CHANGES = {
     ),
     "dart-string": (
         file_change("app/lib/label.dart", "-  const a = 1;\n+  final a = 'Save';"),
-        {"app/lib/label.dart": "final a = 'Save';\n"},
+        {"app/lib/label.dart": "Widget label() => Text('Save');\n"},
     ),
     "swift-view": (
         file_change("Sources/Card.swift", "-  Text(title)\n+  Text(name)"),
@@ -463,7 +463,9 @@ VISIBLE_CHANGES = {
         NO_FILES,
     ),
 }
+SERVICE = "app/lib/core/services/x_service.dart"
 NONVISUAL_CHANGES = {
+    "dart-log": (file_change(SERVICE, "+log('b');"), {SERVICE: "log('b');\n"}),
     "test-file": (file_change("src/App.test.tsx", "-a\n+b"), NO_FILES),
     "typescript-logic": (
         file_change("src/api.ts", "-const a = 1\n+const a = 2"),

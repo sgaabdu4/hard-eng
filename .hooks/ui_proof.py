@@ -13,17 +13,18 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol, cast
 from urllib.parse import urlparse
 
+from flutter_screens import guideline_problem
 from gate_config import JsonValue
 from native_ui import (
     ASSETS,
     backing_record_is_web,
-    guideline_problem,
+    change_is_visible,
     is_comment_only_patch,
     is_dart_visible,
     is_native,
+    is_swift_visible,
     native_heads,
     retry_native_heads,
-    swift_change_is_visible,
 )
 from plans import _is_test as is_test_path
 from project_files import json_record, keep, keeping, parallel_map
@@ -45,7 +46,6 @@ SURFACE_ROUTES = re.compile(
 ROUTE_TOKEN = re.compile(r"/[^\s,]*")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
-STRING_LITERAL = re.compile(r"""(["'])(?:(?!\1)[^\\\n]|\\.)+\1""")
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
 NOT_APPLICABLE = re.compile(r"N/A — \S")
 UNCHANGED_LINE = re.compile(
@@ -111,17 +111,11 @@ def is_visible(change: Change) -> bool:
     if change.text is None and suffix in {".dart", ".swift"}:
         return suffix == ".swift" or "lib" in path.parts
     if suffix == ".dart":
-        removed = any(
-            line.startswith("-") and not line.startswith("---")
-            for line in change.patch.splitlines()
-        )
-        return "lib" in path.parts and (
-            removed
-            or is_dart_visible(text)
-            or any(STRING_LITERAL.search(line) for line in lines)
+        return "lib" in path.parts and change_is_visible(
+            change.patch, text, is_dart_visible
         )
     if suffix == ".swift":
-        return swift_change_is_visible(change.patch, text)
+        return change_is_visible(change.patch, text, is_swift_visible)
     return suffix in {".js", ".ts"} and any(
         PAGE_WRITE.search(line) or TEMPLATE_MARKUP.search(line) for line in lines
     )
