@@ -28,6 +28,7 @@ TAKING_FILES = frozenset(
         ".hooks/ui_tells.py",
         ".hooks/secret_text.py",
         ".hooks/ui_view.py",
+        ".hooks/ui_faults.py",
     )
 )
 REPORT_FOLDER = "docs/client-report/"

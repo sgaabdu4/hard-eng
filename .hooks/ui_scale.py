@@ -67,7 +67,13 @@ def design_scale(root: Path) -> dict[str, list[float]]:
     except (OSError, yaml.YAMLError):
         data = None
     values = data if isinstance(data, dict) else {}
+    spacing = values.get("spacing")
+    layout = values.get("layout")
+    block = length_px(str(spacing.get("block"))) if isinstance(spacing, dict) else None
+    measure = layout.get("measure") if isinstance(layout, dict) else None
     return {
         "rounded": sorted(scale_lengths(values.get("rounded"))),
-        **spacing_steps(values.get("spacing")),
+        **spacing_steps(spacing),
+        "block": [block] if block else [],
+        "measure": [float(measure)] if isinstance(measure, int) and measure > 0 else [],
     }

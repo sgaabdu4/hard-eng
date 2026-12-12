@@ -1,6 +1,7 @@
 """The view facts of a capture: for each measured element, its box, whether the window and every clipping box show it whole, and what covers its centre."""
 
-_VIEW_JS = r"""const viewPort = { left: 0, top: 0, right: innerWidth, bottom: innerHeight, by: ["", "", "", ""] };
+VIEW_RULES = {"covered-text": "Widths", "clipped-menu": "Widths"}
+_VIEW_JS = r"""const viewPort = { left: 0, top: 0, right: innerWidth, bottom: innerHeight, by: ["", "", "", ""], of: [null, null, null, null] };
 const viewRooms = new Map(), viewInsides = new Map();
 const pageBox = (n) => n === document.body || n === document.documentElement;
 const holdsFixed = (t) => t.transform !== "none" || t.filter !== "none" || t.perspective !== "none" || /paint|layout|strict|content/.test(t.contain) || /transform|filter|perspective/.test(t.willChange);
@@ -24,15 +25,15 @@ const insideOf = (n) => {
     else {
       const b = n.getBoundingClientRect(), left = b.left + n.clientLeft, top = b.top + n.clientTop;
       const own = [left, top, left + n.clientWidth, top + n.clientHeight], keep = [room.left, room.top, room.right, room.bottom];
-      const by = [...room.by], who = name(n);
-      [0, 1, 2, 3].forEach((i) => { if (i % 2 ? cutY : cutX) { const tighter = i < 2 ? own[i] > keep[i] : own[i] < keep[i]; if (tighter) { keep[i] = own[i]; by[i] = who; } } });
-      viewInsides.set(n, { left: keep[0], top: keep[1], right: keep[2], bottom: keep[3], by });
+      const by = [...room.by], of = [...room.of], who = name(n);
+      [0, 1, 2, 3].forEach((i) => { if (i % 2 ? cutY : cutX) { const tighter = i < 2 ? own[i] > keep[i] : own[i] < keep[i]; if (tighter) { keep[i] = own[i]; by[i] = who; of[i] = n; } } });
+      viewInsides.set(n, { left: keep[0], top: keep[1], right: keep[2], bottom: keep[3], by, of });
     }
   }
   return viewInsides.get(n);
 };
 const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas,svg")].filter((el) => shownOf(el) && !el.closest('[aria-hidden="true"]') && !el.closest(CONTROLS) && !el.parentElement.closest("svg"))]);
-const viewCounts = new Map();
+const viewCounts = new Map(), textKinds = new Set(texts);
 const viewItems = [];
 for (const el of document.body.querySelectorAll("*")) {
   if (!viewKinds.has(el)) continue;
@@ -47,10 +48,20 @@ for (const el of document.body.querySelectorAll("*")) {
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
     const hit = document.elementFromPoint(x, y);
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
+    if (cover && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none" && (hit.matches("img,video,canvas,svg") || painted(hit, getComputedStyle(hit)))) found.push({ rule: "covered-text", at: key, by: cover });
   }
   viewItems.push([key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover]);
 }
 const view = { window: [innerWidth, innerHeight], items: viewItems };
+const pinned = (el) => { for (let n = el; n && !pageBox(n); n = n.parentElement) if (getComputedStyle(n).position === "fixed") return true; return false; };
+for (const menu of document.querySelectorAll("[role=menu],[role=listbox],[popover]")) {
+  if (!shownOf(menu) || (menu.matches("[popover]") && !menu.matches(":popover-open"))) continue;
+  const b = menu.getBoundingClientRect(), room = roomOf(menu);
+  if (b.right <= room.left || b.left >= room.right || b.bottom <= room.top || b.top >= room.bottom) continue;
+  const sides = [b.left < room.left - 1, b.top < room.top - 1, b.right > room.right + 1, b.bottom > room.bottom + 1];
+  const side = sides.findIndex((cut, i) => cut && (room.of[i] ? /hidden|clip/.test(getComputedStyle(room.of[i])[i % 2 ? "overflowY" : "overflowX"]) : pinned(menu)));
+  if (side >= 0) found.push({ rule: "clipped-menu", at: name(menu), by: room.by[side] || "the window" });
+}
 """
 
 

@@ -3,9 +3,11 @@
 import json
 
 from ui_alignment import ALIGNMENT_RULES, alignment_script
+from ui_faults import FAULT_RULES, faults_script
 from ui_motion import MOTION_RULES, motion_script
 from ui_spacing import SPACING_RULES, spacing_script
 from ui_sprawl import SPRAWL_RULES, sprawl_script
+from ui_view import VIEW_RULES
 
 GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1, "edge_min": 0.5}
 GEOMETRY_RULES = (
@@ -18,6 +20,8 @@ GEOMETRY_RULES = (
     | ALIGNMENT_RULES
     | MOTION_RULES
     | SPRAWL_RULES
+    | FAULT_RULES
+    | VIEW_RULES
 )
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
@@ -234,7 +238,14 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
     """The geometry rules of a page: the shared element pass, then each rule family."""
     wanted = {
         group: scale.get(group, [])
-        for group in ("spacing", "rounded", "spacing_em", "spacing_unit")
+        for group in (
+            "spacing",
+            "rounded",
+            "spacing_em",
+            "spacing_unit",
+            "block",
+            "measure",
+        )
     }
     return (
         BASE_JS.replace("SCALE_JSON", json.dumps(wanted))
@@ -243,4 +254,5 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
         + alignment_script()
         + motion_script()
         + sprawl_script()
+        + faults_script()
     )
