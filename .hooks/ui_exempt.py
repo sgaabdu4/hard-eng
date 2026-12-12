@@ -42,6 +42,10 @@ EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
 IMAGE_IMPORTS = import_forms(IMAGE_MODULE)
 LOCAL_IMPORTS = import_forms(LOCAL_MODULE)
 ANY_IMPORTS = import_forms(r"[^'\"]+")
+MODULE_SPEC = re.compile(
+    r"(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['\"](?P<module>[^'\"]+)['\"]",
+    re.MULTILINE,
+)
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 USED_NAME = re.compile(r"(?:(?<=\.\.\.)|(?<![\w$.]))[A-Za-z_$][\w$]*")
@@ -138,31 +142,44 @@ def image_code(text: str) -> bool:
     return "ImageResponse" in text and used_import(code_of(text), IMAGE_IMPORTS)
 
 
+def module_stem(name: str) -> str:
+    stem, suffix = posixpath.splitext(name)
+    return (stem if suffix in SCRIPT_SUFFIXES else name).removesuffix("/index")
+
+
 def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
-    """The held scripts that only image code imports, one relative import away, worked out once for each scan; a test that imports one does not count."""
-    images = {
-        name
-        for name, text in texts.items()
-        if name.endswith(SCRIPT_SUFFIXES) and image_code(text)
-    }
+    """The held scripts that only image code imports, one import away, worked out once for each scan. Every import form counts: `import`, `export ... from`, `import()` and `require`, by a relative path or by a `@/` or `~/` alias, which names any held file whose path ends with the rest; a test that imports one does not count."""
+    scripts = [name for name in texts if name.endswith(SCRIPT_SUFFIXES)]
+    images = {name for name in scripts if image_code(texts[name])}
     if not images:
         return frozenset()
     from plans import _is_test
 
+    by_last: dict[str, list[tuple[str, str]]] = {}
+    for name in scripts:
+        stem = module_stem(name)
+        by_last.setdefault(stem.rpartition("/")[2], []).append((stem, name))
     importers: dict[str, set[str]] = {}
-    for name, text in texts.items():
-        if (
-            not name.endswith(SCRIPT_SUFFIXES)
-            or "./" not in text
-            or _is_test(PurePosixPath(name))
-        ):
+    for name in scripts:
+        if _is_test(PurePosixPath(name)):
             continue
-        folder, code = posixpath.dirname(name), code_of(text)
-        for pattern in LOCAL_IMPORTS:
-            for hit in pattern.finditer(code):
-                path = posixpath.normpath(posixpath.join(folder, hit["module"]))
-                for target in texts.keys() & module_files(path):
-                    importers.setdefault(target, set()).add(name)
+        folder = posixpath.dirname(name)
+        for hit in MODULE_SPEC.finditer(code_of(texts[name])):
+            module = hit["module"]
+            if module.startswith("."):
+                path = posixpath.normpath(posixpath.join(folder, module))
+                targets = texts.keys() & module_files(path)
+            elif module.startswith(("@/", "~/")):
+                rest = module_stem(module[2:])
+                targets = {
+                    held
+                    for stem, held in by_last.get(rest.rpartition("/")[2], [])
+                    if stem == rest or stem.endswith(f"/{rest}")
+                }
+            else:
+                continue
+            for target in targets:
+                importers.setdefault(target, set()).add(name)
     return frozenset(
         target
         for target, names in importers.items()
