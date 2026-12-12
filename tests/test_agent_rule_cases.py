@@ -97,8 +97,11 @@ def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
             "runFor(29_999);\n  await page.clock.runFor(1);",
         ),
         GOOD_SPEC.replace("fastForward(30_000)", "fastForward(30 * 1_000)"),
+        GOOD_SPEC.replace(
+            "fastForward(30_000)", "fastForward(30_000 /* idle timeout in ms */)"
+        ),
     ],
-    ids=["goto-timeout", "clock-text", "split-advance", "product"],
+    ids=["goto-timeout", "clock-text", "split-advance", "product", "comment"],
 )
 def test_an_idle_test_that_moves_the_clock_in_another_written_form_passes(
     tmp_path: Path, spec: str
