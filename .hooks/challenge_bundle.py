@@ -197,6 +197,7 @@ def open_bundle(
             "-p",
             "--no-ext-diff",
             "--no-renames",
+            "--no-color",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             SUBMODULES,

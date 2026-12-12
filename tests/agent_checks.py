@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import partial
 from itertools import repeat
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import NamedTuple
 
 from agent_actions import (
@@ -102,7 +102,7 @@ from agent_fixtures import (
     real_run_failures,
     sources_judge,
 )
-from agent_results import quota_blocker, report, run_key, same_runs
+from agent_results import quota_blocker, report, rule_path, run_key, same_runs
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
 
@@ -900,7 +900,7 @@ def execute(
         )
         unread = [
             f"never read {name}"
-            for name in (PurePosixPath(read).as_posix() for read in options.read)
+            for name in map(rule_path, options.read)
             if name not in agent.settings["read"]
         ]
         try:
