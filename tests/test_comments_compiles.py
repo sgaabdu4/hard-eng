@@ -21,6 +21,8 @@ print(comments.scoped_names({"a.py": [(1, "x")]}, {}))
 names = ("PYTHON_OFF", "SCRIPT_OFF", "DART_OFF", "SWIFT_OFF", "RUST_OFF")
 sources = {getattr(getattr(comments, name), "pattern", getattr(comments, name)) for name in names}
 print(len(sources & set(compiled)), "rust_settings" in sys.modules)
+import gate_config, rust_settings, whole_project
+print(sum("cfg_attr" in str(pattern) for pattern in compiled))
 root = Path(sys.argv[2])
 print(comments.pattern_switch_offs(root, "a.py", [(1, sys.argv[3])], "adds"))
 """
@@ -36,7 +38,8 @@ def test_loading_comments_compiles_no_switch_off_pattern(tmp_path: Path) -> None
         text=True,
         check=True,
     )
-    scoped, loaded, found = done.stdout.splitlines()
+    scoped, loaded, rust, found = done.stdout.splitlines()
+    assert rust == "0", "the gate check loads the Rust settings for every gate"
     assert scoped == "['a.py']"
     assert loaded == "0 False"
     assert f"a.py:1 adds '{MARK}'" in found
