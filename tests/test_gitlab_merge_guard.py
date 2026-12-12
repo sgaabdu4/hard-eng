@@ -46,7 +46,7 @@ def test_gitlab_merge_guard_blocks_bypasses_and_allows_recorded_merges(
         "glab ci status",
         "glab api projects/:fullpath/merge_requests/42",
         "glab alias list",
-        "glab mr create --title 'Fix' --description 'Body' --auto-merge=false",
+        "glab mr update 42 --title 'Fix' --auto-merge=false",
     ):
         assert _decision(allowed, repo) is None, allowed
 
