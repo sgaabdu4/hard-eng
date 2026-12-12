@@ -22,7 +22,10 @@ STATIC_PASS = (
 )
 LABEL_FILLER = str.maketrans("", "", "_+/ ")
 NOT_APPLICABLE_PROOF = re.compile(r"\bN/A — \S")
-NOT_APPLICABLE_WORD = re.compile(r"(?i)\bN/A\b")
+NOT_APPLICABLE_ANSWER = re.compile(
+    r"(?i)(?:^\s*(?:[-*+]\s+)?(?:\[[^]\n]*\]\s+)?|(?:[:;|→]|->)\s*)`?\bN/A\b"
+    r"|\bN/A(?=[.!?]?\s*$)"
+)
 TITLE_LINE = re.compile(r"(?m)^# \S.+$")
 DOCUMENT_TITLE = re.compile(r"(?m)^# \S[^\n]*$")
 SURFACE_FIELD = re.compile(r"(?m)^Surface:")
@@ -224,7 +227,7 @@ def _parse_sections(
         for number, line in enumerate(content.splitlines(), 1)
         if any(
             not NOT_APPLICABLE_REASON_SEPARATOR.match(line[marker.end() :])
-            for marker in NOT_APPLICABLE_WORD.finditer(line)
+            for marker in NOT_APPLICABLE_ANSWER.finditer(line)
         )
     ]
     if bare:
