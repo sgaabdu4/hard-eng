@@ -13,7 +13,8 @@ Load in every run, for the schedule check, and to start a worker. Use the sectio
   4. A run that created `timer` or changed its `everyMs` → tell the owner once how often the coordinator now runs.
 - Workers = `delegate_task` with `target.providerInstanceId` = the role's `provider` (none set → the coordinator's own provider) and `target.model` = its `model`, `isolation: "worktree"`, `clientRequestId` `card<N>-r<round>`. Follow-ups = `t3_thread_send` to the worker's thread. Mixed Claude + GPT roles work here.
 - Builder after a planner on the same card = `delegate_task` without `isolation`; the brief names the planner's worktree path from `handover.md` and says to work only there. Start it only after the planner has ended.
-- Stalls = read worker threads; follow each task's own wake-up instead of polling. Cancel = `task_cancel`.
+- Run state = the worker's thread in `t3_thread_list` or `t3_thread_read`, read once in each run; never poll. Run going = `status` `running`, `starting`, `queued` or `preparing`, or an entry in `pendingBackgroundTasks`. `status: interrupted` = no run going, even with an entry listed, as the interrupt can stop that run before its end notice. `running` with no new message or file change for 20 minutes = no run going. `waitingForInput: true` = it waits on a person.
+- Resume = `t3_thread_send` with `mode: "auto"`. A send that returns a `taskId` → record it in `handover.md`. Cancel = `task_cancel` with the newest `taskId`. Fresh worker in the same worktree = as a builder after a planner, above.
 
 ### Another machine holds the claim
 
@@ -51,6 +52,7 @@ Ask with `request_secret`, `delivery: "file"`, one value at a time, key first. T
 - In a session = `/loop <everyMinutes>m Run the trello-coordinator skill.`; it stops when the session closes.
 - Unattended = an OS timer (launchd or cron) runs `claude -p "Run the trello-coordinator skill."` from the repository root; each run is a new session, so workers continue from their handover notes.
 - Workers = subagents with the role's `model` in their own worktree; follow-ups = message the same subagent while the session lives. Claude models only.
+- Run state = none that a new session can read: stalls follow the 20-minute rule in [run](run.md).
 
 - Missing key or token = no popup here: stop and tell the person the list above for each missing value (Key, Token), key first. In each list, the paste in step 4 becomes: save the value alone in its own file outside the repository, do not paste it into the chat, and give the file's path. For each path the person gives: `save-secret TRELLO_KEY <file>` or `save-secret TRELLO_TOKEN <file>`. Once no value is missing: `probe`. After `probe` passes, the person deletes each such file. `save-secret` refuses → tell the person what its message says. Ask for a new file only when that message is about the value or its file.
 
@@ -58,6 +60,7 @@ Ask with `request_secret`, `delivery: "file"`, one value at a time, key first. T
 
 - Schedule = an OS timer runs `codex exec "Run the trello-coordinator skill." < /dev/null` from the repository root; Codex has no built-in schedule.
 - Workers = Codex subagents with the role's model, continued from handover notes across runs. OpenAI models only. Missing key or token = as in Claude Code.
+- Run state = as in Claude Code.
 
 ## Roles + models
 
