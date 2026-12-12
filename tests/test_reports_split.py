@@ -66,3 +66,23 @@ def test_a_base_the_diff_cannot_read_still_prints_every_finding(
     assert shown[0] == "security: app/a.py:1 rule finding 1"
     counted = "security: on lines this change adds: 1; elsewhere: 0"
     assert shown[1:] == ([counted] if base == "0" * 40 else [])
+
+
+def test_a_nested_gate_that_prints_root_paths_counts_its_own_lines(
+    tmp_path: Path,
+) -> None:
+    """jscpd prints paths from the repository root even for a nested package's gate."""
+    from debt_rules import ordered_findings
+
+    root = tmp_path / "repo"
+    init(root)
+    source = root / "shop/src/a.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("x = 1\n")
+    base = commit(root, "base")
+    source.write_text("x = 1\ny = 2\n")
+    lines = ["shop/src/b.py:1-2 copies shop/src/a.py:1-2"]
+    with keeping("references"):
+        KEPT["references"][("freshness base",)] = (root, base)
+        shown = ordered_findings(lines, root / "shop")
+    assert shown[-1] == "on lines this change adds: 1; elsewhere: 0"
