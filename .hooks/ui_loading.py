@@ -30,6 +30,8 @@ SCRIPT_SUFFIXES = (".tsx", ".jsx", ".dart")
 QUICK = re.compile(r"[Ll]oading|[Pp]ending|Suspense|#await|ConnectionState|Skeleton")
 TEXT_QUICK = re.compile(r"[\"'`>]\s*Loading\b|[Ll]oading(?:\.\.\.|…|&hellip;)")
 SKELETON_MARK = re.compile(r"[Ss]keleton|[Ss]himmer|animate-pulse")
+TAG = re.compile(r"<([A-Za-z][\w.-]*)")
+BUSY_WORD = re.compile(r"(?i)spin|progress|loader|loading")
 CONDITION = re.compile(
     r"(?<![\w$.])(!\s*)?(?:[\w$]+\??\.)*[\w$]*(?:Loading|Pending|loading|pending)\b"
     r"(?!\s*\(|\s*[!=]==?\s*(?:null|undefined)\b)"
@@ -318,6 +320,17 @@ def arb_findings(name: str, text: str) -> list[str]:
     ]
 
 
+def placeholder_shapes(body: str) -> bool:
+    """Plain markup tags with no text and no busy mark draw the shapes of the content that will arrive."""
+    tags = TAG.findall(body)
+    return (
+        bool(tags)
+        and all(tag[0].islower() for tag in tags)
+        and not any(text.strip() for text in MARKUP_TEXT.findall(body))
+        and not BUSY_WORD.search(body)
+    )
+
+
 def definitions(name: str, text: str, every: bool) -> list[tuple[int, str]]:
     if name.endswith((".vue", ".svelte")):
         return [(0, PurePosixPath(name).stem)]
@@ -356,7 +369,7 @@ class Parts:
 
     def skeleton(self, body: str, name: str, depth: int = 2) -> bool:
         """A skeleton mark in the branch, or in a part it shows, followed two parts deep."""
-        if SKELETON_MARK.search(body):
+        if SKELETON_MARK.search(body) or placeholder_shapes(body):
             return True
         if not depth:
             return False
