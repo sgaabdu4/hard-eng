@@ -53,3 +53,18 @@ def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
     ):
         assert pr_text_command(root, body_file=str(body), base=shipping_base) == 1
         assert "UI changes require distinct Before and After" in capsys.readouterr().err
+
+
+def test_a_body_that_does_not_open_with_summary_fails() -> None:
+    from pr_text import body_problems
+
+    summary = "## Summary\n\n- One change.\n\n"
+    for opening in (summary, f"\n\n{summary}", "## Summary  \n\n- One change.\n\n"):
+        assert body_problems(opening + _VALID) == []
+    for opening in (
+        "",
+        "# Summary\n\n",
+        "Intro.\n\n" + summary,
+        "## Summary of it\n\n",
+    ):
+        assert any("`## Summary`" in found for found in body_problems(opening + _VALID))
