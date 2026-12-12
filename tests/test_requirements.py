@@ -158,7 +158,7 @@ def test_requirement_tests_name_each_covering_test(tmp_path: Path) -> None:
 
 
 def test_one_part_he_ids_are_checked(tmp_path: Path) -> None:
-    solo = f"## {HE}-SOLO — Solo\n\nOne word rule.\n\nProof: guidance\n"
+    solo = f"## {HE}-SOLO — Solo\n\nOne word rule.\n\n{NO_CHECK}\n\nProof: guidance\n"
     root = proven(
         tmp_path,
         registry=COVERAGE + STYLE + solo,
