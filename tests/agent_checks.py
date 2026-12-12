@@ -2,7 +2,7 @@
 
 Usage: uv run python tests/agent_checks.py [--client codex|claude] [--model M]
     [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare] [--judge]
-    [--feature-map]
+    [--feature-map] [--read FILE]
 
 Each case installs this source (or --source REV) into a disposable Git fixture,
 runs one non-interactive agent session kept apart from the user's own agent
@@ -12,7 +12,10 @@ client's recorded events show (commands, their results and edits). A review
 diagnosis must name the defect and a wrong result the fixture confirms; the rest
 needs judgement, which only --judge supplies: the same client, without tools or
 the fixture, grades against a rubric kept here, after grading two calibration
-reports. Without it such a case is BLOCKED, never PASS.
+reports. Without it such a case is BLOCKED, never PASS. Each run lists the rule
+files that its tool results returned; with --read FILE it fails unless they hold
+that installed file. A case that ran with the same settings on the same clean
+tree is not run again, unless --repeat is above 1.
 
 To compare a skill change, run the same --client, --model, --effort and --case
 with --repeat N twice, once with --source set to the old revision, and compare
@@ -49,6 +52,7 @@ from agent_actions import (
     passed_checks,
     read_reference,
     returned_text,
+    rule_files_read,
     rule_lines,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
@@ -98,6 +102,7 @@ from agent_fixtures import (
     real_run_failures,
     sources_judge,
 )
+from agent_results import quota_blocker, report, run_key, same_runs
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
 
@@ -855,6 +860,7 @@ def execute(
         agent = client.run(root, evidence, options, case.prompt, case.access)
         agent.settings["usage"] = event_usage(evidence / "events.jsonl")
         agent.settings["access"] = case.access
+        agent.settings["read"] = rule_files_read(agent.actions, root)
         (evidence / "actions.json").write_text(
             json.dumps(
                 [
@@ -893,7 +899,11 @@ def execute(
             else None,
         )
         try:
-            failures = case.judge(result)
+            failures = case.judge(result) + [
+                f"never read {name}"
+                for name in options.read
+                if name not in agent.settings["read"]
+            ]
             status = "fail" if failures else "pass"
         except Ungraded as reason:
             status, failures = "blocked", [str(reason)]
@@ -929,6 +939,9 @@ def main() -> int:
         action="store_true",
         help="commit the case's feature map file, for cases that have one",
     )
+    parser.add_argument(
+        "--read", action="append", default=[], help="a rule file each run must read"
+    )
     options = parser.parse_args()
     if options.repeat < 1:
         parser.error("--repeat must be at least 1")
@@ -950,46 +963,30 @@ def main() -> int:
         options.installed = installed_source(stack, options.source)
         tested = git(options.installed, "rev-parse", "HEAD")
         dirty = bool(git(options.installed, "status", "--porcelain"))
-        if ready.blocker is None:
-            with ThreadPoolExecutor(len(cases)) as pool:
-                outcomes = list(
+        key = run_key(options, tested, dirty, (ready.version, client.isolation))
+        names = [case.name for case in cases]
+        same = same_runs(results_root, key, names) if options.repeat == 1 else {}
+        todo = [index for index, (case, _) in enumerate(runs) if case.name not in same]
+        common = SOURCE / git(SOURCE, "rev-parse", "--git-common-dir")
+        blocker = ready.blocker or quota_blocker(common, options.client)
+        if blocker is None:
+            with ThreadPoolExecutor(max(1, min(len(cases), len(todo)))) as pool:
+                fresh = list(
                     pool.map(
                         execute,
-                        [case for case, _ in runs],
+                        [runs[index][0] for index in todo],
                         repeat(client),
                         repeat(options),
-                        folders,
+                        [folders[index] for index in todo],
                     )
                 )
         else:
-            outcomes = [Outcome("blocked", [ready.blocker]) for _ in runs]
-    results = {
-        "tested_commit": tested,
-        "uncommitted_changes": dirty,
-        "source": options.source or "checkout",
-        "bare": options.bare,
-        "feature_map": options.feature_map,
-        "client": {
-            "name": options.client,
-            "version": ready.version,
-            "requested_model": options.model,
-            "requested_effort": options.effort,
-            "isolation": client.isolation,
-            "judge": options.judge,
-        },
-        "runs": [
-            {"case": case.name, "run": n, **outcome._asdict(), "evidence": str(folder)}
-            for (case, n), outcome, folder in zip(runs, outcomes, folders, strict=True)
-        ],
+            fresh = [Outcome("blocked", [blocker]) for _ in todo]
+    done = {
+        index: {**outcome._asdict(), "evidence": str(folders[index])}
+        for index, outcome in zip(todo, fresh, strict=True)
     }
-    output.mkdir(parents=True, exist_ok=True)
-    (output / "results.json").write_text(json.dumps(results, indent=2) + "\n")
-    for (case, n), outcome in zip(runs, outcomes, strict=True):
-        print(
-            f"{outcome.status.upper():8} {case.name} #{n}  {'; '.join(outcome.reasons)}"
-        )
-    print(f"Results: {output / 'results.json'}")
-    return 0 if all(outcome.status == "pass" for outcome in outcomes) else 1
+    return report(output, key, [(case.name, n) for case, n in runs], done, same)
 
 
 if __name__ == "__main__":
