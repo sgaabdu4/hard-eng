@@ -13,7 +13,9 @@ from urllib.parse import urlparse
 if TYPE_CHECKING:
     from ui_proof import Change, Described
 
-BEFORE_AFTER_LABEL = re.compile(r"(?m)^\s*(?:Before|After):")
+BEFORE_AFTER_LABEL = re.compile(
+    r"(?m)^[ \t]*(?:Before|After):[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*)?(?:!?\[|https?://)"
+)
 UI_APPEARANCE_UNCHANGED = re.compile(
     r"^UI appearance: unchanged(?:[ \t]*—[ \t]*(.*))?$", re.MULTILINE
 )
