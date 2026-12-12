@@ -129,14 +129,12 @@ def gitlab_local_stack_job(
     from gitlab_ci import GITLAB_CI_FILE, mise_lines
     from tool_setup import TOOL_VERSIONS
 
-    if SCRIPT not in changes and not (root / SCRIPT).is_file():
-        return ""
-    if not local_stack_backends(root):
-        return ""
-    wanted, suite = _job_wanted(root, changes, GITLAB_CI_FILE)
+    wanted, suite = False, None
+    if (SCRIPT in changes or (root / SCRIPT).is_file()) and local_stack_backends(root):
+        wanted, suite = _job_wanted(root, changes, GITLAB_CI_FILE)
+    _require_job(config, wanted)
     if not wanted:
         return ""
-    _require_job(config)
     tools = [*BOOTSTRAP_TOOLS, f"bun@{TOOL_VERSIONS['bun']}", *_flutter(suite)]
     setup = mise_lines()
     run = [
@@ -226,11 +224,13 @@ def _job_wanted(
     return True, suite
 
 
-def _require_job(config: GateConfig) -> None:
+def _require_job(config: GateConfig, needed: bool = True) -> None:
     shipping = config.get("shipping")
     checks = shipping.get("checks") if isinstance(shipping, dict) else None
-    if isinstance(checks, list) and JOB not in checks:
+    if isinstance(checks, list) and needed and JOB not in checks:
         checks.append(JOB)
+    elif isinstance(checks, list) and not needed and JOB in checks:
+        checks.remove(JOB)
 
 
 def project_files(root: Path) -> tuple[list[str], dict[str, str]]:
