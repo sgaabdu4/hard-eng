@@ -100,8 +100,19 @@ def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
         GOOD_SPEC.replace(
             "fastForward(30_000)", "fastForward(30_000 /* idle timeout in ms */)"
         ),
+        GOOD_SPEC.replace(
+            "fastForward(30_000)",
+            "fastForward(\n    30_000, // idle timeout in ms\n  )",
+        ),
     ],
-    ids=["goto-timeout", "clock-text", "split-advance", "product", "comment"],
+    ids=[
+        "goto-timeout",
+        "clock-text",
+        "split-advance",
+        "product",
+        "comment",
+        "line-comment",
+    ],
 )
 def test_an_idle_test_that_moves_the_clock_in_another_written_form_passes(
     tmp_path: Path, spec: str
