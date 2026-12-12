@@ -32,6 +32,8 @@ USAGE = (
     "and a measured record for each image. "
     "browser measure --session S --name NAME [--ring SELECTOR]: the same for the open "
     "session's page at its current width. "
+    "browser drag --session S --name NAME --item SELECTOR --to SELECTOR: drag the item to the "
+    "target with real mouse steps and judge every frame against the drag rows of ux.md. "
     "browser signin <role> --session S: save a session file for a role of hard-eng.gates.json. "
     "Every step needs its own --session; close --all is refused."
 )
@@ -783,6 +785,43 @@ def measure(root: Path, argv: list[str]) -> int:
     return 0
 
 
+def drag(root: Path, argv: list[str]) -> int:
+    """Drag one item of the open page to another with real mouse steps, and judge every frame of it."""
+    from ui_drag_probe import READ_JS, drag_faults, log_script, path
+
+    parser = argparse.ArgumentParser(prog="hard-eng.py browser drag")
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--item", required=True)
+    parser.add_argument("--to", required=True)
+    args = parser.parse_args(argv)
+    tool, folder = ensure_tool(), output_folder(root)
+    limit_sessions(tool, folder, args.session)
+    session = args.session
+
+    def step(*arguments: str) -> str:
+        return require(run_tool(tool, folder, session, *arguments))
+
+    reply = json.loads(json.loads(step("eval", log_script(args.item, args.to))))
+    if "missing" in reply:
+        raise ValueError(f"no element on the open page matches {reply['missing']}")
+    start = [str(round(value)) for value in reply["from"]]
+    step("mouse", "move", *start)
+    step("mouse", "down")
+    for x, y in path(reply["from"], reply["to"]):
+        step("mouse", "move", str(x), str(y))
+    step("mouse", "up")
+    step("wait", "800")
+    log = json.loads(json.loads(step("eval", READ_JS)))
+    faults = drag_faults(log)
+    record = folder / f"{args.name}-drag.json"
+    record.write_text(json.dumps({"faults": faults, "start": log["start"]}, indent=2))
+    print(record)
+    for fault in faults:
+        print(f"drag: {fault}", file=sys.stderr)
+    return 1 if faults else 0
+
+
 def environment_value(name: str, env_file: Path | None) -> str:
     if name in os.environ:
         return os.environ[name]
@@ -853,6 +892,8 @@ def dispatch(root: Path, argv: list[str]) -> int:
         return signin(root, argv[1:])
     if argv[:1] == ["measure"]:
         return measure(root, argv[1:])
+    if argv[:1] == ["drag"]:
+        return drag(root, argv[1:])
     if reason := refusal(argv):
         print(reason, file=sys.stderr)
         return 2
