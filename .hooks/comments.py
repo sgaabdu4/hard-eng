@@ -257,6 +257,13 @@ RUST_OFF = (
     r"#\s*!?\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*ignore\b"
     r"|\brustfmt\s*::\s*skip\b"
 )
+SWITCH_OFF_FORMS = {
+    **dict.fromkeys(JAVASCRIPT, SCRIPT_OFF),
+    **dict.fromkeys((".swift", ".xcscheme", ".xctestplan"), SWIFT_OFF),
+    ".py": PYTHON_OFF,
+    ".dart": DART_OFF,
+    ".rs": RUST_OFF,
+}
 TEST_OFF = {
     ".dart": r"\b(skip|solo):(?=\s*(?!false\b)\S)",
     **dict.fromkeys(JAVASCRIPT, r"\bskip:\s*(true\b|['\"`])|\bonly:\s*true\b"),
@@ -365,9 +372,7 @@ def marks_in_file(
 
 
 def switch_off_form(name: str) -> str | None:
-    forms = {**dict.fromkeys(JAVASCRIPT, SCRIPT_OFF), ".py": PYTHON_OFF}
-    forms |= dict.fromkeys((".swift", ".xcscheme", ".xctestplan"), SWIFT_OFF)
-    return {**forms, ".dart": DART_OFF, ".rs": RUST_OFF}.get(Path(name).suffix)
+    return SWITCH_OFF_FORMS.get(Path(name).suffix)
 
 
 def pattern_switch_offs(
