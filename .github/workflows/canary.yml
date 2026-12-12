@@ -99,7 +99,7 @@ jobs:
           git config --global user.name "Hard Eng canary"
           git config --global user.email "canary@users.noreply.github.com"
           git config --global init.defaultBranch main
-          package="@jdxcode/mise-$(uname -s | tr '[:upper:]' '[:lower:]')-$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')@2026.12.3"
+          package="@jdxcode/mise-$(uname -s | tr '[:upper:]' '[:lower:]')-$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')@2026.12.6"
           tools=(uv@0.13.13 python@3.12)
           if [ "$TARGET" = scaffold-flutter ]; then tools+=(flutter@latest); fi
           bun x --package="$package" mise --no-config install "${tools[@]}" &&
