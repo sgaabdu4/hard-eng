@@ -211,8 +211,16 @@ def test_text_touching_the_page_edge(
             f'<input aria-label=Name class=r><button class=r>Save</button><span class=r>New</span><img alt=Logo class=r src="{PICTURE}" width=40 height=40>',
             0,
         ),
+        (
+            "<div style='pointer-events:none'><div class=card><h3>Plan</h3><p>Pro plan</p></div></div>",
+            0,
+        ),
     ],
-    ids=["a-card-in-a-card", "controls-a-chip-and-a-picture-in-a-card"],
+    ids=[
+        "a-card-in-a-card",
+        "controls-a-chip-and-a-picture-in-a-card",
+        "a-card-in-a-preview-that-takes-no-pointer",
+    ],
 )
 def test_a_card_inside_a_card(
     tmp_path: Path, site: str, browser: ModuleType, inner: str, count: int
