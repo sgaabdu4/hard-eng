@@ -94,3 +94,26 @@ def test_a_gitlab_upload_job_is_named_at_its_own_key(above: str) -> None:
         "  artifacts:\n    when: on_failure\n    paths:\n      - test-results/\n"
     )
     assert lines_of(secret_upload_hits(".gitlab-ci.yml", text)) == [7]
+
+
+def test_a_folded_mise_step_is_named_at_its_own_line() -> None:
+    """#954 review: a folded run that spells the command over two lines is named at its own step, not at a later step that holds the text."""
+    text = (
+        "on: push\njobs:\n"
+        + JOB.format(name="first")
+        + "      - run: >-\n          mise\n          install\n"
+        + JOB.format(name="second")
+        + "      - run: mise install\n"
+        + TOKEN
+    )
+    assert lines_of(mise_token_hits(".github/workflows/ci.yml", text)) == [6]
+
+
+def test_a_gitlab_job_key_with_an_anchor_is_named_at_its_key() -> None:
+    text = (
+        "stages:\n  - test\n"
+        "e2e: &browser_tests\n  stage: test\n  script:\n    - npx playwright test\n"
+        "    - ./scripts/sign-in.sh $ADMIN_PASSWORD\n"
+        "  artifacts:\n    when: on_failure\n    paths:\n      - test-results/\n"
+    )
+    assert lines_of(secret_upload_hits(".gitlab-ci.yml", text)) == [3]
