@@ -19,6 +19,11 @@
 - A frame, `object` or `embed` that the command cannot read, such as a frame from another site, becomes a grey box of the same size. If one still shows when the screenshot is taken, for example because it loaded late, the capture deletes all its images, prints no paths and fails. Do not take a plain `screenshot` instead: capture a page or state without that frame, or report the gap.
 - Hiding is a pattern match over page text. It misses names and other personal data, and text in closed shadow roots, canvas, images and video. Look at each image, and use fake data before you share it.
 
+## Drag
+
+- `browser drag --session S --name NAME --item SELECTOR --to SELECTOR` drags the item to the target in the open session with real mouse steps. It logs every frame and writes `.hard-eng/browser/<name>-drag.json`. It fails when the list does not overflow the screen, the item is taller than a quarter of the screen, a media item spans more than half the list width, the page scrolls while the pointer is away from the edge, the header or title moves or is covered, the item leaves the pointer by more than 8 px, no frame shows siblings making room or a drop marker, or the drop jumps with no animation. Under `set media light reduced-motion` the drop must not animate. Run it for each drag journey, on realistic data, also on the deployed test site.
+- Limits: it drives no touch drag or swipe (the tool has no touch move), no Escape cancel, and no auto-scroll speed check. Record the drag on a phone or with the test runner's video for those.
+
 ## Sign in
 
 - `browser signin <role> --session S` saves a sign-in to `.hard-eng/browser/state/<role>.json` and prints that path. Pass the printed path to `capture --state`, or to `--state` on the first plain step of a session.
