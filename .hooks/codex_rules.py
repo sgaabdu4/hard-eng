@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agent_hooks import CODEX_RULES_FILE
+from command_guard import BLANKET_ADDS
 
 WRAPPERS = ("env", "command", "xargs", "exec")
 HOMES = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
@@ -66,7 +67,7 @@ def rules(root: Path) -> str:
     )
     stages: list[list[str | list[str]]] = [
         [*lead, *tail]
-        for tail in (["add", ["-A", "--all", "."]], ["commit", ["-a", "-am"]])
+        for tail in (["add", list(BLANKET_ADDS)], ["commit", ["-a", "-am", "--all"]])
         for lead in ([gits], [list(WRAPPERS), gits])
     ]
     text += forbidden(stages, STAGE_STEP)

@@ -362,7 +362,7 @@ LEADS = frozenset(
     + ("if", "then", "else", "elif", "do", "while", "until")
 )
 KILLERS = frozenset(("pkill", "killall"))
-BLANKET_ADDS = frozenset(("-A", "--all", "."))
+BLANKET_ADDS = ("-A", "--all", ".", "./", "-u", "--update")
 VALUE_FLAGS = frozenset(("-m", "-F", "-c", "-C", "-t", "--message", "--file"))
 FIELD_FLAGS = frozenset(("-f", "-F", "--field", "--raw-field"))
 
@@ -378,21 +378,30 @@ def lead_word(words: list[str]) -> str:
 
 
 def blanket(words: list[str]) -> bool:
-    """Whether a `git add` stages everything or a `git commit` stages every tracked change with `-a`."""
+    """Whether a `git add` stages everything or a `git commit` stages every tracked change with `-a` or `--all`."""
     if "add" in words:
         tail = words[words.index("add") + 1 :]
-        return any(w in BLANKET_ADDS or short_flag(w, "A") for w in tail)
+        return any(w in BLANKET_ADDS or short_flag(w, "Au") for w in tail)
     if "commit" not in words:
         return False
     tail = words[words.index("commit") + 1 :]
     return any(
-        short_flag(w, "a") and (at == 0 or tail[at - 1] not in VALUE_FLAGS)
+        (w == "--all" or short_flag(w, "a"))
+        and (at == 0 or tail[at - 1] not in VALUE_FLAGS)
         for at, w in enumerate(tail)
     )
 
 
-def short_flag(word: str, letter: str) -> bool:
-    return word[:1] == "-" and word[1:2] != "-" and letter in word
+def short_flag(word: str, letters: str) -> bool:
+    """Whether a cluster of short flags holds one of `letters` before a flag whose value is attached."""
+    if word[:1] != "-" or word[1:2] == "-":
+        return False
+    for letter in word[1:]:
+        if letter in letters:
+            return True
+        if letter in "mFCct":
+            return False
+    return False
 
 
 def inline_body(words: list[str]) -> bool:
@@ -414,7 +423,7 @@ def inline_body(words: list[str]) -> bool:
 def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | None:
     """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell."""
     kills = "pkill" in bare or "killall" in bare or "pgrep" in bare
-    stages = "git" in bare and ("-a" in bare or "--all" in bare or " ." in bare)
+    stages = "git" in bare and ("add" in bare or "-a" in bare or "--all" in bare)
     comments = "gh" in bare and "comment" in bare and ("body" in bare or " -b" in bare)
     if not (kills or stages or comments):
         return None
