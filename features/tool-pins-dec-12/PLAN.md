@@ -28,11 +28,11 @@ Decision: appwrite-cli moves to 29.0.0 with no hold. Its only breaking change is
 
 ## Acceptance + steps
 
-- [x] Logic: no pinned tool trails its newest stable release without a hold → `python3 .hooks/hard-eng.py tool-pins` prints `No pinned tool trails its newest stable release without a hold (31 checked)` and exits 0.
+- [x] Logic: no pinned tool trails its newest stable release without a hold → N/A — the result depends on the live release lists, so no test can hold it; `python3 .hooks/hard-eng.py tool-pins` prints `No pinned tool trails its newest stable release without a hold (31 checked)` and exits 0.
 - [x] Logic: Semgrep 1.189.0 is held and the pin stays at 1.187.0 → `tests/test_tool_pins.py::test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug` passes with the 1.189.0 hold and fails after 2026-12-26.
 - [x] Logic: the hot-path scan keeps every expected finding → `tests/test_hot_paths_reviewer_inputs.py::test_exact_reported_inputs_keep_all_expected_findings` (unchanged pin; fails 8 of 8 at 1.189.0).
 - [x] Regression: setup moves the generated MCP server pin of an existing Appwrite start script to the pin table → `tests/test_local_stack_setup.py::test_setup_moves_the_generated_mcp_server_pin_of_an_existing_appwrite_script` (fails before the fix in `.hooks/local_stack_setup.py`).
-- [x] Logic: the env-config reference names the version that setup writes → `tests/test_skill_links.py` passes.
+- [x] Logic: the env-config reference names the version that setup writes → N/A — no test reads that version line; the reference still loads within its size → `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit`.
 
 ## Baseline + execution
 
