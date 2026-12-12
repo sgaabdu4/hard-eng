@@ -273,6 +273,29 @@ def test_near_misses_and_a_recorded_merge_stay_allowed(
     assert not denied(hook(bash(repo, command)))
 
 
+@pytest.mark.parametrize("number", ["12", "https://github.com/o/r/pull/12"])
+def test_turning_auto_merge_off_passes_with_no_ship_record(
+    repo: Path, number: str
+) -> None:
+    assert not denied(hook(bash(repo, f"gh pr merge {number} --disable-auto")))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge 12 --disable-auto --rebase",
+        "gh pr merge 12 --disable-auto --auto",
+        "gh pr merge 12 --disable-auto --admin",
+        "gh pr merge 12 13 --disable-auto",
+        "gh pr merge 12 --disable-auto && gh pr merge 12 --rebase",
+    ],
+)
+def test_auto_merge_off_beside_a_merge_word_stays_refused(
+    repo: Path, command: str
+) -> None:
+    assert denied(hook(bash(repo, command)))
+
+
 @pytest.mark.parametrize(
     "command",
     [
