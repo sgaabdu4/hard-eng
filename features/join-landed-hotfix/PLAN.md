@@ -46,6 +46,7 @@ Execution: one builder on `fix/join-landed-hotfix` from origin/develop in its ow
 - A hotfix plan that lands on the default branch and is then edited on a task branch counts as landed, so the edit is the follow-up's work, as it already is once develop holds the plan. Recovery: revert the commit.
 
 Review declined: .hooks/branch_cache.py:44 .hooks/change_size.py:875 .hooks/process_group.py:429 the cached full-check pass does not hold the default branch tip, so a rollback that removes a landed hotfix plan from the default branch can reuse an old pass :: a rollback of a landed hotfix plan on the default branch while a join is open is rare, and the join PR's CI runs every check again on its own checkout.
+Review declined: .hooks/plan_hotfix.py:148 a join with two landed hotfix plans looks up the default branch once per plan :: each lookup is one `git symbolic-ref` call, made only for a changed Hotfix plan that the branch point lacks, so only in a join's plan check; a join carries few hotfixes, and a shared cache would add stored state for a few milliseconds.
 
 ## ux_reference
 
