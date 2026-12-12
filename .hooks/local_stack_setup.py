@@ -577,7 +577,7 @@ def cli_version(root: Path, backend: str) -> str:
 
 
 def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
-    """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI pin to its owner."""
+    """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI and MCP server pins to their owners."""
     import sys
 
     backends = local_stack_backends(root)
@@ -591,6 +591,13 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
             home = r'HOME="\$PWD/\.local-stack" ' if backend == "Appwrite" else ""
             wrapper = rf'(?m)^({backend.lower()}\(\) \{{ {home}bun x {package}@){EXACT}( "\$@"; \}})$'
             new = re.sub(wrapper, rf"\g<1>{cli_version(root, backend)}\g<2>", new)
+        if "Appwrite" in backends:
+            from tool_setup import TOOL_VERSIONS
+
+            server = TOOL_VERSIONS["mcp-server-appwrite"]
+            new = re.sub(
+                rf"(?m)( exec uvx mcp-server-appwrite@){EXACT}$", rf"\g<1>{server}", new
+            )
         if new != old:
             changes[SCRIPT] = new
         return
