@@ -21,7 +21,8 @@ ENV_CONFIG_HEADER = (
 ENV_NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 SCHEMA_SUFFIX = ".schema.json"
 DEPLOYS = " deploys to the "
-HOSTED_ENVS = ("production", "staging")
+HOSTED_ENVS = frozenset({"production", "staging"})
+GITLAB_GLOBALS = frozenset({"default", "include", "stages", "variables", "workflow"})
 SENTRY_STEPS = ".agents/skills/he/references/env-config.md#sentry-project"
 
 
@@ -310,7 +311,7 @@ def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
     deployed: dict[str, str] = {}
     for name, text in sorted(texts.items()):
         gitlab = name == ".gitlab-ci.yml"
-        if not gitlab and name.rpartition("/")[0] != ".github/workflows":
+        if not gitlab and not PurePosixPath(name).match(".github/workflows/*.y*ml"):
             continue
         inside, job, pending = gitlab, "", False
         jobs_at, keys_at = 0 if gitlab else -1, -1
@@ -320,16 +321,16 @@ def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
             if not key or key.startswith("#"):
                 continue
             if depth == 0 and not gitlab:
-                inside, jobs_at = key == "jobs", -1
+                inside, jobs_at, job = key == "jobs", -1, ""
             elif inside and depth == (jobs_at := depth if jobs_at < 0 else jobs_at):
-                job, keys_at, pending = key, -1, False
-            elif inside and depth == (keys_at := depth if keys_at < 0 else keys_at):
+                job, keys_at, pending = "" if key in GITLAB_GLOBALS else key, -1, False
+            elif job and depth == (keys_at := depth if keys_at < 0 else keys_at):
                 pending = key == "environment" and not value.strip()
                 found = value if key == "environment" else ""
-            elif pending and key == "name":
+            elif job and pending and key == "name":
                 found = value
             words = "".join(c if c.isalpha() else " " for c in found.lower()).split()
-            for env in set(HOSTED_ENVS).intersection(words):
+            for env in HOSTED_ENVS.intersection(words):
                 deployed.setdefault(env, f"{name}: job `{job}`")
     return deployed
 
