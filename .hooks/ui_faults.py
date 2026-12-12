@@ -61,12 +61,19 @@ for (const row of els) {
   if (above >= below - 0.5 || (block !== undefined && below < block - 0.5)) report({ rule: "action-row-gap", at: gist(row), above: px1(above), below: px1(below), block: block ?? null });
 }
 const GROUPS = CONTROLS + ",[role=group],[role=radiogroup],[role=toolbar],[role=tablist],[role=menu],[role=menubar],[role=listbox]";
-const hard = (el) => box.has(el) || el.matches(CONTROLS + ",img,svg,video,canvas,hr");
+const drawsSide = (el, side) => {
+  const s = info.get(el).s, w = parseFloat(s[`border${side}Width`]) || 0;
+  return s.boxShadow !== "none" || /gradient/.test(s.backgroundImage) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && opaque(s.backgroundColor)) || (w >= 1 && s[`border${side}Style`] !== "none" && opaque(s[`border${side}Color`]));
+};
+const hard = (el, side) => el.matches(CONTROLS + ",img,svg,video,canvas,hr") || (box.has(el) && drawsSide(el, side));
 const inkEdge = (el, bottom) => {
   let edge = null;
+  const side = bottom ? "Bottom" : "Top";
   for (const n of [el, ...el.querySelectorAll("*")]) {
-    if (!info.has(n) || !(hard(n) || hasText(n)) || n.closest("svg") !== null && n.tagName !== "svg") continue;
-    const v = bottom ? info.get(n).b.bottom : info.get(n).b.top, firm = hard(n);
+    if (!info.has(n) || preview(n) || (n.closest("svg") !== null && n.tagName !== "svg")) continue;
+    const firm = hard(n, side);
+    if (!firm && !hasText(n)) continue;
+    const v = bottom ? info.get(n).b.bottom : info.get(n).b.top;
     if (!edge || (bottom ? v > edge.v + 0.5 : v < edge.v - 0.5) || (Math.abs(v - edge.v) <= 0.5 && firm && !edge.firm)) edge = { v, firm, el: n };
   }
   return edge;
