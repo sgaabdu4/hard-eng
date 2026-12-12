@@ -80,6 +80,7 @@ Decision: the reference branch's agent judge case is not ported: its plan states
 - [x] Logic: A base on a remote not named origin is found → `tests/test_production_forms.py::test_a_base_on_a_remote_not_named_origin_is_found`
 - [x] Logic: An untracked component file is unmerged code → `tests/test_production_forms.py::test_an_untracked_component_file_is_unmerged_code`
 - [x] Logic: A branch on another remote is not the base when origin exists → `tests/test_production_forms.py::test_a_branch_on_another_remote_is_not_the_base_when_origin_exists`
+- [x] Logic: A clone with two remotes and no origin has no guessed base → `tests/test_production_forms.py::test_a_clone_with_two_remotes_and_no_origin_has_no_guessed_base`
 - [x] Logic: A file upload operand that names production settings is a production run → `tests/test_production_forms.py::test_each_production_form_needs_a_plan_line_naming_its_item`
 - [x] Logic: A deleted plan does not make the checkout dirty → `tests/test_production_forms.py::test_a_deleted_plan_does_not_make_the_checkout_dirty`
 - [x] Logic: The finding header says only Playwright tests are read → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
@@ -129,6 +130,7 @@ Review declined: .hooks/whole_project.py:636 .hooks/whole_project.py:610 .hooks/
 Review declined: .hooks/e2e_writes.py:31 a test that imports only types from `@playwright/test` and runs on Bun is read as Playwright :: a rare form; the finding names the line, and the review judges it.
 Review declined: .hooks/production_scan.py:9 tests/test_live_change.py:421 the scan keeps its own copy of the package manager names :: importing `command_words` into the scan loads 9 more modules for every package manager command; `tests/test_live_change.py::test_the_guard_hint_words_cover_every_scan_trigger` holds the two copies equal.
 Review declined: tests/test_production_forms.py:766 remove the source-text test for `environments` :: it fails when a hook module spells the directory name again, which is the copy it guards against; the env_config modules now read the names from their owner.
+Review declined: .hooks/e2e_writes.py:31 a Bun test whose expected output holds a quoted Playwright import is read as Playwright :: a rare form; a commented import is no longer read, and the finding names the line for the review.
 Review declined: tests/test_live_change.py:405 remove the import test for `command_words` :: the session and pre-push hooks load `command_words` without the guard entry; the first hook-work run found that `command_words` loaded the scan there, and this test holds that fix.
 E2E: N/A — no app journey changes; the hook and scan tests run the real hook and full check on fixture repositories.
 Real service: N/A — no call reads an outside service's reply; the hook reads local Git state and files.
