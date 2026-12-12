@@ -359,21 +359,10 @@ def shared_only(shared: Group, names: set[str]) -> Group:
     return {**shared, "checks": checks}
 
 
-def started_tools(command: list[str]) -> set[str]:
-    """The tools a gate starts: its first word, or the first word of each command in an `sh -c` script."""
-    if Path(command[0]).name not in {"sh", "bash"} or command[1:2] != ["-c"]:
-        return {Path(command[0]).name}
-    script = command[2]
-    for operator in ("&&", "||", ";", "|", "("):
-        script = script.replace(operator, "\n")
-    words = (line.split() for line in script.splitlines())
-    return {Path(line[0]).name for line in words if line} - {"cd", "set"}
-
-
 def shared_for(
     root: Path, groups: list[Group], names: set[str], base: str
 ) -> list[Group]:
-    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check, after each package install whose tool a shared check runs, so a shared `uv run` finds what `uv sync` installs."""
+    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check, after each package install whose first word names a tool that a shared check starts directly, so a shared `uv run` finds what `uv sync` installs; a shell start matches nothing."""
     from debt import shared_names
     from plans import is_documentation, is_plan_capture, plan_folders
 
@@ -386,9 +375,8 @@ def shared_for(
     ):
         return [shared_only(groups[-1], names)]
     print("No package reads this change; running the shared checks.")
-    tools = set().union(
-        *(started_tools(gate["command"]) for gate in groups[-1]["checks"])
-    )
+    tools = {Path(gate["command"][0]).name for gate in groups[-1]["checks"]}
+    tools -= {"sh", "bash"}
     installs: list[Group] = [
         {**group, "checks": setup}
         for group in groups[:-1]
@@ -397,7 +385,7 @@ def shared_for(
                 gate
                 for gate in group["checks"]
                 if gate.get("role") == "lockfiles"
-                and not started_tools(gate["command"]).isdisjoint(tools)
+                and Path(gate["command"][0]).name in tools
             ]
         )
     ]
