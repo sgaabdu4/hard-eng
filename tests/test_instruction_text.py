@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import rule_files
 from comments import validate_suppressions
-from conftest import SOURCE, commit, init
+from conftest import SOURCE, commit, git, init
 from project_files import instruction_name
 
 FENCE = "```"
@@ -277,3 +277,22 @@ def test_the_skill_size_counts_bytes_on_disk_and_covers_every_markdown_file_of_a
         f".agents/skills/s/templates/PLAN.md has {rule_files.REFERENCE_BYTES + 1} bytes"
         in str(refused.value)
     )
+
+
+def test_a_document_moved_into_a_skill_or_marked_generated_keeps_the_size_and_a_catalog_beside_the_skills_does_not(
+    tmp_path: Path,
+) -> None:
+    big = "y" * (rule_files.REFERENCE_BYTES + 1)
+    root = instruction_repo(tmp_path, "# Rules\n", {"docs/big.md": big})
+    (root / ".agents/skills/s/templates").mkdir(parents=True)
+    git(root, "mv", "docs/big.md", ".agents/skills/s/templates/big.md")
+    (root / ".agents/skills/README.md").write_text(big)
+    (root / ".agents/skills/s/templates/made.md").write_text(big)
+    (root / ".gitattributes").write_text(
+        ".agents/skills/s/templates/made.md linguist-generated\n"
+    )
+    with pytest.raises(ValueError) as refused:
+        validate_suppressions(root, "HEAD")
+    assert ".agents/skills/s/templates/big.md has" in str(refused.value)
+    assert ".agents/skills/s/templates/made.md has" in str(refused.value)
+    assert ".agents/skills/README.md" not in str(refused.value)
