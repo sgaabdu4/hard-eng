@@ -240,8 +240,12 @@ def quiet_tool(
     return started
 
 
+@pytest.mark.parametrize("flags", [["--json"], ["--state", "state.json"]])
 def test_a_close_after_a_global_flag_still_removes_the_namespace(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    flags: list[str],
 ) -> None:
     started = quiet_tool(tmp_path, monkeypatch, browser)
     dropped: list[str] = []
@@ -250,7 +254,7 @@ def test_a_close_after_a_global_flag_still_removes_the_namespace(
         dropped.append(env["AGENT_BROWSER_NAMESPACE"])
 
     monkeypatch.setattr(browser_engine, "drop_namespace", drop)
-    assert browser.browser_command(tmp_path, ["--session", "s", "--json", "close"]) == 0
+    assert browser.browser_command(tmp_path, ["--session", "s", *flags, "close"]) == 0
     space = browser.checkout_space(browser.output_folder(tmp_path))
     assert dropped == [space["AGENT_BROWSER_NAMESPACE"]]
     started.assert_not_called()
