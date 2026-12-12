@@ -372,18 +372,36 @@ def validate_health(report: JsonObject) -> None:
     validate_complexity(report["health"])
 
 
+def estimated_crap(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and item.get("exceeded") == "crap"
+        and item.get("coverage_source") == "estimated"
+    )
+
+
+def crap_only_failure(path: Path) -> bool:
+    """Fallow failed only on health findings over the CRAP limit alone, scored from estimated coverage: no dead code, no clone group and no other health finding."""
+    try:
+        report = json.loads(path.read_text())
+        findings = report["health"]["findings"]
+        return (
+            report["check"]["total_issues"] == 0
+            and report["dupes"]["clone_groups"] == []
+            and bool(findings)
+            and all(estimated_crap(item) for item in findings)
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def drop_estimated_crap(report: JsonObject, estimated: bool) -> int:
     """A static run has no measured coverage, so it leaves a finding over the CRAP limit alone, scored from estimated coverage, to the full check."""
     health = report.get("health")
     found = health.get("findings") if isinstance(health, dict) else None
     if not estimated or not isinstance(health, dict) or not isinstance(found, list):
         return 0
-    guessed = [
-        isinstance(item, dict)
-        and item.get("exceeded") == "crap"
-        and item.get("coverage_source") == "estimated"
-        for item in found
-    ]
+    guessed = [estimated_crap(item) for item in found]
     for item, skip in zip(found, guessed, strict=True):
         if skip and isinstance(item, dict):
             severity = f"severity_{item.get('severity')}_count"

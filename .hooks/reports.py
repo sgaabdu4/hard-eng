@@ -8,7 +8,6 @@ import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from contextlib import suppress
 from pathlib import Path
 from typing import TextIO
 
@@ -23,8 +22,8 @@ from coverage_sources import (
 from dart_coverage import erased_dart
 from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
-from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
-from fallow_settings import STATIC_RUN, without_coverage
+from fallow_report import reads_coverage, validate_fallow, write_istanbul
+from fallow_settings import STATIC_RUN, checked_fallow, static_pass, without_coverage
 from gate_config import Gate, Group, JsonObject
 from gate_schedule import (
     CI_LEAVES,
@@ -730,16 +729,6 @@ def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> 
         return jscpd_scanned(Path(output) / "jscpd-report.json")
 
 
-def checked_fallow(path: Path, directory: Path) -> int:
-    """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed."""
-    static = STATIC_RUN.is_set()
-    if dropped := validate_fallow(path, sdk_binaries(directory), directory, static):
-        print(
-            f"Fallow: {dropped} CRAP findings from estimated coverage are left to the full check"
-        )
-    return dropped
-
-
 def validate_scanner_report(
     scanner: str,
     gate: Gate,
@@ -780,10 +769,8 @@ def scanner_result(
 
     True when the scanner exited 1 and no release fixes any vulnerability it reported, or a static Fallow run found only CRAP scores from estimated coverage.
     """
-    if code == 1 and scanner == "fallow" and STATIC_RUN.is_set() and path.is_file():
-        with suppress(ValueError):
-            if checked_fallow(path, directory):
-                return True
+    if code == 1 and scanner == "fallow" and static_pass(path, directory):
+        return True
     if code == 0:
         try:
             validate_scanner_report(scanner, gate, path, command, directory, timeout)
