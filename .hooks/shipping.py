@@ -882,7 +882,7 @@ def _ready_state(
         if problem is not None:
             raise ShippingError(f"PR mergeability is not clean: {problem}")
     elif pull.mergeable is not True or pull.mergeable_state != "clean":
-        raise ShippingError("PR mergeability is not clean")
+        raise ShippingError(f"PR mergeability is not clean: {pull.mergeable_state}")
     return bypass
 
 
