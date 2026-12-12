@@ -28,6 +28,7 @@ from plans import _is_test as is_test_path
 from project_files import json_record, keep, keeping, parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
 
+NewFindings = Callable[[Mapping[str, object]], str | None]
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
 )
@@ -428,9 +429,9 @@ def capture_set_problem(
     *,
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
-    old: Callable[[Mapping[str, object]], bool] | None = None,
+    new_findings: NewFindings,
 ) -> tuple[str | None, set[str]]:
-    """Why one capture set is not a clean measured set of the head, plus its image hashes when clean; findings that `old` calls old, as the base capture of the screen records them, block nothing."""
+    """Why one capture set is not a clean measured set of the head, plus its image hashes when clean; findings for which `new_findings` gives no step, as the base capture of the screen records them, block nothing."""
     from browser import WIDTHS
     from capture_fresh import capture_current, not_current_reason
 
@@ -459,9 +460,9 @@ def capture_set_problem(
                 f"the measured capture {peer['image']} predates the latest UI edit; run `browser capture` again",
                 set(),
             )
-        if peer.get("findings") and not (old and old(peer)):
+        if peer.get("findings") and (step := new_findings(peer)):
             return (
-                f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); fix the screen and capture it again",
+                f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); {step}",
                 set(),
             )
         hashes.add(str(peer["sha256"]))
@@ -477,7 +478,7 @@ def measured_digest_problem(
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
     evidence: Path | None = None,
-    old: Callable[[Mapping[str, object]], bool] | None = None,
+    new_findings: NewFindings,
 ) -> str | None:
     """Each After image, by its digest, is a measured capture that counts at the head (see capture_fresh.capture_current) with no finding, and its name has a record at every width; of several sets with the same image, all that count are judged. Every image that matches no capture is named in one message. `ship` and the local check both judge through this. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
     items = browser_record_files(evidence or root)
@@ -507,7 +508,7 @@ def measured_digest_problem(
                 routes,
                 allow_dirty=allow_dirty,
                 min_mtime_ns=min_mtime_ns,
-                old=old,
+                new_findings=new_findings,
             )
             if problem:
                 return problem
@@ -515,14 +516,15 @@ def measured_digest_problem(
 
 
 def measured_problem(
-    root: Path, head: str, after: list[bytes], routes: Sequence[str] = ()
+    root: Path, head: str, after: list[bytes], routes: Sequence[str], point: str
 ) -> str | None:
-    from plans import default_branch_point
     from ui_regress import old_finder
 
-    old = old_finder(root, root, lambda: default_branch_point(root) or "")
+    new_findings = old_finder(root, root, lambda: point)
     digests = [sha256(data) for data in after]
-    return measured_digest_problem(root, head, digests, routes, old=old)
+    return measured_digest_problem(
+        root, head, digests, routes, new_findings=new_findings
+    )
 
 
 def _committed_plan_digest(root: Path, head: str, plan: Path | None) -> tuple[str, str]:
@@ -666,6 +668,7 @@ def evidence_problem(
     plan_digest: str = "",
     read_point: str | None = None,
     changed_ui: Sequence[str] = (),
+    base_point: str = "",
 ) -> str | None:
     native_paths = list(dict.fromkeys((*visible, *changed_ui)))
     verify_native = not visible
@@ -676,7 +679,7 @@ def evidence_problem(
 
         library = None if routes is None else library_file(root, visible)
         if problem := measured_problem(
-            root, head, after, routes or ()
+            root, head, after, routes or (), base_point
         ) or screens_problem(root, head, root, library, routes):
             return problem
     if problem := look_problem(
@@ -694,7 +697,7 @@ def evidence_problem(
         ),
         verify_native=verify_native,
     ):
-        return measured_problem(root, head, after, routes or ())
+        return measured_problem(root, head, after, routes or (), base_point)
     return None
 
 
@@ -779,6 +782,7 @@ def ship_problem(
     reference = reference_section(plan_text)
     visual = reference and not NOT_APPLICABLE.match(reference)
     verified_digest = plan_digest if plan_rel and plan_rel in pr_files else ""
+    point = merge_base(root, base_ref, head=head, base_sha=base_sha)
     return evidence_problem(
         root,
         head,
@@ -788,10 +792,9 @@ def ship_problem(
         surface_routes(plan_text) if visual else None,
         plan_rel,
         verified_digest,
-        merge_base(root, base_ref, head=head, base_sha=base_sha)
-        if count_reads
-        else None,
+        point if count_reads else None,
         changed_ui,
+        point,
     )
 
 
