@@ -53,7 +53,10 @@ def later_base_problem(root: Path, merged: str, commit: str, base: str) -> str:
 
     if not on_branch(root, merged, commit):
         return f"it is not a commit that holds the merge commit ({merged[:12]})"
-    if not on_branch(root, commit, f"refs/remotes/origin/{base}"):
+    line = git(
+        root, "rev-list", "--first-parent", f"{merged}..refs/remotes/origin/{base}"
+    )
+    if commit not in line.split():
         return f"it is not on the remote base branch ({base})"
     if _reverted(root, merged, commit):
         return f"a later commit reverts the merge commit ({merged[:12]})"
@@ -156,7 +159,9 @@ def _failed(error: ShippingError, commit: str, merged: str, base: str) -> Shippi
     )
 
 
-def _judge(check: Callable[[str], None], commit: str, merged: str, base: str) -> None:
+def _judge(
+    root: Path, check: Callable[[str], None], commit: str, merged: str, base: str
+) -> None:
     try:
         check(commit)
     except MissingCheck as missing:
@@ -169,11 +174,12 @@ def _judge(check: Callable[[str], None], commit: str, merged: str, base: str) ->
         if commit == merged:
             raise
         raise _failed(error, commit, merged, base) from error
-    _passed_later(commit, merged, base)
-
-
-def _passed_later(commit: str, merged: str, base: str) -> None:
     if commit != merged:
+        if problem := later_base_problem(root, merged, commit, base):
+            raise ShippingError(
+                f"later {base} commit {commit} cannot prove merge commit "
+                f"{merged}: {problem}"
+            )
         print(
             f"Hard Eng: required checks passed on later {base} commit {commit[:12]}, "
             f"which contains merge commit {merged[:12]}.",
@@ -206,7 +212,7 @@ def wait_for_delivered_checks(
     commit, ahead, said = merged, list[str](), ("", "", "")
     while True:
         try:
-            return _judge(check, commit, merged, base)
+            return _judge(root, check, commit, merged, base)
         except MissingCheck as missing:
             pending = missing
             if missing.cancelled:
@@ -218,13 +224,12 @@ def wait_for_delivered_checks(
                     f"judging the later {base} commits that contain it.",
                     flush=True,
                 )
-            if ahead and (missing.cancelled or not missing.runs):
+            if (
+                ahead
+                and (missing.cancelled or not missing.runs)
+                and time.monotonic() < deadline
+            ):
                 commit = ahead.pop(0)
-                if problem := later_base_problem(root, merged, commit, base):
-                    raise ShippingError(
-                        f"later {base} commit {commit} cannot prove merge commit "
-                        f"{merged}: {problem}"
-                    ) from missing
                 continue
         except PendingCheck as error:
             pending = error
