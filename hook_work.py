@@ -5,6 +5,7 @@ import compileall
 import contextlib
 import json
 import os
+import re
 import resource
 import shutil
 import signal
@@ -18,6 +19,8 @@ from pathlib import Path
 from types import FrameType
 from typing import NamedTuple
 
+SOURCE = Path(__file__).resolve().parent
+sys.path[:0] = [str(SOURCE / ".hooks")]
 OWNED = (".hooks", ".agents")
 INSTALLED = (".hooks", ".agents/skills")
 GITLINK = "160000"
@@ -664,7 +667,7 @@ class Clone(NamedTuple):
 
 SIDES = ("base", "head", "control")
 STRICT = ("imports", "file opens", "process starts", "regex compiles")
-SOURCE = Path(__file__).resolve().parent
+ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
 Bests = list[dict[str, float]]
@@ -875,8 +878,20 @@ def prepare(
 
 @contextlib.contextmanager
 def scratch_folder() -> Generator[Path]:
-    """The folder of one run; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile."""
-    folder = Path(tempfile.mkdtemp(prefix="hook-work-")).resolve()
+    """The folder of one run, named for its process; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile. A kill that no exit path sees leaves it, so each run first removes the folders whose owner has ended."""
+    from stale_updates import alive
+
+    temporary = Path(tempfile.gettempdir())
+    for path in temporary.glob("hook-work-*"):
+        owner = ENDED_RUN.fullmatch(path.name)
+        if (
+            owner
+            and path.is_dir()
+            and not path.is_symlink()
+            and not alive(int(owner[1]))
+        ):
+            shutil.rmtree(path, ignore_errors=True)
+    folder = Path(tempfile.mkdtemp(prefix=f"hook-work-{os.getpid()}-")).resolve()
     try:
         yield folder
     finally:
