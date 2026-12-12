@@ -283,6 +283,11 @@ def run_drag(
         ),
         (GOOD.replace("i < 30", "i < 15"), (), []),
         (GRIP, ("--handle", ".grip"), []),
+        (
+            GOOD.replace("items[from + over] ||", "items[from + over + 1] ||"),
+            ("--to", "#i7 .grip"),
+            ["not the target's place"],
+        ),
         (NATIVE, (), []),
     ],
     ids=[
@@ -293,6 +298,7 @@ def run_drag(
         "text change only",
         "list just past the fold",
         "grip",
+        "one slot off, aimed at a row part",
         "native drag",
     ],
 )
