@@ -412,11 +412,14 @@ def doc_hits(
 
 
 def _commands(span: str) -> list[list[str]]:
-    """The words of each command in a span as bash splits them, after a `$` prompt and variable settings; a span with an open quote gives none."""
-    from command_guard import shell_segments
+    """The words of each command in a span as bash splits them, after a `$` prompt and variable settings and before a `#` comment; a span with an open quote gives none."""
+    from command_guard import BREAKS, shell_segments
 
+    at = span.find("#")
+    while at > 0 and span[at - 1] not in BREAKS:
+        at = span.find("#", at + 1)
     try:
-        segments = shell_segments(span)
+        segments = shell_segments(span if at < 0 else span[:at])
     except ValueError:
         return []
     commands: list[list[str]] = []
@@ -507,11 +510,11 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
 
 
 def _source_of(texts: dict[str, str], makefiles: list[str], name: str) -> bool:
-    """Make's built-in rules build `name` from a file of that stem beside the Makefile, such as `tool.c`."""
+    """Make's built-in rules build `name` from a file of that stem beside the Makefile, such as `tool.c`; a shell script builds only its stem, not `<stem>.o`."""
     folders = {posixpath.dirname(makefile) for makefile in makefiles}
     return any(
         posixpath.dirname(path) in folders
-        and stem in (name, name.removesuffix(".o"))
+        and (stem == name or (f"{stem}.o" == name and suffix != ".sh"))
         and suffix in MAKE_SOURCES
         for path in texts
         for stem, suffix in [posixpath.splitext(posixpath.basename(path))]
