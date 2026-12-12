@@ -34,6 +34,7 @@ Authority: Coordinator brief of 12 Dec 2026: land #1027 on the same branch as #9
 ## Acceptance + steps
 
 - [x] Regression: a look run that ends not done records its time as its own step, and `ship --status` names it on the look line (`.hooks/look.py`, `.hooks/ship_status.py`) → `tests/test_ship_status.py::test_a_look_run_that_ends_not_done_records_its_time_as_its_own_step`
+- [x] Logic: a look prompt too long for the reviewer keeps the last not done time (review round 7) → `tests/test_look_agy.py::test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none`
 - [x] Logic: a look run whose reviewer times out records its not done time (review round 5) → `tests/test_ship_status.py::test_a_look_run_whose_reviewer_times_out_records_its_not_done_time`
 - [x] Logic: a look run whose reviewer never starts keeps the last not done time (review round 1) → `tests/test_ship_status.py::test_a_look_run_whose_reviewer_never_starts_keeps_the_last_not_done_time`
 - [x] Logic: a not done run still never replaces the time of a finished look run → `tests/test_look_fail_fast.py::test_only_a_finished_reviewer_read_replaces_the_timed_look_run`
