@@ -1,6 +1,8 @@
 """HE-UI loading states in a capture: the page before its code runs and the page with its data requests held keep the static frame."""
 
+import argparse
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
 
@@ -44,17 +46,20 @@ def write_site(tmp_path: Path, body: str, script: str) -> None:
 
 
 def capture_findings(
-    tmp_path: Path, site: str, browser: ModuleType, width: int = 1280
-) -> list[dict[str, object]]:
+    tmp_path: Path, site: str, browser: ModuleType
+) -> dict[int, list[dict[str, object]]]:
+    """The findings of one capture at each of its widths."""
     code = browser.browser_command(
         tmp_path,
         ["capture", f"{site}/plots.html", "--session", session(), "--name", "plots"],
     )
     assert code == 0
-    record = json.loads(
-        (tmp_path / f".hard-eng/browser/plots-{width}.json").read_text()
-    )
-    return record["findings"]
+    return {
+        width: json.loads(
+            (tmp_path / f".hard-eng/browser/plots-{width}.json").read_text()
+        )["findings"]
+        for width in browser.WIDTHS
+    }
 
 
 def new_items(found: list[dict[str, object]]) -> list[tuple[object, object]]:
@@ -94,8 +99,10 @@ def test_page_before_its_code_shows_the_frame(
     expected: list[tuple[str, str]],
 ) -> None:
     write_site(tmp_path, body, script)
-    for width in (390, 1280):
-        assert new_items(capture_findings(tmp_path, site, browser, width)) == expected
+    found = capture_findings(tmp_path, site, browser)
+    assert {width: new_items(items) for width, items in found.items()} == {
+        width: expected for width in browser.WIDTHS
+    }
 
 
 @pytest.mark.parametrize(
@@ -142,9 +149,25 @@ def test_held_requests_keep_the_frame_in_place(
     expected: list[tuple[str, str]],
 ) -> None:
     write_site(tmp_path, HEADER + MAIN.replace("BODY", BONES), script)
-    found = capture_findings(tmp_path, site, browser)
+    found = capture_findings(tmp_path, site, browser)[1280]
     assert new_items(found) == expected
     assert [item for item in found if (item["rule"], item["at"]) not in expected] == []
+
+
+def test_a_script_file_that_ran_past_the_block_stops_the_capture(
+    tmp_path: Path, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def reply(*_: object, **__: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    def kept(*_: object) -> dict[str, object]:
+        return {"blank": False, "parts": {}, "ran": True}
+
+    monkeypatch.setattr(browser, "run_tool", reply)
+    monkeypatch.setattr(browser, "page_frame", kept)
+    args = argparse.Namespace(url="http://127.0.0.1:1/", session="kept", state=None)
+    with pytest.raises(ValueError, match="close session kept and capture again"):
+        browser.frames_before_code("tool", tmp_path, args)
 
 
 def test_new_findings_fail_the_capture_record(
