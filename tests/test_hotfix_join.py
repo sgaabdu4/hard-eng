@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import shipping
-from conftest import commit, git, plan_document
+from conftest import commit, git, plan_document, ready_plan
 from test_ship_routes import _route_pull, _ship, develop_policy, develop_with_hooks
 from test_shipping import Fixture
 
@@ -35,13 +35,17 @@ def hotfix_route(
     return fixture
 
 
-def hotfix(root: Path, regression: bool) -> None:
+def fix_plan(regression: bool) -> str:
     text = plan_document().replace(
         "Same cause: N/A — fixture command, not a fix.",
         "Same cause: x stayed 0; no other place sets it.",
     )
     row = f"- [x] Regression: x stays 0; `{FIXED}` → `{TEST}::test_x`"
-    write(root, PLAN, text.replace(ROW, f"{ROW}\n{row}" if regression else ROW))
+    return text.replace(ROW, f"{ROW}\n{row}" if regression else ROW)
+
+
+def hotfix(root: Path, regression: bool) -> None:
+    write(root, PLAN, fix_plan(regression))
     commit(root, "plan")
     write(root, TEST, f"{FIRST}\n\ndef test_x():\n    assert True\n")
     commit(root, "failing test")
@@ -77,6 +81,18 @@ def test_a_hotfix_that_meets_the_base_branch_plan_rules_passes_and_names_a_confl
     pull = _route_pull(fixture, "hotfix/repair", "main", 3)
     assert _ship(monkeypatch, fixture, pull, plan=fixture.plan).method == "merge"
     assert f"conflicts with develop in {next(iter(files))}" in capsys.readouterr().out
+
+
+def test_an_earlier_hotfix_that_waits_for_its_join_does_not_refuse_this_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = hotfix_route(tmp_path)
+    write(fixture.root, "features/earlier/PLAN.md", ready_plan(fix_plan(True)))
+    git(fixture.root, "branch", "-f", "main", commit(fixture.root, "earlier hotfix"))
+    git(fixture.root, "update-ref", "refs/remotes/origin/main", "main")
+    hotfix(fixture.root, regression=True)
+    pull = _route_pull(fixture, "hotfix/repair", "main", 3)
+    assert _ship(monkeypatch, fixture, pull, plan=fixture.plan).method == "merge"
 
 
 def test_a_base_branch_with_no_plan_check_refuses_the_hotfix(
