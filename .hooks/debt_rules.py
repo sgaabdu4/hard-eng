@@ -290,7 +290,7 @@ def ordered_findings(lines: list[str], directory: Path) -> list[str]:
 def names_added(
     line: str, directory: Path, root: Path, added: dict[str, set[int]]
 ) -> bool:
-    """A word `path:line` or `path:first-last` of the finding names a line the change adds."""
+    """A word `path:line` or `path:first-last` of the finding names a line the change adds; the path is from the gate folder, or from the root as jscpd prints it."""
     for word in line.split():
         path, colon, place = word.rpartition(":")
         first, _, last = place.partition("-")
@@ -298,6 +298,6 @@ def names_added(
             continue
         name = os.path.relpath(directory / path, root).replace(os.sep, "/")
         lines = range(int(first), int(last or first) + 1)
-        if not added.get(name, set()).isdisjoint(lines):
+        if any(not added.get(form, set()).isdisjoint(lines) for form in (name, path)):
             return True
     return False
