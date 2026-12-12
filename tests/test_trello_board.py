@@ -404,9 +404,11 @@ def test_comment_privacy_covers_image_names(
         ("proof.PNG", True),
         ("proof.webp", True),
         ("proof.jpeg", True),
+        ("drag.mp4", True),
+        ("drag.webm", True),
     ],
 )
-def test_testing_proof_must_be_an_image(
+def test_testing_proof_must_be_an_image_or_a_video(
     project: Project, tmp_path: Path, name: str, accepted: bool
 ) -> None:
     project.fake.cards = [make_card(5, "#5 Move", "l-doing")]
