@@ -413,9 +413,14 @@ function MarkGhost() {
     </main>
   );
 }
-"""
+""",
+            "src/App.tsx": """export function App() {
+  if (account === "loading") return <Spinner />;
+  return <Frame account={account} />;
+}
+""",
         },
-        [("src/pages/Bills.tsx", NO_SKELETON)],
+        [("src/pages/Bills.tsx", NO_SKELETON), ("src/App.tsx", NO_SKELETON)],
     ),
 ]
 
