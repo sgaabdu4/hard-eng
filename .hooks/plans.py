@@ -6,12 +6,8 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from gate_config import (
-    SOURCE_FILE,
-    TEST_FOLDERS,
-    changed_files,
-    repository_files,
-)
+from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
+from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
 from project_files import GIT_LISTING, keep
 
@@ -930,7 +926,7 @@ def validate_decisions(root: Path, base: str | None = None) -> None:
             ).split("\0")
         except (subprocess.CalledProcessError, OSError):
             pass
-        now = [path.relative_to(root).as_posix() for path in repository_files(root)]
+        now = regular_files(root, listed_with_blobs(root))[1]
         for name, _, prefixes in accepted:
             found += [
                 f"{name}: this change removes the last file under {prefix}; update the "

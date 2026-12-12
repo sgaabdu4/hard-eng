@@ -19,11 +19,13 @@ from dependency_graph import (
 from generated_marks import LISTED, generated_sources, line_counts, listed_with_blobs
 from project_files import (
     GIT_LISTING,
+    SOURCE_FILE,
     biome_formatters,
     group_locks,
     json_text,
     keep,
     parse_project_text,
+    project_names,
     read_project_file,
     refuse_ignored_locks,
     sized_source,
@@ -36,7 +38,6 @@ type JsonObject = dict[str, JsonValue]
 
 
 ALL_ZERO_OBJECT_ID = re.compile(r"0{40}|0{64}")
-SOURCE_FILE = ".hooks/hard-eng-source.json"
 DEBT_FILE = "hard-eng.debt.json"
 WAITING_HEAD = '{\n  "version": 1,\n  "pending": "'
 BASE_FIRST = "A fix in tracked files goes on the base branch as its own commit, since the update is built from it."
@@ -187,7 +188,7 @@ def regular_file(path: str | Path) -> bool:
 def regular_files(
     root: Path, names: list[str] | None = None
 ) -> tuple[list[Path], list[str]]:
-    names = listed_names(root) if names is None else names
+    names = project_names(root, listed_names(root)) if names is None else names
     base = f"{root}/"
     kept = [name for name in names if regular_file(base + name)]
     return [root / name for name in kept], kept
@@ -948,7 +949,7 @@ def load_groups(
         from ci_jobs import load_checked_policy
 
         load_checked_policy(root, config, workflow_checked)
-    raw = listed_names(root)
+    raw = project_names(root, listed_names(root))
     listed, names = regular_files(root, raw)
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:

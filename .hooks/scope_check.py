@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, SOURCE_FILE
 
 SOURCE_FOLDERS = frozenset(
     {
@@ -38,7 +38,6 @@ SOURCE_FOLDERS = frozenset(
         "venv",
     }
 )
-MARKER = ".hooks/hard-eng-source.json"
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
@@ -93,7 +92,7 @@ def files_below(folder: str, prefix: str, names: set[str]) -> None:
 
 def installed_files(directory: Path) -> set[str]:
     """The files Hard Eng writes into a project, which the project does not check; Hard Eng's own source has no such files."""
-    if not (directory / MARKER).is_file():
+    if not (directory / SOURCE_FILE).is_file():
         return set()
     from update import scaffold_files
 

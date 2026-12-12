@@ -677,6 +677,43 @@ def test_the_file_list_holds_only_regular_files(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("installed", "listed"),
+    [
+        (True, [".claude/hook.py", "src/app.py"]),
+        (
+            False,
+            [
+                ".agents/skills/x/SKILL.md",
+                ".claude/hook.py",
+                ".hooks/tool.py",
+                "src/app.py",
+            ],
+        ),
+    ],
+)
+def test_the_file_list_of_an_install_leaves_out_its_installed_folders(
+    tmp_path: Path, installed: bool, listed: list[str]
+) -> None:
+    root = tmp_path / "repository"
+    init(root)
+    for name in (
+        ".agents/skills/x/SKILL.md",
+        ".claude/hook.py",
+        ".hooks/tool.py",
+        "src/app.py",
+    ):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("")
+    if installed:
+        (root / ".hooks/hard-eng-source.json").write_text("{}")
+    commit(root, "Add files")
+    assert gate_config.regular_files(root)[1] == listed
+    assert gate_config.regular_files(root, gate_config.listed_names(root))[1] == sorted(
+        gate_config.listed_names(root)
+    )
+
+
 def test_a_config_load_reads_the_git_attributes_one_time(tmp_path: Path) -> None:
     repository = generated_repository(tmp_path)
     ATTRIBUTE_STARTS.clear()
