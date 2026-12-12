@@ -33,7 +33,7 @@ SESSION_MARKS = {
     "CODEX_THREAD_ID": "codex",
     "ANTIGRAVITY_CONVERSATION_ID": "agy",
 }
-STATUS = ("status", "--porcelain", "--untracked-files=all", "--", ".", ":!.hard-eng")
+STATUS = ("status", "--porcelain", "--untracked-files=all")
 VIA = "host session"
 SAME_AGENT = "the harness started a session of the same agent"
 COMMAND = "python3 .hooks/hard-eng.py challenge"
