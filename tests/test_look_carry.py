@@ -244,7 +244,7 @@ def test_a_look_record_does_not_carry_when_one_reviewer_input_changed(
         (project / "DESIGN.md").write_text("# Design\n\n## Overview\nBrand navy.\n")
     elif change == "plan scope":
         plan_file = project / "features/kpi-board/PLAN.md"
-        plan_file.write_text(full_plan("A KPI board with two cards."))
+        plan_file.write_text(full_plan("The /kpi board shows two cards."))
     else:
         box = {"x": 1, "y": 2, "w": 30, "h": 40}
         ui_measure.write_record(project, images[0], 1280, [], "/kpi", ring_boxes=[box])
@@ -415,6 +415,25 @@ def test_a_run_whose_images_are_all_unchanged_does_not_start_the_reviewer(
     assert record["outcome"] == "clean"
     assert middle != old
     assert [item.get("carried_from") for item in listed(record, "images")] == [middle]
+
+
+def test_a_plan_wording_or_prompt_wording_edit_keeps_the_verdict_and_starts_no_reviewer(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look
+
+    images, old, _ = clean_look_then_new_head(tmp_path, project, plan=True)
+    plan_file = project / "features/kpi-board/PLAN.md"
+    plan_file.write_text(full_plan("A KPI board with two cards."))
+    commit(project, "the plan scope wording changes")
+    monkeypatch.setattr(look, "PROMPT", look.PROMPT + " Be brief.")
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    log.unlink()
+    extra = ["--plan", "features/kpi-board/PLAN.md"]
+    record = run_look(project, "claude", images, extra=extra)
+    assert not log.exists()
+    assert record["outcome"] == "clean"
+    assert [item.get("carried_from") for item in listed(record, "images")] == [old]
 
 
 def a_look_that_found_the_badge_fault(tmp_path: Path, project: Path) -> list[Path]:
