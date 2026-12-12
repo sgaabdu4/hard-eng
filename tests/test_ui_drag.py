@@ -122,7 +122,9 @@ def test_each_framework_move_handler_hits(
         ("src/List.tsx", '<li className="photo touch-none">\n', 1),
         ("src/List.tsx", "<li style={{ touchAction: 'none' }}>\n", 1),
         ("src/list.css", ".sortable-list {\n  scroll-behavior: smooth;\n}\n", 2),
-        ("src/List.tsx", '<ul className="photo-list scroll-smooth">\n', 1),
+        ("src/List.tsx", '<ul className="sortable-list scroll-smooth">\n', 1),
+        ("src/List.tsx", '<li\n  key={id}\n  style={{ touchAction: "none" }}\n>\n', 3),
+        ("src/List.tsx", '<li\n  className="photo touch-none"\n>\n', 2),
     ],
 )
 def test_scroll_trap_on_a_list_fails(
@@ -140,6 +142,8 @@ def test_scroll_trap_on_a_list_fails(
         ("src/List.tsx", '<li className="photo touch-manipulation">\n'),
         ("src/chart.css", ".chart-canvas { touch-action: none; }\n"),
         ("src/page.css", "html {\n  scroll-behavior: smooth;\n}\n"),
+        ("src/Chat.tsx", '<ul className="message-list scroll-smooth">\n'),
+        ("src/List.tsx", '<button className="sortable-handle scroll-smooth">\n'),
     ],
 )
 def test_scroll_rule_on_a_handle_or_page_passes(
@@ -191,6 +195,13 @@ def test_flutter_reorder_with_a_widget_or_package_passes(
     assert findings(tmp_path, {"lib/photo_grid.dart": text}) == []
 
 
+def test_a_class_named_reorderable_is_no_reorder_widget(tmp_path: Path) -> None:
+    write(tmp_path, {"pubspec.yaml": "name: app\n"})
+    text = REORDER.replace("class PhotoGrid", "class ReorderablePhotoGrid")
+    found = findings(tmp_path, {"lib/photo_grid.dart": text})
+    assert [item.split(": ", 1)[0] for item in found] == ["lib/photo_grid.dart:3"]
+
+
 SORTABLE_ROW = """export function PhotoRow({ photo }) {
   const { ref } = useSortable({ id: photo.id, index: photo.index });
   return (
@@ -233,6 +244,17 @@ SORTABLE_ROW = """export function PhotoRow({ photo }) {
             ),
             4,
         ),
+        (
+            "src/PhotoRow.tsx",
+            '<li\n  ref={setNodeRef}\n  className="photo-row"\n>\n  <input value={name} />\n</li>\n',
+            5,
+        ),
+        (
+            "src/PhotoRow.tsx",
+            SORTABLE_ROW.replace("const { ref }", "const {\n    setNodeRef: rowRef,\n  }")
+            .replace("ref={ref}", "ref={rowRef}"),
+            8,
+        ),
     ],
 )
 def test_a_text_field_inside_a_draggable_item_fails(
@@ -262,8 +284,25 @@ def test_a_text_field_inside_a_draggable_item_fails(
             '<li draggable="true">\n  <input type="checkbox" checked={done} />\n</li>\n',
         ),
         ("src/List.tsx", "<li draggable={false}>\n  <input value={name} />\n</li>\n"),
+        (
+            "src/PhotoRow.tsx",
+            SORTABLE_ROW.replace("<textarea value={photo.caption} />", "")
+            + "export const Search = () => (\n  <form ref={formRef}>\n    <input value={q} />\n  </form>\n);\n",
+        ),
+        (
+            "lib/photos.dart",
+            "ReorderableListView(\n  header: TextField(controller: search),\n"
+            "  onReorder: move,\n  children: tiles,\n)\n",
+        ),
     ],
-    ids=["no field", "field outside the item", "checkbox", "not draggable"],
+    ids=[
+        "no field",
+        "field outside the item",
+        "checkbox",
+        "not draggable",
+        "field under another ref",
+        "field in the list header",
+    ],
 )
 def test_a_draggable_item_without_a_text_field_passes(
     tmp_path: Path, name: str, text: str
@@ -316,6 +355,27 @@ def test_the_quick_check_refuses_a_hand_drag(tmp_path: Path) -> None:
     assert "src/PhotoList.tsx:3" in str(raised.value)
 
 
+def test_a_line_the_ui_rules_refuse_stops_before_the_drag_scan(
+    tmp_path: Path,
+) -> None:
+    text = HAND_DRAG + 'const lift = <i className="transition-all" />;\n'
+    write(tmp_path, {"package.json": package({}), "src/PhotoList.tsx": text})
+    with pytest.raises(ValueError, match="transition") as raised:
+        ui_source_check(tmp_path, {"src/PhotoList.tsx": added(text)})
+    assert "Added drag code" not in str(raised.value)
+
+
+def test_a_generated_file_is_not_judged(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "package.json": package({}),
+            ".gitattributes": "src/gen/PhotoList.tsx linguist-generated\n",
+        },
+    )
+    assert findings(tmp_path, {"src/gen/PhotoList.tsx": HAND_DRAG}) == []
+
+
 def patch(*added_lines: str) -> str:
     return "@@ -1,1 +1,2 @@\n" + "".join(f"+{line}\n" for line in added_lines)
 
@@ -332,8 +392,9 @@ def patch(*added_lines: str) -> str:
             "src/Photo.tsx",
             "item.animate([{ translate: from }, { translate: '0 0' }], 200);",
         ),
-        ("src/Photo.tsx", "<li onPointerMove={move}>"),
+        ("src/Photo.tsx", "<li onPointerMove={moveDragged}>"),
         ("src/Photo.tsx", "const { ref } = useSortable({ id, index });"),
+        ("src/app.css", ".toast { animation: 200ms ease-out fade-in; }"),
         ("lib/photo.dart", "final controller = AnimationController(vsync: this);"),
         ("lib/photo.dart", "child: Dismissible(key: key, child: tile),"),
         ("Sources/App/Photo.swift", "withAnimation { lifted = true }"),
@@ -354,6 +415,8 @@ def test_a_motion_line_needs_a_recording(name: str, line: str) -> None:
         ("src/photo.css", ".hero { animation: none; }"),
         ("src/Fade.tsx", "function fade<T>(shown: boolean, animation: T): T {"),
         ("lib/route.dart", ") => PageTransition(animation: animation, child: child),"),
+        ("src/Tip.tsx", "<span onPointerMove={placeTooltip}>"),
+        ("src/Photo.tsx", "row.removeEventListener('pointermove', onDrag);"),
     ],
 )
 def test_a_line_without_new_motion_needs_no_recording(name: str, line: str) -> None:
@@ -385,3 +448,17 @@ def test_ship_refuses_a_motion_change_whose_after_holds_no_video(
         tmp_path, "HEAD", "", files, ["src/**"], "", [], "main", videos=1
     )
     assert recorded is None or "video of it moving" not in recorded
+
+
+def test_ship_refuses_motion_in_a_script_helper(tmp_path: Path) -> None:
+    from ui_proof import ship_problem
+
+    line = "export const rise = (row) => row.animate([{ opacity: 0 }, { opacity: 1 }], 200);"
+    write(tmp_path, {"src/rowMotion.ts": line + "\n"})
+    files: list[dict[str, object]] = [
+        {"filename": "src/rowMotion.ts", "status": "added", "patch": patch(line)}
+    ]
+    stills = ship_problem(tmp_path, "HEAD", "", files, ["src/**"], "", [], "main")
+    assert stills is not None
+    assert "src/rowMotion.ts" in stills
+    assert "video" in stills
