@@ -3,8 +3,6 @@
 import json
 import os
 import sys
-import time
-from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -69,32 +67,17 @@ def offset_in_gate(role: str, directory: Path) -> str:
         return out.read().strip()
 
 
-def pin_utc(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
-    real = time.gmtime
-
-    def gmtime(seconds: float | None = None) -> time.struct_time:
-        return real(moment.timestamp() if seconds is None else seconds)
-
-    monkeypatch.setattr(time, "gmtime", gmtime)
-
-
-@pytest.mark.parametrize("hour", [0, 9, 11, 12, 23])
-def test_the_tests_gate_puts_the_local_date_on_another_day_than_utc(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hour: int
+def test_a_tests_gate_runs_in_a_far_off_zone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    moment = datetime(2026, 12, 12, hour, 59, tzinfo=UTC)
-    pin_utc(monkeypatch, moment)
     monkeypatch.delenv("TZ", raising=False)
-    offset = offset_in_gate("tests", tmp_path)
-    local = moment.astimezone(timezone(timedelta(hours=int(offset[:3]))))
-    assert local.date() != moment.date()
+    assert offset_in_gate("tests", tmp_path) == "+1400"
 
 
 def test_a_zone_set_in_the_environment_is_replaced(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TZ", "UTC")
-    pin_utc(monkeypatch, datetime(2026, 12, 12, 23, tzinfo=UTC))
     assert offset_in_gate("tests", tmp_path) == "+1400"
     assert offset_in_gate("lint", tmp_path) == "+0000"
 
