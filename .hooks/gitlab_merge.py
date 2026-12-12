@@ -400,7 +400,8 @@ def _glab_api_problem(
         positionals[1:2] == ["graphql"]
         and any("$" in value for value in field_values(arguments))
     )
-    if opaque or _decoded_words(arguments) & GLAB_API_WORDS:
+    shown = [word for word in arguments if not (uploads and "=@" in word)]
+    if opaque or _decoded_words(shown) & GLAB_API_WORDS:
         return (
             "a `glab api` call that merges, or that sends a file or query the guard cannot read, "
             "must go through ship."
