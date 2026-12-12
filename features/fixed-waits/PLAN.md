@@ -13,14 +13,14 @@ Sources: issue #924 body and its comment of 9 Dec 2026, read in full
 Reviewer: N/A — one short issue: three fix lines, three acceptance lines and one comment.
 Deliverables: None
 
-- #924 problem: a fixed wait in a UI test fails under load, and no check finds it: In scope — Each fixed wait form in a UI or E2E test fails
-- #924 fix: Playwright `waitForTimeout(<n>)` and `page.waitForTimeout`: In scope — Each fixed wait form in a UI or E2E test fails
-- #924 fix: `await new Promise((r) => setTimeout(r, <n>))`: In scope — Each fixed wait form in a UI or E2E test fails
-- #924 fix: `sleep(<n>)` helpers in test files: In scope — Each fixed wait form in a UI or E2E test fails
-- #924 fix: Flutter `tester.pump(Duration(...))` in place of `pumpAndSettle` or a finder wait: In scope — Each fixed wait form in a UI or E2E test fails
-- #924 fix: Python `time.sleep` in UI tests: In scope — Each fixed wait form in a UI or E2E test fails
-- #924 fix: the message names the line and the replacement: wait for the element, the network call or the state: In scope — Each fixed wait form in a UI or E2E test fails
-- #924 acceptance: a near miss passes: a wait for a locator, a fake clock advance, a timer in app code: In scope — Waits for a condition, fake clock advances and app timers pass
+- #924 problem: a fixed wait in a UI test fails under load, and no check finds it: In scope — each fixed wait form in a UI or E2E test fails
+- #924 fix: Playwright `waitForTimeout(<n>)` and `page.waitForTimeout`: In scope — each fixed wait form in a UI or E2E test fails
+- #924 fix: `await new Promise((r) => setTimeout(r, <n>))`: In scope — each fixed wait form in a UI or E2E test fails
+- #924 fix: `sleep(<n>)` helpers in test files: In scope — each fixed wait form in a UI or E2E test fails
+- #924 fix: Flutter `tester.pump(Duration(...))` in place of `pumpAndSettle` or a finder wait: In scope — each fixed wait form in a UI or E2E test fails
+- #924 fix: Python `time.sleep` in UI tests: In scope — each fixed wait form in a UI or E2E test fails
+- #924 fix: the message names the line and the replacement: wait for the element, the network call or the state: In scope — each fixed wait form in a UI or E2E test fails
+- #924 acceptance: a near miss passes: a wait for a locator, a fake clock advance, a timer in app code: In scope — waits for a condition, fake clock advances and app timers pass
 - #924 acceptance: the check runs on three real installed projects; every hit is judged: In scope — The scan ran on real installed projects and every hit is judged
 - #924 acceptance: no added time in hooks beyond noise: In scope — No session, Stop or pre-push hook does more work
 - #924 comment of 9 Dec: refuse positional selectors (`nth-child`, indexed XPath, hashed CSS-module classes, coordinate clicks) after a real-project proof: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); it needs its own real-project survey, which this port does not hold
