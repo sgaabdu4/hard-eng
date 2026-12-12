@@ -1,7 +1,6 @@
 """HE-UI-SOURCE loading states: no Loading text on screen, a skeleton in each loading branch, and the static frame outside it."""
 
 import json
-import posixpath
 import re
 from pathlib import PurePosixPath
 
@@ -95,7 +94,7 @@ NAME = re.compile(r"\b[A-Z][\w$]*")
 WEB_FRAME = re.compile(r"<(header|nav|h1)\b")
 DART_FRAME = re.compile(r"\b(Scaffold|AppBar|SliverAppBar|NavigationBar)\s*\(")
 WEB_WRAPPER = re.compile(
-    r"<((?:[A-Z][\w$.]*)?Skeleton[\w$.]*"
+    r"<((?:[A-Z][\w$.]*)?(?:Skeleton|Shimmer)[\w$.]*"
     r"|[a-z][\w-]*(?=[^>]*\b(?:class|className)\s*=[^>]*(?:animate-pulse|[Ss]keleton|[Ss]himmer)))"
     r"\b[^>]*?(?<!/)>"
 )
@@ -106,7 +105,6 @@ DEFAULT_IMPORT = re.compile(r"\bimport\s+([A-Z][\w$]*)\s+from\s+[\"'](\.[^\"']*)
 DEFAULT_EXPORT = re.compile(
     r"\bexport\s+default\s+(?:async\s+)?(?:function\s+|class\s+)?([A-Z][\w$]*)"
 )
-MODULE_SUFFIXES = (".tsx", ".jsx", ".ts", ".js", ".vue", ".svelte")
 WEB_DEFINITION = re.compile(r"\b(?:function|class|const|let)\s+([A-Z][\w$]*)")
 WEB_EXPORT = re.compile(
     r"\bexport\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let)\s+([A-Z][\w$]*)"
@@ -539,17 +537,15 @@ class Parts:
 
     def default_export(self, name: str, spec: str) -> tuple[str, str] | None:
         """The part a relative default import names, and the file that defines it."""
-        base = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
-        for path in (base, *(f"{base}{end}" for end in MODULE_SUFFIXES)) + tuple(
-            f"{base}/index{end}" for end in MODULE_SUFFIXES
-        ):
-            if path not in self.texts:
-                continue
-            if path.endswith((".vue", ".svelte")):
-                return PurePosixPath(path).stem, path
-            hit = DEFAULT_EXPORT.search(self.texts[path])
-            return (hit[1], path) if hit else None
-        return None
+        from ui_atomic import _resolve_relative
+
+        path = _resolve_relative(name, spec, self.texts)
+        if path is None:
+            return None
+        if path.endswith((".vue", ".svelte")):
+            return PurePosixPath(path).stem, path
+        hit = DEFAULT_EXPORT.search(self.texts[path])
+        return (hit[1], path) if hit else None
 
 
 def frame_findings(name: str, code: str, bare: str) -> list[str]:
@@ -580,7 +576,7 @@ def file_findings(name: str, parts: Parts) -> list[str]:
     if PurePosixPath(name).stem.lower().endswith("button"):
         return found
     bare = without_strings(code)
-    if route_fallback or name.endswith(SCRIPT_SUFFIXES):
+    if name.endswith(SCRIPT_SUFFIXES):
         branches = script_branches(name, code, bare)
     else:
         branches = markup_branches(name, code)
@@ -601,11 +597,7 @@ def loading_findings(
 ) -> list[str]:
     from ui_whole import inside
 
-    names = [
-        name
-        for name in judged
-        if name.endswith((*MARKUP_SUFFIXES, ".dart")) or NEXT_LOADING.search(name)
-    ]
+    names = [name for name in judged if name.endswith((*MARKUP_SUFFIXES, ".dart"))]
     parts = Parts(texts, names)
     found = [item for name in names for item in file_findings(name, parts)]
     for name in sorted(texts):
