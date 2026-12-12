@@ -207,8 +207,25 @@ def delivery_scope(
 
     small, reason = size_verdict(root)
     if not small:
-        raise ShippingError(f"a big change needs a plan: {reason}")
+        found = branch_plans(root)
+        if len(found) == 1:
+            return plan_target(root, found[0])
+        raise ShippingError(
+            f"a big change needs a plan: {reason}; pass --plan <the branch's PLAN.md>"
+        )
     return None, "Deploy" if delivery else "Merge"
+
+
+def branch_plans(root: Path) -> list[Path]:
+    """The plans that the branch adds or changes since it left the base branch."""
+    from plans import default_branch_point, is_plan_path
+    from shipping import git
+
+    point = default_branch_point(root)
+    if point is None:
+        return []
+    names = git(root, "diff", "--name-only", "--diff-filter=AM", point, "HEAD")
+    return [root / name for name in names.splitlines() if is_plan_path(Path(name))]
 
 
 def plan_scope(
