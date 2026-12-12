@@ -56,6 +56,8 @@ MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 RUNNERS = frozenset({"npm", "pnpm"})
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 INCLUDES = (["include"], ["-include"], ["sinclude"])
+SEPARATORS = frozenset({"&&", "||", ";", "|"})
+BUILT_IN = frozenset({("npm run", "env")})
 NAME_LETTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-@"
 )
@@ -398,14 +400,22 @@ def named_commands(span: str) -> list[tuple[str, str]]:
     """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
     words = span.split()
     found: list[tuple[str, str]] = []
+    start = True
     for index, word in enumerate(words):
+        # Only a word in command position runs; later words are arguments, such as a test filter.
+        at_start = start
+        start = word in SEPARATORS or word.endswith(";")
+        start = start or (at_start and (word == "$" or "=" in word))
+        if not at_start:
+            continue
         if word in RUNNERS and words[index + 1 : index + 2] == ["run"]:
             name, command = words[index + 2 : index + 3], f"{word} run"
         elif word == "make":
             name, command = words[index + 1 : index + 2], "make"
         else:
             continue
-        if name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-.":
+        plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
+        if plain and (command, name[0]) not in BUILT_IN:
             found.append((command, name[0]))
     return found
 
@@ -425,8 +435,8 @@ def _make_targets(text: str) -> set[str] | None:
     for line in text.splitlines():
         if not line.startswith("\t") and line.split()[:1] in INCLUDES:
             return None
-        head, colon, rest = line.partition(":")
-        if not colon or line[:1] in "\t #" or "=" in head or rest.startswith("="):
+        head, colon, rest = line.lstrip(" ").partition(":")
+        if not colon or head[:1] in "\t#" or "=" in head or rest.startswith("="):
             continue
         if "$" in head or "%" in head:
             return None
@@ -464,11 +474,23 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
         ]
         if not near or any(found is None or name in found for found in known):
             continue
+        if command == "make" and _source_of(texts, near, name):
+            continue
         kind = "target" if command == "make" else "script"
         hits.append(
             f"{doc}:{number} names `{command} {name}`; {near[0]} has no `{name}` {kind}"
         )
     return hits
+
+
+def _source_of(texts: dict[str, str], makefiles: list[str], name: str) -> bool:
+    """Make's built-in rules build `name` from a file of that stem beside the Makefile, such as `tool.c`."""
+    folders = {posixpath.dirname(makefile) for makefile in makefiles}
+    return any(
+        posixpath.dirname(path) in folders
+        and posixpath.splitext(posixpath.basename(path))[0] == name
+        for path in texts
+    )
 
 
 def _within(inner: str, outer: str) -> bool:
