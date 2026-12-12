@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -10,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
@@ -20,6 +21,8 @@ FRONTMATTER = re.compile(rb"\A---\n.*?\n---\n+", re.DOTALL)
 DROPPED = frozenset({"CHANGELOG.md", "_contributing.md", "_template.md"})
 FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})")
 SAME_PAGE = re.compile(r"\]\(#([^)\s]+)\)")
+HEADING_ID = re.compile(r"^(#{1,6} .*?)[ \t]*\{:? *#([\w-]+) *\}[ \t]*$", re.MULTILINE)
+LOOKUP = re.compile(r' ?\(via `(?:npx|pnpx) [^`]*? retrieve "([^"]+)"`\)')
 
 
 def folders(root: Path) -> list[Path]:
@@ -115,12 +118,54 @@ def follow_moved(parts: dict[str, str]) -> dict[str, str]:
     }
 
 
-def layout(files: dict[str, bytes], path: str) -> dict[str, bytes]:
+def heading_ids(text: str) -> str:
+    """GitHub ignores a `{ #id }` heading id, so the link goes to the heading's own slug."""
+    from doc_checks import skill_anchors
+
+    slugs: dict[str, str] = {}
+
+    def strip(heading: re.Match[str]) -> str:
+        slugs[heading[2]] = min(skill_anchors(heading[1]))
+        return heading[1]
+
+    text = HEADING_ID.sub(strip, text)
+    return SAME_PAGE.sub(lambda link: f"](#{slugs.get(link[1], link[1])})", text)
+
+
+def local_guides(built: dict[str, bytes], dropped: set[str]) -> dict[str, bytes]:
+    """An upstream tool lookup of a guide becomes a link to the embedded copy."""
+    stems: dict[str, list[str]] = {}
+    for name in built:
+        if name.endswith(".md"):
+            stems.setdefault(PurePosixPath(name).stem, []).append(name)
+
+    def local(name: str, lookup: re.Match[str]) -> str:
+        if lookup[1] in dropped:
+            return ""
+        found = stems.get(lookup[1], [])
+        if len(found) != 1:
+            raise ValueError(f"{name}: no local guide: {lookup[1]}")
+        relative = posixpath.relpath(found[0], posixpath.dirname(name) or ".")
+        return f" ([guide]({relative}))"
+
+    return {
+        name: LOOKUP.sub(
+            lambda lookup, name=name: local(name, lookup), content.decode()
+        ).encode()
+        if name.endswith(".md")
+        else content
+        for name, content in built.items()
+    }
+
+
+def layout(
+    files: dict[str, bytes], path: str, drop: frozenset[str] = frozenset()
+) -> dict[str, bytes]:
     built: dict[str, bytes] = {}
     for name, content in files.items():
         relative = "LICENSE" if name == "LICENSE" else name.removeprefix(path + "/")
         parts = relative.split("/")
-        if parts[-1] in DROPPED:
+        if parts[-1] in DROPPED or relative in drop:
             continue
         if parts[-1] in RENAMED:
             parts[-1] = RENAMED[parts[-1]]
@@ -173,8 +218,19 @@ def sync(
     remote = url or f"https://github.com/{source['repo']}.git"
     if bump:
         source["commit"] = head(remote)
-    built = layout(
-        upstream_files(remote, source["commit"], source["path"]), source["path"]
+    drop = source.get("drop", [])
+    built = local_guides(
+        {
+            name: heading_ids(content.decode()).encode()
+            if name.endswith(".md")
+            else content
+            for name, content in layout(
+                upstream_files(remote, source["commit"], source["path"]),
+                source["path"],
+                frozenset(drop),
+            ).items()
+        },
+        {PurePosixPath(name).stem for name in drop},
     )
     for entry in folder.iterdir():
         if entry.is_dir():
@@ -184,19 +240,20 @@ def sync(
     for name, content in sorted(built.items()):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(content)
-    formatter(folder)
-    split_oversized(folder)
     record.write_text(
         json.dumps(
             {
                 "repo": source["repo"],
                 "path": source["path"],
                 "commit": source["commit"],
+                **({"drop": drop} if drop else {}),
             },
             indent=2,
         )
         + "\n"
     )
+    formatter(folder)
+    split_oversized(folder)
 
 
 def main() -> None:
