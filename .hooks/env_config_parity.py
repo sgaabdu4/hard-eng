@@ -7,8 +7,8 @@ import re
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
+from env_config_names import ENV_DIR
 from env_config_values import (
-    ENV_DIR,
     HOST_KEY_WORDS,
     PLACEHOLDER_HOST_RE,
     PLACEHOLDER_RE,
