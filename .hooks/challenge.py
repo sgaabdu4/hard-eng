@@ -294,12 +294,9 @@ def note_reviewer_failure(
 
 
 def delayed_reviewers(
-    common: Path,
-    names: tuple[str, ...],
-    profiles: dict[str, RoleConfig],
-    kinds: tuple[str, ...] = tuple(DELAY_SECONDS),
+    common: Path, names: tuple[str, ...], profiles: dict[str, RoleConfig]
 ) -> set[str]:
-    """The reviewers that a live record of one of these kinds still delays: same failure window, same program and same profile."""
+    """The reviewers that a live record still delays: same failure window, same program and same profile."""
     try:
         saved = json.loads(delay_path(common).read_text())
     except (OSError, ValueError):
@@ -307,7 +304,7 @@ def delayed_reviewers(
     now, delayed = time.time(), set()
     for name in names if isinstance(saved, dict) else ():
         held = saved.get(name)
-        if not isinstance(held, dict) or held.get("kind") not in kinds:
+        if not isinstance(held, dict) or held.get("kind") not in DELAY_SECONDS:
             continue
         age = now - held["time"] if isinstance(held.get("time"), float) else -1
         if (
