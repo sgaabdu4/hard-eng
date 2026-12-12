@@ -30,12 +30,13 @@ Single source: the blank-page test moves from `SETTLE_SCRIPT` into one constant 
 
 Blockers: None
 Decision: see the parent's check 3 Decision line: blocked scripts stand for "before the main bundle finishes", and a session storage key holds every fetch and XHR for one open.
+Decision: the blocked opens of all widths come first in the session, because a probe showed a script file kept in the browser's cache from an earlier open runs past the request block (in 12 blocked opens, 8 listed the script file as loaded and 2 drew the app's frame); a frame that still reports a loaded script file stops the capture with a close-session message, so a blocked open never passes by chance.
 Decision: frame parts are the outermost visible `header`, `nav`, `h1`, `[role=banner]` and `[role=navigation]` elements, keyed by tag and order; a box moves when an edge differs by more than 1 px.
 Authority: Autonomous — coordinator message of 12 Dec 2026: "build the throttled-browser check for loading and empty states (check 3) on the merged capture code. Then the usual gates, PR into develop, send me the head. Do not merge or watch it."
 
 ## Acceptance + steps
 
-- [ ] Logic: The page with its scripts blocked is not blank and shows the frame parts of the loaded page, at each width of a capture: an empty mount node and a canvas app fail, a prerendered shell and server-rendered markup pass (#1201 Check 3) → `tests/test_ui_loading_browser.py::test_page_before_its_code_shows_the_frame`
+- [ ] Logic: The page with its scripts blocked is not blank and shows the frame parts of the loaded page, at each width of a capture: an empty mount node and a canvas app fail, a prerendered shell and server-rendered markup pass (#1201 Check 3); a script file that ran past the block stops the capture → `tests/test_ui_loading_browser.py::test_page_before_its_code_shows_the_frame` + `tests/test_ui_loading_browser.py::test_a_script_file_that_ran_past_the_block_stops_the_capture`
 - [ ] Logic: The page with its data requests held passes the same measure rules, and no frame part moves or is missing from loading to loaded (#1201 comment) → `tests/test_ui_loading_browser.py::test_held_requests_keep_the_frame_in_place`
 - [ ] Logic: An unmarked placeholder fails by the drop and recovery of its region's text; a list that really empties passes (#1022 item 1) → `tests/test_ui_flash_guards.py::test_unmarked_placeholder_counts_by_text_drop_and_recovery`
 - [ ] Logic: The capture record lists every new finding under the States owner, and the measure verdict fails on each (coordinator message) → `tests/test_ui_loading_browser.py::test_new_findings_fail_the_capture_record`
