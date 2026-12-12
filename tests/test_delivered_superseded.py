@@ -12,7 +12,7 @@ import gitlab_ship
 import pytest
 import shipping
 from test_delivered_wait import Clock
-from test_gitlab_ship import _make_gitlab_repo
+from test_gitlab_ship import _base_gitlab_responses, _fake_mr, _make_gitlab_repo
 from test_shipping import FakeGitHub, Fixture, _check, _native, patch_remote_tip
 from test_shipping_delivered import _delivered_fake, _verify
 
@@ -529,6 +529,7 @@ def _gitlab_world(
     monkeypatch: pytest.MonkeyPatch,
     pipelines: list[tuple[int, str]],
     jobs: dict[int, list[str]],
+    on_head: tuple[str, str] | None = None,
 ) -> tuple[Path, str, str]:
     repo, _base, merged = _make_gitlab_repo(
         tmp_path, "https://git.corp.example/org/sub/repo.git"
@@ -555,27 +556,68 @@ def _gitlab_world(
             {**job, "id": 9000 + pid, "status": status, "commit": {"id": merged}}
             for status in statuses
         ]
+    head = merged if on_head is None else _head_commit(repo, merged, on_head[1])
+    base = _native(repo, "rev-parse", f"{merged}^")
+    served = _base_gitlab_responses(enc, "org/sub/repo", base, head)
+    if on_head is not None:
+        served.update(_head_answers(enc, head, on_head[0]))
+    served[f"projects/{enc}/merge_requests/19/diffs"] = [
+        {"new_path": "app.py", "old_path": "app.py", "diff": "+VALUE = 2\n"}
+    ]
+    served[f"projects/{enc}/merge_requests/19"] = _fake_mr(
+        base, head, state="merged", merge_commit_sha=merged
+    )
 
     def glab(_root: Path, *args: str, hostname: str | None = None, **_: object) -> str:
         assert hostname == "git.corp.example"
-        return json.dumps(answers[args[-1]])
+        endpoint = args[-1]
+        if endpoint in answers:
+            return json.dumps(answers[endpoint])
+        return json.dumps(served[endpoint.split("?")[0]])
+
+    def delivered(_root: Path, _pull: shipping._PullRequest, _b: str, _u: str) -> str:
+        return merged
 
     monkeypatch.setattr(forge, "glab", glab)
+    monkeypatch.setattr(gitlab_ship, "_delivered", delivered)
     return repo, merged, later
 
 
-def _gitlab_delivered(repo: Path, merged: str) -> None:
-    policy = cast(shipping.ShippingPolicy, shipping.load_policy(repo, required=True))
-    gitlab_ship._stage_gitlab_checks(
+def _head_commit(repo: Path, merged: str, tree: str) -> str:
+    return _native(
         repo,
-        "git.corp.example",
-        "org/sub/repo",
-        merged,
-        policy,
+        "commit-tree",
+        _native(repo, "rev-parse", tree.format(merged)),
+        "-p",
+        f"{merged}^",
+        "-m",
+        "MR head",
+    )
+
+
+def _head_answers(enc: str, head: str, state: str) -> dict[str, object]:
+    job = {"name": "hard-eng", "allow_failure": False, "duration": 39.0}
+    found = state != "none"
+    return {
+        f"projects/{enc}/merge_requests/19/pipelines": [
+            {"id": 700, "sha": head, "status": state, "source": "merge_request_event"}
+        ]
+        if found
+        else [],
+        f"projects/{enc}/pipelines/700/jobs": [
+            {**job, "id": 9700, "status": state, "commit": {"id": head}}
+        ],
+        f"projects/{enc}/pipelines": [],
+    }
+
+
+def _gitlab_delivered(repo: Path, merged: str) -> None:
+    del merged
+    gitlab_ship.verify_gitlab(
+        repo,
+        None,
+        "https://git.corp.example/org/sub/repo/-/merge_requests/19",
         "delivered",
-        "main",
-        19,
-        "https://git.corp.example/org/sub/repo.git",
     )
 
 
@@ -707,6 +749,123 @@ def test_gitlab_delivered_fails_at_once_on_a_cancelled_job_after_a_missing_one(
         tmp_path, monkeypatch, [(601, "failed")], {601: ["canceled"]}
     )
     _lint_first(monkeypatch, "hard-eng")
+    with pytest.raises(shipping.ShippingError) as refused:
+        _gitlab_delivered(repo, merged)
+    assert str(refused.value) == "required check is not successful: hard-eng"
+    assert clock.slept == []
+
+
+def _pr_head(
+    fixture: Fixture, fake: ByCommit, check: str | None, tree: str = "{}^{{tree}}"
+) -> str:
+    root, merged = fixture.root, fixture.head
+    head = _native(
+        root,
+        "commit-tree",
+        _native(root, "rev-parse", tree.format(merged)),
+        "-p",
+        f"{merged}^",
+        "-m",
+        "PR head",
+    )
+    pull = fake.fallback.pulls[0]
+    cast(dict[str, object], pull["head"])["sha"] = head
+    fake.checks[head] = [] if check is None else [_build(head, 5, conclusion=check)]
+    return head
+
+
+def _merge_failed(fixture: Fixture, fake: ByCommit) -> None:
+    fake.runs[fixture.head] = [_base_run(7, 11, conclusion="failure")]
+    fake.checks[fixture.head] = [_build(fixture.head, 11, conclusion="failure")]
+
+
+def test_delivered_judges_the_later_commit_when_the_merge_commit_check_failed_on_the_head_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture, fake, (later,) = _world(tmp_path, monkeypatch, {})
+    _merge_failed(fixture, fake)
+    _pr_head(fixture, fake, "success")
+    assert _verify(fixture).merged_sha == fixture.head
+    assert f"later main commit {later[:12]}" in capsys.readouterr().out
+    assert clock.slept == []
+
+
+@pytest.mark.parametrize(
+    ("check", "tree"),
+    [
+        ("failure", "{}^{{tree}}"),
+        ("success", "{}^^{{tree}}"),
+        (None, "{}^{{tree}}"),
+    ],
+    ids=["head failed", "trees differ", "head never ran"],
+)
+def test_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    check: str | None,
+    tree: str,
+) -> None:
+    fixture, fake, _ = _world(tmp_path, monkeypatch, {})
+    _merge_failed(fixture, fake)
+    _pr_head(fixture, fake, check, tree)
+    with pytest.raises(shipping.ShippingError) as refused:
+        _verify(fixture)
+    assert str(refused.value) == "required check is not successful: build"
+    assert clock.slept == []
+
+
+def test_delivered_refuses_a_later_commit_after_a_revert_when_the_merge_commit_check_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    fixture, fake, _later = _after_merge(tmp_path, monkeypatch, "revert")
+    _merge_failed(fixture, fake)
+    _pr_head(fixture, fake, "success")
+    with pytest.raises(shipping.ShippingError, match="reverts the merge commit"):
+        _verify(fixture)
+    assert clock.slept == []
+
+
+def test_gitlab_delivered_judges_the_later_commit_when_the_merge_commit_job_failed_on_the_head_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo, merged, later = _gitlab_world(
+        tmp_path,
+        monkeypatch,
+        [(601, "failed")],
+        {601: ["failed"]},
+        ("success", "{}^{{tree}}"),
+    )
+    _gitlab_delivered(repo, merged)
+    assert f"later main commit {later[:12]}" in capsys.readouterr().out
+    assert clock.slept == []
+
+
+@pytest.mark.parametrize(
+    ("status", "tree"),
+    [
+        ("failed", "{}^{{tree}}"),
+        ("success", "{}^^{{tree}}"),
+        ("none", "{}^{{tree}}"),
+    ],
+    ids=["head failed", "trees differ", "head never ran"],
+)
+def test_gitlab_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    status: str,
+    tree: str,
+) -> None:
+    repo, merged, _later = _gitlab_world(
+        tmp_path, monkeypatch, [(601, "failed")], {601: ["failed"]}, (status, tree)
+    )
     with pytest.raises(shipping.ShippingError) as refused:
         _gitlab_delivered(repo, merged)
     assert str(refused.value) == "required check is not successful: hard-eng"
