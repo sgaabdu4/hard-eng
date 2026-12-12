@@ -17,9 +17,6 @@ from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
-FAILED_COMMAND_LINE = re.compile(
-    r"FAIL (\S+?)(?: \(exit \d+;|: [^\n]*; elapsed)(?:[^\n]*? @ (\S+))?"
-)
 
 # The HE Build handoff line, not a quoted or negated mention of it.
 UNCHANGED_PASS = "Hard Eng: unchanged since last passing check; not rerun."
@@ -621,36 +618,6 @@ def passed_notice(
     return {"systemMessage": notice} if notice else completion_notice(agent, output)
 
 
-def failure_summary(log: str) -> str:
-    """Failed gate names, then the first failing gate's output from its start."""
-    from debt import bounded, keep_debt_lines
-
-    failures = FAILED_COMMAND_LINE.findall(log)
-    failures = [f for f in failures if f"\nDEBT {f[0]} @ {f[1]}:" not in log]
-    if not failures:
-        return bounded(log, tail=True)
-    named = {p for _, p in failures} - {".", ""}
-    labels = [f"{n} @ {p}" if named else n for n, p in failures]
-    heading = "Failed gates: " + ", ".join(dict.fromkeys(labels)) + "\n"
-    name, package = failures[0]
-    name = re.escape(name)
-    owner = re.escape(f"{package}/" if package else "") or r"(?:\S*/)?"
-    start = re.search(rf"OUTPUT {owner}{name}[^\n]*\n", log)
-    if start is None:
-        return heading + bounded(log, tail=True)
-    body = log[start.end() :]
-    where = f" @ {re.escape(package)}" if package else r"(?: @ \S+)?"
-    finished = name + r"(?: \(exit|:)[^\n]*" + where + r"(?!\S)"
-    end = re.search(rf"(?m)^(?:CHECK|OUTPUT) \S*/\S+|(?:PASS|FAIL) {finished}", body)
-    cut = end.start() if end else len(body)
-    beyond = rf"(?m)^(?:FAIL {name}{where}: (?:findings beyond|\d+ recorded lines are fixed).*\n(?:  .*\n)*|Hard Eng: {name} stopped at its limit;.*\n)"
-    return (
-        heading
-        + bounded(keep_debt_lines(body[:cut], log))
-        + "".join(re.findall(beyond, body[cut:])[:1])
-    )
-
-
 def show_decisions(root: Path, names: list[str], state: Path | None) -> str:
     """Accepted ADRs matching these files and not yet shown this session; records them as shown."""
     from plans import matched_decisions
@@ -716,7 +683,11 @@ def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
         text = log.read().decode("utf-8", errors="replace")
         if PROBLEMS_HEADER in text:
             text = text.replace(problem_note(root), "")
-        return returncode, text if returncode == 0 else failure_summary(text)
+        if returncode == 0:
+            return returncode, text
+        from failed_gates import failure_summary
+
+        return returncode, failure_summary(text)
 
 
 def last_check(state: Path | None) -> JsonObject:
