@@ -1,0 +1,191 @@
+"""HE-UI-SOURCE drag rules: hand-written drags and reorders need a maintained library, and no list traps scrolling."""
+
+import json
+from pathlib import Path
+
+import pytest
+from comments import ui_source_check
+from ui_drag import drag_findings
+
+HAND_DRAG = """export function PhotoList() {
+  const [dragging, setDragging] = useState(null);
+  return <ul onPointerMove={(event) => {
+    if (!dragging) return;
+    dragging.el.style.transform = `translate(0, ${event.clientY - dragging.y}px)`;
+  }} />;
+}
+"""
+
+
+def write(root: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def package(dependencies: dict[str, str]) -> str:
+    return json.dumps({"name": "app", "dependencies": dependencies})
+
+
+def added(text: str) -> list[tuple[int, str]]:
+    return list(enumerate(text.splitlines(), 1))
+
+
+def findings(root: Path, files: dict[str, str]) -> list[str]:
+    write(root, files)
+    return drag_findings(
+        root, {name: added(text) for name, text in files.items() if "." in name}
+    )
+
+
+def test_hand_drag_without_a_library_fails(tmp_path: Path) -> None:
+    write(tmp_path, {"package.json": package({"react": "19.2.0"})})
+    found = findings(tmp_path, {"src/PhotoList.tsx": HAND_DRAG})
+    assert len(found) == 1
+    assert "src/PhotoList.tsx:3" in found[0]
+    assert "maintained drag library" in found[0]
+
+
+@pytest.mark.parametrize(
+    "library",
+    ["@dnd-kit/react", "@dnd-kit/core", "@atlaskit/pragmatic-drag-and-drop", "sortablejs"],
+)
+def test_hand_drag_with_a_library_passes(tmp_path: Path, library: str) -> None:
+    write(tmp_path, {"package.json": package({library: "1.0.0"})})
+    assert findings(tmp_path, {"src/PhotoList.tsx": HAND_DRAG}) == []
+
+
+def test_a_library_in_the_workspace_root_passes(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "package.json": package({"@dnd-kit/react": "0.5.3"}),
+            "apps/web/package.json": package({"react": "19.2.0"}),
+        },
+    )
+    assert findings(tmp_path, {"apps/web/src/PhotoList.tsx": HAND_DRAG}) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        HAND_DRAG.replace("event.clientY - dragging.y", "dragging.offset"),
+        HAND_DRAG.replace("style.transform = `translate(0, ", "dataset.y = `(")
+        .replace("px)`", "`"),
+        HAND_DRAG.replace("dragging", "drawing").replace("Dragging", "Drawing"),
+    ],
+    ids=["no coordinates", "no position write", "no drag word"],
+)
+def test_one_part_missing_from_a_hand_drag_passes(tmp_path: Path, text: str) -> None:
+    write(tmp_path, {"package.json": package({})})
+    assert findings(tmp_path, {"src/Canvas.tsx": text}) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "handler"),
+    [
+        ("src/List.vue", '<li @pointermove="move">'),
+        ("src/List.vue", '<li v-on:touchmove="move">'),
+        ("src/List.svelte", "<li on:mousemove={move}>"),
+        ("src/List.svelte", "<li onpointermove={move}>"),
+        ("src/list.component.html", '<li (pointermove)="move($event)">'),
+        ("src/list.ts", "@HostListener('pointermove', ['$event'])"),
+        ("src/list.js", "item.addEventListener('pointermove', move);"),
+        ("src/List.jsx", "<li onTouchMove={move}>"),
+    ],
+)
+def test_each_framework_move_handler_hits(
+    tmp_path: Path, name: str, handler: str
+) -> None:
+    body = (
+        f"{handler}\n"
+        "function move(event) { if (dragItem) dragItem.style.top = event.clientY + 'px'; }\n"
+    )
+    write(tmp_path, {"package.json": package({})})
+    found = findings(tmp_path, {name: body})
+    assert [item.split(": ", 1)[0] for item in found] == [f"{name}:1"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "line"),
+    [
+        ("src/list.css", ".photo-list {\n  touch-action: none;\n}\n", 2),
+        ("src/list.css", ".grid > li { touch-action: none; }\n", 1),
+        ("src/List.tsx", '<li className="photo touch-none">\n', 1),
+        ("src/List.tsx", "<li style={{ touchAction: 'none' }}>\n", 1),
+        ("src/list.css", ".sortable-list {\n  scroll-behavior: smooth;\n}\n", 2),
+        ("src/List.tsx", '<ul className="photo-list scroll-smooth">\n', 1),
+    ],
+)
+def test_scroll_trap_on_a_list_fails(
+    tmp_path: Path, name: str, text: str, line: int
+) -> None:
+    found = findings(tmp_path, {name: text})
+    assert [item.split(": ", 1)[0] for item in found] == [f"{name}:{line}"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("src/list.css", ".drag-handle {\n  touch-action: none;\n}\n"),
+        ("src/List.tsx", '<button className="grip touch-none">\n'),
+        ("src/List.tsx", '<li className="photo touch-manipulation">\n'),
+        ("src/chart.css", ".chart-canvas { touch-action: none; }\n"),
+        ("src/page.css", "html {\n  scroll-behavior: smooth;\n}\n"),
+    ],
+)
+def test_scroll_rule_on_a_handle_or_page_passes(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    assert findings(tmp_path, {name: text}) == []
+
+
+REORDER = """class PhotoGrid extends StatefulWidget {
+  Widget build(BuildContext context) => GestureDetector(
+    onPanUpdate: (details) => setState(() => offset += details.delta),
+  );
+  void drop(int from, int to) {
+    final photo = photos.removeAt(from);
+    photos.insert(to, photo);
+  }
+}
+"""
+
+
+def test_flutter_hand_reorder_fails(tmp_path: Path) -> None:
+    write(tmp_path, {"pubspec.yaml": "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"})
+    found = findings(tmp_path, {"lib/photo_grid.dart": REORDER})
+    assert [item.split(": ", 1)[0] for item in found] == ["lib/photo_grid.dart:3"]
+    assert "ReorderableListView" in found[0]
+
+
+@pytest.mark.parametrize(
+    ("pubspec", "text"),
+    [
+        ("", REORDER.replace("GestureDetector(", "ReorderableListView(")),
+        ("  reorderable_grid: ^1.0.13\n", REORDER),
+        ("", REORDER.replace("photos.insert(to, photo);", "")),
+    ],
+    ids=["sdk widget", "reorder package", "no reorder"],
+)
+def test_flutter_reorder_with_a_widget_or_package_passes(
+    tmp_path: Path, pubspec: str, text: str
+) -> None:
+    write(
+        tmp_path,
+        {"pubspec.yaml": f"name: app\ndependencies:\n  flutter:\n    sdk: flutter\n{pubspec}"},
+    )
+    assert findings(tmp_path, {"lib/photo_grid.dart": text}) == []
+
+
+def test_tests_and_comments_are_exempt(tmp_path: Path) -> None:
+    write(tmp_path, {"package.json": package({})})
+    assert findings(tmp_path, {"src/PhotoList.test.tsx": HAND_DRAG}) == []
+    assert findings(tmp_path, {"src/list.css": "/* .photo-list { touch-action: none; } */\n"}) == []
+
+
+def test_the_quick_check_refuses_a_hand_drag(tmp_path: Path) -> None:
+    write(tmp_path, {"package.json": package({}), "src/PhotoList.tsx": HAND_DRAG})
+    with pytest.raises(ValueError, match="HE-UI-SOURCE: Added drag code") as raised:
+        ui_source_check(tmp_path, {"src/PhotoList.tsx": added(HAND_DRAG)})
+    assert "src/PhotoList.tsx:3" in str(raised.value)
