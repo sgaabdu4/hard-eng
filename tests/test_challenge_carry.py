@@ -317,6 +317,18 @@ def test_a_plan_only_commit_after_a_clean_review_ships_with_no_new_round(
     )
 
 
+@pytest.mark.parametrize(("name", "carries"), [("PLAN.md", True), ("extra.py", False)])
+def test_a_plan_edit_folded_into_the_reviewed_commit_carries_its_clean_review(
+    branch: Path, name: str, carries: bool
+) -> None:
+    old = reviewed(branch)
+    (branch / name).write_text("# Plan\n\nEvidence: the last round was clean.\n")
+    git(branch, "add", name)
+    git(branch, "commit", "-q", "--amend", "--no-edit")
+    head = git(branch, "rev-parse", "HEAD")
+    assert (challenge_carry.carried(branch, head).get("carried_from") == old) is carries
+
+
 def test_the_round_after_a_carry_passes_the_earlier_review_text_once(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
