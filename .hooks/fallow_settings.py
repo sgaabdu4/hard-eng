@@ -8,7 +8,6 @@ from pathlib import Path, PurePosixPath
 
 from fallow_report import (
     HEALTH_LIMITS,
-    crap_only_failure,
     named_config,
     native_fallow_command,
     option,
@@ -116,10 +115,11 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
     return found is None or invocation_coverage(found, root, directory)
 
 
-def checked_fallow(path: Path, directory: Path) -> int:
+def checked_fallow(path: Path, directory: Path, failed: bool = False) -> int:
     """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed."""
+    provided = sdk_binaries(directory)
     static = STATIC_RUN.is_set()
-    if dropped := validate_fallow(path, sdk_binaries(directory), directory, static):
+    if dropped := validate_fallow(path, provided, directory, static, failed):
         print(
             f"Fallow: {dropped} CRAP findings from estimated coverage are left to the full check"
         )
@@ -128,27 +128,25 @@ def checked_fallow(path: Path, directory: Path) -> int:
 
 def static_pass(path: Path, directory: Path) -> bool:
     """A static Fallow run that exited 1 only for CRAP findings from estimated coverage, with the rest of its report passing."""
-    if not STATIC_RUN.is_set() or not crap_only_failure(path):
+    if not STATIC_RUN.is_set():
         return False
     try:
-        return checked_fallow(path, directory) > 0
-    except ValueError:
+        return checked_fallow(path, directory, failed=True) > 0
+    except (ValueError, OSError):
         return False
 
 
 def without_coverage(gate: Gate, directory: Path) -> Gate:
-    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the one Fallow command that the gate check reads from its package script, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
-    from command_words import direct
+    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the Fallow command of its `bun run <script>` package script when that script is one command that the Fallow check reads, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
+    from command_words import expanded
 
     words = gate["command"]
     if gate.get("report", {}).get("type") != "fallow":
         return gate
     if not native_fallow_command(words):
-        try:
-            found = direct(words, directory)
-        except ValueError:
-            return gate
-        if found is None or native_fallow_command(found) is None:
+        script = len(words) == 3 and words[:2] == ["bun", "run"]
+        found = native_fallow_command(expanded(words, directory)) if script else None
+        if found is None:
             return gate
         words = found
     command: list[str] = []

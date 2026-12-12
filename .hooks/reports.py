@@ -119,8 +119,8 @@ def quick_groups(
         print(
             "Hard Eng: --static left out "
             + ", ".join(f"{group['path']}/{gate['name']}" for group, gate in left)
-            + ": each needs the coverage that the tests gate writes. "
-            "Run `check --full` to run them.",
+            + ": each needs the coverage that the tests gate writes, or is not one "
+            "native scan without it. Run `check --full` to run them.",
             flush=True,
         )
     return kept
