@@ -839,5 +839,7 @@ def test_claude_hooks_add_the_question_tool_entry(
     assert entry["hooks"] == agent_hooks.POLL_HOOK["hooks"]
     matcher = re.compile(entry["matcher"])
     assert matcher.fullmatch("AskUserQuestion")
-    assert matcher.fullmatch("mcp__host__AskUserQuestion")
+    assert not matcher.fullmatch("mcp__host__AskUserQuestion")
     assert not matcher.fullmatch("Bash")
+    own = json.loads((SOURCE / ".claude/settings.json").read_text())
+    assert agent_hooks.QUESTION_HOOK in own["hooks"]["PreToolUse"]
