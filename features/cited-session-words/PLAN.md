@@ -1,6 +1,6 @@
 # A skip line may cite the session where the person decided
 
-Status: Ready
+Status: Complete
 Hotfix: "New hotfix, same flow: #1238. A client coordinator is blocked on it now." — the coordinator's brief for #1238, 12 Dec
 Follow-up: None — the same-cause search found no other place; see `Same cause:`
 
@@ -42,14 +42,14 @@ Hosts: the Stop check runs in Claude Code and Codex; both transcript forms are r
 
 ## Acceptance + steps
 
-- [ ] Regression: a skip line that cites the coordinator's session passes the Stop check when the person typed the quoted words there, and fails when the person did not → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`, fixed in `.hooks/turn_rules.py`, `.hooks/turn_text.py` and `.hooks/person_words.py`
-- [ ] A cited session's tool results, hook text, meta, summaries, relayed messages and Codex agent messages are not the person's words → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
-- [ ] The cited transcript is found in any project folder of the hook's own config folder, searched first, in another Claude Code config folder, or in the Codex sessions folder → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
-- [ ] A cited session with no transcript on this machine fails with a message that names the session and says that no transcript was found → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
-- [ ] The held line's guidance names the `(session <id>)` form → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`, in `.hooks/plan_runs.py`
-- [ ] A plan line cites a session by its ID only; an ID with any character other than letters, digits and hyphens is not looked up and fails with the not-found message → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
-- [ ] Rule text: the coordinator's worker brief gives the worker the coordinator's session ID and the person's exact words → N/A — rule text in `.agents/skills/trello-coordinator/references/run.md`; Writing Great Skills Reader pass on it and on the `skip_cases` text, 3 points fixed; `tests/test_skill_links.py`, `tests/test_trello_coordinator.py` and `biome ci` check it
-- [ ] Logic: Stop hook work reads "counts head <= base: yes" → N/A — measured with `hook_work.py --base origin/main --entry stop`, recorded in Verification
+- [x] Regression: a skip line that cites the coordinator's session passes the Stop check when the person typed the quoted words there, and fails when the person did not → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`, fixed in `.hooks/turn_rules.py`, `.hooks/turn_text.py` and `.hooks/person_words.py`
+- [x] A cited session's tool results, hook text, meta, summaries, relayed messages and Codex agent messages are not the person's words → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
+- [x] The cited transcript is found in any project folder of the hook's own config folder, searched first, in another Claude Code config folder, or in the Codex sessions folder → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
+- [x] A cited session with no transcript on this machine fails with a message that names the session and says that no transcript was found → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
+- [x] The held line's guidance names the `(session <id>)` form → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`, in `.hooks/plan_runs.py`
+- [x] A plan line cites a session by its ID only; an ID with any character other than letters, digits and hyphens is not looked up and fails with the not-found message → `tests/test_cited_session_words.py::test_a_skip_line_may_cite_the_session_where_the_person_decided`
+- [x] Rule text: the coordinator's worker brief gives the worker the coordinator's session ID and the person's exact words → N/A — rule text in `.agents/skills/trello-coordinator/references/run.md`; Writing Great Skills Reader pass on it and on the `skip_cases` text, 3 points fixed; `tests/test_skill_links.py`, `tests/test_trello_coordinator.py` and `biome ci` check it
+- [x] Logic: Stop hook work reads "counts head <= base: yes" → N/A — measured with `hook_work.py --base origin/main --entry stop`, recorded in Verification
 
 ## Baseline + execution
 
@@ -74,11 +74,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: on main 5623dc751, the 8 new cases fail; with the fix, `tests/test_cited_session_words.py`, `tests/test_turn_text.py`, `tests/test_plan_runs.py`, `tests/test_plan_coverage.py`, `tests/test_plan_parent.py`, `tests/test_stop_checks.py`, `tests/test_trello_coordinator.py`, `tests/test_scaffold_replay.py`, `tests/test_skill_links.py` and `tests/test_look_craft.py` ran 395 passed, and after the review fixes the changed tests ran 178 passed; ruff, ruff format, pyrefly and Semgrep `performance.yaml` clean; `hook_work.py --base origin/main --entry stop` on a copy of an installed project with a branch commit that adds an uncited user skip line: "counts head <= base: yes" in each run, CPU inside the control band in the 3-pass run with nothing else running (head minus base +0.6, -1.5 and -0.7 ms); `challenge --local` closing round at e5d9f9074: clean; a trial merge into develop plus main: no conflict from this branch, no port needed, 170 tests pass there
 E2E: N/A — Stop check logic; the test runs the real Stop hook entry.
 Real service: N/A — the check reads local transcript files and calls no service.
 AI calls: N/A — no AI or paid-media call.
+Retro: the coordinator flow and the Stop check each passed their own tests; nothing tested a decision made in one session and recorded in another. The new case is that test.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
