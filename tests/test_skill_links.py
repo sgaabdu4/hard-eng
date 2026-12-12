@@ -13,6 +13,7 @@ from types import ModuleType
 import pytest
 import yaml
 from conftest import SOURCE, init, skill_folders
+from rule_files import REFERENCE_BYTES, SKILL_BYTES
 from test_setup import repository
 
 FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})\s*([\w-]*)")
@@ -157,14 +158,6 @@ def frontmatter_failures(root: Path) -> list[str]:
                 f"{skill.name}: disable-model-invocation and Codex allow_implicit_invocation disagree"
             )
     return failures
-
-
-# Codex's skills extension cuts an invoked skill after 8,000 bytes (ext/skills/src/render.rs).
-SKILL_BYTES = 8000
-
-
-# Codex 0.166 cuts the middle from one tool output near 40,000 bytes; line numbers add to a read.
-REFERENCE_BYTES = 36000
 
 
 def size_failures(root: Path) -> list[str]:
