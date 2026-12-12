@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-A changed Hotfix plan that the branch point lacks but the default branch's tip holds with its `Hotfix:` line is carried: its own PR into the default branch judged it. A join of the default branch into develop then carries each such hotfix past its size and step-file rules and its follow-up hold, instead of judging it against the whole join. A plan the branch point holds keeps the follow-up hold as before. A hotfix PR into the default branch is still judged in full, because the default branch does not hold its plan yet. Non-goals: the hotfix rules themselves, the follow-up hold rule, the join route.
+A changed Hotfix plan that the branch point lacks but the default branch's tip holds with its `Hotfix:` line is carried: its own PR into the default branch judged it. A join of the default branch into develop then carries each such hotfix past its size and step-file rules, instead of judging it against the whole join; its open follow-up still holds the files the join changes beyond the default branch tip, such as a hand edit while resolving a conflict. A plan the branch point holds keeps the follow-up hold as before. A hotfix PR into the default branch is still judged in full, because the default branch does not hold its plan yet. Non-goals: the hotfix rules themselves, the follow-up hold rule, the join route.
 Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
@@ -18,8 +18,8 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/plan_hotfix.py` (`_holds`, `_carried`, `hotfix_problem`); the default branch name → `forge.release_branch`, unchanged.
-Same cause: `plan_hotfix._landed` read only the branch point, so a join judged each landed hotfix against the whole join; the fix also reads the default branch tip and carries such a hotfix past its limits and its follow-up hold. Searched `_landed` and `hotfix_problem` in `.hooks`; `change_size` calls `hotfix_problem`, and no other rule judges a hotfix plan.
+Owners: `.hooks/plan_hotfix.py` (`_holds`, `_carried_edits`, `hotfix_problem`); the default branch name → `forge.release_branch`, unchanged.
+Same cause: `plan_hotfix._landed` read only the branch point, so a join judged each landed hotfix against the whole join; the fix also reads the default branch tip and carries such a hotfix past its limits, holding only the join's own edits for its follow-up. Searched `_landed` and `hotfix_problem` in `.hooks`; `change_size` calls `hotfix_problem`, and no other rule judges a hotfix plan.
 Single source: the default branch name → `forge.release_branch`, as the join review check reads it.
 
 ## Decisions + authorization
@@ -31,7 +31,7 @@ Hosts: the plan check runs in every host.
 
 ## Acceptance + steps
 
-- [x] A join into develop that carries two hotfix plans the default branch tip holds gives no hotfix problem → `tests/test_plan_hotfix.py::test_a_join_that_carries_two_landed_hotfixes_passes`, with no follow-up and with an open follow-up plan both branches hold, in `.hooks/plan_hotfix.py`
+- [x] A join into develop that carries two hotfix plans the default branch tip holds gives no hotfix problem → `tests/test_plan_hotfix.py::test_a_join_that_carries_two_landed_hotfixes_passes`, with no follow-up and with an open follow-up plan both branches hold; a join that also edits a hotfix file is still held by the open follow-up; in `.hooks/plan_hotfix.py`
 - [x] A hotfix PR into the default branch over the size cap still fails while the default branch tip lacks its plan → `tests/test_plan_hotfix.py::test_a_hotfix_into_the_default_branch_is_still_judged_in_full`
 - [x] Regression: a join of two landed hotfixes fails "more than 200 lines or 6 files" and "which no step names" → `tests/test_plan_hotfix.py::test_a_join_that_carries_two_landed_hotfixes_passes`, fixed in `.hooks/plan_hotfix.py`
 
