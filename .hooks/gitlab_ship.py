@@ -46,7 +46,7 @@ from shipping import (
     git,
     load_policy,
     newest_run,
-    require_open,
+    require_checkout,
     wait_for_delivered_checks,
 )
 
@@ -583,9 +583,7 @@ def _gitlab_ready_state(
     project: str,
     iid: int,
 ) -> list[dict[str, JsonValue]] | None:
-    require_open(pull, "MR")
-    if branch != pull.head_ref or local_head != pull.head_sha:
-        raise ShippingError("local task branch or HEAD does not match MR")
+    require_checkout(pull, "MR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
     _check_discussions(root, host, project, iid)
@@ -696,7 +694,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         raise ShippingError("MR URL must be an https GitLab merge request URL")
     host, project, iid = parsed
     policy = cast(ShippingPolicy, load_policy(root, required=True))
-    resolved_root, branch, local_head = _root_and_branch(root, stage == "ready")
+    resolved_root, branch, local_head = _root_and_branch(root)
     origin_url = git(root, "remote", "get-url", "origin").strip()
     origin_host, origin_project = gitlab_origin(origin_url)
     url = f"https://{host}/{project}/-/merge_requests/{iid}"

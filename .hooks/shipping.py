@@ -75,9 +75,13 @@ class NotOpen(ShippingError):
         self.pull = pull
 
 
-def require_open(pull: _PullRequest, noun: str) -> None:
+def require_checkout(pull: _PullRequest, noun: str, branch: str, head: str) -> None:
     if pull.state != "open" or pull.draft:
         raise NotOpen(noun, pull)
+    if branch != pull.head_ref:
+        raise ShippingError(f"ship from the {noun} branch: git switch {pull.head_ref}")
+    if head != pull.head_sha:
+        raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
 
 
 CHECK_POLL_SECONDS = 15
@@ -729,7 +733,7 @@ def passed_branch_point(root: Path) -> str | None:
     return point
 
 
-def _root_and_branch(root: Path, require_branch: bool) -> tuple[Path, str, str]:
+def _root_and_branch(root: Path) -> tuple[Path, str, str]:
     resolved = root.resolve()
     actual = Path(git(root, "rev-parse", "--show-toplevel").strip()).resolve()
     if actual != resolved:
@@ -737,11 +741,7 @@ def _root_and_branch(root: Path, require_branch: bool) -> tuple[Path, str, str]:
     try:
         branch = git(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
     except ShippingError:
-        if require_branch:
-            raise
         branch = ""
-    if require_branch and not branch:
-        raise ShippingError("shipping requires a named task branch")
     head = _sha(git(root, "rev-parse", "HEAD").strip(), "local checkout")
     return resolved, branch, head
 
@@ -860,9 +860,7 @@ def _ready_state(
     from ship_record import route
     from ship_scope import ready_threads_and_text, run_parallel_when
 
-    require_open(pull, "PR")
-    if branch != pull.head_ref or local_head != pull.head_sha:
-        raise ShippingError("local task branch or HEAD does not match PR")
+    require_checkout(pull, "PR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
     found = route(root, pull, policy["base"])
@@ -927,7 +925,7 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         raise ShippingError("shipping stage must be ready or delivered")
     policy = cast(ShippingPolicy, load_policy(root, required=True))
     owner, name, number = _pr_url(pr_url)
-    resolved_root, branch, local_head = _root_and_branch(root, stage == "ready")
+    resolved_root, branch, local_head = _root_and_branch(root)
     origin_url = git(root, "remote", "get-url", "origin").strip()
     repository = origin_repository(origin_url)
     url = f"https://github.com/{owner}/{name}/pull/{number}"

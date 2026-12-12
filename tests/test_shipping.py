@@ -466,7 +466,7 @@ def test_ready_preserves_unowned_dirty_work_by_rejecting(
         ),
         (
             {"head": {"ref": "other", "repo": {"full_name": "acme/widget"}}},
-            "does not match PR",
+            "git switch other",
         ),
         (
             {"head": {"ref": "feature/shipping", "repo": {"full_name": "fork/widget"}}},
