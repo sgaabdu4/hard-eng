@@ -4,7 +4,6 @@ import re
 from pathlib import PurePosixPath
 
 E2E_WRITE_HEADER = "E2E journeys: drive each step under proof in the UI; only Playwright tests are read:"
-PLAYWRIGHT = "@playwright/test"
 TEST_CALL = re.compile(r"\btest(?:\s*\.\s*only)?\s*\(")
 UI_STEP = re.compile(r"\bpage\s*\.")
 WRITE = re.compile(r"\brequest\s*\.\s*(?:post|put|patch|delete)\s*\(")
@@ -18,7 +17,7 @@ def e2e_write_hits(texts: dict[str, str], names: list[str]) -> list[str]:
         hit
         for name in sorted(names)
         if PurePosixPath(name).suffix in JAVASCRIPT
-        and PLAYWRIGHT in (text := texts.get(name, ""))
+        and "@playwright/test" in (text := texts.get(name, ""))
         and WRITE.search(text)
         for hit in _hits(name, text)
     ]
@@ -26,8 +25,11 @@ def e2e_write_hits(texts: dict[str, str], names: list[str]) -> list[str]:
 
 def _hits(name: str, text: str) -> list[str]:
     from clock_scope import closing
+    from coverage_sources import PLAYWRIGHT_IMPORT
     from source_scan import scan
 
+    if not PLAYWRIGHT_IMPORT.search(text):
+        return []
     masked = list(text)
     for _, start, close, _ in scan(text, PurePosixPath(name).suffix):
         masked[start:close] = " " * (close - start)
@@ -39,7 +41,7 @@ def _hits(name: str, text: str) -> list[str]:
             return hits
         if step := UI_STEP.search(flat, call.end(), end):
             hits += [
-                f"{name}:{flat.count(chr(10), 0, write.start()) + 1} {FOUND}"
+                f"{name}:{text.count(chr(10), 0, write.start()) + 1} {FOUND}"
                 for write in WRITE.finditer(flat, step.end(), end)
             ]
     return hits

@@ -7,11 +7,12 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NoReturn
 
+from env_config_names import ENV_DIR, PRODUCTION
+
 if TYPE_CHECKING:
     from env_config_values import FlatEnv
     from gate_config import JsonValue
 
-ENV_DIR = "environments"
 ENV_CONFIG_HEADER = (
     "HE-ENV-CONFIG: A project that declares environments keeps non-secret settings per environment in "
     "environments/<name>.json (local always, plus each declared environment), "
@@ -243,7 +244,7 @@ def validate_env_files(
         if env not in present_by_env:
             or_declare = (
                 ", or list this project's environments in shipping.environments"
-                if declared is None and env == "production"
+                if declared is None and env == PRODUCTION
                 else ""
             )
             findings.append(
@@ -293,7 +294,7 @@ def required_environments(
         "trello.json": _present(root, "trello.json"),
     }
     staging = next((reason for reason, holds in reasons.items() if holds), None)
-    required = ["local"] if declared else ["local", "production"]
+    required = ["local"] if declared else ["local", PRODUCTION]
     if staging is not None:
         required.append("staging")
     for env in declared or ():

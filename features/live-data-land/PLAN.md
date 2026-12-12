@@ -26,7 +26,7 @@ Deliverables: None
 - #1116 a journey with a UI step and then a backend write fails: In scope — A Playwright journey with a `page.` step and then a `request.post` fails the full check with the issue's error text
 - #1116 the same write in a `beforeEach` or fixture file passes: In scope — The same write in a `beforeEach` hook or a fixture file passes
 - #1116 a read call after a UI step passes: In scope — A read call after a UI step passes
-- #1116 quick check on changed E2E files only: In scope — An unchanged journey file is not judged
+- #1116 quick check on changed E2E files only: In scope — A local check judges only changed journeys, and CI judges every one
 - #1116 triage, Playwright only; other runners and SDK forms are not read: In scope — A Playwright journey with a `page.` step and then a `request.post` fails the full check with the issue's error text
 - #1116 state which runners are not read: In scope — The finding header says only Playwright tests are read
 - #1116 Flutter `integration_test` and SDK insert, update or delete forms: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the triage comment starts with Playwright only, as other forms carry a higher false-finding risk; #1116 stays open for them (`Refs #1116`)
@@ -53,7 +53,7 @@ Decision: the #939 code, tests and rule text are the reference branch's, ported 
 Decision: stated limits, as in the reference: the hook does not see a run that picks production with a selection word such as `NODE_ENV=production`, or a script that loads a production settings file from its own code; it reads package scripts only from the start folder's `package.json`; it checks the form of each `Live data:` line, not that it is true. The review judges these.
 Decision: the guard loads the scan only for a command that holds `prod`, `npm`, `yarn` or `bun`, so other commands load no new module.
 Decision: #1116 reads Playwright files only (a file that imports `@playwright/test`), and in each `test(` or `test.only(` body only `request.post`, `put`, `patch` and `delete` after the first `page.` step; comments and strings are masked first. A `beforeEach`, a `setup(` project file and a `test.extend` fixture are not test bodies, so they may write.
-Decision: #1116 judges only the changed files when the check knows them, as the issue asks, also in CI; with no changed set, every file.
+Decision: #1116 reads the same files as the other changed-file scans: a local check reads only the changed files, as the issue asks, and CI reads every file. The debt record counts a recorded line as fixed when CI does not find it, so a changed-only scan in CI would report every unread old finding as fixed (first review round); old findings are recorded at an update like every other rule's.
 Decision: the reference branch's one-line pointer in `requirements.md` moves to the Live rows steps in `integrations.md`, which develop now owns; `requirements.md` is 39 bytes under the 36,000-byte limit that Codex reads.
 Decision: the reference branch's #942 parts stay out: `plan_records.py`, its hook in `plan_runs.py`, the plan template's `Records:` line, the `Records:` line in `tests/conftest.py`, `plan_records` in `known_first_party`, the `tests/test_plan_runs.py` record tests, `tests/agent_live_cases.py` with its test file and shard-time entries, and the stop-hook record pattern test.
 Decision: the reference branch's agent judge case is not ported: its plan states the production case cannot tell the rule text from the hook message, and its other case is #942's.
@@ -74,7 +74,12 @@ Decision: the reference branch's agent judge case is not ported: its plan states
 - [ ] Logic: A Playwright journey with a `page.` step and then a `request.post` fails the full check with the issue's error text → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
 - [ ] Logic: The same write in a `beforeEach` hook or a fixture file passes → `tests/test_e2e_writes.py::test_the_same_write_in_a_before_each_hook_or_a_fixture_file_passes`
 - [ ] Logic: A read call after a UI step passes → `tests/test_e2e_writes.py::test_a_read_call_after_a_ui_step_passes`
-- [ ] Logic: An unchanged journey file is not judged → `tests/test_e2e_writes.py::test_an_unchanged_journey_is_not_judged`
+- [ ] Logic: A local check judges only changed journeys, and CI judges every one → `tests/test_e2e_writes.py::test_a_local_check_judges_only_changed_journeys_and_ci_judges_every_one`
+- [ ] Logic: A write after a block comment is named on its own line → `tests/test_e2e_writes.py::test_a_write_after_a_block_comment_is_named_on_its_own_line`
+- [ ] Logic: A test that only names Playwright in a string is not read → `tests/test_e2e_writes.py::test_a_test_that_only_names_playwright_in_a_string_is_not_read`
+- [ ] Logic: A base on a remote not named origin is found → `tests/test_production_forms.py::test_a_base_on_a_remote_not_named_origin_is_found`
+- [ ] Logic: An untracked component file is unmerged code → `tests/test_production_forms.py::test_an_untracked_component_file_is_unmerged_code`
+- [ ] Logic: A deleted plan does not make the checkout dirty → `tests/test_production_forms.py::test_a_deleted_plan_does_not_make_the_checkout_dirty`
 - [ ] Logic: The finding header says only Playwright tests are read → `tests/test_e2e_writes.py::test_a_journey_with_a_ui_step_and_then_a_backend_write_fails`
 - [ ] Logic: No first-record rule, `Records:` line or plan template change is ported → N/A — a diff review, not a test: the diff against develop touches none of the #942 files listed under Decisions.
 - [ ] Logic: The changed hook files pass ruff, ruff format, the types gate and Semgrep `performance.yaml` → N/A — gate runs, recorded in Verification.
@@ -100,6 +105,22 @@ N/A — no screen changes.
 
 Result: Pending
 Evidence: Pending
+Review declined: .hooks/live_change.py:639 .hooks/live_change.py:646 tests/test_production_forms.py:92 a plan line counts when its item appears as any argument, and a `node` tool line skips the base-branch file check :: the hook checks the form of each `Live data:` line, not that it is true (stated limit, `env-config.md` Production scripts); a plan that names `node` as its tool, or a merged script run with another one as its argument, is in the Ready plan the review reads.
+Review declined: .hooks/live_change.py:573 .hooks/command_guard.py:252 a program fed production settings on stdin, chained after a planned program, needs no line of its own :: the command still names a production settings file, so it is refused until a Ready plan names a program in it; a per-redirect reader is a new form for a chained case the review judges.
+Review declined: .hooks/live_change.py:292 .hooks/live_change.py:593 a `live-change` run inside `bash -lc` or a package script is judged as one command :: the rule text runs the helper directly; a wrapped helper still needs a merged checkout and a Ready line, and the review judges the wrapper.
+Review declined: .hooks/live_change.py:367 an `export` whose substitution reads production settings before a `live-change --yes` run is not tied to the helper :: a rare chain; the rule text sets a selection word with `env` or loads settings with a loader the hook reads.
+Review declined: .hooks/production_scan.py:148 .hooks/production_scan.py:65 .hooks/production_scan.py:55 an absolute package manager path, a line join before the script name and `sh -ce` skip the package script read :: rare forms; agents run `npm run <name>` by name, and the review judges the rest.
+Review declined: .hooks/live_change.py:546 .hooks/live_change.py:558 tests/test_production_forms.py:376 a copy inside `bash -c` passes with a Ready `cp` line :: a plain copy is always refused, and the wrapped form needs a Ready plan line that names `cp`, which the plan review reads.
+Review declined: .hooks/live_change.py:437 `rg --pre` counts as inspect-only :: a rare option; the review judges it.
+Review declined: .hooks/live_change.py:498 a quoted production path with spaces, redirected to a file, passes as inspect-only :: a rare form; a copy into a settings file stays refused, and the review judges the rest.
+Review declined: .hooks/live_change.py:253 a branch that commits code and then reverts it passes the clean-checkout check :: the files then equal the base, so the run uses merged code, which is the outcome #939 asks for.
+Review declined: .hooks/plans.py:756 the base list has no `origin/master` when Git's default branch is not `master` :: `plans.release_references` owns the base list for every check; this branch now tries each remote for each listed name, and a project with a shipping policy names its base.
+Review declined: .hooks/live_change.py:585 .hooks/live_change.py:605 an unrelated `export`, or a second package script after a `dotenv` run, is judged as a production run :: a false refusal only in a chained command that names production settings; it names the program, and splitting the command passes.
+Review declined: .hooks/production_scan.py:145 .hooks/production_scan.py:71 a trailing comment or an `echo` that names a production run makes a local command a production run :: rare forms; the refusal names the cause, and removing the comment passes.
+Review declined: .hooks/live_change.py:294 .hooks/live_change.py:527 `bash -c 'cat .env.production'`, an inspect-only package script and `env -u NAME cat` need a plan line :: rare forms; the refusal leads to a read-only line, and the plain command passes.
+Review declined: .hooks/live_change.py:475 tests/test_production_forms.py:402 the bare `for` loop head passes as inspect-only :: no real run sends a bare loop head, so the pass changes no result.
+Review declined: .hooks/production_scan.py:98 the `workspace` word looks the script up in the root manifest :: a rare false refusal; the hook reads only the start folder's `package.json` (stated limit), and running from the workspace folder passes.
+Review declined: tests/test_live_change.py:405 remove the import test for `command_words` :: the session and pre-push hooks load `command_words` without the guard entry; the first hook-work run found that `command_words` loaded the scan there, and this test holds that fix.
 E2E: N/A — no app journey changes; the hook and scan tests run the real hook and full check on fixture repositories.
 Real service: N/A — no call reads an outside service's reply; the hook reads local Git state and files.
 AI calls: N/A — no AI or paid-media call is added.
