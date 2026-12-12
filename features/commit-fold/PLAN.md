@@ -1,6 +1,6 @@
 # Shared gates started through a shell get their install, and a fold command joins commits under the limit
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -44,21 +44,21 @@ Authority: Autonomous — the coordinator's message of 2026-12-12: "Next batch w
 
 ## Acceptance + steps
 
-- [ ] Logic: a branch of 120 small commits over 10 files folds to at most `--max` commits, keeps the old head's tree and each commit message, and prints both counts and both heads → `tests/test_fold.py::test_a_long_branch_folds_under_the_limit_with_the_same_tree`
-- [ ] Regression: with no package selected, a shared gate that starts a package tool through `sh -c`, `bash -c`, `bunx` or `bun x` runs after that package's install, also when the script's first word is quoted or follows a comment, and an install that starts through a shell still matches nothing; develop already runs it for a shared gate that starts the tool directly → `tests/test_affected_selection.py::test_a_shared_gate_started_through_a_launcher_runs_after_its_install`, `tests/test_affected_selection.py::test_shared_checks_with_no_package_selected_run_each_package_install`, fixing `.hooks/dependency_graph.py`
-- [ ] Logic: a test commit never moves back over a plan commit, plan commits join only each other, and `plan_order` passes before and after the fold → `tests/test_fold.py::test_a_fold_keeps_plan_commits_apart_from_code_commits`
-- [ ] Logic: when the join rule cannot reach `--max`, the fold prints the count it can reach and the way out, exits 1 and leaves the branch where it was → `tests/test_fold.py::test_a_fold_that_cannot_reach_the_limit_leaves_the_branch`
-- [ ] Logic: a fold whose new tree differs from the old head's is refused and the branch does not move → `tests/test_fold.py::test_a_different_tree_is_refused`
-- [ ] Logic: the command line takes `--base` and `--max`, and folds over the merge base with that ref → `tests/test_fold.py::test_the_command_line_takes_a_base_and_a_max`
-- [ ] Logic: after a fold, `look` still counts the old head as a head of the branch, so its pictures carry → `tests/test_fold.py::test_a_fold_keeps_the_old_head_for_look`
-- [ ] Logic: a fix commit that shares no file with the test commit before it never moves ahead of that test → `tests/test_fold.py::test_a_fix_never_moves_ahead_of_its_test_commit`
-- [ ] Logic: a commit that changes a file a Regression row names, in a plan the branch changes or one already on the base, is never joined and never passed, also when the test lives in the file it fixes → `tests/test_fold.py::test_a_regression_row_file_never_joins_or_lets_a_commit_pass`
-- [ ] Logic: only plan files and their pictures, read from Git's unquoted paths, count as plan commits → `tests/test_fold.py::test_only_plan_files_and_their_pictures_count_as_plan_commits`
-- [ ] Logic: a fold after which a history rule that passed now fails is refused, and the branch stays at the old head → `tests/test_fold.py::test_a_fold_that_breaks_a_passing_history_rule_is_refused`
-- [ ] Logic: a merge commit on the branch is refused and the branch does not move → `tests/test_fold.py::test_a_branch_with_a_merge_commit_is_refused`
-- [ ] Logic: the fold moves the branch with a `fold:` reflog entry, so the review record of the old head still counts → `tests/test_fold.py::test_a_fold_keeps_the_branch_reflog_and_its_review`
-- [ ] Logic: `fold` runs only on request: `pre-push`, `session` and `stop` answer before the command parser is built, so no hook gains work → N/A — counted, not a test: `hook_work.py --base origin/develop`; result in Verification
-- [ ] Logic: the commit-limit warning and refusal name the fold command → `tests/test_commit_cap.py::test_a_full_check_warns_from_80_commits_and_never_refuses`, `tests/test_ship_commits.py::test_ready_refuses_a_pr_over_the_commit_cap`
+- [x] Logic: a branch of 120 small commits over 10 files folds to at most `--max` commits, keeps the old head's tree and each commit message, and prints both counts and both heads → `tests/test_fold.py::test_a_long_branch_folds_under_the_limit_with_the_same_tree`
+- [x] Regression: with no package selected, a shared gate that starts a package tool through `sh -c`, `bash -c`, `bunx` or `bun x` runs after that package's install, also when the script's first word is quoted or follows a comment, and an install that starts through a shell still matches nothing; develop already runs it for a shared gate that starts the tool directly → `tests/test_affected_selection.py::test_a_shared_gate_started_through_a_launcher_runs_after_its_install`, `tests/test_affected_selection.py::test_shared_checks_with_no_package_selected_run_each_package_install`, fixing `.hooks/dependency_graph.py`
+- [x] Logic: a test commit never moves back over a plan commit, plan commits join only each other, and `plan_order` passes before and after the fold → `tests/test_fold.py::test_a_fold_keeps_plan_commits_apart_from_code_commits`
+- [x] Logic: when the join rule cannot reach `--max`, the fold prints the count it can reach and the way out, exits 1 and leaves the branch where it was → `tests/test_fold.py::test_a_fold_that_cannot_reach_the_limit_leaves_the_branch`
+- [x] Logic: a fold whose new tree differs from the old head's is refused and the branch does not move → `tests/test_fold.py::test_a_different_tree_is_refused`
+- [x] Logic: the command line takes `--base` and `--max`, and folds over the merge base with that ref → `tests/test_fold.py::test_the_command_line_takes_a_base_and_a_max`
+- [x] Logic: after a fold, `look` still counts the old head as a head of the branch, so its pictures carry → `tests/test_fold.py::test_a_fold_keeps_the_old_head_for_look`
+- [x] Logic: a fix commit that shares no file with the test commit before it never moves ahead of that test → `tests/test_fold.py::test_a_fix_never_moves_ahead_of_its_test_commit`
+- [x] Logic: a commit that changes a file a Regression row names, in a plan the branch changes or one already on the base, is never joined and never passed, also when the test lives in the file it fixes → `tests/test_fold.py::test_a_regression_row_file_never_joins_or_lets_a_commit_pass`
+- [x] Logic: only plan files and their pictures, read from Git's unquoted paths, count as plan commits → `tests/test_fold.py::test_only_plan_files_and_their_pictures_count_as_plan_commits`
+- [x] Logic: a fold after which a history rule that passed now fails is refused, and the branch stays at the old head → `tests/test_fold.py::test_a_fold_that_breaks_a_passing_history_rule_is_refused`
+- [x] Logic: a merge commit on the branch is refused and the branch does not move → `tests/test_fold.py::test_a_branch_with_a_merge_commit_is_refused`
+- [x] Logic: the fold moves the branch with a `fold:` reflog entry, so the review record of the old head still counts → `tests/test_fold.py::test_a_fold_keeps_the_branch_reflog_and_its_review`
+- [x] Logic: `fold` runs only on request: `pre-push`, `session` and `stop` answer before the command parser is built, so no hook gains work → N/A — counted, not a test: `hook_work.py --base origin/develop`; result in Verification
+- [x] Logic: the commit-limit warning and refusal name the fold command → `tests/test_commit_cap.py::test_a_full_check_warns_from_80_commits_and_never_refuses`, `tests/test_ship_commits.py::test_ready_refuses_a_pr_over_the_commit_cap`
 
 ## Baseline + execution
 
@@ -76,9 +76,9 @@ N/A — no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
-Retro: Pending
+Result: Passed
+Evidence: Each change failed first: on develop c6239c58c the selection, warning and refusal cases failed (see Baseline); after the first review the 2 quoted and commented shell cases and the 80-commit warning failed (3 failed, 79 passed), and with only `fold_command` added the 4 Regression-row and plan-file fold cases failed (4 failed, 10 passed); without the plan stop, the plan order case failed with "plan first". On 856626676: fold, selection, commit cap, ship commits, problems, plan order, rule proofs and ship status 216 passed; earlier on 91fc99786 the same set with dead code, greenfield and gate tools 337 passed. ruff, ruff format and pyrefly clean on the changed hooks and tests; Semgrep `performance.yaml` on `fold.py`, `gate_runner.py`, `dependency_graph.py` and `change_size.py`: 0 findings (one rule ran out of time on `change_size.py` and on `gate_runner.py`, where only text or one route changed). `change_size.py` stays at 1000 lines and `gate_runner.py` at 999. `hook_work.py --base origin/develop` on 856626676: pre-push calls 568,084 on both sides, session 257,178 against 257,207, guard 4,709 on both, equal imports, file opens, process starts and regex compiles; each hook reads "counts head <= base: yes" and the CPU difference is inside the control band; stop found nothing to check. The closing review and `check --base origin/develop --plan-stage Complete` run on the commit that records this line.
+Retro: (1) Gap on develop: a shared gate that starts a package tool through a shell or `bunx` ran with no install → `tests/test_affected_selection.py::test_a_shared_gate_started_through_a_launcher_runs_after_its_install`. (2) The first fold design joined neighbours only, which folds nothing on the issue's own round-robin case; the design moved to joins by owning files, with plan, test and Regression-row stops and a history check after the fold. (3) The first review found that a Rust test inside the file it fixes could join its fix while the history check still passed → `tests/test_fold.py::test_a_regression_row_file_never_joins_or_lets_a_commit_pass`. (4) A new subcommand added parser work to every `check` that pre-push starts; `fold` is routed before the parser, as `problem` is.
 E2E: N/A — no user journey changes.
 Real service: N/A — the command calls no outside service.
 AI calls: N/A — no AI call.
