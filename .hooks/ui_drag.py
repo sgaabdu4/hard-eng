@@ -30,6 +30,23 @@ SMOOTH = re.compile(
     r"scroll-behavior\s*:\s*smooth\b|scrollBehavior\s*:\s*['\"]smooth['\"]"
     r"|(?<![\w-])scroll-smooth(?![\w-])"
 )
+MARKUP_SUFFIXES = (".jsx", ".tsx", ".vue", ".svelte", ".astro", ".html")
+WEB_ITEM = re.compile(
+    r"(?<=\s)draggable(?:=(?:\{(?!false\})[^}]*\}|\"(?!false\")[^\"]*\"|'(?!false')[^']*'))?(?=[\s>/])"
+    r"|ref=\{set\w*NodeRef\}|<(?:VueDraggable|draggable)\b|v-draggable|use:dndzone|\bcdkDrag(?![A-Za-z])"
+)
+HOOK_ITEM = re.compile(r"\buse(?:Sortable|Draggable)\(|\bdraggable\(\{")
+HOOK_REF = re.compile(r"\sref=\{")
+WEB_FIELD = re.compile(
+    r"<(?:(?:input|(?:[A-Z]\w*)?Input)\b(?![^>]*type=[\"'](?:checkbox|radio|hidden|file|range)[\"'])"
+    r"|textarea\b|(?:[A-Z]\w*)?(?:TextField|TextArea|Textarea)\b)|(?i:contenteditable)"
+)
+FLUTTER_ITEM = re.compile(r"\b(?:LongPress)?Draggable(?:<[^>]*>)?\(|\bReorderable\w*(?:\.\w+)?\(")
+FLUTTER_FIELD = re.compile(r"\b(?:TextField|TextFormField|CupertinoTextField)\(")
+FIELD_STEP = (
+    "a text field inside a draggable item makes a long item that is hard to drag. "
+    "Keep the item compact: open its details in a panel or dialog from a small button"
+)
 WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 LIST_WORDS = frozenset(
     (
@@ -175,6 +192,58 @@ def _web_drag(text: str) -> bool:
     )
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _item_regions(name: str, rows: list[str]) -> list[tuple[int, int]]:
+    """The first and last line numbers of each draggable item; indentation marks where an item ends."""
+    if name.endswith(".dart"):
+        anchors = [i for i, row in enumerate(rows) if FLUTTER_ITEM.search(row)]
+        starts = anchors
+    elif name.endswith(MARKUP_SUFFIXES):
+        hooked = any(HOOK_ITEM.search(row) for row in rows)
+        anchors = [
+            i
+            for i, row in enumerate(rows)
+            if WEB_ITEM.search(row) or (hooked and HOOK_REF.search(row))
+        ]
+        starts = [
+            next(
+                (
+                    j
+                    for j in range(i, max(-1, i - 10), -1)
+                    if rows[j].lstrip().startswith("<")
+                    and not rows[j].lstrip().startswith("</")
+                ),
+                i,
+            )
+            for i in anchors
+        ]
+    else:
+        return []
+    regions = []
+    for start in starts:
+        end = start
+        for j in range(start + 1, len(rows)):
+            if rows[j].strip() and _indent(rows[j]) <= _indent(rows[start]):
+                break
+            end = j
+        regions.append((start + 1, end + 1))
+    return regions
+
+
+def _field_findings(name: str, numbers: set[int], text: str) -> list[str]:
+    rows = text.splitlines()
+    field = FLUTTER_FIELD if name.endswith(".dart") else WEB_FIELD
+    found = set()
+    for first, last in _item_regions(name, rows):
+        fields = [n for n in range(first, last + 1) if field.search(rows[n - 1])]
+        if fields and (numbers & set(range(first, last + 1))):
+            found.update(fields)
+    return [f"{name}:{n}: {FIELD_STEP}" for n in sorted(found)]
+
+
 def _flutter_reorder(text: str) -> bool:
     return ".removeAt(" in text and ".insert(" in text and "Reorderable" not in text
 
@@ -191,8 +260,13 @@ def drag_findings(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> l
         found += _scroll_findings(name, lines, text)
         if text is None:
             continue
+        found += _field_findings(name, {n for n, _ in lines}, text)
         if name.endswith(WEB_SUFFIXES):
-            moves = [n for n, t in lines if MOVE_HANDLER.search(t)]
+            moves = [
+                n
+                for n, t in lines
+                if MOVE_HANDLER.search(t) and "removeEventListener" not in t
+            ]
             if moves and _web_drag(text) and not _has_web_library(root, name):
                 found += [f"{name}:{n}: {WEB_STEP}" for n in moves]
         elif name.endswith(".dart"):
