@@ -10,9 +10,11 @@ import dependency_versions
 import plans
 import pytest
 import ship_actions
+import ship_scope
 import tool_pins
 from conftest import SOURCE, commit, git, init
 from gate_config import DEBT_FILE, SOURCE_FILE
+from shipping import Shipment, ShippingError
 from test_push_check import project, push_input, stub_snapshot, update_line
 from test_push_text_checks import push_check
 from test_submodule_sync import allow_file_protocol
@@ -213,6 +215,46 @@ def test_a_version_only_bump_needs_no_plan_at_push(
     git(root, "switch", "-qc", "feature")
     commit(root, "bump")
     assert push_check(runner, root, monkeypatch, base=base.strip()) == 0
+
+
+@pytest.mark.parametrize(
+    ("edits", "takes"),
+    [
+        ([("bun.lock", "", "")], True),
+        (BUMPS["npm"], True),
+        (NEAR_MISSES["removed package"], False),
+    ],
+    ids=["lock only", "manifest and lock", "removed package"],
+)
+def test_ship_takes_a_version_only_bump_with_no_plan_or_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edits: list[Edit], takes: bool
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, _ = changed_project(tmp_path, edits)
+    git(root, "switch", "-qc", "feature")
+    head = commit(root, "bump").strip()
+    if not takes:
+        with pytest.raises(ShippingError, match="a big change needs a plan"):
+            ship_scope.delivery_scope(root, None, [])
+        return
+    assert ship_scope.delivery_scope(root, None, []) == (None, "Merge")
+    ship_actions.pass_review(
+        Shipment(
+            root=root,
+            plan=None,
+            pr_url="https://github.com/fixture/project/pull/1",
+            repository="fixture/project",
+            remote="origin",
+            remote_url="",
+            branch="feature",
+            head_sha=head,
+            base="main",
+            merged_sha=None,
+            delivery_target="Merge",
+        )
+    )
+    record = json.loads((root / ".git/hard-eng/ship/1.json").read_text())
+    assert (record["head"], record["result"]) == (head, "passed")
 
 
 def test_a_bump_that_drops_recorded_findings_needs_no_plan(
