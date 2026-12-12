@@ -37,14 +37,19 @@ SKELETON_MARK = re.compile(r"[Ss]keleton|[Ss]himmer|animate-pulse")
 TAG = re.compile(r"<([A-Za-z][\w.-]*)")
 BUSY_WORD = re.compile(r"(?i)spin|progress|loader|loading")
 SHAPE_LOOK = re.compile(r"\b(?:class|className|style)\s*=")
-CHILD_STRING = re.compile(r"(?<!=)\{\s*[\"'`]")
+CHILD_VALUE = re.compile(r"(?<!=)\{\s*[\"'`]|[>}]\s*\{[^<]*?\}\s*[<{]")
 VUE_DIRECTIVE = re.compile(r"\bv-[\w:.-]+\s*=\s*(?:\"[^\"]*\"|'[^']*')")
 CONDITION = re.compile(
-    r"(?<![\w$.])(!\s*)?(?:[\w$]+\??\.)*[\w$]*(?:Loading|Pending|loading|pending)\b"
-    r"(?!\s*\(|\s*[!=]==?\s*(?:null|undefined)\b)"
+    r"(?<![\w$.])(!\s*)?(?:[\w$]+\??\.)*(?!has[A-Z])[\w$]*"
+    r"(?:Loading|Pending|loading|pending)\b"
+    r"(?!\s*\(|\s*[!=]==?\s*(?:null|undefined)\b|\??\.(?!value\b))"
     r"|ConnectionState\.waiting|\bis\s+AsyncLoading\b"
 )
-STATE_COMPARE = re.compile(r"(?:(!)=|==)=?\s*[\"'](?:loading|pending)[\"']")
+STATE_COMPARE = re.compile(r"(?:(!)=|==)=?\s*[\"']loading[\"']")
+STATUS_PENDING = re.compile(
+    r"(?:[Ss]tatus|[Ss]tate|[Vv]iew|[Ss]tep|[Pp]hase)\s*(?:(!)=|==)=?\s*[\"']pending[\"']"
+)
+LOGIC = re.compile(r"&&|\|\|")
 LOADING_WORD = re.compile(r"[Ll]oading|[Pp]ending|ConnectionState|AsyncLoading")
 QUESTION = re.compile(r"(?<!\?)\?")
 NOT_TERNARY = re.compile(r"[?.]|\s*[:),;=]")
@@ -145,7 +150,11 @@ def without_strings(code: str) -> str:
 
 def condition_sense(text: str) -> bool | None:
     """True for a loading condition, False for one that is only negated, None for neither."""
-    hits = [*CONDITION.finditer(without_strings(text)), *STATE_COMPARE.finditer(text)]
+    hits = [
+        *CONDITION.finditer(without_strings(text)),
+        *STATE_COMPARE.finditer(text),
+        *STATUS_PENDING.finditer(text),
+    ]
     negated = [bool(hit[1]) for hit in hits]
     if not hits or (any(negated) and not all(negated)):
         return None
@@ -235,7 +244,8 @@ def ternary_branches(bare: str, code: str, dart: bool) -> list[Branch]:
             continue
         start = condition_start(bare, at, logic=False)
         sense = condition_sense(code[start:at])
-        if sense is None:
+        logic = set(LOGIC.findall(bare, start, at))
+        if sense is None or ("||" in logic if sense else logic):
             continue
         colon = expression_end(bare, at + 1, ":;,")
         end = expression_end(bare, colon + 1, ":;,")
@@ -410,7 +420,7 @@ def placeholder_shapes(body: str) -> bool:
         and all(tag[0].islower() for tag in tags)
         and bool(SHAPE_LOOK.search(body))
         and not any(text.strip() for text in MARKUP_TEXT.findall(body))
-        and not CHILD_STRING.search(body)
+        and not CHILD_VALUE.search(body)
         and not BUSY_WORD.search(VUE_DIRECTIVE.sub("", body))
     )
 
