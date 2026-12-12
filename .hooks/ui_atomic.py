@@ -168,10 +168,16 @@ def screen_style_findings(
     exempt_files: set[str],
 ) -> list[str]:
     """Screens inside `ui_paths` and outside `ui_library` hold no styling of their own."""
+    from ui_held import (
+        held_class_findings,
+        imported_class_strings,
+        library_class_exports,
+    )
     from ui_raw import STYLE_SUFFIXES
     from ui_whole import code_lines, inside
 
     allowed_classes = exposed_layout_classes(texts, library)
+    exports = library_class_exports(texts, library, allowed_classes)
     known = set(texts)
     found: list[str] = []
     for name in web_judged:
@@ -182,7 +188,8 @@ def screen_style_findings(
             or name.endswith(STYLE_SUFFIXES)
         ):
             continue
-        for line_no, line in code_lines(texts[name]):
+        lines = code_lines(texts[name])
+        for line_no, line in lines:
             for match in STYLESHEET_IMPORT.finditer(line):
                 target = match[2]
                 resolved = (
@@ -210,6 +217,9 @@ def screen_style_findings(
                 found.append(
                     f"{name}:{line_no}: a screen sets a style prop; pass library part props instead"
                 )
+        found += held_class_findings(name, lines, texts[name], allowed_classes)
+        if exports:
+            found += imported_class_strings(name, texts[name], exports)
     return found
 
 
