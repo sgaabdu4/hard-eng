@@ -1,5 +1,6 @@
 """Refuse a PR whose body breaks the PR text rules before it opens or its text changes; a Bash write must take one exact form."""
 
+import json
 import os
 import re
 import shlex
@@ -294,10 +295,19 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         return unsent
     base_flags = ("--target-branch", "-b") if glab else ("--base", "-B")
     base = _value(arguments, flags, base_flags) if create else None
-    known = _known_base(root, base)
-    if (problem := _body_problem(body, root, known, folder)) or not create or glab:
+    if (problem := _body_problem(body, root, base, folder)) or not create or glab:
         return problem
     return base_problem(root, cwd, base, _value(arguments, flags, ("--head", "-H")))
+
+
+def _names_screen_paths(root: Path) -> bool:
+    """Whether the gates file names screen paths, read with no shipping import; `load_policy` checks the rest when it does."""
+    try:
+        gates = json.loads((root / "hard-eng.gates.json").read_text())
+        shipping = gates.get("shipping")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(shipping, dict) and bool(shipping.get("ui_paths"))
 
 
 def _values(arguments: list[str], flags: list[int], name: str) -> list[str]:
@@ -314,6 +324,8 @@ def _unsent_picture(
     body: str, folder: Path, attached: set[Path], cwd: str, glab: bool
 ) -> str | None:
     """Why a local picture path in a body that this command sends would reach the PR unshown: gh uploads only the files it names with `--attach`, and `glab mr` uploads none."""
+    if "Before:" not in body and "After:" not in body:
+        return None
     from ship_evidence import local_picture_links
 
     links = [folder / link for link in local_picture_links(body)]
@@ -361,9 +373,14 @@ def pr_tool_problem(
 def _body_problem(
     body: str, root: Path, base: str | None = None, pictures: Path | None = None
 ) -> str | None:
-    from pr_text import local_body_problems
+    """The text rules, and CI's screen check when the project names screen paths; the base is read only for that check."""
+    from pr_text import body_problems, local_body_problems
 
-    problems = local_body_problems(root, body, base, pictures)
+    problems = (
+        local_body_problems(root, body, _known_base(root, base), pictures)
+        if _names_screen_paths(root)
+        else body_problems(body)
+    )
     return (
         f"{'\n'.join(problems)}\nFix the body, then run the command again."
         if problems
