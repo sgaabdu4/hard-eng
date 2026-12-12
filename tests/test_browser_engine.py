@@ -253,6 +253,7 @@ def test_a_step_that_types_the_word_close_keeps_the_session_records(
     tool.write_text("#!/bin/sh\nexit 0\n")
     tool.chmod(0o755)
     monkeypatch.setattr(browser, "ensure_tool", lambda: str(tool))
+    monkeypatch.chdir(tmp_path)
     started = Mock()
     monkeypatch.setattr(os, "execve", started)
     monkeypatch.setattr(browser, "closed", Mock(side_effect=AssertionError("closed")))
