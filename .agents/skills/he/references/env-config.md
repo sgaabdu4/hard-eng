@@ -4,10 +4,10 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 
 ## Activation
 
-- A project opts in. The check is active only when one of these holds:
+- The check is active only when one of these holds (an empty `shipping.environments` list counts as not set):
   - `environments` or `environments/` holds any non-schema entry (regular file, symlink, nested file, or non-JSON file; `environments/schema.json` and `environments/*.schema.json` stay ignored).
   - `shipping.environments` is a non-empty list in `hard-eng.gates.json`.
-- A CI job deploys to an environment whose name holds the word `production` or `staging`: a job `environment` in `.github/workflows/*.yml` or `.gitlab-ci.yml`, as a name or an expression. That environment is then required, and its file must hold a Sentry DSN; until it does, the full check fails, and an update never records that finding as old debt. Only the full check reads CI files. An empty `shipping.environments` list counts as not set.
+  - A CI job deploys to an environment whose name holds the word `production` or `staging`: the text, or the `name` key, of a job `environment` in `.github/workflows/*.yml`, `*.yaml` or `.gitlab-ci.yml`; `${{ inputs.env }}` holds no such word. Only the full check reads CI files. That environment is then required, and its file must hold a Sentry DSN tagged with its name; until it does, the full check fails, and an update never records that finding as old debt.
 
 ## Required environments
 
@@ -88,7 +88,8 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 
 ## Sentry project
 
-Setup prints `Sentry setup pending:` while a deployed environment's file holds no DSN. With a Sentry token, on `sentry.io` or your own Sentry host:
-1. Create the project: `POST /api/0/teams/<org>/<team>/projects/` with body `{"name": "<project>"}` (scope `project:write`).
-2. Read its DSN: `GET /api/0/projects/<org>/<project>/keys/` (scope `project:read`); the DSN is `[0].dsn.public`.
-3. Put it in each hosted file with the file's `environment` tag, and `null` in `local.json`.
+Setup prints `Sentry setup pending:` while a deployed environment's file is missing or holds no valid DSN tagged with its name. Fix a bad DSN or tag in place. When the project has no Sentry project yet, use a Sentry token on `sentry.io` or your own Sentry host; with no token, ask the user for one with the scopes below:
+
+1. Create the project: `POST /api/0/teams/<org>/<team>/projects/` with body `{"name": "<project>"}` (scope `project:write`; `GET /api/0/organizations/<org>/teams/` lists team slugs).
+2. Read its DSN: `GET /api/0/projects/<org>/<slug>/keys/`, with the `slug` from step 1's reply (scope `project:read`); the DSN is `[0].dsn.public`.
+3. Put it in each hosted file as `"sentry": {"dsn": "<dsn>", "environment": "<file's name>"}`, and the same keys in `local.json` with `"dsn": null`.
