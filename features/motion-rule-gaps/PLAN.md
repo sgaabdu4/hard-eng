@@ -1,0 +1,66 @@
+# Motion rule gaps: a variable duration needs a video, spinner keyframes do not
+
+Status: Ready
+
+## Outcome + scope
+
+Ship's motion rule (`ui_drag.motion_files`, from #1230) asks for an After video when a patch adds an animation whose duration comes from a CSS variable (`animation: fade var(--x)`, `animation-duration: var(--x)`), and no longer asks for one when the patch adds only the keyframes of a loading spinner (`@keyframes spin`, `@keyframes loader-spin`). Non-goals: any other motion pattern, the drag source check and the browser probe.
+Journeys: N/A — no user-facing journey; the ship refusal changes.
+
+## Sources + coverage
+
+Sources: the coordinator's message of 12 Dec 2026 with the two faults that the #1181 review found on develop `c6239c58c`, read in full; issue #1202 check 3.
+Reviewer: N/A — two narrow pattern fixes with a failing case each; the challenge review reads the change.
+Deliverables: None
+
+- Fault 1, an animation timed by a CSS variable passes without an After video: In scope — An animation timed by a CSS variable needs a video
+- Fault 2, spinner keyframes ask for an After video: In scope — Spinner keyframes need no video
+- Coordinator rule, confirm each fault on develop with a failing test first: In scope — An animation timed by a CSS variable needs a video
+- Coordinator rule, no added hook work: In scope — No added hook work
+
+## Repository context
+
+Owners: `.hooks/ui_drag.py` (`MOTION`, `_spinner`, `_without_spinners`, `motion_files`), called by `.hooks/ship_evidence.py::motion_problem`.
+Same cause: both faults sit in the one motion pattern owner, `ui_drag.py`. Searched it for every duration and spinner test: the `animation:` shorthand needed a number duration, `animation-duration` had no pattern, and the spinner rule covered `animation:` values and Tailwind classes but not `@keyframes`; no other file holds a motion pattern.
+Single source: spinner names have one home, `_spinner_name` in `ui_drag.py`, used for both `animation:` values and `@keyframes`.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the coordinator's brief for this builder in this session: confirm both faults with a failing test, fix them on one branch from develop `c6239c58c`, one PR into develop; do not watch or merge.
+
+Decision: a spinner name is `pulse`, `ping`, or a name with a hyphen part `spin`, `spinner`, `loader` or `loading` (`loader-spin` is one; `attention-pulse` and `ping-pong` are not). One rule serves `animation:` values and `@keyframes` names.
+Decision: a CSS variable counts as a duration in an `animation:` value, and any `animation-duration:` other than `0s` is motion: a variable may hold any time, and a changed duration changes how a thing moves.
+
+## Acceptance + steps
+
+- [ ] Logic: An animation timed by a CSS variable needs a video → `tests/test_ui_drag.py::test_a_motion_line_needs_a_recording`
+- [ ] Logic: Spinner keyframes need no video → `tests/test_ui_drag.py::test_a_line_without_new_motion_needs_no_recording`
+- [ ] Logic: No added hook work → N/A — measured, not tested: `hook_work.py` gives one verdict line per hook entry, each "counts head <= base: yes"
+
+## Baseline + execution
+
+Result: Passed
+Evidence: on develop `c6239c58c` the four new cases fail (log `gaps-red1.log` in the scratch log folder): the two variable-duration lines need no video, and the two spinner keyframes lines need one.
+Execution: one builder (this session) on fix/motion-rule-gaps.
+
+## Risks + recovery
+
+A broader motion pattern asks more PRs for a video → the variable form needs `var(--` in an `animation:` value or an `animation-duration:` line, both real motion.
+
+## ux_reference
+
+N/A — no screen changes; a ship refusal only.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey; the rule runs as a Python function on patch text.
+Real service: N/A — no outside service is called.
+AI calls: N/A — no AI call.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
