@@ -759,19 +759,39 @@ const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
 const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
 const regionOf = (el) => (el ? el.closest(REGIONS) : null);
-const grouped = (el) => {
-  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
+const banner = (el) => Boolean(el.closest("header")) && !el.closest("main,article,section,aside,[role=main]");
+const pageHead = [...document.querySelectorAll("h1")].find((h) => !banner(h) && shown(h)) || [...document.querySelectorAll("main :is(h1,h2,[role=heading])")].find(shown), headBox = pageHead?.getBoundingClientRect();
+let headRow = pageHead?.parentElement;
+while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS)) headRow = headRow.parentElement;
+if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
+const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
+const underTitle = (el, b) => {
+  if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("li,tr,[role=listitem],[role=row],form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
+  let block = pageHead;
+  while (block.parentElement && !block.parentElement.contains(el)) block = block.parentElement;
+  if (!block.parentElement || block.parentElement.matches("body,main,form,dialog,[role=main]")) return false;
+  let next = block.nextElementSibling;
+  while (next && !next.getClientRects().length && getComputedStyle(next).display !== "contents") next = next.nextElementSibling;
+  if (!next?.contains(el)) return false;
+  for (let n = el.parentElement; n !== block.parentElement; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (opaque(s.backgroundColor) || s.boxShadow !== "none" || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")) return false;
+  }
+  return !lines.some((run) => next.contains(run.n) && run.rects.some((r) => r.bottom <= b.top + 1));
+};
+const grouped = (el, b) => {
+  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;
   for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
   return false;
 };
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;
-  if (grouped(el)) {
+  const b = el.getBoundingClientRect();
+  if (grouped(el, b)) {
     reach.push({ at, grouped: true });
     continue;
   }
-  const b = el.getBoundingClientRect();
   const chain = new Map();
   let depth = 0;
   for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
