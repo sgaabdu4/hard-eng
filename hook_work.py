@@ -120,12 +120,25 @@ def installed_paths(tree: Path) -> set[str]:
     return found
 
 
+def blocked(tree: Path, path: Path) -> bool:
+    """The path is taken, or a folder above it is a link or a file, so an empty file there would change the tree's own paths."""
+    if os.path.lexists(path):
+        return True
+    return any(
+        os.path.islink(folder) or (os.path.lexists(folder) and not folder.is_dir())
+        for folder in path.parents
+        if folder.is_relative_to(tree) and folder != tree
+    )
+
+
 def equal_installed_paths(base: Path, head: Path) -> None:
     """Each tree gets an empty file at each installed path that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files."""
     held = {tree: installed_paths(tree) for tree in (base, head)}
     for tree, other in ((base, head), (head, base)):
         for name in sorted(held[other] - held[tree]):
             path = tree / name
+            if blocked(tree, path):
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
             if name.startswith(".hooks/") and path.suffix == ".py":
@@ -781,7 +794,8 @@ def prepare(
     for side in SIDES:
         path = scratch / f"{name}-{side}-case"
         clone = Clone(ENTRIES[name], path, scratch, scratch / "counter")
-        tree = scratch / f"{'head' if side == 'head' else 'base'}-tree"
+        equal = "-equal" if clone.entry.keeps_marker else ""
+        tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{equal}"
         session = clone.start_session if clone.entry.needs_session else None
         build_clone(
             case, tree, path, branch, base, head, session, clone.entry.keeps_marker
@@ -833,7 +847,15 @@ def main(argv: list[str]) -> int:
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             for side in ("base", "head"):
                 extract_tree(source, commits[side], scratch / f"{side}-tree")
-            equal_installed_paths(scratch / "base-tree", scratch / "head-tree")
+            for side in ("base", "head"):
+                shutil.copytree(
+                    scratch / f"{side}-tree",
+                    scratch / f"{side}-tree-equal",
+                    symlinks=True,
+                )
+            equal_installed_paths(
+                scratch / "base-tree-equal", scratch / "head-tree-equal"
+            )
             for name in names:
                 clones = prepare(name, case, scratch, branch, case_base, case_head)
                 if (

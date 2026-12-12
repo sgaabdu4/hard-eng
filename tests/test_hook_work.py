@@ -811,6 +811,18 @@ def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds
     assert hook_work.installed_paths(base) == hook_work.installed_paths(head)
 
 
+def test_a_skill_folder_that_became_a_link_gets_no_empty_file(tmp_path: Path) -> None:
+    base, head = tmp_path / "base", tmp_path / "head"
+    (base / ".agents/skills/x").mkdir(parents=True)
+    (base / ".agents/skills/x/SKILL.md").write_text("# x\n")
+    (head / ".agents/skills").mkdir(parents=True)
+    (head / ".agents/skills/x").symlink_to("../skill-sources/x")
+    hook_work.equal_installed_paths(base, head)
+    assert (head / ".agents/skills/x").is_symlink()
+    assert not (head / ".agents/skill-sources").exists()
+    assert (base / ".agents/skills/x/SKILL.md").read_text() == "# x\n"
+
+
 def temp_folders(folder: Path) -> list[Path]:
     return sorted(folder.glob("hook-work-*"))
 
