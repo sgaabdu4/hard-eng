@@ -40,8 +40,29 @@ OFF = {
         ),
         3,
     ),
+    "android-single-quotes": (
+        MANIFEST,
+        (
+            "<manifest>\n<meta-data android:value='false'"
+            " android:name='io.flutter.embedding.android.EnableImpeller' />\n</manifest>\n"
+        ),
+        2,
+    ),
+    "linux-cast": (
+        LINUX,
+        "fl_dart_project_set_enable_impeller(FL_DART_PROJECT(project), FALSE);\n",
+        1,
+    ),
 }
 ON = {
+    "windows-compare": (
+        WINDOWS,
+        "bool off = project.impeller_switch() == flutter::ImpellerSwitch::Disabled;\n",
+    ),
+    "a-cpp-file-outside-a-runner": (
+        "src/render.cpp",
+        "project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);\n",
+    ),
     "android-true": (MANIFEST, OFF["android"][1].replace('"false"', '"true"')),
     "plist-true": (PLIST, OFF["plist"][1].replace("<false />", "<true />")),
     "linux-true": (LINUX, OFF["linux"][1].replace("FALSE", "TRUE")),
