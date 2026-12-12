@@ -1,6 +1,6 @@
 # Fixed-time waits in UI and E2E tests
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
