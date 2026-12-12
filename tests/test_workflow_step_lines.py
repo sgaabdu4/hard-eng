@@ -82,3 +82,15 @@ def test_a_check_step_is_named_at_its_own_line() -> None:
         if "continue-on-error" in hit
     ]
     assert lines_of(hits) == [14]
+
+
+@pytest.mark.parametrize("above", ["unit-e2e:", ".e2e:", '"e2e:smoke":'])
+def test_a_gitlab_upload_job_is_named_at_its_own_key(above: str) -> None:
+    """#954 same cause: a GitLab job key that ends another key, or a hidden template's key, comes first in the file."""
+    text = (
+        f"stages:\n  - test\n{above}\n  stage: test\n  script:\n    - echo ok\n"
+        "e2e:\n  stage: test\n  script:\n    - npx playwright test\n"
+        "    - ./scripts/sign-in.sh $ADMIN_PASSWORD\n"
+        "  artifacts:\n    when: on_failure\n    paths:\n      - test-results/\n"
+    )
+    assert lines_of(secret_upload_hits(".gitlab-ci.yml", text)) == [7]
