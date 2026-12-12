@@ -332,7 +332,7 @@ BIG_CHANGES = [
     (binary_file, "it changes the binary file image.bin"),
     (
         partial(edit, name="uv.lock", count=1),
-        "it changes uv.lock, which always needs a plan",
+        "it changes uv.lock, which needs a plan unless only dependency versions change",
     ),
     (
         partial(edit, name=".github/workflows/ci.yml", count=1),
@@ -446,7 +446,7 @@ def test_update_branch_needs_no_plan_for_files_the_update_wrote(
     commit(target, "project edit beside the update")
     assert change_size.size_verdict(target) == (
         False,
-        "it changes package.json, which always needs a plan",
+        "it changes package.json, which needs a plan unless only dependency versions change",
     )
     (target / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
     commit(target, "binary file beside the update")
