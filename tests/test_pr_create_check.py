@@ -528,3 +528,31 @@ def test_a_pr_from_a_named_head_is_measured_from_that_branch(
         str(root),
     )
     assert tool is not None and "301 files" in tool
+
+
+def test_the_create_hook_refuses_a_screen_change_without_pictures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    monkeypatch.setattr(look, "block_problem", lambda *_arguments: None)
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    folder = tmp_path / "body"
+    folder.mkdir()
+    (folder / "before.png").write_bytes(b"png")
+    (folder / "after.png").write_bytes(b"png")
+    command = "gh pr create --title T --base HEAD --body-file body.md"
+    (folder / "body.md").write_text(_VALID)
+    problem = pr_create_check.pr_write_problem(command, str(folder), root)
+    assert problem is not None
+    assert problem.startswith("UI changes require distinct Before and After")
+    pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
+    (folder / "body.md").write_text(_VALID + pair)
+    assert pr_create_check.pr_write_problem(command, str(folder), root) is None
+    (folder / "body.md").write_text(_VALID)
+    edit = "gh pr edit 12 --body-file body.md"
+    assert pr_create_check.pr_write_problem(edit, str(folder), root) is not None
