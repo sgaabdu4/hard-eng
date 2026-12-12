@@ -468,6 +468,7 @@ def ui_findings_whole(
         near_copy_findings,
         screen_style_findings,
     )
+    from ui_loading import loading_findings
     from ui_lost_utility import lost_utility_whole
 
     index_layers = read_index_layers(owned.get("UI-LIBRARY.md", ""))
@@ -503,6 +504,7 @@ def ui_findings_whole(
             [name for name in native_judged if not exemption(name, texts[name])],
             library,
         )
+        + loading_findings(texts, judged, ui_paths)
     )
 
 
