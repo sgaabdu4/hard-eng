@@ -284,11 +284,26 @@ def test_a_close_after_a_global_flag_still_removes_the_namespace(
 def test_a_step_that_types_the_word_close_keeps_the_session_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
+    calls = tmp_path / "calls.txt"
     listed = '{"success":true,"data":{"sessions":["s"]}}'
-    quiet_tool(tmp_path, monkeypatch, browser, f"echo '{listed}'")
+    quiet_tool(
+        tmp_path, monkeypatch, browser, f"echo \"$*\" >> {calls}\necho '{listed}'"
+    )
     records = browser.route_file(browser.output_folder(tmp_path), "s")
     records.write_text("route.js\n")
-    browser.browser_command(tmp_path, ["--session", "s", "fill", "#status", "close"])
+    step = ["--session", "s", "fill", "#status", "close"]
+    assert browser.browser_command(tmp_path, step) == 0
+    assert " ".join(step) in calls.read_text().splitlines()
+    assert records.read_text() == "route.js\n"
+
+
+def test_a_close_whose_session_listing_fails_keeps_the_session_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    quiet_tool(tmp_path, monkeypatch, browser, "echo not-json")
+    records = browser.route_file(browser.output_folder(tmp_path), "s")
+    records.write_text("route.js\n")
+    assert browser.browser_command(tmp_path, ["--session", "s", "close"]) == 0
     assert records.read_text() == "route.js\n"
 
 
