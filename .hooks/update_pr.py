@@ -192,8 +192,8 @@ def branch_worktree(root: Path) -> Path | None:
     return None
 
 
-def unfinished_update(root: Path, tip: str, held_elsewhere: bool = True) -> bool:
-    """Uncommitted edits in the update branch's worktree, or fixes beyond the update commit, are someone's work; with `held_elsewhere` False, commits that another branch holds are not."""
+def unfinished_update(root: Path, tip: str, own_only: bool = False) -> bool:
+    """Uncommitted edits in the update branch's worktree, or fixes beyond the update commit, are someone's work; with `own_only`, only a commit that the update did not write and no other branch holds is."""
     worktree = branch_worktree(root)
     if (
         worktree is not None
@@ -204,13 +204,28 @@ def unfinished_update(root: Path, tip: str, held_elsewhere: bool = True) -> bool
     ):
         return True
     branch = f"refs/heads/{UPDATE_BRANCH}"
-    others: list[str] = []
-    if not held_elsewhere:
-        others = ["--not", f"--exclude={UPDATE_BRANCH}", "--branches"]
-        others += [f"--exclude=origin/{UPDATE_BRANCH}", "--remotes"]
+    span = f"{tip}...{branch}"
+    if own_only:
+        listing = git_lines(
+            root,
+            "log",
+            "--right-only",
+            "--cherry-pick",
+            "--format=%x01%h%x1f%s",
+            "--name-only",
+            span,
+            "--not",
+            f"--exclude={UPDATE_BRANCH}",
+            "--branches",
+            f"--exclude=origin/{UPDATE_BRANCH}",
+            "--remotes",
+        )
+        commits = generated_commits(listing or [])
+        if all(generated(subject, files) for _, subject, files in commits):
+            return False
+        return not landed(root, tip, branch)
     ahead = subprocess.run(
-        ["git", "rev-list", "--count", "--right-only", "--cherry-pick"]
-        + [f"{tip}...{branch}", *others],
+        ["git", "rev-list", "--count", "--right-only", "--cherry-pick", span],
         cwd=root,
         capture_output=True,
         text=True,
