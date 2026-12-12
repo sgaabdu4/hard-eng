@@ -76,6 +76,7 @@ def test_foreground_sleep_wait_is_denied(command: str) -> None:
         bash("for i in $(seq 1 50); do sleep 10; done", run_in_background=True),
         bash("perl -e 'select(undef,undef,undef,10)'; git status"),
         bash("for f in src/*.py; do wc -l $f; done; sleep 2"),
+        bash("sleep 2; for f in src/*.py; do wc -l $f; done"),
         bash("npm start & sleep 3; curl localhost:3000"),
         bash("pytest -x"),
         {"tool_name": "Read", "tool_input": {"file_path": "sleep 600"}},
