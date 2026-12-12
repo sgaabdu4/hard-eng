@@ -13,8 +13,23 @@ PASS_FORM = (
     "`--body-file <file>` that exists now; check the file first with "
     "`python3 .hooks/hard-eng.py pr-text --body-file <file> --base <base>`."
 )
+GLAB_PASS_FORM = (
+    "Open or edit an MR with one plain `glab mr create` or `glab mr update` and one "
+    "`--description-file <file>` that exists now; check the file first with "
+    "`python3 .hooks/hard-eng.py pr-text --body-file <file> --base <base>`."
+)
 DRAFT = "drop the draft flag and open it ready; `ship` refuses a draft PR."
 FAR_FILES = 100
+GLAB_CREATE_BODY = ("--description", "-d", "--description-file", "--fill", "-f")
+GLAB_CREATE_BODY += ("--template", "--web", "-w")
+GLAB_UPDATE_BODY = ("--description", "-d", "--description-file", "--fill", "-f")
+GLAB_UPDATE_BODY += ("--fill-description",)
+GLAB_SWITCHES = ("--draft", "--wip", "--fill", "-f", "--fill-commit-body", "--web")
+GLAB_SWITCHES += ("-w", "-y", "--yes", "--no-editor", "-r", "--ready", "--signoff")
+GLAB_SWITCHES += ("--fill-description", "--fill-title", "--auto-merge", "--recover")
+GLAB_SWITCHES += ("--lock-discussion", "--unlock-discussion", "--unassign", "--push")
+GLAB_SWITCHES += ("--allow-collaboration", "--copy-issue-labels", "--squash-before-merge")
+GLAB_SWITCHES += ("--remove-source-branch", "--create-source-branch")
 PR_TOOL = re.compile(r"pull_request_(?:create|update)$")
 CREATE_BODY = ("--body", "-b", "--body-file", "-F", "--fill", "-f", "--fill-first")
 CREATE_BODY += ("--fill-verbose", "--template", "-T", "--editor", "-e", "--web", "-w")
@@ -41,14 +56,18 @@ def _flag(word: str, flags: tuple[str, ...]) -> str | None:
     return None
 
 
-def _pr_write(words: list[str]) -> bool:
-    """Whether the words after `gh`, as the merge guard lowercases them, open a PR or set a PR's body."""
-    positionals = [
+def _positionals(words: list[str]) -> list[str]:
+    return [
         word
         for index, word in enumerate(words)
         if not word.startswith("-")
         and (index == 0 or words[index - 1] not in ("-r", "--repo"))
     ]
+
+
+def _pr_write(words: list[str]) -> bool:
+    """Whether the words after `gh`, as the merge guard lowercases them, open a PR or set a PR's body."""
+    positionals = _positionals(words)
     if positionals[:2] == ["pr", "create"]:
         return True
     return positionals[:2] == ["pr", "edit"] and any(
@@ -56,12 +75,26 @@ def _pr_write(words: list[str]) -> bool:
     )
 
 
+def _mr_write(words: list[str]) -> bool:
+    """Whether the words after `glab`, as the merge guard lowercases them, open an MR or set an MR's description."""
+    positionals = _positionals(words)
+    if positionals[:2] in (["mr", "create"], ["mr", "new"]):
+        return True
+    return positionals[:2] == ["mr", "update"] and any(
+        _flag(word, GLAB_UPDATE_BODY) for word in words
+    )
+
+
 def _writes(segment: list[str]) -> bool:
+    for tool, write in (("gh", _pr_write), ("glab", _mr_write)):
+        name, rest = effective_command(segment, tool)
+        if name == tool and write(rest[1:]):
+            return True
     name, rest = effective_command(segment)
-    if name == "gh":
-        return _pr_write(rest[1:])
     code = set(" ".join(rest[1:]).split())
-    return (name in SHELLS or name.startswith("python")) and {"gh", "pr"} <= code
+    return (name in SHELLS or name.startswith("python")) and (
+        {"gh", "pr"} <= code or {"glab", "mr"} <= code
+    )
 
 
 def _this_repository(root: Path, named: str) -> bool:
@@ -127,18 +160,24 @@ def base_problem(
     )
 
 
-def _body_file(arguments: list[str], flags: list[int], create: bool) -> str | None:
-    """The one `--body-file` path, or None when the body comes from anywhere else or twice."""
-    body = CREATE_BODY if create else EDIT_BODY
+def _body_file(
+    arguments: list[str], flags: list[int], create: bool, glab: bool = False
+) -> str | None:
+    """The one body file path, or None when the body comes from anywhere else or twice."""
+    file_flag = "--description-file" if glab else "--body-file"
+    if glab:
+        body = GLAB_CREATE_BODY if create else GLAB_UPDATE_BODY
+    else:
+        body = CREATE_BODY if create else EDIT_BODY
     found = [
         (index, arguments[index]) for index in flags if _flag(arguments[index], body)
     ]
     if len(found) != 1:
         return None
     index, word = found[0]
-    if word.startswith("--body-file="):
-        return word.removeprefix("--body-file=") or None
-    if word == "--body-file" and index + 1 < len(arguments):
+    if word.startswith(f"{file_flag}="):
+        return word.removeprefix(f"{file_flag}=") or None
+    if word == file_flag and index + 1 < len(arguments):
         return arguments[index + 1]
     return None
 
@@ -165,8 +204,10 @@ def _runs_shell_text(command: str) -> bool:
     return False
 
 
-def _flag_positions(arguments: list[str]) -> list[int]:
-    """Where gh reads a flag: a flag that is not a switch takes the next word whole, even one that starts with `-`."""
+def _flag_positions(
+    arguments: list[str], switches: tuple[str, ...] = SWITCHES
+) -> list[int]:
+    """Where gh or glab reads a flag: a flag that is not a switch takes the next word whole, even one that starts with `-`."""
     found, index = list[int](), 0
     while index < len(arguments):
         word = arguments[index]
@@ -174,7 +215,7 @@ def _flag_positions(arguments: list[str]) -> list[int]:
         if word.startswith("-"):
             found.append(index - 1)
             spaced = len(word) == 2 or (word.startswith("--") and "=" not in word)
-            index += spaced and word not in SWITCHES
+            index += spaced and word not in switches
     return found
 
 
@@ -192,33 +233,37 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         return f"a command that opens or edits a PR must be readable. {PASS_FORM}"
     if not any(_writes(segment) for segment in segments):
         return None
-    plain = len(segments) == 1 and segments[0][:2] == ["gh", "pr"]
+    glab = segments[0][:2] == ["glab", "mr"]
+    form = GLAB_PASS_FORM if glab else PASS_FORM
+    plain = len(segments) == 1 and (glab or segments[0][:2] == ["gh", "pr"])
     if not plain or _runs_shell_text(command):
-        return f"this command opens or edits a PR inside other shell text. {PASS_FORM}"
-    if _dry_run(segments[0]):
+        return f"this command opens or edits a PR inside other shell text. {form}"
+    if not glab and _dry_run(segments[0]):
         return None
     arguments = shlex.split(command.replace("\\\n", ""))[3:]
-    flags = _flag_positions(arguments)
+    flags = _flag_positions(arguments, GLAB_SWITCHES if glab else SWITCHES)
     named = _value(arguments, flags, ("--repo", "-R"))
     if named is not None and not _this_repository(root, named):
         return None
-    create = segments[0][2] == "create"
+    create = segments[0][2] in ("create", "new")
+    drafts = ("--draft", "--wip") if glab else ("--draft", "-d")
     if create and any(
-        _flag(arguments[index], ("--draft", "-d"))
-        and arguments[index] != "--draft=false"
+        _flag(arguments[index], drafts) and not arguments[index].endswith("=false")
         for index in flags
     ):
         return DRAFT
-    path = _body_file(arguments, flags, create)
+    path = _body_file(arguments, flags, create, glab)
     if path is None:
-        return f"the body must come from one `--body-file`. {PASS_FORM}"
+        file_flag = "--description-file" if glab else "--body-file"
+        return f"the body must come from one `{file_flag}`. {form}"
     try:
         body = (Path(cwd) / path).read_text()
     except (OSError, UnicodeDecodeError):
-        return f"the body file {path} cannot be read now. {PASS_FORM}"
-    base = _value(arguments, flags, ("--base", "-B")) if create else None
+        return f"the body file {path} cannot be read now. {form}"
+    base_flags = ("--target-branch", "-b") if glab else ("--base", "-B")
+    base = _value(arguments, flags, base_flags) if create else None
     folder = (Path(cwd) / path).resolve().parent
-    if (problem := _body_problem(body, root, base, folder)) or not create:
+    if (problem := _body_problem(body, root, base, folder)) or not create or glab:
         return problem
     return base_problem(root, cwd, base, _value(arguments, flags, ("--head", "-H")))
 

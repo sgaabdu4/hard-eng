@@ -343,7 +343,7 @@ def test_other_commands_load_no_pr_text_module() -> None:
 import sys
 sys.path.insert(0, {str(SOURCE / ".hooks")!r})
 import polling
-for command in ("git status", "glab mr view 12","gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests"):
+for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests"):
     polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
 print(*(name in sys.modules for name in ("pr_text", "pr_create_check", "merge_guard")))
 """
@@ -579,3 +579,18 @@ def test_a_glab_mr_write_with_a_failing_description_is_refused(
 ) -> None:
     problem = bash(command, bodies)
     assert (refused in problem) if refused else (problem == "")
+
+
+def test_a_glab_command_that_writes_no_mr_loads_no_pr_text_module() -> None:
+    script = f"""
+import sys
+sys.path.insert(0, {str(SOURCE / ".hooks")!r})
+import polling
+for command in ("glab mr view 12", "glab mr list --search 'update in:title'", "glab issue create --title T"):
+    polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
+print(*(name in sys.modules for name in ("pr_text", "pr_create_check")))
+"""
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", script], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.split() == ["False", "False"]
