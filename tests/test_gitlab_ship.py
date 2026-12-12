@@ -533,7 +533,12 @@ def test_gitlab_review_fixes_pagination_long_body_uploads_and_merged_results(
         {"id": 2},
     ]
     # M5: gitlab_event_problem reads full >2700-char body and real author via CI API.
-    long_body = ("- " + ("detail " * 12) + "\n") * 35 + "\n" + VALID_BODY
+    long_body = (
+        "## Summary\n"
+        + ("- " + ("detail " * 12) + "\n") * 35
+        + "\n"
+        + VALID_BODY.removeprefix("## Summary\n")
+    )
     monkeypatch.setenv("CI_PROJECT_ID", "10")
     monkeypatch.setenv("CI_MERGE_REQUEST_IID", "19")
     monkeypatch.setenv("CI_MERGE_REQUEST_DESCRIPTION", long_body[:2700])
@@ -711,7 +716,8 @@ def test_gitlab_local_body_file_and_mr_multi_error_reporting(
     _git(repo, "commit", "-m", "init ui")
     (repo / "src/App.tsx").write_text("export const A = () => <p>new</p>;\n")
     body_text = (
-        "Undo: revert.\n"
+        "## Summary\n\n- A change.\n\n"
+        + "Undo: revert.\n"
         + _DIAGRAM * 2
         + "Not checked: live runner.\n"
         + "Before: ![b](/uploads/11111111111111111111111111111111/before.png)\n"

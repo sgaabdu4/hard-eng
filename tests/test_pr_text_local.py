@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from pr_text import pr_text_command
 from test_pr_text import _GOOD, _VALID, _project
+from test_shipping import _SUMMARY
 
 
 def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
@@ -59,12 +60,13 @@ def test_a_body_that_does_not_open_with_summary_fails() -> None:
     from pr_text import body_problems
 
     summary = "## Summary\n\n- One change.\n\n"
+    rest = _VALID.removeprefix(_SUMMARY)
     for opening in (summary, f"\n\n{summary}", "## Summary  \n\n- One change.\n\n"):
-        assert body_problems(opening + _VALID) == []
+        assert body_problems(opening + rest) == []
     for opening in (
         "",
         "# Summary\n\n",
         "Intro.\n\n" + summary,
         "## Summary of it\n\n",
     ):
-        assert any("`## Summary`" in found for found in body_problems(opening + _VALID))
+        assert any("`## Summary`" in found for found in body_problems(opening + rest))

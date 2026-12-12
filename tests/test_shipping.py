@@ -66,8 +66,10 @@ def _fixture(
 
 
 _DIAGRAM = '```mermaid\nflowchart TD\n    A["old"] --> B["new"]\n```\n'
+_SUMMARY = "## Summary\n\n- A change.\n\n"
 _UNDO = (
-    "Undo: revert the PR's commits on main.\n"
+    _SUMMARY
+    + "Undo: revert the PR's commits on main.\n"
     + _DIAGRAM * 2
     + "Not checked: None \u2014 fixture.\n"
 )
@@ -307,7 +309,7 @@ _MIXED_UI_BODY = "Before: ![old](https://github.com/user-attachments/assets/old-
 
 def _ui_fake(fixture: Fixture, *, body: str = _UI_BODY) -> FakeGitHub:
     return FakeGitHub(
-        _pull(fixture, body=f"{body}\n{_UNDO}"),
+        _pull(fixture, body=f"{_UNDO}\n{body}"),
         [_check(fixture.head)],
         [{"filename": "src/App.ts", "patch": "@@ -1 +1 @@\n-a\n+b"}],
     )
@@ -349,7 +351,8 @@ def test_ready_refuses_a_pr_body_with_no_before_and_after_diagrams(
 ) -> None:
     fixture = _fixture(tmp_path)
     body = (
-        "Undo: revert the commits.\nNot checked: None \u2014 fixture.\n"
+        _SUMMARY
+        + "Undo: revert the commits.\nNot checked: None \u2014 fixture.\n"
         + _DIAGRAM * diagrams
     )
     fake = FakeGitHub(_pull(fixture, body=body), [_check(fixture.head)])
