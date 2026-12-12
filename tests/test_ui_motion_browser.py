@@ -221,28 +221,40 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     body = (
-        "<div class=bar>Growing bar</div>"
+        "<div class=bar>Growing bar</div><div class=wide>Adopted bar</div>"
+        "<div role=status class=toast>Status toast</div>"
         "<details open><summary>More</summary><div class=body>Details</div></details>"
         "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track><div class=fill></div></div>"
+        "<style media='(max-width: 10px)'>@keyframes grow{from{opacity:0}}</style>"
+        "<script>const sheet = new CSSStyleSheet(); sheet.replaceSync('@keyframes wide{from{width:0}to{width:100px}}');"
+        "document.adoptedStyleSheets = [sheet];</script>"
     )
     css = (
         "@keyframes grow{from{width:0}to{width:200px}}.bar{animation:grow 200ms ease-out}"
+        ".wide{animation:wide 200ms ease-out}"
+        "@keyframes slide{from{margin-top:20px}}.toast{animation:slide 200ms ease-out}"
         "@keyframes open{from{height:0}to{height:40px}}.body{animation:open 200ms ease-out}"
         "@keyframes fill{from{width:0}to{width:40%}}"
         ".track{width:200px;height:8px;background:#ccc}.fill{height:8px;background:#36c;animation:fill 300ms linear}"
     )
     items = motion(tmp_path, site, browser, body, css)
-    assert [(item["at"], item["why"]) for item in items] == [("Growing bar", "width")]
+    assert sorted((str(item["at"]), str(item["why"])) for item in items) == [
+        ("Adopted bar", "width"),
+        ("Growing bar", "width"),
+        ("Status toast", "margin-top"),
+    ]
 
 
 MOVING = (
     "@keyframes pulse{50%{transform:scale(1.1)}}@keyframes rise{from{translate:0 8px}}"
-    ".badge,.calm{animation:pulse 2s ease-in-out infinite}.card{animation:rise 300ms ease-out}"
-    ".spin{display:inline-block;animation:pulse 1s linear infinite}"
-    "@media (prefers-reduced-motion: reduce){.calm{animation:none}.unused{color:red}}"
+    ".badge,.calm,.night,.paused{display:inline-block}.badge,.calm,.paused{animation:pulse 2s ease-in-out infinite}"
+    ".card{animation:rise 300ms ease-out}.spin{display:inline-block;animation:pulse 1s linear infinite}"
+    "@media (prefers-color-scheme: dark){.night{animation:pulse 2s ease-in-out infinite}}"
+    "@media (prefers-reduced-motion: reduce){.calm{animation:none}.paused{animation-play-state:paused}.unused{color:red}}"
 )
 MOVING_BODY = (
-    "<span class=badge>Pulsing badge</span><span class=calm>Calm badge</span>"
+    "<span class=badge>Pulsing badge</span><span class=calm>Calm badge</span><span class=night>Night badge</span>"
+    "<span class=paused>Paused badge</span><span class=badge style=visibility:hidden>Hidden badge</span>"
     "<div class=card>Rising card</div>"
     "<div role=status><i class=spin aria-hidden=true>A</i><span>Loading</span></div>"
 )
@@ -276,6 +288,7 @@ def test_an_element_that_still_moves_under_reduced_motion_is_found(
     record = json.loads((tmp_path / ".hard-eng/browser/r-1280.json").read_text())
     items = found(record, "motion-guard")
     assert sorted((item["at"], item["why"]) for item in items) == [
+        ("Night badge", "reduced"),
         ("Pulsing badge", "reduced"),
         ("Rising card", "reduced"),
     ]
@@ -285,11 +298,15 @@ def test_an_element_that_still_moves_under_reduced_motion_is_found(
 OVERLAYS = (
     "<div popover=manual id=p1>Plain popover</div><div popover=manual id=p2 class=soft>Fading popover</div>"
     "<div role=menu class=menu>Plain menu</div><div role=alert class=toast>Saved alert</div>"
+    "<div role=menu class=menu style='top:340px;transform:translateX(10px)'>Placed menu</div>"
+    "<div role=menu class=menu style=top:380px>Snapping menu<div class=sub style=display:none></div></div>"
+    "<div role=tooltip class=menu style='top:420px;animation:gone .2s'>Renamed tip</div>"
     "<script>p1.showPopover();p2.showPopover();</script>"
 )
 OVERLAY_CSS = (
     "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}"
     ".soft{transition:opacity .2s ease-out,display .2s allow-discrete}@starting-style{.soft:popover-open{opacity:0}}"
+    ".sub{transition:opacity .2s ease-out}"
     ".menu{position:absolute;top:300px;left:20px;background:#fff;border:1px solid #888}"
     ".toast{position:fixed;bottom:20px;left:20px}"
 )
@@ -300,8 +317,11 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
 ) -> None:
     record = measure_html(tmp_path, site, browser, OVERLAYS, OVERLAY_CSS)
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
+        "Placed menu",
         "Plain menu",
         "Plain popover",
+        "Renamed tip",
+        "Snapping menu",
     ]
     reduced = measure_html(
         tmp_path,
