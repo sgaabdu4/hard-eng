@@ -180,6 +180,82 @@ def test_flutter_reorder_with_a_widget_or_package_passes(
     assert findings(tmp_path, {"lib/photo_grid.dart": text}) == []
 
 
+SORTABLE_ROW = """export function PhotoRow({ photo }) {
+  const { ref } = useSortable({ id: photo.id, index: photo.index });
+  return (
+    <li ref={ref} className="photo-row">
+      <img src={photo.url} alt="" />
+      <textarea value={photo.caption} />
+    </li>
+  );
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "line"),
+    [
+        ("src/PhotoRow.tsx", SORTABLE_ROW, 6),
+        (
+            "src/PhotoRow.tsx",
+            '<li draggable="true">\n  <span>{name}</span>\n  <input value={name} />\n</li>\n',
+            3,
+        ),
+        (
+            "src/PhotoList.vue",
+            '<VueDraggable v-model="photos">\n  <div v-for="p in photos">\n'
+            '    <input v-model="p.caption">\n  </div>\n</VueDraggable>\n',
+            3,
+        ),
+        (
+            "lib/photos.dart",
+            "ReorderableListView.builder(\n  itemBuilder: (context, i) => ListTile(\n"
+            "    key: ValueKey(i),\n    title: TextField(controller: captions[i]),\n  ),\n)\n",
+            4,
+        ),
+    ],
+)
+def test_a_text_field_inside_a_draggable_item_fails(
+    tmp_path: Path, name: str, text: str, line: int
+) -> None:
+    write(tmp_path, {"package.json": package({"@dnd-kit/react": "0.5.3"})})
+    found = findings(tmp_path, {name: text})
+    assert [item.split(": ", 1)[0] for item in found] == [f"{name}:{line}"]
+    assert "dialog" in found[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("src/PhotoRow.tsx", SORTABLE_ROW.replace("<textarea value={photo.caption} />", "<CaptionButton />")),
+        (
+            "src/List.tsx",
+            '<form>\n  <input value={title} />\n</form>\n<li draggable="true">\n  <span>{name}</span>\n</li>\n',
+        ),
+        ("src/List.tsx", '<li draggable="true">\n  <input type="checkbox" checked={done} />\n</li>\n'),
+        ("src/List.tsx", '<li draggable={false}>\n  <input value={name} />\n</li>\n'),
+    ],
+    ids=["no field", "field outside the item", "checkbox", "not draggable"],
+)
+def test_a_draggable_item_without_a_text_field_passes(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    write(tmp_path, {"package.json": package({"@dnd-kit/react": "0.5.3"})})
+    assert findings(tmp_path, {name: text}) == []
+
+
+def test_a_field_added_into_an_old_draggable_item_fails(tmp_path: Path) -> None:
+    write(tmp_path, {"package.json": package({}), "src/PhotoRow.tsx": SORTABLE_ROW})
+    found = drag_findings(tmp_path, {"src/PhotoRow.tsx": [(6, SORTABLE_ROW.splitlines()[5])]})
+    assert [item.split(": ", 1)[0] for item in found] == ["src/PhotoRow.tsx:6"]
+
+
+def test_removing_a_move_handler_is_not_a_second_finding(tmp_path: Path) -> None:
+    text = HAND_DRAG + "handle.removeEventListener('pointermove', move);\n"
+    write(tmp_path, {"package.json": package({})})
+    assert len(findings(tmp_path, {"src/PhotoList.tsx": text})) == 1
+
+
 def test_tests_and_comments_are_exempt(tmp_path: Path) -> None:
     write(tmp_path, {"package.json": package({})})
     assert findings(tmp_path, {"src/PhotoList.test.tsx": HAND_DRAG}) == []
