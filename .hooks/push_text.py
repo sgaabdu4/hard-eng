@@ -376,10 +376,10 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     target = os.environ.get(PUSH_TARGET)
     counted: list[int | None] = [None]
 
-    def count() -> None:
+    def count_commits() -> None:
         counted[0] = change_size.branch_commits(root, target or base)
 
-    worker = Thread(target=count)
+    worker = Thread(target=count_commits)
     worker.start()
     with keeping("references", "listings", "records"):
         judged = push_text_checks(root, base)
