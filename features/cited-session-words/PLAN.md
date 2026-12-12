@@ -61,6 +61,11 @@ Execution: one builder in this worktree, branch `hotfix/cited-session-words` fro
 
 - A transcript that another person's session left on a shared machine could be cited; the check reads only local files of this user, and the line still needs the person's exact words. Recovery: revert the hotfix.
 
+Review declined: .hooks/turn_rules.py:425 a line whose quotes this session's words already hold passes although its citation is stale :: the person's words in this session are the first proof, and a stale citation adds nothing that the check relies on.
+Review declined: .hooks/turn_rules.py:429 a short quote such as "yes" matches inside a longer word of the cited session :: the cited words use the same match as this session's words on main; a stricter match is a change to the shared check, not to the citation.
+Review declined: .hooks/turn_rules.py:427 a citation with no closing parenthesis, or `(session expired)` inside a quote, is read as a citation :: such a line fails with the not-found message, which names the text it read; the line then gets a real ID or loses the citation.
+Review declined: .agents/skills/he/references/requirements.md:142 .agents/skills/he/references/requirements.md:174 .agents/skills/he-plan/templates/PLAN.md:64 the rule texts still say the person's sentence comes from this session :: that form still passes; the held-line guidance, the Real-service help text and the coordinator brief name the cited form, and editing these two files would pass the hotfix limit of 6 files.
+Review declined: .hooks/plan_order.py:288 mock-first reads a Swift file's head text, not the text at each commit :: this branch does not change `plan_order.py`; the head-text read came with #1236 and is already declined in features/flutter-screen-files/PLAN.md.
 Review declined: .agents/skills/trello-coordinator/references/run.md:51 .hooks/plan_runs.py:58 no Claude or Codex judge case read the changed text :: no `tests/agent_checks.py` case reads `run.md` or the `skip_cases` text, so a judge run would not exercise it; the Writing Great Skills Reader read it, and the held-line text that agents see is tested.
 
 ## ux_reference
