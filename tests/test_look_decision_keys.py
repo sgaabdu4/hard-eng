@@ -1,9 +1,12 @@
-"""An image key holds only the Decision lines that apply to the screen of that image."""
+"""An image key holds the judged rule lines and only the Decision and scope lines that apply to the screen of that image, never the prompt wording."""
 
 import json
 from pathlib import Path
 
+import look
+import look_answer
 import look_records
+import pytest
 
 PLACE = "features/x/PLAN.md"
 
@@ -20,9 +23,11 @@ def capture(root: Path, name: str, digest: str, route: str) -> None:
     )
 
 
-def keys(root: Path, decisions: list[str], digests: list[str]) -> list[str]:
+def keys(
+    root: Path, decisions: list[str], digests: list[str], scope: str = "scope"
+) -> list[str]:
     return look_records.image_keys(
-        root, "scope", "design", "design-hash", digests, False, decisions
+        root, scope, "design", "design-hash", digests, False, decisions
     )
 
 
@@ -99,3 +104,43 @@ def test_decisions_that_name_no_screen_give_the_key_of_an_image_with_no_record(
     lines = [decision(5, "round corners")]
     known = keys(tmp_path, lines, ["a" * 64])
     assert known == keys(tmp_path / "other", lines, ["a" * 64])
+
+
+def test_a_prompt_wording_edit_with_no_rule_change_keeps_every_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digests = two_screens(tmp_path)
+    before = keys(tmp_path, [decision(5, "round corners")], digests)
+    monkeypatch.setattr(look, "PROMPT", look.PROMPT + " Be brief.")
+    assert keys(tmp_path, [decision(5, "round corners")], digests) == before
+
+
+def test_a_judged_rule_line_edit_changes_every_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    digests = two_screens(tmp_path)
+    before = keys(tmp_path, [], digests)
+    lines = look_answer.usability_lines()
+    monkeypatch.setattr(
+        look_answer, "usability_lines", lambda: [f"{lines[0]} More words.", *lines[1:]]
+    )
+    after = keys(tmp_path, [], digests)
+    assert after[0] != before[0]
+    assert after[1] != before[1]
+
+
+def test_a_scope_line_that_names_no_screen_keeps_every_key(tmp_path: Path) -> None:
+    digests = two_screens(tmp_path)
+    before = keys(tmp_path, [], digests, "A KPI board with one card.")
+    after = keys(tmp_path, [], digests, "A KPI board with two cards.")
+    assert after == before
+
+
+def test_a_scope_line_that_names_one_screen_changes_only_its_key(
+    tmp_path: Path,
+) -> None:
+    digests = two_screens(tmp_path)
+    before = keys(tmp_path, [], digests, "Board.\n/settings shows one card.")
+    after = keys(tmp_path, [], digests, "Board.\n/settings shows two cards.")
+    assert after[0] != before[0]
+    assert after[1] == before[1]

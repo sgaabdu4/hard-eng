@@ -525,6 +525,7 @@ def test_a_findings_run_ends_with_the_line_about_the_rules(
     [
         ("design", "DESIGN.md"),
         ("plan scope", "the plan's Outcome + scope"),
+        ("plan wording", ""),
         ("ring boxes", ""),
     ],
 )
@@ -544,6 +545,9 @@ def test_a_changed_input_is_named_before_all_images_are_reviewed_again(
     if change == "design":
         (project / "DESIGN.md").write_text("# Design\n\n## Overview\nBrand navy.\n")
     elif change == "plan scope":
+        plan = project / "features/kpi-board/PLAN.md"
+        plan.write_text(full_plan("The /kpi board shows two cards."))
+    elif change == "plan wording":
         plan = project / "features/kpi-board/PLAN.md"
         plan.write_text(full_plan("A KPI board with two cards."))
     (project / "notes.txt").write_text(f"{change}\n")
