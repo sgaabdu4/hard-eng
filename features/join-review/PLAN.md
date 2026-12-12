@@ -36,6 +36,7 @@ Hosts: the push guard and `ship` run in every host.
 - [x] A clean join of a big main change into develop, with a merge commit or as a fast-forward, passes the push guard with no review; before the fix the guard refuses it with "has no independent review" → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, in `.hooks/ship_record.py` and `.hooks/challenge.py`
 - [x] A join with an edited merge commit, an own commit or a hand-resolved conflict is still refused with no review → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`
 - [x] `ship --stage ready` and `ship --stage merge` need no review for a clean join and still need one for each refused case, as the push guard does → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, through `challenge.shipping_note` and `ship_status.reviewed`
+- [x] Regression: a clean join of a big main change is refused by the push guard with "has no independent review" → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, fixed in `.hooks/ship_record.py`, `.hooks/challenge.py` and `AGENTS.override.md`
 
 ## Baseline + execution
 
