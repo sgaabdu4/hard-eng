@@ -204,6 +204,7 @@ Authority: Autonomous — the coordinator's brief for this task (2026-12-12) und
 - [x] Logic: the library steps grow in line with the number of library files on both sides → N/A — CPU time of the whole-project UI pass on a scratch web project with 500 and with 1,000 library part files, three runs on each side in turns; the time per library file stays about the same at both sizes on both sides
 - [x] Logic: the hooks do no more work than develop → N/A — `uv run python hook_work.py --base origin/develop --case <installed project>` says `counts head <= base: yes` for pre-push, session and guard; `tests/test_updates.py::test_installed_hooks_pass_react_doctor_command_input_rule` passes
 - [x] The Complete check passes → N/A — the gate run, not a test
+- [x] The commit cap test counts a branch's own 101 commits also when every commit has the same date (coordinator, 2026-12-12: CI shard 12 failed twice with `assert 88 == 101` and `assert 75 == 101`, as two empty-commit chains with the same messages from one parent got the same IDs within one second) → `tests/test_commit_cap.py::test_released_commits_on_the_default_branch_never_count`: with both git dates pinned it gave `assert 0 == 101` at the failing-test commit, and each chain now carries its branch name
 
 ## Baseline + execution
 
