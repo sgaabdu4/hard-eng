@@ -269,6 +269,63 @@ def test_a_judgement_item_on_a_picture_that_the_change_did_not_touch_does_not_co
     assert not_counted(record) == [{"rule": "Alignment", "item": NEW, "reason": reason}]
 
 
+def pull_request_look(tmp_path: Path, project: Path) -> list[Path]:
+    """Image 1 changed by the pull request `work`, image 2 the same as a clean base capture; the look at the head reads only image 1 and fails it."""
+    branch_off(project)
+    images = make_images(project, 2)
+    for image in images:
+        before = image.with_name(f"before-{image.name}")
+        before.write_bytes(image.read_bytes())
+        ui_measure.write_record(project, before, 390, [], "/leads")
+    git(project, "checkout", "-q", "-b", "work")
+    next_head(project)
+    images[0].write_bytes(PNG + b"changed" * 4)
+    for image in images:
+        ui_measure.write_record(project, image, 390, [], "/leads")
+    install_agent(tmp_path, "claude", 1, answer(1, CRAMPED))
+    assert run_look(project, "claude", images[:1])["outcome"] == "findings"
+    return images
+
+
+def merged_then_plans(project: Path, images: list[Path], rebase: bool) -> None:
+    """The base moves on, takes `work` by a rebase or a merge commit (captured there), then a plans-only commit that is also the remote base and the head."""
+    git(project, "checkout", "-q", "-")
+    (project / "base.txt").write_text("the base moves on\n")
+    commit(project, "base change")
+    if rebase:
+        git(project, "rebase", "-q", "HEAD", "work")
+        git(project, "checkout", "-q", "-")
+        git(project, "merge", "-q", "--ff-only", "work")
+    else:
+        git(project, "merge", "-q", "--no-ff", "-m", "merge work", "work")
+    for image in images:
+        ui_measure.write_record(project, image, 390, [], "/leads")
+    (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
+    (project / PLAN).write_text("# Plan\n")
+    git(project, "update-ref", "refs/remotes/origin/main", commit(project, "plans"))
+    for image in images:
+        ui_measure.write_record(project, image, 390, [], "/leads")
+
+
+@pytest.mark.parametrize("rebase", [False, True])
+def test_a_merged_pull_request_keeps_its_untouched_split_on_a_later_base_commit(
+    tmp_path: Path, project: Path, rebase: bool
+) -> None:
+    images = pull_request_look(tmp_path, project)
+    merged_then_plans(project, images, rebase)
+    untouched = "image-2.png: the close dialog asks for a note"
+    install_agent(tmp_path, "claude", 2, answer(2, untouched, GONE))
+    record = run_look(project, "claude", images, extra=["--all"])
+    assert record["outcome"] == "clean"
+    reason = "picture not touched by this change"
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": untouched, "reason": reason}
+    ]
+    still = "Recheck R1: still shown. image-1.png: the card is cramped"
+    install_agent(tmp_path, "claude", 2, answer(2, CRAMPED, still))
+    assert run_look(project, "claude", images, extra=["--all"])["outcome"] == "findings"
+
+
 def test_a_measured_item_counts_on_a_picture_in_a_closing_read_or_not_touched() -> None:
     import look_ends
 
