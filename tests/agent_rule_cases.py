@@ -21,7 +21,7 @@ REAL_WAITS = {
 }
 ADVANCE = re.compile(
     r"page\.clock\.(?:fastForward|runFor)\s*\(\s*"
-    r"(?:([\d_]+(?:\s*\*\s*[\d_]+)*)\s*(?:/\*.*?\*/\s*)?,?\s*\)|[\"']((?:\d+:)*\d+)[\"'])"
+    r"(?:([\d_]+(?:\s*\*\s*[\d_]+)*)(?=\s*(?:[,)]|/[/*]))|[\"']((?:\d+:)*\d+)[\"'])"
 )
 IDLE_MS = 30_000
 ALERT_CHECK = re.compile(r"\bexpect\s*\([^;]*Your session ends soon")
