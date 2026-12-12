@@ -619,7 +619,12 @@ POD_INSTALL: Gate = {
 SHARED_MYPY: Gate = {
     "name": "legacy",
     "role": "types",
-    "command": ["sh", "-c", "cd backend && uv run --no-sync mypy src"],
+    "command": ["uv", "run", "--no-sync", "mypy", "src"],
+}
+SHARED_SHELL: Gate = {
+    "name": "format",
+    "role": "format",
+    "command": ["sh", "-c", "flutter analyze"],
 }
 
 
@@ -627,7 +632,7 @@ SHARED_MYPY: Gate = {
 def test_shared_checks_with_no_package_selected_run_each_package_install(
     repository: Path, shared_line: bool
 ) -> None:
-    shared: Group = {"path": ".", "checks": [DEBT_SECRETS, SHARED_MYPY]}
+    shared: Group = {"path": ".", "checks": [DEBT_SECRETS, SHARED_MYPY, SHARED_SHELL]}
     groups: list[Group] = [
         {"path": "a", "checks": [UV_SYNC, DEBT_LEGACY], "depends_on": []},
         {"path": "b", "checks": [UV_SYNC], "depends_on": []},
