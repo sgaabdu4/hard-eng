@@ -7,7 +7,9 @@ INTERPRETER_WORD = (
 )
 QUOTE_TEXT = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')"""
 LOOP = re.compile(
-    r"(?:^|[;&|({`]|\b(?:do|then|else)\s)\s*(?:while|until)\b", re.MULTILINE
+    r"(?:^|[;&|({`]|\b(?:do|then|else)\s)\s*"
+    r"(?:(while|until)\b|for\b(?:[ \t]+\w+[ \t]+in[ \t]+([^;\n]*))?)",
+    re.MULTILINE,
 )
 SHELL_SLEEP = re.compile(r"\bsleep\s+(\d+(?:\.\d+)?)([smhd]?)\b")
 HIDDEN_SLEEP = re.compile(
@@ -50,9 +52,27 @@ def run_text(command: str) -> str:
     return "\n".join([text, *bodies])
 
 
+def rounds(loop: re.Match[str]) -> float:
+    """How often a loop runs: no known end for `while`, `until` and a `for` loop over a list the shell builds; else the size of its word list, `seq` range or brace range."""
+    words = loop[2]
+    if loop[1] or words is None:
+        return float("inf")
+    parts = words.replace("$(", " ").replace(")", " ").split()
+    numbers = [int(part) for part in parts[1:] if part.isdigit()]
+    if parts[:1] == ["seq"] and 1 <= len(numbers) == len(parts) - 1 <= 3:
+        return max(numbers[-1] - (numbers[0] if len(numbers) > 1 else 1) + 1, 0)
+    ends = words.strip()[1:-1].split("..")
+    if words.strip()[:1] == "{" and len(ends) == 2 and all(e.isdigit() for e in ends):
+        return abs(int(ends[1]) - int(ends[0])) + 1
+    return float("inf") if any(mark in words for mark in "$`*?[{") else len(parts)
+
+
 def polls(command: str) -> bool:
     text = run_text(command)
     waits = [float(value) * UNIT[unit] for value, unit in SHELL_SLEEP.findall(text)]
     waits += [float(a or b) for a, b in HIDDEN_SLEEP.findall(text)]
-    looped = max(waits, default=0) >= 1 and LOOP.search(text)
-    return bool(looped) or sum(waits) >= 30
+    longest = max(waits, default=0)
+    looped = longest >= 1 and any(
+        rounds(loop) * longest >= 30 for loop in LOOP.finditer(text)
+    )
+    return looped or sum(waits) >= 30
