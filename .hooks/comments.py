@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import tokenize
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
@@ -894,15 +895,33 @@ def validate_suppressions(
 
         env_config_quick_check(root, added, changed)
     if not empty:
+        late_checks(
+            changed,
+            full,
+            [
+                lambda: ui_source_check(root, added),
+                lambda: instruction_lint(root, added, changed),
+                lambda: (
+                    screens and text_walls_check(root, point, joins, added, removed)
+                ),
+            ],
+        )
+    return changed
+
+
+def late_checks(
+    changed: set[str], full: bool, checks: list[Callable[[], object]]
+) -> None:
+    """The quick check stops at the first refusal; the full check runs every check and raises their refusals together as rule findings, which wait for the gates (#944)."""
+    found: list[str] = []
+    for run in checks:
         try:
-            ui_source_check(root, added)
-            instruction_lint(root, added, changed)
-            if screens:
-                text_walls_check(root, point, joins, added, removed)
+            run()
         except ValueError as error:
             if not full:
                 raise
-            from debt import RuleFindings
+            found.append(str(error))
+    if found:
+        from debt import RuleFindings
 
-            raise RuleFindings(str(error), changed) from error
-    return changed
+        raise RuleFindings("\n".join(found), changed)
