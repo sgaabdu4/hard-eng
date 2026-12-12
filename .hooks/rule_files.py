@@ -248,6 +248,10 @@ INSTRUCTION_HEADER = (
     "models over-apply: write the rule plainly, with when it applies and why, or delete the "
     "line; never suppress it."
 )
+SKILL_SIZE_HEADER = (
+    "A changed skill file is over the size that Codex reads whole: split it at its "
+    "headings into linked references, or move detail out; never suppress it."
+)
 RETIRED_MODEL_SOURCE = (
     'the "Retired Models" table of the Claude API skill\'s shared/models.md, '
     "cached 2026-11-03, copied 2026-12-10; Claude Sonnet 4.5 is left out, as Amazon "
@@ -337,12 +341,35 @@ def instruction_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> No
 
     skipped = generated_sources(root, sorted(added))
     found: list[str] = []
+    over: list[str] = []
     for name in sorted(set(added) - skipped):
         path = root / name
         if path.is_file() and not path.is_symlink():
             text = path.read_text(errors="replace")
             found += instruction_findings(name, text, {n for n, _ in added[name]})
-    if found:
-        raise ValueError(
-            "\n".join([INSTRUCTION_HEADER, *(f"  {hit}" for hit in found)])
-        )
+            over += skill_size(root, name, len(text.encode()))
+    blocks = [(INSTRUCTION_HEADER, found), (SKILL_SIZE_HEADER, over)]
+    if refusal := [
+        line
+        for header, hits in blocks
+        if hits
+        for line in [header, *(f"  {hit}" for hit in hits)]
+    ]:
+        raise ValueError("\n".join(refusal))
+
+
+def skill_size(root: Path, name: str, size: int) -> list[str]:
+    """A project's own skill file over the bytes that Codex reads whole is a finding; under it, its room is printed. A skill that Hard Eng installed belongs to a repository that owns its size."""
+    if not name.startswith(".agents/skills/"):
+        return []
+    from hot_paths import installed_paths
+
+    if name.startswith(tuple(installed_paths(root))):
+        return []
+    limit = SKILL_BYTES if name.endswith("/SKILL.md") else REFERENCE_BYTES
+    if size > limit:
+        return [f"{name} has {size} bytes; Codex may cut it at {limit}"]
+    print(
+        f"Hard Eng: {name}: {limit - size} bytes left of the {limit} that Codex reads"
+    )
+    return []
