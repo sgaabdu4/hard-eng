@@ -848,12 +848,6 @@ def _validate_non_deno_command(
             reject_jscpd_project_config(directory)
         parse_deno_jscpd(command)
         return
-    typing = {"deno": "Deno", "javascript": "JavaScript"}.get(language or "")
-    if typing and role == "typing-style":
-        from untrusted_input import validate_biome_typing
-
-        validate_biome_typing(command, typing)
-        return
     if language == "deno" and role in MANDATORY_DENO_ROLES:
         raise ValueError(
             f"HE-NO-SWITCH-OFF: Deno {role} gate must invoke `deno` directly instead of {command[0]!r}"
@@ -883,6 +877,12 @@ def validate_deno_command(
     """Require direct bare Deno/jscpd/Biome invocation and enforce flag allowlists and whole-package scope."""
     if not command:
         return
+    if role == "typing-style":
+        from untrusted_input import TYPING_RULES, validate_biome_typing
+
+        if language in TYPING_RULES:
+            validate_biome_typing(command, language)
+            return
     if command[0] != "deno":
         _validate_non_deno_command(command, role, directory, language)
         return
@@ -934,7 +934,7 @@ def _prepare_deno_special(
         from deno_test_guards import deno_isolated_biome_config
         from untrusted_input import validate_biome_typing
 
-        validate_biome_typing(command, "Deno")
+        validate_biome_typing(command, "deno")
         cfg = deno_isolated_biome_config()
         return [command[0], command[1], f"--config-path={cfg}", *command[2:]]
     if role in MANDATORY_DENO_ROLES and command[0] != "deno":
