@@ -63,7 +63,7 @@ def test_a_guideline_test_counts_only_when_it_imports_the_widget_file(
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(text)
     problem = guideline_problem(tmp_path, [changed])
-    assert (problem is not None and "imports it" in problem) is needed
+    assert "imports it" in (problem or "") if needed else problem is None
 
 
 def test_a_flutter_service_change_needs_no_mock(repository: Path) -> None:
