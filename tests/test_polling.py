@@ -52,6 +52,9 @@ def bash(command: str, **extra: object) -> dict[str, object]:
         "for i in {1..50}; do test -f done && break; sleep 10; done",
         "for f in $(ls jobs); do sleep 2; done",
         "for i in $(seq 1 50); do perl -e 'select(undef,undef,undef,10)'; done",
+        'for i in "unit" "integration" "e2e"; do sleep 11; done',
+        "for i in 1 2 3; do make test && break; sleep 6; make clean; sleep 6; done",
+        "for i in $(seq 1 120); do test -f done && break; sleep 0.5; done",
     ],
 )
 def test_foreground_sleep_wait_is_denied(command: str) -> None:
@@ -72,6 +75,8 @@ def test_foreground_sleep_wait_is_denied(command: str) -> None:
         bash("for i in $(seq 1 50); do echo $i; done"),
         bash("for i in $(seq 1 50); do sleep 10; done", run_in_background=True),
         bash("perl -e 'select(undef,undef,undef,10)'; git status"),
+        bash("for f in src/*.py; do wc -l $f; done; sleep 2"),
+        bash('for p in $(seq 0 10 40); do gh api "items?page=$p"; sleep 1; done'),
         bash("npm start & sleep 3; curl localhost:3000"),
         bash("pytest -x"),
         {"tool_name": "Read", "tool_input": {"file_path": "sleep 600"}},
@@ -202,9 +207,13 @@ KILL_STEP = (
         ("sudo /usr/bin/pkill -9 node", True),
         ("kill $(pgrep -f capture)", True),
         ("pgrep -f capture | xargs kill", True),
+        ('kill "$(pgrep -f vite)"', True),
+        ("if pgrep -f vite; then pkill -f vite; fi", True),
         ("kill 1234", False),
         ("pgrep -f vite", False),
         ("grep -rn pkill notes.md", False),
+        ("command -v pkill", False),
+        ("cat > report.md <<'EOF'\npkill -f vite was refused\nEOF", False),
     ],
 )
 def test_killing_by_name_is_refused(command: str, refused: bool) -> None:
@@ -222,10 +231,15 @@ def test_killing_by_name_is_refused(command: str, refused: bool) -> None:
         ("git commit -a -m 'wip'", True),
         ("git commit -am 'wip'", True),
         ("cd app && git add -A && git commit -m wip", True),
+        ("git add -u", True),
+        ("git add -fA", True),
+        ("git add ./", True),
+        ("git commit --all -m ready", True),
         ("git add src/a.py", False),
         ("git add ./src/a.py", False),
         ("git commit --amend --no-edit", False),
         ("git commit -m '-a flag notes'", False),
+        ('git commit -m"Fix auth in .hooks"', False),
     ],
 )
 def test_blanket_staging_is_refused(command: str, refused: bool) -> None:
@@ -244,7 +258,11 @@ def test_blanket_staging_is_refused(command: str, refused: bool) -> None:
         ("gh api repos/o/r/pulls/2/comments --raw-field body='Thanks'", True),
         ('gh pr comment 12 --body "$(cat reply.md)"', True),
         ("gh issue comment 7 -b 'Done'", True),
+        ("gh api repos/o/r/issues/1/comments --raw-field=body=Thanks", True),
+        ("gh api repos/o/r/issues/1/comments -fbody=Thanks", True),
+        ("gh issue comment 7 -bThanks", True),
         ("gh api repos/o/r/issues/1/comments -F body=@reply.md", False),
+        ("gh api repos/o/r/issues/1/comments -Fbody=@reply.md", False),
         ("gh api repos/o/r/issues/1/comments --input reply.json", False),
         ("gh pr comment 12 --body-file reply.md", False),
         ("gh api repos/o/r/issues/1/comments --jq '.[].body'", False),
@@ -322,8 +340,5 @@ def test_a_question_card_from_a_subagent_is_refused(tmp_path: Path) -> None:
         "decide the reversible choice and report it to your coordinator."
         in decided["permissionDecisionReason"]
     )
-    named = {
-        **question(tmp_path, "Ship it.", "Push now"),
-        "tool_name": "mcp__host__AskUserQuestion",
-    }
+    named = {**payload, "tool_name": "mcp__host__AskUserQuestion"}
     assert run(named) == ""
