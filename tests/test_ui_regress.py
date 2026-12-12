@@ -7,7 +7,7 @@ import local_ui_proof
 import look
 import pytest
 import ui_measure
-from conftest import git
+from conftest import commit, git
 from test_local_ui_proof import DESIGN, clear_ci, web_change_repo
 from test_ui_quality import REAL_UX, WIDTHS, write_look
 
@@ -256,25 +256,31 @@ def test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base(
     assert "take the same steps (click)" in found and "browser measure" in found
 
 
+@pytest.mark.parametrize("given", ["main", None])
 def test_a_local_base_branch_with_no_remote_ref_still_compares(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str | None
 ) -> None:
     clear_ci(monkeypatch)
     root = screen(tmp_path, {**every(WHOLE), 1280: CUT}, every(WHOLE))
     git(root, "update-ref", "-d", "refs/remotes/origin/main")
-    found = local_ui_proof.local_ui_proof_problem(root, "main") or ""
+    found = local_ui_proof.local_ui_proof_problem(root, given) or ""
     assert "IMG at 1280 px" in found
 
 
-def test_the_comparison_uses_the_base_its_caller_resolved(
+def test_a_second_push_still_compares_with_the_branch_point(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clear_ci(monkeypatch)
-    root = screen(tmp_path, {**every(WHOLE), 1280: CUT}, every(WHOLE))
-    base = git(root, "rev-parse", "origin/main").strip()
-    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
-        git(root, "update-ref", ref, f"{base}~1")
-    found = local_ui_proof.local_ui_proof_problem(root, base) or ""
+    root = web_change_repo(tmp_path, design=DESIGN)
+    first = git(root, "rev-parse", "HEAD").strip()
+    (root / "src/App.tsx").write_text("export const App = () => <p>Newer</p>;\n")
+    head = commit(root, "more ui work")
+    captures(
+        root, "after-base", every(WHOLE), commit=git(root, "rev-parse", "main").strip()
+    )
+    after = captures(root, "after", {**every(WHOLE), 1280: CUT})
+    write_look(root, head, after, design_doc=look.design_hash(root))
+    found = local_ui_proof.local_ui_proof_problem(root, first) or ""
     assert "IMG at 1280 px" in found and "taken at the base" not in found
 
 
