@@ -22,7 +22,7 @@ const readFrames = (rules) => {
 for (const sheet of document.styleSheets) { try { readFrames(sheet.cssRules); } catch (e) { continue; } }
 const MOVES = /^(transform|translate|scale|rotate)$/;
 """
-MEDIA_STATE = "[matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]"
+MEDIA_STATE = "JSON.stringify([matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches])"
 REDUCED_JS = r"""(() => {
 HIDE_JS
 KEYFRAMES_JS
@@ -107,7 +107,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
 for (const el of document.body.querySelectorAll("*")) {
   if (framed.has(el)) continue;
   const s = info.has(el) ? info.get(el).s : getComputedStyle(el);
-  if (s.contentVisibility === "auto" && s.containIntrinsicSize === "none") report({ rule: "hidden-size", at: gist(el) });
+  if (s.contentVisibility === "auto" && !/\d/.test(s.containIntrinsicSize)) report({ rule: "hidden-size", at: gist(el) });
 }
 const pressed = document.activeElement;
 if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryTypes || []).includes("layout-shift")) {
@@ -160,7 +160,11 @@ def reduced_motion(tool: str, folder: Path, session: str) -> list[dict[str, obje
     from browser import HIDE_JS, require, run_tool
 
     dark, already = json.loads(
-        require(run_tool(tool, folder, session, "eval", MEDIA_STATE))
+        json.loads(
+            require(
+                run_tool(tool, folder, session, "eval", "--stdin", text=MEDIA_STATE)
+            )
+        )
     )
     scheme = ["dark"] if dark else []
     script = REDUCED_JS.replace("HIDE_JS", HIDE_JS).replace(

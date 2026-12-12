@@ -283,7 +283,7 @@ def test_an_element_that_still_moves_under_reduced_motion_is_found(
 
 
 OVERLAYS = (
-    "<div popover id=p1>Plain popover</div><div popover id=p2 class=soft>Fading popover</div>"
+    "<div popover=manual id=p1>Plain popover</div><div popover=manual id=p2 class=soft>Fading popover</div>"
     "<div role=menu class=menu>Plain menu</div><div role=alert class=toast>Saved alert</div>"
     "<script>p1.showPopover();p2.showPopover();</script>"
 )
