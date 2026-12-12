@@ -161,21 +161,28 @@ def pre_push_snapshot(top: Path) -> bool:
     return os.environ.get(ONE_COMMIT) == str(top)
 
 
-def listed_paths(listed: str) -> set[str]:
-    """The paths of a tagged `ls-files -v -s -z` listing: after the `? ` tag of an untracked file, else after the tab."""
-    return {
-        entry[2:] if entry[:2] == "? " else entry.partition("\t")[2]
+def listing_pairs(listed: str) -> list[tuple[str, str]]:
+    """The (stage facts, path) of each entry of a tagged `ls-files -v -s -z` listing, split in one pass; an untracked `? ` entry has no facts, and a path that holds a tab takes the slower split by entry."""
+    tokens = ("\0" + listed).replace("\0? ", "\0\0").replace("\t", "\0").split("\0")
+    if len(tokens) == 2 * listed.count("\0") + 2:
+        return list(zip(tokens[1::2], tokens[2::2], strict=False))
+    return [
+        ("", entry[2:]) if entry[:2] == "? " else (meta, path)
         for entry in listed.split("\0")
-    } - {""}
+        if entry
+        for meta, _, path in [entry.partition("\t")]
+    ]
+
+
+def listed_paths(listed: str) -> set[str]:
+    return {path for _, path in listing_pairs(listed)} - {""}
 
 
 def clean_blobs(listed: str) -> dict[str, str]:
     """Each tracked path whose working copy Git found equal to the index, with its blob id: a lone `H` entry at stage 0; a changed, assume-unchanged, skip-worktree or unmerged path is left out."""
-    entries = [entry.partition("\t") for entry in listed.split("\0")]
-    changed = {
-        path for meta, _, path in entries if meta[:2] != "H " or meta[-2:] != " 0"
-    }
-    return {path: meta[9:-2] for meta, _, path in entries if path not in changed}
+    entries = listing_pairs(listed)
+    changed = {path for meta, path in entries if meta[:2] != "H " or meta[-2:] != " 0"}
+    return {path: meta[9:-2] for meta, path in entries if path not in changed}
 
 
 def line_counts(root: Path, sized: list[tuple[Path, str]]) -> dict[str, int]:

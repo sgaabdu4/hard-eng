@@ -89,6 +89,15 @@ def store_of(root: Path) -> Path:
     return root / ".git/hard-eng/line-counts"
 
 
+@pytest.mark.parametrize("odd", ["plain.py", "with\ttab.py"])
+def test_the_listing_keeps_each_path_and_clean_blob(odd: str) -> None:
+    sha = "a" * 40
+    listed = f"H 100644 {sha} 0\t{odd}\0M 100644 {sha} 0\tedited.py\0? new.txt\0"
+
+    assert generated_marks.listed_paths(listed) == {odd, "edited.py", "new.txt"}
+    assert generated_marks.clean_blobs(listed) == {odd: sha}
+
+
 def test_an_unchanged_tree_opens_no_sized_source_on_the_second_run(
     repository: Path,
 ) -> None:
