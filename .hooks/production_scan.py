@@ -12,6 +12,13 @@ TOKEN_EDGES = str.maketrans("()`;|&<>=,${}", " " * 13)
 NAME_EDGES = str.maketrans("()`;|&<>=,${}:", " " * 14)
 
 
+def lowered(command: str) -> str:
+    """The command as the guard reads it: line joins and quotes removed, in lower case."""
+    from command_guard import UNQUOTE
+
+    return command.replace("\\\n", "").translate(UNQUOTE).lower()
+
+
 def production_tokens(text: str) -> list[str]:
     return text.translate(TOKEN_EDGES).split()
 
@@ -143,8 +150,6 @@ def production_problem(
     )
     text = bare_lower
     if scripts:
-        from command_guard import lowered
-
         text = " ".join([bare_lower, *map(lowered, scripts.values())])
     if (
         reference := direct or (production_reference(text) if scripts else None)
