@@ -93,13 +93,9 @@ def writes_api(words: list[str]) -> bool:
     )
 
 
-def lowered(command: str) -> str:
-    return command.replace("\\\n", "").translate(UNQUOTE).lower()
-
-
 def watched_gh(command: str) -> bool:
     """Whether the command, with its quotes removed, has a word that is `gh` or a path to it, in any letter case, and a word, mark or api write the merge guard must read; or an ANSI-C quote, which can spell any word."""
-    bare = lowered(command)
+    bare = command.replace("\\\n", "").translate(UNQUOTE).lower()
     return "$'" in command or (
         "gh" in bare
         and (
@@ -539,7 +535,7 @@ def decision(payload: object) -> dict[str, object] | None:
     if (parsed := _parse_command(payload)) is None:
         return None
     command, agy, skip_poll, cwd = parsed
-    bare_lower = lowered(command)
+    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
     if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
         return refusal
     if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):

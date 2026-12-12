@@ -26,6 +26,7 @@ def assigns_variables(name: str) -> bool:
 
 JUDGED_TOOLS = {"ruff", "fallow", "gitleaks", "clippy", "cargo-clippy"}
 OPERATORS = {"&&", "||", ";", "|", "&", "!", ">", ">>", "<", "2>", "(", ")"}
+MANAGERS = {"npm", "pnpm", "yarn", "bun"}
 PACKAGE_COMMANDS = frozenset(
     {
         "run",
@@ -126,8 +127,6 @@ def mentions(words: list[str]) -> bool:
 
 def expanded(command: list[str], directory: Path) -> list[str]:
     """A package script run as its words; a script with a `pre` or `post` script runs two commands, so it is refused."""
-    from production_scan import MANAGERS
-
     if tool_name(command[0]) not in MANAGERS:
         return command
     from project_setup import package_script_invocation, read_project_file

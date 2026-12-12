@@ -415,8 +415,10 @@ def test_the_command_word_reader_loads_no_production_module() -> None:
 
 def test_the_guard_hint_words_cover_every_scan_trigger() -> None:
     from env_config_names import ENV_DIR, PRODUCTION, PRODUCTION_DOTENVS
+    from command_words import MANAGERS as SCRIPT_MANAGERS
     from production_scan import MANAGERS, PRODUCTION_MARK
 
+    assert MANAGERS == SCRIPT_MANAGERS
     names = [f"{ENV_DIR}/{PRODUCTION}.json", *PRODUCTION_DOTENVS]
     assert all(PRODUCTION_MARK in name for name in names)
     triggers = [PRODUCTION_MARK, *MANAGERS]
