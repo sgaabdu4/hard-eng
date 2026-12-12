@@ -24,6 +24,7 @@ def test_a_core_doc_that_names_a_missing_script_or_target_fails(
             "Then `make deploy` or `make test`.\n"
             "```sh\nnpm run nowhere\n```\n"
             "`npm run preview # don't use this in production`\n"
+            '`npm run gone -- --grep "bug #12"`\n'
         ),
         "package.json": PACKAGE,
         "Makefile": MAKEFILE,
@@ -48,7 +49,8 @@ def test_a_core_doc_that_names_a_missing_script_or_target_fails(
     assert "ops/README.md:3 names `make deploy`; ops/Makefile has no" in message
     assert "README.md:8 names `npm run preview`; package.json has no" in message
     assert "cli/README.md:3 names `make cli.o`; cli/Makefile has no" in message
-    assert message.count(" names `") == 6
+    assert "README.md:9 names `npm run gone`; package.json has no" in message
+    assert message.count(" names `") == 7
 
 
 def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) -> None:
