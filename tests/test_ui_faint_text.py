@@ -1,5 +1,7 @@
 """HE-UI-SOURCE: a see-through text colour must still read on a background of DESIGN.md."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import comments
@@ -170,6 +172,28 @@ def test_a_swift_edit_with_a_font_word_opens_no_file_for_the_design_check(
     }
     assert ui_audit_rules.design_hits(root, candidates, {}) == []
     monkeypatch.setattr(Path, "read_text", original)
+
+
+def test_an_ordinary_react_edit_does_not_load_the_token_reader(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: the quick check of a list edit with no design mark loads no token reader, so the hook does no more work than before."""
+    root = project(tmp_path, {})
+    add(root, "src/List.tsx", "export const List = () => <Row key={row.id} />;\n")
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"sys.path[:0] = [{str(Path(comments.__file__).parent)!r}]\n"
+        "import comments\n"
+        f"comments.validate_suppressions(Path({str(root)!r}), 'HEAD')\n"
+        "sys.exit(1 if 'ui_tokens' in sys.modules else 0)\n"
+    )
+    ran = subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
 
 
 def test_a_line_that_names_no_font_is_not_a_design_mark() -> None:
