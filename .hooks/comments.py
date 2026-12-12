@@ -52,6 +52,24 @@ UI_MARKS = (
     "colorLiteral",
 )
 FONT_MARKS = ("font-family", "font-[", "fontFamily", "GoogleFonts", "font/google")
+DRAG_MARKS = (
+    "pointermove",
+    "PointerMove",
+    "mousemove",
+    "MouseMove",
+    "touchmove",
+    "TouchMove",
+    "touch-action",
+    "touchAction",
+    "touch-none",
+    "scroll-behavior",
+    "scrollBehavior",
+    "scroll-smooth",
+    "DragUpdate",
+    "onPanUpdate",
+    "MoveUpdate",
+    "DragTarget",
+)
 UI_TOKEN_MARK = re.compile(
     r"text-|bg-|border-|ring-|fill-|stroke-|@theme|@font-face|--text-|font-weight|@import"
 )
@@ -654,15 +672,32 @@ def ui_source_check(root: Path, added: dict[str, list[tuple[int, str]]]) -> None
         for name, lines in added.items()
         if name.endswith(UI_SUFFIXES) or PurePosixPath(name).name == "DESIGN.md"
     }
+    refusals: list[str] = []
     if candidates := {name: lines for name, lines in marked.items() if lines}:
         from ui_rules import ui_findings
 
         if found := ui_findings(root, candidates):
-            raise ValueError(
+            refusals.append(
                 "HE-UI-SOURCE: Added UI lines must hold no transition on every property, "
                 "no colour literal outside a theme or token file and no undefined Tailwind theme token. "
                 + "; ".join(found)
             )
+    dragged = {
+        name: hits
+        for name, lines in added.items()
+        if name.endswith(UI_SUFFIXES)
+        and (hits := [(n, t) for n, t in lines if any(m in t for m in DRAG_MARKS)])
+    }
+    if dragged:
+        from ui_drag import drag_findings
+
+        if found := drag_findings(root, dragged):
+            refusals.append(
+                "HE-UI-SOURCE: Added drag code must use a maintained drag library, "
+                "and no list or item may trap page scrolling. " + "; ".join(found)
+            )
+    if refusals:
+        raise ValueError("\n".join(refusals))
 
 
 def scoped_names(
