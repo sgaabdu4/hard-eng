@@ -769,8 +769,14 @@ const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
 const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
 const regionOf = (el) => (el ? el.closest(REGIONS) : null);
+const banner = (el) => Boolean(el.closest("header")) && !el.closest("main,article,section,aside,[role=main]");
+const pageHead = [...document.querySelectorAll("h1")].find((h) => !banner(h) && shown(h)) || [...document.querySelectorAll("main :is(h1,h2,[role=heading])")].find(shown), headBox = pageHead?.getBoundingClientRect();
+let headRow = pageHead?.parentElement;
+while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS)) headRow = headRow.parentElement;
+if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
+const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
 const grouped = (el) => {
-  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
+  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, el.getBoundingClientRect())) return true;
   for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
   return false;
 };
