@@ -59,27 +59,11 @@ def outline(text: str) -> Node:
             continue
         block = None
         item = stripped.startswith("- ")
-        if item and owner and owner[0] == depth:
-            while stack[-1][1] is not owner[1]:
-                stack.pop()
-        else:
-            if owner and depth <= owner[0]:
-                owner = None
-            while len(stack) > 1 and stack[-1][0] >= depth:
-                stack.pop()
+        owner = None if owner and not item and depth <= owner[0] else owner
+        unwind(stack, depth, owner if item else None)
         parent = stack[-1][1]
         if item:
-            text_item = stripped[2:].strip()
-            items = parent.setdefault(ITEMS, [])
-            if isinstance(items, list):
-                items.append(text_item)
-            key, colon, value = text_item.partition(":")
-            if colon and not text_item.startswith(("'", '"')):
-                entry: Node = {unquoted(key): {VALUE: value.strip()}}
-                nodes = parent.setdefault(NODES, [])
-                if isinstance(nodes, list):
-                    nodes.append(entry)
-                stack.append((depth, entry))
+            add_item(stack, parent, depth, stripped[2:].strip())
             continue
         key, _, value = stripped.partition(":")
         node: Node = {VALUE: value.strip()}
@@ -90,6 +74,34 @@ def outline(text: str) -> Node:
         if not value.strip():
             owner = (depth, node)
     return root
+
+
+def unwind(
+    stack: list[tuple[int, Node]], depth: int, owner: tuple[int, Node] | None
+) -> None:
+    """Close the nodes this line leaves; a `- ` item at its key's own indent stays under that key."""
+    if owner and owner[0] == depth:
+        while stack[-1][1] is not owner[1]:
+            stack.pop()
+        return
+    while len(stack) > 1 and stack[-1][0] >= depth:
+        stack.pop()
+
+
+def add_item(
+    stack: list[tuple[int, Node]], parent: Node, depth: int, text: str
+) -> None:
+    """Keep a `- ` item as text, and a `- key: value` item also as a mapping that later lines extend."""
+    items = parent.setdefault(ITEMS, [])
+    if isinstance(items, list):
+        items.append(text)
+    key, colon, value = text.partition(":")
+    if colon and not text.startswith(("'", '"')):
+        entry: Node = {unquoted(key): {VALUE: value.strip()}}
+        nodes = parent.setdefault(NODES, [])
+        if isinstance(nodes, list):
+            nodes.append(entry)
+        stack.append((depth, entry))
 
 
 def unquoted(text: str) -> str:
