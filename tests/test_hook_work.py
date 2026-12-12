@@ -823,6 +823,46 @@ def test_a_skill_folder_that_became_a_link_gets_no_empty_file(tmp_path: Path) ->
     assert (base / ".agents/skills/x/SKILL.md").read_text() == "# x\n"
 
 
+def test_a_submodule_skill_is_filled_from_the_source_checkout(tmp_path: Path) -> None:
+    skill = tmp_path / "skill"
+    init(skill)
+    (skill / "skills/skill").mkdir(parents=True)
+    (skill / "skills/skill/SKILL.md").write_text("# skill\n")
+    (skill / "hooks").mkdir()
+    (skill / "hooks/gate.sh").write_text("exit 0\n")
+    commit(skill, "skill")
+    source, _, _ = hooks_repository(tmp_path)
+    git(
+        source,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(skill),
+        ".agents/skill-sources/skill",
+    )
+    (source / ".agents/skills").mkdir(parents=True)
+    (source / ".agents/skills/skill").symlink_to("../skill-sources/skill/skills/skill")
+    head = commit(source, "a submodule skill")
+    tree = tmp_path / "tree"
+    hook_work.extract_tree(source, head, tree)
+    assert not (tree / ".agents/skills/skill").is_symlink()
+    assert (tree / ".agents/skills/skill/SKILL.md").read_text() == "# skill\n"
+    assert list(tree.rglob("gate.sh")) == []
+
+
+def test_a_missing_submodule_commit_names_the_fetch_that_gets_it(
+    tmp_path: Path,
+) -> None:
+    source, _, _ = hooks_repository(tmp_path)
+    missing = "1" * 40
+    with pytest.raises(
+        ValueError, match=re.escape(f"git -C {source} fetch origin {missing}")
+    ):
+        hook_work.unpack(source, f"{missing}:skills/x", [], tmp_path / "tree")
+
+
 def temp_folders(folder: Path) -> list[Path]:
     return sorted(folder.glob("hook-work-*"))
 

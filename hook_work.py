@@ -91,19 +91,48 @@ def case_branch(case: Path, named: str | None) -> str:
     )
 
 
+def unpack(repository: Path, commit: str, paths: list[str], target: Path) -> None:
+    archive = subprocess.Popen(
+        ["git", "-C", str(repository), "archive", "--format=tar", commit, *paths],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+            tar.extractall(target, filter="data")
+    except tarfile.ReadError:
+        pass
+    if archive.wait():
+        found = commit.partition(":")[0]
+        raise ValueError(
+            f"git archive of {commit} failed in {repository}; get the commit with git -C {repository} fetch origin {found}"
+        )
+
+
+def fill_skills(source: Path, path: str, sha: str, tree: Path) -> None:
+    """Each skill link into a submodule becomes the files of the folder it names, at the commit the tree pins, as setup installs them; the rest of the submodule stays out."""
+    skills = tree / ".agents/skills"
+    inside = f"{tree / path}/"
+    for link in sorted(skills.iterdir()) if skills.is_dir() else []:
+        if not link.is_symlink():
+            continue
+        target = os.path.normpath(f"{skills}/{os.readlink(link)}")
+        if target.startswith(inside):
+            link.unlink()
+            unpack(source / path, f"{sha}:{target[len(inside) :]}", [], link)
+
+
 def extract_tree(source: Path, commit: str, tree: Path) -> None:
-    """The hook code of one commit, as Git holds it, compiled once; each clone gets a copy that keeps the compiled files valid."""
+    """The hook code of one commit, as Git holds it, with each submodule skill filled from the source's own checkout, as setup installs it; compiled once, and each clone gets a copy that keeps the compiled files valid."""
     paths = [
         name for name in OWNED if git(source, "ls-tree", "--name-only", commit, name)
     ]
-    archive = subprocess.Popen(
-        ["git", "-C", str(source), "archive", "--format=tar", commit, *paths],
-        stdout=subprocess.PIPE,
-    )
-    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
-        tar.extractall(tree, filter="data")
-    if archive.wait():
-        raise ValueError(f"git archive failed for {commit}")
+    unpack(source, commit, paths, tree)
+    for line in git(source, "ls-tree", "-r", commit, "--", *paths).splitlines():
+        facts, _, path = line.partition("\t")
+        mode, _, sha = facts.split(" ")
+        if mode == GITLINK:
+            fill_skills(source, path, sha, tree)
     if not compileall.compile_dir(tree / ".hooks", quiet=2, force=True):
         raise ValueError(f"the hook modules of {commit} do not compile")
 
@@ -129,6 +158,21 @@ def blocked(tree: Path, path: Path) -> bool:
         for folder in path.parents
         if folder.is_relative_to(tree) and folder != tree
     )
+
+
+def prepare_trees(
+    source: Path, commits: dict[str, str], scratch: Path, names: list[str]
+) -> None:
+    """The hook code of each side as Git holds it, and, for the entries that keep the source file, a copy of each with equal installed paths."""
+    equal = any(ENTRIES[name].keeps_marker for name in names)
+    for side in ("base", "head"):
+        extract_tree(source, commits[side], scratch / f"{side}-tree")
+        if equal:
+            shutil.copytree(
+                scratch / f"{side}-tree", scratch / f"{side}-tree-equal", symlinks=True
+            )
+    if equal:
+        equal_installed_paths(scratch / "base-tree-equal", scratch / "head-tree-equal")
 
 
 def equal_installed_paths(base: Path, head: Path) -> None:
@@ -845,17 +889,7 @@ def main(argv: list[str]) -> int:
         with scratch_folder() as scratch:
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
-            for side in ("base", "head"):
-                extract_tree(source, commits[side], scratch / f"{side}-tree")
-            for side in ("base", "head"):
-                shutil.copytree(
-                    scratch / f"{side}-tree",
-                    scratch / f"{side}-tree-equal",
-                    symlinks=True,
-                )
-            equal_installed_paths(
-                scratch / "base-tree-equal", scratch / "head-tree-equal"
-            )
+            prepare_trees(source, commits, scratch, names)
             for name in names:
                 clones = prepare(name, case, scratch, branch, case_base, case_head)
                 if (
