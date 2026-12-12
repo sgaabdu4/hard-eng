@@ -126,6 +126,10 @@ SMOOTH_STEP = (
     "scroll-behavior: smooth on a drag list makes auto-scroll lag and the page jump. "
     "Remove it from the list"
 )
+KEYBOARD_STEP = (
+    "a drag sensor list without KeyboardSensor leaves no keyboard path. "
+    "Add useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })"
+)
 
 
 def _words(text: str) -> set[str]:
@@ -295,6 +299,10 @@ def drag_findings(
         if text is None:
             continue
         found += _field_findings(name, {n for n, _ in lines}, text)
+        if "KeyboardSensor" not in text:
+            found += [
+                f"{name}:{n}: {KEYBOARD_STEP}" for n, t in lines if "useSensors(" in t
+            ]
         if name.endswith(WEB_SUFFIXES):
             moves = [
                 n
