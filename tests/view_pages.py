@@ -1,0 +1,64 @@
+"""Two-pane chat screens for the base and head view tests: a list that scrolls in its own box between a header and a composer."""
+
+ROW = "<li class=msg>Note {n}</li>"
+PICTURE = (
+    '<li class=msg><img alt=Photo width=240 height=160 src="data:image/svg+xml,'
+    "%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='160'%3E"
+    "%3Crect width='240' height='160' fill='%23c9d6ea'/%3E%3C/svg%3E\">"
+    "<div class=acts><button type=button>Save</button><button type=button>Share</button></div></li>"
+)
+CSS = (
+    "body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}"
+    "h1,p,ol,label{margin:0}"
+    ".app{display:flex;height:100vh}"
+    "nav{flex:none;width:240px;padding:24px;box-sizing:border-box;border-right:1px solid #d1d5db}"
+    "nav a{display:block;padding:12px 0;color:#1d1d1f}"
+    "main{flex:1;min-width:0;display:flex;flex-direction:column}"
+    ".top{flex:none;display:flex;justify-content:space-between;align-items:center;padding:16px 24px}"
+    ".top.stacked{flex-direction:column;align-items:flex-start;gap:8px}"
+    "h1{font-size:28px;font-weight:700}"
+    ".list{flex:1;min-height:0;overflow-y:auto;list-style:none;padding:0 24px}"
+    ".msg{padding:12px 0}"
+    "img{display:block}"
+    ".acts{display:flex;gap:8px;padding-top:8px}"
+    "button{min-width:88px;min-height:44px;font:inherit;border:1px solid #9ca3af;border-radius:8px;background:#fff;color:#1d1d1f}"
+    "button:active{background:#e5e7eb}"
+    ".composer{flex:none;display:flex;flex-direction:column;gap:8px;padding:16px 24px;border-top:1px solid #d1d5db}"
+    "textarea,input{font:inherit;min-height:44px;box-sizing:border-box;border:1px solid #9ca3af;border-radius:8px;padding:8px}"
+)
+
+
+TOAST = "<p class=toast role=status>Saved</p>"
+TOAST_CSS = ".toast{position:fixed;right:0;bottom:0;width:1040px;padding:24px;background:#1d1d1f;color:#fff}"
+
+
+def chat(
+    *,
+    stacked: bool = False,
+    labels: int = 0,
+    before: int = 6,
+    after: int = 6,
+    style: str = "",
+    top_picture: bool = False,
+    toast: bool = False,
+) -> str:
+    """The chat screen: `before` notes, the picture with its two buttons, then `after` notes; `stacked` puts the header actions under the title, `labels` adds that many labelled fields to the composer, `style` adds CSS, `top_picture` adds a second picture first and `toast` adds a fixed bar at the bottom."""
+    rows = PICTURE if top_picture else ""
+    rows += "".join(ROW.format(n=n) for n in range(1, before + 1))
+    rows += PICTURE
+    rows += "".join(ROW.format(n=n) for n in range(before + 1, before + after + 1))
+    fields = "".join(
+        f"<label for=f{n}>Field {n}</label><input id=f{n}>"
+        for n in range(1, labels + 1)
+    )
+    top = "top stacked" if stacked else "top"
+    return (
+        "<!doctype html><html lang=en><head><meta charset=utf-8><title>Chat</title>"
+        f"<style>{CSS}{TOAST_CSS if toast else ''}{style}</style></head><body><div class=app>"
+        "<nav aria-label=Rooms><a href=#a>Inbox</a><a href=#b>Archive</a></nav>"
+        f"<main><header class='{top}'><h1>Chat</h1><div class=acts>"
+        "<button type=button>Export</button><button type=button>Close</button></div></header>"
+        f"<ol class=list aria-label=Messages>{rows}</ol>"
+        f"<form class=composer>{fields}<label for=m>Message</label><textarea id=m></textarea>"
+        f"<button type=submit>Send</button></form></main></div>{TOAST if toast else ''}</body></html>"
+    )
