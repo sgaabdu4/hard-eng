@@ -69,7 +69,7 @@ N/A — no visible UI.
 ## Verification
 
 Result: Passed
-Evidence: Selection tests 72 passed; the tests that read the selection path 597 passed, with 3 more: two Stop tests that failed only while `freshness.py` was being edited (rerun 7 passed), and a shard test that needs pytest-xdist, which fails on develop here too; the hold, freshness, doc-reader and skill-link tests 224 passed; `biome ci .agents/skills` passed; ruff, ruff format and pyrefly passed on the changed files; Semgrep `performance.yaml` found nothing on the three changed hook files.
+Evidence: Selection tests 72 passed; the tests that read the selection path 597 passed, with 3 more: two Stop tests that failed only while `freshness.py` was being edited (rerun 7 passed), and a shard test that needs pytest-xdist, which fails on develop here too; the hold, freshness, doc-reader and skill-link tests 224 passed; `biome ci .agents/skills` passed; ruff, ruff format and pyrefly passed on the changed files; Semgrep `performance.yaml` found nothing on the three changed hook files. After review round 3 and the rebase onto develop 6e3f195a8: selection, hold, freshness, tool-pin, Semgrep rescan and skill-link tests 264 passed. `hook_work.py --base origin/develop` on an installed case project at 1bd1f9198: pre-push 566,984 calls and 1,683 regex compiles on both sides; session 258,902 calls against 258,780, inside its 400-call noise, with equal imports, file opens, process starts and regex compiles; guard equal; each says "counts head <= base: yes" and the CPU difference is inside the control band; Stop found nothing to check.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call.
