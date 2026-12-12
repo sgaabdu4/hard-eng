@@ -71,7 +71,7 @@ const inkEdge = (el, bottom) => {
   }
   return edge;
 };
-const touchStep = Math.min(...SCALE.spacing.filter((v) => v > 0), Infinity);
+const scaleSteps = SCALE.spacing.filter((v) => v > 0), touchStep = scaleSteps.length ? Math.min(...scaleSteps) : 0;
 const bandWide = (el) => info.get(el).b.width >= document.documentElement.clientWidth - 1;
 for (const b of els) {
   const a = sibling(b, "previousElementSibling");
