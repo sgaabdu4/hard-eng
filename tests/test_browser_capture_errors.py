@@ -14,7 +14,7 @@ from test_browser import session
 def stub_capture(
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
-    page: Callable[[str, Path, object, int, object], tuple[Path, str]],
+    page: Callable[[str, Path, object, int, object], tuple[Path, str, str]],
 ) -> None:
     """Replace the tool and its page steps, so a capture runs with no browser."""
     import ui_load_frames
@@ -51,7 +51,7 @@ def unused_port() -> int:
 
 def failing(
     _tool: str, _root: Path, _args: object, _width: int, _before: object
-) -> tuple[Path, str]:
+) -> tuple[Path, str, str]:
     raise ValueError("the page did not load")
 
 
@@ -70,8 +70,8 @@ def clean_image(folder: Path, width: int) -> Path:
 
 def one_image(
     _tool: str, root: Path, _args: object, width: int, _before: object
-) -> tuple[Path, str]:
-    return clean_image(root, width), ""
+) -> tuple[Path, str, str]:
+    return clean_image(root, width), "", ""
 
 
 def capture_code(browser: ModuleType, folder: Path, url: str, name: str) -> int:
