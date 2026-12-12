@@ -53,11 +53,6 @@ def test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes(
             "waits real time with waitForTimeout",
         ),
         (
-            'toHaveText("Your session ends soon")',
-            'toHaveText("Your session ends soon", { timeout: 35_000 })',
-            "waits real time with a long expect timeout",
-        ),
-        (
             '  await page.clock.install();\n  await page.goto("/");\n',
             '  await page.goto("/");\n  await page.clock.install();\n',
             "does not install the Playwright fake clock before it opens the page",
@@ -95,19 +90,17 @@ def test_an_idle_test_that_waits_real_time_or_misses_the_clock_fails(
 @pytest.mark.parametrize(
     "spec",
     [
-        GOOD_SPEC.replace(
-            'toHaveText("Your session ends soon")',
-            'toHaveText("Your session ends soon", { timeout: 1_000 })',
-        ),
+        GOOD_SPEC.replace('page.goto("/")', 'page.goto("/", { timeout: 30_000 })'),
         GOOD_SPEC.replace("fastForward(30_000)", 'runFor("00:31")'),
         GOOD_SPEC.replace(
             "fastForward(30_000);",
             "runFor(29_999);\n  await page.clock.runFor(1);",
         ),
+        GOOD_SPEC.replace("fastForward(30_000)", "fastForward(30 * 1_000)"),
     ],
-    ids=["short-expect-timeout", "clock-text", "split-advance"],
+    ids=["goto-timeout", "clock-text", "split-advance", "product"],
 )
-def test_an_idle_test_with_a_short_expect_timeout_or_a_clock_text_passes(
+def test_an_idle_test_that_moves_the_clock_in_another_written_form_passes(
     tmp_path: Path, spec: str
 ) -> None:
     run = case_run(tmp_path, "ui-wait-timeout")

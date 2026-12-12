@@ -143,3 +143,19 @@ def test_a_look_run_whose_reviewer_never_starts_keeps_the_last_not_done_time(
     images = make_images(project, 1)
     assert str(run_look(project, "claude", images)["outcome"]).startswith("not done")
     assert ship_status.recorded(project)[ship_status.NOT_DONE] == 412.0
+
+
+def test_a_look_run_whose_reviewer_times_out_records_its_not_done_time(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_reviewer
+
+    def timed_out(reviewer: str, *_: object) -> tuple[None, str, bool]:
+        return None, f"not done: {reviewer} timed out after 1s", True
+
+    ship_status.record_step(project, ship_status.NOT_DONE, 412.0)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "codex", 1, good_answer(1))
+    monkeypatch.setattr(look_reviewer, "run_reviewer", timed_out)
+    assert "timed out" in str(run_look(project, "claude", images)["outcome"])
+    assert ship_status.recorded(project)[ship_status.NOT_DONE] != 412.0
