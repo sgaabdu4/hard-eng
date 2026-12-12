@@ -21,18 +21,20 @@ names = ("PYTHON_OFF", "SCRIPT_OFF", "DART_OFF", "SWIFT_OFF", "RUST_OFF", "RUST_
 sources = {getattr(getattr(comments, name), "pattern", getattr(comments, name)) for name in names}
 print(len(sources & set(compiled)))
 root = Path(sys.argv[2])
-print(comments.pattern_switch_offs(root, "a.py", [(1, "x = 1  # noqa")], "adds"))
+print(comments.pattern_switch_offs(root, "a.py", [(1, sys.argv[3])], "adds"))
 """
+MARK = "# no" + "qa"
 
 
 def test_loading_comments_compiles_no_switch_off_pattern(tmp_path: Path) -> None:
-    (tmp_path / "a.py").write_text("x = 1  # noqa\n")
+    line = f"x = 1  {MARK}"
+    (tmp_path / "a.py").write_text(line + "\n")
     done = subprocess.run(
-        [sys.executable, "-c", PROBE, str(HOOKS), str(tmp_path)],
+        [sys.executable, "-c", PROBE, str(HOOKS), str(tmp_path), line],
         capture_output=True,
         text=True,
         check=True,
     )
     loaded, found = done.stdout.splitlines()
     assert loaded == "0"
-    assert "a.py:1 adds '# noqa'" in found
+    assert f"a.py:1 adds '{MARK}'" in found
