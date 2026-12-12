@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from challenge import (
-    VERDICTS,
+    CUT_READ,
     challenge,
     covered_point,
     git_text,
@@ -391,8 +391,18 @@ def task(root: Path, token: str) -> int:
     point = (start if isinstance(start, str) else None) or branch
     if point is None:
         raise refusal("the branch point cannot be found")
+    from challenge_bundle import CUT_MARK
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        prompt = prompt_for(root, point, revision, branch=branch)
     taken = json.dumps(
-        {**asked, "reviewer": mine, "snapshot": snapshot(root), "taken": time.time()}
+        {
+            **asked,
+            "reviewer": mine,
+            "snapshot": snapshot(root),
+            "taken": time.time(),
+            "cut": CUT_MARK in prompt,
+        }
     )
     try:
         path.write_text(taken)
@@ -406,8 +416,6 @@ def task(root: Path, token: str) -> int:
             f"needs write access to {path.parent}, and it must still change nothing "
             "in the checkout"
         ) from error
-    with contextlib.redirect_stdout(io.StringIO()):
-        prompt = prompt_for(root, point, revision, branch=branch)
     here = shlex.quote(str(root))
     print(prompt + HAND_IN.format(root=here, command=COMMAND, token=token))
     return 0
@@ -461,11 +469,18 @@ def answer(root: Path, token: str, text: str) -> int:
     if asked.get("snapshot") != snapshot(root):
         path.write_text(json.dumps({**asked, "closed": CHANGED}))
         raise refusal(CHANGED)
-    lines = text.strip().splitlines() or [""]
-    if lines[-1].strip() not in VERDICTS:
+    from challenge_bundle import verdict_of
+
+    outcome = verdict_of("the review", asked.get("cut") is True, text)
+    if outcome.endswith("no exact VERDICT line"):
         raise ValueError(
             "challenge: the last line of the review is no exact VERDICT line; hand "
             "the whole review in again with that line last"
+        )
+    if outcome.startswith("not done"):
+        raise ValueError(
+            f"challenge: the diff was cut; read each cut file, then hand the whole "
+            f"review in again with the line `{CUT_READ}` just before the VERDICT line"
         )
     path.unlink()
     for value in new_marks(mine, asked["asker"]):
@@ -477,7 +492,7 @@ def answer(root: Path, token: str, text: str) -> int:
         root,
         (str(asked["revision"]), covers),
         reviewer,
-        (VERDICTS[lines[-1].strip()], text),
+        (outcome, text),
         SAME_AGENT if reviewer == asked["host"] else "",
         VIA,
     )

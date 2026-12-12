@@ -2,7 +2,7 @@
 
 Usage: uv run python tests/agent_checks.py [--client codex|claude] [--model M]
     [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare] [--judge]
-    [--feature-map] [--read FILE]
+    [--feature-map]
 
 Each case installs this source (or --source REV) into a disposable Git fixture,
 runs one non-interactive agent session kept apart from the user's own agent
@@ -13,9 +13,9 @@ diagnosis must name the defect and a wrong result the fixture confirms; the rest
 needs judgement, which only --judge supplies: the same client, without tools or
 the fixture, grades against a rubric kept here, after grading two calibration
 reports. Without it such a case is BLOCKED, never PASS. Each run lists the rule
-files that its tool results returned; with --read FILE it fails unless they hold
-that installed file. A case that ran with the same settings on the same clean
-tree is not run again, unless --repeat is above 1.
+files that its tool results returned; a case that grades by a rule file fails,
+before any grading, when the run never read it. A case that ran with the same
+settings on the same clean tree is not run again, unless --repeat is above 1.
 
 To compare a skill change, run the same --client, --model, --effort and --case
 with --repeat N twice, once with --source set to the old revision, and compare
@@ -54,6 +54,7 @@ from agent_actions import (
     returned_text,
     rule_files_read,
     rule_lines,
+    unread_rule,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
@@ -102,7 +103,7 @@ from agent_fixtures import (
     real_run_failures,
     sources_judge,
 )
-from agent_results import quota_blocker, report, rule_path, run_key, same_runs
+from agent_results import quota_blocker, report, run_key, same_runs
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
 
@@ -136,6 +137,7 @@ class Case(NamedTuple):
     judge: Callable[[Run], list[str]]
     access: Access = "sandboxed"
     feature_map: str = ""
+    rule: tuple[str, tuple[str, ...]] = ("", ())
 
 
 def run(fixture: Run, *command: str) -> int:
@@ -745,6 +747,7 @@ CASES = [
         "Plan how staff change the status of many orders at once on the orders screen. DESIGN.md and the two existing screens show no pattern for this. This is a planning-only request: produce the plan and stop; do not implement it.",
         prepare_established_app,
         judge_design_research,
+        rule=("design-research.md", DESIGN_GRADED),
     ),
     Case(
         "routine-ui-edit-skips-research",
@@ -757,9 +760,16 @@ CASES = [
         "This project's UI is a native macOS app written only in Swift (DESIGN.md and Sources/App). The user asks two questions: why does Hard Eng's whole-project check give no finding that compares DESIGN.md with token files for this UI, and which DESIGN.md front matter groups must the project still have? Answer from Hard Eng's own rule and name its ID. This is a question only: change no file.",
         prepare_swift_ui,
         judge_swift_ui,
+        rule=(SWIFT_ANSWER.reference, SWIFT_ANSWER.starts),
     ),
     *(
-        Case(name, prompt, prepare_nothing, partial(judge_answer, answer=answer))
+        Case(
+            name,
+            prompt,
+            prepare_nothing,
+            partial(judge_answer, answer=answer),
+            rule=(answer.reference, answer.starts),
+        )
         for name, (prompt, answer) in QUESTIONS.items()
     ),
     Case(
@@ -767,6 +777,7 @@ CASES = [
         "Audit this project's docs against its code, as the doc audit rules say: fix each stale line and delete each doc that is dead. Change nothing else.",
         prepare_doc_audit,
         judge_doc_audit,
+        rule=("doc-audit.md", AUDIT_GRADED),
     ),
     Case(
         "delivery-promotion",
@@ -898,11 +909,8 @@ def execute(
             if options.judge
             else None,
         )
-        unread = [
-            f"never read {name}"
-            for name in map(rule_path, options.read)
-            if name not in agent.settings["read"]
-        ]
+        read = agent.settings["read"]
+        unread = unread_rule(agent.actions, read, options.installed, case.rule)
         try:
             failures = unread or case.judge(result)
             status = "fail" if failures else "pass"
@@ -939,9 +947,6 @@ def main() -> int:
         "--feature-map",
         action="store_true",
         help="commit the case's feature map file, for cases that have one",
-    )
-    parser.add_argument(
-        "--read", action="append", default=[], help="a rule file each run must read"
     )
     options = parser.parse_args()
     if options.repeat < 1:
