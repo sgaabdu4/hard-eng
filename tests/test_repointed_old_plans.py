@@ -85,6 +85,28 @@ def test_a_colon_row_without_an_arrow_repoints_as_unchanged(
     assert plan_text_unchanged(later, later.replace("test_kept", "test_gone")) is False
 
 
+@pytest.mark.parametrize(
+    ("row", "unchanged"),
+    [
+        ("Old logins fail. `tests/test_one.py::test_old`", True),
+        ("Old logins fail. `tests/test_one.py::test_old`.", True),
+        ("Old logins fail. `tests/test_one.py::test_old` in smoke.", False),
+        ("Old logins fail in `tests/test_one.py::test_old`.", False),
+    ],
+    ids=["trailing", "trailing-period", "prose-after", "mid-sentence"],
+)
+def test_a_sentence_row_repoints_its_trailing_test_name(
+    completed_plan: str, row: str, unchanged: bool
+) -> None:
+    from plan_tests import plan_text_unchanged
+
+    old = completed_plan.replace(ROW, f"- [x] {row}")
+    repointed = old.replace("test_old", "test_kept")
+    assert plan_text_unchanged(old, repointed) is unchanged
+    edited = repointed.replace("Old logins", "New logins")
+    assert plan_text_unchanged(old, edited) is False
+
+
 def test_repointing_an_old_plan_with_a_legacy_delivery_target_gives_the_untouched_result(
     tmp_path: Path, completed_plan: str
 ) -> None:

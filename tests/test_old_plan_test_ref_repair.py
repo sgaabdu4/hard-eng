@@ -255,3 +255,23 @@ def test_repointing_an_old_plan_of_an_old_form_gives_the_untouched_result(
     (root / OLD_NAME).write_text(old.replace(OLD_TARGET, KEPT_TARGET))
 
     assert change_size.judged_stage(root, base, None) == untouched
+
+
+@pytest.mark.parametrize("target", ["test_kept", "test_missing"])
+def test_a_sentence_row_repointed_to_a_missing_test_is_refused(
+    tmp_path: Path, completed_plan: str, target: str
+) -> None:
+    root, old, _ = old_plan_with_test_ref(tmp_path, completed_plan, KEPT_AND_OLD)
+    old = old.replace(f"exit → {OLD_TARGET}.", f"exit. {OLD_TARGET}")
+    (root / OLD_NAME).write_text(old)
+    base = commit(root, "sentence row")
+    mine = root / "features/mine/PLAN.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text(completed_plan)
+    untouched = change_size.judged_stage(root, base, None)
+    (root / OLD_NAME).write_text(old.replace("test_old", target))
+    if target == "test_kept":
+        assert change_size.judged_stage(root, base, None) == untouched
+        return
+    with pytest.raises(ValueError, match="acceptance names tests that do not exist"):
+        change_size.judged_stage(root, base, None)
