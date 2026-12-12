@@ -11,15 +11,28 @@ VERDICTS = ("clean", "findings")
 
 def branch_point(root: Path, head: str) -> str:
     """The commit where the branch left the base of the shipping policy, as `ui_proof.merge_base` finds it for ship ready; empty when the project has no policy, the base is unknown, or the head is on the base itself, so that every read in its history counts."""
-    from shipping import ShippingError, load_policy
     from ui_proof import merge_base
+
+    base = policy_base(root)
+    point = merge_base(root, base, head=head) if base else ""
+    return "" if point == head else point
+
+
+def policy_base(root: Path) -> str:
+    """The base branch of the shipping policy, read one time for each run; empty with no policy."""
+    from project_files import keep
+
+    return keep("run", ("policy base", str(root)), lambda: _read_base(root))
+
+
+def _read_base(root: Path) -> str:
+    from shipping import ShippingError, load_policy
 
     try:
         policy = load_policy(root, required=False)
     except ShippingError:
         return ""
-    point = merge_base(root, policy["base"], head=head) if policy else ""
-    return "" if point == head else point
+    return policy["base"] if policy else ""
 
 
 def base_point(root: Path, head: str, point: str, plan: str) -> str:
@@ -33,18 +46,14 @@ def merged_point(root: Path, head: str, plan: str) -> str:
     from challenge_tree import trees_of
     from look_records import _record_paths
     from project_files import json_record
-    from shipping import ShippingError, load_policy
 
-    try:
-        policy = load_policy(root, required=False)
-    except ShippingError:
-        return ""
+    base = policy_base(root)
     heads = {
         path.stem.rpartition("-")[0]
         for path in _record_paths(root)
         if (record := json_record(path)) and record.get("plan") == plan
     } - {head}
-    if not policy or not heads or not on_base_line(root, head, policy["base"]):
+    if not base or not heads or not on_base_line(root, head, base):
         return ""
     points: set[str] = set()
     for merged, tree in trees_of(root, heads).items():
@@ -67,8 +76,9 @@ def on_base_line(root: Path, head: str, base: str) -> bool:
     import subprocess
 
     tip = f"refs/remotes/origin/{base}"
+    span = f"{head}..{tip}"
     done = subprocess.run(
-        ["git", "rev-list", "--first-parent", "--parents", f"{head}..{tip}"],
+        ["git", "rev-list", "--first-parent", "--parents", span],
         cwd=root,
         capture_output=True,
         text=True,
