@@ -489,7 +489,28 @@ def field_values(arguments: list[str]) -> list[str]:
     return values
 
 
-def gh_problem(arguments: list[str], later: list[str]) -> str | None:
+def sent_words(cwd: str | None, arguments: list[str]) -> set[str] | None:
+    """The words of the local files an API call sends; None for stdin, a file that cannot be read, or no lone command to read them for."""
+    paths = [value for flag, value in pairwise(arguments) if flag == "--input"]
+    paths += [
+        word.partition("=")[2] for word in arguments if word.startswith("--input=")
+    ]
+    paths += [word.partition("=@")[2] for word in arguments if "=@" in word]
+    words: set[str] = set()
+    for path in paths:
+        if cwd is None or path in ("", "-"):
+            return None
+        try:
+            with open(path if path.startswith("/") else f"{cwd}/{path}") as sent:
+                words.update(WORD.findall(sent.read().lower()))
+        except (OSError, UnicodeError):
+            return None
+    return words
+
+
+def gh_problem(
+    arguments: list[str], later: list[str], cwd: str | None = None
+) -> str | None:
     positionals, index = list[str](), 0
     while index < len(arguments):
         word = arguments[index]
@@ -506,10 +527,12 @@ def gh_problem(arguments: list[str], later: list[str]) -> str | None:
     if positionals[:1] == ["pr"] and "merge" in positionals[1:]:
         return PLAIN_REASON
     if positionals[:1] == ["api"]:
-        hidden = any(
-            word == "--input" or word.startswith("--input=") or "=@" in word
-            for word in arguments
-        ) or any("$" in value for value in field_values(arguments))
+        sent = sent_words(cwd, arguments)
+        hidden = (
+            sent is None
+            or bool(sent & API_WORDS)
+            or any("$" in value for value in field_values(arguments))
+        )
         opaque = hidden and any("graphql" in word.lower() for word in positionals[1:])
         if opaque or words_of(arguments) & API_WORDS:
             return "a `gh api` call that merges, or that reads its query from a file, must go through ship."
@@ -535,11 +558,13 @@ def effective_command(segment: list[str], tool: str = "gh") -> tuple[str, list[s
     return name, rest
 
 
-def segment_problem(segment: list[str], later: list[str]) -> tuple[str | None, bool]:
+def segment_problem(
+    segment: list[str], later: list[str], cwd: str | None = None
+) -> tuple[str | None, bool]:
     name, rest = effective_command(segment)
     if name == "gh":
         return gh_problem(
-            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else []
+            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else [], cwd
         ), False
     if name.startswith("$") and holds_code(["gh", *rest]):
         return PLAIN_REASON, False
@@ -567,7 +592,9 @@ def merge_problem(command: str, cwd: str) -> str | None:
     reads_stdin = False
     for index, segment in enumerate(segments):
         problem, stdin = segment_problem(
-            segment, list(chain.from_iterable(segments[index + 1 :]))
+            segment,
+            list(chain.from_iterable(segments[index + 1 :])),
+            cwd if len(segments) == 1 else None,
         )
         if problem:
             return f"{problem} {STEP}"
