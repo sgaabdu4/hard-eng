@@ -524,6 +524,15 @@ def question_refusal(payload: dict[object, object]) -> dict[str, object] | None:
     return deny(f"Question refused: {found}") if found else None
 
 
+def production_refusal(
+    command: str, bare_lower: str, cwd: str, agy: bool
+) -> dict[str, object] | None:
+    from production_scan import production_problem
+
+    problem = production_problem(command, bare_lower, cwd)
+    return deny(f"Production data change refused: {problem}", agy) if problem else None
+
+
 def decision(payload: object) -> dict[str, object] | None:
     if not isinstance(payload, dict):
         return None
@@ -557,11 +566,8 @@ def decision(payload: object) -> dict[str, object] | None:
         or npm in bare_lower
         or yarn in bare_lower
         or bun in bare_lower
-    ):
-        from production_scan import production_problem
-
-        if problem := production_problem(command, bare_lower, cwd):
-            return deny(f"Production data change refused: {problem}", agy)
+    ) and (refusal := production_refusal(command, bare_lower, cwd, agy)):
+        return refusal
     if skip_poll or ("sleep" not in command and "select(" not in command):
         return None
     from wait_text import polls
