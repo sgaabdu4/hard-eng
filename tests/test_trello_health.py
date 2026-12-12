@@ -389,14 +389,18 @@ WRITES = {
 WORKER = "a worker reports to the coordinator"
 
 
-def test_board_writes_refuse_a_linked_worktree(
-    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def linked_worktree(project: Project, tmp_path: Path) -> Path:
     worktree = tmp_path / "worktree"
     git(project.main, "worktree", "add", "-q", str(worktree))
     for folder in (project.main, worktree):
         (folder / "note.md").write_text("Done.\n")
-    monkeypatch.chdir(worktree)
+    return worktree
+
+
+def test_board_writes_refuse_a_linked_worktree(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(linked_worktree(project, tmp_path))
     assert set(WRITES) == set(project.mods.commands.WRITE_COMMANDS)
     for command, arguments in WRITES.items():
         refused = project.run(command, *arguments)
@@ -556,10 +560,7 @@ def test_check_key_file_permissions_role_names_and_single_gates_read(
 def test_board_writes_require_a_live_run_id_in_the_main_checkout(
     project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    worktree = tmp_path / "worktree"
-    git(project.main, "worktree", "add", "-q", str(worktree))
-    for folder in (project.main, worktree):
-        (folder / "note.md").write_text("Done.\n")
+    worktree = linked_worktree(project, tmp_path)
     project.fake.cards = [
         make_card(1, "#1 Card", "l-doing"),
         make_card(2, "#2 Other", "l-doing"),
