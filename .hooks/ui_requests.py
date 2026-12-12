@@ -82,7 +82,7 @@ BLANK_JS = """const body = document.body;
 const painted = (el) => {
   const box = el.getBoundingClientRect();
   const s = getComputedStyle(el);
-  return box.width > 0 && box.height > 0 && (s.backgroundImage !== "none" || s.boxShadow !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor));
+  return box.width > 0 && box.height > 0 && s.visibility !== "hidden" && (s.backgroundImage !== "none" || s.boxShadow !== "none" || !/^(transparent|rgba\\(.*, 0\\))$/.test(s.backgroundColor));
 };
 const blank = !body || (!body.innerText.trim() && !body.querySelector("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea") && ![...body.querySelectorAll("*")].some((el) => el.localName.includes("-") || painted(el)));"""
 

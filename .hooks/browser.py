@@ -588,7 +588,6 @@ def shoot_page(
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's own findings and the frame findings."""
     from browser_notes import pointer_held, session_actions
-    from ui_load_frames import loading_only
     from ui_measure import write_record
 
     folder = output_folder(root)
@@ -598,7 +597,11 @@ def shoot_page(
     from ui_scale import design_scale
 
     findings, measured = measure_page(tool, folder, session, design_scale(root))
-    findings += loading_only(loading or [], findings) + (frames or [])
+    if loading is not None:
+        from ui_load_frames import loading_only
+
+        findings += loading_only(loading, findings)
+    findings += frames or []
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     image = folder / f"{name}-{width}.png"
@@ -664,15 +667,12 @@ def frames_before_code(
 
     folder = output_folder(root)
     state = ["--state", args.state] if args.state else []
-    for arguments in (
-        (*state, "set", "viewport", str(WIDTHS[0]), "900"),
-        BLOCK_SCRIPTS,
-    ):
-        require(run_tool(tool, folder, args.session, *arguments))
     frames: dict[int, dict[str, object]] = {}
     for width in WIDTHS:
+        first = width == WIDTHS[0]
         for arguments in (
-            ("set", "viewport", str(width), "900"),
+            (*(state if first else []), "set", "viewport", str(width), "900"),
+            *([BLOCK_SCRIPTS] if first else []),
             ("open", args.url),
             ("wait", "--load", "load"),
         ):
@@ -684,7 +684,7 @@ def frames_before_code(
                 f"script requests, because the browser kept it from an earlier open; close session "
                 f"{args.session} and capture again"
             )
-    require(run_tool(tool, folder, args.session, "network", "unroute"))
+    require(run_tool(tool, folder, args.session, "network", "unroute", "**"))
     return frames
 
 

@@ -73,7 +73,7 @@ const sample = () => {
     busyRun = null;
     if (!blank) {
       if (dropRun && size >= TEXT_SHARE * dropRun.before) { dropRun.back = now; dropRun = null; }
-      else if (!dropRun && size < TEXT_SHARE * before) { dropRun = run("drop"); frames.push(dropRun); }
+      else if (size < TEXT_SHARE * before) { dropRun = run("drop"); frames.push(dropRun); }
       settled.set(path, size);
     }
   }
