@@ -14,6 +14,7 @@ from test_shipping import FakeGitHub, _check, _fixture, _patch_gh, _pull
 
 
 def _origin(tmp_path: Path, url: str) -> Path:
+    tmp_path.mkdir()
     git(tmp_path, "init", "-q")
     git(tmp_path, "remote", "add", "origin", url)
     return tmp_path
