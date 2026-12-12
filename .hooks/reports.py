@@ -31,6 +31,7 @@ from gate_schedule import (
     leave_out,
     left_to_ci,
     needs_coverage,
+    without_coverage,
 )
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
@@ -96,7 +97,7 @@ def quick_groups(
         {
             **group,
             "checks": [
-                gate
+                without_coverage(gate) if static else gate
                 for gate in group["checks"]
                 if gate.get("role") in roles
                 or (
@@ -109,14 +110,9 @@ def quick_groups(
     ]
     if not static:
         return chosen
-    beside: dict[str, list[Gate]] = {}
-    for group in groups:
-        beside.setdefault(group["path"], []).extend(group["checks"])
     kept, left = leave_out(
         chosen,
-        lambda group, gate: needs_coverage(
-            gate, root, root / group["path"], beside[group["path"]]
-        ),
+        lambda group, gate: needs_coverage(gate, root, root / group["path"]),
     )
     if left:
         print(
