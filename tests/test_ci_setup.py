@@ -23,6 +23,7 @@ from conftest import WORKFLOW_TEMPLATE, commit, git, load_module, use_installed_
 from gate_config import GateConfig, Group, parse_config
 from shards import without_record
 from shipping import ShippingError, ShippingPolicy
+from test_gate_speed import changed_project
 from tool_setup import TOOL_VERSIONS
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -643,13 +644,7 @@ def test_impact_names_a_kept_gate_store_so_the_workflow_skips_the_cache_steps(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    (repository / "hard-eng.gates.json").write_text(
-        json.dumps({"packages": [{"path": ".", "checks": []}], "shared": []})
-    )
-    commit(repository, "configure")
-    (repository / "app.py").write_text("change\n")
-    module = load_module("impact_runner", SOURCE / ".hooks/gate_runner.py")
-    module.__dict__["ROOT"] = repository
+    module = changed_project(repository)
     assert module.impact("HEAD") == 0
     assert "gate_store=" not in capsys.readouterr().out
     monkeypatch.setenv("HARD_ENG_GATE_STORE", str(repository.parent / "kept"))
