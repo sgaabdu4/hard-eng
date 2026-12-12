@@ -151,6 +151,7 @@ def instruction_repo(
     init(root)
     (root / "AGENTS.md").write_text(old)
     for name, text in (files or {}).items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
     commit(root, "base")
     return root
@@ -217,3 +218,45 @@ def test_hard_eng_instruction_files_are_clean() -> None:
         for hit in rule_files.instruction_findings(name, texts[name], None)
     ]
     assert found == []
+
+
+def test_a_changed_skill_file_over_the_codex_size_fails_and_one_under_it_prints_its_room(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = instruction_repo(tmp_path, "# Rules\n")
+    skill = root / ".agents/skills/s"
+    (skill / "references").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# S\n\nRun the tests.\n")
+    reference = skill / "references/r.md"
+    reference.write_text("# R\n" + "y" * rule_files.REFERENCE_BYTES + "\n")
+    over = rule_files.REFERENCE_BYTES + 5
+    with pytest.raises(ValueError) as refused:
+        validate_suppressions(root, "HEAD")
+    assert (
+        f".agents/skills/s/references/r.md has {over} bytes; "
+        f"Codex may cut it at {rule_files.REFERENCE_BYTES}"
+    ) in str(refused.value)
+    reference.write_text("# R\n")
+    capsys.readouterr()
+    validate_suppressions(root, "HEAD")
+    shown = capsys.readouterr().out
+    assert (
+        f".agents/skills/s/SKILL.md: {rule_files.SKILL_BYTES - 20} bytes left of "
+        f"the {rule_files.SKILL_BYTES} that Codex reads"
+    ) in shown
+    assert (
+        f".agents/skills/s/references/r.md: {rule_files.REFERENCE_BYTES - 4} bytes "
+        f"left of the {rule_files.REFERENCE_BYTES} that Codex reads"
+    ) in shown
+
+
+def test_a_skill_that_hard_eng_installed_keeps_its_own_size(tmp_path: Path) -> None:
+    """The owned skill repositories own their size; a project's update of them is not refused."""
+    record = '{"skills": ["installed"]}'
+    root = instruction_repo(
+        tmp_path, "# Rules\n", {".hooks/hard-eng-source.json": record}
+    )
+    skill = root / ".agents/skills/installed"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# I\n" + "x" * rule_files.SKILL_BYTES + "\n")
+    validate_suppressions(root, "HEAD")
