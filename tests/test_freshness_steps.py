@@ -166,6 +166,22 @@ def test_a_single_uv_project_gets_a_command_it_can_run_as_printed(
     assert "--package" not in step
 
 
+def test_a_stale_dependency_names_the_hold_beside_the_separate_pr(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
+    step = uv_failure(
+        tmp_path,
+        "demo v0.1.0\n└── httpx v0.27.0 (latest: v0.28.1)\n",
+        ("httpx", "0.28.1"),
+    )
+    assert step.endswith(
+        " Or, while a release cannot be taken yet, add a hold to this freshness "
+        "check's `holds` in hard-eng.gates.json: package, version (the target "
+        "above), reason, and until (at most 14 days ahead)."
+    )
+
+
 def test_the_uv_step_keeps_the_marker_and_the_extras_of_the_declared_entry(
     tmp_path: Path,
 ) -> None:
