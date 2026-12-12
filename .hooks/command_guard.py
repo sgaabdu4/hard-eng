@@ -40,6 +40,7 @@ CONFIG_UNSETS = frozenset(("--unset", "--unset-all", "unset"))
 CONFIG_SECTION_REMOVALS = frozenset(
     ("--remove-section", "remove-section", "--rename-section", "rename-section")
 )
+PRODUCTION_HINTS = ("prod", "npm", "yarn", "bun")
 
 
 def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
@@ -92,9 +93,13 @@ def writes_api(words: list[str]) -> bool:
     )
 
 
+def lowered(command: str) -> str:
+    return command.replace("\\\n", "").translate(UNQUOTE).lower()
+
+
 def watched_gh(command: str) -> bool:
     """Whether the command, with its quotes removed, has a word that is `gh` or a path to it, in any letter case, and a word, mark or api write the merge guard must read; or an ANSI-C quote, which can spell any word."""
-    bare = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    bare = lowered(command)
     return "$'" in command or (
         "gh" in bare
         and (
@@ -534,7 +539,7 @@ def decision(payload: object) -> dict[str, object] | None:
     if (parsed := _parse_command(payload)) is None:
         return None
     command, agy, skip_poll, cwd = parsed
-    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    bare_lower = lowered(command)
     if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
         return refusal
     if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):
@@ -550,6 +555,17 @@ def decision(payload: object) -> dict[str, object] | None:
         refusal := shared_refusal(command, agy, kills, stages, comments)
     ):
         return refusal
+    prod, npm, yarn, bun = PRODUCTION_HINTS
+    if (
+        prod in bare_lower
+        or npm in bare_lower
+        or yarn in bare_lower
+        or bun in bare_lower
+    ):
+        from production_scan import production_problem
+
+        if problem := production_problem(command, bare_lower, cwd):
+            return deny(f"Production data change refused: {problem}", agy)
     if skip_poll or ("sleep" not in command and "select(" not in command):
         return None
     from wait_text import polls

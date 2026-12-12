@@ -10,6 +10,7 @@ import socket
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+from env_config_names import ENV_DIR, PRODUCTION
 from secret_text import (
     SCHEME_RE,
     KeyPath,
@@ -18,7 +19,6 @@ from secret_text import (
     parse_url_safe,
 )
 
-ENV_DIR = "environments"
 SECRET_VALUE = "stores a secret value at"
 SECRET_KEY = "stores secret key"
 TRACKED_LOCAL_ENV = "must stay untracked and gitignored; never commit local env files"
@@ -215,7 +215,7 @@ def find_leaf(
 
 def deployed_url(root: Path, *options: set[str]) -> str | None:
     """The first matching http(s) URL in the deployed environment's file, then in staging's."""
-    for name in ("production", "staging"):
+    for name in (PRODUCTION, "staging"):
         try:
             data = json.loads((root / ENV_DIR / f"{name}.json").read_text())
         except (OSError, ValueError):
