@@ -52,9 +52,10 @@ FIELD_STEP = (
     "Keep the item compact: open its details in a panel or dialog from a small button"
 )
 MOTION = re.compile(
-    r"@keyframes|\banimation(?:-name)?\s*:|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
+    r"@keyframes|\banimation\s*:\s*[\"'`]?[\w-]+\s+[\d.]+m?s\b|\banimation-name\s*:\s*(?!none\b)[\w-]"
+    r"|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
     r"|\.animate\(|startViewTransition|view-transition-name|<motion\.|AnimatePresence|\buseSpring\("
-    r"|(?i:swipe)|\bAnimationController\(|\bAnimated[A-Z]\w*\(|\bHero\(|\bDismissible\(|\bPageView\b"
+    r"|\bonSwipe\w*|\buseSwipe\w*|\bSwipe(?:able|r)\b|\bswiper\b|\bAnimationController\(|\bAnimated[A-Z]\w*\(|\bHero\(|\bDismissible\(|\bPageView\b"
     r"|\bwithAnimation\b|\.animation\(|\bDragGesture\b|matchedGeometryEffect"
 )
 DRAG_MOTION = (MOVE_HANDLER, FLUTTER_DRAG, FLUTTER_ITEM, WEB_ITEM, HOOK_ITEM)
