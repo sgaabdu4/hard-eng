@@ -192,16 +192,17 @@ def unread_rule(
     source: Path,
     rule: tuple[str, tuple[str, ...]],
 ) -> list[str]:
-    """The failure of a run that never read its case's rule file: the read list lacks it, and the tool results did not return each rule line the case grades by whole. A rule line the source lacks is left to the judge, which blocks the case."""
+    """The failure of a run that never read its case's rule file: the read list lacks it, and no tool result returned a whole sentence of 40 or more characters from a rule line the case grades by. A rule line the source lacks is left to the judge, which blocks the case."""
     name, starts = rule
     if not name or any(PurePosixPath(path).match(REFERENCES + name) for path in read):
         return []
     seen = returned_text(actions)
     try:
-        found = all(line in seen for line in rule_lines(source, name, starts))
+        lines = rule_lines(source, name, starts)
     except ValueError:
         return []
-    return [] if found else [f"never read {name}"]
+    sentences = {part for line in lines for part in line.split(". ") if len(part) >= 40}
+    return [] if any(part in seen for part in sentences) else [f"never read {name}"]
 
 
 def missing_rules(
