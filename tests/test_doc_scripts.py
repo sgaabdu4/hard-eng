@@ -52,8 +52,12 @@ def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) ->
         "package.json": PACKAGE,
         "Makefile": MAKEFILE,
         "apps/web/package.json": json.dumps({"scripts": {"start": "next start"}}),
-        "tools/Makefile": "include ../common.mk\n",
-        "tools/README.md": "# Tools\n\n`make generated`\n",
+        "tools/Makefile": "include\t../common.mk\n",
+        "tools/README.md": "# Tools\n\n`make generated`\n<!-- `npm run gone` -->\n",
+        "ops/Makefile": "-include\tlocal.mk\n",
+        "ops/README.md": "# Ops\n\n`make local`\n",
+        "lib/Makefile": "sinclude local.mk\n",
+        "lib/README.md": "# Lib\n\n<!--\n`npm run old`\n-->\n`make local`\n",
     }
     validate_whole_project(project(tmp_path, files))
     bare = {"README.md": "# Bare\n\n`npm run anything` and `make anything`.\n"}
