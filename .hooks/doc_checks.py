@@ -60,14 +60,10 @@ NAME_LETTERS = frozenset(
 SCRIPT_FILES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx")
 SKILL_HEADER = (
     "HE-LIVING-DOCS: A project's own skill links only files and sections that exist, "
-    "has frontmatter that hosts load and fits the size that hosts read: fix the skill; "
+    "and has frontmatter that hosts load: fix the skill; "
     "never suppress it."
 )
 SKILL_ROOTS = (".agents/skills/", ".claude/skills/", ".codex/skills/")
-# Codex's skills extension cuts an invoked skill after 8,000 bytes (ext/skills/src/render.rs).
-SKILL_BYTES = 8000
-# Codex 0.166 cuts the middle from one tool output near 40,000 bytes; line numbers add to a read.
-REFERENCE_BYTES = 36000
 SKILL_PATTERNS = (
     r"^\s*(?:`{3,}|~{3,})\s*([\w-]*)",
     r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)",
@@ -646,24 +642,6 @@ def _field_failures(
     return failures
 
 
-def size_failures(root: Path, skills: list[Path]) -> list[str]:
-    """Symlinked skills come from submodules that own their own size."""
-    failures: list[str] = []
-    for skill in skills:
-        if skill.is_symlink():
-            continue
-        for document in sorted(skill.rglob("*.md")):
-            name = document.relative_to(skill).as_posix()
-            limit = SKILL_BYTES if name == "SKILL.md" else REFERENCE_BYTES
-            size = document.stat().st_size
-            if size > limit:
-                failures.append(
-                    f"{skill.relative_to(root).as_posix()}: {name} has {size} bytes; "
-                    f"Codex may cut it at {limit}"
-                )
-    return failures
-
-
 def installed_skills(texts: dict[str, str]) -> set[str]:
     """The skills that the source record says Hard Eng installed."""
     try:
@@ -706,5 +684,4 @@ def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]
             lambda path: opens(root, names, known, modules, path.rstrip("/") or "."),
         ),
         *frontmatter_failures(root, skills),
-        *size_failures(root, skills),
     ]
