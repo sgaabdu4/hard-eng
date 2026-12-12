@@ -582,3 +582,71 @@ def test_an_older_test_does_not_excuse_a_newer_one(
     commit(repository, "plan after both")
     with pytest.raises(ValueError, match="plan first .*test_more"):
         order_problem(repository, base)
+
+
+FIX = "src/app.py"
+REGRESSION = f"- [ ] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+
+
+def fix_plan(row: str = REGRESSION) -> str:
+    text = plan().replace(
+        "Same cause: N/A — fixture command, not a fix.",
+        "Same cause: the total skipped tax; no other place sums it.",
+    )
+    return text.replace(ROW, f"{ROW}\n{row}" if row else ROW)
+
+
+def test_a_fix_plan_without_a_regression_row_fails(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    for row in ("", f"- [ ] Regression: the total skips tax → `{TEST}::test_tax`"):
+        write(repository, PLAN, fix_plan(row))
+        commit(repository, "fix plan")
+        with pytest.raises(ValueError, match=f"{PLAN}: .*`- \\[ \\] Regression: "):
+            order_problem(repository, base)
+
+
+def test_a_regression_test_added_with_the_fix_fails(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 1\n")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    together = commit(repository, "test and fix together")
+    with pytest.raises(
+        ValueError, match=f"regression first — `{TEST}::test_tax`.*{together[:12]}"
+    ):
+        order_problem(repository, base)
+    git(repository, "switch", "-q", "-c", "later", base)
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "fix")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "test after the fix")
+    with pytest.raises(ValueError, match="regression first"):
+        order_problem(repository, base)
+
+
+def test_a_regression_test_added_before_the_fix_passes(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_order
+
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan first")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "failing test")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "fix")
+    reads: list[set[str]] = []
+    real = plan_order.read_history
+
+    def counted(root: Path, point: str, paths: set[str]) -> list[plan_order.Commit]:
+        reads.append(paths)
+        return real(root, point, paths)
+
+    monkeypatch.setattr(plan_order, "read_history", counted)
+    order_problem(repository, base)
+    assert len(reads) == 1
+    assert {PLAN, TEST, FIX} <= reads[0]
