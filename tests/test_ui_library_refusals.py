@@ -270,6 +270,8 @@ def test_the_written_index_passes_the_shipped_markdown_formatter(
             check=False,
         )
         assert result.returncode == 0, (case, result.stderr)
+
+
 def _without_library(root: Path) -> str:
     gates = json.loads((root / "hard-eng.gates.json").read_text())
     gates["shipping"]["ui_library"] = []
@@ -300,3 +302,23 @@ def test_the_hint_gives_the_index_pattern_even_when_it_fails_the_library_rules(
     named = _without_library(build(tmp_path, "web-fixed", ui_library=["src/**"]))
     assert 'shipping "ui_library": ["src/**"]' in named
     assert "UI-LIBRARY.md already names src/**" in named
+
+
+def test_the_hint_reads_an_index_that_the_new_writer_wrote(tmp_path: Path) -> None:
+    """#954 with #988 and #1021: an index with file-named rows and a blank line after each layer heading still gives its own pattern to the hint and to a first install."""
+    from test_ui_single_source import reindex
+    from ui_whole import default_library
+
+    root = build(tmp_path, "web-fixed", ui_library=["src/ui/**"])
+    for folder in ("a", "b"):
+        (root / f"src/ui/{folder}").mkdir()
+        (root / f"src/ui/{folder}/Chip.tsx").write_text(
+            "export function Chip() { return null }\n"
+        )
+    reindex(root)
+    index = (root / "UI-LIBRARY.md").read_text()
+    assert "- `Chip` in `src/ui/a/Chip.tsx`" in index
+    assert "### atom\n\n- " in index
+    names = [str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()]
+    assert default_library(root, names, ["src/**"]) == ["src/ui/**"]
+    assert "UI-LIBRARY.md already names src/ui/**" in _without_library(root)
