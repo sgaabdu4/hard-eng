@@ -15,13 +15,13 @@ from typing import NamedTuple
 
 import gate_schedule
 from gate_config import (
-    SOURCE_FILE,
     Gate,
     Group,
     listed_names,
     nonproduction_source,
 )
 from generated_marks import generated_sources
+from project_files import installed_paths
 from semgrep_report import JS_SUFFIXES, require_parsed
 from tool_setup import command_uv_env, managed_command
 
@@ -448,27 +448,6 @@ def absent_rule_ids(directory: Path, present: Present | None) -> list[str]:
         f"{prefix}.{block.ident}"
         for block, kept in zip(blocks, keep, strict=True)
         if not kept
-    ]
-
-
-def installed_paths(root: Path) -> list[str]:
-    """Folders Hard Eng installed at the repository root, as its install record lists them; an older record lists no skills."""
-    marker = root / SOURCE_FILE
-    if not marker.is_file():
-        return []
-    try:
-        record: object = json.loads(marker.read_text())
-    except (OSError, ValueError):
-        record = None
-    skills = record.get("skills") if isinstance(record, dict) else None
-    names: list[object] = skills if isinstance(skills, list) else []
-    return [
-        ".hooks/",
-        *(
-            f".agents/skills/{name}/"
-            for name in names
-            if isinstance(name, str) and "/" not in name
-        ),
     ]
 
 

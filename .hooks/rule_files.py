@@ -365,7 +365,7 @@ def instruction_check(
 
 def skill_size(root: Path, name: str, size: int) -> list[str]:
     """A project's own skill file over the bytes that Codex reads whole is a finding; under it, its room is printed. A skill that Hard Eng installed belongs to a repository that owns its size."""
-    from hot_paths import installed_paths
+    from project_files import installed_paths
 
     if name.startswith(tuple(installed_paths(root))):
         return []

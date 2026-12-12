@@ -88,19 +88,32 @@ GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 
 
-def project_names(root: Path, names: list[str]) -> list[str]:
-    """An install drops `.hooks`, which update replaces whole, and the skills its source file names; a project's own skills stay, and Hard Eng's own tree has no source file."""
+def installed_paths(root: Path) -> list[str]:
+    """Folders Hard Eng installed at the repository root, as its install record lists them; an older record lists no skills."""
+    marker = root / SOURCE_FILE
+    if not marker.is_file():
+        return []
     try:
-        with open(f"{root}/{SOURCE_FILE}") as handle:
-            source = json.load(handle)
+        record: object = json.loads(marker.read_text())
     except (OSError, ValueError):
+        record = None
+    skills = record.get("skills") if isinstance(record, dict) else None
+    names: list[object] = skills if isinstance(skills, list) else []
+    return [
+        ".hooks/",
+        *(
+            f".agents/skills/{name}/"
+            for name in names
+            if isinstance(name, str) and "/" not in name
+        ),
+    ]
+
+
+def project_names(root: Path, names: list[str]) -> list[str]:
+    """An install's listing leaves out its installed folders; Hard Eng's own tree has no install record."""
+    installed = tuple(installed_paths(root))
+    if not installed:
         return names
-    skills = source.get("skills") if isinstance(source, dict) else None
-    installed = (".hooks/",) + tuple(
-        f".agents/skills/{skill}/"
-        for skill in (skills if isinstance(skills, list) else [])
-        if isinstance(skill, str) and skill
-    )
     return [name for name in names if not name.startswith(installed)]
 
 
