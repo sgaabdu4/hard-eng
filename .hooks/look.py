@@ -845,7 +845,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         if sent
         else None
     )
-    answered = fresh is not None and "session" in fresh
+    timed = reviewer_ran(fresh)
     with keeping("records"):
         fresh = with_skipped(
             fresh, images, digests, keys, skipped, judged_names(lacking)
@@ -869,12 +869,23 @@ def look_command(root: Path, argv: list[str]) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
     print_result(root, head, point, record, path)
-    if answered:
+    if timed:
         from ship_status import NOT_DONE, record_step
 
         step = NOT_DONE if str(record["outcome"]).startswith("not done") else "look"
         record_step(root, step, time.monotonic() - started, path.parents[2])
     return 0 if record["outcome"] == "clean" else 1
+
+
+def reviewer_ran(fresh: dict[str, object] | None) -> bool:
+    """A reviewer program ran: it answered, or a problem other than a missing program ended it, such as a time-out."""
+    if fresh is None:
+        return False
+    skipped = cast(list[str], fresh.get("skipped", []))
+    problems = [str(fresh.get("outcome", "")), *skipped]
+    return "session" in fresh or any(
+        not problem.endswith(" is not installed") for problem in problems
+    )
 
 
 def listed_images(record: dict[str, object]) -> list[dict[str, object]]:
