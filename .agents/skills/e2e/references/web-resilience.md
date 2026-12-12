@@ -10,7 +10,7 @@ The folder `.agents/skills/e2e/references/official/modern-web-guidance/` holds C
 2. No file name fits → from the project root, search one word of the feature: `grep -ril '<word>' .agents/skills/e2e/references/official/modern-web-guidance`.
 3. Also read each area guide that the feature touches: `html/html.md`, `css/css.md`, `js/js.md`, `forms/forms.md`, `accessibility/accessibility.md`, `performance/performance.md`, `security/security.md`, `privacy/privacy.md`.
 
-Use only these local files; never run the upstream `npx` tool.
+The guides use plain HTML, CSS and JS; when you adapt one to the project's framework, keep its modern feature. Use only these local files; never run the upstream `npx` tool.
 
 ## Version skew + forward-compatible parsing
 
