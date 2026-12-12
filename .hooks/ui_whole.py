@@ -652,11 +652,37 @@ def imported_class_strings(
 
 def _code_lines(name: str, text: str) -> dict[int, str]:
     from source_scan import code_without_comments
-    from ui_rules import _mask_non_class_attrs
 
     suffix = PurePosixPath(name).suffix
-    masked = code_without_comments(_mask_non_class_attrs(text, suffix), suffix)
-    return dict(enumerate(masked.splitlines(), 1))
+    return dict(enumerate(code_without_comments(text, suffix).splitlines(), 1))
+
+
+DECLARED = re.compile(r"(?:\b(?:const|let|var)\s+|\.)$")
+
+
+def _attribute_value(line: str, start: int) -> bool:
+    """The string at `start` is the value of a non-class attribute, directly or inside the attribute's `{...}` expression."""
+    from ui_rules import NON_CLASS_ATTR_OPEN
+
+    ends = [start]
+    depth = 0
+    for at in range(start - 1, -1, -1):
+        if line[at] == "}":
+            depth += 1
+        elif line[at] == "{":
+            depth, ends = (depth - 1, ends) if depth else (0, [*ends, at])
+    for end in ends:
+        before = line[:end].rstrip()
+        last = None
+        for last in NON_CLASS_ATTR_OPEN.finditer(before):
+            pass
+        if (
+            last is not None
+            and last.end() == len(before)
+            and not DECLARED.search(before, 0, last.start())
+        ):
+            return True
+    return False
 
 
 def _bare_lead(body: str, allowed: set[str]) -> bool:
@@ -713,7 +739,7 @@ def held_class_findings(
     from ui_atomic import CLASS_STRING
     from ui_rules import STRING_TOKEN
 
-    found: list[tuple[int, list[str], int, str]] = []
+    found: list[tuple[int, list[str], str]] = []
     for line_no, line in lines:
         if '"' not in line and "'" not in line and "`" not in line:
             continue
@@ -727,13 +753,15 @@ def held_class_findings(
             ) and (bad := held_classes(body, allowed)):
                 if judged is None:
                     judged = {hit.start(2) for hit in CLASS_STRING.finditer(line)}
-                if match.start(2) not in judged:
-                    found.append((line_no, bad, match.start(2), body))
+                if match.start(2) not in judged and not _attribute_value(
+                    line, match.start()
+                ):
+                    found.append((line_no, bad, match[0]))
     code = _code_lines(name, text) if found else {}
     held = [
         (line_no, bad)
-        for line_no, bad, start, body in found
-        if code.get(line_no, "")[start : start + len(body)] == body
+        for line_no, bad, quoted in found
+        if quoted in code.get(line_no, "")
     ]
     if "`" in text and any("\n" in hit[0] for hit in TEMPLATE_PAIR.finditer(text)):
         every = {number for number, _ in lines}
