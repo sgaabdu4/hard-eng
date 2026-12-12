@@ -65,7 +65,7 @@ def outline(text: str) -> Node:
         if item:
             add_item(stack, parent, depth, stripped[2:].strip())
             continue
-        key, _, value = stripped.partition(":")
+        key, value = split_key(stripped)
         node: Node = {VALUE: value.strip()}
         if value.strip() in BLOCK_MARKS:
             node[VALUE], block = "", (depth, node)
@@ -95,13 +95,21 @@ def add_item(
     items = parent.setdefault(ITEMS, [])
     if isinstance(items, list):
         items.append(text)
-    key, colon, value = text.partition(":")
-    if colon and not text.startswith(("'", '"')):
+    key, value = split_key(text)
+    if key != text and not text.startswith(("'", '"')):
         entry: Node = {unquoted(key): {VALUE: value.strip()}}
         nodes = parent.setdefault(NODES, [])
         if isinstance(nodes, list):
             nodes.append(entry)
         stack.append((depth, entry))
+
+
+def split_key(text: str) -> tuple[str, str]:
+    """A YAML key and its value: the key ends at the first `: ` or a final `:`, so a job named `deploy:production` keeps its name."""
+    if ": " in text:
+        key, _, value = text.partition(": ")
+        return key, value
+    return (text[:-1], "") if text.endswith(":") else (text, "")
 
 
 def unquoted(text: str) -> str:
@@ -141,6 +149,9 @@ def production(node: Node | None) -> bool:
         return False
     target = inline(node)
     if target.startswith("{"):
+        action = target.partition("action:")[2].split(",")[0].strip(" }'\"")
+        if action in NOT_DEPLOYS:
+            return False
         target = target.partition("name:")[2].split(",")[0].rstrip("}")
     target = target or inline(child(node, "name"))
     return (
@@ -169,7 +180,9 @@ def judged(condition: str, release: str) -> list[str] | None:
             if not s.endswith("ref_name")
         ]
         release_side = bool(sides & RELEASE_SIDES) or (branch and release in names)
-        if op == "==" and release_side and not set(names) - {release}:
+        if branch and any(n.startswith("$") or "(" in n for n in names):
+            unknown = True
+        elif op == "==" and release_side and not set(names) - {release}:
             limited = True
         elif op == "==" and branch:
             ways += [f"a push to `{n}`" for n in names if n != release]
@@ -205,26 +218,46 @@ def findings(name: str, job_id: str, ways: list[str], release: str) -> list[str]
     ]
 
 
-def github_hits(name: str, doc: Node, release: str) -> list[str]:
+def within(ways: list[str], reach: list[str]) -> list[str]:
+    """The ways that the workflow or pipeline also lets run; a job open to any push runs wherever the pipeline does."""
+    if ANY in ways:
+        return reach
+    return [w for w in ways if w in reach or (ANY in reach and w.startswith("a push"))]
+
+
+def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], list[str]]:
+    """The findings, and the production jobs, of one workflow."""
     reached = pushed_branches(child(doc, "on"), release)
     hits: list[str] = []
     jobs = child(doc, "jobs")
-    for job_id in keys(jobs):
+    deploying = [
+        j for j in keys(jobs) if production(child(child(jobs, j), "environment"))
+    ]
+    for job_id in deploying:
         job = child(jobs, job_id)
-        if not production(child(job, "environment")):
-            continue
         own = inline(child(job, "if"))
         picks, skips = chosen(child(job, "environment"), release)
         results = [judged(own, release), picks]
+        gates = [own]
         if not any(s in own for s in STATUS_CALLS):
-            for needed in listed(child(job, "needs")):
-                results.append(
-                    judged(inline(child(child(jobs, needed), "if")), release)
-                )
+            gates += [
+                inline(child(child(jobs, n), "if")) for n in listed(child(job, "needs"))
+            ]
+            results += [judged(gate, release) for gate in gates[1:]]
+        reach = [w for w in reached if w != "a pull request" or not push_only(gates)]
         ways = all_of(results)
-        ways = reached if ways is None else ways
+        ways = reach if ways is None else within(ways, reach)
         hits += findings(name, job_id, [w for w in ways if w not in skips], release)
-    return hits
+    return hits, deploying
+
+
+def push_only(conditions: list[str]) -> bool:
+    """A condition that runs the job only on a push, so a pull request never reaches it."""
+    text = " ".join(" ".join(c.replace('"', "'").split()) for c in conditions)
+    return any(
+        form in text
+        for form in ("event_name == 'push'", "event_name != 'pull_request'")
+    )
 
 
 def chosen(
@@ -270,17 +303,15 @@ def rule_ways(rules: Node | None, release: str, open_ways: list[str]) -> list[st
             break
         if found is not UNREADABLE:
             ways += found
+    if ANY in excluded:
+        return []
     return [w for w in dict.fromkeys(ways) if w not in excluded]
 
 
 def gitlab_reach(doc: Node, release: str) -> list[str]:
     """The pushes that the pipeline's `workflow` rules let run, as a job with no rules of its own runs."""
-    workflow = child(doc, "workflow")
-    return (
-        [ANY]
-        if workflow is None
-        else rule_ways(child(workflow, "rules"), release, [ANY])
-    )
+    rules = child(child(doc, "workflow"), "rules")
+    return [ANY] if rules is None else rule_ways(rules, release, [ANY])
 
 
 def gitlab_ways(job: Node | None, release: str, reach: list[str]) -> list[str]:
@@ -300,8 +331,14 @@ def gitlab_ways(job: Node | None, release: str, reach: list[str]) -> list[str]:
         ways = rule_ways(child(job, "rules"), release, reach)
     else:
         ways = reach
-    excluded = [f"a push to `{r}`" for r in refs_of(child(job, "except"))]
-    return [w for w in ways if w not in excluded]
+    excepted = refs_of(child(job, "except"))
+    if "branches" in excepted:
+        return []
+    return [
+        w
+        for w in within(ways, reach)
+        if w not in (f"a push to `{r}`" for r in excepted)
+    ]
 
 
 def refs_of(node: Node | None) -> list[str]:
@@ -326,44 +363,34 @@ def inherited(
     return merged, complete
 
 
-def gitlab_hits(name: str, doc: Node, release: str) -> list[str]:
+def gitlab_hits(name: str, doc: Node, release: str) -> tuple[list[str], list[str]]:
+    """The findings, and the production jobs, of the pipeline."""
     reach = gitlab_reach(doc, release)
     hits: list[str] = []
+    deploying: list[str] = []
     for job_id in keys(doc):
         if job_id in GITLAB_KEYS or job_id.startswith("."):
             continue
         job, complete = inherited(doc, child(doc, job_id))
         if not production(child(job, "environment")):
             continue
+        deploying.append(job_id)
         if not complete and not {"rules", "only", "except"} & job.keys():
             continue
         hits += findings(name, job_id, gitlab_ways(job, release, reach), release)
-    return hits
+    return hits, deploying
 
 
-def production_jobs(name: str, doc: Node) -> list[str]:
-    if name != ".gitlab-ci.yml":
-        jobs = child(doc, "jobs")
-        return [
-            j for j in keys(jobs) if production(child(child(jobs, j), "environment"))
-        ]
-    return [
-        j
-        for j in keys(doc)
-        if j not in GITLAB_KEYS
-        and not j.startswith(".")
-        and production(child(inherited(doc, child(doc, j))[0], "environment"))
-    ]
-
-
-def shipping_base(root: Path) -> str:
-    from shipping import ShippingError, load_policy
+def shipping_base(gates: str) -> str:
+    """The `shipping.base` that the gates file text names; empty when it names none, as the policy check reports a bad file."""
+    import json
 
     try:
-        policy = load_policy(root, required=False)
-    except ShippingError:
+        shipping = json.loads(gates).get("shipping")
+        base = shipping.get("base") if isinstance(shipping, dict) else None
+    except (ValueError, AttributeError):
         return ""
-    return policy["base"] if policy else ""
+    return base if isinstance(base, str) else ""
 
 
 def move_steps(where: str, release: str) -> str:
@@ -377,20 +404,19 @@ def move_steps(where: str, release: str) -> str:
     )
 
 
-def release_hits(root: Path, ci: dict[str, str]) -> list[str]:
-    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base is the release branch, the steps to move to `develop`."""
+def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
+    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`."""
     from forge import release_branch
 
     release = release_branch(root) or "main"
-    docs = {name: outline(text) for name, text in sorted(ci.items())}
-    hits = [
-        hit
-        for name, doc in docs.items()
-        for hit in (gitlab_hits if name == ".gitlab-ci.yml" else github_hits)(
-            name, doc, release
-        )
-    ]
-    if shipping_base(root) == release:
-        jobs = [(n, j) for n, doc in docs.items() for j in production_jobs(n, doc)]
-        hits += [move_steps(f"{n}: job `{j}`", release) for n, j in jobs[:1]]
+    release = "main" if release == "develop" else release
+    hits: list[str] = []
+    first = ""
+    for name, text in sorted(ci.items()):
+        read = gitlab_hits if name == ".gitlab-ci.yml" else github_hits
+        found, deploying = read(name, outline(text), release)
+        hits += found
+        first = first or next((f"{name}: job `{j}`" for j in deploying), "")
+    if first and shipping_base(gates) == release:
+        hits.append(move_steps(first, release))
     return hits

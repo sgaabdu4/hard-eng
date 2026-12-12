@@ -563,7 +563,8 @@ def workflow_kinds(
     }:
         from release_deploys import RELEASE_HEADER, release_hits
 
-        kinds.append((RELEASE_HEADER, release_hits(root, deploys)))
+        gates = texts.get("hard-eng.gates.json", "")
+        kinds.append((RELEASE_HEADER, release_hits(root, deploys, gates)))
     return kinds
 
 
