@@ -349,3 +349,15 @@ def test_a_block_that_touches_the_block_above(
         len(hits(tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + css))
         == count
     )
+
+
+@pytest.mark.parametrize(("gap", "count"), [("0", 1), ("24px", 0)])
+def test_a_page_with_no_spacing_scale_fails_only_a_touching_block(
+    tmp_path: Path, site: str, browser: ModuleType, gap: str, count: int
+) -> None:
+    design = "---\nrounded:\n  sm: 4px\n---\n# Design\n"
+    css = TOUCH_CSS + f".head{{margin-bottom:{gap}}}"
+    found = hits(
+        tmp_path, site, browser, "touching-blocks", HEAD + SKELETON, css, design
+    )
+    assert len(found) == count
