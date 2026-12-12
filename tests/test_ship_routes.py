@@ -1,6 +1,7 @@
 """The release, hotfix and join pull requests pass ship with a merge commit; every other pull request into the default branch stays refused."""
 
 import json
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -298,7 +299,9 @@ def test_the_delivered_stage_needs_no_plan_for_a_merged_join_but_asks_for_one_ot
             assert ship_scope.delivered_files(*args) == []
 
 
-@pytest.mark.parametrize("join", ["clean", "edited merge", "own commit"])
+@pytest.mark.parametrize(
+    "join", ["clean", "edited merge", "own commit", "resolved conflict"]
+)
 def test_a_clean_join_of_the_default_branch_needs_no_review(
     tmp_path: Path, completed_plan: str, join: str
 ) -> None:
@@ -307,6 +310,8 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
     (root / "develop.txt").write_text("develop work\n")
     develop = commit(root, "develop work").strip()
     git(root, "switch", "-q", "main")
+    if join == "resolved conflict":
+        (root / "develop.txt").write_text("main work\n")
     (root / "features/hotfix").mkdir(parents=True)
     (root / "features/hotfix/PLAN.md").write_text(completed_plan)
     (root / "app.py").write_text("x = 1\n")
@@ -315,7 +320,14 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
         git(root, "update-ref", f"refs/remotes/origin/{name}", tip)
     git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     git(root, "switch", "-qc", "join/main", develop)
-    git(root, "merge", "-q", "--no-ff", "main", "-m", "Join main")
+    merge = ["git", "merge", "-q", "--no-ff", "main", "-m", "Join main"]
+    subprocess.run(
+        merge, cwd=root, capture_output=True, check=join != "resolved conflict"
+    )
+    if join == "resolved conflict":
+        (root / "develop.txt").write_text("develop work\nmain work\n")
+        git(root, "add", "develop.txt")
+        git(root, "commit", "-q", "--no-edit")
     if join == "edited merge":
         (root / "app.py").write_text("x = 2\n")
         git(root, "commit", "-qa", "--amend", "--no-edit")
