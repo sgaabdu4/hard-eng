@@ -1,0 +1,38 @@
+"""#1080: loading `comments` compiles no switch-off pattern; the path that reads added code lines compiles them."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+HOOKS = Path(__file__).resolve().parents[1] / ".hooks"
+PROBE = """
+import re, sys
+from pathlib import Path
+from re import _compiler
+sys.path.insert(0, sys.argv[1])
+compiled = []
+real = _compiler.compile
+def counted(pattern, flags=0):
+    compiled.append(pattern)
+    return real(pattern, flags)
+_compiler.compile = counted
+import comments
+names = ("PYTHON_OFF", "SCRIPT_OFF", "DART_OFF", "SWIFT_OFF", "RUST_OFF", "RUST_CFG_ATTR")
+sources = {getattr(getattr(comments, name), "pattern", getattr(comments, name)) for name in names}
+print(len(sources & set(compiled)))
+root = Path(sys.argv[2])
+print(comments.pattern_switch_offs(root, "a.py", [(1, "x = 1  # noqa")], "adds"))
+"""
+
+
+def test_loading_comments_compiles_no_switch_off_pattern(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x = 1  # noqa\n")
+    done = subprocess.run(
+        [sys.executable, "-c", PROBE, str(HOOKS), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    loaded, found = done.stdout.splitlines()
+    assert loaded == "0"
+    assert "a.py:1 adds '# noqa'" in found
