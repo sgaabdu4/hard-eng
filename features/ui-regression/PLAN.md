@@ -1,6 +1,6 @@
 # A change that makes a screen worse fails: base and head geometry of each changed screen
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -66,29 +66,29 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] A two-pane screen whose taller composer cuts an image and its two buttons in the scrolling list fails and names the element, both boxes and the window, though develop's checks find nothing on it → `tests/test_ui_view_browser.py::test_a_taller_composer_that_cuts_the_image_and_its_buttons_fails`
-- [ ] Content cut at the base passes → `tests/test_ui_view_browser.py::test_content_already_cut_at_the_base_passes`
-- [ ] An element that moves but stays whole passes → `tests/test_ui_view_browser.py::test_an_element_that_moves_but_stays_whole_passes`
-- [ ] A screen with no change passes, with no step past the comparison of its two records → `tests/test_ui_view_browser.py::test_a_screen_with_no_change_passes`
-- [ ] A control that a new bar covers fails → `tests/test_ui_view_browser.py::test_a_control_that_a_new_bar_covers_fails`
-- [ ] A centre outside the view is not called covered → `tests/test_ui_view_browser.py::test_a_centre_outside_the_view_is_not_called_covered`
-- [ ] A button that a change pushes below the window fails and names the window → `tests/test_ui_view_browser.py::test_a_button_pushed_below_the_window_fails_and_names_the_window`
-- [ ] A repeated label whose count changes is not paired → `tests/test_ui_view_browser.py::test_a_repeated_label_whose_count_changes_is_not_paired`
-- [ ] An inline chart, and a fixed button inside a moved clipping panel, fail when the head cuts them → `tests/test_ui_view_browser.py::test_an_inline_chart_that_the_list_cuts_fails`, `tests/test_ui_view_browser.py::test_a_fixed_button_inside_a_moved_clipping_panel_fails`
-- [ ] The local UI proof compares a changed screen's head capture with the base capture of the same route, width, window height and steps, and pairs elements by their measure key → `tests/test_ui_regress.py::test_a_worse_head_fails_the_local_ui_proof`, `tests/test_ui_regress.py::test_every_clean_capture_set_of_a_route_group_is_compared`, `tests/test_ui_regress.py::test_the_base_capture_named_for_the_head_set_wins_over_a_newer_one`, `tests/test_ui_regress.py::test_a_local_base_branch_with_no_remote_ref_still_compares`
-- [ ] A changed screen whose head capture has no base capture is refused with the steps that take one from the base commit with the same data → `tests/test_ui_regress.py::test_a_head_with_no_base_capture_is_refused_with_the_base_steps`, `tests/test_ui_regress.py::test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base`
-- [ ] A base capture without view facts is refused with the steps to capture it again → `tests/test_ui_regress.py::test_a_base_capture_without_view_facts_is_refused`
-- [ ] A new screen needs no base capture → `tests/test_ui_regress.py::test_a_new_screen_needs_no_base_capture`, `tests/test_ui_regress.py::test_a_mock_surface_of_an_existing_route_still_needs_a_base_capture`
-- [ ] A cut that the approved mock shows passes; at a width that the mock does not cover it fails and names the mock's widths → `tests/test_ui_regress.py::test_a_cut_that_the_approved_mock_shows_passes`, `tests/test_ui_regress.py::test_a_cut_at_a_width_the_mock_does_not_cover_fails`, `tests/test_ui_regress.py::test_a_responsive_mock_covers_each_width_of_its_capture_set`, `tests/test_ui_regress.py::test_a_mock_of_another_route_does_not_pass_a_cut`, `tests/test_ui_regress.py::test_a_cut_that_the_mock_shows_does_not_hide_a_new_cover`
-- [ ] A new clip finding at the head is refused → `tests/test_ui_regress.py::test_a_new_clip_finding_at_the_head_is_refused`
-- [ ] Logic: the comparison makes no model call and reads no threshold → N/A — code reading of `.hooks/ui_view.py` and `.hooks/ui_regress.py`, recorded under Verification
-- [ ] Logic: focused tests, with no skip marker → N/A — the test files that name each changed file's path, listed with counts under Verification
-- [ ] Logic: the hooks do no more work on the base's paths → N/A — `hook_work.py --base origin/develop` output under Verification
-- [ ] Limits: page-script code in `.hooks/ui_view.py`, the comparison in `.hooks/ui_regress.py`, at most 3 new lines in `.hooks/ui_measure.py` → N/A — line counts under Verification
-- [ ] Real projects: merged UI changes compared, with the count and each new failure and its cause → N/A — sealed copies, counts under Verification
-- [ ] Plan: compact, with the delivery lines, one second reader and no rule text change → N/A — this file; the refusal text gives the base steps, so no skill text changes
-- [ ] Review: one first round and one closing round, with declines in the plan → N/A — `challenge --local` results under Verification
-- [ ] Delivery: rebase on origin/develop after the task owner says fix/capture-land merged, then the final checks, PR text and PR → N/A — delivery steps, results under Verification
+- [x] A two-pane screen whose taller composer cuts an image and its two buttons in the scrolling list fails and names the element, both boxes and the window, though develop's checks find nothing on it → `tests/test_ui_view_browser.py::test_a_taller_composer_that_cuts_the_image_and_its_buttons_fails`
+- [x] Content cut at the base passes → `tests/test_ui_view_browser.py::test_content_already_cut_at_the_base_passes`
+- [x] An element that moves but stays whole passes → `tests/test_ui_view_browser.py::test_an_element_that_moves_but_stays_whole_passes`
+- [x] A screen with no change passes, with no step past the comparison of its two records → `tests/test_ui_view_browser.py::test_a_screen_with_no_change_passes`
+- [x] A control that a new bar covers fails → `tests/test_ui_view_browser.py::test_a_control_that_a_new_bar_covers_fails`
+- [x] A centre outside the view is not called covered → `tests/test_ui_view_browser.py::test_a_centre_outside_the_view_is_not_called_covered`
+- [x] A button that a change pushes below the window fails and names the window → `tests/test_ui_view_browser.py::test_a_button_pushed_below_the_window_fails_and_names_the_window`
+- [x] A repeated label whose count changes is not paired → `tests/test_ui_view_browser.py::test_a_repeated_label_whose_count_changes_is_not_paired`
+- [x] An inline chart, and a fixed button inside a moved clipping panel, fail when the head cuts them → `tests/test_ui_view_browser.py::test_an_inline_chart_that_the_list_cuts_fails`, `tests/test_ui_view_browser.py::test_a_fixed_button_inside_a_moved_clipping_panel_fails`
+- [x] The local UI proof compares a changed screen's head capture with the base capture of the same route, width, window height and steps, and pairs elements by their measure key → `tests/test_ui_regress.py::test_a_worse_head_fails_the_local_ui_proof`, `tests/test_ui_regress.py::test_every_clean_capture_set_of_a_route_group_is_compared`, `tests/test_ui_regress.py::test_the_base_capture_named_for_the_head_set_wins_over_a_newer_one`, `tests/test_ui_regress.py::test_a_local_base_branch_with_no_remote_ref_still_compares`
+- [x] A changed screen whose head capture has no base capture is refused with the steps that take one from the base commit with the same data → `tests/test_ui_regress.py::test_a_head_with_no_base_capture_is_refused_with_the_base_steps`, `tests/test_ui_regress.py::test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base`
+- [x] A base capture without view facts is refused with the steps to capture it again → `tests/test_ui_regress.py::test_a_base_capture_without_view_facts_is_refused`
+- [x] A new screen needs no base capture → `tests/test_ui_regress.py::test_a_new_screen_needs_no_base_capture`, `tests/test_ui_regress.py::test_a_mock_surface_of_an_existing_route_still_needs_a_base_capture`
+- [x] A cut that the approved mock shows passes; at a width that the mock does not cover it fails and names the mock's widths → `tests/test_ui_regress.py::test_a_cut_that_the_approved_mock_shows_passes`, `tests/test_ui_regress.py::test_a_cut_at_a_width_the_mock_does_not_cover_fails`, `tests/test_ui_regress.py::test_a_responsive_mock_covers_each_width_of_its_capture_set`, `tests/test_ui_regress.py::test_a_mock_of_another_route_does_not_pass_a_cut`, `tests/test_ui_regress.py::test_a_cut_that_the_mock_shows_does_not_hide_a_new_cover`
+- [x] A new clip finding at the head is refused → `tests/test_ui_regress.py::test_a_new_clip_finding_at_the_head_is_refused`
+- [x] Logic: the comparison makes no model call and reads no threshold → N/A — code reading of `.hooks/ui_view.py` and `.hooks/ui_regress.py`, recorded under Verification
+- [x] Logic: focused tests, with no skip marker → N/A — the test files that name each changed file's path, listed with counts under Verification
+- [x] Logic: the hooks do no more work on the base's paths → N/A — `hook_work.py --base origin/develop` output under Verification
+- [x] Limits: page-script code in `.hooks/ui_view.py`, the comparison in `.hooks/ui_regress.py`, at most 3 new lines in `.hooks/ui_measure.py` → N/A — line counts under Verification
+- [x] Real projects: merged UI changes compared, with the count and each new failure and its cause → N/A — sealed copies, counts under Verification
+- [x] Plan: compact, with the delivery lines, one second reader and no rule text change → N/A — this file; the refusal text gives the base steps, so no skill text changes
+- [x] Review: one first round and one closing round, with declines in the plan → N/A — `challenge --local` results under Verification
+- [x] Delivery: rebase on origin/develop after the task owner says fix/capture-land merged, then the final checks, PR text and PR → N/A — delivery steps, results under Verification
 
 ## Baseline + execution
 
@@ -106,8 +106,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Red then green: on base code, 12 of the 15 first new tests failed (the 3 that passed are the new-screen and mock near misses and the clip refusal that develop already makes); all 15 pass on the branch. The Mock surface test failed on the first build and passes after the New-only skip. Review round 1: the 10 new or changed tests failed on the code of `4827d0eb8` and pass after the fix.
+Result: Passed
+Evidence: Red then green: on base code, 12 of the 15 first new tests failed (the 3 that passed are the new-screen and mock near misses and the clip refusal that develop already makes); all 15 pass on the branch. The Mock surface test failed on the first build and passes after the New-only skip. Review round 1: the 10 new or changed tests failed on the code of `4827d0eb8` and pass after the fix. The closing review, the Complete check and hook work run on this head; their results are in the PR text.
 Real projects: sealed clones (no remote) of 5 installed web projects. For 5 merged screen commits each, the parent and the commit were served with the project's own dev server and captured at 390, 768 and 1280 px with the head measure script; then each route and width was compared. One project serves error pages without its backend secrets, so it gave no pair. In the other 4, 120 pairs ran and 102 were compared (in one project the 2 oldest commits did not serve), and 77 of those had changed pictures. 3 commits gave lines, all window cuts, none a cut by a box: (1) a currency picker commit made a control 343 px wide at x 76 on a 390 px page, so the window cut it; no existing finding caught it, and the project fixed it 6 commits later in a commit named for that fault; true. (2) A hero card grew 52 px, so a small pill in a stat picture left the first screen at 768 px; true by the rule, low impact. (3) A full redesign moved the main buttons below the first screen at 390 and 768 px (9 lines); true by the rule; its plan says `Surface: Mock` for existing routes, which first skipped the comparison, so the rule now skips only New, and this intended redesign passes once its approved mock is a `browser measure` capture at each width that changes. So 2 merged changes would newly fail, both true by the rule, and 1 more needs its mock at each width. Recount after the rebase on develop `6e3f195a8`, whose measure key reads the first characters differently, with the final comparison and view script: 120 pairs ran and 90 were compared (a capture that timed out under machine load and 3 commits that did not serve left 30 out); the lines are the same true ones: the currency control (1) and the redesign (9); the hero commit did not serve this time, so its 1 line was not rechecked.
 Review: round 1 (`challenge --local` on `4827d0eb8`, 20 findings). Fixed with a failing test first: every clean capture set of a route group is compared; the base is the default branch point, with a refusal when it is unknown; the base capture named for the head set wins; the base steps keep the head's measure steps and its saved state, and say to rebase when the base's Hard Eng is older; a responsive mock covers each width of its capture set; the mock must show the same route; cut and cover are judged apart; the mock is read only when lines exist; a fixed or absolute element finds its clipping box through transform, filter, perspective, contain and will-change; an inline chart counts as a picture; this plan's real-project line names the new failures. Declined, one line each:
 - A prototype capture as the base: `capture_current` already refuses a dirty capture or one whose screen files changed.
@@ -121,6 +121,8 @@ Review: round 1 (`challenge --local` on `4827d0eb8`, 20 findings). Fixed with a 
 - A test that switches the checkout under an imported module: it is test-only and passes.
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
+
+Retro: (1) Mechanical, the types gate refused an untyped empty list and the complexity gate a function at 11 → the quick and static gates of HE Build, which caught both before any push; no new check. (2) Judgement, review round 1 found 11 reachable faults → each has a failing test first, such as `tests/test_ui_regress.py::test_every_clean_capture_set_of_a_route_group_is_compared`; the review method is unchanged. (3) Mechanical, a Mock surface plan skipped the comparison, found by the real-project run → `tests/test_ui_regress.py::test_a_mock_surface_of_an_existing_route_still_needs_a_base_capture`. (4) Outside cause, shard tests failed under an ad hoc test command without the coverage plugin → None — the project's own `uv run` passes them; the run used the wrong environment.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

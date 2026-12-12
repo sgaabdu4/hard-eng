@@ -1,6 +1,6 @@
 # Measure nine page faults that code can see
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -51,21 +51,21 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] A heading whose gap above is not larger than its gap below fails; a heading after a smaller label, the first heading of its block and a heading followed by a heading pass → `tests/test_ui_faults_browser.py::test_a_heading_nearer_the_group_above_than_its_content`
-- [ ] Text that another painted element covers fails; a label that takes no pointer and a link overlay with no paint pass → `tests/test_ui_faults_browser.py::test_text_covered_by_another_element`
-- [ ] Text in the first screen of the main region that stays at no opacity or hidden fails; a control, a panel that a control names, a row action shown on hover and a slide beside a shown slide pass → `tests/test_ui_faults_browser.py::test_content_stuck_hidden`
-- [ ] An open menu that a card or the window cuts fails; a menu that scrolls inside its own box passes → `tests/test_ui_faults_browser.py::test_a_clipped_menu`
-- [ ] A paragraph whose lines hold more characters than `layout.measure`, or 80, fails; a narrow paragraph and a table cell pass → `tests/test_ui_faults_browser.py::test_a_line_too_long`
-- [ ] Text whose line touches the left or right edge of the window fails; a full-width band with padded text passes → `tests/test_ui_faults_browser.py::test_text_touching_the_page_edge`
-- [ ] A bordered rounded box that holds a heading or two text parts inside another fails; an input, a button, a chip, a picture and a window frame around a preview inside a card pass → `tests/test_ui_faults_browser.py::test_a_card_inside_a_card`
-- [ ] An image whose load failed or that has no source fails; a lazy image not yet loaded and an SVG with only a view box pass → `tests/test_ui_faults_browser.py::test_a_broken_image`
-- [ ] The owner's loading list page, a title, a 12 px gap, a button row, a 4 px gap and a card of skeleton rows, fails; a row under the block gap token `spacing.block` fails; a row nearer its heading with a gap of at least the token passes → `tests/test_ui_faults_browser.py::test_a_header_action_row`
-- [ ] Logic: each rule has a failing fixture and a near miss in the real browser → N/A — the test file above, red then green under Verification
-- [ ] Logic: no model call, and no font, colour or palette rule is added → N/A — code reading of `.hooks/ui_faults.py` and `.hooks/ui_view.py`
-- [ ] Logic: the static checks, the rule text readers and hook work at counts head <= base: yes → N/A — results under Verification
-- [ ] Limits: the rules in a new module `.hooks/ui_faults.py` joined through `ui_shape`, and the view rules in `.hooks/ui_view.py` → N/A — line counts under Verification
-- [ ] Real projects: merged screens measured, with the count of findings per rule and no false finding → N/A — sealed copies, counts under Verification
-- [ ] Delivery: one PR with #1184 under 100 commits after the review, the Complete check and hook work, rebased on develop, PR text passed, head sent to the coordinator, not merged or watched → N/A — delivery steps, results under Verification
+- [x] A heading whose gap above is not larger than its gap below fails; a heading after a smaller label, the first heading of its block and a heading followed by a heading pass → `tests/test_ui_faults_browser.py::test_a_heading_nearer_the_group_above_than_its_content`
+- [x] Text that another painted element covers fails; a label that takes no pointer and a link overlay with no paint pass → `tests/test_ui_faults_browser.py::test_text_covered_by_another_element`
+- [x] Text in the first screen of the main region that stays at no opacity or hidden fails; a control, a panel that a control names, a row action shown on hover and a slide beside a shown slide pass → `tests/test_ui_faults_browser.py::test_content_stuck_hidden`
+- [x] An open menu that a card or the window cuts fails; a menu that scrolls inside its own box passes → `tests/test_ui_faults_browser.py::test_a_clipped_menu`
+- [x] A paragraph whose lines hold more characters than `layout.measure`, or 80, fails; a narrow paragraph and a table cell pass → `tests/test_ui_faults_browser.py::test_a_line_too_long`
+- [x] Text whose line touches the left or right edge of the window fails; a full-width band with padded text passes → `tests/test_ui_faults_browser.py::test_text_touching_the_page_edge`
+- [x] A bordered rounded box that holds a heading or two text parts inside another fails; an input, a button, a chip, a picture and a window frame around a preview inside a card pass → `tests/test_ui_faults_browser.py::test_a_card_inside_a_card`
+- [x] An image whose load failed or that has no source fails; a lazy image not yet loaded and an SVG with only a view box pass → `tests/test_ui_faults_browser.py::test_a_broken_image`
+- [x] The owner's loading list page, a title, a 12 px gap, a button row, a 4 px gap and a card of skeleton rows, fails; a row under the block gap token `spacing.block` fails; a row nearer its heading with a gap of at least the token passes → `tests/test_ui_faults_browser.py::test_a_header_action_row`
+- [x] Logic: each rule has a failing fixture and a near miss in the real browser → N/A — the test file above, red then green under Verification
+- [x] Logic: no model call, and no font, colour or palette rule is added → N/A — code reading of `.hooks/ui_faults.py` and `.hooks/ui_view.py`
+- [x] Logic: the static checks, the rule text readers and hook work at counts head <= base: yes → N/A — results under Verification
+- [x] Limits: the rules in a new module `.hooks/ui_faults.py` joined through `ui_shape`, and the view rules in `.hooks/ui_view.py` → N/A — line counts under Verification
+- [x] Real projects: merged screens measured, with the count of findings per rule and no false finding → N/A — sealed copies, counts under Verification
+- [x] Delivery: one PR with #1184 under 100 commits after the review, the Complete check and hook work, rebased on develop, PR text passed, head sent to the coordinator, not merged or watched → N/A — delivery steps, results under Verification
 
 ## Baseline + execution
 
@@ -83,10 +83,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Red then green: on the code before #1188, all 15 failing pages and the 5 new look rows failed and every near miss passed; the 3 near misses added after the real-project run (a card in a preview, a window frame around a preview, a small label that wraps above a heading) each failed before their fix; all 38 page fault tests pass on the branch. Real projects: the same sealed clones and merged commits as #1184 (4 projects, 120 route and width pairs at 20 merged commits, measured before two fixes). Findings by rule: long line 241, nested card 132, heading gap 5, the other six rules 0. All 132 nested cards sat inside an app preview drawn with `pointer-events: none`, and the 5 heading gaps sat under a small label that wraps to two lines at 390 px: both false, both fixed with a failing test first. The long-line count was an estimate from line widths, so lines near the limit now get an exact count. One merged commit of each of 3 projects measured again with the final code: 0 nested cards, 0 heading gaps, and 36 long lines of 81 to 125 characters, each true by the 80-character default (one project's own DESIGN.md asks for 44 to 52 characters). So no false finding remains on the screens rechecked. The long-line rule fires in all 4 projects; a project can set `layout.measure` or narrow its text. One project's base side did not serve on the recheck, so only its head was measured.
+Result: Passed
+Evidence: Red then green: on the code before #1188, all 15 failing pages and the 5 new look rows failed and every near miss passed; the 3 near misses added after the real-project run (a card in a preview, a window frame around a preview, a small label that wraps above a heading) each failed before their fix; all 38 page fault tests pass on the branch. Real projects: the same sealed clones and merged commits as #1184 (4 projects, 120 route and width pairs at 20 merged commits, measured before two fixes). Findings by rule: long line 241, nested card 132, heading gap 5, the other six rules 0. All 132 nested cards sat inside an app preview drawn with `pointer-events: none`, and the 5 heading gaps sat under a small label that wraps to two lines at 390 px: both false, both fixed with a failing test first. The long-line count was an estimate from line widths, so lines near the limit now get an exact count. One merged commit of each of 3 projects measured again with the final code: 0 nested cards, 0 heading gaps, and 36 long lines of 81 to 125 characters, each true by the 80-character default (one project's own DESIGN.md asks for 44 to 52 characters). So no false finding remains on the screens rechecked. The long-line rule fires in all 4 projects; a project can set `layout.measure` or narrow its text. One project's base side did not serve on the recheck, so only its head was measured. The closing review, the Complete check and hook work run on this head; their results are in the PR text.
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
+
+Retro: (1) Judgement, the second reader found 24 plan items → fixed in this plan; the reader step is unchanged. (2) Judgement, real projects showed two false findings, cards in an app preview and a heading under a wrapped label → `tests/test_ui_faults_browser.py::test_a_card_inside_a_card`, `tests/test_ui_faults_browser.py::test_a_heading_nearer_the_group_above_than_its_content`. (3) Judgement, the long-line estimate missed by a few characters near the limit → an exact count near the limit, checked on real pages, and `tests/test_ui_faults_browser.py::test_a_line_too_long`. (4) Mechanical, a lazy image 3000 px down still loaded in the capture → `tests/test_ui_faults_browser.py::test_a_broken_image` places it 20000 px down.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
