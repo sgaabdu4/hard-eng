@@ -1,6 +1,6 @@
 # Requirements
 
-Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID, a `Proof: check` rule without an enforcing source and a test that name it, a `Proof: guidance` rule without a skill or `AGENTS.md` link, and a definition sentence copied into other Markdown. In Hard Eng itself it also fails an `HE-` check rule without a `RULE_PROOFS` row (`.hooks/requirement_registry.py`: its check and a fixture that the check fails) and an `HE-` guidance rule without a `No check because:` line.
+Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID, a `Proof: check` rule without an enforcing source and a test that name it, a `Proof: guidance` rule without a skill or `AGENTS.md` link, and a definition sentence copied into other Markdown. In Hard Eng itself (a checkout with no source record), it also fails an `HE-` `Proof: check` rule with no row in `RULE_PROOFS` (`.hooks/requirement_registry.py`). Each row names its check and a fixture that the check fails. It fails an `HE-` `Proof: guidance` rule with no `No check because:` line.
 
 A project may add its own rules as `REQ-` IDs in `docs/requirements.md`, in the same format. An ID is a prefix and parts joined by hyphens; each part holds only capital letters and digits. An `HE-` ID has one or more parts, and a `REQ-` ID has two or more. A test names an ID in its name string (JavaScript, Dart) or the first line of its docstring (Python). Never reuse an ID; a retired entry keeps its heading and holds only `Status: Retired — use <ID>`.
 
@@ -54,7 +54,7 @@ Proof: check
 
 ## HE-LIVING-DOCS
 
-The full check fails a core doc for a dead link, a removed name, a missing package script or make target, or a starter README. It fails a project's own skill for a dead link, frontmatter that does not load or a size past the host limit. Fix the doc at the cause; there is no waiver.
+The full check fails a core doc for a dead link, a removed name, a missing package script or make target, or a starter README. It fails a project's own skill for a link to a missing file or heading, frontmatter that does not load, or a size where Codex cuts the file: 8,000 bytes for `SKILL.md`, 36,000 for other Markdown. Fix the doc at the cause; there is no waiver.
 
 - Lists = the lists live only in `.hooks/doc_checks.py`: `CORE_NAMES` holds the core doc names, `PLAN_FOLDERS` the plan folders at the repository root, `HISTORY_FOLDERS` the handover, decision record and changelog folders.
 - Dead link = the doc links a file the project lacks; links that this branch did not change count too. A listed file is one that Git tracks, or an untracked file that Git does not ignore. A link passes when it leads to:
@@ -69,8 +69,8 @@ The full check fails a core doc for a dead link, a removed name, a missing packa
 - `--new` = a new project drops the README that its starter wrote:
   - the repository held no README of its own: drop it only if it keeps starter lines;
   - the repository held a README of any extension: always drop it, and the project's own README stays.
-- Script = a backticked `npm`, `pnpm`, `bun` or `yarn run <name>` names a script of the nearest `package.json` at or above the doc, or of one below it; `yarn` and `bun` also run a dependency, and `bun` a script file. `make <target>` names a target of such a Makefile. No manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
-- Project skill = a skill folder below `.agents/skills`, `.claude/skills` or `.codex/skills` that the source record does not list as installed.
+- Script = a backticked `npm run <name>`, `pnpm run <name>`, `yarn run <name>` or `bun run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. A dependency name also passes for `yarn run` and `bun run`, and a script file for `bun run`. `make <target>` names a target of such a Makefile. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
+- Project skill = a skill folder below `.agents/skills`, `.claude/skills` or `.codex/skills` that the source record does not list as installed. With no source record, the checkout is Hard Eng itself and has no project skill.
 - Not read = no doc check reads a plan, an ADR, a changelog, a handover or a file in a dot-folder; the Copilot rule file and project skills are the exceptions.
 
 Proof: check
@@ -107,7 +107,7 @@ Proof: check
 
 Agent replies, reports, PR texts and other text for people use plain, simplified technical English: one idea per sentence, active voice and common words. Reports state changes, proof and gaps. Text for agents (skills, AGENTS.md, briefs) keeps the Writing Great Skills style.
 
-No check because: whether a word is plain depends on the reader; word lists flag needed names.
+No check because: whether a word is plain depends on the reader; a list of banned words also flags names that the text needs.
 
 Proof: guidance
 
@@ -197,7 +197,7 @@ Test data and staging data cause no real send through an account that a producti
 
 An agent that sends messages itself, not through unattended code, also stays under the send limit of the project and of the provider. Send a message to more than one person only through the project's own send path, never through a desktop or personal message app. A live row is a row in a deployed project that real users or other people use. Test records that your own run made in a test project are not live rows. Change more than one live row only with `python3 .hooks/hard-eng.py live-change`, in the [steps](integrations.md#live-rows). Never change live rows with a script that clicks through a screen.
 
-No check because: what starts code and which call reaches a person depend on the deploy and the provider.
+No check because: whether code runs unattended and which call reaches a person depend on the deploy and the provider.
 
 Proof: guidance
 
@@ -213,7 +213,7 @@ Proof: guidance
 
 Tests set up a costly thing once for the whole run and share it: a tool install, a browser download, a build, a container or a seeded database. A test function that needs its own copy has a name that says why, such as `test_each_run_starts_from_an_empty_database`.
 
-Hard Eng measures the disk space that the tests leave in their temporary folders. It does this on a tests gate whose command has the exact word `pytest`, such as `uv run pytest` or `python -m pytest`; a path such as `.venv/bin/pytest` is not measured. It reads no test names, and a container or a database outside the temporary folder is not measured. It adds `--basetemp` with a folder that the gate owns. A command that already names its own `--basetemp` folder keeps it, and that folder is not measured. After the tests pass, the gate measures its folder once. Each run of the gate, and each part of a gate split into parts, has its own folder and its own limit. Over 2048 MB, the gate fails and names up to 5 large folders. The list of names leaves out a folder when one child folder holds 90% or more of its size, so the list names the copy itself, not only its parents; the size of that folder still counts in the total. A tests gate may set a smaller limit with the whole number `temp_budget_mb` (1 to 2048): the gate then fails above that number of MB. Check refuses the key on any other gate. Other test runners are not measured.
+Hard Eng measures the disk space that the tests leave in their temporary folders. It does this on a tests gate whose command has the exact word `pytest`, such as `uv run pytest` or `python -m pytest`; a path such as `.venv/bin/pytest` is not measured. It reads no test names, and a container or a database outside the temporary folder is not measured. It adds `--basetemp` with a folder that the gate owns. A command that already names its own `--basetemp` folder keeps it, and that folder is not measured. After the tests pass, the gate measures its folder once. Each run of the gate, and each part of a gate split into parts, has its own folder and its own limit. Over 2048 MB, the gate fails and names up to 5 large folders. The list of names leaves out a folder when one child folder holds 90% or more of its size, so the list names the copy itself, not only its parents; the size of that folder still counts in the total. A tests gate may set a smaller limit with the whole number `temp_budget_mb` (1 to 2048): the gate then fails above that number of MB. Check refuses the key on any other gate. Other test runners are not measured. [Cleanup](../../he-ship/references/cleanup.md) removes old run folders.
 Proof: check
 
 ## HE-ENV-CONFIG
