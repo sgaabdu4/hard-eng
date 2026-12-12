@@ -20,7 +20,7 @@ KEYWORD_NAME = re.compile(
     r"\b(?:def|class|function|fn|struct|enum|trait|interface|mixin|extension)\s+(\w+)"
 )
 BINDING_WORDS = ("const", "let", "var", "final", "type")
-DEFINED_LETTERS = frozenset("acdfp")
+DEFINED_LETTERS = frozenset("@acdfiops")
 CALL_WORDS = {
     "D": ("Deno.test",),
     "d": ("describe",),
@@ -29,6 +29,18 @@ CALL_WORDS = {
     "t": ("test", "testWidgets"),
 }
 START_LETTERS = DEFINED_LETTERS | set(CALL_WORDS) | {"G"}
+TYPE_MODIFIERS = frozenset(
+    {
+        "final",
+        "public",
+        "private",
+        "internal",
+        "fileprivate",
+        "open",
+        "abstract",
+        "sealed",
+    }
+)
 SWIFT_MODIFIERS = frozenset({"private", "fileprivate", "internal", "public", "static"})
 TYPE_WORDS = frozenset({"void", "int", "bool", "double", "num", "dynamic"})
 HELPER_WORDS = (
@@ -381,11 +393,24 @@ def pub_end(text: str) -> int:
     return space_end(text, 3) if text[3:4].isspace() else 0
 
 
+def type_start(text: str) -> int | None:
+    at = 0
+    while text[at : at + 1] == "@":
+        end = word_end(text, at + 1)
+        if end > at + 1 and text[end : end + 1] == "(":
+            end = text.find(")", end) + 1 or at
+        if end == at + 1 or not text[end : end + 1].isspace():
+            return None
+        at = space_end(text, end)
+    while (after := after_word(text, at, TYPE_MODIFIERS)) is not None:
+        at = after
+    return after_word(text, at, ("class", "struct"))
+
+
 def defined_start(text: str) -> tuple[str, int] | None:
-    if text[0] == "c" or text.startswith("final "):
-        at = 0 if text[0] == "c" else space_end(text, 6)
-        if text.startswith("class", at) and text[at + 5 : at + 6].isspace():
-            return "class", at + 6
+    if (at := type_start(text)) is not None:
+        return "class", at
+    if text[0] in "@cios":
         return None
     public = text.startswith("pub")
     at = pub_end(text) if public else 0
