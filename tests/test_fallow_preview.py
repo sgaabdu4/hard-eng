@@ -1,25 +1,32 @@
 """#1048: a Fallow gate that the failed tests block still shows its coverage-free findings, and stays blocked."""
 
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import gate_schedule
 import pytest
+from conftest import gate
 from gate_config import Gate, Group
 from project_files import KEPT, keeping
+from test_gate_speed import packages
+from tool_setup import TOOL_VERSIONS
 
 FALLOW: Gate = {
     "name": "fallow",
     "role": "dead-code-duplicates",
     "command": [
         "bunx",
-        "fallow",
+        f"fallow@{TOOL_VERSIONS['fallow']}",
         "--coverage",
         "coverage/lcov.info",
-        "--format",
-        "json",
+        "--only",
+        "dead-code,dupes,health",
+        "--fail-on-issues",
     ],
     "report": {"type": "fallow", "path": "coverage/fallow.json"},
 }
+FINDING = "src/main.ts:3 unused export: helper"
 
 
 def blocked_run(root: Path, gate: Gate) -> tuple[bool, list[tuple[Gate, bool]]]:
@@ -61,3 +68,39 @@ def test_a_coverage_reader_that_needs_coverage_gets_no_preview(
     blocked, seen = blocked_run(tmp_path, decimate)
     assert blocked is True and seen == []
     assert "preview" not in capsys.readouterr().out
+
+
+def test_a_full_check_prints_the_preview_findings_and_fails_only_on_the_tests(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    real = runner.prepare_command
+
+    def prepare(group: Group, gate: Gate, *arguments: object) -> list[str]:
+        if gate["name"] == "fallow-preview":
+            return [sys.executable, "-c", f"print({FINDING!r});raise SystemExit(1)"]
+        return real(group, gate, *arguments)
+
+    monkeypatch.setattr(runner, "prepare_command", prepare)
+    monkeypatch.setattr(runner, "judge_settings", lambda *_arguments: None)
+    monkeypatch.setattr(runner, "provision_tools", lambda *_arguments: None)
+    tests = gate(
+        "tests",
+        "raise SystemExit(1)",
+        role="tests",
+        report={
+            "type": "python-tests",
+            "tests": "coverage/junit.xml",
+            "coverage": "coverage/coverage.json",
+        },
+    )
+    packages(
+        tmp_path,
+        monkeypatch,
+        {"path": "web", "depends_on": [], "checks": [tests, FALLOW]},
+    )
+    assert runner.check() == 1
+    assert FINDING in capsys.readouterr().out
+    assert set(runner.FAILED_GATES) == {"web/tests"}
