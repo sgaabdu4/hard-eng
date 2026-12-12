@@ -470,6 +470,7 @@ def ui_findings_whole(
     )
     from ui_loading import loading_findings
     from ui_lost_utility import lost_utility_whole
+    from ui_shell import shell_findings
 
     index_layers = read_index_layers(owned.get("UI-LIBRARY.md", ""))
     return (
@@ -505,6 +506,7 @@ def ui_findings_whole(
             library,
         )
         + loading_findings(texts, judged, ui_paths)
+        + shell_findings(owned)
     )
 
 
