@@ -118,16 +118,18 @@ Review declined: .hooks/ui_view.py:43 a clip-path inset cuts an element that the
 Review declined: .hooks/ui_view.py:43 the 1 px cut tolerance hides a 1 px cut :: it absorbs sub-pixel noise and is the same at both sides
 Review declined: .hooks/ui_view.py:45 the centre of an inline element comes from its first line box :: the box centre can fall between lines
 Review declined: .hooks/ui_view.py:49 an overlay with pointer-events none is not a cover :: owner rule 2 (b) defines cover by elementFromPoint
-Review declined: .hooks/ui_view.py:69 the `view_script` wrapper returns a constant :: the taking-files test sees a module only through a called function
+Review declined: .hooks/ui_view.py:73 the `view_script` wrapper returns a constant :: the taking-files test sees a module only through a called function
 Review declined: tests/test_capture_freshness.py:668 the test switches the checkout under an imported module :: it is test-only and passes
-Review: round 2 (`challenge --local` on `5fdca8ab3`, 23 findings, 13 for #1184). Fixed with a failing test first: the comparison takes its base point from the caller's base, as the unchanged-screen check does, and the printed base steps quote the capture name and page. Removed: `RouteGroup.shown`, which had one caller.
+Review: round 2 (`challenge --local` on `5fdca8ab3`, 23 findings, 13 for #1184). Fixed with a failing test first: the printed base steps quote the capture name and page. Removed: `RouteGroup.shown`, which had one caller. Its base fix took the caller's base, which round 3 showed is the old pushed tip on a second push, so round 3 replaced it.
 Review declined: .hooks/ui_regress.py:183 the base recovery loops when the base branch carries an older Hard Eng :: a Hard Eng update lands on the base branch through its own update PR before feature work, so a rebased branch's base carries the same measurer
-Review declined: .hooks/ui_needs.py:228 compare only proof captures and require one for every changed screen :: one look capture per route group is develop's coverage design; every clean capture set of a changed group is compared on purpose, and a missing base gets the base steps
+Review declined: .hooks/ui_needs.py:229 compare only proof captures and require one for every changed screen :: one look capture per route group is develop's coverage design; every clean capture set of a changed group is compared on purpose, and a missing base gets the base steps
 Review declined: .hooks/ui_regress.py:121 a capture after scrolling pairs with an unscrolled capture :: proof captures come from `browser capture` and `look prepare`, which load the page fresh; a scrolled `browser measure` capture can only cause a refusal, which a fresh capture clears
 Review declined: .hooks/ui_regress.py:145 one approved image can approve another capture set with the same image :: it needs two mock capture sets with a byte-identical approved image; no real run had two
 Review declined: .hooks/ui_regress.py:136 the first plan's mock shadows another plan's mock :: it needs two active plans with approved mocks of one route
 Review declined: .hooks/ui_regress.py:218 mock approval moves between states of one route :: a mock is a capture of a prototype page with no app steps, so matching steps would let no stepped state pass by its mock
 Review declined: .hooks/ui_view.py:35 a control moved wholly past the left edge leaves the comparison :: the shared visibility filter in ui_measure.py drops it, ui_measure.py is at the 1,000-line limit, and an element that leaves the page reads as a removal
+Review: round 3, the closing round (`challenge --local` on `0efd4ea8d`, 12 findings, 2 for #1184). Fixed with a failing test first: the comparison takes the merge base with the base branch, with the local-branch fallback, so a second push and a check with no base still compare with the branch point.
+Review declined: .hooks/ui_needs.py:243 the comparison can use an older base than a push resolved from the remote :: it reads the same merge base as the unchanged-screen check, and the push steps fetch the base branch first
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
 
