@@ -208,8 +208,8 @@ def pinned_packs(command: list[str]) -> list[str]:
             rules = [rule for rule in built[value] if rule["id"] not in excluded]
             text = json.dumps({"rules": rules})
             name = hashlib.sha256(text.encode()).hexdigest()[:16] + ".yaml"
-            path = str(written(folder / name, text))
-            result += [flag, path] if rules and path not in result else []
+            if rules and (path := str(written(folder / name, text))) not in result:
+                result += [flag, path]
             index += 2
         elif flag == "--exclude-rule" and value in excluded:
             index += 2
