@@ -67,7 +67,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: `tests/test_look_reach_browser.py`, `tests/test_look_reach.py` and `tests/test_look_decision_placement.py` 34 passed; `tests/test_look_decision_reach.py`, `tests/test_ui_quality.py`, `tests/test_ui_shape_browser.py` and `tests/test_ui_text_rows.py` 98 passed; hook work against main on cite-or-die: pre-push, session and guard "counts head <= base: yes", stop found nothing to check; ruff, ruff format and pyrefly clean on the changed files; Complete against main passed every gate it ran, and CI runs tests, performance and security
+Evidence: `tests/test_look_reach_browser.py`, `tests/test_look_reach.py` and `tests/test_look_decision_placement.py` 34 passed; `tests/test_look_decision_reach.py`, `tests/test_ui_quality.py`, `tests/test_ui_shape_browser.py` and `tests/test_ui_text_rows.py` 98 passed before the review fixes; after the rebase onto main 5623dc7, the reach set 34 passed at the final code; hook work against main 5623dc7 on cite-or-die at c13fb09: pre-push, session and guard "counts head <= base: yes" and CPU inside the control band, stop found nothing to check; the later commits change only the measure script text and tests; Semgrep `performance.yaml` 0 findings on `.hooks/ui_measure.py`; ruff, ruff format and pyrefly clean on the changed files; Complete against main passed every gate it ran, and CI runs tests, performance and security
 E2E: N/A — page measure; the tests run the real measure in a real browser.
 Real service: N/A — the measure reads a local page and calls no service.
 AI calls: N/A — no AI or paid-media call.
