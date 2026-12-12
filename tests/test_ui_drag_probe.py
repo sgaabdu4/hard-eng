@@ -249,8 +249,9 @@ def run_drag(
         frames = plain_step(tmp_path, name, "eval", "String('__heDrag' in window)")
     finally:
         plain_step(tmp_path, name, "close")
-    found = json.loads((tmp_path / ".hard-eng/browser/photos-drag.json").read_text())
-    return code, found["faults"], frames
+    record = tmp_path / ".hard-eng/browser/photos-drag.json"
+    found = json.loads(record.read_text())["faults"] if record.is_file() else []
+    return code, found, frames
 
 
 @pytest.mark.parametrize(
@@ -295,26 +296,6 @@ def test_a_drop_target_off_screen_or_at_its_edge_is_refused(
     capsys: pytest.CaptureFixture[str],
     target: str,
 ) -> None:
-    page(tmp_path, "drag.html", GOOD)
-    name = session()
-    plain_step(tmp_path, name, "set", "viewport", "390", "900")
-    try:
-        plain_step(tmp_path, name, "open", f"{site}/drag.html")
-        code = browser.browser_command(
-            tmp_path,
-            [
-                "drag",
-                "--session",
-                name,
-                "--name",
-                "far",
-                "--item",
-                "#i3",
-                "--to",
-                target,
-            ],
-        )
-    finally:
-        plain_step(tmp_path, name, "close")
-    assert code == 1
+    code, found, _ = run_drag(tmp_path, site, browser, GOOD, "--to", target)
+    assert (code, found) == (1, [])
     assert f"{target} is off screen or at its edge" in capsys.readouterr().err
