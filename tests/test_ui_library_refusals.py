@@ -225,7 +225,7 @@ def test_the_written_index_passes_the_shipped_markdown_formatter(
 
     web = "export function {0}() {{ return null }}\n"
     variants = "type Props = {{ variant: 'primary' | 'ghost' }}\nexport function Button(props: Props) {{ return null }}\n"
-    cases = {
+    cases: dict[str, tuple[dict[str, str], list[str]]] = {
         "four layers": (
             {
                 f"src/ui/{folder}/{part}.tsx": web.format(part)
