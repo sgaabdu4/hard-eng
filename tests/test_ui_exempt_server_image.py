@@ -143,3 +143,74 @@ def test_a_screen_file_beside_them_is_still_judged(tmp_path: Path) -> None:
     with pytest.raises(ValueError) as error:
         validate_whole_project(root)
     assert "app/page.tsx:1: a screen sets a style prop" in str(error.value)
+
+
+TOKENS = {"app/tokens.css": ":root {\n  --ink: #111111;\n  --space-none: 0px;\n}\n"}
+CARD = "components/metadata/shareCard.tsx"
+CARD_TEXT = "export const ShareCard = () => <div style={{ display: 'flex', color: '#111111' }}>Hi</div>;\n"
+
+
+def image_route(module: str) -> dict[str, str]:
+    return {
+        "app/opengraph-image.tsx": (
+            'import { ImageResponse } from "next/og";\n'
+            f'import {{ ShareCard }} from "{module}";\n'
+            "export default function Image() { return new ImageResponse(<ShareCard />); }\n"
+        )
+    }
+
+
+def test_a_card_that_only_image_code_imports_is_image_code(tmp_path: Path) -> None:
+    files = (
+        TOKENS
+        | image_route("../components/metadata/shareCard")
+        | {
+            CARD: CARD_TEXT,
+            "components/metadata/shareCard.test.tsx": (
+                'import { ShareCard } from "./shareCard";\n'
+                "test('card', () => expect(ShareCard).toBeTruthy());\n"
+            ),
+        }
+    )
+    assert screen_findings(project(tmp_path, files), CARD) == []
+
+
+CARD_STAYS_JUDGED = {
+    "a-screen-also-imports-it": image_route("../components/metadata/shareCard")
+    | {
+        "app/page.tsx": (
+            'import { ShareCard } from "../components/metadata/shareCard";\n'
+            "export default () => <ShareCard />;\n"
+        )
+    },
+    "two-imports-away": image_route("../components/metadata/frame")
+    | {
+        "components/metadata/frame.tsx": (
+            'import { ShareCard } from "./shareCard";\n'
+            "export const Frame = () => <ShareCard />;\n"
+        )
+    },
+    "behind-a-path-alias": image_route("@/components/metadata/shareCard"),
+}
+
+
+@pytest.mark.parametrize("files", CARD_STAYS_JUDGED.values(), ids=CARD_STAYS_JUDGED)
+def test_a_card_that_a_screen_imports_is_still_judged(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    root = project(tmp_path, TOKENS | files | {CARD: CARD_TEXT})
+    assert any("sets a style prop" in line for line in screen_findings(root, CARD))
+
+
+def test_server_and_image_code_keep_token_values_only(tmp_path: Path) -> None:
+    files = TOKENS | {
+        "app/api/notify/route.ts": "export const POST = () => new Response('<td style=\"padding:0px;color:#111111\">Hi</td>');\n",
+        "app/api/mail/route.ts": "export const POST = () => new Response('<td style=\"color:#123456\">Hi</td>');\n",
+    }
+    root = project(tmp_path, files)
+    assert screen_findings(root, "app/api/notify/route.ts") == []
+    assert [
+        line.strip() for line in screen_findings(root, "app/api/mail/route.ts")
+    ] == [
+        "app/api/mail/route.ts:1: a colour typed in the file (#123456). Use a token of the design source (a custom property or a theme colour). A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first"
+    ]
