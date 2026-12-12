@@ -19,11 +19,9 @@ from project_files import GIT_LISTING, instruction_lint
 from source_scan import (
     JAVASCRIPT,
     SLASH,
-    code_without_comments,
     comment_spans,
     literal_free_lines,
     string_end,
-    without_literals,
 )
 from workflow_blocking import hard_eng_workflow, workflow_hits
 
@@ -259,10 +257,6 @@ RUST_OFF = (
     r"#\s*!?\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*ignore\b"
     r"|\brustfmt\s*::\s*skip\b"
 )
-RUST_CFG_ATTR = (
-    r"#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\b(?:(?:allow|expect)\s*\(|ignore\b)"
-    r"|#\s*!?\s*\[\s*cfg(?:_attr)?\s*\([^\]]*?\bnot\s*\(\s*clippy\s*\)"
-)
 TEST_OFF = {
     ".dart": r"\b(skip|solo):(?=\s*(?!false\b)\S)",
     **dict.fromkeys(JAVASCRIPT, r"\bskip:\s*(true\b|['\"`])|\bonly:\s*true\b"),
@@ -371,11 +365,9 @@ def marks_in_file(
 
 
 def switch_off_pattern(name: str) -> re.Pattern[str] | None:
-    suffix = Path(name).suffix
-    if suffix in {".swift", ".xcscheme", ".xctestplan"}:
-        return re.compile(SWIFT_OFF)
-    found = {**dict.fromkeys(JAVASCRIPT, SCRIPT_OFF), ".py": PYTHON_OFF}
-    found = {**found, ".dart": DART_OFF, ".rs": RUST_OFF}.get(suffix)
+    forms = {**dict.fromkeys(JAVASCRIPT, SCRIPT_OFF), ".py": PYTHON_OFF}
+    forms |= dict.fromkeys((".swift", ".xcscheme", ".xctestplan"), SWIFT_OFF)
+    found = {**forms, ".dart": DART_OFF, ".rs": RUST_OFF}.get(Path(name).suffix)
     return re.compile(found) if found else None
 
 
@@ -395,9 +387,11 @@ def pattern_switch_offs(
 
     raw = RAW_OFF.get(Path(name).suffix)
     code = literal_free_lines(root, name)
-    wrapped = (
-        rust_cfg_attr_hits(root, name, lines, verb) if name.endswith(".rs") else []
-    )
+    wrapped: list[str] = []
+    if name.endswith(".rs"):
+        from rust_settings import rust_cfg_attr_hits
+
+        wrapped = rust_cfg_attr_hits(root, name, lines, verb)
     found = []
 
     def masked(number: int, text: str) -> re.Match[str] | None:
@@ -410,27 +404,6 @@ def pattern_switch_offs(
     from deno_test_guards import dedup_switch_offs as dedup
 
     return found + wrapped + dedup(found, marks_in_file(root, name, lines, verb))
-
-
-def rust_cfg_attr_hits(
-    root: Path, name: str, lines: list[tuple[int, str]], verb: str
-) -> list[str]:
-    """A `cfg_attr` that allows or ignores, or a `cfg` or `cfg_attr` that holds `not(clippy)`, read as Rust reads it: across lines, outside comments and strings."""
-    try:
-        raw = (root / name).read_text(errors="replace")
-    except OSError:
-        return []
-    if "cfg" not in raw:
-        return []
-    masked = without_literals(name, code_without_comments(raw, ".rs"))
-    wanted = {number for number, _ in lines}
-    found = []
-    for hit in re.finditer(RUST_CFG_ATTR, masked):
-        first = masked.count("\n", 0, hit.start()) + 1
-        last = first + hit[0].count("\n")
-        if wanted.intersection(range(first, last + 1)):
-            found.append(f"{name}:{first} {verb} {' '.join(hit[0].split())!r}")
-    return found
 
 
 SWITCH_OFF_HEADER = (
