@@ -752,3 +752,27 @@ def test_two_rust_tests_in_the_fixed_file_are_not_each_others_fix(
     write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests + "}\n")
     commit(repository, "fix")
     order_problem(repository, base)
+
+
+def test_a_test_in_another_file_does_not_hide_an_earlier_fix(
+    repository: Path,
+) -> None:
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    write(repository, "src/fee.rs", "pub const FEE: u32 = 0;\n")
+    base = commit(repository, "the crate")
+    rows = (
+        "- [ ] Regression: tax → `src/lib.rs` → `src/lib.rs::test_tax`\n"
+        "- [ ] Regression: fee → `src/fee.rs` → `tests/fee.rs::test_fee`"
+    )
+    write(repository, PLAN, fix_plan(rows))
+    commit(repository, "plan first")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n")
+    write(repository, "tests/fee.rs", "#[test]\nfn test_fee() {}\n")
+    commit(repository, "tax fix with the fee test")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_tax() {}\n}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests)
+    commit(repository, "tax test after its fix")
+    write(repository, "src/fee.rs", "pub const FEE: u32 = 1;\n")
+    commit(repository, "fee fix")
+    with pytest.raises(ValueError, match="regression first — `src/lib.rs::test_tax`"):
+        order_problem(repository, base)
