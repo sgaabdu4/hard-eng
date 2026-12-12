@@ -224,7 +224,9 @@ def branch_plans(root: Path) -> list[Path]:
     point = default_branch_point(root)
     if point is None:
         return []
-    names = git(root, "diff", "--name-only", "--diff-filter=AM", point, "HEAD")
+    names = git(
+        root, "diff", "--name-only", "--no-renames", "--diff-filter=AM", point, "HEAD"
+    )
     return [root / name for name in names.splitlines() if is_plan_path(Path(name))]
 
 
