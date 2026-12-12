@@ -606,6 +606,25 @@ def test_a_debt_change_to_a_shared_gate_line_runs_the_shared_group(
     assert [group["path"] for group in selected[:-1]] == ([] if root == "a" else ["."])
 
 
+DEBT_INSTALL: Gate = {"name": "install", "role": "lockfiles", "command": ["x"]}
+
+
+@pytest.mark.parametrize("shared_line", [True, False])
+def test_shared_checks_with_no_package_selected_run_each_package_install(
+    repository: Path, shared_line: bool
+) -> None:
+    groups: list[Group] = [
+        {"path": "a", "checks": [DEBT_INSTALL, DEBT_LEGACY], "depends_on": []},
+        {"path": "b", "checks": [DEBT_LEGACY], "depends_on": []},
+        DEBT_SHARED,
+    ]
+    same = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
+    debt_change(repository, {"b/lint": {"b.py:N bad": 1}} if shared_line else same)
+    install: Group = {"path": "a", "checks": [DEBT_INSTALL], "depends_on": []}
+    expected = [install, DEBT_SHARED] if shared_line else [SECRET_SCAN]
+    assert affected_groups(repository, groups, "HEAD") == expected
+
+
 @pytest.mark.parametrize(
     "other,expected",
     [("b/x.py", ["b", "."]), ("README.md", ["."]), ("a/x.py", ["a", "."])],
