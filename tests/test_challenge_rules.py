@@ -326,6 +326,7 @@ def test_the_cut_note_names_each_file_the_diff_cuts_or_leaves_out(
     (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
     (branch / "later.py").write_text("later = 1\n")
     git(branch, "config", "diff.noprefix", "true")
+    git(branch, "config", "color.ui", "always")
     prompt = prompt_sent(branch, tmp_path, monkeypatch)
     note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
     assert note.endswith(": huge.py, later.py]")

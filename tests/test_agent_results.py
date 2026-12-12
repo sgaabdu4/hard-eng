@@ -15,7 +15,7 @@ from agent_checks import CASES, Outcome, main
 from agent_clients import Agent, Client, Ready
 from challenge import common_dir, delay_path, program_identity
 from conftest import SOURCE, commit, fake_cli, init
-from models import role_config
+from models import role_config, trusted_base_ref
 
 RULE = ".agents/skills/he/references/rule.md"
 LONG = [f"Rule {n}: " + "a reader must see this whole rule line " * 3 for n in range(4)]
@@ -87,6 +87,7 @@ def test_a_run_fails_a_read_file_that_no_tool_result_returned(tmp_path: Path) ->
     )
     assert (missed.status, missed.reasons) == ("fail", [f"never read {SKILL}"])
     text = (SOURCE / SKILL).read_text()
+    options.read = [".claude/skills/he/SKILL.md"]
     seen = agent_checks.execute(
         case._replace(judge=lambda _: []),
         client(returned(SKILL, text)),
@@ -98,7 +99,7 @@ def test_a_run_fails_a_read_file_that_no_tool_result_returned(tmp_path: Path) ->
 
 @pytest.mark.parametrize(
     ("kind", "age", "blocked"),
-    [("quota", 60.0, True), ("quota", 3600.0, False), ("connection", 600.0, False)],
+    [("quota", 60.0, True), ("quota", 3600.0, False), ("timeout", 60.0, False)],
 )
 def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
     tmp_path: Path,
@@ -117,7 +118,9 @@ def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
         "kind": kind,
         "time": time.time() - age,
         "program": program_identity("codex"),
-        "profile": dict(role_config("codex", "reasoning", root)),
+        "profile": dict(
+            role_config("codex", "reasoning", root, trusted_ref=trusted_base_ref(root))
+        ),
     }
     path.write_text(json.dumps({"codex": held}))
     found = agent_results.quota_blocker(root, "codex")
