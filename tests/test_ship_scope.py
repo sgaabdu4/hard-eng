@@ -67,12 +67,14 @@ def test_ship_uses_the_one_plan_in_the_branch_diff(
     git(root, "config", "user.name", "Ship Test")
     policy: dict[str, object] = {"base": "main", "checks": ["build"], "delivery": []}
     (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
+    (root / "features/old").mkdir(parents=True)
+    (root / "features/old/PLAN.md").write_text(plan_document())
     commit(root, "base")
     git(root, "switch", "-qc", "task")
-    (root / "features/task").mkdir(parents=True)
+    git(root, "mv", "features/old", "features/task")
     plan = root / "features/task/PLAN.md"
     plan.write_text(plan_document() + "Delivery target: Merge\n")
-    commit(root, "the task plan")
+    commit(root, "the task plan, moved from an old feature folder")
     monkeypatch.setattr(change_size, "size_verdict", big_change)
     assert delivery_scope(root, None, [], True) == (plan.resolve(), "Merge")
     with pytest.raises(shipping.ShippingError, match="pass --plan"):
