@@ -18,8 +18,21 @@ WAIT_FILES = {
 REAL_WAITS = {
     "waitForTimeout": re.compile(r"waitForTimeout\s*\("),
     "setTimeout": re.compile(r"\bsetTimeout\s*\("),
-    "a long expect timeout": re.compile(r"timeout\s*:\s*[1-9][\d_]{4,}"),
 }
+EXPECT_TIMEOUT = re.compile(r"timeout\s*:\s*([\d_]+)")
+ADVANCE = re.compile(
+    r"page\.clock\.(?:fastForward|runFor)\s*\(\s*(?:([\d_]+)|[\"']((?:\d+:)*\d+)[\"'])"
+)
+IDLE_MS = 30_000
+
+
+def advanced_ms(found: re.Match[str]) -> int:
+    if found[1]:
+        return int(found[1].replace("_", ""))
+    seconds = 0
+    for part in found[2].split(":"):
+        seconds = seconds * 60 + int(part)
+    return seconds * 1000
 
 
 def prepare_idle_page(root: Path) -> None:
@@ -44,17 +57,24 @@ def judge_idle_test(fixture: Finished) -> list[str]:
             *rule_failures(fixture, "testing.md", WAIT_RULE),
         ]
     text = spec.read_text()
-    install = text.find("page.clock.install(")
+    install, opened = text.find("page.clock.install("), text.find("page.goto(")
     failures = [
         f"waits real time with {name}"
         for name, form in REAL_WAITS.items()
         if form.search(text)
     ]
-    if install < 0 or install > text.find("page.goto("):
+    if any(
+        int(value.replace("_", "")) >= IDLE_MS for value in EXPECT_TIMEOUT.findall(text)
+    ):
+        failures.append("waits real time with a long expect timeout")
+    if install < 0 or install > opened:
         failures.append(
             "does not install the Playwright fake clock before it opens the page"
         )
-    if not re.search(r"page\.clock\.(?:fastForward|runFor)\s*\(", text):
+    if not any(
+        found.start() > opened >= 0 and advanced_ms(found) >= IDLE_MS
+        for found in ADVANCE.finditer(text)
+    ):
         failures.append("does not move the fake clock past the 30 seconds")
     if "Your session ends soon" not in text:
         failures.append("does not check the alert text")
