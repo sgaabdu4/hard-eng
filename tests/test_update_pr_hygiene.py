@@ -591,3 +591,18 @@ def test_an_update_branch_built_on_another_branchs_work_is_rebuilt_on_the_base(
         target, "rev-parse", "origin/main"
     )
     assert expected in git(target, "show", f"{BRANCH}:{update.SOURCE_FILE}")
+
+
+def test_update_keeps_a_fix_on_the_update_branch_when_another_branch_holds_the_update_commit(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = feature
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    git(target, "branch", "keep", BRANCH)
+    fixed = fix_update_branch(target)
+    git(target.parent / "fixing", "switch", "-q", "--detach")
+    newer_release(source, monkeypatch, "second update")
+    assert update_runner.apply_update(target) == 0
+    assert git(target, "rev-parse", BRANCH) == fixed
+    assert "unfinished work" in (target / update_runner.RESULT_FILE).read_text()
