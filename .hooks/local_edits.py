@@ -7,6 +7,40 @@ SHOWN_LINES = 40
 CONFLICT_HEADING = "has local edits on the same lines as this update."
 
 
+def differs(root: Path, name: str, installed: set[str]) -> ValueError:
+    """The refusal of an update over an installed file the project changed: the base it was built from, the last project commit that changed the file and the step that restores it."""
+    import json
+
+    from gate_config import SOURCE_FILE
+
+    try:
+        base = str(
+            json.loads((root / "hard-eng.gates.json").read_text())["shipping"]["base"]
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        base = "the base branch"
+    text = f"{name} already differs; ask before replacing it. The update is built from {base}"
+
+    def git_words(*args: str) -> list[str]:
+        done = subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, text=True, check=False
+        )
+        return done.stdout.split()
+
+    found = git_words("log", "-1", "--format=%h", "HEAD", "--", name)[:1]
+    files = git_words("show", "--format=", "--name-only", *found) if found else []
+    if found and SOURCE_FILE not in files:
+        step = (
+            f"git revert {found[0]}"
+            if set(files) <= installed
+            else f"git checkout {found[0]}^ -- {name}"
+        )
+        text += f"; its commit {found[0]} changed it last. Restore the file through a PR on {base}: `{step}`"
+    return ValueError(
+        f"{text}. To change a Hard Eng file, report the fault to Hard Eng instead of editing the installed file."
+    )
+
+
 def conflict_blocks(merged: str) -> str:
     """The conflict blocks of a merge, local lines first, cut after a fixed number of lines."""
     shown: list[str] = []
