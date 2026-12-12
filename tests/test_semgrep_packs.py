@@ -157,3 +157,13 @@ def test_the_store_key_of_a_pinned_pack_reads_no_network(
     first = gate_cache.rule_material(arguments, tmp_path, "1.187.0")
     assert first == gate_cache.rule_material(arguments, tmp_path, "1.187.0")
     assert first[1] == {}
+
+
+def test_setup_installs_the_pin_file_with_each_template_pack() -> None:
+    """The pin file sits beside Hard Eng's Semgrep rules, which setup copies into each project."""
+    from conftest import SOURCE
+    from update import scaffold_files
+
+    assert semgrep_packs.PINS.relative_to(SOURCE).as_posix() in scaffold_files(SOURCE)
+    packs = semgrep_packs.pins()["packs"]
+    assert {"p/python", "p/javascript", "p/typescript", "p/react"} <= set(packs)
