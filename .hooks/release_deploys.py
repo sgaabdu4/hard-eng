@@ -236,7 +236,10 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
         for w in ways
         if w in reach
         or w.startswith("a push")
-        and any(r == ANY or overlaps(branch(w), branch(r)) for r in reach)
+        and any(
+            r == ANY or r.startswith("a push to") and overlaps(branch(w), branch(r))
+            for r in reach
+        )
     ]
 
 
@@ -296,12 +299,13 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
 
 
 def push_only(conditions: list[str]) -> bool:
-    """A condition that runs the job only on a push, so a pull request never reaches it; a condition with `||` may admit one."""
+    """A condition that runs the job only on a push, so a pull request never reaches it; one with `||` that also reads a pull request may admit it."""
     texts = [" ".join(c.replace('"', "'").split()) for c in conditions]
+    forms = ("event_name == 'push'", "event_name != 'pull_request'")
     return any(
-        form in text and "||" not in text
+        any(form in text for form in forms)
+        and ("||" not in text or "pull_request" not in text.replace(forms[1], ""))
         for text in texts
-        for form in ("event_name == 'push'", "event_name != 'pull_request'")
     )
 
 

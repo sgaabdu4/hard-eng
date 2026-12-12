@@ -464,6 +464,11 @@ def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
             ["a pull request"],
         ),
         (
+            "  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n",
+            "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
+            [],
+        ),
+        (
             "  push:\n    branches: [main, 'release/**']\n",
             "github.ref == 'refs/heads/release/stable'",
             ["a push to `release/stable`"],
