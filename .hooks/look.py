@@ -394,7 +394,7 @@ class DesignTooLarge(ValueError):
 
 
 def design_text(root: Path, revision: str = "") -> str:
-    """The repository's design documents for `look`, whole; the reviewer gets the DESIGN.md part (see `judged_design`), and the cite check and the image keys read both. Over `DESIGN_BYTE_LIMIT` UTF-8 bytes it refuses and names each file with its size, since a cut text hides rules from the reviewer."""
+    """The repository's design documents for `look`, whole; the reviewer gets the DESIGN.md part (see `judged_design`), and the cite check reads both. Over `DESIGN_BYTE_LIMIT` UTF-8 bytes it refuses and names each file with its size, since a cut text hides rules from the reviewer."""
     sections = _raw_design_sections(root, revision)
     formatted = [f"### {name}\n{body}" for name, body in sections]
     joined = "\n\n".join(formatted)
