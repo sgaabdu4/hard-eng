@@ -33,6 +33,12 @@ def test_ship_takes_a_pr_number(
     assert pr_address(gitlab, "7") == "https://gitlab.com/group/app/-/merge_requests/7"
     url = "https://github.com/acme/widget/pull/3"
     assert pr_address(github, url) == url
+    alias = _origin(tmp_path / "alias", "hub:acme/widget.git")
+    git(alias, "config", "url.https://github.com/.insteadOf", "hub:")
+    assert pr_address(alias, "12") == "https://github.com/acme/widget/pull/12"
+    lab = _origin(tmp_path / "labalias", "lab:group/app.git")
+    git(lab, "config", "url.https://gitlab.com/.insteadOf", "lab:")
+    assert pr_address(lab, "7") == "https://gitlab.com/group/app/-/merge_requests/7"
     seen: list[str] = []
 
     def stage_proof(*args: object) -> None:
