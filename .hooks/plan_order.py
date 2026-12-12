@@ -39,8 +39,9 @@ MOCK_FORM = (
     "the capture file that `browser measure` writes, with no finding"
 )
 REWRITE = "rebuild the branch so that this commit comes first, then push it again"
+REGRESSION_ROW = "- [ ] Regression:"
 REGRESSION_FORM = (
-    "that starts `- [ ] Regression:` and names, each in backticks, the test as "
+    f"that starts `{REGRESSION_ROW}` and names, each in backticks, the test as "
     "`<test path>::<test>` and each file that the fix changes"
 )
 Regression = tuple[tuple[str, str], frozenset[str]]
@@ -474,11 +475,7 @@ def regressions(sections: dict[str, str]) -> list[Regression] | None:
         if not rest.strip().startswith("Regression:"):
             continue
         tests = line_references(rest)
-        files = frozenset(
-            word
-            for word in rest.split("`")[1::2]
-            if "::" not in word and ("/" in word or "." in word)
-        )
+        files = frozenset(word for word in rest.split("`")[1::2] if "::" not in word)
         found += [(test, files) for test in tests]
     return found
 
@@ -527,23 +524,36 @@ def _late_regression(
     )
 
 
+def _rule_date(root: Path) -> datetime | None:
+    """When the Regression rule reached this checkout: the oldest commit that added its row form."""
+    done = subprocess.run(
+        ["git", "log", "--format=%cI", f"-S{REGRESSION_ROW}", "--", RULE_FILE],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    dates = done.stdout.split()
+    return datetime.fromisoformat(dates[-1]) if dates else None
+
+
+def _older_than_rule(branch: Branch, plan: str) -> bool:
+    written = next((c.date for c in branch.commits if plan in c.files), None)
+    rule = _rule_date(branch.root) if written else None
+    return rule is not None and datetime.fromisoformat(written or "") < rule
+
+
 def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list[str]:
-    """A plan whose branch writes its Same cause line names a Regression test, which lands before the first commit that changes a file the row names."""
+    """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged."""
     problems: list[str] = []
     for plan, rows in fixes.items():
-        if not any(
-            line.startswith("Same cause:")
-            for commit in branch.commits
-            if plan in commit.files
-            for line in commit.files[plan].added
-        ):
-            continue
         if not rows or not all(files for _, files in rows):
-            problems.append(
-                f"{plan}: the Same cause line names a fix, so it needs an acceptance "
-                f"row {REGRESSION_FORM}; the test fails before the fix. A change that "
-                "fixes no bug writes `Same cause: N/A — <reason>`"
-            )
+            if not _older_than_rule(branch, plan):
+                problems.append(
+                    f"{plan}: the Same cause line names a fix, so it needs an "
+                    f"acceptance row {REGRESSION_FORM}; the test fails before the "
+                    "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
+                )
             continue
         problems += [
             problem
