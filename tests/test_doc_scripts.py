@@ -57,6 +57,12 @@ def test_a_core_doc_that_names_a_real_script_or_target_passes(tmp_path: Path) ->
         "ops/Makefile": "-include\tlocal.mk\n",
         "ops/README.md": "# Ops\n\n`make local`\n",
         "lib/Makefile": "sinclude local.mk\n",
+        "cli/Makefile": "ifdef DEBUG\n  spaced:\n\techo\nendif\nall:\n\techo\n",
+        "cli/tool.c": "int main(void) { return 0; }\n",
+        "cli/README.md": (
+            "# Cli\n\n`make spaced`, `make tool`, `$ make all`,\n"
+            "`npm run dev -- --grep make install`, `npm run env`.\n"
+        ),
         "lib/README.md": "# Lib\n\n<!--\n`npm run old`\n-->\n`make local`\n",
     }
     validate_whole_project(project(tmp_path, files))
