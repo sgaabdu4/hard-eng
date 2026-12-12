@@ -240,6 +240,13 @@ SORTABLE_ROW = """export function PhotoRow({ photo }) {
         ),
         (
             "src/PhotoRow.tsx",
+            SORTABLE_ROW.replace(
+                "const { ref }", "const { setNodeRef: bindRow }"
+            ).replace("ref={ref}", "ref={bindRow}"),
+            6,
+        ),
+        (
+            "src/PhotoRow.tsx",
             '<li draggable="true">\n  <span>{name}</span>\n  <input value={name} />\n</li>\n',
             3,
         ),
