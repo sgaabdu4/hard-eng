@@ -11,7 +11,9 @@ UNOWNED = (".hooks/", ".agents/", ".claude/")
 STYLE_SUFFIXES = (".css", ".scss", ".less")
 WEB_SUFFIXES = (".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".html")
 COMMENT_LINE = re.compile(r"^\s*(?:\{\s*)?(?://|/\*|<!--|\*(?:\s|/|$))")
-MOVE_HANDLER = re.compile(r"(?i)(?:\bon:?|@|v-on:|\(|['\"])(?:pointer|mouse|touch)move\b")
+MOVE_HANDLER = re.compile(
+    r"(?i)(?:\bon:?|@|v-on:|\(|['\"])(?:pointer|mouse|touch)move\b"
+)
 COORDINATES = re.compile(r"\b(?:client|page|screen|offset|movement)[XY]\b")
 POSITION = re.compile(
     r"translate|\.style\.(?:top|left|transform)\b|[\s{,](?:top|left)\s*:|\.(?:top|left)\s*="
@@ -42,7 +44,9 @@ WEB_FIELD = re.compile(
     r"<(?:(?:input|(?:[A-Z]\w*)?Input)\b(?![^>]*type=[\"'](?:checkbox|radio|hidden|file|range)[\"'])"
     r"|textarea\b|(?:[A-Z]\w*)?(?:TextField|TextArea|Textarea)\b)|(?i:contenteditable)"
 )
-FLUTTER_ITEM = re.compile(r"\b(?:LongPress)?Draggable(?:<[^>]*>)?\(|\bReorderable\w*(?:\.\w+)?\(")
+FLUTTER_ITEM = re.compile(
+    r"\b(?:LongPress)?Draggable(?:<[^>]*>)?\(|\bReorderable\w*(?:\.\w+)?\("
+)
 FLUTTER_FIELD = re.compile(r"\b(?:TextField|TextFormField|CupertinoTextField)\(")
 FIELD_STEP = (
     "a text field inside a draggable item makes a long item that is hard to drag. "
@@ -97,7 +101,7 @@ FLUTTER_PACKAGES = (
     "animated_reorderable_list",
     "super_drag_and_drop",
 )
-PUBSPEC_PACKAGE = re.compile(rf"^\s+(?:{'|'.join(FLUTTER_PACKAGES)})\s*:", re.M)
+PUBSPEC_PACKAGE = re.compile(rf"^\s+(?:{'|'.join(FLUTTER_PACKAGES)})\s*:", re.MULTILINE)
 DEPENDENCY_KEYS = (
     "dependencies",
     "devDependencies",
@@ -230,7 +234,7 @@ def _item_regions(name: str, rows: list[str]) -> list[tuple[int, int]]:
         ]
     else:
         return []
-    regions = []
+    regions: list[tuple[int, int]] = []
     for start in starts:
         end = start
         for j in range(start + 1, len(rows)):
@@ -276,7 +280,9 @@ def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
     return moving
 
 
-def drag_findings(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> list[str]:
+def drag_findings(
+    root: Path, candidates: dict[str, list[tuple[int, str]]]
+) -> list[str]:
     """Findings for the added lines that a drag mark picked, in UI source outside tests."""
     found: list[str] = []
     for name, all_lines in candidates.items():
