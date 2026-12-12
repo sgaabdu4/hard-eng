@@ -794,6 +794,7 @@ def drag(root: Path, argv: list[str]) -> int:
     parser.add_argument("--name", required=True)
     parser.add_argument("--item", required=True)
     parser.add_argument("--to", required=True)
+    parser.add_argument("--handle")
     args = parser.parse_args(argv)
     tool, folder = ensure_tool(), output_folder(root)
     limit_sessions(tool, folder, args.session)
@@ -802,9 +803,14 @@ def drag(root: Path, argv: list[str]) -> int:
     def step(*arguments: str) -> str:
         return require(run_tool(tool, folder, session, *arguments))
 
-    reply = json.loads(json.loads(step("eval", log_script(args.item, args.to))))
+    script = log_script(args.item, args.to, args.handle)
+    reply = json.loads(json.loads(step("eval", script)))
     if "missing" in reply:
         raise ValueError(f"no element on the open page matches {reply['missing']}")
+    if "offscreen" in reply:
+        raise ValueError(
+            f"the drop target {reply['offscreen']} is off screen; pick one on screen"
+        )
     start = [str(round(value)) for value in reply["from"]]
     step("mouse", "move", *start)
     step("mouse", "down")
