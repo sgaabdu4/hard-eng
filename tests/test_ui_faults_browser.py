@@ -295,3 +295,57 @@ def test_a_header_action_row(
         len(hits(tmp_path, site, browser, "action-row-gap", ROW, ROW_CSS + css, design))
         == count
     )
+
+
+HEAD = "<div class=head><h1>Clients</h1><div class=acts><button class=b>Export</button></div></div>"
+SKELETON = "<ul class=list><li class=sk></li><li class=sk></li><li class=sk></li></ul>"
+TOUCH_CSS = (
+    "h1,h2,p,ul{margin:0}.head{display:flex;justify-content:space-between;align-items:flex-end}"
+    ".b{min-height:44px;padding:0 16px}.list{list-style:none;padding:16px;border:1px solid #ccc;border-radius:8px}"
+    ".sk{height:16px;margin:8px 0;background:#eee;border-radius:4px}"
+    ".note{padding:12px 16px;background:#fdecea;border-radius:8px}"
+    ".row{padding:12px 16px;border:1px solid #ccc}.band{background:#eef;padding:16px}.band2{background:#fee;padding:16px}"
+    ".s1,.s2{display:block;min-height:44px;min-width:120px}.in{display:block;height:44px;width:240px}"
+)
+TOUCHES = {
+    "the-client-list-under-a-header-button": (HEAD + SKELETON, "", 1),
+    "a-failed-notice-under-a-header-button": (
+        HEAD + "<div role=alert class=note>Could not load clients</div>",
+        "",
+        1,
+    ),
+    "under-the-smallest-step": (HEAD + SKELETON, ".head{margin-bottom:2px}", 1),
+    "at-the-smallest-step": (HEAD + SKELETON, ".head{margin-bottom:4px}", 0),
+    "rows-of-one-list": (
+        "<ul><li class=row>Invoice 1</li><li class=row>Invoice 2</li></ul>",
+        "ul{list-style:none;padding:0}",
+        0,
+    ),
+    "a-heading-and-its-text": ("<h2>Billing</h2><p>Pay by card or bank.</p>", "", 0),
+    "two-full-width-bands": (
+        "<section class=band><p>First band</p></section><section class=band2><p>Second band</p></section>",
+        "main{padding:0}",
+        0,
+    ),
+    "stacked-buttons-in-a-group": (
+        "<div role=group aria-label=View><button class=s1>Day</button><button class=s2>Week</button></div>",
+        "",
+        0,
+    ),
+    "a-label-above-its-field": (
+        "<label for=n>Name</label><input id=n class=in>",
+        "",
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", TOUCHES)
+def test_a_block_that_touches_the_block_above(
+    tmp_path: Path, site: str, browser: ModuleType, case: str
+) -> None:
+    body, css, count = TOUCHES[case]
+    assert (
+        len(hits(tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + css))
+        == count
+    )
