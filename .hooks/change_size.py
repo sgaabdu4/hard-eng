@@ -880,6 +880,22 @@ def judged_stage(
         return reached
 
 
+def deferred_stage(
+    root: Path, base: str | None, stage: str | None, quick: bool, verify: bool
+) -> tuple[str | None, list[str]]:
+    """#1028: the stage that the plans reach; a plan refusal waits until the gates have run, so their faults show in the same run, and the run still fails."""
+    if not verify:
+        return stage, []
+    from plans import ScopeError
+
+    try:
+        return judged_stage(root, base, stage, quick=quick), []
+    except ScopeError:
+        raise
+    except ValueError as error:
+        return stage, [str(error)]
+
+
 def _history(root: Path, point: str | None) -> list[Callable[[], object]]:
     from plan_hotfix import hotfix_problem
     from plan_order import order_problem
