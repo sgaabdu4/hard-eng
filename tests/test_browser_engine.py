@@ -243,10 +243,13 @@ def test_the_namespace_goes_only_when_no_session_is_open_and_the_tool_names_its_
 
 
 def quiet_tool(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    script: str = "exit 0",
 ) -> Mock:
     tool = tmp_path / "agent-browser"
-    tool.write_text("#!/bin/sh\nexit 0\n")
+    tool.write_text(f"#!/bin/sh\n{script}\n")
     tool.chmod(0o755)
     monkeypatch.setattr(browser, "ensure_tool", lambda: str(tool))
     monkeypatch.chdir(tmp_path)
@@ -255,7 +258,9 @@ def quiet_tool(
     return started
 
 
-@pytest.mark.parametrize("flags", [["--json"], ["--state", "state.json"]])
+@pytest.mark.parametrize(
+    "flags", [["--json"], ["--state", "state.json"], ["--ignore-https-errors"]]
+)
 def test_a_close_after_a_global_flag_still_removes_the_namespace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -265,8 +270,9 @@ def test_a_close_after_a_global_flag_still_removes_the_namespace(
     started = quiet_tool(tmp_path, monkeypatch, browser)
     dropped: list[str] = []
 
-    def drop(_tool: str, _folder: Path, env: dict[str, str]) -> None:
+    def drop(_tool: str, _folder: Path, env: dict[str, str]) -> list[str]:
         dropped.append(env["AGENT_BROWSER_NAMESPACE"])
+        return []
 
     monkeypatch.setattr(browser_engine, "drop_namespace", drop)
     assert browser.browser_command(tmp_path, ["--session", "s", *flags, "close"]) == 0
@@ -278,16 +284,12 @@ def test_a_close_after_a_global_flag_still_removes_the_namespace(
 def test_a_step_that_types_the_word_close_keeps_the_session_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-    started = quiet_tool(tmp_path, monkeypatch, browser)
-    monkeypatch.setattr(browser, "closed", Mock(side_effect=AssertionError("closed")))
+    listed = '{"success":true,"data":{"sessions":["s"]}}'
+    quiet_tool(tmp_path, monkeypatch, browser, f"echo '{listed}'")
+    records = browser.route_file(browser.output_folder(tmp_path), "s")
+    records.write_text("route.js\n")
     browser.browser_command(tmp_path, ["--session", "s", "fill", "#status", "close"])
-    assert started.call_args.args[1][1:] == [
-        "--session",
-        "s",
-        "fill",
-        "#status",
-        "close",
-    ]
+    assert records.read_text() == "route.js\n"
 
 
 def test_a_session_file_that_is_not_text_names_the_read_that_failed(
