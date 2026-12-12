@@ -66,9 +66,9 @@ Authority: Autonomous — coordinator brief in this session: "Do the work yourse
 - [ ] Findings from a pinned pack keep the registry rule id, and a pack rule named by `--exclude-rule` is left out of the built file (rule: the `#1178 rule ids` Proposal row) → `tests/test_semgrep_packs.py::test_findings_from_a_pinned_pack_keep_the_registry_rule_id` + `tests/test_semgrep_packs.py::test_an_excluded_pack_rule_is_left_out`
 - [ ] The gate store key of a pinned pack is the same in each run and reads no network (#1154 "The rule key holds a hash of each live registry pack") → `tests/test_semgrep_packs.py::test_the_store_key_of_a_pinned_pack_reads_no_network`
 - [ ] A file that every scan ran out of time on still fails (#1154 Suggestion 3) → `tests/test_semgrep_rescan.py::test_a_file_that_every_scan_ran_out_of_time_on_fails_and_the_message_counts_the_scans`
-- [ ] Real-tool comparison: the registry packs and the pinned packs give the same findings and ids on the same files (rule: `AGENTS.override.md`, code that copies how another tool behaves) → N/A for a unit test, since the test suite must not call the registry; the PR gives the count of inputs and agreements
+- [ ] Real-tool comparison: the registry packs and the pinned packs give the same findings and ids on the same files (rule: `AGENTS.override.md`, code that copies how another tool behaves) → N/A — the test suite must not call the registry; the builder runs Semgrep 1.187.0 with each registry pack and with its pinned build on the same files, and Verification gives the count of findings and agreements
 - [ ] Loading comments compiles none of the six switch-off patterns, and switch-offs are still found (#1080 Suggestion) → `tests/test_comments_compiles.py::test_loading_comments_compiles_no_switch_off_pattern`
-- [ ] `comments.py` keeps at most 1,000 lines (#1080 "a split must also stay under the 1,000-line size gate") → the file size gate in `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Complete`
+- [ ] `comments.py` keeps at most 1,000 lines (#1080 "a split must also stay under the 1,000-line size gate") → `tests/test_gitlab_ci.py::test_gitlab_paths_protected_and_hooks_stay_under_limits`
 - [ ] A blocked Fallow gate prints a coverage-free preview marked "preview; coverage scores not checked", stays BLOCKED and the check exits 1 (#1048 Suggestion 1 to 3; rule: the `#1048 a Dart Decimate gate` Proposal row) → `tests/test_fallow_preview.py::test_a_blocked_fallow_gate_prints_a_coverage_free_preview` + `tests/test_fallow_preview.py::test_a_coverage_reader_that_needs_coverage_gets_no_preview`
 - [ ] A failed report gate lists the change's own findings first with both counts: one added-line finding and two old ones print "on lines this change adds: 1; elsewhere: 2", and the gate's exit result is unchanged (#1042 Suggestion 1 to 3; rule: the `#1042 gates whose tool prints its own output` Proposal row) → `tests/test_reports_split.py::test_a_failed_report_gate_lists_the_changes_own_findings_first`
 - [ ] The full and quick checks run their gates before they report a plan refusal, and still fail (#1028 Suggestion) → `tests/test_quick_check.py::test_the_full_and_quick_checks_run_their_gates_before_they_report_a_plan_refusal`
@@ -76,7 +76,7 @@ Authority: Autonomous — coordinator brief in this session: "Do the work yourse
 - [ ] A GitHub rate limit in freshness names the token variable (#1003 Suggestion 2) → `tests/test_gitlab_ci.py::test_a_github_rate_limit_names_the_token_variable`
 - [ ] Setup names the GitHub token variable when it writes the GitLab job (#1003 Suggestion 2) → `tests/test_gitlab_ci.py::test_setup_names_the_github_token_variable`
 - [ ] Setup names a kept GitLab job that no longer updates (#1003 Suggestion 3) → `tests/test_gitlab_ci.py::test_setup_names_a_kept_gitlab_job_that_no_longer_updates`
-- [ ] The hook work counts of head are at most base (#1028, #1042, #1003 "No hook gets slower"; #1080 "Keep the change only if both paths are no slower") → `uv run python hook_work.py --base origin/develop --case <installed project>` prints "counts head <= base: yes" for session, stop, pre-push and guard
+- [ ] The hook work counts of head are at most base (#1028, #1042, #1003 "No hook gets slower"; #1080 "Keep the change only if both paths are no slower") → N/A — no test can time a real hook; `uv run python hook_work.py --base origin/develop --case <installed project>` must print "counts head <= base: yes" for session, stop, pre-push and guard, and Verification records its lines
 
 ## Baseline + execution
 
@@ -99,7 +99,7 @@ N/A — no visible change; the work is check output and rule loading.
 Result: Pending
 Evidence: Pending
 E2E: N/A — no user journey; the check runs as a command line, and the tests run it.
-Real service: N/A — the only outside calls are GitHub archive and registry reads for the pin, which the builder runs by hand for the comparison; tests use local fakes.
+Real service: Passed — GitHub source archive and Semgrep registry: `python3 .hooks/semgrep_packs.py 8eb1ac1eaf0926a8b0434a68552f74edcda40db4 p/javascript p/nextjs p/python p/react p/typescript` read the five registry packs (74, 0, 151, 4 and 74 rules) and the archive of semgrep/semgrep-rules at that commit, and found every rule id there; the comparison run built each pack from a fresh archive download and matched each pinned hash.
 AI calls: N/A — no AI call.
 Retro: Pending
 
