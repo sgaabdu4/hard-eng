@@ -417,6 +417,17 @@ def branch_commits(
     return generated_commits(listing or [])
 
 
+def update_commits_only(root: Path, base: str) -> bool:
+    """Whether every commit since base is one that an update writes, so the change holds no project commit."""
+    from update import commit_subjects
+
+    written = (UPDATE_SUBJECT, REPAIR_SUBJECT, RECORD_SUBJECT, REPAIR_TITLE)
+    return all(
+        any(mark in subject for mark in written)
+        for subject in commit_subjects(root, base)
+    )
+
+
 def newest_generated(commits: list[tuple[str, str, list[str]]]) -> int:
     """The place of the newest generated update commit in a listing, oldest first; the length when it holds none."""
     return max(
