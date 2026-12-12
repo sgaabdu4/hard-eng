@@ -67,14 +67,13 @@ def test_ship_uses_the_one_plan_in_the_branch_diff(
     plan.write_text(plan_document() + "Delivery target: Merge\n")
     commit(root, "the task plan")
     monkeypatch.setattr(change_size, "size_verdict", big_change)
-    head = git(root, "rev-parse", "HEAD")
-    assert delivery_scope(root, None, [], head) == (plan.resolve(), "Merge")
+    assert delivery_scope(root, None, [], True) == (plan.resolve(), "Merge")
     with pytest.raises(shipping.ShippingError, match="pass --plan"):
-        delivery_scope(root, None, [], git(root, "rev-parse", "main"))
+        delivery_scope(root, None, [], False)
     (root / "PLAN.md").write_text(plan_document() + "Delivery target: Merge\n")
-    head = commit(root, "a second plan")
+    commit(root, "a second plan")
     with pytest.raises(shipping.ShippingError, match="pass --plan"):
-        delivery_scope(root, None, [], head)
+        delivery_scope(root, None, [], True)
 
 
 def test_delivered_names_the_base_branch_when_the_plan_is_missing(

@@ -617,12 +617,15 @@ def _resolve_gitlab_scope(
     plan: Path | None,
     pull: _PullRequest,
     policy: ShippingPolicy,
+    infer: bool,
 ) -> tuple[Path | None, str]:
     from ship_record import route
     from ship_scope import delivery_scope, target_problem
 
     try:
-        resolved_plan, target = delivery_scope(resolved_root, plan, policy["delivery"])
+        resolved_plan, target = delivery_scope(
+            resolved_root, plan, policy["delivery"], infer
+        )
     except ShippingError:
         if plan is not None or route(resolved_root, pull, policy["base"]) not in (
             "release",
@@ -704,7 +707,9 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         raise ShippingError("MR URL repository does not match origin")
     _clean(resolved_root)
     pull, proj = fetch_gitlab_pull(resolved_root, host, project, iid)
-    resolved_plan, target = _resolve_gitlab_scope(resolved_root, plan, pull, policy)
+    resolved_plan, target = _resolve_gitlab_scope(
+        resolved_root, plan, pull, policy, local_head == pull.head_sha
+    )
     reject_attribution(resolved_root, "pr", pull.body, "MR description", ShippingError)
     if not base_matches(resolved_root, pull, policy["base"]):
         raise ShippingError("MR target branch does not match shipping policy")

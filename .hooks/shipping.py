@@ -935,7 +935,7 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         raise ShippingError("PR URL repository does not match origin")
     _clean(resolved_root)
     resolved_plan, target = plan_scope(
-        resolved_root, plan, policy, (owner, name, number)
+        resolved_root, plan, policy, (owner, name, number), stage == "ready"
     )
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
