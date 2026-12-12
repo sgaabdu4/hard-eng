@@ -74,7 +74,6 @@ def covering(
     keys = look_records.image_keys(
         project,
         "",
-        look.design_text(project),
         look.design_hash(project),
         digests,
         look_records.lacks_record(project, digests),

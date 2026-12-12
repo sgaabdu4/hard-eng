@@ -537,7 +537,7 @@ def review(
         digests = [str(item["sha256"]) for item in listed]
         for item, key in zip(
             listed,
-            image_keys(root, scope, design, design_id, digests, unmeasured, decisions),
+            image_keys(root, scope, design_id, digests, unmeasured, decisions),
             strict=True,
         ):
             item["inputs"] = key
@@ -795,7 +795,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     if stale := stale_problem(root, images, digests, head):
         raise ValueError(f"look: {stale}")
     lacking = lacks_record(root, digests)
-    keys = image_keys(root, scope, design, design_digest, digests, lacking, decisions)
+    keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
     point = branch_point(root, head)
     kept = kept_verdict(root, head, digests, keys)
     base, covered = held_from(

@@ -107,9 +107,11 @@ ANY_GREY = f"7 Decision: keep Cancel grey — {GIVEN}"
 def test_a_look_of_a_hash_screen_gets_only_the_decisions_for_that_screen(
     route: str, kept: list[str]
 ) -> None:
-    from look_records import _decisions_for
+    from look_ends import decision_text
+    from look_records import _for_route
 
-    assert _decisions_for([HASH_BAR, PATH_BAR, ANY_GREY], route) == kept
+    texts = [decision_text(entry) for entry in (HASH_BAR, PATH_BAR, ANY_GREY)]
+    assert _for_route(texts, route, True) == [decision_text(line) for line in kept]
 
 
 def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
