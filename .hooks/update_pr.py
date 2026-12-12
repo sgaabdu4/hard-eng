@@ -421,11 +421,14 @@ def project_setup_edit(root: Path, base: str, names: set[str]) -> bool:
     """Whether a commit since base that no update wrote changes a file that setup writes and the release does not install, so the change mixes project work with the update."""
     from update import maybe_installed
 
-    written = (UPDATE_SUBJECT, REPAIR_SUBJECT, RECORD_SUBJECT, REPAIR_TITLE)
     rest = {name for name in names if not maybe_installed(name)}
+    if not rest:
+        return False
     listing = ["log", "--format=%x01%H%x1f%s", "--name-only", f"{base}..HEAD"]
     return any(
-        not any(mark in subject for mark in written) and bool(rest & set(files))
+        not subject.startswith(UPDATE_SUBJECT)
+        and subject != REPAIR_SUBJECT
+        and bool(rest & set(files))
         for _, subject, files in generated_commits(git_lines(root, *listing) or [])
     )
 
