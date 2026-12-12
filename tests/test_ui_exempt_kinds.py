@@ -166,7 +166,7 @@ def test_a_dart_pdf_builder_skips_screen_styling(
     name = "app/lib/screens/report.dart"
     (root / name).write_text(
         lead
-        + "Object report(Object pw) {\n  return pw.Padding(padding: pw.EdgeInsets.all(28));\n}\n"
+        + "pw.Widget report() {\n  return pw.Padding(padding: pw.EdgeInsets.all(28), child: pw.Text('x'));\n}\n"
     )
     reindex(root)
     try:
