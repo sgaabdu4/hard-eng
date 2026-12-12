@@ -1,0 +1,141 @@
+"""An agent case run lists the rule files it read, fails a --read file it never read, and skips runs that cannot add a result."""
+
+import json
+import os
+import sys
+import time
+from argparse import Namespace
+from pathlib import Path
+
+import agent_checks
+import agent_results
+import pytest
+from agent_actions import Action, claude_actions, rule_files_read
+from agent_checks import CASES, Outcome, main
+from agent_clients import Agent, Client, Ready
+from challenge import delay_path, program_identity
+from conftest import SOURCE, commit, fake_cli, init
+
+RULE = ".agents/skills/he/references/rule.md"
+LONG = [f"Rule {n}: " + "a reader must see this whole rule line " * 3 for n in range(4)]
+SKILL = ".agents/skills/he/SKILL.md"
+
+
+def returned(name: str, text: str) -> list[Action]:
+    return [Action("command", f"cat {name}", True, text[-2000:], text)]
+
+
+def test_a_run_lists_a_rule_file_only_when_its_tool_results_returned_whole_lines(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / RULE).parent.mkdir(parents=True)
+    (tmp_path / RULE).write_text("\n".join(LONG) + "\n")
+    assert rule_files_read(returned(RULE, "\n".join(LONG)), tmp_path) == [RULE]
+    cut = "\n".join(line[:60] for line in LONG)
+    assert rule_files_read(returned(RULE, cut), tmp_path) == []
+
+
+def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> None:
+    (tmp_path / RULE).parent.mkdir(parents=True)
+    (tmp_path / RULE).write_text("\n".join(LONG) + "\n")
+    (tmp_path / SKILL).write_text("# He\n")
+    numbered = "\n".join(f"{n}\t{line}" for n, line in enumerate(LONG, 1))
+    uses = [
+        {
+            "type": "tool_use",
+            "id": "r",
+            "name": "Read",
+            "input": {"file_path": str(tmp_path / RULE)},
+        },
+        {"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "he"}},
+        {"type": "tool_result", "tool_use_id": "r", "content": numbered},
+        {"type": "tool_result", "tool_use_id": "s", "content": "Launching skill: he"},
+    ]
+    actions = claude_actions([{"message": {"content": uses}}])
+    assert rule_files_read(actions, tmp_path) == [SKILL, RULE]
+
+
+def test_a_run_fails_a_read_file_that_no_tool_result_returned(tmp_path: Path) -> None:
+    def client(actions: list[Action]) -> Client:
+        def run(*_: object) -> Agent:
+            return Agent(True, "", {"model": "opus"}, [], actions)
+
+        return Client("opus", lambda: Ready("1", None), run, "none")
+
+    case = next(case for case in CASES if case.name == "review-only")._replace(
+        judge=lambda _: []
+    )
+    options = Namespace(
+        model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
+    )
+    options.read = [SKILL]
+    missed = agent_checks.execute(case, client([]), options, tmp_path / "missed")
+    assert (missed.status, missed.reasons) == ("fail", [f"never read {SKILL}"])
+    text = (SOURCE / SKILL).read_text()
+    seen = agent_checks.execute(
+        case, client(returned(SKILL, text)), options, tmp_path / "seen"
+    )
+    assert seen.status == "pass"
+
+
+@pytest.mark.parametrize(
+    ("kind", "age", "blocked"),
+    [("quota", 60.0, True), ("quota", 3600.0, False), ("timeout", 60.0, False)],
+)
+def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    age: float,
+    blocked: bool,
+) -> None:
+    fake_cli(tmp_path / "bin", "codex")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    path = delay_path(tmp_path / "common")
+    path.parent.mkdir(parents=True)
+    held = {
+        "kind": kind,
+        "time": time.time() - age,
+        "program": program_identity("codex"),
+    }
+    path.write_text(json.dumps({"codex": held}))
+    found = agent_results.quota_blocker(tmp_path / "common", "codex")
+    assert (found is not None) == blocked
+
+
+def test_a_case_that_ran_on_the_same_clean_tree_is_not_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "source"
+    init(source)
+    (source / ".gitignore").write_text("coverage/\n")
+    commit(source, "Source")
+    monkeypatch.setattr(agent_checks, "SOURCE", source)
+    ran: list[str] = []
+
+    def installed(*_: object) -> Path:
+        return source
+
+    def never(*_: object) -> Agent:
+        raise AssertionError
+
+    monkeypatch.setattr(agent_checks, "installed_source", installed)
+    client = Client("m", lambda: Ready("1", None), never, "none")
+    monkeypatch.setitem(agent_checks.CLIENTS, "codex", client)
+
+    def execute(case: agent_checks.Case, *_: object) -> Outcome:
+        ran.append(case.name)
+        return Outcome("pass", [], {})
+
+    monkeypatch.setattr(agent_checks, "execute", execute)
+    monkeypatch.setattr(sys, "argv", ["agent_checks.py", "--case", "review-only"])
+    assert (main(), main()) == (0, 0)
+    assert ran == ["review-only"]
+    assert "same run as" in capsys.readouterr().out
+    argv = sys.argv
+    monkeypatch.setattr(sys, "argv", [*argv, "--repeat", "2"])
+    assert main() == 0
+    assert len(ran) == 3
+    monkeypatch.setattr(sys, "argv", [*argv, "--source", "HEAD"])
+    assert (main(), main()) == (0, 0)
+    assert len(ran) == 5
