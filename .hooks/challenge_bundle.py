@@ -23,10 +23,10 @@ CUT_MARK = "\n[diff cut at "
 
 def verdict_of(reviewer: str, cut: bool, output: str) -> str:
     """The outcome a review's last line gives; a clean review of a cut diff counts only with the line that says it read each cut file."""
-    lines = [line.strip() for line in output.strip().splitlines()] or [""]
+    lines = ["", *(line.strip() for line in output.splitlines() if line.strip())]
     if lines[-1] not in VERDICTS:
         return f"not done: {reviewer} gave no exact VERDICT line"
-    if cut and lines[-1] == "VERDICT: clean" and CUT_READ not in lines:
+    if cut and lines[-1] == "VERDICT: clean" and lines[-2] != CUT_READ:
         return f"not done: {reviewer} did not write `{CUT_READ}` after it read each cut file"
     return VERDICTS[lines[-1]]
 

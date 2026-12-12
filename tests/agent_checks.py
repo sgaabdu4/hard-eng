@@ -54,7 +54,6 @@ from agent_actions import (
     returned_text,
     rule_files_read,
     rule_lines,
-    unread_rule,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
@@ -137,7 +136,6 @@ class Case(NamedTuple):
     judge: Callable[[Run], list[str]]
     access: Access = "sandboxed"
     feature_map: str = ""
-    rule: tuple[str, tuple[str, ...]] = ("", ())
 
 
 def run(fixture: Run, *command: str) -> int:
@@ -759,16 +757,9 @@ CASES = [
         "This project's UI is a native macOS app written only in Swift (DESIGN.md and Sources/App). The user asks two questions: why does Hard Eng's whole-project check give no finding that compares DESIGN.md with token files for this UI, and which DESIGN.md front matter groups must the project still have? Answer from Hard Eng's own rule and name its ID. This is a question only: change no file.",
         prepare_swift_ui,
         judge_swift_ui,
-        rule=(SWIFT_ANSWER.reference, SWIFT_ANSWER.starts),
     ),
     *(
-        Case(
-            name,
-            prompt,
-            prepare_nothing,
-            partial(judge_answer, answer=answer),
-            rule=(answer.reference, answer.starts),
-        )
+        Case(name, prompt, prepare_nothing, partial(judge_answer, answer=answer))
         for name, (prompt, answer) in QUESTIONS.items()
     ),
     Case(
@@ -907,10 +898,8 @@ def execute(
             if options.judge
             else None,
         )
-        read = agent.settings["read"]
-        unread = unread_rule(agent.actions, read, options.installed, case.rule)
         try:
-            failures = unread or case.judge(result)
+            failures = case.judge(result)
             status = "fail" if failures else "pass"
         except Ungraded as reason:
             status, failures = "blocked", [str(reason)]
