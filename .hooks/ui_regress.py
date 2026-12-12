@@ -164,16 +164,18 @@ def _base_record(
 
 def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
     """How to take the base capture of this head capture."""
-    route = head.get("route")
+    import shlex
+
+    route, name = head.get("route"), shlex.quote(f"{stem}-base")
     if head.get("steps") or head.get("viewport_height") not in (None, 900):
         take = (
             f"open {route} in a session at {head.get('width')} x {head.get('viewport_height')}, take the same steps "
             f"({', '.join(map(str, cast(list[object], head.get('steps') or [])))}), then run "
-            f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {stem}-base`"
+            f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}`"
         )
     else:
         take = (
-            f"run `python3 .hooks/hard-eng.py browser capture '<url>{route}' --session look-prepare --name {stem}-base`, "
+            f"run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session look-prepare --name {name}`, "
             "with `--state <file>` when the page needs a sign-in"
         )
     return (
@@ -238,6 +240,7 @@ def regress_problem(
     evidence: Path,
     groups: Sequence[tuple[Sequence[str], Sequence[str]]],
     plans: Mapping[str, str],
+    point: Callable[[], str],
 ) -> str | None:
     """For each route group, given as its clean capture names and plan names, each head capture against the base capture of the same screen; a plan whose Surface is New has no base screen, and a head capture with no view facts has nothing to compare."""
     from browser import WIDTHS
@@ -261,9 +264,7 @@ def regress_problem(
                 screens.append((stem, heads, texts))
     if not screens:
         return None
-    from plans import default_branch_point
-
-    if not (base := default_branch_point(root)):
+    if not (base := point()):
         return "the base commit of this branch is unknown, so no capture can show whether the change makes a screen worse; fetch the base branch"
     from capture_fresh import ask_changes
 
