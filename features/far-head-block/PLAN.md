@@ -1,6 +1,6 @@
 # A page action on the row under the title is grouped with the title
 
-Status: Ready
+Status: Complete
 Hotfix: "You build one Hard Eng HOTFIX into main. A client thread holds a PR merge until it lands" — the coordinator's brief of 12 Dec 2026 for issue #1232
 Follow-up: None — the reach measure is the only reader of the page title row; the same-cause search found no other place
 
@@ -34,12 +34,12 @@ Hosts: the page measure runs the same in every host and in CI.
 
 ## Acceptance + steps
 
-- [ ] Regression: an action on the row directly under the title is grouped when the head wrapper holds nothing below that row, also with a link beside the title; with a subtitle row between, it keeps its fact, and so does a far control further down → `tests/test_look_reach_browser.py::test_an_action_on_the_row_under_the_page_title_is_grouped`, fixed in `.hooks/ui_measure.py`
-- [ ] Regression: actions at the right of the title row are grouped; a form row and a card heading row keep their facts → `tests/test_look_reach_browser.py::test_actions_at_the_right_of_the_page_title_row_are_a_page_bar`, fixed in `.hooks/ui_measure.py`
-- [ ] Regression: a hidden heading before the shown title is not the page title → `tests/test_look_reach_browser.py::test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
-- [ ] A far switch on the first row of a settings list keeps its fact, with the title directly in `main` or in a plain wrapper that holds the list → `tests/test_look_reach_browser.py::test_a_far_switch_on_the_first_row_of_a_settings_list_is_still_far`
-- [ ] Regression: a logo heading in the app header is not the page title → `tests/test_look_reach_browser.py::test_a_logo_heading_in_the_app_header_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
-- [ ] The existing reach rows keep their result: a row under a bare title, page bars and named selects under a bare title → `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`, `tests/test_look_reach_browser.py::test_a_control_in_a_sticky_or_wide_page_bar_or_a_control_group_has_no_reach_fact`, `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
+- [x] Regression: an action on the row directly under the title is grouped when the head wrapper holds nothing below that row, also with a link beside the title; with a subtitle row between, it keeps its fact, and so does a far control further down → `tests/test_look_reach_browser.py::test_an_action_on_the_row_under_the_page_title_is_grouped`, fixed in `.hooks/ui_measure.py`
+- [x] Regression: actions at the right of the title row are grouped; a form row and a card heading row keep their facts → `tests/test_look_reach_browser.py::test_actions_at_the_right_of_the_page_title_row_are_a_page_bar`, fixed in `.hooks/ui_measure.py`
+- [x] Regression: a hidden heading before the shown title is not the page title → `tests/test_look_reach_browser.py::test_a_hidden_heading_before_the_shown_page_title_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
+- [x] A far switch on the first row of a settings list keeps its fact, with the title directly in `main` or in a plain wrapper that holds the list → `tests/test_look_reach_browser.py::test_a_far_switch_on_the_first_row_of_a_settings_list_is_still_far`
+- [x] Regression: a logo heading in the app header is not the page title → `tests/test_look_reach_browser.py::test_a_logo_heading_in_the_app_header_is_not_the_page_title`, fixed in `.hooks/ui_measure.py`
+- [x] The existing reach rows keep their result: a row under a bare title, page bars and named selects under a bare title → `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`, `tests/test_look_reach_browser.py::test_a_control_in_a_sticky_or_wide_page_bar_or_a_control_group_has_no_reach_fact`, `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
 
 ## Baseline + execution
 
@@ -53,6 +53,8 @@ Execution: one builder in this worktree: the plan, then the failing tests, then 
 
 Review declined: .hooks/ui_measure.py:762 .hooks/ui_measure.py:763 the page title search misses `role=banner` and `role=main` :: these lines are develop's #1185 lines, ported unchanged; #1232 is the row-below rule, and both roles on a page head are rare.
 Review declined: .hooks/ui_measure.py:767 a picture or chart row between the title and the meta row does not count as a row between :: a head with a picture between the title and its count row is rare; text and control rows count.
+Review declined: .hooks/ui_measure.py:765 a settings page with one switch row in a plain wrapper with the title groups that switch :: a settings page with a single row is rare, and its markup is the same as the approved two-row head; a list of two or more rows stays judged.
+Review declined: .hooks/ui_measure.py:770 the control box map is built on pages with no title and for toolbar controls :: it is one box read per control after layout, which the reach loop already did for each named control; no result changes.
 Review declined: .hooks/ui_measure.py:768 a heading stretched beside a column of stacked rows overlaps them all :: this is develop's #1185 title-row overlap, ported unchanged; a stretched heading beside stacked action rows is rare.
 
 ## ux_reference
@@ -61,12 +63,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `tests/test_look_reach_browser.py`, `tests/test_look_reach.py` and `tests/test_look_decision_placement.py` 34 passed; `tests/test_look_decision_reach.py`, `tests/test_ui_quality.py`, `tests/test_ui_shape_browser.py` and `tests/test_ui_text_rows.py` 98 passed; hook work against main on cite-or-die: pre-push, session and guard "counts head <= base: yes", stop found nothing to check; ruff, ruff format and pyrefly clean on the changed files; Complete against main passed every gate it ran, and CI runs tests, performance and security
 E2E: N/A — page measure; the tests run the real measure in a real browser.
 Real service: N/A — the measure reads a local page and calls no service.
 AI calls: N/A — no AI or paid-media call.
-Retro: Pending
+Retro: main lacked develop's #1185 title-row rule, so the issue's "already passes" case also failed on main; the ported tests now guard it on both branches
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
