@@ -317,18 +317,17 @@ def with_store_skip(text: str) -> str:
                 found[1].value
             ):
                 start, end = found[1].start_mark.index, found[1].end_mark.index
-                edits.append(
-                    joined_condition(text, found[1].value, (start, end), found[1].style)
+                written = joined_condition(
+                    text[start:end], found[1].value, found[1].style
                 )
+                edits.append((start, end, written))
     for start, end, value in sorted(edits, reverse=True):
         text = text[:start] + value + text[end:]
     return text
 
 
-def joined_condition(
-    text: str, condition: str, span: tuple[int, int], style: str | None
-) -> tuple[int, int, str]:
-    """The one text change that joins the kept-store skip to a step's condition, written in its own style, or quoted when it was quoted or a block."""
+def joined_condition(source: str, condition: str, style: str | None) -> str:
+    """The text that replaces a step's condition, `source`, once the kept-store skip joins it, written in its own style, or quoted when it was quoted or a block."""
     import json
 
     condition = condition.strip()
@@ -338,9 +337,8 @@ def joined_condition(
         f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
     )
     written = f"${{{{ {joined} }}}}" if wrapped else joined
-    start, end = span
-    tail = text[start:end][len(text[start:end].rstrip()) :]
-    return (start, end, (json.dumps(written) if style else written) + tail)
+    tail = source[len(source.rstrip()) :]
+    return (json.dumps(written) if style else written) + tail
 
 
 LINUX_RUNNER = "vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest'"
