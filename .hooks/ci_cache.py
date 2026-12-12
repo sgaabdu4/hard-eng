@@ -869,20 +869,26 @@ def _step_rows(text: str) -> dict[tuple[str, int], int]:
     return rows
 
 
+def _row_offset(text: str, row: int, at: int = 0, done: int = 0) -> int:
+    for _ in range(row - done):
+        at = text.find("\n", at) + 1
+        if not at:
+            return len(text)
+    return at
+
+
 def step_line(text: str, job: object, index: int, needles: tuple[str, ...]) -> int:
-    """The line of the first needle from the start of the job's numbered step on; text that occurs once needs no parse."""
-    start = 0
-    row = None
-    if any(
-        (at := text.find(needle)) >= 0 and text.find(needle, at + 1) >= 0
-        for needle in needles
-        if needle
-    ):
-        row = _step_rows(text).get((str(job), index))
-        for _ in range(row or 0):
-            start = text.index("\n", start) + 1
-    pos = next((p for t in needles if t and (p := text.find(t, start)) >= 0), -1)
-    return text.count("\n", 0, pos) + 1 if pos >= 0 else (row or 0) + 1
+    """The line of the first needle inside the job's numbered step, or the step's own line when the step spells it over several lines."""
+    rows = _step_rows(text)
+    row = rows.get((str(job), index))
+    if row is None:
+        pos = next((p for t in needles if t and (p := text.find(t)) >= 0), -1)
+        return text.count("\n", 0, pos) + 1 if pos >= 0 else 1
+    after = min((other for other in rows.values() if other > row), default=None)
+    start = _row_offset(text, row)
+    end = len(text) if after is None else _row_offset(text, after, start, row)
+    pos = next((p for t in needles if t and (p := text.find(t, start, end)) >= 0), -1)
+    return text.count("\n", 0, pos) + 1 if pos >= 0 else row + 1
 
 
 def workflow_parts(text: str) -> tuple[dict[object, object], dict[object, object]]:
