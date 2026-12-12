@@ -141,16 +141,19 @@ def held_problem(root: Path, plan: str, text: str, changed: set[str]) -> str | N
     )
 
 
-def _landed(root: Path, point: str, plan: str) -> bool:
-    """A hotfix plan whose `Hotfix:` line the branch point or the default branch's tip holds has landed: a later edit is the follow-up's work, and a join carries it without judging it again."""
+def _holds(root: Path, commit: str, plan: str) -> bool:
+    """Whether `commit` holds the plan with its `Hotfix:` line: at the branch point it has landed, so a later edit is the follow-up's work."""
     from change_size import held_text
+
+    text = held_text(root, commit, plan)
+    return text is not None and "\nHotfix:" in f"\n{header(text)}"
+
+
+def _carried(root: Path, plan: str) -> bool:
+    """A join carries a hotfix that the default branch's tip holds; its own PR into the default branch judged it."""
     from forge import release_branch
 
-    def holds(commit: str) -> bool:
-        text = held_text(root, commit, plan)
-        return text is not None and "\nHotfix:" in f"\n{header(text)}"
-
-    return holds(point) or holds(f"refs/remotes/origin/{release_branch(root)}")
+    return _holds(root, f"refs/remotes/origin/{release_branch(root)}", plan)
 
 
 def _is_hotfix(path: Path) -> bool:
@@ -175,8 +178,9 @@ def hotfix_problem(root: Path, point: str | None) -> None:
             continue
         text = path.read_text()
         plan = path.relative_to(root).as_posix()
-        if plan in changed and not _landed(root, point, plan):
-            problems += own_problems(root, point, plan, text, changed)
+        if plan in changed and not _holds(root, point, plan):
+            if not _carried(root, plan):
+                problems += own_problems(root, point, plan, text, changed)
         elif problem := held_problem(root, plan, text, changed):
             problems.append(problem)
     if problems:
