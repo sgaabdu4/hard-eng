@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -194,6 +194,7 @@ def _local_browser_proof(
     dirty_tree: bool,
     min_mtime_ns: int,
     name: str,
+    old: Callable[[Mapping[str, object]], bool] | None = None,
 ) -> tuple[dict[str, set[str]], str | None]:
     from ui_drift import current_records
 
@@ -221,6 +222,7 @@ def _local_browser_proof(
             routes,
             allow_dirty=dirty_tree,
             min_mtime_ns=min_mtime_ns,
+            old=old,
         )
         if problem is None:
             clean[stem] = hashes
@@ -237,6 +239,7 @@ def _opened_sets_problem(
     dirty_tree: bool,
     min_mtime_ns: int,
     opened: set[str],
+    old: Callable[[Mapping[str, object]], bool],
 ) -> str | None:
     return measured_digest_problem(
         root,
@@ -246,6 +249,7 @@ def _opened_sets_problem(
         allow_dirty=dirty_tree,
         min_mtime_ns=min_mtime_ns,
         evidence=evidence,
+        old=old,
     )
 
 
