@@ -308,8 +308,159 @@ def test_new_refuses_description_question_without_tagging_comment(
     assert created.payload["addedMembers"] == ["sam"]
     assert created.payload["comment"]
     new_writes = project.fake.writes[wrote:]
-    assert [c.path for c in new_writes[:2]] == [
+    assert [c.path for c in new_writes[:3]] == [
         "/cards",
         "/cards/card-5/actions/comments",
+        "/cards/card-5",
     ]
-    assert [c.form for c in new_writes[2:]] == [{"value": "lb-sam"}, {"value": "m-sam"}]
+    assert new_writes[0].form.get("desc", "") == ""
+    assert new_writes[2].form == {"desc": desc.read_text()}
+    assert [c.form for c in new_writes[3:]] == [{"value": "lb-sam"}, {"value": "m-sam"}]
+    shown = project.run("card", "card-5")
+    assert shown.code == 0, shown.text
+    assert shown.payload["description"] == desc.read_text()
+
+
+def test_new_review_edge_cases_for_duplicates_and_description_questions(
+    project: Project, tmp_path: Path
+) -> None:
+    project.fake.cards = [
+        make_card(
+            12, "#12 Fix checkout total", "l-doing", id="c12a", shortLink="sl12a"
+        ),
+        make_card(12, "#12 Fix checkout total", "l-todo", id="c12b", shortLink="sl12b"),
+        make_card(
+            20,
+            "#20 修复发票导出",
+            "l-doing",
+            desc="Broken https://[your-domain]/orders and https://docs.example/guide#returns",
+        ),
+    ]
+    assert project.run("check").code == 0
+    run = ("--run", project.run_id)
+    desc = tmp_path / "d.txt"
+    note = tmp_path / "c.txt"
+
+    dup_num = project.run("new", "todo", "Fix checkout total", *run)
+    assert dup_num.code == 1
+    assert "--not-duplicate-of sl12a" in str(dup_num.payload["error"])
+    ambiguous = project.run(
+        "new",
+        "todo",
+        "Fix checkout total",
+        "--not-duplicate-of",
+        "12",
+        "--reason",
+        "One copy",
+        *run,
+    )
+    assert ambiguous.code == 1
+    assert "shortLink" in str(ambiguous.payload["error"])
+    only_one = project.run(
+        "new",
+        "todo",
+        "Fix checkout total",
+        "--not-duplicate-of",
+        "sl12a",
+        "--reason",
+        "Not first",
+        *run,
+    )
+    assert only_one.code == 1
+    assert "--not-duplicate-of sl12b" in str(only_one.payload["error"])
+
+    assert project.run("new", "todo", "修复发票导出", *run).code == 1
+
+    desc.write_text("See https://docs.example/guide#refunds")
+    other_section = project.run(
+        "new", "todo", "Update refund text", "--description-file", str(desc), *run
+    )
+    assert other_section.code == 0, other_section.text
+
+    desc.write_text(
+        "Sam checked https://example.com/orders. Should we change the label?"
+    )
+    assert (
+        project.run(
+            "new", "todo", "Label copy", "--description-file", str(desc), *run
+        ).code
+        == 0
+    )
+
+    for q_desc in (
+        "Sam, did you check [this page](https://example.com/orders)?",
+        "@sam,\ncan you confirm the invoice total?",
+    ):
+        desc.write_text(q_desc)
+        assert (
+            project.run(
+                "new", "todo", "Needs reply", "--description-file", str(desc), *run
+            ).code
+            == 1
+        ), q_desc
+
+    desc.write_text("Can Sam confirm?")
+    for bad_note in (
+        "See [the profile](https://example.com/users/@sam).",
+        "@sam See the question above.",
+    ):
+        note.write_text(bad_note)
+        assert (
+            project.run(
+                "new",
+                "todo",
+                "Bad tag",
+                "--description-file",
+                str(desc),
+                "--comment",
+                str(note),
+                *run,
+            ).code
+            == 1
+        ), bad_note
+
+    desc.write_text("No question here.")
+    note.write_text("@sam fyi.")
+    assert (
+        project.run(
+            "new",
+            "todo",
+            "Standalone comment",
+            "--description-file",
+            str(desc),
+            "--comment",
+            str(note),
+            *run,
+        ).code
+        == 1
+    )
+
+    desc.write_text("Can Sam confirm the failure case?")
+    note.write_text("@sam can you confirm the failure case?")
+    project.fake.rejections = [
+        (200, {}, '{"username":"owner"}'),
+        (
+            200,
+            {},
+            '[{"id":"m-owner","username":"owner"},{"id":"m-sam","username":"sam"}]',
+        ),
+        (200, {}, '[{"id":"lb-sam","name":"Needs Sam"}]'),
+        (200, {}, "[]"),
+        (200, {}, '[{"id":"l-todo","name":"To do"}]'),
+        (200, {}, '{"id":"card-fail","shortUrl":"https://trello.com/c/card-fail"}'),
+        (500, {}, "comment failed"),
+    ]
+    partial = project.run(
+        "new",
+        "todo",
+        "Partial failure test",
+        "--description-file",
+        str(desc),
+        "--comment",
+        str(note),
+        *run,
+    )
+    assert partial.code == 1
+    assert "https://trello.com/c/card-fail" in str(partial.payload["error"])
+    created_card = [c for c in project.fake.writes if c.path == "/cards"][-1]
+    assert created_card.form.get("desc", "") == ""

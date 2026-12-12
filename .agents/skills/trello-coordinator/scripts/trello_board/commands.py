@@ -10,7 +10,6 @@ from pathlib import Path
 from . import board, claim, health, report, state
 from .api import Client, Secrets, TokenRefused, TrelloError, redact
 from .config import (
-    LINK,
     OPTIONAL_LISTS,
     REQUIRED_LISTS,
     Config,
@@ -399,41 +398,78 @@ def read_optional_file(path: str | None, label: str) -> str:
         raise TrelloError(f"The {label} file could not be read") from error
 
 
-def parse_not_duplicate(args: argparse.Namespace) -> frozenset[str]:
+def parse_not_duplicate(args: argparse.Namespace) -> list[str]:
     raw: list[str] = list(args.not_duplicate_of)
-    ignored = frozenset(ref.strip().removeprefix("#") for ref in raw if ref.strip())
+    refs = [ref.strip() for ref in raw if ref.strip()]
     reason = args.reason.strip()
-    if bool(raw) != bool(reason) or (raw and not ignored):
+    if bool(raw) != bool(reason) or (raw and not refs):
         raise TrelloError("Give --not-duplicate-of <card> and --reason <text> together")
-    return ignored
+    return refs
 
 
 def check_new_comment(
     session: Session, details: str, body: str
 ) -> tuple[list[str], dict[str, str]]:
-    if "?" in LINK.sub("", details):
-        asked_desc = board.description_questions(
-            details, member_ids(session), session.own
-        )
-        tagged = {name.lower() for name in board.TAG.findall(body)}
-        missing = [name for name in asked_desc if name not in tagged]
-        if missing:
-            tags = ", ".join(f"@{name}" for name in missing)
+    sentences = board.question_sentences(details)
+    asked_desc = (
+        board.description_questions(sentences, member_ids(session), session.own)
+        if sentences
+        else []
+    )
+    if not asked_desc:
+        if body:
             raise TrelloError(
-                f"Description asks {tags} a question, which notifies nobody; "
-                f"remove it or pass --comment FILE tagging {tags}"
+                "--comment belongs to a new card whose description asks a member "
+                "a question; use comment after new instead"
             )
-    if not body:
         return [], {}
+    tagged = {name.lower() for name in board.TAG.findall(board.strip_links(body))}
+    missing = [name for name in asked_desc if name not in tagged]
+    if missing or not board.asks(body):
+        named = missing or asked_desc
+        tags = ", ".join(f"@{name}" for name in named)
+        raise TrelloError(
+            f"Description asks {tags} a question, which notifies nobody; "
+            f"remove it or pass --comment FILE asking {tags}"
+        )
     session.config.refuse_private(body)
     refuse_wall(body)
     return asked_people(session, body)
 
 
+def finish_new_with_comment(
+    session: Session,
+    number: int,
+    card_id: str,
+    url: str,
+    details: str,
+    comment_body: str,
+    asked: tuple[list[str], dict[str, str]],
+) -> Obj:
+    posted_id = card_id or "new-card"
+    try:
+        action_id = post_comment(session, posted_id, comment_body, [])
+        session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
+        log_newest_change(session, card_id)
+        labels, people = ask_people(session, {"id": posted_id}, *asked)
+    except TrelloError as error:
+        where = f" ({url})" if url else ""
+        raise TrelloError(
+            f"Card #{number}{where} was created, but a later step failed: {error}"
+        ) from error
+    return {
+        "card": number,
+        "url": url,
+        "comment": action_id,
+        "addedLabels": labels,
+        "addedMembers": people,
+    }
+
+
 def new(session: Session, args: argparse.Namespace) -> Obj:
     client, config = session.client, session.config
     title = report.NUMBER.sub("", args.title).strip()
-    ignored = parse_not_duplicate(args)
+    raw_ignored = parse_not_duplicate(args)
     details = read_optional_file(args.description_file, "description")
     comment_body = read_optional_file(args.comment, "comment")
     if args.comment and not comment_body.strip():
@@ -444,8 +480,11 @@ def new(session: Session, args: argparse.Namespace) -> Obj:
     asked = check_new_comment(session, details, comment_body)
     cards = board.fetch_all_cards(client, config.board)
     refuse_foreign_links(session, title, details, comment_body, cards=cards)
-    if found := board.find_duplicate(cards, title, details, state.utc_now(), ignored):
-        ref, shown = board.card_ref(found)
+    now = state.utc_now()
+    candidates = [card for card in cards if board.is_duplicate_candidate(card, now)]
+    ignored_ids = board.resolve_ignored(candidates, raw_ignored)
+    if found := board.find_duplicate(candidates, title, details, ignored_ids):
+        ref, shown = board.card_ref(found, board.ambiguous_numbers(candidates))
         raise TrelloError(
             f"card {shown} looks the same: comment there, or pass "
             f"--not-duplicate-of {ref} with the reason."
@@ -460,23 +499,17 @@ def new(session: Session, args: argparse.Namespace) -> Obj:
                 "idList": target,
                 "name": f"#{number} {title}",
                 "pos": "top",
-                "desc": details,
+                "desc": "" if comment_body else details,
             },
         )
     )
-    card_id = text(made.get("id"))
-    log_newest_change(session, card_id)
-    result: Obj = {"card": number, "url": text(made.get("shortUrl"))}
-    if comment_body:
-        posted_id = card_id or "new-card"
-        action_id = post_comment(session, posted_id, comment_body, [])
-        labels, people = ask_people(session, {"id": posted_id}, *asked)
-        result |= {
-            "comment": action_id,
-            "addedLabels": labels,
-            "addedMembers": people,
-        }
-    return result
+    card_id, url = text(made.get("id")), text(made.get("shortUrl"))
+    if not comment_body:
+        log_newest_change(session, card_id)
+        return {"card": number, "url": url}
+    return finish_new_with_comment(
+        session, number, card_id, url, details, comment_body, asked
+    )
 
 
 def check_move_args(args: argparse.Namespace) -> None:
@@ -924,7 +957,7 @@ def require_live_run(
     place: Place, command: str, run_id: str, every_minutes: float
 ) -> None:
     live = bool(run_id) and state.live_lease(place.state, every_minutes) == run_id
-    if place.root.resolve() != place.main.resolve() or not live:
+    if not health.in_main_checkout(place) or not live:
         raise TrelloError(
             f"{command} runs only in the coordinator's run "
             "(main checkout, live --run id from check); "
@@ -944,7 +977,7 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         if args.command in WRITE_COMMANDS and not args.dry_run:
             require_live_run(place, args.command, args.run, config.every_minutes)
             claim.require(place)
-        return refusal_aware(args, place, secrets, config, text(vars(args).get("run")))
+        return refusal_aware(args, place, secrets, config, "")
     gates = health.refuse_stale_checkout(place)
     run_id = state.take_lease(place.state, config.every_minutes)
     if run_id is None:
