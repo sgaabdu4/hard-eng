@@ -55,11 +55,13 @@ from ship_record import (
 )
 from shipping import (
     FETCH_TIMEOUT,
+    NotOpen,
     Shipment,
     ShippingError,
     ShippingPolicy,
     _pr_url,
     _pull,
+    _PullRequest,
     gh,
     git,
     load_policy,
@@ -734,6 +736,15 @@ def worktrees(root: Path) -> list[dict[str, str]]:
         for r in git(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
         if r
     ]
+
+
+def require_checkout(pull: _PullRequest, noun: str, branch: str, head: str) -> None:
+    if pull.state != "open" or pull.draft:
+        raise NotOpen(noun, pull)
+    if branch != pull.head_ref:
+        raise ShippingError(f"ship from the {noun} branch: git switch {pull.head_ref}")
+    if head != pull.head_sha:
+        raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
 
 
 def unchanged_checkout(shipment: Shipment) -> None:
