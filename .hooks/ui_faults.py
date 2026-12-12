@@ -87,7 +87,7 @@ for (const b of els) {
   const ab = info.get(a).b, bb = info.get(b).b;
   if (Math.min(ab.right, bb.right) - Math.max(ab.left, bb.left) <= 1 || bb.top < ab.bottom - 0.5) continue;
   const up = inkEdge(a, true), down = inkEdge(b, false);
-  if (!up || !down || !(up.firm || down.firm) || (bandWide(up.el) && bandWide(down.el))) continue;
+  if (!up || !down || !up.firm || !down.firm || (bandWide(up.el) && bandWide(down.el))) continue;
   const gap = down.v - up.v;
   if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep - 0.5)) report({ rule: "touching-blocks", at: gist(b), above: gist(a), gap: px1(gap) });
 }
