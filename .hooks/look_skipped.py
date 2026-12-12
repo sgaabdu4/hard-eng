@@ -12,21 +12,20 @@ def old_findings(
 ) -> tuple[set[str], set[str]]:
     """The digests whose measure record at the head holds findings that a clean capture at the branch point or before it records too, so the findings are old and fail nothing: a capture with the same bytes (see `look_ends.untouched`), or the base capture of the same screen (see `ui_regress.old_finder`). Second, the digests of the first kind: the change did not draw them. A finding that capture did not record is new, and its image fails. One line for each old image. A head with no branch point has none."""
     from look_ends import clean_commits, untouched
+    from look_passes import base_point
     from ui_proof import browser_record_files, measure_found
 
-    if not point:
-        return set(), set()
     flagged: dict[str, list[dict[str, object]]] = {}
     for _, record in measure_found(root, head, digests):
         if record.get("findings"):
             flagged.setdefault(str(record["sha256"]), []).append(record)
-    if not flagged:
+    if not flagged or not (start := base_point(root, head, point)):
         return set(), set()
     from ui_regress import old_finder
 
     captures = [record for _, record in browser_record_files(root)]
-    base = clean_commits(root, point, captures)
-    new_findings = old_finder(root, root, lambda: point)
+    base = clean_commits(root, start, captures)
+    new_findings = old_finder(root, root, lambda: start)
     same = {
         digest
         for digest, records in flagged.items()
