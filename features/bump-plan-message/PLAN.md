@@ -1,6 +1,6 @@
 # The size reason for a dependency file names the version-only exception
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -33,8 +33,8 @@ Authority: Autonomous — the coordinator's message of 2026-12-12: "Failing test
 ## Acceptance + steps
 
 - [x] Regression: a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change", and a workflow file still reads "which always needs a plan" → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`, fixing `.hooks/change_size.py`
-- [ ] Logic: only a lock file or a manifest that the version-only rule reads names the exception; `deno.json`, `deno.jsonc` and `requirements.txt` keep "which always needs a plan" → `tests/test_change_size.py::test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it`
-- [ ] Regression: `ship` takes a version-only dependency bump with no plan, as `check` does → `tests/test_dependency_versions.py::test_ship_takes_a_version_only_bump_with_no_plan`, fixing `.hooks/ship_scope.py`
+- [x] Logic: only a lock file or a manifest that the version-only rule reads names the exception; `deno.json`, `deno.jsonc` and `requirements.txt` keep "which always needs a plan" → `tests/test_change_size.py::test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it`
+- [x] Regression: `ship` takes a version-only dependency bump with no plan, as `check` does → `tests/test_dependency_versions.py::test_ship_takes_a_version_only_bump_with_no_plan`, fixing `.hooks/ship_scope.py`
 - [x] Logic: an update branch with a project edit to `package.json` names the version-only exception → `tests/test_change_size.py::test_update_branch_needs_no_plan_for_files_the_update_wrote`
 
 ## Baseline + execution
@@ -54,8 +54,8 @@ N/A — no visible UI.
 ## Verification
 
 Result: Passed
-Evidence: The two changed cases failed on develop (2 failed, 8 passed in the selected tests), then `tests/test_change_size.py` 82 passed with the fix, and 82 passed again after the rebase onto develop 126fb2cbb; ruff, ruff format, pyrefly and Semgrep `performance.yaml` passed on `.hooks/change_size.py`, which stays at 1000 lines. A search of tests/ for "always needs a plan" found 3 hits: the `uv.lock` and `package.json` cases now expect the new reason, and the workflow case keeps the old one. `hook_work.py --base origin/develop` on an installed case project at 697976e2f against 126fb2cbb: pre-push and guard counts equal; session 257,019 calls against 257,161, inside its 512-call noise, with equal imports and regex compiles; each hook says "counts head <= base: yes" and the CPU difference is inside the control band; Stop found nothing to check. The Complete gate runs on the final head before the push.
-Retro: (1) Fault on develop: every protected path got "which always needs a plan", though a version-only dependency change needs no plan → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`. (2) A first edit put the dependency test ahead of the protected test, which would have made an unprotected `Cargo.toml` edit big; the reason now sits inside the protected branch.
+Evidence: The two changed cases failed on develop (2 failed, 8 passed in the selected tests), then `tests/test_change_size.py` 82 passed with the fix, and 82 passed again after the rebase onto develop 126fb2cbb; ruff, ruff format, pyrefly and Semgrep `performance.yaml` passed on `.hooks/change_size.py`, which stays at 1000 lines. A search of tests/ for "always needs a plan" found 3 hits: the `uv.lock` and `package.json` cases now expect the new reason, and the workflow case keeps the old one. After review round 1: the new reason cases failed 3 of 7 and the ship case failed with "a big change needs a plan" on the code before the fixes, then passed; the tests that use the changed modules (change size, dependency versions, ship routes, join merge, plan runs, repointed old plans, delivered design) 244 passed; after the rebase onto develop 4558f2e35, change size, dependency versions and ship routes 145 passed; Semgrep `performance.yaml` found nothing on `change_size.py`, `dependency_versions.py` and `ship_scope.py`; `change_size.py` stays at 1000 lines. `hook_work.py --base origin/develop` at c46858d15 against 4558f2e35: pre-push and guard counts equal, session 257,335 calls against 257,341, with equal imports and regex compiles; each hook says "counts head <= base: yes"; the CPU difference is inside the control band for pre-push and session; guard reads "no" with head +1.5 and +1.1 ms against the control's +0.5 and +0.8 ms, at equal guard calls, so this change adds no guard work; Stop found nothing to check. The `dependency_bump_needs_no_plan` call in `ship` runs only when the size rule already says big.
+Retro: (1) Fault on develop: every protected path got "which always needs a plan", though a version-only dependency change needs no plan → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`. (2) A first edit put the dependency test ahead of the protected test, which would have made an unprotected `Cargo.toml` edit big; the reason now sits inside the protected branch. (3) The first fix named the exception for every protected dependency file, though the version rule reads no `deno.json` or `requirements.txt`; the review caught it → `tests/test_change_size.py::test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it`. (4) Fault on develop: `ship` judged size alone and refused a version-only bump that `check` took → `tests/test_dependency_versions.py::test_ship_takes_a_version_only_bump_with_no_plan`.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call.
