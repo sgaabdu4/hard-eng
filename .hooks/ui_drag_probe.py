@@ -78,7 +78,8 @@ const media = [...item.querySelectorAll("img, video, canvas")]
 const text = item.textContent;
 const log = {
   start: { item: start, head: head && box(head), list: box(list), scroll: scroller.scrollTop, view,
-    overflow: list.scrollHeight > list.clientHeight + 1 || list.getBoundingClientRect().bottom > view[1] + view[3] + 1,
+    overflow: list.scrollHeight > list.clientHeight + 1 || list.getBoundingClientRect().bottom > view[1] + view[3] + 1
+      || list.getBoundingClientRect().top < view[1] - 1,
     viewport: innerHeight, reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, image: media },
   frames: [], changes: 0, native: false, order: [[...list.children].indexOf(item), -1, [...list.children].indexOf(to)],
 };
