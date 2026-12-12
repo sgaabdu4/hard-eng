@@ -291,14 +291,16 @@ PROSE_FORMS = (
 BUDGET_FORMS = (
     (
         re.compile(
-            r"(?i)\bbudget (?:of|is) ~?\d[\d,.]*\s*k?\s+tokens\b"
-            r"|\btoken budget (?:of|is) ~?\d"
+            r"(?i)\btoken budget\s*(?:of|is|:)\s*~?\d"
+            r"|\byour budget\s*(?:of|is)\s*~?\d"
         ),
         "a token budget written into the prompt (token budget)",
     ),
     (
         re.compile(
-            r"(?i)\b\d+\s+(?:tokens?|turns?|steps?|minutes?|tool calls?|messages?)"
+            r"(?i)\byou have\s+~?\d[\d,.]*\s*k?\s+"
+            r"(?:tokens?|turns?|steps?|minutes?|tool calls?|messages?)\b"
+            r"|\b\d+\s+(?:tokens?|turns?|steps?|tool calls?|messages?)"
             r"\s+(?:left|remain(?:ing)?)\b"
         ),
         "a countdown written into the prompt (countdown)",
@@ -336,8 +338,11 @@ def line_forms(line: str) -> list[str]:
     forms += [
         label
         for pattern, label in BUDGET_FORMS
-        if (found := pattern.search(plain))
-        and not NEGATED.search(plain[: found.start()])
+        if any(
+            (found := pattern.search(part))
+            and not NEGATED.search(part[: found.start()])
+            for part in SENTENCE_END.split(plain)
+        )
     ]
     for sentence in SENTENCE_END.split(EMPHASIS.sub("", CODE_SPAN.sub("`span`", line))):
         if "`span`" not in sentence and (found := CHECK_WORK.search(sentence)):
