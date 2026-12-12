@@ -124,6 +124,8 @@ Review declined: .hooks/change_size.py:942 tests/test_commit_cap.py:85 a clone o
 
 Review declined: tests/test_commit_cap.py:9 the `note` helper repeats the full check's call, so the 79-, 80-, 101-commit and merge cases test a copy :: the helper calls the two real functions, `branch_commits` and `count_note`, that the full check and pre-push call; the full check's line holds no logic of its own, and pre-push runs the same pair in `test_pre_push_refuses_a_branch_over_the_commit_cap`.
 
+Review declined: .hooks/codex_rules.py:31 .hooks/codex_rules.py:32 the Codex rules capitalize `KILL_WHY` and `STAGE_WHY` instead of passing them as they are :: the words are the same in both places; only the first letter differs, because each Codex rule message starts a sentence, so no agent reads a different step.
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.
