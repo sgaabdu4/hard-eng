@@ -178,6 +178,16 @@ def test_two_packs_with_the_same_rules_pass_their_rules_file_once(
     assert json.loads(config_of(command).read_text())["rules"] == built_rules()
 
 
+def test_a_pack_with_every_rule_excluded_writes_no_rules_file(
+    tmp_path: Path, pinned: list[str]
+) -> None:
+    excluded = [flag for rule in IDS for flag in ("--exclude-rule", rule)]
+    command = scanned(tmp_path, [*SCAN[:3], *excluded, *SCAN[3:]])
+    assert "--config" not in command
+    built = semgrep_packs.pack_folder("0123").iterdir()
+    assert json.dumps({"rules": []}) not in {path.read_text() for path in built}
+
+
 def test_an_excluded_pack_rule_is_left_out(tmp_path: Path, pinned: list[str]) -> None:
     command = scanned(tmp_path, [*SCAN[:3], "--exclude-rule", IDS[1], *SCAN[3:]])
     assert IDS[1] not in command
