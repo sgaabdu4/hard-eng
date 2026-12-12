@@ -76,6 +76,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.hooks/polling.py\" 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
       }
     ]
   }
