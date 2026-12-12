@@ -260,8 +260,9 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
     if coordinator := coordinator_errors(entries, rows, plan):
         return coordinator
     reviewer = found["Reviewer"][0].lower()
+    unread: list[str] = []
     if reviewer.startswith(NO_READER if len(entries) > 1 else "pending"):
-        return [
+        unread = [
             (
                 "the second reader has not run; a second reader is required for "
                 "more than one source and for one large source. Start a "
@@ -271,13 +272,15 @@ def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]
             )
         ]
     if not rows:
-        return [f"needs {ROWS}"]
+        return [*unread, f"needs {ROWS}"]
     decisions = "\n" + sections.get("Decisions + authorization", "")
     block = decisions.partition("\nBlockers:")[2].partition("\nHandoff:")[0]
     label = block.partition("\n")[0].strip()
     blockers = "" if not label or plans.no_blockers(label) else block.lower()
     acceptance = sections.get("Acceptance + steps", "").splitlines()
-    return [error for row in rows if (error := row_error(row, acceptance, blockers))]
+    return unread + [
+        error for row in rows if (error := row_error(row, acceptance, blockers))
+    ]
 
 
 def read_state(entry: str) -> bool:
