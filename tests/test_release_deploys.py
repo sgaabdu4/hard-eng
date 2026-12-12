@@ -1,11 +1,12 @@
-"""HE-RELEASE-BRANCH: only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline."""
+"""Only a push to the release branch starts a production deploy job, in a GitHub workflow or a GitLab pipeline."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 from conftest import commit, init
-from debt_rules import never_recorded
+from debt_rules import never_recorded, rule_key
 from release_deploys import RELEASE_HEADER, release_hits
 from whole_project import validate_whole_project
 
@@ -128,6 +129,7 @@ def test_the_release_flow_workflow_passes_with_staging_on_develop(
             0,
         ),
         ("  environment: production\n  script: ./deploy.sh\n  only: [main]\n", 0),
+        ("  environment: production\n  extends: .release-only\n", 0),
         ("  environment: production\n  script: ./deploy.sh\n  only: [tags]\n", 0),
     ],
 )
@@ -136,6 +138,21 @@ def test_a_gitlab_production_job_runs_only_on_the_release_branch(
 ) -> None:
     text = f"stages: [deploy]\nship:\n  stage: deploy\n{job}"
     assert len(release_hits(released, {".gitlab-ci.yml": text})) == hits
+
+
+def test_a_condition_the_reader_cannot_see_passes(released: Path) -> None:
+    pipeline = (
+        "workflow:\n  rules:\n    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH\n"
+        "ship:\n  environment: production\n  script: ./deploy.sh\n"
+    )
+    needs = (
+        "on:\n  push:\n    branches: [main, develop]\njobs:\n"
+        "  gate:\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: 'true'\n"
+        "  ship:\n    needs: gate\n    environment: production\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: ./deploy.sh\n"
+    )
+    assert release_hits(released, {".gitlab-ci.yml": pipeline, WORKFLOW: needs}) == []
 
 
 def test_check_fails_the_project_and_the_finding_is_never_old_debt(
@@ -147,7 +164,14 @@ def test_check_fails_the_project_and_the_finding_is_never_old_debt(
     (root / WORKFLOW).parent.mkdir(parents=True)
     (root / WORKFLOW).write_text(deploy("  push:\n    branches: [develop]\n"))
     commit(root, "deploy")
-    with pytest.raises(ValueError, match="HE-RELEASE-BRANCH"):
+    with pytest.raises(ValueError, match="CI production deploy"):
         validate_whole_project(root)
-    assert RELEASE_HEADER.startswith("HE-RELEASE-BRANCH: ")
-    assert never_recorded("HE-RELEASE-BRANCH", "any hit")
+    assert never_recorded(rule_key(RELEASE_HEADER), "any hit")
+
+
+def test_the_reader_needs_no_yaml_library(
+    released: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    text = deploy("  push:\n    branches: [develop]\n")
+    assert len(release_hits(released, {WORKFLOW: text})) == 1

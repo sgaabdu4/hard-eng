@@ -173,16 +173,6 @@ def dead_rule_link(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
     return (tmp_path, "AGENTS.md", "Read [the guide](docs/missing.md).\n", set[str]())
 
 
-def production_on_develop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Arguments:
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    workflow = (
-        "on:\n  push:\n    branches: [develop]\njobs:\n  ship:\n"
-        "    environment: production\n    runs-on: ubuntu-latest\n"
-        "    steps:\n      - run: ./deploy.sh\n"
-    )
-    return (tmp_path, {".github/workflows/deploy.yml": workflow})
-
-
 FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
     builder.__name__: builder
     for builder in (
@@ -208,7 +198,6 @@ FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
         full_temp_folder,
         undeclared_environment,
         dead_rule_link,
-        production_on_develop,
     )
 }
 
@@ -236,7 +225,6 @@ EXPECTED = {
     "full_temp_folder": "Largest: left",
     "undeclared_environment": "src/app.ts:1 reads",
     "dead_rule_link": "links docs/missing.md, which is no file",
-    "production_on_develop": "deploys to production on a push to `develop`",
 }
 
 
