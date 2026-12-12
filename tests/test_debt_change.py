@@ -47,6 +47,20 @@ def test_an_ordinary_change_cannot_add_the_debt_file(project: Path) -> None:
         debt.require_shrink(project, base)
 
 
+def test_the_default_branch_at_an_ordinary_merge_still_refuses_a_first_record(
+    project: Path,
+) -> None:
+    git(project, "switch", "-qc", "work")
+    (project / "a.py").write_text("x = 1\n")
+    commit(project, "ordinary work")
+    git(project, "switch", "-q", "main")
+    git(project, "merge", "-q", "--no-ff", "--no-edit", "work")
+    ran = mock.Mock()
+    with pytest.raises(ValueError, match="only the change that installs or updates"):
+        debt.settled_run(project, ran)
+    ran.assert_not_called()
+
+
 @pytest.mark.parametrize("note", [False, True])
 def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(
     project: Path, note: bool

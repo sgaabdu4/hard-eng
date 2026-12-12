@@ -319,6 +319,23 @@ def test_the_scaffold_only_check_judges_the_update_record_through_adopt(
     assert runner.proven_elsewhere(base) is True
 
 
+@pytest.mark.parametrize("merge", ["--no-ff", "--ff-only"])
+def test_the_default_branch_at_an_update_merge_with_no_debt_file_passes_the_scaffold_only_check(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, merge: str
+) -> None:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    base = judged_project(tmp_path, "")
+    git(tmp_path, "rm", "-q", DEBT_FILE)
+    git(tmp_path, "commit", "-q", "--amend", "--no-edit")
+    git(tmp_path, "switch", "-q", "main")
+    git(tmp_path, "merge", "-q", merge, "--no-edit", UPDATE_BRANCH)
+    monkeypatch.setattr(update, "check_scaffold_update", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.proven_elsewhere(base) is True
+    assert not (tmp_path / DEBT_FILE).exists()
+
+
 def gate_update(
     runner: ModuleType,
     root: Path,
