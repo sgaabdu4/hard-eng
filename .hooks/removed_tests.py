@@ -58,6 +58,18 @@ def is_code(name: str) -> bool:
     return path.suffix in CODE_SUFFIXES and not is_test_path(path)
 
 
+def moved_code(name: str) -> bool:
+    from basic_mode import SUFFIX_LABELS
+
+    path = PurePosixPath(name)
+    return (
+        path.name not in PACKAGE_MANIFESTS
+        and (path.suffix in CODE_SUFFIXES or path.suffix in SUFFIX_LABELS)
+        and not is_test_path(path)
+        and not name.endswith("_test.go")
+    )
+
+
 def removed_blocks(lines: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
     blocks: list[list[tuple[int, str]]] = []
     for number, text in lines:
@@ -687,8 +699,7 @@ def package_removals(
         folder
         for folder in folders
         for old in moves
-        if old.startswith(folder)
-        and (is_code(old) or (old.endswith(".go") and not old.endswith("_test.go")))
+        if old.startswith(folder) and moved_code(old)
     }
     if not folders:
         return set()
