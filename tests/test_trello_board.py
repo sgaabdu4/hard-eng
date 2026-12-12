@@ -404,11 +404,9 @@ def test_comment_privacy_covers_image_names(
         ("proof.PNG", True),
         ("proof.webp", True),
         ("proof.jpeg", True),
-        ("drag.mp4", True),
-        ("drag.webm", True),
     ],
 )
-def test_testing_proof_must_be_an_image_or_a_video(
+def test_testing_proof_must_be_an_image(
     project: Project, tmp_path: Path, name: str, accepted: bool
 ) -> None:
     project.fake.cards = [make_card(5, "#5 Move", "l-doing")]
@@ -422,6 +420,24 @@ def test_testing_proof_must_be_an_image_or_a_video(
     )
     assert (result.code == 0) == accepted
     assert bool(project.fake.writes) == accepted
+
+
+@pytest.mark.parametrize("name", ["drag.mp4", "drag.webm"])
+def test_a_testing_video_needs_no_picture_proof_file(
+    project: Project, tmp_path: Path, name: str
+) -> None:
+    project.fake.cards = [make_card(5, "#5 Move", "l-doing")]
+    video = tmp_path / name
+    video.write_bytes(b"fake video")
+    note = tmp_path / "testing.txt"
+    note.write_text("**Ready to try.**\n\n@sam please drag a photo.")
+    result = project.run(
+        "move",
+        *("5", "testing", "--proof", str(video), "--shows", "The photo drag"),
+        *("--comment", str(note)),
+    )
+    assert result.code == 0, result.text
+    assert f"![{name}]" not in json.dumps(project.fake.writes)
 
 
 @pytest.mark.parametrize("length", [256, 257])
