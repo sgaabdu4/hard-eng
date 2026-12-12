@@ -60,6 +60,8 @@ Review declined: features/listing-cost/PLAN.md:68 equal counts after padding can
 Review declined: hook_work.py:121 a fresh depth-1 worktree can lack the base skill pin, so hook_work stops before any hook runs :: only when the two compared commits pin different skill commits; hook_work then stops with the exact fetch command and reports no count, never a wrong one; a fetch inside hook_work would add a fallback and network use to a tool that sends its runs to a dead port
 Review declined: .hooks/push_text.py:279 .hooks/push_text.py:99 .hooks/ship_actions.py:528 features/listing-cost/PLAN.md:45 a follow-up push that CI checks, after a cached local pass, opens the source file once more and skips the runner offset :: one fixed open for each check on that path, not a cost for each installed file, which is this change's outcome; the same `load_groups` call there lists no installed files, so it does far less work than before; the measured pre-push path opens fewer files than develop
 Review declined: hook_work.py:122 a checkout with uninitialized submodules stops at a skill the case never installs :: only in a Hard Eng checkout whose submodules were never set up; hook_work then stops with the init step and reports no count, never a wrong one
+Review declined: hook_work.py:249 hook_work.py:230 .hooks/doc_checks.py:169 a project's own skill submodule under `.agents/skills/` leaves the measured clone :: both sides lose the same folder, so the verdict cannot change; it needs a project that tracks its own skill as a submodule there
+Review declined: hook_work.py:110 hook_work.py:822 the init step does not name the source checkout when `--source` points elsewhere :: error wording only; the run still stops with no count
 
 ## Risks + recovery
 
