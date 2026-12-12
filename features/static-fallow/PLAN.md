@@ -12,6 +12,8 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 Sources: issue #1168, read in full
 Reviewer: N/A — one issue, read in full
 Deliverables: None
+Review declined: .hooks/gate_schedule.py:274 .hooks/resolved_settings.py:327 .hooks/fallow_resolved.py:191 a committed coverage map that `--static` lets Fallow find by itself escapes the provenance rule :: 0 of 33 projects track a `coverage-final.json`, and the full check that CI runs keeps the provenance rule, so no merge depends on the static result; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10)
+Review declined: .hooks/reports.py:100 .hooks/fallow_report.py:681 .hooks/debt.py:526 an estimated CRAP line in `--static` does not match a recorded measured line, so it shows as new debt :: no project's recorded debt holds a Fallow complexity line (the one base record, 6,375 lines, holds none; the other bases hold no debt file), and recorded debt only shrinks; same goal quote
 
 - #1168, `--static` runs no complexity, dead code or duplicate check in a JavaScript project whose Fallow gate reads coverage: In scope — In `--static`, a native Fallow gate that names a coverage file runs without that option
 
