@@ -410,6 +410,8 @@ def test_a_new_vite_project_meets_the_whole_project_ui_rule_once_ui_paths_are_se
         "src/index.css": ":root {\n  --text: #6b6375;\n}\nh1 {\n  font-size: 56px;\n}\n",
         "src/assets/react.svg": "<svg/>\n",
         "public/icons.svg": "<svg/>\n",
+        "index.html": '<!doctype html>\n<html lang="en">\n  <body>\n    <div id="root"></div>\n'
+        '    <script type="module" src="/src/main.tsx"></script>\n  </body>\n</html>\n',
     }
     created(tmp_path, monkeypatch, "vite", files)
     texts = whole_project.text_files(tmp_path, whole_project.listed_names(tmp_path))
@@ -421,3 +423,26 @@ def test_a_new_vite_project_meets_the_whole_project_ui_rule_once_ui_paths_are_se
     for name in ("src/App.css", "src/index.css", "src/assets/react.svg"):
         assert not (tmp_path / name).exists()
     assert "src/ui/button.tsx" in texts
+
+
+FLUTTER_ENTRY = (
+    "<!DOCTYPE html>\n<html>\n<head>\n  <title>app</title>\n</head>\n<body>\n"
+    '  <!--\n    You can customize the "flutter_bootstrap.js" script.\n  -->\n'
+    '  <script src="flutter_bootstrap.js" async></script>\n</body>\n</html>\n'
+)
+
+
+def test_a_new_flutter_web_entry_shows_the_starter_screen_before_the_code_runs(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE early shell: `flutter create` writes a web entry with an empty body; the starter adds its screen and removes it on Flutter's first frame."""
+    from ui_shell import shell_findings
+
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/index.html").write_text(FLUTTER_ENTRY)
+    assert shell_findings({"web/index.html": FLUTTER_ENTRY}) != []
+    new_project.add_early_shell(tmp_path, "flutter")
+    text = (tmp_path / "web/index.html").read_text()
+    assert shell_findings({"web/index.html": text}) == []
+    assert "flutter-first-frame" in text
+    assert text.index("data-early-shell") < text.index(new_project.FLUTTER_BOOT)
