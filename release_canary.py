@@ -60,6 +60,13 @@ update.latest_verified = lambda previous: sys.argv[1]
 from update_runner import locked_update
 print(locked_update(Path(".").resolve()))
 """
+RECORD = """
+import sys
+from pathlib import Path
+sys.path.insert(0, ".hooks")
+from update_pr import record_waiting
+sys.exit(not record_waiting(Path(".").resolve()))
+"""
 # Runs the full check, told that this release is verified, so no step asks a Hard Eng host.
 CHECK = """
 import runpy
@@ -483,10 +490,7 @@ def prepare(
     check = [sys.executable, ".hooks/hard-eng.py", "check"]
     if kind == "installed":
         base = update_installed(value, revision, work, log)
-        from update_pr import record_waiting
-
-        if not record_waiting(work):
-            raise Failed("recording the old findings failed")
+        must(work, log, "old findings not recorded", [sys.executable, "-c", RECORD])
         # The update PR's check can skip gates for a proven update, so every gate runs after it.
         return [
             ("update PR check", [*check, "--base", base]),
