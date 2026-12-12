@@ -200,14 +200,39 @@ def test_missing_ui_evidence_names_the_labels_and_the_upload_command(
         shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
 
 
-@pytest.mark.parametrize(("labels", "passes"), [("**{}**", True), ("{}:", False)])
+_PICTURE = "![shot](https://github.com/user-attachments/assets/shot)"
+
+
+@pytest.mark.parametrize(
+    ("labels", "content", "passes"),
+    [
+        ("**{}**", _DIAGRAM, True),
+        ("{}:", _DIAGRAM, True),
+        ("{}:", "A plain note.", True),
+        ("{}:", _PICTURE, False),
+        ("{}: " + _PICTURE, "", False),
+        ("{}:", "https://github.com/user-attachments/assets/shot", False),
+    ],
+    ids=[
+        "bold-diagram",
+        "label-diagram",
+        "label-text",
+        "label-picture",
+        "same-line-picture",
+        "label-link",
+    ],
+)
 def test_bold_diagram_labels_are_no_ui_evidence_labels(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, labels: str, passes: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    labels: str,
+    content: str,
+    passes: bool,
 ) -> None:
     fixture = _fixture(tmp_path, ui_paths=["src/**"])
     note = "UI appearance: unchanged — inspected the same dashboard, state and viewport before/after; no visible difference."
     before, after = labels.format("Before"), labels.format("After")
-    body = f"{note}\n{before}\n\n{_DIAGRAM}\n{after}\n\n{_DIAGRAM}"
+    body = f"{note}\n{before}\n\n{content}\n{after}\n\n{content}"
     message = None if passes else "no Before/After attachments"
     _ready_outcome(fixture, _ui_fake(fixture, body=body), monkeypatch, message)
 
