@@ -355,7 +355,7 @@ def test_a_screen_details_element_and_a_multi_line_chevron_toggle_fail(
     msg = refusal(root)
     assert "src/screens/Faq.tsx:6: a hand-made disclosure toggle (<details>)" in msg
     assert (
-        "src/screens/Faq.tsx:8: a hand-made disclosure toggle (aria-expanded with a chevron)"
+        "src/screens/Faq.tsx:8: a hand-made disclosure toggle (aria-expanded with a chevron) outside the shared disclosure part; use that library part, or add aria-haspopup to a toggle that opens a popup"
         in msg
     )
 
