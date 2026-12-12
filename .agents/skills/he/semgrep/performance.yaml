@@ -12082,12 +12082,19 @@ rules:
                     - pattern-not: <... Set<$T>.of($ARG) ...>
               - pattern-not:
                   patterns:
-                    - pattern-inside: |
-                        for (final $I in $C) {
-                          ...
-                          final $LOC = $RHS;
-                          ...
-                        }
+                    - pattern-either:
+                        - pattern-inside: |
+                            for (final $I in $C) {
+                              ...
+                              final $LOC = $RHS;
+                              ...
+                            }
+                        - pattern-inside: |
+                            for (final $I in $C) {
+                              ...
+                              $LOC = $RHS;
+                              ...
+                            }
                     - pattern-either:
                         - pattern: $ARG.toSet()
                         - pattern: Set.from($ARG)
@@ -12119,12 +12126,19 @@ rules:
                     - pattern-not: <... Set<$T>.of($ARG) ...>
               - pattern-not:
                   patterns:
-                    - pattern-inside: |
-                        for ($V $I in $C) {
-                          ...
-                          final $LOC = $RHS;
-                          ...
-                        }
+                    - pattern-either:
+                        - pattern-inside: |
+                            for ($V $I in $C) {
+                              ...
+                              final $LOC = $RHS;
+                              ...
+                            }
+                        - pattern-inside: |
+                            for ($V $I in $C) {
+                              ...
+                              $LOC = $RHS;
+                              ...
+                            }
                     - pattern-either:
                         - pattern: $ARG.toSet()
                         - pattern: Set.from($ARG)
