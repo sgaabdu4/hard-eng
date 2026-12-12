@@ -86,7 +86,8 @@ REAL_HELP = (
     "no outside service>`. With no approved test account, keep Required, set the "
     "plan to Draft and ask the user for one. If the user decides to skip the run, write "
     "`Real service: N/A — user, this session: <reason>, \"<the person's "
-    'own sentence from this session that decides the skip>"`'
+    'own sentence from this session that decides the skip>"`, or with that sentence '
+    "from the session where the person decided, and `(session <its ID>)`"
 )
 FORMS = {
     E2E: (

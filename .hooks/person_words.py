@@ -92,7 +92,7 @@ def person_in(payload: JsonObject) -> str | None:
 
 def cited_words(payload: JsonObject, session: str) -> str | None:
     """The folded words of the person in the cited session's transcript on this machine, or None when none is found: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
-    if len(session) < 8 or not session.replace("-", "").isalnum():
+    if len(session) != 36 or not session.replace("-", "").isalnum():
         return None
     own = payload.get("transcript_path")
     here = Path(own).parent.parent if isinstance(own, str) and own else None

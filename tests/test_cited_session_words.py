@@ -1,5 +1,6 @@
 """A plan skip line may cite the session where the person decided, and the Stop check reads the person's words there."""
 
+import json
 from pathlib import Path
 
 import agent_hooks
@@ -10,6 +11,7 @@ from test_turn_text import NOT_THE_PERSON, claude_log, codex_item, said
 
 ID = "0c5e1d2a-7b3f-4e8a-9d61-2f4a8c7e9b10"
 CODEX = ".codex/sessions/2026/11/30"
+NOT_PERSON = json.loads(json.dumps(NOT_THE_PERSON).replace("waive", "yes, skip it"))
 LINE = f'Real service: N/A — user, asked "skip the real mail run?", the user said "yes, skip it" (session {ID})'
 
 
@@ -21,7 +23,7 @@ LINE = f'Real service: N/A — user, asked "skip the real mail run?", the user s
         (CODEX, [codex_item("UserMessage", "yes, skip it")], LINE, None),
         (CODEX, [codex_item("AgentMessage", "yes, skip it")], LINE, "come from the"),
         ("sibling", [said("Run the real mail check.")], LINE, "come from the"),
-        ("sibling", NOT_THE_PERSON, LINE, "come from the"),
+        ("sibling", NOT_PERSON, LINE, "come from the"),
         (
             "sibling",
             [said("yes, skip it")],
