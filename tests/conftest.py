@@ -937,6 +937,8 @@ def branch(repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     git(repository, "branch", "-M", "main")
+    with (repository / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
     (repository / "app.py").write_text("value = 1\n")
     commit(repository, "base")
     git(repository, "checkout", "-qb", "feature")
