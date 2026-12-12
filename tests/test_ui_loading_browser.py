@@ -33,6 +33,11 @@ FILL = (
     "fetch('/rows.json').then((reply) => reply.json()).then((rows) => {"
     " document.getElementById('rows').innerHTML = rows.map((row) => `<p>${row}</p>`).join(''); });"
 )
+SHOWN = FILL.replace(
+    "join(''); });",
+    "join('') || '<p>No plots yet</p>'; },"
+    " () => { document.getElementById('rows').innerHTML = '<p>Plots could not load</p>'; });",
+)
 
 
 def page(body: str, script: str = "") -> str:
@@ -100,17 +105,17 @@ APP_SHELL = (
         ("<div id=root></div>", APP_SHELL, [("blank-before-code", "page")]),
         (
             MAIN.replace("BODY", BONES),
-            f"document.body.insertAdjacentHTML('afterbegin', '{HEADER}'); {FILL}",
+            f"document.body.insertAdjacentHTML('afterbegin', '{HEADER}'); {SHOWN}",
             [("frame-after-code", "header 1"), ("frame-after-code", "nav 1")],
         ),
-        (HEADER + MAIN.replace("BODY", BONES), FILL, []),
+        (HEADER + MAIN.replace("BODY", BONES), SHOWN, []),
         (HEADER + MAIN.replace("BODY", ROWS), "", []),
         (
             (
                 "<div id=root></div><script>document.getElementById('root').innerHTML = "
                 f"'{HEADER}{MAIN.replace('BODY', BONES)}';</script>"
             ),
-            FILL,
+            SHOWN,
             [],
         ),
     ],
@@ -142,7 +147,7 @@ def test_page_before_its_code_shows_the_frame(
     [
         (
             "const header = document.querySelector('header'); header.style.display = 'none'; "
-            + FILL.replace(
+            + SHOWN.replace(
                 "then((rows) => {", "then((rows) => { header.style.display = '';"
             ),
             [
@@ -152,7 +157,7 @@ def test_page_before_its_code_shows_the_frame(
             ],
         ),
         (
-            FILL.replace(
+            SHOWN.replace(
                 "then((rows) => {",
                 "then((rows) => { document.querySelector('header').insertAdjacentHTML("
                 "'beforeend', '<p style=\"height:96px\">Signed in as the head gardener</p>');",
@@ -160,7 +165,7 @@ def test_page_before_its_code_shows_the_frame(
             [("frame-moved", "h1 1"), ("frame-moved", "header 1")],
         ),
         (
-            FILL.replace(
+            SHOWN.replace(
                 "then((rows) => {",
                 "then((rows) => { document.querySelector('header').insertAdjacentHTML("
                 "'beforeend', '<button>Add plot</button>');",
@@ -169,23 +174,30 @@ def test_page_before_its_code_shows_the_frame(
         ),
         (
             "document.getElementById('rows').insertAdjacentHTML('beforeend',"
-            " '<p style=\"font-size:10px\">Rows arrive soon</p>'); " + FILL,
+            " '<p style=\"font-size:10px\">Rows arrive soon</p>'); " + SHOWN,
             [("text-size", "Rows arrive soon")],
         ),
         (
             "document.getElementById('rows').insertAdjacentHTML('beforeend',"
             " '<p style=\"font-size:10px\">Rows arrive soon</p>'); "
-            + FILL.replace(
+            + SHOWN.replace(
                 "then((rows) => {",
                 "then((rows) => { history.replaceState(null, '', '/plots/all');",
             ),
             [("text-size", "Rows arrive soon")],
         ),
-        (FILL, []),
+        (SHOWN, []),
         (
-            FILL.replace(
+            SHOWN.replace(
                 "`<p>${row}</p>`",
                 "`<article><header><p>${row}</p><button>Edit bed</button></header></article>`",
+            ),
+            [],
+        ),
+        (
+            SHOWN.replace(
+                "`<p>${row}</p>`",
+                "`<div class=card><header><p>${row}</p><button>Edit bed</button></header></div>`",
             ),
             [],
         ),
@@ -198,6 +210,7 @@ def test_page_before_its_code_shows_the_frame(
         "path-changes-after-data",
         "steady-frame",
         "card-headers-arrive-with-data",
+        "plain-card-headers-arrive-with-data",
     ],
 )
 def test_held_requests_keep_the_frame_in_place(
@@ -325,6 +338,35 @@ def state_script(load: str, pick: str, empty: str, failed: str) -> str:
             ),
             [],
         ),
+        (
+            ["North bed"],
+            LIST_PAGE.replace("EMPTY", NOTICE.format("No plots yet"))
+            + " const load = (left) => fetch('/rows.json').then((reply) => reply.json())"
+            ".then((data) => show(data), () => { if (left) { setTimeout(() => load(left - 1), 1000);"
+            " return; } "
+            + SHOW
+            + f"'{SMALL.format('Plots failed to load')}'; }}); load(2);",
+            [("error", "text-size", "Plots failed to load")],
+        ),
+        (
+            ["North bed"],
+            LIST_PAGE.replace("EMPTY", NOTICE.format("No plots yet"))
+            + " if (!location.hash) history.replaceState(null, '', '#/plots'); "
+            + FETCH_ROWS.replace("PICK", "data").replace(
+                "FAILED",
+                "location.hash = '#/signin'; document.querySelector('main').innerHTML = '"
+                + SMALL.format("Use your garden account")
+                + "';",
+            ),
+            [],
+        ),
+        (
+            ["North bed"],
+            LIST_PAGE.replace("EMPTY", SMALL.format("No plots yet"))
+            + " fetch('data:application/x-ndjson,' + encodeURIComponent(JSON.stringify({ rows: ['North bed'] })))"
+            ".then((reply) => reply.json()).then((data) => show(data.rows));",
+            [],
+        ),
     ],
     ids=[
         "fault-only-when-empty",
@@ -333,6 +375,9 @@ def state_script(load: str, pick: str, empty: str, failed: str) -> str:
         "blank-on-error",
         "error-sends-to-sign-in",
         "steady-notices",
+        "error-after-retries",
+        "hash-route-moves-to-sign-in",
+        "stream-reply-left-alone",
     ],
 )
 def test_empty_and_error_states_pass_the_same_measure_rules(
@@ -356,6 +401,39 @@ def test_empty_and_error_states_pass_the_same_measure_rules(
     assert record.get("states_not_reached", []) == (
         ["error"] if "signin" in script else []
     )
+
+
+def test_the_loaded_page_has_its_own_open_after_the_held_page(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    write_site(
+        tmp_path,
+        HEADER + MAIN.replace("BODY", BONES),
+        FILL.replace(
+            "fetch('/rows.json')",
+            "fetch('/rows.json', { signal: AbortSignal.timeout(1000) })",
+        ).replace(
+            "join(''); });",
+            "join(''); }, () => { document.getElementById('rows').innerHTML = '"
+            + SMALL.format("Rows timed out")
+            + "'; });",
+        ),
+    )
+    found = capture_findings(tmp_path, site, browser)
+    assert {
+        width: [item for item in items if "state" not in item]
+        for width, items in found.items()
+    } == {width: [] for width in browser.WIDTHS}
+
+
+def test_a_new_state_finding_is_not_matched_by_the_same_finding_of_another_state() -> (
+    None
+):
+    from ui_proof import unrecorded
+
+    before = {"findings": [{"rule": "tap-size", "at": "Try again", "state": "empty"}]}
+    after = {"findings": [{"rule": "tap-size", "at": "Try again", "state": "error"}]}
+    assert unrecorded(after, before) == after["findings"]
 
 
 SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
