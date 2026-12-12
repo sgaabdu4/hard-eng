@@ -12,7 +12,7 @@ from types import ModuleType
 
 import doc_checks
 import pytest
-from conftest import SOURCE, init, skill_folders
+from conftest import SOURCE, commit, init, skill_folders
 from doc_checks import skill_lines
 from rule_files import REFERENCE_BYTES, SKILL_BYTES, skill_size
 from test_setup import repository
@@ -385,4 +385,26 @@ def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None
     assert "lost.md" not in message
     assert "skills/he" not in message
     (root / ".hooks/hard-eng-source.json").unlink()
+    validate_whole_project(root)
+
+
+def test_a_project_skill_fails_only_for_what_a_host_cannot_load(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / ".hooks").mkdir()
+    (root / ".hooks/hard-eng-source.json").write_text('{"revision": "a", "skills": []}')
+    (root / "docs").mkdir()
+    (root / "docs/guide.md").write_text("# Guide\n")
+    head = FRONT.format("mine").replace("A skill.", "Make fixtures. # keep it short")
+    links = "[g](/docs/guide.md) [s](references/Setup%20Guide.md)\n"
+    chart = "```mermaid\nflowchart LR\n  A[build/report.json] --> B\n```\n"
+    project_skill(root, ".agents/skills", "mine", f"{head}\n{links}\n{chart}")
+    skill = root / ".agents/skills/mine"
+    (skill / "references").mkdir()
+    (skill / "references/Setup Guide.md").write_text("# Setup\n")
+    (skill / "references/old.md").write_text("# Old\n")
+    (skill / "agents").mkdir()
+    (skill / "agents/openai.yaml").write_text("policy: [\n")
+    commit(root, "Add a project skill")
+    (skill / "references/old.md").unlink()
     validate_whole_project(root)
