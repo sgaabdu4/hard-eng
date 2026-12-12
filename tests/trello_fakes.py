@@ -226,10 +226,7 @@ class FakeTrello:
             f"{board}/lists": self.lists,
             f"{board}/labels": self.labels,
             f"{board}/cards/open": [c for c in self.cards if not c.get("closed")],
-            f"{board}/cards/all": [
-                c | {"desc": self.descriptions.get(str(c["id"]), c.get("desc", ""))}
-                for c in self.cards
-            ],
+            f"{board}/cards/all": [self.card_with_desc(c) for c in self.cards],
             f"{board}/actions": self.page(self.actions, query),
         }
         if path in lookup:
@@ -245,13 +242,22 @@ class FakeTrello:
             return self.attachments
         return self.card_answer(method, path, query, form)
 
+    def card_with_desc(self, card: Data) -> Data:
+        return card | {
+            "desc": self.descriptions.get(str(card["id"]), card.get("desc", ""))
+        }
+
     def card_answer(
         self, method: str, path: str, query: dict[str, str], form: dict[str, str]
     ) -> object:
         detail = re.fullmatch(r"/cards/([\w-]+)", path)
         if method == "GET" and detail:
             card = next(c for c in self.cards if c["id"] == detail.group(1))
-            return card | {"desc": self.descriptions.get(detail.group(1), "")}
+            return self.card_with_desc(card)
+        if method == "PUT" and detail and "desc" in form:
+            card = next(c for c in self.cards if c["id"] == detail.group(1))
+            card["desc"] = form["desc"]
+            self.descriptions[detail.group(1)] = form["desc"]
         if method == "PUT" and detail and "idList" in form:
             self.moved(detail.group(1), form["idList"])
         lists = re.fullmatch(r"/cards/([\w-]+)/checklists", path)

@@ -14,8 +14,10 @@ CARD_FIELDS = (
 ALL_CARD_FIELDS = "name,desc,shortLink,closed,dateLastActivity"
 RECENT_ARCHIVE = timedelta(days=30)
 CARD_NUMBER = re.compile(r"^\s*#(\d+)")
-WORD = re.compile(r"[a-z0-9]+")
-QUESTION_SENTENCE = re.compile(r"(?:[^.!?\n]|\.(?=\S))+\?")
+WORD = re.compile(r"[^\W_]+")
+QUESTION_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\S))+\?")
+PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
+BULLET_BREAK = re.compile(r"\n\s*(?:[-*]|\d+\.)\s+")
 TRAILING_PUNCT = ".,;:!?)\"'`]"
 STOP_WORDS = frozenset(
     {
@@ -109,32 +111,61 @@ def fetch_all_cards(client: Client, board: str) -> list[Obj]:
     )
 
 
-def card_ref(card: Obj) -> tuple[str, str]:
+def card_number(card: Obj) -> str:
     found = CARD_NUMBER.match(text(card.get("name")))
-    if found:
-        return found.group(1), f"#{found.group(1)}"
+    return found.group(1) if found else ""
+
+
+def ambiguous_numbers(cards: list[Obj]) -> frozenset[str]:
+    counts: dict[str, int] = {}
+    for card in cards:
+        if number := card_number(card):
+            counts[number] = counts.get(number, 0) + 1
+    return frozenset(number for number, count in counts.items() if count > 1)
+
+
+def card_ref(card: Obj, ambiguous: frozenset[str]) -> tuple[str, str]:
+    number = card_number(card)
+    if number and number not in ambiguous:
+        return number, f"#{number}"
     short = text(card.get("shortLink"))
     return short, short
+
+
+def strip_links(value: str) -> str:
+    return LINK.sub(
+        lambda found: found.group(0)[len(found.group(0).rstrip(TRAILING_PUNCT)) :],
+        value,
+    )
 
 
 def source_links(*pieces: str) -> set[str]:
     found: set[str] = set()
     for piece in pieces:
         for raw in LINK.findall(piece):
-            parts = urllib.parse.urlsplit(raw.rstrip(TRAILING_PUNCT))
+            try:
+                parts = urllib.parse.urlsplit(raw.rstrip(TRAILING_PUNCT))
+            except ValueError:
+                continue
             path = parts.path.rstrip("/")
-            if not parts.netloc or (not path and not parts.query):
+            if not parts.netloc or not (path or parts.query or parts.fragment):
                 continue
             found.add(
                 urllib.parse.urlunsplit(
-                    (parts.scheme.lower(), parts.netloc.lower(), path, parts.query, "")
+                    (
+                        parts.scheme.lower(),
+                        parts.netloc.lower(),
+                        path,
+                        parts.query,
+                        parts.fragment,
+                    )
                 )
             )
     return found
 
 
 def title_words(title: str) -> frozenset[str]:
-    plain = LINK.sub("", CARD_NUMBER.sub("", title))
+    plain = strip_links(CARD_NUMBER.sub("", title))
     tokens = WORD.findall(plain.casefold())
     kept = frozenset(word for word in tokens if word not in STOP_WORDS)
     return kept or frozenset(tokens)
@@ -161,26 +192,33 @@ def is_duplicate_candidate(card: Obj, now: datetime) -> bool:
         return False
 
 
-def matches_card_ref(card: Obj, refs: frozenset[str]) -> bool:
-    if not refs:
-        return False
-    number = CARD_NUMBER.match(text(card.get("name")))
-    return text(card.get("shortLink")) in refs or (
-        number is not None and number.group(1) in refs
-    )
+def matches_card_ref(card: Obj, ref: str) -> bool:
+    wanted = ref.strip().removeprefix("#")
+    return bool(wanted) and wanted in (text(card.get("shortLink")), card_number(card))
+
+
+def resolve_ignored(candidates: list[Obj], refs: list[str]) -> frozenset[str]:
+    ignored: set[str] = set()
+    for ref in refs:
+        found = [card for card in candidates if matches_card_ref(card, ref)]
+        if len(found) > 1:
+            links = " and ".join(text(card.get("shortLink")) for card in found)
+            raise TrelloError(f"Card {ref} matches two cards: {links}; use a shortLink")
+        if found:
+            ignored.add(text(found[0].get("id")))
+    return frozenset(ignored)
 
 
 def find_duplicate(
-    cards: list[Obj],
+    candidates: list[Obj],
     title: str,
     details: str,
-    now: datetime,
-    ignored: frozenset[str] = frozenset(),
+    ignored_ids: frozenset[str],
 ) -> Obj | None:
     wanted_words = title_words(title)
     wanted_links = source_links(title, details)
-    for card in sorted(cards, key=lambda item: bool(item.get("closed"))):
-        if not is_duplicate_candidate(card, now) or matches_card_ref(card, ignored):
+    for card in sorted(candidates, key=lambda item: bool(item.get("closed"))):
+        if text(card.get("id")) in ignored_ids:
             continue
         name, desc = text(card.get("name")), text(card.get("desc"))
         if (wanted_links and wanted_links & source_links(name, desc)) or same_title(
@@ -190,12 +228,18 @@ def find_duplicate(
     return None
 
 
+def question_sentences(details: str) -> list[str]:
+    found: list[str] = []
+    for block in PARAGRAPH_BREAK.split(strip_links(details)):
+        for item in BULLET_BREAK.split("\n" + block):
+            collapsed = " ".join(item.split())
+            found.extend(QUESTION_SENTENCE.findall(collapsed))
+    return found
+
+
 def description_questions(
-    details: str, members: Collection[str], own: str
+    sentences: list[str], members: Collection[str], own: str
 ) -> list[str]:
-    sentences = QUESTION_SENTENCE.findall(LINK.sub("", details))
-    if not sentences:
-        return []
     others = sorted(
         {name.lower() for name in members if name and name.lower() != own.lower()}
     )

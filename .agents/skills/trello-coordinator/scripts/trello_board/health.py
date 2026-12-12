@@ -104,8 +104,12 @@ def missing_key_files(
     return findings
 
 
+def in_main_checkout(place: Place) -> bool:
+    return place.root.resolve() == place.main.resolve()
+
+
 def main_checkout_only(place: Place, command: str, then: str) -> None:
-    if place.root.resolve() != place.main.resolve():
+    if not in_main_checkout(place):
         raise TrelloError(
             f"{command} runs only in the main checkout, not in a worktree; {then}"
         )
