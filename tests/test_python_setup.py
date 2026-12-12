@@ -21,6 +21,7 @@ from python_setup import (
     leave_out_children,
     pyrefly_gap,
 )
+from scope_check import requires_python
 from test_setup import repository
 
 ONE_ROOT_INI = (
@@ -431,6 +432,19 @@ def test_the_template_ruff_gates_pass(tmp_path: Path) -> None:
     assert len(gates) >= 4
     for gate in gates:
         validate_gate(gate, tmp_path, set())
+
+
+@pytest.mark.parametrize(
+    ("bound", "floor"),
+    [(">3.11.0,>=3.12", (3, 12)), (">=3.12, >3.11.0", (3, 12)), ("~=3.10", (3, 10))],
+)
+def test_the_floor_is_the_highest_lower_bound_in_any_order(
+    tmp_path: Path, bound: str, floor: tuple[int, int]
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nname = "fixture"\nrequires-python = "{bound}"\n'
+    )
+    assert requires_python(tmp_path) == floor
 
 
 @pytest.mark.parametrize("floor", [">=3.11", ">3.11.0"])
