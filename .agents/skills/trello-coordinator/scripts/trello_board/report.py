@@ -150,6 +150,7 @@ def newest(ctx: Context, view: View) -> Event | None:
         event
         for event in view.after
         if event.kind == "comment"
+        and not thanks(event)
         and (moved is None or parse_time(event.date) > parse_time(moved))
     ]
     return late[-1] if late else None
