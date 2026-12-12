@@ -23,7 +23,7 @@ def test_a_record_names_the_engine_pins_it_was_taken_with(tmp_path: Path) -> Non
     write_capture(root)
     record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
     assert record["engine"] == capture_fresh.engine_pins()
-    assert set(record["engine"]) == {"shell", "tool"}
+    assert set(record["engine"]) == {"shell", "shell_sha256", "tool"}
 
 
 def test_a_scratch_pin_bump_keeps_the_capture_current(tmp_path: Path) -> None:

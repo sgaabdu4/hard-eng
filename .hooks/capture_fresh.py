@@ -212,11 +212,12 @@ def screen_dirty(root: Path, head: str) -> bool:
 
 
 def engine_pins() -> dict[str, str]:
-    """The pins of the engine that takes a capture: the headless shell and the agent-browser package; no other pin of the tool setup changes a picture."""
+    """The pins of the engine that takes a capture: the headless shell with its hashes and the agent-browser package; no other pin of the tool setup changes a picture."""
     import tool_setup
 
     return {
         "shell": tool_setup.SHELL_VERSION,
+        "shell_sha256": ",".join(sorted(tool_setup.SHELL_SHA256.values())),
         "tool": tool_setup.package_spec("agent-browser"),
     }
 
