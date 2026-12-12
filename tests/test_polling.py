@@ -208,8 +208,9 @@ def refusal(command: str) -> str:
 
 
 KILL_STEP = (
-    "killing by name can stop other agents' processes: stop the process you "
-    "started, by its PID or session."
+    "killing by name can stop other agents' processes: stop only the PID or "
+    "session you got when you started the process, never a PID that pgrep or ps "
+    "found by name."
 )
 
 
