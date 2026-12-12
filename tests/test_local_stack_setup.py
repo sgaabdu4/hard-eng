@@ -865,10 +865,6 @@ def test_setup_moves_only_the_generated_cli_pin_of_an_existing_script(
         assert plan() == {}
 
 
-def _gitlab_job(root: Path, config: GateConfig) -> dict[str, object]:
-    return yaml.safe_load(_gitlab_setup(root, config)[".gitlab-ci.yml"])["local-stack"]
-
-
 def test_a_managed_gitlab_file_drops_the_required_check_with_its_job(
     tmp_path: Path,
 ) -> None:
@@ -891,10 +887,10 @@ def test_the_gitlab_job_skips_a_proven_tree_and_stops_any_stack_it_started(
         return ["uv@0.9.0", "python@3.12", "bun@1.1.0"]
 
     monkeypatch.setattr(ci_setup, "workflow_tools", tools)
-    job = _gitlab_job(tmp_path, _gitlab_project(tmp_path, "supabase/config.toml"))
-    variables = job["variables"]
-    assert isinstance(variables, dict)
-    assert variables["LOCAL_STACK_TOOLS"] == "uv@0.9.0 python@3.12 bun@1.1.0"
+    config = _gitlab_project(tmp_path, "supabase/config.toml")
+    pipeline = _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    job = yaml.safe_load(pipeline)["local-stack"]
+    assert job["variables"]["LOCAL_STACK_TOOLS"] == "uv@0.9.0 python@3.12 bun@1.1.0"
     (script,) = job["script"]
     (stop,) = job["after_script"]
     lines = script.splitlines()
