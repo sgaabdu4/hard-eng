@@ -641,6 +641,9 @@ def merge_problem(command: str, cwd: str) -> str | None:
         return f"{PLAIN_REASON} {STEP}"
     plain = len(segments) == 1 and segments[0][:3] == ["gh", "pr", "merge"]
     if plain and not SHELL_MARKS.search(command):
+        flags = [word for word in segments[0][3:] if word.startswith("-")]
+        if flags == ["--disable-auto"] and len(segments[0]) == 5:
+            return None
         if REFUSED_FLAGS & set(segments[0]):
             return f"`gh pr merge` with --admin or --auto skips ship. {STEP}"
         return pr_merge_problem(shlex.split(bash_view(command))[3:], cwd)
