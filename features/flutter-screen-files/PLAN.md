@@ -1,6 +1,6 @@
 # Flutter screen files are widget files
 
-Status: Ready
+Status: Complete
 Hotfix: "You build a Hard Eng fix that goes to main as a hotfix. A client's PR is blocked on it, so speed matters, but keep every gate." — the coordinator's brief for #1218, 12 Dec
 Follow-up: None — the same-cause search found no other place; see `Same cause:`
 
@@ -44,16 +44,16 @@ Hosts: the checks run in every host and in CI.
 
 ## Acceptance + steps
 
-- [ ] Regression: a Dart service file under `lib/` whose change edits a log string, or removes a log line, is not a visible change → `tests/test_flutter_screen_files.py::test_a_lib_dart_change_is_visible_only_with_widget_code_at_the_head_or_removed`, fixed in `.hooks/ui_proof.py` and `.hooks/native_ui.py`
-- [ ] A service that uses `WidgetsBindingObserver` is not widget code; only a name that ends in `Widget` counts → `tests/test_flutter_screen_files.py::test_a_lib_dart_change_is_visible_only_with_widget_code_at_the_head_or_removed`, fixed in `.hooks/native_ui.py`
-- [ ] A Dart file whose change removes its widget code stays a visible change → `tests/test_flutter_screen_files.py::test_a_lib_dart_change_is_visible_only_with_widget_code_at_the_head_or_removed`
-- [ ] A Dart file under `lib/` whose head text declares or builds a widget is a visible change, even when the changed line holds only a plain value → `tests/test_ui_visible.py::test_flutter_painters_render_objects_state_and_widgets_are_visible`, with `State<`, widget subclasses and painters
-- [ ] The ship check keeps `ux_reference` N/A for a Dart service file under `lib/` whose change adds a log string, so no screen evidence or widget test is due → `tests/test_ui_quality.py::test_nonvisual_ui_paths_change_keeps_ux_reference_na`
-- [ ] A widget test counts for a widget file only when it imports the file by its full `package:<pubspec name>/` path; a test that names the path in a comment, or imports another package's file at the same path, does not count; a changed theme file with no widget code needs no widget test → `tests/test_flutter_screen_files.py::test_a_guideline_test_counts_only_when_it_imports_the_widget_file`, fixed in `.hooks/flutter_screens.py`
-- [ ] A changed widget file still needs a widget test that imports it and checks all four guidelines → `tests/test_ui_quality.py::test_flutter_screen_needs_guideline_test`
-- [ ] Logic: the mock-first rule reads each changed Dart and Swift file's text, so a service file commit needs no mock → `tests/test_flutter_screen_files.py::test_a_flutter_service_change_needs_no_mock`, fixed in `.hooks/plan_order.py`
-- [ ] Logic: Swift, web and asset files keep their visible-change results; the existing tests of `tests/test_ui_visible.py` pass → `tests/test_ui_visible.py::test_swift_nonvisual_models_and_helpers_stay_nonvisual`, `tests/test_ui_visible.py::test_swift_appkit_uikit_and_swiftui_files_are_visible`
-- [ ] Logic: hook work reads "yes" on counts for every measured entry → N/A — measured with `hook_work.py --base origin/main`, recorded in Verification
+- [x] Regression: a Dart service file under `lib/` whose change edits a log string, or removes a log line, is not a visible change → `tests/test_flutter_screen_files.py::test_a_lib_dart_change_is_visible_only_with_widget_code_at_the_head_or_removed`, fixed in `.hooks/ui_proof.py` and `.hooks/native_ui.py`
+- [x] A service that uses `WidgetsBindingObserver` is not widget code; only a name that ends in `Widget` counts → `tests/test_flutter_screen_files.py::test_a_lib_dart_change_is_visible_only_with_widget_code_at_the_head_or_removed`, fixed in `.hooks/native_ui.py`
+- [x] A Dart file whose change removes its widget code stays a visible change → `tests/test_flutter_screen_files.py::test_a_lib_dart_change_is_visible_only_with_widget_code_at_the_head_or_removed`
+- [x] A Dart file under `lib/` whose head text declares or builds a widget is a visible change, even when the changed line holds only a plain value → `tests/test_ui_visible.py::test_flutter_painters_render_objects_state_and_widgets_are_visible`, with `State<`, widget subclasses and painters
+- [x] The ship check keeps `ux_reference` N/A for a Dart service file under `lib/` whose change adds a log string, so no screen evidence or widget test is due → `tests/test_ui_quality.py::test_nonvisual_ui_paths_change_keeps_ux_reference_na`
+- [x] A widget test counts for a widget file only when it imports the file by its full `package:<pubspec name>/` path; a test that names the path in a comment, or imports another package's file at the same path, does not count; a changed theme file with no widget code needs no widget test → `tests/test_flutter_screen_files.py::test_a_guideline_test_counts_only_when_it_imports_the_widget_file`, fixed in `.hooks/flutter_screens.py`
+- [x] A changed widget file still needs a widget test that imports it and checks all four guidelines → `tests/test_ui_quality.py::test_flutter_screen_needs_guideline_test`
+- [x] Logic: the mock-first rule reads each changed Dart and Swift file's text, so a service file commit needs no mock → `tests/test_flutter_screen_files.py::test_a_flutter_service_change_needs_no_mock`, fixed in `.hooks/plan_order.py`
+- [x] Logic: Swift, web and asset files keep their visible-change results; the existing tests of `tests/test_ui_visible.py` pass → `tests/test_ui_visible.py::test_swift_nonvisual_models_and_helpers_stay_nonvisual`, `tests/test_ui_visible.py::test_swift_appkit_uikit_and_swiftui_files_are_visible`
+- [x] Logic: hook work reads "yes" on counts for every measured entry → N/A — measured with `hook_work.py --base origin/main`, recorded in Verification
 
 ## Baseline + execution
 
@@ -82,11 +82,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: on main e3409d927, 8 new cases fail before the fix; on the first version of the fix, the 36 test files that read the changed code ran 935 passed and 2 failed (two old Dart fixtures with no widget code, which now hold widget code); on the final code, `tests/test_flutter_screen_files.py`, `tests/test_ui_visible.py`, `tests/test_plan_order.py` and the guideline and visible-change cases of `tests/test_ui_quality.py` and `tests/test_local_ui_proof.py` ran 136 passed, and CI runs the full suite; ruff, ruff format, pyrefly and Semgrep `performance.yaml` clean on the changed files; `hook_work.py --base origin/main` at 720140c9b, the last hook change: pre-push, session and guard "counts head <= base: yes" and CPU inside the control band, stop no verdict as the case has no change; `challenge --local` closing round at b2c7142ef: clean
 E2E: N/A — check logic; the tests run the real check functions.
 Real service: N/A — the checks read local files and call no service.
 AI calls: N/A — no AI or paid-media call.
+Retro: the Dart non-visual samples never held a string or a removed line, so the faulty clauses had no test; the new cases hold both. The 1000-line and 6-file limits forced two history rebuilds; check file lengths before the first review next time.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
