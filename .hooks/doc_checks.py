@@ -58,6 +58,21 @@ MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 INCLUDES = (["include"], ["-include"], ["sinclude"])
 SEPARATORS = frozenset({"&&", "||", ";", "|"})
 BUILT_IN = frozenset({("npm run", "env")})
+# GNU Make's built-in rules make `x` and `x.o` from these sources.
+MAKE_SOURCES = (
+    ".c",
+    ".cc",
+    ".cpp",
+    ".C",
+    ".f",
+    ".F",
+    ".p",
+    ".r",
+    ".s",
+    ".S",
+    ".y",
+    ".l",
+)
 NAME_LETTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-@"
 )
@@ -398,7 +413,12 @@ def doc_hits(
 
 def named_commands(span: str) -> list[tuple[str, str]]:
     """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
-    words = span.split()
+    import shlex
+
+    try:
+        words = shlex.split(span)
+    except ValueError:
+        words = span.split()
     found: list[tuple[str, str]] = []
     start = True
     for index, word in enumerate(words):
@@ -488,8 +508,10 @@ def _source_of(texts: dict[str, str], makefiles: list[str], name: str) -> bool:
     folders = {posixpath.dirname(makefile) for makefile in makefiles}
     return any(
         posixpath.dirname(path) in folders
-        and posixpath.splitext(posixpath.basename(path))[0] == name
+        and stem in (name, name.removesuffix(".o"))
+        and suffix in MAKE_SOURCES
         for path in texts
+        for stem, suffix in [posixpath.splitext(posixpath.basename(path))]
     )
 
 
