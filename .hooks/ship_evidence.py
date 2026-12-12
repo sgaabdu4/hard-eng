@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
-    from ui_proof import Described
+    from ui_proof import Change, Described
 
 BEFORE_AFTER_LABEL = re.compile(r"(?m)^\s*(?:Before|After):")
 UI_APPEARANCE_UNCHANGED = re.compile(
@@ -150,6 +150,24 @@ def after_attachment_count(
     else:
         urls = _AFTER.findall(body) + _RAW_AFTER.findall(body)
     return len(dict.fromkeys(urls))
+
+
+def motion_problem(
+    changes: Sequence[Change], visible: Sequence[str], videos: int
+) -> str | None:
+    """A visible change that adds a drag, swipe or animation needs an After video, since stills cannot show it move."""
+    if videos:
+        return None
+    from ui_drag import motion_files
+
+    moving = motion_files((c.path, c.patch) for c in changes if c.path in visible)
+    if not moving:
+        return None
+    return (
+        f"{', '.join(moving)} add a drag, swipe or animation, and stills cannot show it; "
+        "add a `Before:` and `After:` pair whose After is a video of it moving "
+        "(the test runner's video of the journey, on the deployed test site)"
+    )
 
 
 def later_base_commits(
