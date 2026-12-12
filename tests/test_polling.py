@@ -48,6 +48,10 @@ def bash(command: str, **extra: object) -> dict[str, object]:
         "python3 - <<'EOF'\n# don't stop\nimport time\ntime.sleep(60)\nprint('done')\nEOF",
         "ruby -e 'sleep 60'",
         "if test -f x; then until test -f done; do sleep 5; done; fi",
+        "for i in $(seq 1 50); do gh run view 1 && break; sleep 10; done",
+        "for i in {1..50}; do test -f done && break; sleep 10; done",
+        "for f in $(ls jobs); do sleep 2; done",
+        "for i in $(seq 1 50); do perl -e 'select(undef,undef,undef,10)'; done",
     ],
 )
 def test_foreground_sleep_wait_is_denied(command: str) -> None:
@@ -64,6 +68,10 @@ def test_foreground_sleep_wait_is_denied(command: str) -> None:
         {**bash("sleep 600; cat log"), "agent_id": "worker"},
         bash("while kill -0 123; do sleep 0.2; done"),
         bash("for i in 1 2 3; do git push && break; sleep 8; done"),
+        bash("for f in a b c; do echo $f; done"),
+        bash("for i in $(seq 1 50); do echo $i; done"),
+        bash("for i in $(seq 1 50); do sleep 10; done", run_in_background=True),
+        bash("perl -e 'select(undef,undef,undef,10)'; git status"),
         bash("npm start & sleep 3; curl localhost:3000"),
         bash("pytest -x"),
         {"tool_name": "Read", "tool_input": {"file_path": "sleep 600"}},
