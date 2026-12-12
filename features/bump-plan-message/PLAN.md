@@ -1,6 +1,6 @@
 # The size reason for a dependency file names the version-only exception
 
-Status: Complete
+Status: Ready
 
 ## Outcome + scope
 
@@ -18,9 +18,10 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/change_size.py` (`_file_reason`, `_is_dependency_file`). Read only: `.hooks/project_files.py` (`DEPENDENCY_MANIFEST_FILES`).
+Owners: `.hooks/change_size.py` (`_file_reason`, `_is_dependency_file`), `.hooks/dependency_versions.py` (`LOCKS`, `READERS`, the new `plan_need`), `.hooks/ship_scope.py` (`delivery_scope`). Read only: `.hooks/project_files.py` (`DEPENDENCY_MANIFEST_FILES`).
+Review: the first review found that `deno.json`, `deno.jsonc` and `requirements*.txt` have no version reader, so the exception would be false for them; and that `ship` judged size alone and refused a version-only bump that `check` takes, the loop #1211 names. Both are repaired with a test each.
 Same cause: `_file_reason` gives every protected path the same reason, "which always needs a plan", though `dependency_bump_needs_no_plan`, through `bump_with_notes`, lets a version-only change of a dependency file through with no plan.
-Single source: `_is_dependency_file` already owns which paths are dependency files for the bump rule; the reason reads the same function.
+Single source: `dependency_versions` owns which files the version-only rule can read (`LOCKS`, `READERS`); the reason reads them through `plan_need`, and `ship` reads the same `dependency_bump_needs_no_plan` that `check` reads.
 Decision: the change keeps to the reason text; a separate message for a version-only change beside a plan waits — coordinator, "Change only the reason for dependency manifests and lockfiles, as the issue suggests; every other protected file keeps its text.", 2026-12-12
 
 ## Decisions + authorization
@@ -32,6 +33,8 @@ Authority: Autonomous — the coordinator's message of 2026-12-12: "Failing test
 ## Acceptance + steps
 
 - [x] Regression: a dependency manifest or lockfile reads "which needs a plan unless only dependency versions change", and a workflow file still reads "which always needs a plan" → `tests/test_change_size.py::test_big_change_still_needs_a_plan_and_names_why`, fixing `.hooks/change_size.py`
+- [ ] Logic: only a lock file or a manifest that the version-only rule reads names the exception; `deno.json`, `deno.jsonc` and `requirements.txt` keep "which always needs a plan" → `tests/test_change_size.py::test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it`
+- [ ] Regression: `ship` takes a version-only dependency bump with no plan, as `check` does → `tests/test_dependency_versions.py::test_ship_takes_a_version_only_bump_with_no_plan`, fixing `.hooks/ship_scope.py`
 - [x] Logic: an update branch with a project edit to `package.json` names the version-only exception → `tests/test_change_size.py::test_update_branch_needs_no_plan_for_files_the_update_wrote`
 
 ## Baseline + execution
