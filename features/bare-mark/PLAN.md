@@ -1,6 +1,6 @@
 # CI refuses an update PR whose waiting mark records nothing while the update changed a gate
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -54,8 +54,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `tests/test_debt_update.py` 25 passed; `tests/test_release_canary.py` and `tests/test_canary_installed_release.py` 55 passed; the judge's caller tests 273 passed; pyrefly 1.5.2 0 diagnostics; Semgrep performance rules 0 findings; `challenge --local` clean at `b6964d7bc`; `check --base origin/develop --plan-stage Complete` at the branch head, with performance, tests and security left to CI.
 Retro: (1) Escaped bug: an update that a project's installed older `update-pr` pushed merged with a bare waiting mark; CI accepted it, plain `adopt` recorded rule lines only, and a widened Semgrep rule then blocked that project's merges; found by that project's full check and traced on 11 Dec (#1166) → `tests/test_debt_update.py::test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it`; the record step moved into `update-pr` on 9 Dec, but the judge kept accepting a bare mark, and no test ran an older `update-pr` against the new judge → step: a change that moves a step between releases checks what the previous release's code still sends. (2) The release compare runs the plain check, which leaves the security gate to CI, so it cannot prove a Semgrep rule change → None — the release of 11 Dec proved its rule change by scanning every project's SQL files with both rules; a compare step for the security gate is queued in the ideas list.
 E2E: N/A — Hard Eng commands with no user journey; the tests run the real commands on fixture repositories.
 Real service: N/A — the change calls no outside service.

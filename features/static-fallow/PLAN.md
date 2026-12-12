@@ -1,6 +1,6 @@
 # `check --static` runs the Fallow gate without its coverage option
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -51,9 +51,9 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
-Retro: Pending
+Result: Passed
+Evidence: `tests/test_quick_check.py` 37 passed and the callers' tests with the React Doctor hook test 470 passed; the red test failed first; Fallow 3.55 and Dart Decimate 0.0.82 runs on fixtures as listed in Repository context; pyrefly 1.5.2 0 diagnostics; Semgrep performance rules 0 findings; `check --base origin/develop --plan-stage Complete` at the branch head, with performance, tests and security left to CI.
+Retro: (1) Escaped bug: `--static` left out every Fallow gate that reads coverage, though Fallow needs a coverage file only when one is named; a project's agent found it twice in one task (#1168) → `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage` → step: before a mode leaves out a gate for a missing input, run the tool once without that input.
 E2E: N/A — a Hard Eng command with no user journey; the tests run `quick_groups` on fixture gate lists.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call.
