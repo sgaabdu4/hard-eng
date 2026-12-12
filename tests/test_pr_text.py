@@ -13,6 +13,7 @@ from conftest import SOURCE
 from pr_text import body_problem, event_problem, pr_text_command, ready_problem
 from test_shipping import (
     _DIAGRAM,
+    _SUMMARY,
     _UI_BODY,
     FakeGitHub,
     _check,
@@ -22,7 +23,7 @@ from test_shipping import (
     _ready_outcome,
 )
 
-_GOOD = "Undo: revert the commits.\n" + _DIAGRAM * 2
+_GOOD = _SUMMARY + "Undo: revert the commits.\n" + _DIAGRAM * 2
 _VALID = _GOOD + "Not checked: the Mac canary\n"
 
 
@@ -58,8 +59,14 @@ def test_not_checked_needs_what_was_not_checked_or_a_reason_for_none(
 
 def test_mermaid_blocks_in_tilde_fences_count_like_backtick_fences() -> None:
     tilde = _DIAGRAM.replace("```", "~~~")
-    assert body_problem("Undo: revert.\n" + tilde * 2 + "Not checked: x\n") is None
-    assert body_problem("Undo: revert.\n" + tilde + "Not checked: x\n") is not None
+    assert (
+        body_problem(_SUMMARY + "Undo: revert.\n" + tilde * 2 + "Not checked: x\n")
+        is None
+    )
+    assert (
+        body_problem(_SUMMARY + "Undo: revert.\n" + tilde + "Not checked: x\n")
+        is not None
+    )
 
 
 def _flow(*lines: str, head: str = "flowchart TD") -> str:
@@ -68,7 +75,7 @@ def _flow(*lines: str, head: str = "flowchart TD") -> str:
 
 
 def _with(diagram: str) -> str:
-    return "Undo: revert.\n" + _DIAGRAM + diagram + "Not checked: x\n"
+    return _SUMMARY + "Undo: revert.\n" + _DIAGRAM + diagram + "Not checked: x\n"
 
 
 _FORMS = [
@@ -220,16 +227,18 @@ def test_a_mermaid_example_inside_another_fence_or_comment_is_not_checked() -> N
 
 def test_a_literal_mermaid_opener_inside_a_markdown_fence_does_not_end_it() -> None:
     example = "```markdown\n```mermaid\nflowchart TD\n```\n"
-    body = "Undo: x\n" + _DIAGRAM + example + _DIAGRAM + "Not checked: x\n"
+    body = _SUMMARY + "Undo: x\n" + _DIAGRAM + example + _DIAGRAM + "Not checked: x\n"
     assert body_problem(body) is None
 
 
 def test_a_closing_fence_longer_than_its_opener_ends_the_block() -> None:
     longer = _DIAGRAM.replace("```\n", "````\n")
-    body = "Undo: x\n" + _DIAGRAM + longer + "Not checked: x\n"
+    body = _SUMMARY + "Undo: x\n" + _DIAGRAM + longer + "Not checked: x\n"
     assert body_problem(body) is None
     swallowed = "```text\nnote\n````\n" + _flow(f'A["{_TOO_LONG}"]')
-    assert body_problem("Undo: x\n" + _DIAGRAM * 2 + swallowed + "Not checked: x\n")
+    assert body_problem(
+        _SUMMARY + "Undo: x\n" + _DIAGRAM * 2 + swallowed + "Not checked: x\n"
+    )
 
 
 def test_a_triple_round_node_of_13_characters_passes_and_14_is_refused() -> None:
@@ -387,10 +396,10 @@ def test_a_big_mermaid_block_does_not_count() -> None:
 
 
 def test_a_long_undo_line_is_refused_as_a_long_line() -> None:
-    body = "Undo: " + "revert the commits, " * 100 + "\n" + _DIAGRAM * 2
+    body = _SUMMARY + "Undo: " + "revert the commits, " * 100 + "\n" + _DIAGRAM * 2
     problem = body_problem(body + "Not checked: the Mac canary\n")
     assert problem is not None
-    assert "line 1 " in problem
+    assert "line 5 " in problem
 
 
 def test_crlf_line_ends_give_the_same_line_number() -> None:
@@ -635,7 +644,7 @@ def test_remote_check_accepts_a_ui_change_with_pictures_or_an_unchanged_note(
     evidence: str,
     changed: dict[str, object],
 ) -> None:
-    problem, _ = _ui_problem(tmp_path, monkeypatch, evidence + _VALID, [changed])
+    problem, _ = _ui_problem(tmp_path, monkeypatch, _VALID + evidence, [changed])
     assert problem is None
 
 
@@ -862,7 +871,7 @@ def test_the_pr_text_command_passes_a_good_body(
         "filename": "src/App.ts",
         "patch": "-const a = 1\n+const a = 2",
     }
-    code, asked = _command(tmp_path, monkeypatch, _UNCHANGED + _VALID, [logic], pr)
+    code, asked = _command(tmp_path, monkeypatch, _VALID + _UNCHANGED, [logic], pr)
     assert code == 0
     assert asked == "repos/acme/widget/pulls/1"
     assert "PASS pr-text" in capsys.readouterr().out
@@ -978,7 +987,7 @@ def test_local_body_file_fails_on_bad_base_and_treats_binary_ui_asset_as_visible
     subprocess.run(["git", "commit", "-q", "-m", "asset"], cwd=root, check=True)
     asset.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dnew")
     body = tmp_path / "body.md"
-    body.write_text(_UNCHANGED + _VALID)
+    body.write_text(_VALID + _UNCHANGED)
     assert pr_text_command(root, body_file=str(body), base="no-such-ref") == 1
     assert "no-such-ref" in capsys.readouterr().err
     assert pr_text_command(root, body_file=str(body), base="HEAD") == 1

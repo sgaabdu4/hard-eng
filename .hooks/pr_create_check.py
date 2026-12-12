@@ -13,6 +13,7 @@ PASS_FORM = (
     "`--body-file <file>` that exists now; check the file first with "
     "`python3 .hooks/hard-eng.py pr-text --body-file <file> --base <base>`."
 )
+DRAFT = "drop the draft flag and open it ready; `ship` refuses a draft PR."
 PR_TOOL = re.compile(r"pull_request_(?:create|update)$")
 CREATE_BODY = ("--body", "-b", "--body-file", "-F", "--fill", "-f", "--fill-first")
 CREATE_BODY += ("--fill-verbose", "--template", "-T", "--editor", "-e", "--web", "-w")
@@ -158,6 +159,12 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     named = _repository(arguments, flags)
     if named is not None and not _this_repository(root, named):
         return None
+    if segments[0][2] == "create" and any(
+        _flag(arguments[index], ("--draft", "-d"))
+        and arguments[index] != "--draft=false"
+        for index in flags
+    ):
+        return DRAFT
     path = _body_file(arguments, flags, segments[0][2] == "create")
     if path is None:
         return f"the body must come from one `--body-file`. {PASS_FORM}"
@@ -169,14 +176,17 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
 
 
 def pr_tool_problem(tool: str, tool_input: JsonObject, root: Path) -> str | None:
-    """Why a host's PR create or update tool call is refused; None when it sets no body or another repository."""
+    """Why a host's PR create or update tool call is refused; None when it sets no body and no draft, or names another repository."""
     body = tool_input.get("body")
-    if not PR_TOOL.search(tool) or not isinstance(body, str):
+    draft = tool_input.get("draft") is True
+    if not PR_TOOL.search(tool) or not (draft or isinstance(body, str)):
         return None
     named = tool_input.get("repository")
     if isinstance(named, str) and named and not _this_repository(root, named):
         return None
-    return _body_problem(body)
+    if draft:
+        return DRAFT
+    return _body_problem(body) if isinstance(body, str) else None
 
 
 def _body_problem(body: str) -> str | None:
