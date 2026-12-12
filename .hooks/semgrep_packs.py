@@ -9,6 +9,7 @@ import os
 import sys
 import tarfile
 import tempfile
+import threading
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -22,6 +23,7 @@ ARCHIVE = "https://codeload.github.com/{repository}/tar.gz/{commit}"
 REPOSITORY = "semgrep/semgrep-rules"
 VALUE_FLAGS = frozenset({*CONFIG_FLAGS, "--exclude-rule"})
 RULE_SUFFIXES = frozenset({".yaml", ".yml"})
+BUILDING = threading.Lock()
 
 Rule = dict[str, object]
 
@@ -113,40 +115,58 @@ def kept_rules(path: Path, pack: Pack) -> list[Rule] | None:
     return rules if rules_hash(rules) == pack["sha256"] else None
 
 
-def built_packs(names: list[str], pinned: Pins) -> dict[str, list[Rule]]:
-    """Each named pack's rules, read from the kept build or built from one fetch of the commit, which builds every pinned pack so a later gate fetches nothing; rules that differ from the pin fail, with no fall back to the registry."""
-    repository, commit, packs = pinned["repository"], pinned["commit"], pinned["packs"]
-    folder = Path(tempfile.gettempdir()) / FOLDER / commit
+def pack_folder(commit: str) -> Path:
+    return Path(tempfile.gettempdir()) / FOLDER / commit
+
+
+def kept_packs(names: list[str], pinned: Pins) -> dict[str, list[Rule]]:
+    folder, packs = pack_folder(pinned["commit"]), pinned["packs"]
     kept: dict[str, list[Rule]] = {}
     for name in names:
-        if (rules := kept_rules(folder / pack_file(name), packs[name])) is not None:
+        rules = kept_rules(folder / pack_file(name, packs[name]), packs[name])
+        if rules is not None:
             kept[name] = rules
-    if all(name in kept for name in names):
-        return kept
-    missing = [
-        name
-        for name in sorted(packs)
-        if name not in kept
-        and (name in names or kept_rules(folder / pack_file(name), packs[name]) is None)
-    ]
+    return kept
+
+
+def built_packs(names: list[str], pinned: Pins) -> dict[str, list[Rule]]:
+    """Each named pack's rules, read from the kept build or built from one fetch of the commit, which builds every pinned pack so a later gate fetches nothing; gates that run at once wait for one build. Rules that differ from the pin fail, with no fall back to the registry."""
+    kept = kept_packs(names, pinned)
+    if len(kept) < len(names):
+        with BUILDING:
+            every = sorted(pinned["packs"])
+            kept = kept_packs(every, pinned)
+            if any(name not in kept for name in names):
+                missing = [name for name in every if name not in kept]
+                kept |= fetched_packs(missing, names, pinned)
+    return kept
+
+
+def fetched_packs(
+    missing: list[str], names: list[str], pinned: Pins
+) -> dict[str, list[Rule]]:
+    repository, commit, packs = pinned["repository"], pinned["commit"], pinned["packs"]
     wanted = {rule for name in missing for rule in packs[name]["rules"]}
     found = commit_rules(repository, commit, wanted)
+    built: dict[str, list[Rule]] = {}
     for name in missing:
         rules = [found[rule] for rule in packs[name]["rules"] if rule in found]
         if len(rules) == len(packs[name]["rules"]) and (
             rules_hash(rules) == packs[name]["sha256"]
         ):
-            written(folder / pack_file(name), json.dumps({"rules": rules}))
-            kept[name] = rules
+            path = pack_folder(commit) / pack_file(name, packs[name])
+            written(path, json.dumps({"rules": rules}))
+            built[name] = rules
         elif name in names:
             raise PackError(
                 f"Semgrep pack {name} at {repository}@{commit} has rules that differ from the pin in {PINS.name}"
             )
-    return kept
+    return built
 
 
-def pack_file(name: str) -> str:
-    return name.replace("/", "-") + ".json"
+def pack_file(name: str, pack: Pack) -> str:
+    """Named by the pinned hash, so a pin moved at the same commit never meets an older build."""
+    return f"{name.replace('/', '-')}-{pack['sha256'][:16]}.json"
 
 
 def split_values(command: list[str]) -> list[str]:
@@ -172,7 +192,7 @@ def pinned_packs(command: list[str]) -> list[str]:
         value for flag, value in pairs if flag == "--exclude-rule" and value in ids
     }
     built = built_packs(sorted(named), pinned)
-    folder = Path(tempfile.gettempdir()) / FOLDER / pinned["commit"]
+    folder = pack_folder(pinned["commit"])
     result: list[str] = []
     index = 0
     while index < len(parts):
