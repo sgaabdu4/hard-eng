@@ -75,7 +75,8 @@ CHANGED = (
 
 def local_stack_backends(root: Path) -> list[str]:
     """The tracked backend services of a project that declares environments; empty otherwise."""
-    from env_config import ENV_DIR, activation_state, read_env_policy
+    from env_config import activation_state, read_env_policy
+    from env_config_names import ENV_DIR
     from whole_project import listed_names
 
     if not (root / ENV_DIR).exists() and not read_env_policy(root)[1]:

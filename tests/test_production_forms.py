@@ -52,6 +52,31 @@ def test_a_base_ref_comes_from_the_remote_when_one_exists(project: Path) -> None
     assert "no base branch ref" in str(refusal(project, MERGED_RUN))
 
 
+def test_a_base_on_a_remote_not_named_origin_is_found(project: Path) -> None:
+    plan(project, "Ready", READY)
+    git(project, "remote", "add", "upstream", "https://example.invalid/app.git")
+    git(project, "update-ref", "refs/remotes/upstream/main", "refs/remotes/origin/main")
+    git(project, "update-ref", "-d", "refs/remotes/origin/main")
+    assert refusal(project, MERGED_RUN) is None
+
+
+def test_an_untracked_component_file_is_unmerged_code(project: Path) -> None:
+    plan(project, "Ready", READY)
+    (project / "scripts/view.tsx").write_text("export const View = () => null\n")
+    assert "scripts/view.tsx" in str(refusal(project, MERGED_RUN))
+
+
+def test_a_deleted_plan_does_not_make_the_checkout_dirty(project: Path) -> None:
+    (project / "features/old").mkdir(parents=True)
+    (project / "features/old/PLAN.md").write_text("# Old\n\nStatus: Complete\n")
+    git(project, "add", "features/old/PLAN.md")
+    git(project, "commit", "-qm", "Old plan")
+    git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (project / "features/old/PLAN.md").unlink()
+    plan(project, "Ready", READY)
+    assert refusal(project, MERGED_RUN) is None
+
+
 def test_a_planned_read_piped_into_inline_code_passes(project: Path) -> None:
     plan(project, "Ready", "Live data: scripts/read.mjs; read only\n")
     command = 'node scripts/read.mjs --env-file .env.production | python3 -c "import sys; print(sys.stdin.read())"'
