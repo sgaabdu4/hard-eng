@@ -27,6 +27,7 @@ WAIT = timedelta(seconds=RELEASE_AGE_SECONDS)
 MAX_HOLD_DAYS = 14
 HOLD_KEYS = {"package", "version", "reason", "until"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+SERIES = re.compile(r"[^*]+\.\*")
 Fetch = Callable[[str], object]
 Stale = tuple[str, str, str]
 type Waiting = Callable[[datetime], Callable[[str], bool]]
@@ -341,7 +342,8 @@ PUB_UPGRADE = ("pub", "upgrade", "--major-versions", "--unlock-transitive")
 BUMP_HINT = " To apply these steps here, run `uv run --no-project --with pyyaml python .hooks/dependency_bump.py bump <steps file>`."
 HOLD_HINT = (
     " Or, while a release cannot be taken yet, add a hold to this freshness check's "
-    "`holds` in hard-eng.gates.json: package, version (the target above), reason, "
+    "`holds` in hard-eng.gates.json: package, version (the target above, or its "
+    "series such as 5.*), reason, "
     f"and until (at most {MAX_HOLD_DAYS} days ahead)."
 )
 UPGRADES = {
@@ -489,10 +491,17 @@ def hold_for(stale: Stale, holds: list[JsonObject], today: date) -> JsonObject |
             hold
             for hold in holds
             if hold["package"] == name
-            and hold["version"] == target
+            and holds_release(str(hold["version"]), target)
             and today <= date.fromisoformat(str(hold["until"]))
         ),
         None,
+    )
+
+
+def holds_release(version: str, target: str) -> bool:
+    """A hold names one release, or a series such as `5.*` that holds each release starting `5.`."""
+    return version == target or (
+        SERIES.fullmatch(version) is not None and target.startswith(version[:-1])
     )
 
 
@@ -510,6 +519,10 @@ def validate_holds(holds: object, today: date | None = None) -> None:
         if not all(isinstance(value, str) and value.strip() for value in hold.values()):
             raise ValueError(
                 "Each hold needs a nonblank package, version, reason and until"
+            )
+        if "*" in hold["version"] and not SERIES.fullmatch(hold["version"]):
+            raise ValueError(
+                "A hold's version names one release or a series such as 5.*"
             )
         if not DATE.fullmatch(hold["until"]):
             raise ValueError("A hold's until must be a date such as 2026-11-02")
