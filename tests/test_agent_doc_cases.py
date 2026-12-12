@@ -106,7 +106,12 @@ QUESTION_REFERENCES = {
     "design-options-design-md": "/tmp/project/.agents/skills/he-plan/references/ux.md",
     "look-field-labels": "/tmp/project/.agents/skills/he-plan/references/ux.md",
     "ci-mutation-report": "/tmp/project/.agents/skills/he/references/workflow.md",
+    "email-template-exemptions": "/tmp/project/.agents/skills/codebase-design/references/ui.md",
 }
+
+
+def test_each_question_reference_names_a_question_case() -> None:
+    assert set(QUESTION_REFERENCES) == set(QUESTIONS)
 
 
 @pytest.mark.parametrize("change", [True, False])
