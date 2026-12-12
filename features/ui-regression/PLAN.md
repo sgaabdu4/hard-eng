@@ -1,45 +1,55 @@
 # A change that makes a screen worse fails: base and head geometry of each changed screen
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
-Each check judged the After screen alone, so a change that cut content out of view passed (#1184). Now each capture records, for each element that it measures, its box, whether the viewport and every clipping box show it whole, and whether another element covers its centre. The local UI proof compares each changed screen's head capture with a capture of the same route taken at the merge base, at the same width, window height and steps. It fails an element present on both sides that the base shows whole and the head cuts, or that the base leaves uncovered and the head covers, unless the plan's approved mock shows the same state. Non-goals: #925's Ready-stage measure, its Baseline list, its repair line and its cache (Later); #1088's rules, which fix/capture-land builds.
+Each check judged the After screen alone, so a change that cut content out of view passed (#1184). Now each capture records, for each element that it measures, its box, whether the viewport and every clipping box show it whole, and whether another element covers its centre. The local UI proof compares each changed screen's head capture with a capture of the same route taken at the merge base, at the same width, window height and steps. It fails an element present on both sides that the base shows whole and the head cuts, or that the base leaves uncovered and the head covers, unless the plan's approved mock shows the same state. Non-goals: #925's Ready-stage measure, its Baseline list, its repair line and its cache (Later); the #1088 items (Later); density signals that need a threshold (Later).
 Journeys: N/A — no product user journey; these are agent tool commands and page measures.
 
 ## Sources + coverage
 
 Sources: owner message 1 (the task brief, word for word in the scratch `owner-messages.txt`), read in full; hard-eng issue #1184, read in full; hard-eng issue #925, read in full; hard-eng issue #1088 with its two comments, read in full; the research notes `research-1-metrics.md` and `research-2-before-after.md`, read in full
-Reviewer: Pending
+Reviewer: a second reader (a separate agent) read only the six sources and this plan, in one round: 4 source items with no row, 8 rows with a wrong status or line, 4 acceptance lines with no source (plus 1 borderline), 1 contradicted claim, 0 private names. Fixed: rows for the research steps left out, the density signals, the #1088 row cue and #925 Acceptance 1 and 2; rule 2 (c) In scope; the incident line names both boxes and the window; rows for same data, the measure key, the near misses, no skip marker, the plan shape and the no-model rule; the #925 Acceptance 3 reason; Proposal rows for the cover, repeated label, old base capture and new screen lines; the rule text line removed, as no skill text changes; the research credit and the capture-land claims; the delivery trigger is the task owner's word. Declined: none.
 Deliverables: None
 
-- Owner message 1, rule 1, and #1184 Mechanism, measure each changed screen at the base and at the head at the same viewports with the same data, and match elements by their measure key: In scope — The local UI proof compares a changed screen's head capture with the base capture of the same route, width, window height and steps
-- Owner message 1, rule 2 (a), and #1184 Mechanism 1, fully visible at the base and not fully visible at the head: In scope — A taller composer that cuts an image and its two buttons in the scrolling list fails, though the head capture has no finding
+- Owner message 1, rule 1, and #1184 Mechanism, measure each changed screen at the base and at the head at the same viewports with the same data, and match elements by their measure key: In scope — The local UI proof compares a changed screen's head capture with the base capture of the same route, width, window height and steps, and pairs elements by their measure key
+- Owner message 1, the same data on both sides: In scope — A changed screen whose head capture has no base capture is refused with the steps that take one from the base commit with the same data
+- Owner message 1, rule 2 (a), and #1184 Mechanism 1, fully visible at the base and not fully visible at the head: In scope — A two-pane screen whose taller composer cuts an image and its two buttons in the scrolling list fails and names the element, both boxes and the window, though develop's checks find nothing on it
 - Owner message 1, rule 2 (b), and #1184 Mechanism 2, not covered at the base and covered at the head: In scope — A control that a new bar covers fails
-- Owner message 1, rule 2 (c), and #1184 Mechanism 3, newly flagged by `clipped-control` or `clipped-chrome`: Proposal — no new code: the local UI proof already refuses a head capture with any finding (`ui_proof.capture_set_problem`), so a new clip finding fails today; the test proves it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
-- Owner message 1, rule 3, and #1184 Proof needed 3, the failure names the element, both boxes and the viewport: In scope — A taller composer that cuts an image and its two buttons in the scrolling list fails, though the head capture has no finding
+- Owner message 1, rule 2 (c), and #1184 Mechanism 3, newly flagged by `clipped-control` or `clipped-chrome`: In scope — A new clip finding at the head is refused
+- Owner message 1, rule 3, and #1184 Proof needed 3, the failure names the element, both boxes and the viewport: In scope — A two-pane screen whose taller composer cuts an image and its two buttons in the scrolling list fails and names the element, both boxes and the window, though develop's checks find nothing on it
 - Owner message 1, rule 4, and #1184 Proof needed 4, an intended move or removal shown in the approved mock passes, with the record plans use today: In scope — A cut that the approved mock shows passes; at a width that the mock does not cover it fails and names the mock's widths
-- Owner message 1, rule 5, a screen with no geometry change needs no further work: In scope — A screen with no change passes
-- Owner message 1, the rule has no model call and no threshold: In scope — A taller composer that cuts an image and its two buttons in the scrolling list fails, though the head capture has no finding
+- Owner message 1, rule 5, a screen with no geometry change needs no further work, so nothing slower for unchanged screens: In scope — A screen with no change passes, with no step past the comparison of its two records
+- Owner message 1, the rule has no model call and no threshold: In scope — Logic: the comparison makes no model call and reads no threshold
 - Owner message 1, constraint, new page-script code and the comparison in new modules to keep conflicts with fix/capture-land small: In scope — Limits: page-script code in `.hooks/ui_view.py`, the comparison in `.hooks/ui_regress.py`, at most 3 new lines in `.hooks/ui_measure.py`
-- Owner message 1, constraint, do not push until fix/capture-land merged, then rebase: In scope — Delivery: rebase on origin/develop after fix/capture-land merges, then the final checks, PR text and PR
+- Owner message 1, constraint, do not push until the task owner says fix/capture-land merged, then rebase: In scope — Delivery: rebase on origin/develop after the task owner says fix/capture-land merged, then the final checks, PR text and PR
 - Owner message 1, constraint, measure code runs in capture runs, not in hooks; run hook_work at the end: In scope — Logic: the hooks do no more work on the base's paths
-- Owner message 1, constraint, tests first with the incident fixture and three near misses: In scope — Content cut at the base, an element that moves but stays whole, and a screen with no change all pass
-- Owner message 1, constraint, search tests/ for each changed file's path and run every hit; no skip marker: In scope — Logic: focused tests
+- Owner message 1, constraint, tests first with a two-pane incident fixture that develop's checks pass: In scope — A two-pane screen whose taller composer cuts an image and its two buttons in the scrolling list fails and names the element, both boxes and the window, though develop's checks find nothing on it
+- Owner message 1, constraint, near miss: content that was already out of view at the base: In scope — Content cut at the base passes
+- Owner message 1, constraint, near miss: an element that moved but stays fully visible: In scope — An element that moves but stays whole passes
+- Owner message 1, constraint, near miss: a screen with no change: In scope — A screen with no change passes, with no step past the comparison of its two records
+- Owner message 1, constraint, search tests/ for each changed file's path and run every hit; no skip marker: In scope — Logic: focused tests, with no skip marker
 - Owner message 1, constraint, and #1184 Proof needed 2, merged UI changes in real projects do not newly fail, with the count of screens compared: In scope — Real projects: merged UI changes do not newly fail
-- Owner message 1, constraint, the compact plan with its delivery lines, one second reader, one Writing Great Skills Reader on rule text: In scope — Rule text: the ux reference names the base capture
-- Owner message 1, constraint, the final checks started together, pr-text, push over HTTPS, `gh pr create` into develop, no watch or merge: In scope — Delivery: rebase on origin/develop after fix/capture-land merges, then the final checks, PR text and PR
-- Owner message 1, #925 in scope as far as #1184 needs a base measurement: In scope — A changed screen whose head capture has no base capture is refused with the steps that take one
-- #925 Fix, the Ready check measures the plan's route group at the base and lists every finding in the Baseline; a plan with base findings is Ready only when Acceptance names their repair: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the base capture that this plan adds is the measure #925 can read
-- #925 Acceptance 3, the base measure is cached by base commit and route group: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); a base capture record already counts at its commit through `capture_fresh.capture_current`, so no second cache is built here
-- #1088 Problem 1 and its comments, a short scroll box, nested scroll areas and a last item out of reach: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); fix/capture-land builds them; the incident fixture sizes its list so that the short scroll box rule does not fire
-- #1088 Problem 2, captures show only the light data state: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); fix/capture-land owns the full data state
-- #1184 Research and the research notes, vision models and aesthetic scores are weak judges of this change; paired DOM geometry catches it: In scope — A taller composer that cuts an image and its two buttons in the scrolling list fails, though the head capture has no finding
+- Owner message 1, constraint, the compact plan with its delivery lines and one second reader; a Writing Great Skills Reader only if rule text changes: In scope — Plan: compact, with the delivery lines, one second reader and no rule text change
+- Owner message 1, constraint, the final checks started together, pr-text, push over HTTPS, `gh pr create` into develop, no watch or merge: In scope — Delivery: rebase on origin/develop after the task owner says fix/capture-land merged, then the final checks, PR text and PR
+- Owner message 2, one first review round and one closing round on the delta; fix only findings a real project or run can reach; decline the rest in the plan: In scope — Review: one first round and one closing round, with declines in the plan
+- Owner message 1, #925 in scope as far as #1184 needs a base measurement: In scope — A changed screen whose head capture has no base capture is refused with the steps that take one from the base commit with the same data
+- #925 Fix, the Ready check measures the plan's route group at the base and lists every finding in the Baseline; a plan with base findings is Ready only when Acceptance names their repair: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the base capture that this plan adds is the measure that #925 can read
+- #925 Acceptance 1, a plan for a route with old findings at the base fails Ready and lists them, and passes with a repair line: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); part of the Ready-stage measure
+- #925 Acceptance 2, a route with no findings at the base passes Ready with no new line: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); part of the Ready-stage measure
+- #925 Acceptance 3, the base measure is cached by base commit and route group, so a repeat Ready check takes no new capture: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); part of the Ready-stage measure, which this plan does not build
+- #1088 Problem 1 and its second comment, a short scroll box, nested scroll areas and a last item out of reach: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the fix/capture-land branch holds `tests/test_ui_scroll_box.py`; the incident fixture keeps its list over half the window, so that rule does not fire on it
+- #1088 first comment, rows that open a detail pane show no cue: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the fix/capture-land branch holds `tests/test_ui_row_cue.py`
+- #1088 Problem 2, captures show only the light data state: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); not a geometry comparison
+- #1184 Research and the research notes, vision models and aesthetic scores are weak judges of this change; paired DOM geometry catches it: In scope — A two-pane screen whose taller composer cuts an image and its two buttons in the scrolling list fails and names the element, both boxes and the window, though develop's checks find nothing on it
 - research-2 recommended pipeline step 1, a control pushed out of the first screen fails: In scope — A button that a change pushes below the window fails and names the window
-- research-2, an element whose centre the cover test cannot reach is not called covered: In scope — A centre outside the view is not called covered
-- Pairing when a label repeats and its count differs between the base and the head: In scope — A repeated label whose count changes is not paired
-- A base capture taken by Hard Eng before this change has no view facts: In scope — A base capture without view facts is refused with the steps to capture it again
-- A plan whose Surface is New has no base screen: In scope — A new screen needs no base capture
+- research-1 item 1 and the research-2 signals, a list that gets shorter without a cut, a primary action that moves region, fewer rows in the first screen: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); owner message 1 fails only cut and covered elements, with no threshold, and these signals need one
+- research-2 pipeline steps 2 to 6 and research-1 items 2 to 7 (density thresholds, pixel diff, model judges, a person, the single-image look): Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); owner message 1 rules out a model call and a threshold; the look step stays as it is
+- An element whose centre the cover test cannot reach: Proposal — it is not called covered, so the cover rule makes no claim that elementFromPoint cannot check; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- A label that repeats with a different count at the base and the head: Proposal — that label is not paired, since an index pair would compare different elements after a row is added; labels with equal counts still pair; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- A base capture taken by Hard Eng before this change has no view facts: Proposal — it is refused with the steps to capture it again, so the rule never passes for want of facts; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- A plan whose Surface is New has no base screen: Proposal — it needs no base capture; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 
 ## Repository context
 
@@ -55,30 +65,33 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] A taller composer that cuts an image and its two buttons in the scrolling list fails, though the head capture has no finding → `tests/test_ui_view_browser.py::test_a_taller_composer_that_cuts_the_image_and_its_buttons_fails`
-- [ ] Content cut at the base, an element that moves but stays whole, and a screen with no change all pass → `tests/test_ui_view_browser.py::test_content_already_cut_at_the_base_passes`, `tests/test_ui_view_browser.py::test_an_element_that_moves_but_stays_whole_passes`
-- [ ] A screen with no change passes → `tests/test_ui_view_browser.py::test_a_screen_with_no_change_passes`
+- [ ] A two-pane screen whose taller composer cuts an image and its two buttons in the scrolling list fails and names the element, both boxes and the window, though develop's checks find nothing on it → `tests/test_ui_view_browser.py::test_a_taller_composer_that_cuts_the_image_and_its_buttons_fails`
+- [ ] Content cut at the base passes → `tests/test_ui_view_browser.py::test_content_already_cut_at_the_base_passes`
+- [ ] An element that moves but stays whole passes → `tests/test_ui_view_browser.py::test_an_element_that_moves_but_stays_whole_passes`
+- [ ] A screen with no change passes, with no step past the comparison of its two records → `tests/test_ui_view_browser.py::test_a_screen_with_no_change_passes`
 - [ ] A control that a new bar covers fails → `tests/test_ui_view_browser.py::test_a_control_that_a_new_bar_covers_fails`
 - [ ] A centre outside the view is not called covered → `tests/test_ui_view_browser.py::test_a_centre_outside_the_view_is_not_called_covered`
 - [ ] A button that a change pushes below the window fails and names the window → `tests/test_ui_view_browser.py::test_a_button_pushed_below_the_window_fails_and_names_the_window`
 - [ ] A repeated label whose count changes is not paired → `tests/test_ui_view_browser.py::test_a_repeated_label_whose_count_changes_is_not_paired`
-- [ ] The local UI proof compares a changed screen's head capture with the base capture of the same route, width, window height and steps → `tests/test_ui_regress.py::test_a_worse_head_fails_the_local_ui_proof`
-- [ ] A changed screen whose head capture has no base capture is refused with the steps that take one → `tests/test_ui_regress.py::test_a_head_with_no_base_capture_is_refused_with_the_base_steps`
+- [ ] The local UI proof compares a changed screen's head capture with the base capture of the same route, width, window height and steps, and pairs elements by their measure key → `tests/test_ui_regress.py::test_a_worse_head_fails_the_local_ui_proof`
+- [ ] A changed screen whose head capture has no base capture is refused with the steps that take one from the base commit with the same data → `tests/test_ui_regress.py::test_a_head_with_no_base_capture_is_refused_with_the_base_steps`
 - [ ] A base capture without view facts is refused with the steps to capture it again → `tests/test_ui_regress.py::test_a_base_capture_without_view_facts_is_refused`
 - [ ] A new screen needs no base capture → `tests/test_ui_regress.py::test_a_new_screen_needs_no_base_capture`
 - [ ] A cut that the approved mock shows passes; at a width that the mock does not cover it fails and names the mock's widths → `tests/test_ui_regress.py::test_a_cut_that_the_approved_mock_shows_passes`, `tests/test_ui_regress.py::test_a_cut_at_a_width_the_mock_does_not_cover_fails`
 - [ ] A new clip finding at the head is refused → `tests/test_ui_regress.py::test_a_new_clip_finding_at_the_head_is_refused`
-- [ ] Rule text: the ux reference names the base capture → N/A — rule text, read by the Writing Great Skills Reader; `tests/test_skill_links.py` and `biome ci .agents/skills` run on it
-- [ ] Logic: focused tests → N/A — the test files that name each changed file's path, listed with counts under Verification
+- [ ] Logic: the comparison makes no model call and reads no threshold → N/A — code reading of `.hooks/ui_view.py` and `.hooks/ui_regress.py`, recorded under Verification
+- [ ] Logic: focused tests, with no skip marker → N/A — the test files that name each changed file's path, listed with counts under Verification
 - [ ] Logic: the hooks do no more work on the base's paths → N/A — `hook_work.py --base origin/develop` output under Verification
 - [ ] Limits: page-script code in `.hooks/ui_view.py`, the comparison in `.hooks/ui_regress.py`, at most 3 new lines in `.hooks/ui_measure.py` → N/A — line counts under Verification
 - [ ] Real projects: merged UI changes do not newly fail → N/A — sealed copies, counts under Verification
-- [ ] Delivery: rebase on origin/develop after fix/capture-land merges, then the final checks, PR text and PR → N/A — delivery steps, results under Verification
+- [ ] Plan: compact, with the delivery lines, one second reader and no rule text change → N/A — this file; the refusal text gives the base steps, so no skill text changes
+- [ ] Review: one first round and one closing round, with declines in the plan → N/A — `challenge --local` results under Verification
+- [ ] Delivery: rebase on origin/develop after the task owner says fix/capture-land merged, then the final checks, PR text and PR → N/A — delivery steps, results under Verification
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `bc1d0bf4a`.
+Result: Passed
+Evidence: Base develop `bc1d0bf4a`, in a clean detached checkout: the 37 test files that name `ui_measure`, `ui_needs` or `capture_fresh` gave 937 passed in 531 s. On the base measure script, the incident's base and head pages (`tests/view_pages.py`) each gave 0 findings.
 Execution: one builder; the plan rows first, then the failing tests, then the page script, the comparison and the wiring.
 
 ## Risks + recovery
