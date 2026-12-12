@@ -299,7 +299,7 @@ def _patch_gh(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> None:
 
 _PR_URL = "https://github.com/acme/widget/pull/1"
 _UI_BODY = (
-    "Before: ![old](https://github.com/user-attachments/assets/old-image)\n"
+    _SUMMARY + "Before: ![old](https://github.com/user-attachments/assets/old-image)\n"
     "After: ![new](https://github.com/user-attachments/assets/new-image)"
 )
 _NATIVE_VIDEO_BODY = "Before:\n\nhttps://github.com/user-attachments/assets/old-video\n\nAfter:\n\nhttps://github.com/user-attachments/assets/new-video"
