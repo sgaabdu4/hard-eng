@@ -42,8 +42,10 @@ Authority: Autonomous — coordinator's common builder brief of 12 Dec 2026: "Yo
 
 - [ ] Logic: An HTML entry that shows nothing before the code runs fails, one red and one fixed fixture per web kind: React with `#root`, Vue and Svelte with `#app`, Flutter web; a static shell passes (#1201 Rule 3, Check 2) → `tests/test_ui_shell.py::test_an_entry_that_shows_nothing_fails`
 - [ ] Logic: A server outlet comment, a known prerender tool, a Next.js app with no HTML entry, a `public/` or test page and a plain HTML page with no app script pass (#1201 Rule 3: server-rendered routes already meet it) → `tests/test_ui_shell.py::test_rendered_and_plain_pages_pass`
+- [ ] Logic: Hidden markup, an empty custom-element mount, a prerender tool only in a workspace root above the app's own package and an authored entry under `static/` do not count as a shell, and a commented-out loader is no app entry (first review round) → `tests/test_ui_shell.py::test_hidden_markup_and_other_packages_do_not_count_as_a_shell` + `tests/test_ui_shell.py::test_rendered_and_plain_pages_pass`
+- [ ] Logic: A new Vite or Flutter project shows its starter screen in the HTML entry before the code runs, and the app removes it when it takes over (first review round: a project that Hard Eng creates must pass its own rule) → `tests/test_new_project.py::test_a_new_vite_project_meets_the_whole_project_ui_rule_once_ui_paths_are_set` + `tests/test_new_project.py::test_a_new_flutter_web_entry_shows_the_starter_screen_before_the_code_runs`
 - [ ] Logic: The whole-project UI check reports the finding through one call, and old shell findings are recorded and an added one still fails (owner rule: an update never changes what blocks a PR) → `tests/test_ui_shell.py::test_old_shell_findings_are_recorded_and_an_added_one_still_fails`
-- [ ] Capture and measure wait while the early shell is on the page: a page whose app removes the mark after a delay is captured and measured as the app (#1201 comment) → `tests/test_ui_shell_browser.py::test_capture_and_measure_wait_for_the_app`
+- [ ] Capture and measure wait while the early shell is on the page: a page whose app removes the mark after a delay is captured and measured as the app (#1201 comment) → `tests/test_ui_shell_browser.py::test_capture_waits_for_the_app` + `tests/test_ui_shell_browser.py::test_measure_waits_for_the_app`
 - [ ] A page that keeps its early shell past the settle limit keeps no image, and a page with no mark does not wait (#1201 comment) → `tests/test_ui_shell_browser.py::test_a_page_that_keeps_its_shell_keeps_no_image`
 - [ ] Logic: No client or project name, local path or project revision appears in code, tests, plans or PR text → N/A — no test proves an absence; a search of the branch diff and the PR text for the name of each local installed project finds none, and `pr-text` passes
 
@@ -58,6 +60,9 @@ Execution: one builder (this session); each code-defect review runs through `cha
 - Risk: an app that paints its shell only with CSS on an empty mount is named. Recovery: none in the read-only scan; it is a stated limit.
 - Risk: the wait adds time to every capture. Recovery: it is one condition in the existing settle loop; a page with no mark adds no wait.
 - Limits: per-route frames are judged only by the browser check on captured routes; a custom prerender script is not recognized, so its app is named while its HTML entry is empty (true for any route that falls back to that entry).
+
+Review declined: .hooks/browser.py:565 .hooks/browser.py:730 tests/test_ui_shell_browser.py:65 a refused capture leaves an earlier image set of the same name in place :: every capture refusal (blank page, HTTP error, sign-in page) keeps an earlier set the same way; an earlier set is judged by its own record and commit (`capture_fresh.capture_current`), so it is no new fault of the shell wait, and a change to how all refusals clear old sets is outside this step.
+Review declined: .hooks/ui_shell.py:84 an HTML entry with no `<body>` tag is skipped :: the Vite and Flutter templates and all 17 entries in the 32 local installed checkouts carry a `<body>` tag, so real projects do not meet it.
 
 ## ux_reference
 
