@@ -413,13 +413,10 @@ def doc_hits(
 
 def _commands(span: str) -> list[list[str]]:
     """The words of each command in a span as bash splits them, after a `$` prompt and variable settings and before a `#` comment; a span with an open quote gives none."""
-    from command_guard import BREAKS, shell_segments
+    from command_guard import shell_segments
 
-    at = span.find("#")
-    while at > 0 and span[at - 1] not in BREAKS:
-        at = span.find("#", at + 1)
     try:
-        segments = shell_segments(span if at < 0 else span[:at])
+        segments = shell_segments(_before_comment(span))
     except ValueError:
         return []
     commands: list[list[str]] = []
@@ -428,6 +425,21 @@ def _commands(span: str) -> list[list[str]]:
             words = words[1:]
         commands.append(words)
     return commands
+
+
+def _before_comment(span: str) -> str:
+    """A span up to the `#` that starts a word outside quotes, where bash starts a comment."""
+    from command_guard import BREAKS
+
+    quote = ""
+    for at, letter in enumerate(span):
+        if quote:
+            quote = "" if letter == quote else quote
+        elif letter in "'\"":
+            quote = letter
+        elif letter == "#" and (at == 0 or span[at - 1] in BREAKS):
+            return span[:at]
+    return span
 
 
 def named_commands(span: str) -> list[tuple[str, str]]:
