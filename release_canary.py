@@ -57,11 +57,15 @@ from pathlib import Path
 sys.path.insert(0, ".hooks")
 import update
 update.latest_verified = lambda previous: sys.argv[1]
-try:
-    from update_runner import locked_update
-except ImportError:
-    locked_update = update.update
+from update_runner import locked_update
 print(locked_update(Path(".").resolve()))
+"""
+RECORD = """
+import sys
+from pathlib import Path
+sys.path.insert(0, ".hooks")
+from update_pr import record_waiting
+sys.exit(not record_waiting(Path(".").resolve()))
 """
 # Runs the full check, told that this release is verified, so no step asks a Hard Eng host.
 CHECK = """
@@ -278,14 +282,9 @@ def update_installed(name: str, revision: str, work: Path, log: IO[str]) -> str:
 
 def on_update_branch(work: Path, revision: str, log: IO[str]) -> None:
     """Switch to the update branch and check that the marker holds the revision."""
-    # Older updaters commit on the checked-out branch instead of hard-eng/update.
+    # A project already on this release gets no update branch.
     if output(["git", "branch", "--list", "hard-eng/update"], work):
-        must(
-            work,
-            log,
-            "update branch checkout failed",
-            ["git", "checkout", "-q", "hard-eng/update"],
-        )
+        must(work, log, "checkout failed", ["git", "checkout", "-q", "hard-eng/update"])
     from gate_config import SOURCE_FILE
 
     marker = json.loads((work / SOURCE_FILE).read_text())
@@ -491,6 +490,7 @@ def prepare(
     check = [sys.executable, ".hooks/hard-eng.py", "check"]
     if kind == "installed":
         base = update_installed(value, revision, work, log)
+        must(work, log, "old findings not recorded", [sys.executable, "-c", RECORD])
         # The update PR's check can skip gates for a proven update, so every gate runs after it.
         return [
             ("update PR check", [*check, "--base", base]),

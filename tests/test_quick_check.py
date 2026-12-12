@@ -140,38 +140,31 @@ COVERAGE_MAP = '{"health": {"coverage": "coverage/coverage-final.json"}}'
 def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    web = template_packages("javascript", "web")
-    tests = next(
-        check
-        for check in web[0]["checks"]
-        if check.get("report", {}).get("type") == "lcov-tests"
-    )
     named: Gate = {
         **FALLOW,
         "name": "named-coverage",
         "command": [*FALLOW["command"], "--coverage", "coverage/coverage-final.json"],
     }
-    elsewhere: Gate = {
-        **tests,
-        "report": {**tests["report"], "coverage": "reports/lcov.info"},
-    }
-    groups = [*template_packages("dart", "mobile"), *web]
+    attached: Gate = {**FALLOW, "command": [*FALLOW["command"], "--coverage=c.json"]}
+    groups = [
+        *template_packages("dart", "mobile"),
+        *template_packages("javascript", "web"),
+    ]
     groups.append({"path": "site", "checks": [named]})
-    groups.append({"path": "docs", "checks": [elsewhere, FALLOW]})
-    kept = [
-        (group["path"], check.get("report", {}).get("type"))
+    groups.append({"path": "docs", "checks": [attached]})
+    kept = {
+        (group["path"], check.get("report", {}).get("type")): check["command"]
         for group in quick_groups(tmp_path, groups, static=True)
         for check in group["checks"]
-    ]
+    }
     assert ("mobile", "dart-decimate") not in kept
-    assert ("web", "fallow") not in kept
-    assert ("site", "fallow") not in kept
-    assert ("docs", "fallow") in kept
+    assert kept[("web", "fallow")] == FALLOW["command"]
+    assert kept[("site", "fallow")] == kept[("docs", "fallow")] == FALLOW["command"]
     lines = capsys.readouterr().out.splitlines()
     assert lines == [
         (
-            "Hard Eng: --static left out mobile/dead-code-duplicates, web/dead-code-duplicates, "
-            "site/named-coverage: each needs the coverage that the tests gate writes. "
+            "Hard Eng: --static left out mobile/dead-code-duplicates: "
+            "each needs the coverage that the tests gate writes. "
             "Run `check --full` to run them."
         )
     ]

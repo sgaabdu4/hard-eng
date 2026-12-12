@@ -262,6 +262,15 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
             )
+        else:
+            from forge import is_ci_env
+
+            if is_ci_env() and (changed := sorted(changed_gate_keys(root, base))):
+                from update_runner import UPDATE_BRANCH
+
+                problems.append(
+                    f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; in the worktree of {UPDATE_BRANCH}, set any edits aside with `git stash`, run `git switch --detach`, then `python3 .hooks/hard-eng.py update-pr`, which rebuilds the update when the base moved, records them into the update commit and replaces the branch"
+                )
     else:
         hop = marked_update(root, base)
         held = start
