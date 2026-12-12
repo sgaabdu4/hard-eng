@@ -19,6 +19,7 @@ RENAMED = {"SKILL.md": "guide.md"}
 FRONTMATTER = re.compile(rb"\A---\n.*?\n---\n+", re.DOTALL)
 DROPPED = frozenset({"CHANGELOG.md", "_contributing.md", "_template.md"})
 FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})")
+SAME_PAGE = re.compile(r"\]\(#([^)\s]+)\)")
 
 
 def folders(root: Path) -> list[Path]:
@@ -83,14 +84,34 @@ def split(name: str, text: str) -> dict[str, str]:
         parts[-1] += section
     named = [name, *(f"{stem}-{number}.md" for number in range(2, len(parts) + 1))]
     leaf = [Path(part).name for part in named]
-    return {
-        part: (
-            content.rstrip("\n")
-            + f"\n\nContinued in [{leaf[index + 1]}]({leaf[index + 1]}).\n"
-            if index + 1 < len(parts)
-            else content
+    return follow_moved(
+        {
+            part: (
+                content.rstrip("\n")
+                + f"\n\nContinued in [{leaf[index + 1]}]({leaf[index + 1]}).\n"
+                if index + 1 < len(parts)
+                else content
+            )
+            for index, (part, content) in enumerate(zip(named, parts, strict=True))
+        }
+    )
+
+
+def follow_moved(parts: dict[str, str]) -> dict[str, str]:
+    from doc_checks import skill_anchors
+
+    anchors = {name: skill_anchors(text) for name, text in parts.items()}
+
+    def target(name: str, link: re.Match[str]) -> str:
+        owner = next(
+            (other for other in parts if link[1] in anchors[other]),
+            name,
         )
-        for index, (part, content) in enumerate(zip(named, parts, strict=True))
+        return link[0] if owner == name else f"]({Path(owner).name}#{link[1]})"
+
+    return {
+        name: SAME_PAGE.sub(lambda link, name=name: target(name, link), text)
+        for name, text in parts.items()
     }
 
 
