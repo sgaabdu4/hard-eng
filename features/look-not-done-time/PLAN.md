@@ -41,8 +41,8 @@ Authority: Coordinator brief of 12 Dec 2026: land #1027 on the same branch as #9
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `9932c10d2`.
+Result: Passed
+Evidence: Base develop `9932c10d2`. On the base code the new test failed: a not done run with a reviewer recorded no step time (`assert []`); the other 7 tests of the file passed.
 Execution: one builder; failing test first, then the fix.
 
 ## Risks + recovery

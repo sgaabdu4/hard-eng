@@ -43,8 +43,8 @@ Authority: Coordinator brief of 12 Dec 2026: land #944 on the same branch as #92
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `9932c10d2`.
+Result: Passed
+Evidence: Base develop `9932c10d2`. On the base code the three new tests failed: two with `ValueError: UI evidence: capture the changed screen` raised before any gate ran, and the rule findings case printed the TODO finding with no UI evidence line (3 failed, 2 passed).
 Execution: one builder; failing tests first, then the fix in `comments.validate_rules`.
 
 ## Risks + recovery

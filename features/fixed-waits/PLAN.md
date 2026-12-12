@@ -59,8 +59,8 @@ Authority: Coordinator brief of 12 Dec 2026: land #924 on one branch from develo
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `9932c10d2`.
+Result: Passed
+Evidence: Base develop `9932c10d2`. On the base `real_clock.py` the ported tests gave 36 failed and 5 passed: 23 `ImportError` (no `wait_hits`), 12 `DID NOT RAISE ValueError`, 1 missing `FIXED_WAIT_HEADER`. The citation check failed with `assert []` before the message cited the row.
 Execution: one builder; failing tests first, then the rule, then the rule row and the agent case; review through `challenge`.
 
 ## Risks + recovery
