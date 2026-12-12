@@ -38,6 +38,7 @@ const later = (entry, send) => {
   held.push(() => { entry.held = false; setTimeout(send, HOLD); });
 };
 Object.defineProperty(window, "__heHold", { value: HOLD });
+Object.defineProperty(window, "__heMode", { value: holdAll ? "hold" : emptyAll ? "empty" : "" });
 Object.defineProperty(window, "__heRequests", { value: log });
 Object.defineProperty(window, "__heRelease", { value: () => { holdAll = false; for (const send of held.splice(0)) send(); return true; } });
 FRAME_LOG_JS

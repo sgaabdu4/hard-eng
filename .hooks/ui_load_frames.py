@@ -13,6 +13,7 @@ BLOCK_SCRIPTS = ("network", "route", "**", "--abort", "--resource-type", "script
 FAIL_DATA = ("network", "route", "**", "--abort", "--resource-type", "xhr,fetch")
 HOLD_ON = f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'hold')"
 EMPTY_ON = ("eval", f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'empty')")
+MODE = "window.__heMode || ''"
 RELEASE = "window.__heRelease()"
 FRAME_PARTS = (
     "header,nav,h1,[role=banner],[role=navigation],"
@@ -101,49 +102,72 @@ def settled_after_moves(step: Callable[..., str]) -> tuple[int, bool, str, bool]
     return settled(step)
 
 
-def empty_and_error(
-    step: Callable[..., str], measure: Callable[[], list[Finding]], url: str
-) -> dict[str, StatePage]:
-    """The page with every list in its JSON data replies emptied, then with every data request failed: where it landed, whether it is blank, and its findings."""
-    pages: dict[str, StatePage] = {}
-    for state, setup in (("empty", EMPTY_ON), ("error", FAIL_DATA)):
-        step(*setup)
+def state_open(
+    step: Callable[..., str], url: str, setup: tuple[str, ...], mode: str
+) -> tuple[bool, str] | None:
+    """Open the page after `setup` and return its blank flag and landing place; the mode key lives on the current page's origin, so a page that moved to another origin takes it on a second try, and None means the key never reached the page."""
+    for _ in range(2):
+        if setup:
+            step(*setup)
         step("open", url)
         step("wait", "--load", "load")
         _, blank, landed, _ = settled_after_moves(step)
-        pages[state] = (landed, blank, measure())
-    step("network", "unroute", "**")
+        if not mode or json.loads(step("eval", MODE)) == mode:
+            return blank, landed
+    return None
+
+
+def state_pages(
+    step: Callable[..., str],
+    measure: Callable[[], list[Finding]],
+    url: str,
+    widths: tuple[int, ...],
+) -> dict[int, dict[str, StatePage | None]]:
+    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it."""
+    pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in widths}
+    step(*FAIL_DATA)
+    for state, setup in (("error", ()), ("empty", EMPTY_ON)):
+        for width in widths:
+            step("set", "viewport", str(width), "900")
+            opened = state_open(step, url, setup, state if setup else "")
+            pages[width][state] = (opened[1], opened[0], measure()) if opened else None
+        if not setup:
+            step("network", "unroute", "**")
     return pages
 
 
-def state_findings(
-    landed: str, pages: dict[str, StatePage], loaded: list[Finding]
-) -> tuple[list[Finding], list[str]]:
-    """The findings of each state page that stayed on the loaded page's place, and the states that went elsewhere, such as a sign-in page after a failed session request."""
-    found: list[Finding] = []
-    missed: list[str] = []
-    for state, (place, blank, items) in pages.items():
-        if place != landed:
-            missed.append(state)
-            continue
-        if blank:
-            found.append({"rule": "blank-state", "at": "page", "state": state})
-        found += state_only(state, items, loaded)
-    return found, missed
-
-
-def note_missed(record: Path, missed: list[str], width: int) -> None:
-    """Name in the record and on the screen each state whose page went elsewhere, so it is neither judged nor passed unseen."""
-    if not missed:
-        return
-    payload = json.loads(record.read_text())
-    payload["states_not_reached"] = missed
-    record.write_text(json.dumps(payload, indent=2) + "\n")
-    print(
-        f"browser: the {' and '.join(missed)} state at width {width} left the page, "
-        "so its faults were not measured; its record names it",
-        file=sys.stderr,
+def state_extra(
+    state: str, blank: bool, found: list[Finding], loaded: list[Finding]
+) -> list[Finding]:
+    """A blank state page, and the state page's findings beyond the loaded page's."""
+    marked: list[Finding] = (
+        [{"rule": "blank-state", "at": "page", "state": state}] if blank else []
     )
+    return marked + state_only(state, found, loaded)
+
+
+def add_states(
+    pages: dict[int, dict[str, StatePage | None]],
+    records: dict[int, tuple[Path, str]],
+) -> None:
+    """Add each state page's findings to the record of its width when it stayed on the loaded page's place; name in the record and on the screen each state that went elsewhere, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
+    for width, (record, landed) in records.items():
+        payload = json.loads(record.read_text())
+        loaded = [item for item in payload["findings"] if "state" not in item]
+        missed: list[str] = []
+        for state, page in pages[width].items():
+            if page is None or page[0] != landed:
+                missed.append(state)
+            else:
+                payload["findings"] += state_extra(state, page[1], page[2], loaded)
+        if missed:
+            payload["states_not_reached"] = missed
+            print(
+                f"browser: the {' and '.join(missed)} state at width {width} left the page, "
+                "so its faults were not measured; its record names it",
+                file=sys.stderr,
+            )
+        record.write_text(json.dumps(payload, indent=2) + "\n")
 
 
 def state_only(
