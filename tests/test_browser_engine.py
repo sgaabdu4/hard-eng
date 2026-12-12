@@ -287,7 +287,7 @@ def test_a_step_that_types_the_word_close_keeps_the_session_records(
     calls = tmp_path / "calls.txt"
     listed = '{"success":true,"data":{"sessions":["s"]}}'
     quiet_tool(
-        tmp_path, monkeypatch, browser, f"echo \"$*\" >> {calls}\necho '{listed}'"
+        tmp_path, monkeypatch, browser, f"echo \"$*\" >> '{calls}'\necho '{listed}'"
     )
     records = browser.route_file(browser.output_folder(tmp_path), "s")
     records.write_text("route.js\n")
@@ -300,10 +300,15 @@ def test_a_step_that_types_the_word_close_keeps_the_session_records(
 def test_a_close_whose_session_listing_fails_keeps_the_session_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-    quiet_tool(tmp_path, monkeypatch, browser, "echo not-json")
+    calls = tmp_path / "calls.txt"
+    quiet_tool(tmp_path, monkeypatch, browser, f"echo \"$*\" >> '{calls}'\necho no")
     records = browser.route_file(browser.output_folder(tmp_path), "s")
     records.write_text("route.js\n")
     assert browser.browser_command(tmp_path, ["--session", "s", "close"]) == 0
+    assert calls.read_text().splitlines()[-2:] == [
+        "--session s close",
+        "session list --json",
+    ]
     assert records.read_text() == "route.js\n"
 
 
