@@ -211,10 +211,10 @@ def test_owner_comment_stays_listed_until_we_reply(
     assert [item["excerpt"] for item in first["owner"]] == ["During the first read"]
     project.finish()
     assert refs(project.report()["owner"]) == {"3"}
-    project.finish()
     note = tmp_path / "note.txt"
     note.write_text("Thanks, I added it to the list")
-    assert project.run("comment", "3", str(note)).code == 0
+    assert project.run("comment", "3", str(note), "--run", project.run_id).code == 0
+    project.finish()
     report = project.report()
     assert report["owner"] == []
     assert report["requests"] == []
@@ -287,13 +287,13 @@ def test_card_prints_the_whole_card_and_hides_secrets(project: Project) -> None:
 def test_update_renames_and_sets_the_due_date(project: Project) -> None:
     project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
     due = "2026-12-01T10:00:00Z"
-    done = project.run("update", "1", "--name", "#1 New name", "--due", due)
+    done = project.write("update", "1", "--name", "#1 New name", "--due", due)
     assert done.code == 0, done.text
     (put,) = project.fake.writes
     assert (put.method, put.path) == ("PUT", "/cards/card1")
     assert put.form == {"name": "#1 New name", "due": due}
     for argv in (["update", "1"], ["update", "1", "--due", "next week"]):
-        assert project.run(*argv).code == 1
+        assert project.write(*argv).code == 1
     planned = project.run("update", "1", "--name", "Other", "--dry-run")
     assert isinstance(planned.payload["dryRun"], list)
     assert len(project.fake.writes) == 1
@@ -301,7 +301,7 @@ def test_update_renames_and_sets_the_due_date(project: Project) -> None:
         make_card(2, "Copy", "l-doing"),
         make_card(9, "#9 Old", "l-done", closed=True),
     ]
-    renumbered = project.run("update", "sl2", "--renumber")
+    renumbered = project.write("update", "sl2", "--renumber")
     assert renumbered.code == 0, renumbered.text
     assert project.fake.writes[-1].form == {"name": "#10 Copy"}
 
@@ -392,7 +392,7 @@ def test_comment_privacy_covers_image_names(
     note, image = tmp_path / "note.txt", tmp_path / name
     note.write_text("All good")
     image.write_bytes(b"fake image")
-    result = project.run("comment", "1", str(note), "--image", str(image))
+    result = project.write("comment", "1", str(note), "--image", str(image))
     assert result.code == 1
     assert project.fake.writes == []
 
@@ -413,7 +413,7 @@ def test_testing_proof_must_be_an_image(
     proof = picture(tmp_path / name)
     note = tmp_path / "testing.txt"
     note.write_text("**Ready to try.**\n\n@sam please check the total.")
-    result = project.run(
+    result = project.write(
         "move",
         *("5", "testing", "--proof", str(proof), "--shows", "The new total"),
         *("--comment", str(note)),
@@ -431,7 +431,7 @@ def test_a_testing_video_needs_no_picture_proof_file(
     video.write_bytes(b"fake video")
     note = tmp_path / "testing.txt"
     note.write_text("**Ready to try.**\n\n@sam please drag a photo.")
-    result = project.run(
+    result = project.write(
         "move",
         *("5", "testing", "--proof", str(video), "--shows", "The photo drag"),
         *("--comment", str(note)),
@@ -464,7 +464,7 @@ def test_a_move_refuses_a_shows_text_over_the_trello_name_limit(
 
 def test_detach_deletes_only_the_named_attachments(project: Project) -> None:
     project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
-    done = project.run("detach", "1", "att1", "att3")
+    done = project.write("detach", "1", "att1", "att3")
     assert done.code == 0, done.text
     assert done.payload == {"detached": ["att1", "att3"]}
     assert [(c.method, c.path) for c in project.fake.writes] == [
@@ -474,7 +474,7 @@ def test_detach_deletes_only_the_named_attachments(project: Project) -> None:
     planned = project.run("detach", "1", "att2", "--dry-run")
     assert isinstance(planned.payload["dryRun"], list)
     project.fake.account = "intruder"
-    refused = project.run("detach", "1", "att2")
+    refused = project.write("detach", "1", "att2")
     assert refused.code == 1
     assert "another account" in str(refused.payload["error"])
     assert len(project.fake.writes) == 2
@@ -522,7 +522,7 @@ def test_repeated_image_flags_attach_every_image(
     note = tmp_path / "note.txt"
     note.write_text("Before and after")
     shots = [picture(tmp_path / "before.png"), picture(tmp_path / "after.png")]
-    result = project.run(
+    result = project.write(
         "comment", "1", str(note), "--image", str(shots[0]), "--image", str(shots[1])
     )
     assert result.code == 0, result.text
@@ -672,7 +672,7 @@ def test_new_card_gets_the_next_number_at_the_top(
     ]
     details = tmp_path / "details.txt"
     details.write_text("Steps to reproduce")
-    made = project.run(
+    made = project.write(
         "new", "todo", "Export shops", "--description-file", str(details)
     )
     assert made.code == 0, made.text
@@ -685,7 +685,7 @@ def test_new_card_gets_the_next_number_at_the_top(
         "pos": "top",
         "desc": "Steps to reproduce",
     }
-    assert project.run("new", "todo", "Call 07700 900123").code == 1
+    assert project.write("new", "todo", "Call 07700 900123").code == 1
     planned = project.run("new", "todo", "Other", "--dry-run")
     assert isinstance(planned.payload["dryRun"], list)
     assert len(project.fake.writes) == 1
@@ -706,10 +706,10 @@ def test_card_text_must_be_short_and_laid_out(project: Project, tmp_path: Path) 
         ("Open `settings` now.", "code"),
     ):
         note.write_text(refused)
-        result = project.run("comment", "1", str(note))
+        result = project.write("comment", "1", str(note))
         assert result.code == 1, refused
         assert reason in str(result.payload["error"])
-        made = project.run("new", "todo", "Card", "--description-file", str(note))
+        made = project.write("new", "todo", "Card", "--description-file", str(note))
         assert made.code == 1, refused
     assert project.fake.writes == []
     note.write_text(
@@ -719,9 +719,9 @@ def test_card_text_must_be_short_and_laid_out(project: Project, tmp_path: Path) 
         "![shot.png](https://files.example.test/" + "a" * 200 + ".png)\n\n"
         "Reply yes, or say what to change."
     )
-    assert project.run("comment", "1", str(note)).code == 0
+    assert project.write("comment", "1", str(note)).code == 0
     note.write_text("@sam @pat **The fix is live.**\n\n- It shows the total.\n- Yes.")
-    assert project.run("comment", "1", str(note)).code == 0
+    assert project.write("comment", "1", str(note)).code == 0
 
 
 def test_a_link_inside_a_sentence_is_not_read_for_technical_words(
@@ -732,9 +732,9 @@ def test_a_link_inside_a_sentence_is_not_read_for_technical_words(
     note.write_text(
         "Open the test site at https://staging.example.test/login and tap Log in."
     )
-    assert project.run("comment", "1", str(note)).code == 0
+    assert project.write("comment", "1", str(note)).code == 0
     note.write_text("Open https://staging.example.test and check the staging site.")
-    refused = project.run("comment", "1", str(note))
+    refused = project.write("comment", "1", str(note))
     assert refused.code == 1
     assert "staging" in str(refused.payload["error"])
 
@@ -750,7 +750,7 @@ def test_comment_adds_the_needs_label_of_each_person_asked(
     ]
     note = tmp_path / "note.txt"
     note.write_text("@sam @pat can you check the total?")
-    asked = project.run("comment", "1", str(note))
+    asked = project.write("comment", "1", str(note))
     assert asked.code == 0, asked.text
     assert asked.payload["addedLabels"] == ["Needs Sam"]
     assert asked.payload["addedMembers"] == ["sam", "pat"]
@@ -765,7 +765,7 @@ def test_comment_adds_the_needs_label_of_each_person_asked(
         ("/cards/card1/idMembers", {"value": "m-sam"}),
         ("/cards/card1/idMembers", {"value": "m-pat"}),
     ]
-    assert project.run("comment", "2", str(note)).code == 0
+    assert project.write("comment", "2", str(note)).code == 0
     two = [c for c in project.fake.writes[4:] if c.path.startswith("/cards/card2")]
     assert [(c.path, c.form) for c in two] == [
         ("/cards/card2/actions/comments", {"text": note.read_text()}),
@@ -773,7 +773,7 @@ def test_comment_adds_the_needs_label_of_each_person_asked(
     ]
     note.write_text("@sam the total is live.")
     before, wrote = len(project.fake.calls), len(project.fake.writes)
-    assert project.run("comment", "1", str(note)).code == 0
+    assert project.write("comment", "1", str(note)).code == 0
     paths = [c.path for c in project.fake.calls[before:]]
     assert f"/boards/{BOARD}/members" not in paths
     assert [c.path for c in project.fake.writes[wrote:]] == [
@@ -801,18 +801,24 @@ def test_owner_moves_and_cards_not_made_by_the_tool_are_owner_items(
 ) -> None:
     project.fake.cards = [make_card(n, f"#{n} Card", "l-doing") for n in (1, 2, 3)]
     assert project.report()["owner"] == []
-    project.finish()
     project.fake.actions = [
         move_action("h1", 1, "l-testing", -0.02, name="Testing"),
         create_action("h2", 3, "m-owner", -0.02),
     ]
-    assert project.run("move", "2", "doing").code == 0
+    assert project.run("move", "2", "doing", "--run", project.run_id).code == 0
     details = tmp_path / "details.txt"
     details.write_text("Steps")
     made = project.run(
-        "new", "todo", "Made by the tool", "--description-file", str(details)
+        "new",
+        "todo",
+        "Made by the tool",
+        "--description-file",
+        str(details),
+        "--run",
+        project.run_id,
     )
     assert made.code == 0, made.text
+    project.finish()
     report = project.report()
     assert refs(report["owner"]) == {"1", "3"}
     excerpts = {item["card"]: item["excerpt"] for item in report["owner"]}
@@ -869,13 +875,13 @@ def test_duplicate_numbers_are_listed_and_refused_as_a_card_reference(
     assert [item["url"] for item in found] == ["https://trello.com/c/sl2"]
     note = tmp_path / "note.txt"
     note.write_text("All good")
-    refused = project.run("comment", "1", str(note))
+    refused = project.run("comment", "1", str(note), "--run", project.run_id)
     assert refused.code == 1
     assert "sl1" in str(refused.payload["error"])
     assert "sl2" in str(refused.payload["error"])
     assert project.fake.writes == []
-    assert project.run("comment", "sl1", str(note)).code == 0
-    assert project.run("comment", "3", str(note)).code == 0
+    assert project.run("comment", "sl1", str(note), "--run", project.run_id).code == 0
+    assert project.run("comment", "3", str(note), "--run", project.run_id).code == 0
 
 
 def ours(project: Project, *rows: tuple[str, int, str, float]) -> None:
@@ -982,12 +988,12 @@ def test_comment_refuses_links_to_cards_not_on_the_board(
     note = tmp_path / "note.txt"
     for good in ("https://trello.com/c/sl1/1-card", "https://trello.com/c/sl9"):
         note.write_text(f"Same work as {good}")
-        assert project.run("comment", "1", str(note)).code == 0, good
+        assert project.write("comment", "1", str(note)).code == 0, good
     writes = len(project.fake.writes)
     note.write_text("See https://trello.com/c/zzz999/1-gone")
-    refused = project.run("comment", "1", str(note))
+    refused = project.write("comment", "1", str(note))
     assert refused.code == 1
     assert "zzz999" in str(refused.payload["error"])
-    made = project.run("new", "todo", "Card", "--description-file", str(note))
+    made = project.write("new", "todo", "Card", "--description-file", str(note))
     assert made.code == 1
     assert len(project.fake.writes) == writes

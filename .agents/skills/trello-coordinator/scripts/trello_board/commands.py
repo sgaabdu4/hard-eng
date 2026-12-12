@@ -10,6 +10,7 @@ from pathlib import Path
 from . import board, claim, health, report, state
 from .api import Client, Secrets, TokenRefused, TrelloError, redact
 from .config import (
+    LINK,
     OPTIONAL_LISTS,
     REQUIRED_LISTS,
     Config,
@@ -94,17 +95,20 @@ def resolve_card(session: Session, ref: str) -> Obj:
     return found[0]
 
 
-def refuse_foreign_links(session: Session, *pieces: str) -> None:
+def refuse_foreign_links(
+    session: Session, *pieces: str, cards: list[Obj] | None = None
+) -> None:
     linked = {name for piece in pieces for name in CARD_LINK.findall(piece)}
     if not linked:
         return
-    cards = objs(
-        session.client.request(
-            "GET",
-            f"/boards/{session.config.board}/cards/all",
-            {"fields": "shortLink"},
+    if cards is None:
+        cards = objs(
+            session.client.request(
+                "GET",
+                f"/boards/{session.config.board}/cards/all",
+                {"fields": "shortLink"},
+            )
         )
-    )
     known = {text(card.get("shortLink")) for card in cards}
     unknown = sorted(linked - known)
     if unknown:
@@ -371,12 +375,13 @@ def list_id(session: Session, role: str) -> str:
     return lists[list_name]
 
 
-def next_number(session: Session) -> int:
-    cards = objs(
-        session.client.request(
-            "GET", f"/boards/{session.config.board}/cards/all", {"fields": "name"}
+def next_number(session: Session, cards: list[Obj] | None = None) -> int:
+    if cards is None:
+        cards = objs(
+            session.client.request(
+                "GET", f"/boards/{session.config.board}/cards/all", {"fields": "name"}
+            )
         )
-    )
     numbers = [
         int(found.group(1))
         for card in cards
@@ -385,21 +390,68 @@ def next_number(session: Session) -> int:
     return max(numbers, default=0) + 1
 
 
+def read_optional_file(path: str | None, label: str) -> str:
+    if not path:
+        return ""
+    try:
+        return Path(path).read_text()
+    except OSError as error:
+        raise TrelloError(f"The {label} file could not be read") from error
+
+
+def parse_not_duplicate(args: argparse.Namespace) -> frozenset[str]:
+    raw: list[str] = list(args.not_duplicate_of)
+    ignored = frozenset(ref.strip().removeprefix("#") for ref in raw if ref.strip())
+    reason = args.reason.strip()
+    if bool(raw) != bool(reason) or (raw and not ignored):
+        raise TrelloError("Give --not-duplicate-of <card> and --reason <text> together")
+    return ignored
+
+
+def check_new_comment(
+    session: Session, details: str, body: str
+) -> tuple[list[str], dict[str, str]]:
+    if "?" in LINK.sub("", details):
+        asked_desc = board.description_questions(
+            details, member_ids(session), session.own
+        )
+        tagged = {name.lower() for name in board.TAG.findall(body)}
+        missing = [name for name in asked_desc if name not in tagged]
+        if missing:
+            tags = ", ".join(f"@{name}" for name in missing)
+            raise TrelloError(
+                f"Description asks {tags} a question, which notifies nobody; "
+                f"remove it or pass --comment FILE tagging {tags}"
+            )
+    if not body:
+        return [], {}
+    session.config.refuse_private(body)
+    refuse_wall(body)
+    return asked_people(session, body)
+
+
 def new(session: Session, args: argparse.Namespace) -> Obj:
     client, config = session.client, session.config
     title = report.NUMBER.sub("", args.title).strip()
-    try:
-        details = (
-            Path(args.description_file).read_text() if args.description_file else ""
-        )
-    except OSError as error:
-        raise TrelloError("The description file could not be read") from error
+    ignored = parse_not_duplicate(args)
+    details = read_optional_file(args.description_file, "description")
+    comment_body = read_optional_file(args.comment, "comment")
+    if args.comment and not comment_body.strip():
+        raise TrelloError("The comment file is empty")
     for piece in (title, details):
         config.refuse_private(piece)
     refuse_wall(details)
-    refuse_foreign_links(session, title, details)
+    asked = check_new_comment(session, details, comment_body)
+    cards = board.fetch_all_cards(client, config.board)
+    refuse_foreign_links(session, title, details, comment_body, cards=cards)
+    if found := board.find_duplicate(cards, title, details, state.utc_now(), ignored):
+        ref, shown = board.card_ref(found)
+        raise TrelloError(
+            f"card {shown} looks the same: comment there, or pass "
+            f"--not-duplicate-of {ref} with the reason."
+        )
     target = list_id(session, args.role)
-    number = next_number(session)
+    number = next_number(session, cards)
     made = obj(
         client.request(
             "POST",
@@ -412,8 +464,19 @@ def new(session: Session, args: argparse.Namespace) -> Obj:
             },
         )
     )
-    log_newest_change(session, text(made.get("id")))
-    return {"card": number, "url": text(made.get("shortUrl"))}
+    card_id = text(made.get("id"))
+    log_newest_change(session, card_id)
+    result: Obj = {"card": number, "url": text(made.get("shortUrl"))}
+    if comment_body:
+        posted_id = card_id or "new-card"
+        action_id = post_comment(session, posted_id, comment_body, [])
+        labels, people = ask_people(session, {"id": posted_id}, *asked)
+        result |= {
+            "comment": action_id,
+            "addedLabels": labels,
+            "addedMembers": people,
+        }
+    return result
 
 
 def check_move_args(args: argparse.Namespace) -> None:
@@ -757,13 +820,14 @@ def build_parser() -> tuple[
 ]:
     parser = argparse.ArgumentParser(prog="trello.py")
     commands = parser.add_subparsers(dest="command", required=True)
-    dry = argparse.ArgumentParser(add_help=False)
-    dry.add_argument("--dry-run", action="store_true")
+    write = argparse.ArgumentParser(add_help=False)
+    write.add_argument("--dry-run", action="store_true")
+    write.add_argument("--run", default="")
     subs: dict[str, argparse.ArgumentParser] = {}
     for name in ("probe", "check", "finish", "takeover"):
         subs[name] = commands.add_parser(name)
     for name in WRITE_COMMANDS:
-        subs[name] = commands.add_parser(name, parents=[dry])
+        subs[name] = commands.add_parser(name, parents=[write])
     for name in ("card", "download"):
         subs[name] = commands.add_parser(name)
     subs["finish"].add_argument("run_id")
@@ -790,6 +854,9 @@ def build_parser() -> tuple[
     subs["new"].add_argument("role", choices=[*REQUIRED_LISTS, *OPTIONAL_LISTS])
     subs["new"].add_argument("title")
     subs["new"].add_argument("--description-file")
+    subs["new"].add_argument("--comment")
+    subs["new"].add_argument("--not-duplicate-of", action="append", default=[])
+    subs["new"].add_argument("--reason", default="")
     subs["move"].add_argument("--proof", nargs="+", action="extend", default=[])
     subs["move"].add_argument("--shows", action="append", default=[])
     subs["move"].add_argument("--check")
@@ -853,6 +920,18 @@ def refusal_aware(
     return payload
 
 
+def require_live_run(
+    place: Place, command: str, run_id: str, every_minutes: float
+) -> None:
+    live = bool(run_id) and state.live_lease(place.state, every_minutes) == run_id
+    if place.root.resolve() != place.main.resolve() or not live:
+        raise TrelloError(
+            f"{command} runs only in the coordinator's run "
+            "(main checkout, live --run id from check); "
+            "a worker reports to the coordinator instead."
+        )
+
+
 def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
     config = load_config(place.root)
     if args.command == "finish":
@@ -863,11 +942,9 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         return claim.takeover(place, secrets, config.every_minutes)
     if args.command != "check":
         if args.command in WRITE_COMMANDS and not args.dry_run:
-            health.main_checkout_only(
-                place, args.command, "a worker reports to the coordinator instead"
-            )
+            require_live_run(place, args.command, args.run, config.every_minutes)
             claim.require(place)
-        return refusal_aware(args, place, secrets, config, "")
+        return refusal_aware(args, place, secrets, config, text(vars(args).get("run")))
     gates = health.refuse_stale_checkout(place)
     run_id = state.take_lease(place.state, config.every_minutes)
     if run_id is None:

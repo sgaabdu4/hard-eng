@@ -357,6 +357,15 @@ class Project:
         self.run_id = str(payload.get("runId", self.run_id))
         return Result(code, payload, captured.out + captured.err)
 
+    def write(self, *argv: str) -> Result:
+        if "--dry-run" in argv:
+            return self.run(*argv)
+        run_id = self.mods.state.live_lease(self.state, 15)
+        if not run_id:
+            run_id = self.mods.state.take_lease(self.state, 15) or ""
+            self.run_id = run_id
+        return self.run(*argv, "--run", run_id)
+
     def finish(self) -> Result:
         return self.run("finish", self.run_id)
 
