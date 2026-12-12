@@ -263,7 +263,7 @@ def judge_update(
                 f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
             )
         else:
-            from forge import is_ci_env
+            from project_files import is_ci_env
 
             if is_ci_env() and (changed := sorted(changed_gate_keys(root, base))):
                 from update_runner import UPDATE_BRANCH
