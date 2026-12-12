@@ -347,15 +347,20 @@ def full_check_refusal(root: Path) -> str:
     return str(refused.value)
 
 
-def test_a_project_skill_with_a_dead_link_or_bad_frontmatter_fails_the_full_check(
-    tmp_path: Path,
-) -> None:
+def guided_project(tmp_path: Path) -> Path:
     root = tmp_path / "project"
     init(root)
     (root / ".hooks").mkdir()
     (root / ".hooks/hard-eng-source.json").write_text('{"revision": "a", "skills": []}')
     (root / "docs").mkdir()
     (root / "docs/guide.md").write_text("# Guide\n")
+    return root
+
+
+def test_a_project_skill_with_a_dead_link_or_bad_frontmatter_fails_the_full_check(
+    tmp_path: Path,
+) -> None:
+    root = guided_project(tmp_path)
     mine = (
         FRONT.format("mine") + "\n[guide](../../../docs/guide.md) [gone](missing.md)\n"
     )
@@ -389,12 +394,7 @@ def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None
 
 
 def test_a_project_skill_fails_only_for_what_a_host_cannot_load(tmp_path: Path) -> None:
-    root = tmp_path / "project"
-    init(root)
-    (root / ".hooks").mkdir()
-    (root / ".hooks/hard-eng-source.json").write_text('{"revision": "a", "skills": []}')
-    (root / "docs").mkdir()
-    (root / "docs/guide.md").write_text("# Guide\n")
+    root = guided_project(tmp_path)
     head = FRONT.format("mine").replace("A skill.", "Make fixtures. # keep it short")
     links = "[g](/docs/guide.md) [s](references/Setup%20Guide.md)\n"
     chart = "```mermaid\nflowchart LR\n  A[build/report.json] --> B\n```\n"
