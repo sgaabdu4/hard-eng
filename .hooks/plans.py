@@ -230,7 +230,11 @@ def _parse_sections(
     bare = [
         f"line {number}: {line.strip()[:60]}"
         for number, line in enumerate(content.splitlines(), 1)
-        if any(_answers(line, m) for m in NOT_APPLICABLE_WORD.finditer(line))
+        if any(
+            not NOT_APPLICABLE_REASON_SEPARATOR.match(line[marker.end() :])
+            and _answers(line, marker)
+            for marker in NOT_APPLICABLE_WORD.finditer(line)
+        )
     ]
     if bare:
         errors.append(
