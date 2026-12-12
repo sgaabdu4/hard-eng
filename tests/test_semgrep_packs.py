@@ -1,6 +1,7 @@
 """#1178 and #1154: the security gate reads each registry pack from a pinned commit of the public rules repository, so a commit gives the same result on every day and machine, and the gate store key stays stable."""
 
 import hashlib
+import http.client
 import io
 import json
 import tarfile
@@ -115,10 +116,49 @@ def test_a_pack_whose_rules_differ_from_the_pin_fails(
 
     monkeypatch.setattr(semgrep_packs, "archive", changed_archive)
     with pytest.raises(
-        ValueError,
+        OSError,
         match="p/python at semgrep/semgrep-rules@0123 has rules that differ from the pin",
     ):
         scanned(tmp_path, SCAN)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [http.client.IncompleteRead(b"cut"), b"not an archive"],
+    ids=["cut-download", "broken-archive"],
+)
+def test_a_cut_download_fails_the_gate_with_no_debt_record(
+    tmp_path: Path,
+    pinned: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    fault: Exception | bytes,
+) -> None:
+    """An OSError fails the gate, and the runner never records its text as debt."""
+
+    def broken(_repository: str, _commit: str) -> bytes:
+        if isinstance(fault, bytes):
+            return fault
+        raise fault
+
+    monkeypatch.setattr(semgrep_packs, "archive", broken)
+    with pytest.raises(OSError, match="semgrep/semgrep-rules@0123"):
+        scanned(tmp_path, SCAN)
+
+
+def test_one_fetch_builds_every_pinned_pack(tmp_path: Path, pinned: list[str]) -> None:
+    pins = json.loads(semgrep_packs.PINS.read_text())
+    rules = built_rules()[1:]
+    pins["packs"]["p/javascript"] = {
+        "sha256": hashlib.sha256(
+            json.dumps(rules, sort_keys=True).encode()
+        ).hexdigest(),
+        "rules": IDS[1:],
+    }
+    semgrep_packs.PINS.write_text(json.dumps(pins))
+    scanned(tmp_path, SCAN)
+    command = scanned(tmp_path, [*SCAN[:4], "p/javascript", *SCAN[5:]])
+    assert json.loads(config_of(command).read_text())["rules"] == rules
+    assert pinned == ["semgrep/semgrep-rules@0123"]
 
 
 def test_an_excluded_pack_rule_is_left_out(tmp_path: Path, pinned: list[str]) -> None:
@@ -150,13 +190,21 @@ def test_findings_from_a_pinned_pack_keep_the_registry_rule_id(
 
 
 def test_the_store_key_of_a_pinned_pack_reads_no_network(
-    tmp_path: Path, pinned: list[str]
+    tmp_path: Path, pinned: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The key is the same on a runner with another temp folder."""
     command = scanned(tmp_path, SCAN)
     arguments = command[command.index("scan") + 1 :]
     first = gate_cache.rule_material(arguments, tmp_path, "1.187.0")
     assert first == gate_cache.rule_material(arguments, tmp_path, "1.187.0")
     assert first[1] == {}
+    other = tmp_path / "other temp"
+    other.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(other))
+    command = scanned(tmp_path, SCAN)
+    assert str(other) in command[command.index("--config") + 1]
+    arguments = command[command.index("scan") + 1 :]
+    assert gate_cache.rule_material(arguments, tmp_path, "1.187.0") == first
 
 
 def test_setup_installs_the_pin_file_with_each_template_pack() -> None:
