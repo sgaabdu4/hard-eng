@@ -203,21 +203,21 @@ def test_a_link_to_a_section_that_the_split_moved_follows_it() -> None:
     assert "Back to [One](big.md#one) and [Two](#two)." in parts["references/big-2.md"]
 
 
-def test_each_part_fits_the_limit_with_its_link_and_notice(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "last_section_big", [False, True], ids=["first-part-full", "last-section-big"]
+)
+def test_each_part_fits_the_limit_with_its_link_and_notice(
+    tmp_path: Path, last_section_big: bool
+) -> None:
+    text = (
+        "# Title\n## One\na\n## Two\n"
+        + "b" * (REFERENCE_BYTES - official_skills.NOTICE_BYTES - 8)
+        + "\n"
+        if last_section_big
+        else "# Title\n" + "## a\nbcde\n" * 4000
+    )
     name = "a-long-guide-name-that-makes-the-continuation-link-long.md"
-    (tmp_path / name).write_text("# Title\n" + "## a\nbcde\n" * 4000)
-
-    official_skills.split_oversized(tmp_path)
-
-    sizes = {path.name: path.stat().st_size for path in tmp_path.glob("*.md")}
-    assert len(sizes) == 2, sizes
-    assert max(sizes.values()) <= REFERENCE_BYTES, sizes
-
-
-def test_a_last_section_needs_no_room_for_a_link(tmp_path: Path) -> None:
-    name = "a-long-guide-name-that-makes-the-continuation-link-long.md"
-    last = "## Two\n" + "b" * (REFERENCE_BYTES - official_skills.NOTICE_BYTES - 8)
-    (tmp_path / name).write_text(f"# Title\n## One\na\n{last}\n")
+    (tmp_path / name).write_text(text)
 
     official_skills.split_oversized(tmp_path)
 
