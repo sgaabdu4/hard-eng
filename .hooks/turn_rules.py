@@ -8,11 +8,11 @@ from pathlib import Path
 from turn_text import HANDS, OFFERS
 
 MODIFIER = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?"
-OFFER_WORDS = (
+SUBJECT = (
     r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+"
-    r"|\b(?:me|us)\s+to\s+|\bor\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+"
-    rf"|\blet's\s+){MODIFIER}"
+    r"|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)"
 )
+OFFER_WORDS = rf"{SUBJECT}(?:[^\n.?!]{{0,80}}?\bor\s+)?{MODIFIER}"
 LINE_START = rf"^[ \t]*(?:[-*]\s+)?{MODIFIER}"
 OFFER = rf"(?:{OFFER_WORDS}|{LINE_START})"
 SKIPS = (
@@ -54,7 +54,7 @@ SKIPS = (
     (
         "--no-verify",
         re.compile(
-            rf"(?:{OFFER_WORDS})(?:[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify"
+            rf"{SUBJECT}(?:(?!without\b)[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify"
             rf"|{LINE_START}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify",
             re.MULTILINE,
         ),
