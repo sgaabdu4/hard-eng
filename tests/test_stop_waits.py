@@ -143,6 +143,40 @@ def test_a_stop_that_passes_reads_no_branch_history(
     assert "quick checks passed" in str(response), response
 
 
+@pytest.mark.parametrize(
+    ("line", "named"),
+    [
+        ("waits on #12", True),
+        ("waits on https://gitlab.com/group/project/-/issues/12", True),
+        ("waits on https://github.com/owner/repo/pull/7", True),
+        ("update https://docs.gitlab.com/user/project/issues/", False),
+        ("use the colour #fff", False),
+    ],
+)
+def test_an_open_line_names_an_outside_issue_only_with_its_number(
+    line: str, named: bool
+) -> None:
+    import plan_parent
+
+    assert plan_parent.names_outside(line) is named
+
+
+def test_a_draft_parent_whose_steps_go_on_reads_no_branch_history(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_waits
+    from plans import planning_feedback
+    from test_plan_parent import design_wait
+
+    def unread(*_: object) -> set[Path]:
+        raise AssertionError("the branch history was read")
+
+    monkeypatch.setattr(plan_waits, "inherited", unread)
+    design_wait(repository, plan_document())
+    notice, unfinished = planning_feedback(repository, set())
+    assert not unfinished and "its steps that show no screen go on" in notice
+
+
 def held_stop(
     repository: Path, *, check_first: bool, deleted: bool = False, queued: bool = False
 ) -> list[JsonObject]:

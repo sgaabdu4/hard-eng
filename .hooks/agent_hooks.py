@@ -21,7 +21,6 @@ CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
 
 UNCHANGED_PASS = "Hard Eng: unchanged since last passing check; not rerun."
 NEWER_CHECK = "Hard Eng: a check that started after your last edit holds this checkout's lock, so it checks these changes. Read its exit notice + fix its findings. Don't claim done before it passes."
-ASKS_COMPLETE = "; this check requires Complete"
 SHIP_CLAIM = re.compile(r"^[*_ ]*Ready for ship[*_]*\s*[—–-]", re.MULTILINE)
 
 
@@ -901,7 +900,7 @@ def checked_changes(
     scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
-    from plan_parent import stop_stage
+    from plan_parent import refused_plans, stop_stage
     from plans import QUICK_PASS, SMALL_SIZE
     from process_group import (
         check_after_edits,
@@ -937,8 +936,9 @@ def checked_changes(
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
         returncode, output = run_check(root, base, building)
-        lower = returncode and not (shipping or building) and ASKS_COMPLETE in output
-        if lower and (building := stop_stage(root, set(changed), history=True)):
+        lower = returncode and not (shipping or building)
+        refused = refused_plans(output) if lower else set()
+        if refused and (building := stop_stage(root, refused, history=True)):
             returncode, output = run_check(root, base, building)
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)

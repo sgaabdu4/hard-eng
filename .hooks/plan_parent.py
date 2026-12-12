@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
 GATES_FILE = "hard-eng.gates.json"
+ASKS_COMPLETE = "; this check requires Complete"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
 
 
@@ -347,10 +348,20 @@ def waits_outside(text: str) -> bool:
 
 
 def names_outside(line: str) -> bool:
+    kinds = ("/issues/", "/pull/", "/merge_requests/")
     return any(part[:1].isdigit() for part in line.split("#")[1:]) or (
         "https://" in line
-        and any(kind in line for kind in ("/issues/", "/pull/", "/merge_requests/"))
+        and any(part[:1].isdigit() for kind in kinds for part in line.split(kind)[1:])
     )
+
+
+def refused_plans(output: str) -> set[str]:
+    """The plans that a check refused for not being Complete, as it names them."""
+    return {
+        line.partition(": plan is ")[0].rpartition(" ")[2]
+        for line in output.splitlines()
+        if ": plan is " in line and ASKS_COMPLETE in line
+    }
 
 
 def mid_build(text: str) -> bool:
@@ -358,13 +369,13 @@ def mid_build(text: str) -> bool:
 
 
 def stop_stage(root: Path, changed: set[str], history: bool = False) -> str | None:
-    """The lowest stage of the unfinished plans when each is mid-build, waits outside or, with `history`, came unchanged with the branch; None asks for Complete. With `history` every plan counts, as the check judges plans beyond the session's own."""
+    """The lowest stage of the unfinished plans when each is mid-build, waits outside or, with `history`, came unchanged with the branch; None asks for Complete."""
     from plans import STAGES, header_status, plan_files, plan_status
 
     paths = plan_files(root)
     selected = [path for path in paths if str(path.relative_to(root)) in changed]
     try:
-        carried = carried_by_steps(root, (not history and selected) or paths, mid_build)
+        carried = carried_by_steps(root, selected or paths, mid_build)
         active = {
             path: text
             for path, text in carried.items()
