@@ -69,7 +69,7 @@ The full check fails a core doc for a dead link, a removed name, a missing packa
 - `--new` = a new project drops the README that its starter wrote:
   - the repository held no README of its own: drop it only if it keeps starter lines;
   - the repository held a README of any extension: always drop it, and the project's own README stays.
-- Script = a backticked `npm run <name>`, `pnpm run <name>`, `yarn run <name>` or `bun run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. A dependency name also passes for `yarn run` and `bun run`, and a script file for `bun run`. `make <target>` names a target of such a Makefile. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
+- Script = a backticked `npm run <name>` or `pnpm run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. `yarn run` and `bun run` also start package programs, so the check does not read them. `make <target>` names a target of such a Makefile. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
 - Project skill = a skill folder below `.agents/skills`, `.claude/skills` or `.codex/skills` that the source record does not list as installed. With no source record, the checkout is Hard Eng itself and has no project skill.
 - Not read = no doc check reads a plan, an ADR, a changelog, a handover or a file in a dot-folder; the Copilot rule file and project skills are the exceptions.
 
