@@ -845,6 +845,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         if sent
         else None
     )
+    answered = fresh is not None and "session" in fresh
     with keeping("records"):
         fresh = with_skipped(
             fresh, images, digests, keys, skipped, judged_names(lacking)
@@ -868,7 +869,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
     print_result(root, head, point, record, path)
-    if sent:
+    if answered:
         from ship_status import NOT_DONE, record_step
 
         step = NOT_DONE if str(record["outcome"]).startswith("not done") else "look"
