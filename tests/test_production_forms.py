@@ -300,7 +300,7 @@ INSPECT = [
     "grep URL .env.production | sort | head",
     "grep URL .env.production; sort",
     "grep URL .env.production || sort",
-    'gh issue comment 12 --body "Uses .env.production now"',
+    'git tag -a v1 -m "Uses .env.production now"',
     "grep URL .env.production 2>/dev/null",
     "grep URL .env.production 2>&1 | sort",
     "cat .env.production > /dev/null",

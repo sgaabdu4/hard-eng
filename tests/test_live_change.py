@@ -521,7 +521,7 @@ def test_a_package_script_with_no_production_run_passes(project: Path) -> None:
     (project / "package.json").write_text(json.dumps({"scripts": PACKAGE_SCRIPTS}))
     assert refusal(project, "npm run lint:prod") is None
     assert refusal(project, "npm run missing:prod") is None
-    assert refusal(project, 'gh pr comment 5 --body "npm start fails"') is None
+    assert refusal(project, 'git commit -m "npm start fails"') is None
     assert refusal(project, "git log --grep 'yarn start'") is None
 
 
