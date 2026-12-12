@@ -207,18 +207,6 @@ def split_oversized(folder: Path) -> None:
                 (folder / part).write_text(text)
 
 
-def mark_vendored(folder: Path) -> None:
-    """Prose checks skip upstream text, which no edit in a project can change."""
-    names = sorted(
-        path.relative_to(folder).as_posix()
-        for path in folder.rglob("*")
-        if path.is_file() and path.name not in {"SOURCE.json", ".gitattributes"}
-    )
-    (folder / ".gitattributes").write_text(
-        "".join(f"/{name} linguist-vendored\n" for name in names)
-    )
-
-
 def sync(
     folder: Path,
     url: str | None = None,
@@ -266,7 +254,6 @@ def sync(
     )
     formatter(folder)
     split_oversized(folder)
-    mark_vendored(folder)
 
 
 def main() -> None:

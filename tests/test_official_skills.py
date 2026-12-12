@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 from conftest import SOURCE, commit, git, seed_repo
-from generated_marks import generated_sources
 from rule_files import REFERENCE_BYTES
 
 import official_skills
@@ -71,10 +70,6 @@ def test_sync_rebuilds_the_folder_exactly_from_the_recorded_commit(
     official_skills.sync(folder, url=url, formatter=unformatted)
 
     assert tree(folder) == {
-        ".gitattributes": "/LICENSE linguist-vendored\n/guide.md linguist-vendored\n"
-        "/references/long-2.md linguist-vendored\n"
-        "/references/long.md linguist-vendored\n"
-        "/references/rule.md linguist-vendored\n",
         "LICENSE": "license one\n",
         "SOURCE.json": recorded,
         "guide.md": "# Demo\n",
@@ -117,8 +112,6 @@ def test_sync_points_guide_lookups_and_heading_ids_at_local_files(
     official_skills.sync(folder, url=root.as_uri(), formatter=unformatted)
 
     assert tree(folder) == {
-        ".gitattributes": "/LICENSE linguist-vendored\n/css/grid.md linguist-vendored\n"
-        "/ui/drag.md linguist-vendored\n",
         "LICENSE": "license\n",
         "SOURCE.json": json.dumps(source, indent=2) + "\n",
         "css/grid.md": "# Grid\n\nSee [the part](#a-part) and `drag` "
@@ -226,10 +219,6 @@ def test_each_embedded_folder_records_its_source_and_license() -> None:
             if re.search(r"\b(?:npx|pnpx)\b", guide.read_text())
         ]
         assert not fetched, fetched
-        guides = sorted(
-            guide.relative_to(SOURCE).as_posix() for guide in folder.rglob("*.md")
-        )
-        assert generated_sources(SOURCE, guides) == set(guides)
 
 
 def routed(text: str) -> set[str]:
