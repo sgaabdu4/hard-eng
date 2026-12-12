@@ -288,6 +288,23 @@ PROSE_FORMS = (
         '"show your reasoning"',
     ),
 )
+BUDGET_FORMS = (
+    (
+        re.compile(
+            r"(?i)\bbudget (?:of|is) ~?\d[\d,.]*\s*k?\s+tokens\b"
+            r"|\btoken budget (?:of|is) ~?\d"
+        ),
+        "a token budget written into the prompt (token budget)",
+    ),
+    (
+        re.compile(
+            r"(?i)\b\d+\s+(?:tokens?|turns?|steps?|minutes?|tool calls?|messages?)"
+            r"\s+(?:left|remain(?:ing)?)\b"
+        ),
+        "a countdown written into the prompt (countdown)",
+    ),
+)
+NEGATED = re.compile(r"(?i)\b(?:not|never|no|don['’]t)\b")
 CHECK_WORK = re.compile(
     r"(?i)\b(?:double[- ]check|re-?verify|re-?check) your "
     r"(?:work|answers?|output|response|solution|reasoning)\b"
@@ -316,6 +333,12 @@ def line_forms(line: str) -> list[str]:
         forms.append(f"{count} capital boosters on one line (boosters)")
     plain = EMPHASIS.sub("", prose)
     forms += [label for pattern, label in PROSE_FORMS if pattern.search(plain)]
+    forms += [
+        label
+        for pattern, label in BUDGET_FORMS
+        if (found := pattern.search(plain))
+        and not NEGATED.search(plain[: found.start()])
+    ]
     for sentence in SENTENCE_END.split(EMPHASIS.sub("", CODE_SPAN.sub("`span`", line))):
         if "`span`" not in sentence and (found := CHECK_WORK.search(sentence)):
             forms.append(f'"{found[0]}" with no named check (check your work)')
