@@ -105,7 +105,6 @@ def carried_look(
     keys = look_records.image_keys(
         task,
         "",
-        look.design_text(task, head),
         look.design_hash(task, head),
         digests,
         look_records.lacks_record(task, digests),

@@ -1,6 +1,6 @@
 # A look verdict stays while the pixels and the rules for its screen stay
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -38,15 +38,15 @@ Authority: Autonomous — the coordinator's brief gives full authority for desig
 
 ## Acceptance + steps
 
-- [ ] Logic: A prompt wording edit with no rule change leaves every key the same → `tests/test_look_decision_keys.py::test_a_prompt_wording_edit_with_no_rule_change_keeps_every_key`
-- [ ] Logic: A judged rule line edit changes every key → `tests/test_look_decision_keys.py::test_a_judged_rule_line_edit_changes_every_key`
-- [ ] Logic: A scope line that names no screen leaves every key the same → `tests/test_look_decision_keys.py::test_a_scope_line_that_names_no_screen_keeps_every_key`
-- [ ] Logic: A scope line that names one screen changes only the key of that screen → `tests/test_look_decision_keys.py::test_a_scope_line_that_names_one_screen_changes_only_its_key`
-- [ ] A plan scope edit that names no screen, or a prompt wording edit, keeps the clean verdict and starts no reviewer → `tests/test_look_carry.py::test_a_plan_wording_or_prompt_wording_edit_keeps_the_verdict_and_starts_no_reviewer`
-- [ ] The notice names the plan scope only when a scope line that names a screen changed → `tests/test_look_facts.py::test_a_changed_input_is_named_before_all_images_are_reviewed_again`
-- [ ] A judgement item on a picture that the change did not touch does not count, and an unchanged picture is not sent again → `tests/test_look_ends.py::test_a_judgement_item_on_a_picture_that_the_change_did_not_touch_does_not_count`, `tests/test_look_carry.py::test_an_unchanged_image_is_not_sent_to_the_reviewer_again`
-- [ ] A new judgement item in a later read of a picture is not counted → `tests/test_look_ends.py::test_a_new_judgement_item_in_a_closing_read_is_not_counted_and_the_read_is_clean`
-- [ ] Logic: A Decision line edit for one screen still changes only that key, and a scope line or rule change still stops a carry → `tests/test_look_decision_keys.py::test_a_decision_edit_for_one_screen_rereads_only_that_screen`, `tests/test_look_carry.py::test_a_look_record_does_not_carry_when_one_reviewer_input_changed`
+- [x] Logic: A prompt wording edit with no rule change leaves every key the same → `tests/test_look_decision_keys.py::test_a_prompt_wording_edit_with_no_rule_change_keeps_every_key`
+- [x] Logic: A judged rule line edit changes every key → `tests/test_look_decision_keys.py::test_a_judged_rule_line_edit_changes_every_key`
+- [x] Logic: A scope line that names no screen leaves every key the same → `tests/test_look_decision_keys.py::test_a_scope_line_that_names_no_screen_keeps_every_key`
+- [x] Logic: A scope line that names one screen changes only the key of that screen → `tests/test_look_decision_keys.py::test_a_scope_line_that_names_one_screen_changes_only_its_key`
+- [x] A plan scope edit that names no screen, or a prompt wording edit, keeps the clean verdict and starts no reviewer → `tests/test_look_carry.py::test_a_plan_wording_or_prompt_wording_edit_keeps_the_verdict_and_starts_no_reviewer`
+- [x] The notice names the plan scope only when a scope line that names a screen changed → `tests/test_look_facts.py::test_a_changed_input_is_named_before_all_images_are_reviewed_again`
+- [x] A judgement item on a picture that the change did not touch does not count, and an unchanged picture is not sent again → `tests/test_look_ends.py::test_a_judgement_item_on_a_picture_that_the_change_did_not_touch_does_not_count`, `tests/test_look_carry.py::test_an_unchanged_image_is_not_sent_to_the_reviewer_again`
+- [x] A new judgement item in a later read of a picture is not counted → `tests/test_look_ends.py::test_a_new_judgement_item_in_a_closing_read_is_not_counted_and_the_read_is_clean`
+- [x] Logic: A Decision line edit for one screen still changes only that key, and a scope line or rule change still stops a carry → `tests/test_look_decision_keys.py::test_a_decision_edit_for_one_screen_rereads_only_that_screen`, `tests/test_look_carry.py::test_a_look_record_does_not_carry_when_one_reviewer_input_changed`
 
 ## Baseline + execution
 
@@ -64,12 +64,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Focused pytest on the 58 test files that reach `image_keys`, `_for_route`, `carried_record`, `changed_input`, `review` or `look_command` (the `tests/test_look*.py` files, `tests/test_decision_lines.py`, `tests/test_delivered_*.py` and the other callers), plus `tests/test_updates.py::test_installed_hooks_pass_react_doctor_command_input_rule`: 1060 passed. Before the fix, 5 of the new or changed cases failed (prompt wording key, scope wording key, one-screen scope key, the carry with no reviewer, the `plan wording` notice case); the rule-line guard passed before and after. `ruff format --check` and `ruff check` on the gate paths: pass. `pyrefly@1.5.2` strict run: 0 diagnostics. Semgrep `performance.yaml` on `.hooks/look_records.py` and `.hooks/look.py`: 0 findings. `hot-paths` on both: 0 findings.
 E2E: N/A — Hard Eng commands with no user journey; the tests run the real `look` command on fixture repositories.
 Real service: N/A — the change calls no outside service; the tests use a fake reviewer program.
 AI calls: N/A — the change adds no AI call; it changes when the existing look reviewer runs.
-Retro: Pending
+Retro: (1) Escaped bug on main: the look key held the whole prompt, so plan or prompt wording reopened every picture (#1163) → `tests/test_look_carry.py::test_a_plan_wording_or_prompt_wording_edit_keeps_the_verdict_and_starts_no_reviewer`. (2) A test helper name that a grep for callers missed (`_decisions_for` in `tests/test_decision_lines.py`) surfaced only in the type check; the pyrefly run over `tests` caught it, so no new check is needed.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.

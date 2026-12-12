@@ -27,7 +27,7 @@ def keys(
     root: Path, decisions: list[str], digests: list[str], scope: str = "scope"
 ) -> list[str]:
     return look_records.image_keys(
-        root, scope, "design", "design-hash", digests, False, decisions
+        root, scope, "design-hash", digests, False, decisions
     )
 
 
