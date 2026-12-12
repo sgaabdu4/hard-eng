@@ -322,10 +322,14 @@ def test_an_install_lists_no_hooks_or_installed_skill_file(
     assert set(regular_files(root, listed_names(root))[1]) == every
 
 
-def unrecorded_project(installer: ModuleType, root: Path, code: str) -> Path:
+def unrecorded_project(
+    installer: ModuleType, root: Path, long_file: str | None = None
+) -> Path:
     init(root)
-    (root / code).parent.mkdir(parents=True, exist_ok=True)
-    (root / code).write_text("value = 1\n" * (1001 if "official" in code else 1))
+    (root / "calc.py").write_text("value = 1\n")
+    if long_file:
+        (root / long_file).parent.mkdir(parents=True)
+        (root / long_file).write_text("value = 1\n" * 1001)
     commit(root, "Add the code")
     installer.install(root)
     (root / ".hooks/hard-eng-source.json").unlink()
@@ -334,12 +338,17 @@ def unrecorded_project(installer: ModuleType, root: Path, code: str) -> Path:
     return root
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "docs/references/official/big.py",
+        ".agents/skills/deploy/references/official/tools/big.py",
+    ],
+)
 def test_a_project_file_in_a_folder_named_official_keeps_its_checks(
-    installer: ModuleType, tmp_path: Path
+    installer: ModuleType, tmp_path: Path, code: str
 ) -> None:
-    root = unrecorded_project(
-        installer, tmp_path / "project", "docs/references/official/big.py"
-    )
+    root = unrecorded_project(installer, tmp_path / "project", code)
 
     with pytest.raises(ValueError, match="HE-FILE-LENGTH"):
         load_groups(root, starting=True)
@@ -348,7 +357,7 @@ def test_a_project_file_in_a_folder_named_official_keeps_its_checks(
 def test_a_config_load_with_no_install_record_walks_no_official_copy(
     installer: ModuleType, tmp_path: Path
 ) -> None:
-    root = unrecorded_project(installer, tmp_path / "project", "calc.py")
+    root = unrecorded_project(installer, tmp_path / "project")
     load = partial(load_groups, root, starting=True)
     before = count_hook_calls(load)
     copy = root / ".agents/skills/e2e/references/official/demo"
