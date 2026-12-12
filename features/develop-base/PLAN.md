@@ -27,7 +27,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.agents/skills/he/references/integrations.md` (Hosting bullets); `.hooks/release_deploys.py` (new: the release-branch reader); `.hooks/whole_project.py` (`workflow_kinds`); `.hooks/debt.py` (`NEVER_RULES`); `.hooks/update_runner.py` (`update_base`, unchanged); `tests/agent_checks.py` (`judge_hosted_plan`).
-Same cause: the trello-only condition sits on three Hosting lines of `integrations.md` (the deploy, release-flow and production-run lines); all three change together.
+Same cause: the trello-only condition sits on three Hosting lines of `integrations.md` (the deploy, release-flow and production-run lines); all three change together. Two plan edits in this build broke the plan's own form and only the Stop hook caught them (a not-applicable mark with no reason; a dropped `E2E:` line in c251ad827); the shared cause is a plan edit with no plan check after it, so each plan edit here is followed by `check --quick --plan-stage Ready` before the commit.
 Single source: check 1 and check 2 share the job reader in `release_deploys.py`. `env_config.deploy_environments` (the #1192 hotfix, on `main`) reads job environments too; this branch does not hold it, so the branch that holds both after the join of `main` into `develop` merges them (AGENTS.md: merge copies in changed code). Both read by indent, as the CI gate job has no YAML library; the reader copies how PyYAML reads a file, so `AGENTS.override.md` asks for a comparison on real inputs.
 
 ## Decisions + authorization
@@ -96,6 +96,7 @@ Review declined: .agents/skills/he/references/integrations.md:33 .agents/skills/
 Review declined: .hooks/forge.py:492 a GitLab job variable can shadow `CI_DEFAULT_BRANCH` :: a project that overrides GitLab's own variable in the check job is a coincidence that normal work does not produce
 Review declined: .hooks/release_deploys.py:155 .hooks/release_deploys.py:178 `||` between a branch test and an event test, and a `$CI_PIPELINE_SOURCE == "push"` pipeline rule, are not read :: both are misses, not false findings; a condition the reader cannot follow passes by design, and the common forms (`event_name == 'push'`, `!= 'pull_request'`, branch tests) are read
 Review declined: .hooks/release_deploys.py:325 a GitLab child that sets only `environment.url` loses the inherited `environment.name` :: a miss for a rare form, not a false finding; the reader merges whole keys as `extends` does for every other keyE2E: N/A — full check text.
+E2E: N/A — full check text.
 Real service: N/A — the check reads local files.
 AI calls: N/A — no AI or paid-media call.
 Retro: Pending — the build runs it
