@@ -193,7 +193,9 @@ def tracker_row(result: Result) -> dict[str, object]:
 def listed(row: dict[str, object]) -> list[dict[str, object]]:
     issues = row["issues"]
     assert isinstance(issues, list)
-    return [issue for issue in issues if isinstance(issue, dict)]
+    kept = [issue for issue in issues if isinstance(issue, dict)]
+    assert len(kept) == len(issues)
+    return kept
 
 
 REGRESSED = {
