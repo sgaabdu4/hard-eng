@@ -216,12 +216,12 @@ def test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests(
         runner.run_gate(group, check, 120, threading.Lock(), [group], "HEAD") is False
     )
     assert zones.read_text().split() == ["+1400"]
+    assert "zone_rerun" not in sys.modules
     zones.unlink()
     (tmp_path / "tests/test_new.py").unlink()
     (tmp_path / "lib.py").write_text("value = 2\n")
     assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is False
     assert zones.read_text().split() == ["+1400"]
-    assert "zone_rerun" not in sys.modules
     loaded = subprocess.run(
         [
             sys.executable,
@@ -346,8 +346,7 @@ def test_the_second_zone_run_narrows_each_runner_or_says_it_skips(
     }
     group: Group = {"path": ".", "checks": [wrapper]}
     monkeypatch.setitem(KEPT, "references", {("freshness base",): (tmp_path, "HEAD")})
-    done = subprocess.CompletedProcess([], 0)
-    rerun_behind_utc(tmp_path, group, wrapper, ["npm", "test"], (60, done, None))
+    rerun_behind_utc(tmp_path, group, wrapper, ["npm", "test"], 60)
     assert (
         "ZONE-RERUN skipped for ./tests: the runner of this gate cannot take the changed test files safely"
         in capsys.readouterr().out
