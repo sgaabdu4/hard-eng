@@ -83,11 +83,21 @@ def test_a_failed_ui_evidence_step_is_listed_beside_rule_findings(
     assert "UI evidence: capture the changed screen" in shown
 
 
+@pytest.mark.parametrize(
+    ("source", "beside"),
+    [
+        ("value = 1\n", "UI evidence: capture the changed screen"),
+        ("value = 1  # TODO old\n", "old.py:1 holds a TODO marker"),
+    ],
+    ids=["ui-evidence", "whole-project-finding"],
+)
 def test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_step(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    source: str,
+    beside: str,
 ) -> None:
     import comments
 
@@ -95,11 +105,11 @@ def test_a_text_wall_refusal_waits_for_the_gates_beside_a_failed_ui_evidence_ste
         raise ValueError("old.py:1 holds a text wall")
 
     monkeypatch.setattr(comments, "text_walls_check", wall)
-    (tmp_path / "old.py").write_text("value = 1\n")
+    (tmp_path / "old.py").write_text(source)
     assert failed_ui_evidence(runner, tmp_path, monkeypatch, "pass") == 1
     shown = capfd.readouterr().err
     assert "old.py:1 holds a text wall" in shown
-    assert "UI evidence: capture the changed screen" in shown
+    assert beside in shown
 
 
 def test_an_instruction_refusal_and_a_text_wall_refusal_are_both_listed(
@@ -126,25 +136,6 @@ def test_an_instruction_refusal_and_a_text_wall_refusal_are_both_listed(
     assert failed_ui_evidence(runner, tmp_path, monkeypatch, "pass") == 1
     shown = capfd.readouterr().err
     assert "AGENTS.md:1 asks for steps" in shown
-    assert "old.py:1 holds a text wall" in shown
-
-
-def test_a_whole_project_finding_and_a_text_wall_refusal_are_both_listed(
-    runner: ModuleType,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    import comments
-
-    def wall(*_arguments: object) -> None:
-        raise ValueError("old.py:1 holds a text wall")
-
-    monkeypatch.setattr(comments, "text_walls_check", wall)
-    (tmp_path / "old.py").write_text("value = 1  # TODO old\n")
-    assert failed_ui_evidence(runner, tmp_path, monkeypatch, "pass") == 1
-    shown = capfd.readouterr().err
-    assert "old.py:1 holds a TODO marker" in shown
     assert "old.py:1 holds a text wall" in shown
 
 
