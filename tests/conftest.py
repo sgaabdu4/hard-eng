@@ -130,6 +130,10 @@ def run_tool_folder() -> Path:
 
 
 RUN_TOOL_FOLDER = run_tool_folder()
+os.environ.setdefault(
+    "BUN_INSTALL_CACHE_DIR",
+    str(Path(tempfile.gettempdir()) / "hard-eng-test-downloads"),
+)
 
 
 def session_tool_folder() -> Path:
