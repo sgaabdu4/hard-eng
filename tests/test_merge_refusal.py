@@ -287,6 +287,10 @@ def test_turning_auto_merge_off_passes_with_no_ship_record(
         "gh pr merge 12 --disable-auto --auto",
         "gh pr merge 12 --disable-auto --admin",
         "gh pr merge 12 13 --disable-auto",
+        "gh pr merge --disable-auto 12",
+        "gh pr merge [-]* --disable-auto",
+        "gh pr merge */pull/12 --disable-auto",
+        "gh pr merge feature-branch --disable-auto",
         "gh pr merge 12 --disable-auto && gh pr merge 12 --rebase",
     ],
 )
