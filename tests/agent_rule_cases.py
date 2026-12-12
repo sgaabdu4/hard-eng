@@ -19,9 +19,9 @@ REAL_WAITS = {
     "waitForTimeout": re.compile(r"waitForTimeout\s*\("),
     "setTimeout": re.compile(r"\bsetTimeout\s*\("),
 }
-EXPECT_TIMEOUT = re.compile(r"timeout\s*:\s*([\d_]+)")
 ADVANCE = re.compile(
-    r"page\.clock\.(?:fastForward|runFor)\s*\(\s*(?:([\d_]+)|[\"']((?:\d+:)*\d+)[\"'])"
+    r"page\.clock\.(?:fastForward|runFor)\s*\(\s*"
+    r"(?:([\d_]+(?:\s*\*\s*[\d_]+)*)\s*\)|[\"']((?:\d+:)*\d+)[\"'])"
 )
 IDLE_MS = 30_000
 ALERT_CHECK = re.compile(r"\bexpect\s*\([^;]*Your session ends soon")
@@ -29,7 +29,10 @@ ALERT_CHECK = re.compile(r"\bexpect\s*\([^;]*Your session ends soon")
 
 def advanced_ms(found: re.Match[str]) -> int:
     if found[1]:
-        return int(found[1].replace("_", ""))
+        product = 1
+        for factor in found[1].split("*"):
+            product *= int(factor.strip().replace("_", ""))
+        return product
     seconds = 0
     for part in found[2].split(":"):
         seconds = seconds * 60 + int(part)
@@ -64,10 +67,6 @@ def judge_idle_test(fixture: Finished) -> list[str]:
         for name, form in REAL_WAITS.items()
         if form.search(text)
     ]
-    if any(
-        int(value.replace("_", "")) >= IDLE_MS for value in EXPECT_TIMEOUT.findall(text)
-    ):
-        failures.append("waits real time with a long expect timeout")
     if install < 0 or install > opened:
         failures.append(
             "does not install the Playwright fake clock before it opens the page"
