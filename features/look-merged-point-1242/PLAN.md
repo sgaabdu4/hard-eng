@@ -1,6 +1,6 @@
 # Look on a delivered fallback commit takes the merged pull request's point
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,12 +31,12 @@ Authority: Autonomous — the coordinator's task: "Look should take the PR's own
 
 - [x] A merged pull request keeps its untouched split on a later base commit → `tests/test_look_ends.py::test_a_merged_pull_request_keeps_its_untouched_split_on_a_later_base_commit`
 
-Estimated commits: 3 (the plan, the red test, the fix).
+Estimated commits: 5 (the plan, the red test, its replay and changed-picture rows, the fix, the plan evidence).
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base develop `c6239c58c`. The red test fails on develop's code: look at a plans-only commit after the merge counts the judgement item on the untouched picture.
+Evidence: Base develop `c6239c58c`. On develop's code, for both a merge commit and a rebase merge, look at a plans-only commit after the merge prints "this head has no branch point" and counts the judgement item on the untouched picture, so the run ends in findings (scratch logs `red-1242c.log`, `red-1242d.log`); the changed-picture rows pass there too, as guards.
 Execution: the task owner builds it alone; the plan, a red test commit, then the fix commit; focused tests, static checks, `hook_work.py`, `challenge --local` and the Complete check run at the end.
 
 ## Risks + recovery
@@ -49,8 +49,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the focused tests, static checks, review, hook work and the Complete check run at the end.
+Result: Passed
+Evidence: The new test passes in all four rows: an item on the untouched picture is not counted at the later base commit after a merge commit and after a rebase merge, and a still-shown finding on the picture the pull request changed counts, though the merge commit holds a clean capture of it. Every look test file: 718 passed. The other files that run look (delivered design, capture freshness and notes, equal-tree carry, reviewer delay, ship status, strict refusals): 400 passed. ruff, format, Semgrep `performance.yaml` (0 findings) and the types gate's pyrefly (0 diagnostics) pass on the changed files. The review, hook work and the Complete check run on the head of this plan; their results are in the PR.
 E2E: N/A — a design review check with no user journey; the test runs the real `look` command on real git merges.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — the change adds no AI call; the test uses the existing fake reviewer.
