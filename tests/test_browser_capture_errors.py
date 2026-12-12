@@ -80,11 +80,17 @@ def test_a_failed_capture_of_a_running_local_server_keeps_its_own_error(
     assert capsys.readouterr().err == "Hard Eng: the page did not load\n"
 
 
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [("https://example.com/", "far"), ("http://app.localhost:3000/", "sub")],
+)
 def test_a_failed_capture_of_a_page_that_is_not_on_this_machine_is_not_probed(
     tmp_path: Path,
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    url: str,
+    name: str,
 ) -> None:
     probed: list[object] = []
 
@@ -93,26 +99,7 @@ def test_a_failed_capture_of_a_page_that_is_not_on_this_machine_is_not_probed(
 
     monkeypatch.setattr(socket, "create_connection", probe)
     stub_capture(browser, monkeypatch, failing)
-    code = capture_code(browser, tmp_path, "https://example.com/", "far")
-    assert code == 1
-    assert probed == []
-    assert capsys.readouterr().err == "Hard Eng: the page did not load\n"
-
-
-def test_a_failed_capture_of_a_localhost_subdomain_is_not_probed(
-    tmp_path: Path,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    probed: list[object] = []
-
-    def probe(*args: object, **_: object) -> None:
-        probed.append(args)
-
-    monkeypatch.setattr(socket, "create_connection", probe)
-    stub_capture(browser, monkeypatch, failing)
-    code = capture_code(browser, tmp_path, "http://app.localhost:3000/", "sub")
+    code = capture_code(browser, tmp_path, url, name)
     assert code == 1
     assert probed == []
     assert capsys.readouterr().err == "Hard Eng: the page did not load\n"
