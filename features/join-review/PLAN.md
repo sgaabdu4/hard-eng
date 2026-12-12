@@ -16,7 +16,7 @@ Deliverables: None
 - Issue #1206 problem, a join of main into develop cannot be pushed when its fresh review gives findings: In scope — A clean join of a big main change into develop, with a merge commit or as a fast-forward, passes the push guard with no review; before the fix the guard refuses it with "has no independent review"
 - Issue #1206 suggestion, no new review when every non-merge commit is on main and the merge tree equals git's own merge: In scope — A join with an edited merge commit, an own commit or a hand-resolved conflict is still refused with no review
 - Coordinator's message, every place that asks for a review of a join agrees: In scope — `ship --stage ready` and `ship --stage merge` need no review for a clean join and still need one for each refused case, as the push guard does
-- Coordinator's message, the 9 review findings on the hotfix code that blocked the join: Later — coordinator — Authority: "The 9 findings go to your follow-up plan later, not this task." (coordinator's message, 2026-12-12); in the follow-up plan `features/sentry-hosted-sources/PLAN.md`, after this fix lets the join merge
+- Coordinator's message, the 9 review findings on the hotfix code that blocked the join: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the coordinator's message of 12 Dec sends them to the follow-up plan `features/sentry-hosted-sources/PLAN.md`, after this fix lets the join merge
 
 ## Repository context
 
