@@ -11,6 +11,7 @@ def differs(root: Path, name: str) -> ValueError:
     """The refusal of an update over an installed file the project changed: the base it was built from, the last project commit that changed the file and the step that restores it."""
     from debt_change import marked_branch
     from gate_config import SOURCE_FILE
+    from update_pr import generated_commits
     from update_runner import REPAIR_SUBJECT
 
     try:
@@ -18,24 +19,23 @@ def differs(root: Path, name: str) -> ValueError:
     except (OSError, ValueError, subprocess.SubprocessError):
         base = "the base branch"
     text = f"{name} already differs; ask before replacing it. The update is built from {base}"
-    listing = ["log", "-1", "--full-diff", "--no-renames", "--name-status"]
+    listing = ["log", "--full-diff", "--no-renames", "--name-only"]
     done = subprocess.run(
-        ["git", *listing, "--format=%h%x1f%s", "HEAD", "--", name],
+        ["git", *listing, "--format=%x01%h%x1f%s", "HEAD", "--", name],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    lines = done.stdout.splitlines()
-    short, _, subject = (lines[:1] or [""])[0].partition("\x1f")
-    status = {path: code for code, _, path in (line.partition("\t") for line in lines)}
-    if short and SOURCE_FILE not in status and subject != REPAIR_SUBJECT:
-        step = (
-            f"git rm {name}"
-            if status.get(name) == "A"
-            else f"git checkout {short}^ -- {name}"
-        )
-        text += f"; its commit {short} changed it last. Restore the file through a PR on {base}: `{step}`"
+    commits = generated_commits(done.stdout.splitlines())
+    hard_eng = [
+        short
+        for short, subject, files in commits
+        if SOURCE_FILE in files or subject == REPAIR_SUBJECT
+    ]
+    if commits and commits[0][0] not in hard_eng:
+        step = f"git checkout {hard_eng[0]} -- {name}" if hard_eng else f"git rm {name}"
+        text += f"; its commit {commits[0][0]} changed it last. Restore the file through a PR on {base}: `{step}`"
     return ValueError(
         f"{text}. To change a Hard Eng file, report the fault to Hard Eng instead of editing the installed file."
     )
