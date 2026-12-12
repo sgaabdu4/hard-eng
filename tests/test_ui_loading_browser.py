@@ -172,6 +172,15 @@ def test_page_before_its_code_shows_the_frame(
             " '<p style=\"font-size:10px\">Rows arrive soon</p>'); " + FILL,
             [("text-size", "Rows arrive soon")],
         ),
+        (
+            "document.getElementById('rows').insertAdjacentHTML('beforeend',"
+            " '<p style=\"font-size:10px\">Rows arrive soon</p>'); "
+            + FILL.replace(
+                "then((rows) => {",
+                "then((rows) => { history.replaceState(null, '', '/plots/all');",
+            ),
+            [("text-size", "Rows arrive soon")],
+        ),
         (FILL, []),
         (
             FILL.replace(
@@ -186,6 +195,7 @@ def test_page_before_its_code_shows_the_frame(
         "header-grows-on-data",
         "action-appears-in-header-row",
         "fault-only-while-loading",
+        "path-changes-after-data",
         "steady-frame",
         "card-headers-arrive-with-data",
     ],
@@ -346,6 +356,94 @@ def test_empty_and_error_states_pass_the_same_measure_rules(
     assert record.get("states_not_reached", []) == (
         ["error"] if "signin" in script else []
     )
+
+
+SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
+KEEP_SIGN_IN = (
+    "if (!localStorage.getItem('seen')) { localStorage.setItem('seen', '1');"
+    " localStorage.setItem('token', 'garden'); }"
+)
+
+
+@pytest.mark.parametrize(
+    ("script", "loading", "states", "missed"),
+    [
+        (
+            "document.getElementById('rows').insertAdjacentHTML('beforeend', '"
+            + SMALL.format("Rows arrive soon")
+            + "'); "
+            + state_script(
+                FETCH_ROWS,
+                "data",
+                SMALL.format("No plots yet"),
+                SIGN_IN_PAGE.replace(
+                    "location.href.replace(",
+                    "location.href.replace('127.0.0.1', 'localhost').replace(",
+                ),
+            ),
+            [("text-size", "Rows arrive soon")],
+            [("empty", "text-size", "No plots yet")],
+            {width: ["error"] for width in (390, 768, 1280)},
+        ),
+        (
+            KEEP_SIGN_IN
+            + "if (!localStorage.getItem('token')) { "
+            + SIGN_IN_PAGE
+            + " } else { "
+            + state_script(
+                FETCH_ROWS,
+                "data",
+                NOTICE.format("No plots yet"),
+                "localStorage.removeItem('token'); "
+                + SHOW
+                + f"'{NOTICE.format('Plots failed to load')}';",
+            )
+            + " }",
+            [],
+            [],
+            {390: ["empty"], 768: ["error", "empty"], 1280: ["error", "empty"]},
+        ),
+        (
+            LIST_PAGE.replace("EMPTY", SMALL.format("No plots yet"))
+            + "const kept = localStorage.getItem('rows'); if (kept) show(JSON.parse(kept));"
+            " fetch('/rows.json').then((reply) => reply.json()).then((data) => {"
+            " localStorage.setItem('rows', JSON.stringify(data)); show(data); }, () => {});",
+            [],
+            [("empty", "text-size", "No plots yet")],
+            {width: [] for width in (390, 768, 1280)},
+        ),
+    ],
+    ids=["error-moves-to-another-origin", "error-signs-out", "app-keeps-its-list"],
+)
+def test_state_opens_leave_the_held_and_loaded_pages_alone(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    script: str,
+    loading: list[tuple[str, str]],
+    states: list[tuple[str, str, str]],
+    missed: dict[int, list[str]],
+) -> None:
+    write_site(tmp_path, HEADER + MAIN.replace("BODY", BONES), script)
+    (tmp_path / "pages/signin.html").write_text(
+        page(f"<main><h1>Sign in</h1>{SMALL.format('Use your garden account')}</main>")
+    )
+    found = capture_findings(tmp_path, site, browser)
+    records = {
+        width: json.loads(
+            (tmp_path / f".hard-eng/browser/plots-{width}.json").read_text()
+        )
+        for width in browser.WIDTHS
+    }
+    assert {width: new_items(items) for width, items in found.items()} == {
+        width: loading for width in browser.WIDTHS
+    }
+    assert {width: state_items(items) for width, items in found.items()} == {
+        width: states for width in browser.WIDTHS
+    }
+    assert {
+        width: record.get("states_not_reached", []) for width, record in records.items()
+    } == missed
 
 
 def test_a_script_file_that_ran_past_the_block_stops_the_capture(
