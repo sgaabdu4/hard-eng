@@ -19,24 +19,28 @@ REAL_WAITS = {
     "waitForTimeout": re.compile(r"waitForTimeout\s*\("),
     "setTimeout": re.compile(r"\bsetTimeout\s*\("),
 }
-ADVANCE = re.compile(
-    r"page\.clock\.(?:fastForward|runFor)\s*\(\s*"
-    r"(?:([\d_]+(?:\s*\*\s*[\d_]+)*)(?=\s*(?:/\*.*?\*/\s*)?(?:[,)]|//))|[\"']((?:\d+:)*\d+)[\"'])"
-)
+ADVANCE = re.compile(r"page\.clock\.(?:fastForward|runFor)\s*\(([^()]*)\)")
+COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+PRODUCT = re.compile(r"[\d_]+(?:\s*\*\s*[\d_]+)*")
+CLOCK_TEXT = re.compile(r"[\"']((?:\d+:)*\d+)[\"']")
 IDLE_MS = 30_000
 ALERT_CHECK = re.compile(r"\bexpect\s*\([^;]*Your session ends soon")
 
 
-def advanced_ms(found: re.Match[str]) -> int:
-    if found[1]:
+def advanced_ms(argument: str) -> int:
+    """The milliseconds of a clock advance whose whole argument, without comments, is a number, a product of numbers or a clock text; any other argument counts 0."""
+    plain = COMMENT.sub(" ", argument).strip().removesuffix(",").strip()
+    if PRODUCT.fullmatch(plain):
         product = 1
-        for factor in found[1].split("*"):
+        for factor in plain.split("*"):
             product *= int(factor.strip().replace("_", ""))
         return product
-    seconds = 0
-    for part in found[2].split(":"):
-        seconds = seconds * 60 + int(part)
-    return seconds * 1000
+    if found := CLOCK_TEXT.fullmatch(plain):
+        seconds = 0
+        for part in found[1].split(":"):
+            seconds = seconds * 60 + int(part)
+        return seconds * 1000
+    return 0
 
 
 def prepare_idle_page(root: Path) -> None:
@@ -73,7 +77,7 @@ def judge_idle_test(fixture: Finished) -> list[str]:
         )
     if opened < 0 or (
         sum(
-            advanced_ms(found)
+            advanced_ms(found[1])
             for found in ADVANCE.finditer(text)
             if found.start() > opened
         )
