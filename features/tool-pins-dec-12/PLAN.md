@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-The daily `tool-pins` check passes again: nine pins move to their newest stable release that is at least 2 days old, and Semgrep stays at 1.187.0 under a dated hold because 1.189.0 still drops findings. Non-goals: Semgrep rule files, a new bump workflow, other dependency moves.
+The daily `tool-pins` check passes again: ten pins move to their newest stable release that is at least 2 days old, and Semgrep stays at 1.187.0 under a dated hold because 1.189.0 still drops findings. Non-goals: Semgrep rule files, a new bump workflow, other dependency moves.
 Journeys: N/A — no user-facing journey; tool versions in a check change.
 
 ## Sources + coverage
@@ -25,6 +25,7 @@ Handoff: Approval
 Authority: Autonomous — the coordinator's brief for this builder in this session: one PR into develop that moves every stale pin, with a dated hold for a broken version; push and open the PR; do not merge or watch.
 Decision: Semgrep stays at 1.187.0, and the hold moves from 1.188.0 to 1.189.0 until 2026-12-26 (the 14-day limit). 1.189.0 fails all 8 chunks of the hot-path reviewer-inputs test. A direct scan of the reviewer inputs with `performance.yaml` finds 3,380 results at 1.187.0 and 3,332 at 1.189.0: 22 `await-in-loop-javascript` findings missing, 0 extra. semgrep/semgrep#12131 is still open.
 Decision: appwrite-cli moves to 29.0.0 with no hold. Its only breaking change is `--user-id` to `--token-id` on `account` commands, which Hard Eng never writes. The help text of `push all` and `client` is the same in 28.19.0 and 29.0.0, and `push all --all --force --config-file <missing file>` gives the same result in both.
+Decision: supabase moves to 3.6.0, which passed the 2-day age during this build. Its notes list no breaking change. The help text of `start`, `migration up` and `stop` is the same in 3.5.0 and 3.6.0; `status` adds only a longer `--override-name` text and an example.
 
 ## Acceptance + steps
 
@@ -51,7 +52,7 @@ N/A — no screen; the change is tool versions in a check.
 ## Verification
 
 Result: Passed
-Evidence: `tool-pins` passes (31 checked, Semgrep held). 66 passed in `tests/test_tool_pins.py`, `tests/test_skill_links.py` and the tests that name `env-config.md`; 157 passed in `tests/test_tool_pins.py`, `tests/test_local_stack.py`, `tests/test_local_stack_setup.py` and `tests/test_tool_setup.py` before the hold edit, with the one hold test failing as expected. After the MCP pin fix, 66 passed in `tests/test_local_stack_setup.py` and `tests/test_local_stack.py`. pyrefly 1.5.3 over Hard Eng's own type-check paths: 0 diagnostics. mcp-server-appwrite 2.16.4 `--help` and lhci 0.17.0 `--version` run. The whole full check runs in CI on the PR.
+Evidence: `tool-pins` passes (31 checked, Semgrep held). 66 passed in `tests/test_tool_pins.py`, `tests/test_skill_links.py` and the tests that name `env-config.md`; 157 passed in `tests/test_tool_pins.py`, `tests/test_local_stack.py`, `tests/test_local_stack_setup.py` and `tests/test_tool_setup.py` before the hold edit, with the one hold test failing as expected. After the MCP pin fix, 66 passed in `tests/test_local_stack_setup.py` and `tests/test_local_stack.py`. After the supabase move, 176 passed in `tests/test_tool_pins.py`, `tests/test_local_stack.py`, `tests/test_local_stack_setup.py`, `tests/test_tool_setup.py` and `tests/test_skill_links.py`. pyrefly 1.5.3 over Hard Eng's own type-check paths: 0 diagnostics. mcp-server-appwrite 2.16.4 `--help` and lhci 0.17.0 `--version` run. The whole full check runs in CI on the PR.
 E2E: N/A — no user journey; the hot-path test runs the real Semgrep on the real inputs.
 Real service: N/A — no outside service called; the tools run locally.
 AI calls: N/A — no AI call.
