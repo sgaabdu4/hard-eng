@@ -37,7 +37,6 @@ from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
 from react_report import incomplete_reason
 from scan_findings import (
-    changed_first,
     dart_performance_findings,
     decimate_findings,
     deno_audit_findings,
@@ -814,14 +813,10 @@ def print_findings(scanner: str, gate: Gate, path: Path, directory: Path) -> lis
         return []
     read = FINDING_READERS[scanner]
     lines = fallow_findings(path, directory) if read is fallow_findings else read(path)
-    split = changed_first(lines, directory)
-    own, rest = split or ([], lines)
-    for line in [*own, *rest]:
+    from debt_rules import ordered_findings
+
+    for line in ordered_findings(lines, directory):
         print(f"{gate['name']}: {line}")
-    if split:
-        print(
-            f"{gate['name']}: on lines this change adds: {len(own)}; elsewhere: {len(rest)}"
-        )
     return lines
 
 
