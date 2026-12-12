@@ -206,9 +206,9 @@ def test_the_second_round_with_findings_asks_whether_the_part_is_needed(
     first_review(branch, tmp_path, monkeypatch)
     next_round(branch, tmp_path, 3, "VERDICT: clean")
     assert "review rounds with findings" not in capsys.readouterr().out
-    next_round(
-        branch, tmp_path, 4, "src/a.py:1 the fix's new value is wrong\n" + FINDING
-    )
+    on_fix_line = "src/a.py:1 the fix's new value is wrong\nVERDICT: findings"
+    next_round(branch, tmp_path, 4, on_fix_line)
+    assert record_of(branch)["outcome"] == "findings"
     second = capsys.readouterr().out
     assert "This change has had 2 review rounds with findings" in second
     assert "does the intended outcome need the part" in second
