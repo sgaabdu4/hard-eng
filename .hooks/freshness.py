@@ -35,7 +35,6 @@ type Waiting = Callable[[datetime], Callable[[str], bool]]
 _FETCH_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, threading.Event] = {}
 CLI_TOKEN: list[str] = []
-TOKEN_HINT = "set a read-only GitHub token in the CI variable GITHUB_TOKEN: without one, GitHub allows 60 calls an hour for each address"
 
 
 def judged_moment() -> datetime | None:
@@ -127,6 +126,8 @@ def token_hint(url: str, error: Exception) -> Exception:
         and url.startswith("https://api.github.com/")
         and not github_token()
     ):
+        from gitlab_ci import TOKEN_HINT
+
         return OSError(f"{error}; {TOKEN_HINT}")
     return error
 

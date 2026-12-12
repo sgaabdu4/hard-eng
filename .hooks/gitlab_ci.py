@@ -30,10 +30,12 @@ GITLAB_GLOBAL_KEYS = frozenset(
     )
 )
 SAFE_FALSE = {False, "false", "False"}
-RETAINED_JOB = "Existing GitLab CI retained: integrate missing Hard Eng checks into .gitlab-ci.yml and require those results in shipping.checks; do not add a duplicate pipeline."
-KEPT_JOB = f"Existing GitLab CI kept: {GITLAB_CI_FILE} runs Hard Eng but has no Hard Eng managed marker, so setup leaves it as it is and later Hard Eng fixes to the job do not reach it; copy later changes of the generated job into it by hand."
-TOOL_CACHE = "    - key:\n        files:\n          - .hooks/tool_setup.py\n        prefix: {job}\n      paths:\n        - .git/hard-eng/tools\n      when: always\n"
+OWN_CI = "Existing GitLab CI retained: integrate missing Hard Eng checks into .gitlab-ci.yml and require those results in shipping.checks; do not add a duplicate pipeline."
+KEPT_CI = f"Existing GitLab CI kept: {GITLAB_CI_FILE} runs Hard Eng but has no Hard Eng managed marker, so setup leaves it as it is and later Hard Eng fixes to the job do not reach it; copy later changes of the generated job into it by hand."
+TOOL_CACHE = "{head}    - key:\n        files:\n          - .hooks/tool_setup.py\n        prefix: {job}\n      paths:\n        - .git/hard-eng/tools\n      when: always\n"
 GATE_RECORD = "  cache:\n    - key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n      fallback_keys:\n        - hard-eng-gates-$CI_DEFAULT_BRANCH\n      paths:\n        - .git/hard-eng/gate-cache\n      when: always\n"
+CHECK_CACHES = GATE_RECORD + TOOL_CACHE.format(head="", job="hard-eng")
+TOKEN_HINT = "set a read-only GitHub token in the CI variable GITHUB_TOKEN: without one, GitHub allows 60 calls an hour for each address"
 ZERO_SHA = "0" * 40
 FIX = (
     "the Hard Eng GitLab CI job must be blocking and run on every merge request; "
@@ -213,8 +215,7 @@ def render_gitlab_ci(
             "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
             "  interruptible: true\n"
             + _script_block("", default_tools, extra_tools)
-            + GATE_RECORD
-            + TOOL_CACHE.format(job="hard-eng")
+            + CHECK_CACHES
             + fallow
             + "\n"
         )
@@ -224,8 +225,7 @@ def render_gitlab_ci(
         "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
         "  interruptible: true\n"
         + _script_block("rest", default_tools, extra_tools)
-        + GATE_RECORD
-        + TOOL_CACHE.format(job="hard-eng-checks")
+        + CHECK_CACHES
         + fallow
         + "\n"
     )
@@ -235,8 +235,7 @@ def render_gitlab_ci(
         "  interruptible: true\n"
         f"  parallel: {shards}\n"
         + _script_block('"$CI_NODE_INDEX"', default_tools, extra_tools)
-        + "  cache:\n"
-        + TOOL_CACHE.format(job="hard-eng-tests")
+        + TOOL_CACHE.format(head="  cache:\n", job="hard-eng-tests")
         + "  artifacts:\n"
         "    when: always\n"
         "    expire_in: 1 day\n"
@@ -272,8 +271,7 @@ def configure_gitlab_ci(
     target = root / GITLAB_CI_FILE
     existing = target.read_text() if target.is_file() else None
     if existing is not None and not existing.startswith(GITLAB_MANAGED_MARKER):
-        runs = ".hooks/hard-eng.py" in existing
-        print(KEPT_JOB if runs else RETAINED_JOB, file=sys.stderr)
+        print(KEPT_CI if ".hooks/hard-eng.py" in existing else OWN_CI, file=sys.stderr)
         return
     policy = load_policy(root, required=False)
     if policy is None:
@@ -292,8 +290,6 @@ def configure_gitlab_ci(
         root, config, changes, _runner_block(config), policy["ci_seconds"]
     )
     if rendered != existing:
-        from freshness import TOKEN_HINT
-
         changes[GITLAB_CI_FILE] = rendered
         print(f"GitLab CI: {TOKEN_HINT}.", file=sys.stderr)
 
