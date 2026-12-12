@@ -739,6 +739,17 @@ def ship_problem(
     from ship_evidence import UI_APPEARANCE_UNCHANGED
 
     changes, visible = visible_changes(root, files, patterns)
+    if not videos:
+        from ui_drag import motion_files
+
+        if moving := motion_files(
+            (change.path, change.patch) for change in changes if change.path in visible
+        ):
+            return (
+                f"{', '.join(moving)} add a drag, swipe or animation, and stills cannot show it; "
+                "add a `Before:` and `After:` pair whose After is a video of it moving "
+                "(the test runner's video of the journey, on the deployed test site)"
+            )
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
         return problem

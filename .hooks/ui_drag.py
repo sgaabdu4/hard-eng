@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 from plans import _is_test as is_test_path
@@ -47,6 +48,13 @@ FIELD_STEP = (
     "a text field inside a draggable item makes a long item that is hard to drag. "
     "Keep the item compact: open its details in a panel or dialog from a small button"
 )
+MOTION = re.compile(
+    r"@keyframes|\banimation(?:-name)?\s*:|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
+    r"|\.animate\(|startViewTransition|view-transition-name|<motion\.|AnimatePresence|\buseSpring\("
+    r"|(?i:swipe)|\bAnimationController\(|\bAnimated[A-Z]\w*\(|\bHero\(|\bDismissible\(|\bPageView\b"
+    r"|\bwithAnimation\b|\.animation\(|\bDragGesture\b|matchedGeometryEffect"
+)
+DRAG_MOTION = (MOVE_HANDLER, FLUTTER_DRAG, FLUTTER_ITEM, WEB_ITEM, HOOK_ITEM)
 WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 LIST_WORDS = frozenset(
     (
@@ -246,6 +254,26 @@ def _field_findings(name: str, numbers: set[int], text: str) -> list[str]:
 
 def _flutter_reorder(text: str) -> bool:
     return ".removeAt(" in text and ".insert(" in text and "Reorderable" not in text
+
+
+def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
+    """The files whose patch adds a drag, swipe or animation line, tests and comments left out."""
+    moving = []
+    for name, patch in changes:
+        if patch is None or is_test_path(PurePosixPath(name)):
+            continue
+        added = (
+            line[1:]
+            for line in patch.splitlines()
+            if line.startswith("+") and not line.startswith("+++")
+        )
+        if any(
+            not COMMENT_LINE.match(line)
+            and any(pattern.search(line) for pattern in (MOTION, *DRAG_MOTION))
+            for line in added
+        ):
+            moving.append(name)
+    return moving
 
 
 def drag_findings(root: Path, candidates: dict[str, list[tuple[int, str]]]) -> list[str]:
