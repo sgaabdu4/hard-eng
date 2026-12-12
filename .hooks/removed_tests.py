@@ -370,9 +370,10 @@ def pub_end(text: str) -> int:
 
 
 def defined_start(text: str) -> tuple[str, int] | None:
-    if text[0] == "c":
-        if text.startswith("class") and text[5:6].isspace():
-            return "class", 6
+    if text[0] == "c" or text.startswith("final "):
+        at = 0 if text[0] == "c" else space_end(text, 6)
+        if text.startswith("class", at) and text[at + 5 : at + 6].isspace():
+            return "class", at + 6
         return None
     public = text.startswith("pub")
     at = pub_end(text) if public else 0
