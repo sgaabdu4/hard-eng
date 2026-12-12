@@ -9,8 +9,8 @@ Journeys: N/A — no user-facing journey; the ship refusal changes.
 
 ## Sources + coverage
 
-Sources: the coordinator's message of 12 Dec 2026 with the two faults that the #1181 review found on develop `c6239c58c`, read in full; issue #1202 with its comments, read in full.
-Reviewer: N/A — two narrow pattern fixes with a failing case each; the challenge review reads the change.
+Sources: the coordinator's message of 12 Dec 2026 with the two faults that the #1181 review found on develop `c6239c58c`, read in full.
+Reviewer: N/A — one small source, two narrow pattern fixes with a failing case each; the challenge review reads the change.
 Deliverables: None
 
 - Fault 1, an animation timed by a CSS variable passes without an After video: In scope — An animation timed by a CSS variable needs a video
@@ -21,7 +21,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/ui_drag.py` (`MOTION`, `_spinner`, `_without_spinners`, `motion_files`), called by `.hooks/ship_evidence.py::motion_problem`.
-Same cause: both faults sit in the one motion pattern owner, `ui_drag.py`. Searched it for every duration and spinner test: the `animation:` shorthand needed a number duration, `animation-duration` had no pattern, and the spinner rule covered `animation:` values and Tailwind classes but not `@keyframes`; no other file holds a motion pattern. The Stop check refused this plan once for a source entry without "read in full"; every Sources entry now says it.
+Same cause: both faults sit in the one motion pattern owner, `ui_drag.py`. Searched it for every duration and spinner test: the `animation:` shorthand needed a number duration, `animation-duration` had no pattern, and the spinner rule covered `animation:` values and Tailwind classes but not `@keyframes`; no other file holds a motion pattern. The Stop check refused this plan once for a source entry without "read in full", and the review then found that two sources need a second reader; the one source is the coordinator's message, and #1202 is only named as the parent issue.
 Single source: spinner names have one home, `_spinner_name` in `ui_drag.py`, used for both `animation:` values and `@keyframes`.
 
 ## Decisions + authorization
