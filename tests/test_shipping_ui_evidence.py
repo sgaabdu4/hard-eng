@@ -240,3 +240,36 @@ def test_he_ship_checks_name_the_evidence_label() -> None:
         "`look` judges every `After:` image. Put an extra picture under `Evidence:`; the verifier does not count it in pairs or for `look`."
         in text
     )
+
+
+_ASSET = "https://github.com/user-attachments/assets/{}"
+
+
+@pytest.mark.parametrize(
+    ("body", "fault"),
+    [
+        ("Pictures to follow.", "no `Before:` picture"),
+        (f"After: ![a]({_ASSET.format('one')})", "no `Before:` picture"),
+        (
+            f"Before: ![a]({_ASSET.format('one')})\nBefore: ![b]({_ASSET.format('two')})\n"
+            f"After: ![c]({_ASSET.format('three')})",
+            "2 Before pictures and 1 After picture",
+        ),
+        (
+            f"Before: ![a]({_ASSET.format('same')})\nAfter: ![b]({_ASSET.format('same')})",
+            "repeats a picture link",
+        ),
+    ],
+    ids=["nothing", "after-only", "unequal", "repeated"],
+)
+def test_each_missing_picture_fault_has_its_own_message(body: str, fault: str) -> None:
+    from ship_evidence import attachment_urls
+
+    with pytest.raises(ValueError) as caught:
+        attachment_urls(body, ["src/App.ts"], ["src/**"])
+    message = str(caught.value)
+    assert fault in message
+    for other in ("no `Before:` picture", "Before pictures and", "repeats a picture"):
+        assert (other in message) is (other in fault or other == fault)
+    assert "`pr-text --body-file`" in message
+    assert "once the PR exists" in message
