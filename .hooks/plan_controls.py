@@ -79,7 +79,7 @@ def mockup_problem(entry: str, mockup: str, root: Path) -> str | None:
         or not image.is_file()
         or not image.resolve().is_relative_to(root.resolve())
     ):
-        return f"Controls: the mockup in `{entry}` must be an image file in the repository, and `{mockup}` is not"
+        return f"Controls: the mockup in `{entry}` must be an image file in the repository, written as a path from the repository root, and `{mockup}` is not"
     import hashlib
 
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
