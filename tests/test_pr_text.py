@@ -58,15 +58,9 @@ def test_not_checked_needs_what_was_not_checked_or_a_reason_for_none(
 
 
 def test_mermaid_blocks_in_tilde_fences_count_like_backtick_fences() -> None:
-    tilde = _DIAGRAM.replace("```", "~~~")
-    assert (
-        body_problem(_SUMMARY + "Undo: revert.\n" + tilde * 2 + "Not checked: x\n")
-        is None
-    )
-    assert (
-        body_problem(_SUMMARY + "Undo: revert.\n" + tilde + "Not checked: x\n")
-        is not None
-    )
+    tilde, head = _DIAGRAM.replace("```", "~~~"), _SUMMARY + "Undo: revert.\n"
+    assert body_problem(head + tilde * 2 + "Not checked: x\n") is None
+    assert body_problem(head + tilde + "Not checked: x\n") is not None
 
 
 def _flow(*lines: str, head: str = "flowchart TD") -> str:
@@ -232,13 +226,10 @@ def test_a_literal_mermaid_opener_inside_a_markdown_fence_does_not_end_it() -> N
 
 
 def test_a_closing_fence_longer_than_its_opener_ends_the_block() -> None:
-    longer = _DIAGRAM.replace("```\n", "````\n")
-    body = _SUMMARY + "Undo: x\n" + _DIAGRAM + longer + "Not checked: x\n"
-    assert body_problem(body) is None
+    longer, undo = _DIAGRAM.replace("```\n", "````\n"), _SUMMARY + "Undo: x\n"
+    assert body_problem(undo + _DIAGRAM + longer + "Not checked: x\n") is None
     swallowed = "```text\nnote\n````\n" + _flow(f'A["{_TOO_LONG}"]')
-    assert body_problem(
-        _SUMMARY + "Undo: x\n" + _DIAGRAM * 2 + swallowed + "Not checked: x\n"
-    )
+    assert body_problem(undo + _DIAGRAM * 2 + swallowed + "Not checked: x\n")
 
 
 def test_a_triple_round_node_of_13_characters_passes_and_14_is_refused() -> None:
