@@ -15,6 +15,7 @@ FAULT_RULES = {
 FAULTS_JS = r"""{
 const FX = FAULTS_JSON;
 const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading]";
+const preview = (el) => info.get(el).s.pointerEvents === "none" || !!el.closest('[aria-hidden="true"],[role=img],[inert]');
 const stacked = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
 const sibling = (el, step) => { for (let n = el[step]; n; n = n[step]) if (info.has(n)) return stacked(n) ? n : null; return null; };
 const textParts = (el) => [...el.querySelectorAll("*")].filter((t) => info.has(t) && hasText(t));
@@ -35,7 +36,7 @@ const lineBoxes = (el, own = false) => {
 };
 const grouped = (el) => lineBoxes(el).length >= 2 || textParts(el).length >= 2;
 for (const h of els) {
-  if (!h.matches(HEADING) || !stacked(h)) continue;
+  if (!h.matches(HEADING) || !stacked(h) || preview(h)) continue;
   const up = sibling(h, "previousElementSibling"), down = sibling(h, "nextElementSibling");
   if (!up || !down || up.matches(HEADING) || down.matches(HEADING) || !grouped(up)) continue;
   const hb = info.get(h).b, above = hb.top - info.get(up).b.bottom, below = info.get(down).b.top - hb.bottom;
@@ -45,7 +46,7 @@ const block = (SCALE.block || [])[0];
 const lastHeading = (el) => { const t = textParts(el).pop(), h = t && t.closest(HEADING); return h && el.contains(h) ? h : null; };
 const actionRow = (el) => el.matches(CONTROLS) || (!!el.querySelector(CONTROLS) && !hasText(el) && !el.querySelector(HEADING) && textParts(el).every((t) => t.closest(CONTROLS)));
 for (const row of els) {
-  if (!actionRow(row) || !stacked(row)) continue;
+  if (!actionRow(row) || !stacked(row) || preview(row)) continue;
   const up = sibling(row, "previousElementSibling"), down = sibling(row, "nextElementSibling");
   const head = up && (up.matches(HEADING) ? up : lastHeading(up));
   if (!head || !down || down.matches(HEADING)) continue;
@@ -58,7 +59,7 @@ for (const row of els) {
 const measureChars = (SCALE.measure || [])[0] || FX.measure;
 const pageWidth = document.documentElement.clientWidth;
 for (const el of els) {
-  if (!hasText(el)) continue;
+  if (!hasText(el) || preview(el)) continue;
   const own = lineBoxes(el, true);
   const side = own.some((r) => Math.abs(r.left) <= 0.5) ? "left" : own.some((r) => Math.abs(r.right - pageWidth) <= 0.5) ? "right" : "";
   if (side) report({ rule: "edge-text", at: gist(el), side });
@@ -85,7 +86,7 @@ const card = memo((el) => {
   return parts.length >= 2 || parts.some((t) => t.closest(HEADING));
 });
 for (const el of els) {
-  if (!card(el)) continue;
+  if (!card(el) || preview(el)) continue;
   let outer = el.parentElement;
   while (outer && !(info.has(outer) && card(outer))) outer = outer.parentElement;
   if (outer) report({ rule: "nested-card", at: gist(el), outer: gist(outer) });
