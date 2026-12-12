@@ -219,3 +219,12 @@ def test_a_guidance_rule_without_a_no_check_line_fails_the_registry(
     root = proven(tmp_path, registry=COVERAGE + STYLE.replace(f"{NO_CHECK}\n\n", ""))
     with pytest.raises(ValueError, match=f"{STYLE_ID} needs a `No check because:"):
         validate_requirements(root)
+
+
+def test_a_guidance_rule_with_an_empty_no_check_line_fails_the_registry(
+    tmp_path: Path,
+) -> None:
+    empty = STYLE.replace(NO_CHECK, "No check because:")
+    root = proven(tmp_path, registry=COVERAGE + empty)
+    with pytest.raises(ValueError, match=f"{STYLE_ID} needs a `No check because:"):
+        validate_requirements(root)

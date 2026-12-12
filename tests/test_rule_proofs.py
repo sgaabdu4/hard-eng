@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from conftest import SOURCE, commit, git, init
-from requirement_registry import RULE_PROOFS
+from requirement_registry import RULE_PROOFS, registry_entries
 from test_untrusted_input import UNTRUSTED, fake_tsc
 
 Arguments = tuple[object, ...]
@@ -271,3 +271,9 @@ def test_a_fixture_that_passes_its_check_is_named() -> None:
     assert unproven("HE-DEBT-SHRINK-ONLY", shown, debt, (SOURCE, "abc123")) == (
         f"HE-DEBT-SHRINK-ONLY: {debt} passes {shown}; the check does not stop the case it names"
     )
+
+
+def test_each_proof_row_names_a_checked_rule_of_the_registry() -> None:
+    entries, _ = registry_entries(SOURCE)
+    checked = {rule for rule, (proof, _) in entries.items() if proof == "check"}
+    assert set(RULE_PROOFS) <= checked
