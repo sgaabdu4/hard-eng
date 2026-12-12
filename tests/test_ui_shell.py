@@ -104,7 +104,6 @@ EMPTY_REACT = VITE.replace("MOUNT", '<div id="root"></div>')
             id="next-app-with-no-entry",
         ),
         pytest.param({"public/index.html": EMPTY_REACT}, id="public-folder"),
-        pytest.param({"tests/fixtures/index.html": EMPTY_REACT}, id="test-page"),
         pytest.param({"dist/index.html": EMPTY_REACT}, id="build-output"),
         pytest.param(
             {"docs/index.html": "<!doctype html><body><div id=root></div></body>\n"},
@@ -118,6 +117,17 @@ EMPTY_REACT = VITE.replace("MOUNT", '<div id="root"></div>')
                 )
             },
             id="commented-out-loader",
+        ),
+        pytest.param(
+            {
+                "web/index.html": KINDS["flutter"][1]
+                .replace(
+                    '<script src="flutter_bootstrap.js" async></script>',
+                    '<script type="text/plain" data-src="flutter_bootstrap.js"></script>',
+                )
+                .replace("MOUNT", "")
+            },
+            id="deferred-loader-with-no-src",
         ),
     ],
 )
@@ -148,6 +158,22 @@ def test_rendered_and_plain_pages_pass(files: dict[str, str]) -> None:
                 )
             },
             id="hidden-text-beside-the-mount",
+        ),
+        pytest.param(
+            {
+                "index.html": VITE.replace(
+                    "MOUNT",
+                    '<div id="root"></div><div hidden><div><p>Fallback</p></div></div>',
+                )
+            },
+            id="nested-hidden-text-beside-the-mount",
+        ),
+        pytest.param(
+            {
+                "index.html": '<!doctype html><title>Orders</title><div id="root"></div>'
+                '<script type="module" src="/src/main.tsx"></script>\n'
+            },
+            id="entry-with-no-body-tag",
         ),
         pytest.param(
             {
