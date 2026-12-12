@@ -504,6 +504,19 @@ def test_ready_from_another_checkout_names_the_branch_to_check_out(
         shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
 
 
+def test_ready_names_the_worktree_that_holds_the_pr_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _ = _ready_fixture(tmp_path, monkeypatch)
+    _native(fixture.root, "switch", "-q", "main")
+    held = tmp_path / "held"
+    _native(fixture.root, "worktree", "add", "-q", str(held), "feature/shipping")
+    with pytest.raises(shipping.ShippingError) as refused:
+        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+    step = str(refused.value).splitlines()[0]
+    assert step == f"ship from the PR branch: cd {held.resolve()}"
+
+
 def _ready_outcome(
     fixture: Fixture,
     fake: FakeGitHub,
