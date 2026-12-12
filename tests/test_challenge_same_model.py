@@ -119,6 +119,17 @@ def test_a_carried_same_model_review_does_not_carry_over_a_code_commit_or_a_reba
     assert challenge_carry.carried(branch, head) == {}
 
 
+def test_a_same_model_review_does_not_carry_to_a_rewritten_history_with_a_plan_edit(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    same_model_review(branch, tmp_path, monkeypatch)
+    write_parts(branch, {"features/x/PLAN.md": "# Plan\n\nEvidence.\n"})
+    git(branch, "add", "features/x/PLAN.md")
+    git(branch, "commit", "-q", "--amend", "--no-edit")
+    assert challenge_carry.carried(branch, git(branch, "rev-parse", "HEAD")) == {}
+
+
 def test_a_same_model_review_with_findings_does_not_settle_on_a_plan_decline(
     branch: Path,
 ) -> None:
