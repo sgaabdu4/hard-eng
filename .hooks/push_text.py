@@ -365,7 +365,7 @@ PUSH_TARGET = "HARD_ENG_PUSH_TARGET"
 
 
 def commit_secrets_check(root: Path, base: str | None) -> int:
-    """The push judgements and the commit secret scan; the commit count runs beside them and prints last. A push into the shipping base over the HE-PR-COMMITS cap is refused; a push into another base only warns."""
+    """The push judgements and the commit secret scan; the commit count over the shipping base runs beside them and prints last, and a branch over the HE-PR-COMMITS cap is refused."""
     from threading import Thread
 
     import change_size
@@ -386,7 +386,7 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
         scanned = commit_secret_scan(root, base, gate_budget(root))
     worker.join()
     count = counted[0]
-    refusal = None if target or count is None else change_size.commits_problem(count)
+    refusal = None if count is None else change_size.commits_problem(count)
     if refusal:
         print(f"Hard Eng: {refusal}")
         return 1
