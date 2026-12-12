@@ -4,10 +4,14 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import challenge
+import push_text
 import pytest
+import ship_status
 import shipping
-from conftest import git
+from conftest import commit, default_policy, git
 from gate_config import JsonValue
+from test_push_check import project
 from test_shipping import (
     _PR_URL,
     FakeGitHub,
@@ -292,3 +296,40 @@ def test_the_delivered_stage_needs_no_plan_for_a_merged_join_but_asks_for_one_ot
                 ship_scope.delivered_files(*args)
         else:
             assert ship_scope.delivered_files(*args) == []
+
+
+@pytest.mark.parametrize("join", ["clean", "edited merge", "own commit"])
+def test_a_clean_join_of_the_default_branch_needs_no_review(
+    tmp_path: Path, completed_plan: str, join: str
+) -> None:
+    root = project(tmp_path, base="develop")
+    git(root, "switch", "-qc", "develop")
+    (root / "develop.txt").write_text("develop work\n")
+    develop = commit(root, "develop work").strip()
+    git(root, "switch", "-q", "main")
+    (root / "features/hotfix").mkdir(parents=True)
+    (root / "features/hotfix/PLAN.md").write_text(completed_plan)
+    (root / "app.py").write_text("x = 1\n")
+    main = commit(root, "reviewed hotfix").strip()
+    for name, tip in (("develop", develop), ("main", main)):
+        git(root, "update-ref", f"refs/remotes/origin/{name}", tip)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "main", "-m", "Join main")
+    if join == "edited merge":
+        (root / "app.py").write_text("x = 2\n")
+        git(root, "commit", "-qa", "--amend", "--no-edit")
+    if join == "own commit":
+        (root / "extra.py").write_text("y = 1\n")
+        commit(root, "own work")
+    head = git(root, "rev-parse", "HEAD").strip()
+    policy = {**default_policy(), "base": "develop"}
+    target = "refs/heads/join/main"
+    if join == "clean":
+        push_text.enforce_push_challenge(root, head, target, policy, develop)
+        assert challenge.shipping_note(root, head) is None
+        assert ship_status.reviewed(root, head)
+        return
+    with pytest.raises(ValueError, match="has no independent review"):
+        push_text.enforce_push_challenge(root, head, target, policy, develop)
+    assert not ship_status.reviewed(root, head)
