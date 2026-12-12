@@ -366,3 +366,43 @@ def test_template_lines_read_every_template_before_the_last_backtick() -> None:
         (2, "  px-4 ${x}"),
         (8, "  mt-2"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ('  const t = <i title={ready ? "Ready" : "w-48"} />;', False),
+        ('  const mode = "compact"; // legacy example "w-48"', False),
+        ('  const c = "card w-48";', False),
+        ('  const c = "card px-3 py-2";', True),
+    ],
+    ids=[
+        "non-class-attribute-expression",
+        "inline-comment",
+        "custom-class-and-one-utility",
+        "custom-class-and-two-utilities",
+    ],
+)
+def test_held_strings_skip_non_class_attributes_comments_and_one_utility_beside_a_library_class(
+    tmp_path: Path, line: str, held: bool
+) -> None:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/ui/card.css").write_text(".card {\n  display: block;\n}\n")
+    name = "src/screens/Orders.tsx"
+    (root / name).write_text(
+        f"export const Orders = ({{ ready }}: {{ ready: boolean }}) => {{\n{line}\n  return <p>x</p>;\n}};\n"
+    )
+    reindex(root)
+    assert any(HELD in found for found in _screen_lines(root, name)) is held
+
+
+def test_an_import_after_a_blank_line_is_named_at_its_own_line(tmp_path: Path) -> None:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/ui/styles.ts").write_text('export const cardClass = "px-4 py-2";\n')
+    name = "src/screens/Orders.tsx"
+    (root / name).write_text(
+        '"use client";\n\nimport { cardClass } from "../ui/styles";\n'
+        "export const Orders = () => <p className={cardClass}>x</p>;\n"
+    )
+    reindex(root)
+    assert f"{name}:3: a screen imports a class string (cardClass)" in refusal(root)
