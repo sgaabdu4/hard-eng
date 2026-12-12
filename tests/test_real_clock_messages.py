@@ -21,4 +21,5 @@ def test_each_testing_rule_row_a_message_cites_holds_its_topic(
         if line.startswith("| ")
     }
     cited = re.findall(r"\(testing\.md, ([^)]+)\)", getattr(real_clock, header))
+    assert cited
     assert [row for row in cited if topic not in rows.get(row, "").lower()] == []
