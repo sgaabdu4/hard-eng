@@ -1,13 +1,17 @@
-"""HE-LIVING-DOCS: a core doc links only files that exist and names no file that the branch removed."""
+"""HE-LIVING-DOCS: a core doc links only files that exist and names no file that the branch removed; a project's own skill links, loads and fits."""
 
+import json
 import os
 import posixpath
 import re
 import subprocess
 from bisect import bisect_left
+from collections.abc import Callable, Iterator
+from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 
+from gate_config import SOURCE_FILE
 from project_files import GIT_LISTING
 from rule_files import (
     ELSEWHERE,
@@ -48,6 +52,27 @@ PATH_TOKEN = re.compile(r"(?:[\w./-]|\([\w.-]+\)|\[{1,2}[\w.-]+\]{1,2})+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
+SKILL_HEADER = (
+    "HE-LIVING-DOCS: A project's own skill links only files and sections that exist, "
+    "has frontmatter that hosts load and fits the size that hosts read: fix the skill; "
+    "never suppress it."
+)
+SKILL_ROOTS = (".agents/skills/", ".claude/skills/", ".codex/skills/")
+# Codex's skills extension cuts an invoked skill after 8,000 bytes (ext/skills/src/render.rs).
+SKILL_BYTES = 8000
+# Codex 0.166 cuts the middle from one tool output near 40,000 bytes; line numbers add to a read.
+REFERENCE_BYTES = 36000
+SKILL_PATTERNS = (
+    r"^\s*(?:`{3,}|~{3,})\s*([\w-]*)",
+    r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)",
+    r"`[^`]*`",
+    r"^#{1,6}\s+(.*?)\s*#*\s*$",
+    r'^\s*click\s+\S+\s+(?:href\s+)?"([^"]+)"',
+    r"[\[({]([^\s\[\](){}\"]*(?:/|\.md)[^\s\[\](){}\"]*)[\])}]",
+    r"^[a-z][a-z0-9+.-]*:",
+    r"\[([^\]]*)\]\([^)]*\)",
+    r"[^\w\- ]",
+)
 
 
 def living_path(name: str) -> bool:
@@ -360,4 +385,203 @@ def doc_hits(
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
         *starter_hits(names, texts, docs),
+    ]
+
+
+@cache
+def skill_patterns() -> tuple[re.Pattern[str], ...]:
+    """Compiled on the first skill read, so a project with no skill of its own compiles none."""
+    flags = [0, 0, 0, 0, 0, 0, re.IGNORECASE, 0, 0]
+    return tuple(re.compile(text, flag) for text, flag in zip(SKILL_PATTERNS, flags))
+
+
+def skill_lines(text: str) -> Iterator[tuple[int, str, str | None]]:
+    """Each line with its fence language, or None outside a fence."""
+    fence_open = skill_patterns()[0]
+    fence: str | None = None
+    for number, line in enumerate(text.splitlines(), 1):
+        match = fence_open.match(line)
+        if match:
+            fence = (match.group(1) or "text") if fence is None else None
+        else:
+            yield number, line, fence
+
+
+def skill_targets(text: str) -> Iterator[tuple[int, str]]:
+    """Real routes: prose links and Mermaid routes; other fences are examples."""
+    _, link, code, _, click, label, external, _, _ = skill_patterns()
+    for number, line, fence in skill_lines(text):
+        found: list[str] = []
+        if fence == "mermaid":
+            clicked = click.match(line)
+            # A node label that is only a path, such as P[../he-plan/SKILL.md], routes like a click.
+            found = [clicked.group(1)] if clicked else label.findall(line)
+        elif fence is None:
+            found = link.findall(code.sub("", line))
+        for target in found:
+            if not external.match(target):
+                yield number, target
+
+
+def skill_anchors(text: str) -> set[str]:
+    """GitHub heading slugs, including the -N suffix of repeated headings."""
+    heading_line, words_link, not_slug = (skill_patterns()[i] for i in (3, 7, 8))
+    slugs: set[str] = set()
+    seen: dict[str, int] = {}
+    for _, line, fence in skill_lines(text):
+        heading = heading_line.match(line) if fence is None else None
+        if heading:
+            words = words_link.sub(r"\1", heading.group(1).lower())
+            slug = not_slug.sub("", words).replace(" ", "-")
+            count = seen.get(slug, 0)
+            seen[slug] = count + 1
+            slugs.add(f"{slug}-{count}" if count else slug)
+    return slugs
+
+
+def link_failures(
+    root: Path, documents: list[str], exists: Callable[[str], bool]
+) -> list[str]:
+    """Each link of the skill documents to a path that `exists` refuses, or to a heading that its page lacks."""
+    failures: list[str] = []
+    for source in documents:
+        text = (root / source).read_text()
+        for number, target in skill_targets(text):
+            location, _, fragment = target.partition("#")
+            # Resolve lexically so ../ from a symlinked skill stays under its skills folder.
+            resolved = os.path.normpath(Path(source).parent / location)
+            where = f"{source}:{number} {target}"
+            if location and not exists(resolved):
+                failures.append(f"{where}: missing file")
+            elif fragment and (not location or resolved.endswith(".md")):
+                page = text if not location else (root / resolved).read_text()
+                if fragment not in skill_anchors(page):
+                    failures.append(f"{where}: missing section")
+    return failures
+
+
+def frontmatter_failures(root: Path, skills: list[Path]) -> list[str]:
+    """Hosts silently drop metadata they cannot read, so the skill stops triggering."""
+    import yaml
+
+    failures: list[str] = []
+    for skill in skills:
+        path = skill / "SKILL.md"
+        if not path.is_file():
+            continue
+        name = skill.relative_to(root).as_posix()
+        text = path.read_text()
+        head, marker, _ = text.removeprefix("---\n").partition("\n---\n")
+        if not text.startswith("---\n") or not marker:
+            failures.append(f"{name}: frontmatter must open on line 1 and close")
+            continue
+        try:
+            loaded = yaml.safe_load(head)
+        except yaml.YAMLError as error:
+            failures.append(f"{name}: invalid YAML: {str(error).splitlines()[0]}")
+            continue
+        fields: dict[object, object] = loaded if isinstance(loaded, dict) else {}
+        failures += _field_failures(skill, name, head, fields)
+    return failures
+
+
+def _field_failures(
+    skill: Path, name: str, head: str, fields: dict[object, object]
+) -> list[str]:
+    import yaml
+
+    failures: list[str] = []
+    if fields.get("name") != skill.name:
+        failures.append(f"{name}: name must match its directory")
+    description = fields.get("description")
+    if not isinstance(description, str) or not 0 < len(description.strip()) <= 1024:
+        failures.append(f"{name}: description must be 1-1024 characters")
+    raw = next(
+        (
+            line[12:].strip()
+            for line in head.splitlines()
+            if line.startswith("description:")
+        ),
+        "",
+    )
+    if raw[:1] not in "\"'|>" and " #" in raw:
+        failures.append(
+            f"{name}: description must be quoted: ' #' starts a YAML comment"
+        )
+    codex = skill / "agents/openai.yaml"
+    policy = (
+        (yaml.safe_load(codex.read_text()) or {}).get("policy", {})
+        if codex.is_file()
+        else {}
+    )
+    if "allow_implicit_invocation" in policy and policy[
+        "allow_implicit_invocation"
+    ] is bool(fields.get("disable-model-invocation")):
+        failures.append(
+            f"{name}: disable-model-invocation and Codex allow_implicit_invocation disagree"
+        )
+    return failures
+
+
+def size_failures(root: Path, skills: list[Path]) -> list[str]:
+    """Symlinked skills come from submodules that own their own size."""
+    failures: list[str] = []
+    for skill in skills:
+        if skill.is_symlink():
+            continue
+        for document in sorted(skill.rglob("*.md")):
+            name = document.relative_to(skill).as_posix()
+            limit = SKILL_BYTES if name == "SKILL.md" else REFERENCE_BYTES
+            size = document.stat().st_size
+            if size > limit:
+                failures.append(
+                    f"{skill.relative_to(root).as_posix()}: {name} has {size} bytes; "
+                    f"Codex may cut it at {limit}"
+                )
+    return failures
+
+
+def installed_skills(texts: dict[str, str]) -> set[str]:
+    """The skills that the source record says Hard Eng installed."""
+    try:
+        record = json.loads(texts.get(SOURCE_FILE, "{}"))
+    except ValueError:
+        return set()
+    listed = record.get("skills") if isinstance(record, dict) else None
+    return (
+        {name for name in listed if isinstance(name, str)}
+        if isinstance(listed, list)
+        else set()
+    )
+
+
+def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]:
+    """The dead links, unreadable frontmatter and oversized files of the project's own skills: listed folders below the three skill roots that the source record does not name."""
+    folders = {
+        "/".join(name.split("/")[:3])
+        for name in names
+        if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
+    }
+    if not folders:
+        return []
+    installed = installed_skills(texts)
+    own = sorted(name for name in folders if name.rsplit("/", 1)[-1] not in installed)
+    if not own:
+        return []
+    known = set(names)
+    modules = submodule_paths(root)
+    documents = [
+        name
+        for name in names
+        if name.endswith(".md") and any(name.startswith(f"{skill}/") for skill in own)
+    ]
+    skills = [root / name for name in own]
+    return [
+        *link_failures(
+            root,
+            documents,
+            lambda path: opens(root, names, known, modules, path.rstrip("/") or "."),
+        ),
+        *frontmatter_failures(root, skills),
+        *size_failures(root, skills),
     ]

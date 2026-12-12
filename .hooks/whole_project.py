@@ -531,7 +531,7 @@ def whole_kinds(
     root: Path, changed: set[str] | None = None
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
-    from doc_checks import DOC_HEADER, doc_hits
+    from doc_checks import DOC_HEADER, SKILL_HEADER, doc_hits, skill_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
@@ -568,6 +568,7 @@ def whole_kinds(
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
         (RULE_FILES_HEADER, rule_file_hits(root, names)),
         (DOC_HEADER, doc_hits(root, names, texts, changed)),
+        (SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
