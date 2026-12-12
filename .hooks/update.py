@@ -168,9 +168,9 @@ def newer_revisions(previous: str, opened: str | None) -> tuple[str | None, str 
 
 
 def freshness_notice(
-    root: Path, opened: str | None, base: str | None = None
+    root: Path, opened: str | None, task: str | None = None
 ) -> str | None:
-    """The notice for a newer verified revision that came after the pull request into `base` opened at `opened`, or None. Raises when a newer verified revision came before it, unless the update PR fails only where `base` fails, or when the installed revision is not a published, verified commit."""
+    """The notice for a newer verified revision that came after the pull request at `task` opened at `opened`, or None. Raises when a newer verified revision came before it, unless that PR targets the update base and the update PR fails only where the base fails, or when the installed revision is not a published, verified commit."""
     marker = root / SOURCE_FILE
     if not marker.exists():
         return None
@@ -187,7 +187,7 @@ def freshness_notice(
             f"Hard Eng freshness could not be verified: {error}"
         ) from error
     if before is not None:
-        if base and (note := base_first_note(root, before, base)):
+        if task and (note := base_first_note(root, before, task)):
             return note
         raise stale_error(root, before)
     return None if newest is None else newer_notice(root, newest)

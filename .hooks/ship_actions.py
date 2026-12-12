@@ -876,7 +876,7 @@ def run(
     with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
         shipment, landed = stage_proof(target, plan_path, pr_url, stage, verify)
     if stage in {"ready", "merge"} and not landed:
-        if notice := freshness_notice(target, shipment.opened_at, shipment.base):
+        if notice := freshness_notice(target, shipment.opened_at, shipment.pr_url):
             print(notice)
         pass_review(shipment)
     if shipment.rule_note:
