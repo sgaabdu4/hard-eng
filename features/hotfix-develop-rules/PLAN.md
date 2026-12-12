@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-On the hotfix route (a PR into the default branch while the shipping base is a develop branch), `ship --stage ready` makes a trial join in a scratch copy: develop merged with the default branch, then the head merged on top. The trial's own Hard Eng code, which is develop's, judges the plans with `change_size.judged_stage` against the first merge, so only the hotfix's own changes are judged. A plan failure refuses the ship and names the plan; any other failure of that run also refuses. A file that the head conflicts with develop in is named in a printed notice, because only the join can port it; the judged tree keeps develop's side of a conflicting part, so conflict markers never count as changed lines. Non-goals: the plan rules themselves, the join route, other routes.
+On the hotfix route (a PR into the default branch while the shipping base is a develop branch), `ship --stage ready` makes a trial join in a scratch copy: develop merged with the default branch, then the head merged on top. The trial's own Hard Eng code, which is develop's, judges the plans with `change_size.judged_stage` against the first merge, so only the hotfix's own changes are judged. A plan failure refuses the ship and names the plan; any other failure of that run also refuses. A file that the head conflicts with develop in is named in a printed notice, because only the join can port it; the judged tree keeps develop's side of a conflicting part, so conflict markers never count as changed lines. Non-goals: the plan rules themselves, the join route, other routes, and GitLab's ship, whose tests hold no route harness for a hotfix.
 Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
@@ -18,8 +18,8 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/ship_scope.py` (ready-stage scope: `hotfix_join`, `_joined`, `_tree`); the call in `.hooks/shipping.py` `_ready_state` and `.hooks/gitlab_ship.py`; the scratch copy → `ship_actions.snapshot`; the plan judgement → `change_size.judged_stage`.
-Same cause: `ship --stage ready` judged a hotfix only with the default branch's own code, so a plan rule that only develop holds failed after the merge, in the join, where the hotfix could no longer change; the fix judges the hotfix with develop's code on a trial join before the merge. Searched `route(` callers in `.hooks`; ready runs in `shipping._ready_state` and `gitlab_ship`, and no other step judges a hotfix with the base branch's code.
+Owners: `.hooks/ship_scope.py` (ready-stage scope: `hotfix_join`, `_joined`, `_tree`); the call in `ship_scope.verify_stage_files_and_checks` after the cheaper checks; the scratch copy → `ship_actions.snapshot`; the plan judgement → `change_size.judged_stage`.
+Same cause: `ship --stage ready` judged a hotfix only with the default branch's own code, so a plan rule that only develop holds failed after the merge, in the join, where the hotfix could no longer change; the fix judges the hotfix with develop's code on a trial join before the merge. Searched `route(` callers in `.hooks`; GitHub's ready runs `ship_scope.verify_stage_files_and_checks`, and no other step judges a hotfix with the base branch's code.
 Single source: the plan rules → the trial tree's own `change_size.judged_stage`; the route → `ship_record.route`.
 
 ## Decisions + authorization
@@ -33,7 +33,7 @@ Hosts: ship runs in every host.
 
 - [ ] A hotfix whose plan fails develop's plan rules is refused at ship ready with the plan's problem → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, in `.hooks/ship_scope.py`
 - [ ] A hotfix whose file conflicts with develop passes ship ready and prints the conflicted file → `tests/test_hotfix_join.py::test_a_hotfix_that_meets_the_base_branch_plan_rules_passes_and_names_a_conflict`
-- [ ] Regression: a hotfix plan with no Regression row passes ship ready and fails only in the join → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, fixed in `.hooks/ship_scope.py` `.hooks/shipping.py` `.hooks/gitlab_ship.py`
+- [ ] Regression: a hotfix plan with no Regression row passes ship ready and fails only in the join → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, fixed in `.hooks/ship_scope.py`
 
 ## Baseline + execution
 
