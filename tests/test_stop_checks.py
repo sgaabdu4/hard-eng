@@ -438,8 +438,12 @@ def test_failure_reason_lists_failed_gates_and_starts_at_the_first_error(
     (repository / "work.py").write_text("value = 1\n")
     reason = str(agent_hooks.completion(repository, payload)["reason"])
     assert reason.startswith("Failed gates: lint, types")
-    assert reason.index("FIRST ERROR") < reason.index("Verification failed")
-    assert "second error" not in reason
+    first = reason.index("FIRST ERROR")
+    assert (
+        first
+        < reason.index("types:\n  second error\n")
+        < reason.index("Verification failed")
+    )
     assert len(reason) < 10000
     assert "[gate output cut; rerun check for the full log]" in reason
 
