@@ -238,10 +238,10 @@ def _base(root: Path) -> str | None:
 
 
 def _remote_refs(name: str, remotes: list[str]) -> list[str]:
-    """The refs a base name may be: itself, or, for an `origin/` name in a clone with no `origin`, the same branch on each remote."""
+    """The refs a base name may be: itself, or, for an `origin/` name in a clone whose one remote has another name, the same branch on that remote."""
     head, _, branch = name.partition("/")
-    if branch and head == "origin" and remotes and "origin" not in remotes:
-        return [f"{remote}/{branch}" for remote in remotes]
+    if branch and head == "origin" and len(remotes) == 1 and remotes != ["origin"]:
+        return [f"{remotes[0]}/{branch}"]
     return [name] if not remotes or head in remotes else []
 
 
