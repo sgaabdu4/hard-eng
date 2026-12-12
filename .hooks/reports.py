@@ -730,6 +730,16 @@ def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> 
         return jscpd_scanned(Path(output) / "jscpd-report.json")
 
 
+def checked_fallow(path: Path, directory: Path) -> int:
+    """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed."""
+    static = STATIC_RUN.is_set()
+    if dropped := validate_fallow(path, sdk_binaries(directory), directory, static):
+        print(
+            f"Fallow: {dropped} CRAP findings from estimated coverage are left to the full check"
+        )
+    return dropped
+
+
 def validate_scanner_report(
     scanner: str,
     gate: Gate,
@@ -748,11 +758,7 @@ def validate_scanner_report(
         waiting = freshness_waiting(gate, directory)
         validate_freshness(path, gate, waiting=waiting, directory=directory)
     elif scanner == "fallow":
-        static = STATIC_RUN.is_set()
-        if dropped := validate_fallow(path, sdk_binaries(directory), directory, static):
-            print(
-                f"Fallow: {dropped} CRAP findings from estimated coverage are left to the full check"
-            )
+        checked_fallow(path, directory)
     elif scanner == "semgrep":
         validate_semgrep(path, directory)
     elif scanner == "deno-audit":
@@ -774,14 +780,13 @@ def scanner_result(
 
     True when the scanner exited 1 and no release fixes any vulnerability it reported, or a static Fallow run found only CRAP scores from estimated coverage.
     """
-    report_args = (gate, path, command, directory, timeout)
     if code == 1 and scanner == "fallow" and STATIC_RUN.is_set() and path.is_file():
         with suppress(ValueError):
-            validate_scanner_report(scanner, *report_args)
-            return True
+            if checked_fallow(path, directory):
+                return True
     if code == 0:
         try:
-            validate_scanner_report(scanner, *report_args)
+            validate_scanner_report(scanner, gate, path, command, directory, timeout)
         except ValueError:
             print_findings(scanner, gate, path, directory)
             raise
