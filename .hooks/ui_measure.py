@@ -761,6 +761,9 @@ for (const host of texts) {
     if (rects.length) lines.push({ n, host, rects });
   }
 }
+const bands = new Map(), bandsOf = (top, bottom) => Array.from({ length: Math.floor(bottom / 64) - Math.floor(top / 64) + 1 }, (_, k) => Math.floor(top / 64) + k);
+lines.forEach((run, i) => new Set(run.rects.flatMap((r) => bandsOf(r.top, r.bottom))).forEach((k) => (bands.get(k) || bands.set(k, []).get(k)).push(i)));
+const linesBeside = (b) => [...new Set(bandsOf(b.top, b.bottom).flatMap((k) => bands.get(k) || []))].sort((x, y) => x - y).map((i) => lines[i]);
 const reach = [];
 const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
@@ -785,7 +788,7 @@ for (const el of controls) {
   let best = null;
   const region = regionOf(el.parentElement);
   let apart = false;
-  for (const run of lines) {
+  for (const run of linesBeside(b)) {
     if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
     const near = run.rects.filter((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1 && r.right <= b.left + 1);
     if (!near.length) continue;
