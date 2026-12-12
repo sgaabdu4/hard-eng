@@ -16,7 +16,7 @@ from local_ui_proof import _active_plan_texts
 from plan_texts import changed_plan_texts, declined_in
 from ship_scope import plan_in
 from test_pr_text import _UNCHANGED, _VALID, _event, _look_block, _project
-from test_shipping import _UI_BODY, FakeGitHub, _fixture, _patch_gh, _pull
+from test_shipping import _SUMMARY, _UI_BODY, FakeGitHub, _fixture, _patch_gh, _pull
 from test_ui_quality import NO_UX, REAL_UX, UNCHANGED_UX, VISIBLE_FILE
 
 NAME = "features/old/PLAN.md"
@@ -26,7 +26,7 @@ TESTS = "def test_old():\n    pass\n\ndef test_kept():\n    pass\n"
 OLD_REF = "`web/__tests__/OldComponent.test.tsx::old test name`"
 NEW_REF = "`web/__tests__/NewComponent.test.tsx::new test name`"
 _GL_BODY = (
-    "Before: ![b](/uploads/11111111111111111111111111111111/before.png)\n"
+    _SUMMARY + "Before: ![b](/uploads/11111111111111111111111111111111/before.png)\n"
     "After: ![a](/uploads/22222222222222222222222222222222/after.png)\n"
 )
 _MODIFIED_PLAN_FILES: list[dict[str, object]] = [
