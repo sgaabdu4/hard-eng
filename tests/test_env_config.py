@@ -148,7 +148,7 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
 def _deploy_workflow(
     root: Path, environment: str, path: str = ".github/workflows/deploy.yml"
 ) -> None:
-    job = {"runs-on": "ubuntu-latest", "environment": environment, "steps": []}
+    job = {"runs-on": "ubuntu-latest", "environment": environment}
     _write(root, path, json.dumps({"on": "push", "jobs": {"deploy": job}}))
 
 
