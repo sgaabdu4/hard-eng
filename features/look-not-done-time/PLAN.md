@@ -1,6 +1,6 @@
 # The time of a not done look run
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -33,12 +33,12 @@ Authority: Coordinator brief of 12 Dec 2026: land #1027 on the same branch as #9
 
 ## Acceptance + steps
 
-- [ ] Regression: a look run that ends not done records its time as its own step, and `ship --status` names it on the look line (`.hooks/look.py`, `.hooks/ship_status.py`) → `tests/test_ship_status.py::test_a_look_run_that_ends_not_done_records_its_time_as_its_own_step`
-- [ ] Logic: a look run whose reviewer never starts keeps the last not done time (review round 1) → `tests/test_ship_status.py::test_a_look_run_whose_reviewer_never_starts_keeps_the_last_not_done_time`
-- [ ] Logic: a not done run still never replaces the time of a finished look run → `tests/test_look_fail_fast.py::test_only_a_finished_reviewer_read_replaces_the_timed_look_run`
-- [ ] Logic: a form refusal gets one corrected answer, on develop → `tests/test_look_not_done.py::test_a_form_refusal_gets_one_corrected_answer_with_no_pictures`
-- [ ] Logic: a not done run keeps the pictures that no problem names, on develop → `tests/test_look_not_done.py::test_a_not_done_run_keeps_the_pictures_that_no_problem_names`
-- [ ] No hook does more work → N/A — not checked by a test; the change runs only inside `look` and `ship --status`; `hook_work.py` against develop
+- [x] Regression: a look run that ends not done records its time as its own step, and `ship --status` names it on the look line (`.hooks/look.py`, `.hooks/ship_status.py`) → `tests/test_ship_status.py::test_a_look_run_that_ends_not_done_records_its_time_as_its_own_step`
+- [x] Logic: a look run whose reviewer never starts keeps the last not done time (review round 1) → `tests/test_ship_status.py::test_a_look_run_whose_reviewer_never_starts_keeps_the_last_not_done_time`
+- [x] Logic: a not done run still never replaces the time of a finished look run → `tests/test_look_fail_fast.py::test_only_a_finished_reviewer_read_replaces_the_timed_look_run`
+- [x] Logic: a form refusal gets one corrected answer, on develop → `tests/test_look_not_done.py::test_a_form_refusal_gets_one_corrected_answer_with_no_pictures`
+- [x] Logic: a not done run keeps the pictures that no problem names, on develop → `tests/test_look_not_done.py::test_a_not_done_run_keeps_the_pictures_that_no_problem_names`
+- [x] No hook does more work → N/A — not checked by a test; the change runs only inside `look` and `ship --status`; `hook_work.py` against develop
 
 ## Baseline + execution
 
@@ -57,12 +57,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red on develop `9932c10d2`: the new test failed with `assert []`; the no-reviewer case of review round 1 failed with `1.3 == 412.0`. Green: `tests/test_ship_status.py` 9 passed; with `tests/test_look_fail_fast.py`, `tests/test_look_not_done.py` and `tests/test_real_clock_messages.py`, 41 passed; focused run of 61 files, 2879 passed. Ruff and Semgrep clean on `.hooks/look.py` and `.hooks/ship_status.py`. `hook_work.py`: counts head <= base for session, pre-push and guard. Review: challenge round 1 found the no-reviewer overwrite and the status wording, both fixed; closing round clean.
 E2E: N/A — a command line status; proved by a focused test.
 Real service: N/A — no outside service.
 AI calls: N/A — the look reviewer call is unchanged; this records its time only.
-Retro: Pending
+Retro: a run whose reviewer never started overwrote the not done time → `tests/test_ship_status.py::test_a_look_run_whose_reviewer_never_starts_keeps_the_last_not_done_time`; the strict types gate refused an untyped lambda in the new test → None — the Stop check caught it before any push.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
