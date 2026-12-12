@@ -24,6 +24,7 @@ from merge_guard import (
     command_segments,
     effective_command,
     field_values,
+    read_source,
     record_for,
     sent_words,
     words_of,
@@ -529,7 +530,7 @@ def glab_merge_problem(command: str, cwd: str) -> str | None:
         problem, stdin = _glab_segment_problem(
             segment,
             list(chain.from_iterable(segments[index + 1 :])),
-            (cwd, rewritten) if len(segments) == 1 else None,
+            read_source(cwd, rewritten, index, segment),
         )
         if problem:
             return f"{problem} {GLAB_STEP}"

@@ -521,6 +521,15 @@ def sent_words(
     return words
 
 
+def read_source(
+    cwd: str, command: str, index: int, segment: list[str]
+) -> tuple[str, str] | None:
+    """Where the first command reads the files it sends, when nothing in the command line runs before it."""
+    if index or any(word.endswith("$") for word in segment):
+        return None
+    return cwd, command
+
+
 def gh_problem(
     arguments: list[str], later: list[str], source: tuple[str, str] | None = None
 ) -> str | None:
@@ -607,7 +616,7 @@ def merge_problem(command: str, cwd: str) -> str | None:
         problem, stdin = segment_problem(
             segment,
             list(chain.from_iterable(segments[index + 1 :])),
-            (cwd, command) if len(segments) == 1 else None,
+            read_source(cwd, command, index, segment),
         )
         if problem:
             return f"{problem} {STEP}"

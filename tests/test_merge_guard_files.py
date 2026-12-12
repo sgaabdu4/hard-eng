@@ -101,6 +101,8 @@ def test_the_guards_read_the_file_the_tool_sends(
     assert gitlab_merge.glab_merge_problem(f"{note} | jq .id", cwd) is None
     graphql = "gh api graphql --input query.graphql | jq .data"
     assert merge_guard.merge_problem(graphql, cwd) is None
+    written = f'{note} --jq "$(printf x > Note.json)"'
+    assert gitlab_merge.glab_merge_problem(written, cwd)
     upload = "glab api -X POST projects/:id/uploads --form file=@merge.png"
     assert gitlab_merge.glab_merge_problem(upload, cwd) is None
     hidden = "glab api --input projects/1/uploads -X POST projects/1/issues/3/notes"
