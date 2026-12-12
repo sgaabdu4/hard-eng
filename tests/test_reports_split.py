@@ -108,12 +108,17 @@ def test_a_nested_gate_path_never_matches_the_same_path_at_the_root(
 
 
 @pytest.mark.parametrize(
-    "options", [["--threshold", "0"], ["--threshold", "0", "--output", "."]]
+    "options",
+    [
+        ["--threshold", "0"],
+        ["--threshold", "0", "--output", "."],
+        ["--threshold", "0", "--ignore", "fixtures"],
+    ],
 )
 def test_a_nested_jscpd_gate_with_options_first_counts_its_own_lines(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], options: list[str]
 ) -> None:
-    """The reader names each copy from the root also when options come before the gate's target, and an option value that names the same folder names each copy once."""
+    """The reader names each copy from the root also when options come before the gate's target; an option value is never read as a target, so a mirrored fixtures folder makes no second name."""
     root = tmp_path / "repo"
     init(root)
     report = root / "shop/coverage/jscpd/jscpd-report.json"
@@ -125,7 +130,7 @@ def test_a_nested_jscpd_gate_with_options_first_counts_its_own_lines(
     (root / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [{"path": "shop", "checks": [gate]}], "shared": []})
     )
-    for name in ("shop/a.ts", "shop/b.ts"):
+    for name in ("shop/a.ts", "shop/b.ts", "shop/fixtures/a.ts", "shop/fixtures/b.ts"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text("x\n")
     base = commit(root, "base")
