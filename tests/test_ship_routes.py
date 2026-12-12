@@ -42,7 +42,10 @@ def develop_policy(
 
 
 def develop_with_hooks(
-    fixture: Fixture, start: str, files: dict[str, str] | None = None, hooks: bool = True
+    fixture: Fixture,
+    start: str,
+    files: dict[str, str] | None = None,
+    hooks: bool = True,
 ) -> None:
     """origin/develop: `start` with Hard Eng's real hooks and these file edits, as a project's develop branch holds them."""
     root = fixture.root
