@@ -34,6 +34,10 @@ Authority: Autonomous — the coordinator's brief for this builder (this session
 
 Review declined: .hooks/gate_cache.py:425 a gate with its own `--include` still hashes the files it did not scan and writes their record, which its include cut never reads :: it costs one hash per unscanned file on a passing run of a rare gate form, and the record is correct.
 Review declined: .hooks/gate_schedule.py:713 .hooks/gate_cache.py:325 a kept-store runner with `uvx --offline semgrep@<pin>` and no `scan` word rescans every file :: every shipped template (5) and every gate file in the local real-project copies (30) writes `semgrep scan`; the missed cache costs time only, never a finding or a verdict.
+Review declined: .hooks/ci_jobs.py:345 a long unquoted `if:` that wraps across lines with a blank line before the next `&&` clause is rewritten with its continuation at column one :: 0 of 102 workflow files in 33 projects hold an `if:` that wraps across lines, and 0 hold one with a blank line inside; the owner's standing goal says "For challenging ignore stupid niche cases" (2026-12-10)
+Review declined: .hooks/ci_jobs.py:317 .hooks/ci_jobs.py:343 cache steps that share a condition through a YAML anchor and alias get the anchor's span, so the replacement removes the anchor and can edit one span twice :: 0 of 102 workflow files in 33 projects hold a YAML anchor or alias; same goal quote
+Review declined: .hooks/ci_jobs.py:343 a folded condition such as `if: >- # comment` loses its header comment when the scalar is rewritten :: 0 of 335 `if:` values in 102 workflow files in 33 projects hold a block header with a comment; same goal quote
+Review declined: .hooks/ci_jobs.py:300 a job whose display name equals a managed cache step name gets a job-level guard that names `steps` :: 0 of 33 projects' workflows hold a job named like a managed cache step, and only 2 projects hold the managed steps at all; same goal quote
 
 ## Acceptance + steps
 
