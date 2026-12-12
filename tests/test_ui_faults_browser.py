@@ -52,6 +52,16 @@ HEADINGS = {
         ".eye{font-size:12px}.h{margin:16px 0}",
         0,
     ),
+    "after-a-small-label-in-two-spans": (
+        "<p class=eye><span>Step</span> <span>two</span></p><h2 class=h>Section</h2><p>Section body.</p>",
+        ".eye{font-size:12px}.h{margin:4px 0 16px}",
+        0,
+    ),
+    "after-a-label-over-steps-with-small-badges": (
+        "<p class=eye>Start here</p><h2 class=h>Setup</h2><div><p><b class=eye>1</b> Open the app</p></div>",
+        ".eye{font-size:12px}.h{margin:16px 0 20px}",
+        0,
+    ),
     "first-of-its-block": (
         "<section><h2 class=h>Section</h2><p>Section body.</p></section>",
         ".h{margin:0 0 24px}",
@@ -78,6 +88,11 @@ COVERS = {
     "a-painted-cover": (
         "<div class=w><p>Balance is shown here</p><div class=cover></div></div>",
         ".w{position:relative}.cover{position:absolute;inset:0;background:#fff}",
+        1,
+    ),
+    "a-white-layer-over-a-white-card": (
+        "<div class=card><p>Balance is shown here</p><div class=cover></div></div>",
+        ".card{position:relative;background:#fff;border:1px solid #ccc}.cover{position:absolute;inset:0;background:#fff}",
         1,
     ),
     "a-label-that-takes-no-pointer": (
@@ -126,6 +141,11 @@ HIDDEN = {
         "<ul><li class=row>Invoice 12 <span class=acts><button>Edit</button></span></li></ul>",
         ".acts{opacity:0}.row:hover .acts{opacity:1}",
         0,
+    ),
+    "a-paragraph-beside-a-shown-paragraph": (
+        "<h2>News</h2><p>Shown text</p><p class=hide>Latest update text</p>",
+        ".hide{opacity:0}",
+        1,
     ),
     "a-slide-beside-a-shown-slide": (
         "<div class=slides><div class=slide><p>Slide one text</p></div><div class='slide off'><p>Slide two text</p></div></div>",
@@ -180,6 +200,12 @@ def test_a_clipped_menu(
 LINES = {
     "a-wide-paragraph": (f"<p>{LONG}</p>", SCALE, 1),
     "a-narrow-paragraph": (f"<p style='max-width:40ch'>{LONG}</p>", SCALE, 0),
+    "a-paragraph-all-in-inline-tags": (f"<p><span>{LONG}</span></p>", SCALE, 1),
+    "a-narrow-paragraph-all-in-inline-tags": (
+        f"<p style='max-width:40ch'><span>{LONG}</span></p>",
+        SCALE,
+        0,
+    ),
     "a-table-cell": (f"<table><tr><td>{LONG}</td></tr></table>", SCALE, 0),
     "over-the-design-measure": (f"<p style='max-width:40ch'>{LONG}</p>", MEASURE, 1),
     "two-columns-in-a-list-item": (
@@ -253,6 +279,10 @@ IMAGES = {
         0,
     ),
     "an-svg-with-only-a-view-box": (f'<img alt=Icon src="{VIEW_BOX}">', 0),
+    "a-missing-svg-file": (
+        "<img alt=Export src='/icons/export.svg' width=24 height=24>",
+        1,
+    ),
 }
 
 
@@ -295,6 +325,35 @@ def test_a_header_action_row(
         len(hits(tmp_path, site, browser, "action-row-gap", ROW, ROW_CSS + css, design))
         == count
     )
+
+
+HEADER = "<header class=top><h1 class=t>Clients</h1><div class=acts><button class=b>Export</button></div></header><section class=card><div class=sk></div></section>"
+ROW_SHAPES = {
+    "a-row-at-the-end-of-a-page-header": (
+        HEADER,
+        ".t{margin-bottom:12px}.top{margin-bottom:4px}",
+        1,
+    ),
+    "a-page-header-row-nearer-its-heading": (
+        HEADER,
+        ".t{margin-bottom:8px}.top{margin-bottom:24px}",
+        0,
+    ),
+    "a-search-field-with-its-help-text": (
+        "<h1 class=t>Clients</h1><input aria-label=Search class=f><p class=help>Search by name.</p>",
+        ".t{margin-bottom:12px}.f{display:block;height:44px;margin-bottom:4px}.help{margin:0}",
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ROW_SHAPES)
+def test_the_shape_of_a_header_action_row(
+    tmp_path: Path, site: str, browser: ModuleType, case: str
+) -> None:
+    body, css, count = ROW_SHAPES[case]
+    found = hits(tmp_path, site, browser, "action-row-gap", body, ROW_CSS + css)
+    assert len(found) == count
 
 
 HEAD = "<div class=head><h1>Clients</h1><div class=acts><button class=b>Export</button></div></div>"
@@ -352,6 +411,16 @@ TOUCHES = {
         "",
         0,
     ),
+    "two-rounded-cards-of-one-class": (
+        "<section class=c2><p>Billing</p></section><section class=c2><p>Shipping</p></section>",
+        ".c2{border:1px solid #ccc;border-radius:8px;padding:16px}",
+        1,
+    ),
+    "a-right-button-over-a-narrow-left-notice": (
+        "<div class=end><button class=b>Export</button></div><div class=note style='width:160px'>Saved</div>",
+        ".end{display:flex;justify-content:flex-end}",
+        0,
+    ),
     "a-chip-line-under-a-title": (
         "<div><p>Item one</p><p class=m><span class=note>Open</span></p></div>",
         ".m{display:flex}.note{padding:2px 8px}",
@@ -376,6 +445,20 @@ def test_a_page_with_no_spacing_scale_fails_only_a_touching_block(
     tmp_path: Path, site: str, browser: ModuleType, gap: str, count: int
 ) -> None:
     design = "---\nrounded:\n  sm: 4px\n---\n# Design\n"
+    css = TOUCH_CSS + f".head{{margin-bottom:{gap}}}"
+    found = hits(
+        tmp_path, site, browser, "touching-blocks", HEAD + SKELETON, css, design
+    )
+    assert len(found) == count
+
+
+@pytest.mark.parametrize(("gap", "count"), [("4px", 1), ("8px", 0)])
+def test_an_em_spacing_scale_sets_the_smallest_step(
+    tmp_path: Path, site: str, browser: ModuleType, gap: str, count: int
+) -> None:
+    design = (
+        "---\nspacing:\n  xs: 0.5em\n  sm: 1em\n  md: 1.5em\n  lg: 2em\n---\n# Design\n"
+    )
     css = TOUCH_CSS + f".head{{margin-bottom:{gap}}}"
     found = hits(
         tmp_path, site, browser, "touching-blocks", HEAD + SKELETON, css, design
