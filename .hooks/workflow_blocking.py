@@ -2,10 +2,6 @@
 
 import re
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from ci_cache import StepSpans
 
 TOOLS = r'(?:bun x --package="\$MISE_PACKAGE" mise|"\$\{mise_command\[@\]\}")'
 CHECK_COMMAND = (
@@ -192,7 +188,9 @@ def covers_every_branch(patterns: object) -> bool:
 type Place = tuple[object, int, str]
 
 
-def line_of(text: str, place: Place, spans: "StepSpans") -> int:
+def line_of(
+    text: str, place: Place, spans: "dict[tuple[str, int], tuple[int, int, int]]"
+) -> int:
     """The step's line; the scan's first finding reads the step spans into `spans` for the rest."""
     from ci_cache import step_line, step_spans
 
@@ -203,7 +201,10 @@ def line_of(text: str, place: Place, spans: "StepSpans") -> int:
 
 
 def skip_hits(
-    name: str, text: str, words: list[tuple[str, str, Place]], spans: "StepSpans"
+    name: str,
+    text: str,
+    words: list[tuple[str, str, Place]],
+    spans: "dict[tuple[str, int], tuple[int, int, int]]",
 ) -> list[str]:
     only = {language for kind, language, _ in words if kind == "only"}
     return [
@@ -253,7 +254,11 @@ def check_steps(job: dict[str, object]) -> list[tuple[int, dict[str, object]]]:
 
 
 def step_findings(
-    name: str, text: str, job_id: object, job: dict[str, object], spans: "StepSpans"
+    name: str,
+    text: str,
+    job_id: object,
+    job: dict[str, object],
+    spans: "dict[tuple[str, int], tuple[int, int, int]]",
 ) -> tuple[list[str], list[tuple[str, str, Place]]]:
     found: list[str] = []
     words: list[tuple[str, str, Place]] = []
@@ -294,7 +299,7 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
     jobs = data.get("jobs")
     checks = 0
     words: list[tuple[str, str, Place]] = []
-    spans: StepSpans = {}
+    spans: dict[tuple[str, int], tuple[int, int, int]] = {}
     skipped = skippable_jobs(jobs) if isinstance(jobs, dict) else set()
     for job_id, job in (jobs if isinstance(jobs, dict) else {}).items():
         if not isinstance(job, dict):
