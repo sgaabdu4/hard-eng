@@ -252,8 +252,9 @@ SORTABLE_ROW = """export function PhotoRow({ photo }) {
         ),
         (
             "src/PhotoRow.tsx",
-            SORTABLE_ROW.replace("const { ref }", "const {\n    setNodeRef: rowRef,\n  }")
-            .replace("ref={ref}", "ref={rowRef}"),
+            SORTABLE_ROW.replace(
+                "const { ref }", "const {\n    setNodeRef: rowRef,\n  }"
+            ).replace("ref={ref}", "ref={rowRef}"),
             8,
         ),
     ],
@@ -292,8 +293,10 @@ def test_a_text_field_inside_a_draggable_item_fails(
         ),
         (
             "lib/photos.dart",
-            "ReorderableListView(\n  header: TextField(controller: search),\n"
-            "  onReorder: move,\n  children: tiles,\n)\n",
+            (
+                "ReorderableListView(\n  header: TextField(controller: search),\n"
+                "  onReorder: move,\n  children: tiles,\n)\n"
+            ),
         ),
     ],
     ids=[
