@@ -347,6 +347,16 @@ TOUCHES = {
         ".frame{border:1px solid #ccc;border-radius:8px}.bar{padding:8px 16px;background:#eee;border-bottom:1px solid #ccc}",
         0,
     ),
+    "a-heading-under-a-banner": (
+        "<div class=note>Late banner</div><h2>Summary</h2>",
+        "",
+        0,
+    ),
+    "a-chip-line-under-a-title": (
+        "<div><p>Item one</p><p class=m><span class=note>Open</span></p></div>",
+        ".m{display:flex}.note{padding:2px 8px}",
+        0,
+    ),
 }
 
 
