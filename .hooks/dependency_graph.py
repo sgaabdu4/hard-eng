@@ -371,10 +371,16 @@ def shared_only(shared: Group, names: set[str]) -> Group:
 
 
 def started_tool(command: list[str]) -> str:
-    """The tool a command starts: the first word of an `sh -c` or `bash -c` script, and `bun` for `bunx`."""
+    """The tool a command starts: the first word of an `sh -c` or `bash -c` script, read as the shell reads it, and `bun` for `bunx`."""
     name = Path(command[0]).name
     if name in {"sh", "bash"} and command[1:2] == ["-c"] and command[2:3]:
-        name = Path(next(iter(command[2].split()), name)).name
+        import shlex
+
+        try:
+            words = shlex.split(command[2], comments=True)
+        except ValueError:
+            words = [name]
+        name = Path(next(iter(words), name)).name
     return "bun" if name == "bunx" else name
 
 
