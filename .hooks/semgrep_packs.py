@@ -15,6 +15,7 @@ from typing import TypedDict, cast
 from gate_cache import CONFIG_FLAGS
 from hot_paths import PACK_FOLDER as FOLDER
 from hot_paths import RULES
+from scan_findings import SEMGREP_NO_SUMMARY
 
 PINS = RULES.with_name("packs.json")
 ARCHIVE = "https://codeload.github.com/{repository}/tar.gz/{commit}"
@@ -25,8 +26,11 @@ RULE_SUFFIXES = frozenset({".yaml", ".yml"})
 Rule = dict[str, object]
 
 
-class PackError(OSError):
-    """A pinned pack that could not be fetched or built: the gate fails, and the runner never records the text as debt."""
+class PackError(ValueError):
+    """A pinned pack that could not be fetched or built: Semgrep never ran, so the debt judge reads the text as a scan it cannot judge and the gate fails."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"{SEMGREP_NO_SUMMARY}: {reason}")
 
 
 class Pack(TypedDict):
@@ -65,7 +69,7 @@ def commit_rules(repository: str, commit: str, wanted: set[str]) -> dict[str, Ru
     keys = {name.rpartition(".")[0] for name in wanted}
     try:
         return archive_rules(archive(repository, commit), keys)
-    except (http.client.HTTPException, tarfile.TarError, EOFError) as error:
+    except (OSError, http.client.HTTPException, tarfile.TarError, EOFError) as error:
         raise PackError(
             f"Semgrep packs at {repository}@{commit} could not be read: {error!r}"
         ) from error
