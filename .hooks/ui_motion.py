@@ -1,14 +1,53 @@
-"""Page script text for the motion rules of `browser measure` and the share of empty space on the first screen. It reads the shared element pass of ui_shape; a frame box (a frame the page cannot read, or capture's holder for it) runs its own motion, so it is not judged."""
+"""Page script text for the motion and shift rules of `browser measure` and the share of empty space on the first screen. It reads the shared element pass of ui_shape; a frame box (a frame the page cannot read, or capture's holder for it) runs its own motion, so it is not judged."""
 
 import json
+from pathlib import Path
 
-MOTION_LIMITS = {"max_ms": 500, "cell_px": 32, "min_region_px": 64}
-MOTION_RULES = {"motion-limits": "Design system", "motion-guard": "Design system"}
+MOTION_LIMITS = {"max_ms": 500, "cell_px": 32, "min_region_px": 64, "press_px": 4}
+MOTION_RULES = {
+    "motion-limits": "Design system",
+    "motion-guard": "Design system",
+    "enter-motion": "Design system",
+    "pressed-shift": "States",
+    "hidden-size": "States",
+}
+KEYFRAMES_JS = r"""const seconds = (v) => (v.endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000);
+const frameProps = new Map();
+const readFrames = (rules) => {
+  for (const r of rules) {
+    if (r instanceof CSSKeyframesRule) frameProps.set(r.name, new Set([...r.cssRules].flatMap((k) => [...k.style])));
+    else if (r.cssRules && (!r.media || matchMedia(r.media.mediaText).matches) && !(r instanceof CSSSupportsRule && !CSS.supports(r.conditionText))) readFrames(r.cssRules);
+  }
+};
+for (const sheet of document.styleSheets) { try { readFrames(sheet.cssRules); } catch (e) { continue; } }
+const MOVES = /^(transform|translate|scale|rotate)$/;
+"""
+MEDIA_STATE = "[matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]"
+REDUCED_JS = r"""(() => {
+HIDE_JS
+KEYFRAMES_JS
+const found = [], seen = new Set();
+const busy = (el) => !!el.closest("[role=status],[role=progressbar],[aria-busy=true]");
+const nameOf = (el) => { const t = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " "); return t ? Array.from(hide(t).slice(0, 60)).slice(0, 30).join("") : el.tagName.toLowerCase(); };
+const report = (el) => { const at = nameOf(el); if (!seen.has(at)) { seen.add(at); found.push({ rule: "motion-guard", at, why: "reduced" }); } };
+for (const el of document.body.querySelectorAll("*")) {
+  const s = getComputedStyle(el);
+  if (s.animationName === "none" || busy(el) || !el.checkVisibility()) continue;
+  const durations = s.animationDuration.split(",").map((d) => seconds(d.trim()));
+  s.animationName.split(",").forEach((name, i) => { const props = frameProps.get(name.trim()); if (durations[i % durations.length] > 0 && props && [...props].some((p) => MOVES.test(p))) report(el); });
+}
+for (const a of document.getAnimations()) {
+  if (a.playState !== "running" || a instanceof CSSAnimation || a instanceof CSSTransition) continue;
+  const el = a.effect && a.effect.target;
+  if (el && !busy(el) && a.effect.getKeyframes().some((k) => Object.keys(k).some((p) => MOVES.test(p)))) report(el);
+}
+return JSON.stringify(found);
+})()"""
 MOTION_JS = r"""{
 const MO = MOTION_JSON;
 const LAYOUT = /^(width|height|top|left|right|bottom|margin|padding|min-|max-)/;
 const ENTERS = "[role=dialog],[role=alertdialog],[role=menu],[role=tooltip],[role=alert],[role=status],[popover],dialog";
-const seconds = (v) => (v.endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000);
+KEYFRAMES_JS
 const listOf = (v) => v.match(/[a-z-]+(?:\([^)]*\))?/g) || [];
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
 let moves = false;
@@ -26,6 +65,9 @@ for (const el of els) {
       if (busy) return;
       if (counts[i % counts.length] === "infinite") report({ rule: "motion-limits", at: gist(el), why: "endless" });
       else if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
+      for (const property of frameProps.get(name.trim()) || []) {
+        if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest("[role=progressbar]")) report({ rule: "motion-limits", at: gist(el), why: property, ms });
+      }
     });
   }
   if (s.transitionDuration === "0s") continue;
@@ -46,6 +88,45 @@ for (const el of els) {
 const guarded = (rules) => [...rules].some((r) => (r.media && /prefers-reduced-motion/.test(r.media.mediaText)) || (r.cssRules && guarded(r.cssRules)));
 const guard = [...document.styleSheets].some((sheet) => { try { return guarded(sheet.cssRules); } catch (e) { return false; } });
 if (moves && !guard) report({ rule: "motion-guard" });
+const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
+const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => {
+  const s = getComputedStyle(n);
+  const spans = s.animationDuration.split(",").map((d) => seconds(d.trim()));
+  if (s.animationName.split(",").some((name, i) => name.trim() !== "none" && spans[i % spans.length] > 0 && [...(frameProps.get(name.trim()) || ["opacity"])].some((p) => ENTRY.test(p)))) return true;
+  const waits = s.transitionDuration.split(",").map((d) => seconds(d.trim()));
+  if (s.transitionProperty.split(",").some((p, i) => ENTRY.test(p.trim()) && waits[i % waits.length] > 0)) return true;
+  return ["opacity", "transform", "translate", "scale"].some((p) => n.style[p] !== "");
+});
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  for (const el of els) {
+    if (frameBox(el) || !el.matches(ENTERS) || el.matches("[role=alert]") || (el.parentElement && el.parentElement.closest(ENTERS))) continue;
+    if (!el.matches(":modal,:popover-open") && !["fixed", "absolute"].includes(info.get(el).s.position)) continue;
+    if (!entering(el)) report({ rule: "enter-motion", at: gist(el) });
+  }
+}
+for (const el of document.body.querySelectorAll("*")) {
+  if (framed.has(el)) continue;
+  const s = info.has(el) ? info.get(el).s : getComputedStyle(el);
+  if (s.contentVisibility === "auto" && s.containIntrinsicSize === "none") report({ rule: "hidden-size", at: gist(el) });
+}
+const pressed = document.activeElement;
+if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryTypes || []).includes("layout-shift")) {
+  const after = [];
+  await new Promise((resolve) => {
+    try {
+      const obs = new PerformanceObserver((list) => after.push(...list.getEntries()));
+      obs.observe({ type: "layout-shift", buffered: true });
+      setTimeout(() => { after.push(...obs.takeRecords()); obs.disconnect(); resolve(); }, 0);
+    } catch { resolve(); }
+  });
+  for (const entry of after.filter((e) => e.hadRecentInput)) {
+    for (const source of entry.sources || []) {
+      const node = source.node && (source.node.nodeType === 1 ? source.node : source.node.parentElement);
+      const px = source.currentRect.top - source.previousRect.top;
+      if (node && node.contains(pressed) && Math.abs(px) > MO.press_px) report({ rule: "pressed-shift", at: gist(pressed), px: Math.round(px) });
+    }
+  }
+}
 const main = document.querySelector("main,[role=main]");
 const area = main && main.getBoundingClientRect();
 const left = area ? Math.max(0, area.left) : 0, top = area ? Math.max(0, area.top) : 0;
@@ -69,4 +150,29 @@ if (area && right - left >= MO.min_region_px && bottom - top >= MO.min_region_px
 
 def motion_script() -> str:
     """The motion rules and the empty share of a page, after the shared element pass."""
-    return MOTION_JS.replace("MOTION_JSON", json.dumps(MOTION_LIMITS))
+    return MOTION_JS.replace("MOTION_JSON", json.dumps(MOTION_LIMITS)).replace(
+        "KEYFRAMES_JS", KEYFRAMES_JS
+    )
+
+
+def reduced_motion(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
+    """The elements that still move with reduced motion on; the page keeps its colour scheme, and a page that has reduced motion on already is read as it is."""
+    from browser import HIDE_JS, require, run_tool
+
+    dark, already = json.loads(
+        require(run_tool(tool, folder, session, "eval", MEDIA_STATE))
+    )
+    scheme = ["dark"] if dark else []
+    script = REDUCED_JS.replace("HIDE_JS", HIDE_JS).replace(
+        "KEYFRAMES_JS", KEYFRAMES_JS
+    )
+    if not already:
+        require(
+            run_tool(tool, folder, session, "set", "media", *scheme, "reduced-motion")
+        )
+    try:
+        reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
+    finally:
+        if not already:
+            require(run_tool(tool, folder, session, "set", "media", *scheme))
+    return json.loads(json.loads(reply))

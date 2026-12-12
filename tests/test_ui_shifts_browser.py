@@ -45,7 +45,7 @@ def test_content_visibility_auto_with_no_intrinsic_size_is_found(
     )
     css = ".lazy{content-visibility:auto}.sized{content-visibility:auto;contain-intrinsic-size:auto 500px}"
     record = measure_html(tmp_path, site, browser, body, css)
-    assert sorted(item["at"] for item in found(record, "hidden-size")) == [
+    assert sorted(str(item["at"]) for item in found(record, "hidden-size")) == [
         "Far lazy section",
         "Lazy section",
     ]
