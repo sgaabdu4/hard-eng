@@ -555,7 +555,7 @@ def touched_since_update(path: Path) -> bool:
         updated = _git_output(
             root, "log", "-1", "--format=%H", "--", f":/{SOURCE_FILE}"
         ).strip()
-        after = ["--first-parent", "--ancestry-path", f"{updated}..HEAD"]
+        after = ["--no-merges", "--ancestry-path", f"{updated}..HEAD"]
         written = updated and _git_output(
             root, "log", "-1", "--format=%H", *after, "--", path.name
         )
