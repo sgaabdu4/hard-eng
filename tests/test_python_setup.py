@@ -433,12 +433,13 @@ def test_the_template_ruff_gates_pass(tmp_path: Path) -> None:
         validate_gate(gate, tmp_path, set())
 
 
+@pytest.mark.parametrize("floor", [">=3.11", ">3.11.0"])
 def test_the_types_gate_checks_python_code_against_the_requires_python_floor(
-    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, floor: str
 ) -> None:
     """`Path.walk` came in Python 3.12; under a 3.11 floor the gate refuses it even when a newer interpreter runs it."""
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "fixture"\nrequires-python = ">=3.11"\n'
+        f'[project]\nname = "fixture"\nrequires-python = "{floor}"\n'
     )
     (tmp_path / "app.py").write_text(
         "from pathlib import Path\n\nfor found in Path().walk():\n    print(found)\n"
@@ -451,7 +452,7 @@ def test_the_types_gate_checks_python_code_against_the_requires_python_floor(
     gate: Gate = {
         "name": "types",
         "role": "types",
-        "command": ["uvx", "pyrefly@1.5.2", "check"],
+        "command": ["pyrefly", "check"],
     }
     group: Group = {
         "path": ".",
