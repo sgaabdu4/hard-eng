@@ -1,0 +1,93 @@
+"""Ship's PR argument and its plan and merge state messages name the next step."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import ship_actions
+import shipping
+from conftest import commit, git, plan_document
+from ship_scope import delivery_scope, plan_target
+from test_shipping import FakeGitHub, _check, _fixture, _patch_gh, _pull
+
+
+def _origin(tmp_path: Path, url: str) -> Path:
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "remote", "add", "origin", url)
+    return tmp_path
+
+
+def test_ship_takes_a_pr_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from forge import pr_address
+
+    github = _origin(tmp_path / "hub", "https://github.com/acme/widget.git")
+    gitlab = _origin(tmp_path / "lab", "https://gitlab.com/group/App.git")
+    assert pr_address(github, "12") == "https://github.com/acme/widget/pull/12"
+    assert pr_address(gitlab, "7") == "https://gitlab.com/group/app/-/merge_requests/7"
+    url = "https://github.com/acme/widget/pull/3"
+    assert pr_address(github, url) == url
+    seen: list[str] = []
+
+    def stage_proof(*args: object) -> None:
+        seen.append(str(args[2]))
+        raise shipping.ShippingError("stopped")
+
+    monkeypatch.setattr(ship_actions, "stage_proof", stage_proof)
+    with pytest.raises(shipping.ShippingError, match="stopped"):
+        ship_actions.run(github, None, "12", "ready", None, "rebase")
+    assert seen == ["https://github.com/acme/widget/pull/12"]
+
+
+def big_change(_: Path) -> tuple[bool, str]:
+    return False, "it is big"
+
+
+def test_ship_uses_the_one_plan_in_the_branch_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import change_size
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "test@example.invalid")
+    git(root, "config", "user.name", "Ship Test")
+    policy: dict[str, object] = {"base": "main", "checks": ["build"], "delivery": []}
+    (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
+    commit(root, "base")
+    git(root, "switch", "-qc", "task")
+    (root / "features/task").mkdir(parents=True)
+    plan = root / "features/task/PLAN.md"
+    plan.write_text(plan_document() + "Delivery target: Merge\n")
+    commit(root, "the task plan")
+    monkeypatch.setattr(change_size, "size_verdict", big_change)
+    assert delivery_scope(root, None, []) == (plan.resolve(), "Merge")
+    (root / "PLAN.md").write_text(plan_document() + "Delivery target: Merge\n")
+    commit(root, "a second plan")
+    with pytest.raises(shipping.ShippingError, match="pass --plan"):
+        delivery_scope(root, None, [])
+
+
+def test_delivered_names_the_base_branch_when_the_plan_is_missing(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(shipping.ShippingError) as refused:
+        plan_target(tmp_path, tmp_path / "PLAN.md")
+    assert "head branch" in str(refused.value)
+    assert "pull the base branch" in str(refused.value)
+
+
+def test_ship_names_the_merge_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = _fixture(tmp_path)
+    pull = _pull(fixture, mergeable=False, mergeable_state="dirty")
+    _patch_gh(monkeypatch, FakeGitHub(pull, [_check(fixture.head)]))
+    with pytest.raises(shipping.ShippingError, match=r"not clean: dirty"):
+        shipping.verify(
+            fixture.root, fixture.plan, "https://github.com/acme/widget/pull/1", "ready"
+        )
