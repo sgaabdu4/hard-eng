@@ -139,7 +139,7 @@ Proof: guidance
 
 ## HE-PR-COMMITS
 
-A PR holds at most 100 commits; GitHub can refuse to rebase more. `ship` refuses above the cap, and so does pre-push when it leaves the full check to CI; every `check` except `--quick` warns from 80. Above the cap, move the oldest finished commits to a branch and PR of their own. Merge it, then rebase the rest onto the base. Or join neighbour commits on the same base commit; `git diff <old head> <new head>` must then print nothing. Push the joined branch with `--force-with-lease`, and never pull the old commits back in. Pre-push counts from `shipping.base` and skips what the default branch holds; in `ship`, the Hard Eng update PR and a PR into a branch other than `shipping.base` never reach the cap.
+A PR holds at most 100 commits; GitHub can refuse to rebase more. `ship` refuses above the cap, and so does pre-push when it leaves the full check to CI; every `check` except `--quick` warns from 80. Above the cap, move the oldest finished commits to a branch and PR of their own. Merge it, then rebase the rest onto the base. Or join neighbour commits on the same base commit; `git diff <old head> <new head>` must then print nothing. Push the joined branch with `--force-with-lease`, and never pull the old commits back in. Pre-push counts from `shipping.base` and skips what the default branch holds; in `ship`, the cap skips a release from `shipping.base` to the default branch and the join back, and the Hard Eng update PR never reaches it.
 
 Proof: check
 
