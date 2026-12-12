@@ -13,12 +13,12 @@ Sources: issue #944 body and its comments of 7 and 8 Dec 2026, read in full
 Reviewer: N/A — one short issue with two short comments.
 Deliverables: None
 
-- #944 problem: a failed UI evidence step stops `check --full`, and the stages after it do not run: In scope — A failed UI evidence step still runs the gates and lists both
-- #944 fix: run every stage that does not depend on UI evidence, and list all failures in one report: In scope — A failed UI evidence step is listed beside the rule findings
-- #944 acceptance: a failing test first, then the gate runs and its result is listed: In scope — A failed UI evidence step still runs the gates and lists both
+- #944 problem: a failed UI evidence step stops `check --full`, and the stages after it do not run: In scope — a failed UI evidence step still runs the gates and lists both
+- #944 fix: run every stage that does not depend on UI evidence, and list all failures in one report: In scope — a failed UI evidence step is listed beside the rule findings
+- #944 acceptance: a failing test first, then the gate runs and its result is listed: In scope — a failed UI evidence step still runs the gates and lists both
 - #944 acceptance: wall time no worse; the stages keep their parallel runs: In scope — The gates run in the same parallel schedule
-- #944 comment of 7 Dec: a failed plan form stage stops the check before the whole-project rows are listed: In scope — A plan refusal waits until the gates have run
-- #944 comment of 8 Dec: `judged_stage` runs before `run_gates`, so a missing plan hides a format fault: In scope — A plan refusal waits until the gates have run
+- #944 comment of 7 Dec: a failed plan form stage stops the check before the whole-project rows are listed: In scope — a plan refusal waits until the gates have run
+- #944 comment of 8 Dec: `judged_stage` runs before `run_gates`, so a missing plan hides a format fault: In scope — a plan refusal waits until the gates have run
 
 ## Repository context
 

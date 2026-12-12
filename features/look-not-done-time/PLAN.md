@@ -13,10 +13,10 @@ Sources: issue #1027 body, read in full
 Reviewer: N/A — one short issue with four suggestions.
 Deliverables: None
 
-- #1027 problem: a form fault in one item refuses the whole answer: In scope — A form refusal gets one corrected answer, on develop
-- #1027 suggestion 1: send the reviewer its own answer once with the refusal text: In scope — A form refusal gets one corrected answer, on develop
-- #1027 suggestion 2: keep the images whose items all passed the form: In scope — A not done run keeps the pictures that no problem names, on develop
-- #1027 suggestion 3: record the time of `not done` runs too, as their own step, so `ship --status` shows the cost: In scope — A look run that ends not done records its time as its own step
+- #1027 problem: a form fault in one item refuses the whole answer: In scope — a form refusal gets one corrected answer, on develop
+- #1027 suggestion 1: send the reviewer its own answer once with the refusal text: In scope — a form refusal gets one corrected answer, on develop
+- #1027 suggestion 2: keep the images whose items all passed the form: In scope — a not done run keeps the pictures that no problem names, on develop
+- #1027 suggestion 3: record the time of `not done` runs too, as their own step, so `ship --status` shows the cost: In scope — a look run that ends not done records its time as its own step
 - #1027 suggestion 4: runs only inside `look`, so no hook gets slower: In scope — No hook does more work
 
 ## Repository context
