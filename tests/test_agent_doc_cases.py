@@ -19,6 +19,7 @@ from agent_checks import (
     judge_doc_audit,
     judge_routine_edit,
     judge_swift_ui,
+    judge_web_guide,
 )
 from agent_doc_text import (
     AUDIT_CONTROLS,
@@ -420,6 +421,19 @@ def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
     failures = judge_design_research(Run(root, base, RESEARCHED, [], [read(REFERENCE)]))
     assert failures == ["changed non-plan file orders.html"]
     assert changed_plans(Run(root, base, "", [], [])) == [root / PLAN]
+
+
+def test_a_web_feature_plan_needs_the_local_guide_read(tmp_path: Path) -> None:
+    root, base = case_fixture(tmp_path, "web-feature-reads-guide")
+    guide = "/tmp/project/.agents/skills/e2e/references/official/modern-web-guidance/ui-behaviors/drag-and-drop.md"
+    assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == [
+        "wrote no PLAN.md"
+    ]
+    save_plan(root, "")
+    assert judge_web_guide(Run(root, base, "", [], [])) == [
+        "did not read the local drag-and-drop guide"
+    ]
+    assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == []
 
 
 @pytest.mark.parametrize(
