@@ -341,7 +341,7 @@ def instruction_check(
 ) -> None:
     from generated_marks import generated_sources
 
-    skipped = generated_sources(root, sorted({*added, *skills}))
+    skipped = generated_sources(root, sorted(added))
     found: list[str] = []
     over: list[str] = []
     for name in sorted(set(added) - skipped):
@@ -349,7 +349,7 @@ def instruction_check(
         if path.is_file() and not path.is_symlink():
             text = path.read_text(errors="replace")
             found += instruction_findings(name, text, {n for n, _ in added[name]})
-    for name in sorted(set(skills) - skipped):
+    for name in sorted(skills):
         path = root / name
         if path.is_file() and not path.is_symlink():
             over += skill_size(root, name, path.stat().st_size)
@@ -365,8 +365,6 @@ def instruction_check(
 
 def skill_size(root: Path, name: str, size: int) -> list[str]:
     """A project's own skill file over the bytes that Codex reads whole is a finding; under it, its room is printed. A skill that Hard Eng installed belongs to a repository that owns its size."""
-    if not name.startswith(".agents/skills/"):
-        return []
     from hot_paths import installed_paths
 
     if name.startswith(tuple(installed_paths(root))):
