@@ -25,6 +25,7 @@ def test_requirement_text_names_every_kind() -> None:
         "A class string is",
         "import a library export that holds a class string",
         "one `Disclosure` part",
+        "a second entry gives its part its own name",
     ):
         assert word in exempt, word
     for word in (
