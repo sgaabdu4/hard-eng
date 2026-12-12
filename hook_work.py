@@ -5,6 +5,7 @@ import compileall
 import contextlib
 import json
 import os
+import re
 import resource
 import shutil
 import signal
@@ -322,8 +323,9 @@ def build_clone(
     install(clone, tree, keep_marker)
     git(clone, "branch", "-f", branch, "HEAD")
     remote = clone.parent / f"{clone.name}-remote.git"
-    git(clone.parent, "init", "-q", "--bare", "-b", branch, str(remote))
-    git(clone, "push", "-q", str(remote), f"HEAD:refs/heads/{branch}")
+    git(clone.parent, "init", "-q", "--bare", "--template=", "-b", branch, str(remote))
+    (remote / "objects/info/alternates").write_text(f"{clone / '.git/objects'}\n")
+    git(remote, "update-ref", f"refs/heads/{branch}", git(clone, "rev-parse", "HEAD"))
     git(clone, "remote", "set-url", "origin", str(remote))
     git(clone, "fetch", "-q", "origin")
     git(clone, "remote", "set-head", "origin", branch)
@@ -534,9 +536,9 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     return env
 
 
-def alive(marker: Path) -> bool:
+def alive(process: int) -> bool:
     try:
-        os.kill(int(marker.stem), 0)
+        os.kill(process, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -547,7 +549,7 @@ def alive(marker: Path) -> bool:
 def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
     """A hook may leave a process running after it ends; its work is the hook's work, so wait for it."""
     deadline = time.monotonic() + seconds
-    while any(alive(marker) for marker in folder.glob("*.live")):
+    while any(alive(int(marker.stem)) for marker in folder.glob("*.live")):
         if time.monotonic() > deadline:
             raise ValueError(
                 f"a process that the hook started did not end in {seconds:.0f} s"
@@ -665,6 +667,7 @@ class Clone(NamedTuple):
 SIDES = ("base", "head", "control")
 STRICT = ("imports", "file opens", "process starts", "regex compiles")
 SOURCE = Path(__file__).resolve().parent
+ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
 Bests = list[dict[str, float]]
@@ -854,18 +857,29 @@ def changed_files(clone: Path, branch: str) -> list[str]:
 
 
 def prepare(
-    name: str, case: Path, scratch: Path, branch: str, base: str, head: str
+    name: str,
+    case: Path,
+    scratch: Path,
+    branch: str,
+    base: str,
+    head: str,
+    built: dict[tuple[bool, bool], dict[str, Path]],
 ) -> dict[str, Clone]:
+    """Entries with the same install and session start share one clone for each side; each run restores the clone's state first."""
+    entry = ENTRIES[name]
+    paths = built.setdefault((entry.keeps_marker, entry.needs_session), {})
     clones: dict[str, Clone] = {}
     for side in SIDES:
-        path = scratch / f"{name}-{side}-case"
-        clone = Clone(ENTRIES[name], path, scratch, scratch / "counter")
-        equal = "-equal" if clone.entry.keeps_marker else ""
-        tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{equal}"
-        session = clone.start_session if clone.entry.needs_session else None
-        build_clone(
-            case, tree, path, branch, base, head, session, clone.entry.keeps_marker
-        )
+        path = paths.get(side, scratch / f"{name}-{side}-case")
+        clone = Clone(entry, path, scratch, scratch / "counter")
+        if side not in paths:
+            equal = "-equal" if entry.keeps_marker else ""
+            tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{equal}"
+            session = clone.start_session if entry.needs_session else None
+            build_clone(
+                case, tree, path, branch, base, head, session, entry.keeps_marker
+            )
+            paths[side] = path
         clones[side] = clone
     listed = {tuple(changed_files(clone.path, branch)) for clone in clones.values()}
     if len(listed) != 1:
@@ -875,8 +889,18 @@ def prepare(
 
 @contextlib.contextmanager
 def scratch_folder() -> Generator[Path]:
-    """The folder of one run; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile."""
-    folder = Path(tempfile.mkdtemp(prefix="hook-work-")).resolve()
+    """The folder of one run, named for its process; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile. A kill that no exit path sees leaves it, so each run first removes the folders whose owner has ended."""
+    temporary = Path(tempfile.gettempdir())
+    for path in temporary.glob("hook-work-*"):
+        owner = ENDED_RUN.fullmatch(path.name)
+        if (
+            owner
+            and path.is_dir()
+            and not path.is_symlink()
+            and not alive(int(owner[1]))
+        ):
+            shutil.rmtree(path, ignore_errors=True)
+    folder = Path(tempfile.mkdtemp(prefix=f"hook-work-{os.getpid()}-")).resolve()
     try:
         yield folder
     finally:
@@ -912,8 +936,11 @@ def main(argv: list[str]) -> int:
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             prepare_trees(source, commits, scratch, names)
+            built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
-                clones = prepare(name, case, scratch, branch, case_base, case_head)
+                clones = prepare(
+                    name, case, scratch, branch, case_base, case_head, built
+                )
                 if (
                     name == "session"
                     and not (clones["base"].path / SOURCE_MARKER).exists()

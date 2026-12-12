@@ -250,7 +250,6 @@ def test_a_reader_with_its_parser_package_deleted_runs_again(
     folder = tmp_path / "text-readers" / built.name
     shutil.copytree(built, folder, symlinks=True)
     monkeypatch.setattr(text_readers, "tool_folder", lambda: tmp_path)
-    monkeypatch.setenv("BUN_INSTALL_CACHE_DIR", str(shared / "bun/cache"))
     shutil.rmtree(folder / "node_modules/oxc-parser")
     assert text_readers.read("js", query)[0]["blocks"]
 

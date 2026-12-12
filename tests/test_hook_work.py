@@ -880,12 +880,8 @@ def temp_folders(folder: Path) -> list[Path]:
 
 
 def test_a_run_that_fails_part_way_leaves_no_temp_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, own_temporary: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    temp = tmp_path / "temp"
-    temp.mkdir()
-    monkeypatch.setenv("TMPDIR", str(temp))
-    monkeypatch.setattr(tempfile, "tempdir", None)
     source, base, head = hooks_repository(tmp_path)
     (source / ".hooks/broken.py").write_text("def broken(:\n")
     head = commit(source, "a module that does not compile")
@@ -895,16 +891,12 @@ def test_a_run_that_fails_part_way_leaves_no_temp_folder(
         )
     )
     assert code == 1, capsys.readouterr()
-    assert temp_folders(temp) == []
+    assert temp_folders(own_temporary) == []
 
 
 def test_a_folder_that_does_not_vanish_at_the_first_try_is_removed_on_a_later_try(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, own_temporary: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    temp = tmp_path / "temp"
-    temp.mkdir()
-    monkeypatch.setenv("TMPDIR", str(temp))
-    monkeypatch.setattr(tempfile, "tempdir", None)
     tries: list[object] = []
 
     def first_try_does_nothing(*arguments: object, **_options: object) -> object:
@@ -925,7 +917,7 @@ def test_a_folder_that_does_not_vanish_at_the_first_try_is_removed_on_a_later_tr
         )
     )
     assert len(tries) > 1
-    assert temp_folders(temp) == []
+    assert temp_folders(own_temporary) == []
 
 
 @pytest.mark.parametrize(
