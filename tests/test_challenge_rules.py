@@ -325,9 +325,11 @@ def test_the_cut_note_names_each_file_the_diff_cuts_or_leaves_out(
     (branch / "a_small.py").write_text("small = 1\n")
     (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
     (branch / "later.py").write_text("later = 1\n")
+    git(branch, "config", "diff.noprefix", "true")
     prompt = prompt_sent(branch, tmp_path, monkeypatch)
     note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
     assert note.endswith(": huge.py, later.py]")
+    assert prompt.index(challenge.CUT_RULE) < prompt.index("\nFENCE ")
 
 
 def test_the_cut_note_of_a_change_with_many_files_keeps_the_prompt_in_its_limit(
