@@ -7,32 +7,35 @@ SHOWN_LINES = 40
 CONFLICT_HEADING = "has local edits on the same lines as this update."
 
 
-def differs(root: Path, name: str, installed: set[str]) -> ValueError:
+def differs(root: Path, name: str) -> ValueError:
     """The refusal of an update over an installed file the project changed: the base it was built from, the last project commit that changed the file and the step that restores it."""
     from debt_change import marked_branch
     from gate_config import SOURCE_FILE
+    from update_runner import REPAIR_SUBJECT
 
     try:
         base = marked_branch(root)
     except (OSError, ValueError, subprocess.SubprocessError):
         base = "the base branch"
     text = f"{name} already differs; ask before replacing it. The update is built from {base}"
-
-    def git_words(*args: str) -> list[str]:
-        done = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
-        )
-        return done.stdout.split()
-
-    found = git_words("log", "-1", "--format=%h", "HEAD", "--", name)[:1]
-    files = git_words("show", "--format=", "--name-only", *found) if found else []
-    if found and SOURCE_FILE not in files:
+    listing = ["log", "-1", "--full-diff", "--no-renames", "--name-status"]
+    done = subprocess.run(
+        ["git", *listing, "--format=%h%x1f%s", "HEAD", "--", name],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines = done.stdout.splitlines()
+    short, _, subject = (lines[:1] or [""])[0].partition("\x1f")
+    status = {path: code for code, _, path in (line.partition("\t") for line in lines)}
+    if short and SOURCE_FILE not in status and subject != REPAIR_SUBJECT:
         step = (
-            f"git revert {found[0]}"
-            if set(files) <= installed
-            else f"git checkout {found[0]}^ -- {name}"
+            f"git rm {name}"
+            if status.get(name) == "A"
+            else f"git checkout {short}^ -- {name}"
         )
-        text += f"; its commit {found[0]} changed it last. Restore the file through a PR on {base}: `{step}`"
+        text += f"; its commit {short} changed it last. Restore the file through a PR on {base}: `{step}`"
     return ValueError(
         f"{text}. To change a Hard Eng file, report the fault to Hard Eng instead of editing the installed file."
     )
