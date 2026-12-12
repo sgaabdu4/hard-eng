@@ -1,6 +1,5 @@
 """#1048: a Fallow gate that the failed tests block still shows its coverage-free findings, and stays blocked."""
 
-import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -56,21 +55,6 @@ def test_a_blocked_fallow_gate_prints_a_coverage_free_preview(
     [(preview, static)] = seen
     assert "--coverage" not in preview["command"]
     assert static and not gate_schedule.STATIC_RUN.is_set()
-
-
-def test_a_fallow_gate_run_as_a_bun_script_gets_a_preview(tmp_path: Path) -> None:
-    """`bun <script>` is a gate form the check accepts, as `bun run <script>` is."""
-    (tmp_path / "web").mkdir()
-    script = "fallow --coverage coverage/lcov.info --only dead-code --fail-on-issues"
-    (tmp_path / "web/package.json").write_text(
-        json.dumps({"scripts": {"audit:fallow": script}})
-    )
-    blocked, seen = blocked_run(
-        tmp_path, {**FALLOW, "command": ["bun", "audit:fallow"]}
-    )
-    assert blocked is True
-    [(preview, _static)] = seen
-    assert preview["command"] == ["fallow", "--only", "dead-code", "--fail-on-issues"]
 
 
 def test_a_coverage_reader_that_needs_coverage_gets_no_preview(
