@@ -156,23 +156,35 @@ def literal_dollars(command: str) -> str:
     return "".join(out)
 
 
-def bash_view(command: str) -> str:
-    """The command as bash reads its words, in a form that shlex reads the same: a line join and a comment dropped; a `#` inside a word kept as a letter that shlex does not read as a comment; an ANSI-C quote `$'...'` as a plain quote of its text; a command substitution inside double quotes as its own command; and each heredoc body as quoted words of its command, with its substitutions as commands when bash expands it."""
+SUBSTITUTION_MARKS = ("\x1c", "\x1d")
+
+
+def bash_view(command: str, mark: bool = False) -> str:
+    """The command as bash reads its words, in a form that shlex reads the same: a line join and a comment dropped; a `#` inside a word kept as a letter that shlex does not read as a comment; an ANSI-C quote `$'...'` as a plain quote of its text; a command substitution inside double quotes as its own command; and each heredoc body as quoted words of its command, with its substitutions as commands when bash expands it. With `mark`, every command substitution is its own command, with the first of `SUBSTITUTION_MARKS` before its `$` and the second where it ends."""
+    substitutes = "$(" in command or "`" in command
     if (
         "#" not in command
         and "$'" not in command
         and "<<" not in command
-        and ('"' not in command or ("$(" not in command and "`" not in command))
+        and ('"' not in command or not substitutes)
+        and not (mark and (substitutes or "<(" in command))
     ):
         return command
-    return _BashReader(command).read()
+    return _BashReader(command, mark).read()
+
+
+def _held(inner: str, mark: bool, quote: str = "") -> str:
+    """The text that puts a substitution's command `inner` in its own command, inside the quote it is in."""
+    opener, closer = SUBSTITUTION_MARKS if mark else ("", "")
+    return f"{opener}${quote} ; ( {bash_view(inner, mark)} ) ; {quote}{closer}"
 
 
 class _BashReader:
     """One pass over a command that keeps what bash reads as words; `start` says whether the next letter starts a word."""
 
-    def __init__(self, command: str) -> None:
+    def __init__(self, command: str, mark: bool = False) -> None:
         self.command, self.index, self.quote, self.start = command, 0, "", True
+        self.mark = mark
         self.kept: list[str] = []
         self.bodies: list[tuple[str, bool, bool]] = []
 
@@ -200,7 +212,7 @@ class _BashReader:
     def in_double_quotes(self, letter: str, pair: str) -> None:
         if pair == "$(" or letter == "`":
             inner, self.index = _substitution(self.command, self.index - 1)
-            self.kept.append(f'$" ; ( {bash_view(inner)} ) ; "')
+            self.kept.append(_held(inner, self.mark, '"'))
             return
         self.quote = "" if letter == '"' else '"'
         self.kept.append(letter)
@@ -222,10 +234,18 @@ class _BashReader:
             self.kept.append(word)
             self.start = False
         elif letter == "\n" and self.bodies:
-            words, self.index = _heredoc_bodies(command, index, self.bodies)
+            words, self.index = _heredoc_bodies(command, index, self.bodies, self.mark)
             self.kept.append(words + "\n")
             self.bodies.clear()
             self.start = True
+        elif self.mark and (
+            pair in ("$(", "<(")
+            and command[index + 1 : index + 2] != "("
+            or letter == "`"
+        ):
+            inner, self.index = _substitution(command, index - 1)
+            self.kept.append(_held(inner, True))
+            self.start = False
         else:
             self.quote = letter if letter in "'\"" else ""
             self.start = not self.quote and letter in " \t\n;&|()"
@@ -399,13 +419,13 @@ def _heredoc(
 
 
 def _heredoc_bodies(
-    command: str, index: int, bodies: list[tuple[str, bool, bool]]
+    command: str, index: int, bodies: list[tuple[str, bool, bool]], mark: bool
 ) -> tuple[str, int]:
     """The heredoc bodies that start at `index`, each as quoted words with the substitutions bash runs in an expanding body as commands, and the index after the last delimiter line."""
     words: list[str] = []
     for delimiter, strip, expands in bodies:
         body, index = _heredoc_body(command, index, delimiter, strip, expands)
-        words.append(_expanded(body) if expands else _single_quoted(body))
+        words.append(_expanded(body, mark) if expands else _single_quoted(body))
     return " " + " ".join(words), index
 
 
@@ -435,7 +455,7 @@ def _heredoc_body(
     return "\n".join(lines), min(index, len(command))
 
 
-def _expanded(body: str) -> str:
+def _expanded(body: str, mark: bool) -> str:
     """An expanding heredoc body as single-quoted text, with each `$(` or backtick substitution as its own command; `\\$`, `` \\` `` and `\\\\` are plain letters."""
     words, text, at = list[str](), list[str](), 0
     while at < len(body):
@@ -445,9 +465,7 @@ def _expanded(body: str) -> str:
             at += 2
         elif pair == "$(" or letter == "`":
             inner, at = _substitution(body, at)
-            words.append(
-                f"{_single_quoted(''.join(text))}$ ; ( {bash_view(inner)} ) ; "
-            )
+            words.append(_single_quoted("".join(text)) + _held(inner, mark))
             text = list[str]()
         else:
             text.append(letter)
@@ -455,8 +473,12 @@ def _expanded(body: str) -> str:
     return "".join(words) + _single_quoted("".join(text))
 
 
-def command_segments(command: str, fold: bool = True) -> list[list[str]]:
-    text = literal_dollars(bash_view(LOOKUP.sub("gh", command)).replace("\\\n", ""))
+def command_segments(
+    command: str, fold: bool = True, mark: bool = False
+) -> list[list[str]]:
+    text = literal_dollars(
+        bash_view(LOOKUP.sub("gh", command), mark).replace("\\\n", "")
+    )
     text = text.replace("`", "$ ; ").replace("$(", "$ ; ( ").replace("<(", "$ ; ( ")
     return shell_segments(text.lower() if fold else text)
 
