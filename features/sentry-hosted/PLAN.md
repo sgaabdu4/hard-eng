@@ -11,7 +11,7 @@ Journeys: N/A — Hard Eng has no app screens; the change is the full check and 
 
 ## Sources + coverage
 
-Sources: issue #1192, read in full; the coordinator's brief for #1192 of 12 Dec, read in full; the coordinator's hotfix note of 12 Dec, read in full; the coordinator's note of 12 Dec on the owner's rollout order, read in full; the coordinator's hosted survey note of 12 Dec, read in full
+Sources: issue #1192, read in full; the coordinator's brief for #1192 of 12 Dec, read in full; the coordinator's hotfix note of 12 Dec, read in full; the coordinator's note of 12 Dec on the owner's rollout order, read in full; the coordinator's hosted survey note of 12 Dec, read in full; the coordinator's two CI notes of 12 Dec on PR #1200, read in full
 Reviewer: Codex second reader, 12 Dec — 7 points; fixed: the repro runs the full check, the `["local"]` way out is gone, debt can no longer hide a missing file or DSN, a DSN test per hosted file, the recount; the rest are execution steps recorded under Baseline and Verification
 Deliverables: None
 
@@ -26,6 +26,8 @@ Deliverables: None
 - Coordinator's brief, hooks no slower: In scope — Logic: hook work reads "yes" on counts and CPU for every entry
 - Coordinator's brief, count the hosted projects that turn red, with project kinds: In scope — Logic: 13 of 34 installed-project copies on this Mac turn red on their next update (4 Flutter, 3 Python, 3 Node, 2 Vite, 1 Next.js); 14 have such a job, and 1 already declares its environments and holds its DSN
 - Coordinator's hotfix note, read each new-project flow of `release_canary.py`: In scope — Logic: no canary flow reaches the new finding: no scaffold has a deploy job, and the brownfield project's only job environment is `publish`
+- Coordinator's CI note on PR #1200, the full check crashes in the gate job, which has no PyYAML: In scope — The full check reads the deployed environments line by line with no YAML library, as the CI gate job runs on bare Python
+- Coordinator's CI note on PR #1200, setup crashes when its root is not a Git repository: In scope — Setup's notice reads the workflow files from disk, so setup outside a Git repository does not crash
 - Coordinator's survey note, the signal also catches Vercel, Cloudflare, Appwrite functions and desktop or phone release builds: Proposal — these sources and the `opennext` canary step that a wrangler source needs ship in features/sentry-hosted-sources/PLAN.md, since they pass the hotfix limit of 6 files and 200 lines; yes — user, audit round 8 thread, 2026-11-11 ("This codebase is yours: what it's for and how it's built are your call")
 
 ## Repository context
@@ -53,6 +55,8 @@ Hosts: the full check runs in every host and in CI; setup's notice reaches Claud
 - [x] With an update's record pending, the full check still fails on the deploy finding, while the missing files pass as old debt → `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`, in `.hooks/debt_rules.py`
 - [x] Setup's plan run prints `Sentry setup pending:` for a deploying project whose deployed file holds no DSN, and nothing once it holds one → `tests/test_env_config.py::test_setup_prints_the_sentry_steps_for_a_deploying_project`, in `.hooks/local_stack_setup.py`
 - [x] Rule text: the Activation section of `.agents/skills/he/references/env-config.md` names the deploy signal, and its Sentry project section holds the API steps → N/A — rule text; `tests/test_skill_links.py` and `biome ci` check its links and format
+- [x] The full check reads the deployed environments line by line with no YAML library, as the CI gate job runs on bare Python → `tests/test_shards.py::test_the_gate_job_runs_with_bare_python`, `tests/test_env_config.py::test_a_project_that_deploys_from_ci_needs_its_environments`, in `.hooks/env_config.py`
+- [x] Setup's notice reads the workflow files from disk, so setup outside a Git repository does not crash → `tests/test_ci_setup_pr_text.py::test_pr_text_check_is_installed_beside_any_workflow_of_the_project`, in `.hooks/env_config.py`
 - [x] Logic: hook work reads "yes" on counts and CPU for every entry → N/A — measured with `hook_work.py --base origin/main`, recorded in Verification
 - [x] Logic: 13 of 34 installed-project copies on this Mac turn red on their next update (4 Flutter, 3 Python, 3 Node, 2 Vite, 1 Next.js); 14 have such a job, and 1 already declares its environments and holds its DSN → N/A — counted read only with a script in the task's scratch folder over the copies' default branches
 - [x] Logic: no canary flow reaches the new finding: no scaffold has a deploy job, and the brownfield project's only job environment is `publish` → N/A — read from `new_project.py` and `release_canary.py` `install_new`
