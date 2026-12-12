@@ -1,6 +1,7 @@
 """The Stop hook's summary of a failed check: the failed gate names, the first failing gate's output and the first lines of each other failing gate; only a failing Stop loads it."""
 
 import re
+from itertools import islice
 
 FAILED_COMMAND_LINE = re.compile(
     r"FAIL (\S+?)(?: \(exit \d+;|: (?:[^\n]|\n(?!(?:PASS|FAIL|OUTPUT|CHECK) ))*?; elapsed)"
@@ -38,7 +39,8 @@ def failure_summary(log: str) -> str:
     found = [*FAILED_COMMAND_LINE.finditer(log), *DEBT_FAILED.finditer(log)]
     results: dict[tuple[str, str], str] = {}
     for result in sorted(found, key=lambda m: m.start()):
-        results.setdefault((result[1], result[2] or ""), reason(log, result))
+        key = (result[1], result[2] or "")
+        results[key] = results.get(key) or reason(log, result)
     failures = [f for f in results if f"\nDEBT {f[0]} @ {f[1]}:" not in log]
     if not failures:
         return bounded(log, tail=True)
@@ -78,4 +80,5 @@ def first_lines(log: str, name: str, package: str, why: str) -> list[str]:
 
     shown = gate_output(log, name, package)
     lines = ANSI.sub("", f"{why}\n{shown[0] if shown else ''}").splitlines()
-    return [line[:LINE_LIMIT] for line in lines if line.strip()][:FIRST_LINES]
+    kept = islice((line for line in lines if line.strip()), FIRST_LINES)
+    return [line[:LINE_LIMIT] for line in kept]
