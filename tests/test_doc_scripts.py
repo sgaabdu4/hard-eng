@@ -20,22 +20,22 @@ def test_a_core_doc_that_names_a_missing_script_or_target_fails(
 ) -> None:
     files = {
         "README.md": (
-            "# App\n\nRun `bun run seed` and `npm run dev`.\n"
+            "# App\n\nRun `npm run seed` and `npm run dev`.\n"
             "Then `make deploy` or `make test`.\n"
             "```sh\nnpm run nowhere\n```\n"
         ),
         "package.json": PACKAGE,
         "Makefile": MAKEFILE,
         "apps/web/package.json": json.dumps({"scripts": {"start": "next start"}}),
-        "apps/web/README.md": "# Web\n\nUse `pnpm run start` or `yarn run lint`.\n",
+        "apps/web/README.md": "# Web\n\nUse `pnpm run start` or `npm run lint`.\n",
     }
     message = refusal(project(tmp_path, files))
-    assert "README.md:3 names `bun run seed`; package.json has no `seed` script" in (
+    assert "README.md:3 names `npm run seed`; package.json has no `seed` script" in (
         message
     )
     assert "README.md:4 names `make deploy`; Makefile has no `deploy` target" in message
     assert (
-        "apps/web/README.md:3 names `yarn run lint`; apps/web/package.json has no "
+        "apps/web/README.md:3 names `npm run lint`; apps/web/package.json has no "
         "`lint` script" in message
     )
     assert message.count(" names `") == 3
@@ -74,3 +74,11 @@ def test_a_script_counts_only_in_the_package_that_the_folder_runs(
     assert "README.md:3 names `pnpm run seed.ts`; package.json has no" in message
     assert "apps/web/README.md:3 names `npm run dev`; apps/web/package.json" in message
     assert "bun run seed" not in message
+
+
+def test_a_yarn_or_bun_name_that_is_no_script_gives_no_finding(tmp_path: Path) -> None:
+    files = {
+        "README.md": "# App\n\n`yarn run tsc`, `bun run tsc` and `bun run gone.ts`.\n",
+        "package.json": json.dumps({"devDependencies": {"typescript": "5.0.0"}}),
+    }
+    validate_whole_project(project(tmp_path, files))
