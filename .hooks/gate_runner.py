@@ -141,7 +141,7 @@ def prepare_command(
     group: Group, gate: Gate, timeout: float, groups: list[Group] | None = None
 ) -> list[str]:
     from deno_setup import prepare_deno_command
-    from hot_paths import semgrep_options
+    from hot_paths import pinned_scan, semgrep_options
     from reports import osv_lockfiles
     from shellcheck_rc import ignoring_settings
 
@@ -153,6 +153,7 @@ def prepare_command(
         directory, command, gate.get("role"), group, every_group(groups)
     )
     command = semgrep_options(ROOT, group, gate, command, every_group(groups), groups)
+    command = pinned_scan(command)
     if not command:
         return []
     command = ignoring_settings(without_fixes(command))
@@ -434,7 +435,7 @@ def run_settled(
     uncut: list[str],
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file added to the command before the gate store cut it, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
-    from hot_paths import semgrep_retry_command
+    from hot_paths import pack_ids, semgrep_retry_command
     from process_group import complete_log
     from semgrep_report import SCANS, merge_retry, timed_out
 
@@ -464,6 +465,7 @@ def run_settled(
             raise
         clear = not result.returncode and complete_log(streams[1])
         merge_retry(report_path, first, left, clear)
+    pack_ids(command, report_path)
     return result
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import gate_cache
 import pytest
 import semgrep_packs
-from hot_paths import pack_ids, semgrep_options
+from hot_paths import pack_ids, pinned_scan, semgrep_options
 
 TOP = "semgrep-rules-0123"
 FILES = {
@@ -80,8 +80,9 @@ def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def scanned(root: Path, command: list[str]) -> list[str]:
-    return semgrep_options(
-        root, {"path": ".", "checks": []}, {"name": "scan", "role": "custom"}, command
+    group = {"path": ".", "checks": []}
+    return pinned_scan(
+        semgrep_options(root, group, {"name": "scan", "role": "custom"}, command)
     )
 
 
