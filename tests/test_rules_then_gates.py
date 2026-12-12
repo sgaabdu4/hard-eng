@@ -129,6 +129,25 @@ def test_an_instruction_refusal_and_a_text_wall_refusal_are_both_listed(
     assert "old.py:1 holds a text wall" in shown
 
 
+def test_a_whole_project_finding_and_a_text_wall_refusal_are_both_listed(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    import comments
+
+    def wall(*_arguments: object) -> None:
+        raise ValueError("old.py:1 holds a text wall")
+
+    monkeypatch.setattr(comments, "text_walls_check", wall)
+    (tmp_path / "old.py").write_text("value = 1  # TODO old\n")
+    assert failed_ui_evidence(runner, tmp_path, monkeypatch, "pass") == 1
+    shown = capfd.readouterr().err
+    assert "old.py:1 holds a TODO marker" in shown
+    assert "old.py:1 holds a text wall" in shown
+
+
 def test_a_gate_configuration_that_does_not_load_still_stops_first(
     runner: ModuleType, tmp_path: Path
 ) -> None:

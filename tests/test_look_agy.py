@@ -295,12 +295,16 @@ def test_a_look_prompt_that_fits_writes_no_measured_file(
 def test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none(
     tmp_path: Path, project: Path, other: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import ship_status
+
     monkeypatch.setattr(models, "INPUT_BYTES", {"agy": 5_000})
+    ship_status.record_step(project, ship_status.NOT_DONE, 412.0)
     images = heavy_images(project, 6)
     log = install_agy(tmp_path, 6, good_answer(6))
     if other:
         install_agent(tmp_path, "claude", 6, good_answer(6))
     record = run_look(project, "claude" if other else "agy", images)
+    assert ship_status.recorded(project)[ship_status.NOT_DONE] == 412.0
     assert (
         not log.exists()
         or kept(log)
