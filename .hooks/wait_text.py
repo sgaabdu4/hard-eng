@@ -61,8 +61,8 @@ def rounds(loop: re.Match[str]) -> float:
     parts = words.replace("$(", " ").replace(")", " ").split()
     numbers = [int(part) for part in parts[1:] if part.lstrip("-").isdigit()]
     if parts[:1] == ["seq"] and 1 <= len(numbers) == len(parts) - 1 <= 3:
-        step = numbers[1] if len(numbers) == 3 else 1
         first = numbers[0] if len(numbers) > 1 else 1
+        step = numbers[1] if len(numbers) == 3 else (1 if numbers[-1] >= first else -1)
         return max((numbers[-1] - first) // step + 1, 0) if step else float("inf")
     ends = words.strip()[1:-1].split("..")
     if words.strip()[:1] == "{" and len(ends) == 2 and all(e.isdigit() for e in ends):
