@@ -52,7 +52,7 @@ Authority: Explicit: the maintainer asked for it in session with the words under
 - [x] Findings tell the working session to fix every place and add no machinery → `tests/test_challenge_rules.py::test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery`
 - [x] The reviewing session gets no fix rules and the working session does → `tests/test_challenge_rules.py::test_the_reviewing_session_gets_no_fix_rules_and_the_working_session_does`
 - [x] Each place of a weighted finding needs its own answer before ship → `tests/test_challenge_rules.py::test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship`
-- [x] The third round with findings asks whether the part is needed (since #1234, the second round) → `tests/test_challenge_rules.py::test_the_second_round_with_findings_asks_whether_the_part_is_needed`
+- [x] The third round with findings asks whether the part is needed → `tests/test_challenge_rules.py::test_the_third_round_with_findings_asks_whether_the_part_is_needed`
 
 ## Baseline + execution
 
