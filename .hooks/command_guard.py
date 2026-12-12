@@ -62,25 +62,29 @@ def _word_edge(letter: str) -> bool:
     return not (letter.isalnum() or letter == "_")
 
 
-def _ends_in_gh(word: str) -> bool:
-    return word.endswith("gh") and _word_edge(word[-3:-2])
+def _ends_in(word: str, tool: str) -> bool:
+    return word.endswith(tool) and _word_edge(word[-len(tool) - 1 : -len(tool)])
 
 
-def _starts_a_write(word: str) -> bool:
-    return any(
+def _starts_a_write(verbs: tuple[str, ...]) -> Callable[[str], bool]:
+    return lambda word: any(
         word.startswith(name) and _word_edge(word[len(name) : len(name) + 1])
-        for name in ("create", "edit")
+        for name in verbs
     )
 
 
 def pr_write_words(bare: str) -> bool:
-    """Whether the command has a word ending in `gh`, then `pr`, then a word starting with `create` or `edit`, with only flags between."""
+    """Whether the command has a word ending in `gh`, then `pr`, then a word starting with `create` or `edit`, or a word ending in `glab`, then `mr`, then `create`, `new` or `update`, with only flags between."""
     words = bare.split()
     for index, word in enumerate(words):
-        if _ends_in_gh(word):
-            after = _after_flags(words, index + 1, "pr".__eq__)
-            if after and _after_flags(words, after, _starts_a_write):
-                return True
+        for tool, noun, verbs in (
+            ("gh", "pr", ("create", "edit")),
+            ("glab", "mr", ("create", "new", "update")),
+        ):
+            if _ends_in(word, tool):
+                after = _after_flags(words, index + 1, noun.__eq__)
+                if after and _after_flags(words, after, _starts_a_write(verbs)):
+                    return True
     return False
 
 
@@ -168,8 +172,8 @@ def pr_write_refusal(
 ) -> dict[str, object] | None:
     """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules. An ANSI-C quote can spell any word, so a command with one is always read."""
     if "$'" not in command and (
-        "gh" not in bare
-        or not ("create" in bare or "edit" in bare)
+        not ("gh" in bare or "glab" in bare)
+        or not ("create" in bare or "edit" in bare or "update" in bare or "new" in bare)
         or not pr_write_words(bare)
     ):
         return None
