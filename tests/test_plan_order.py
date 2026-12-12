@@ -730,3 +730,25 @@ def test_the_rule_date_is_read_once_for_all_fix_plans(
     with pytest.raises(ValueError, match="features/other/PLAN.md"):
         order_problem(repository, base)
     assert len(reads) == 1
+
+
+def test_two_rust_tests_in_the_fixed_file_are_not_each_others_fix(
+    repository: Path,
+) -> None:
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    base = commit(repository, "the crate")
+    rows = (
+        "- [ ] Regression: tax → `src/lib.rs` → `src/lib.rs::test_tax`\n"
+        "- [ ] Regression: fee → `src/lib.rs` → `src/lib.rs::test_fee`"
+    )
+    write(repository, PLAN, fix_plan(rows))
+    commit(repository, "plan first")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_tax() {}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n" + tests + "}\n")
+    commit(repository, "first failing test")
+    tests += "    #[test]\n    fn test_fee() {}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n" + tests + "}\n")
+    commit(repository, "second failing test")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests + "}\n")
+    commit(repository, "fix")
+    order_problem(repository, base)
