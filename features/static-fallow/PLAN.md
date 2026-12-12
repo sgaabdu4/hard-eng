@@ -1,6 +1,6 @@
 # `check --static` runs the Fallow gate without its coverage option
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -35,8 +35,8 @@ Authority: Autonomous — the owner's standing goal says "fix all the issues and
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `check --base origin/develop --plan-stage Draft` on the starting code (branch head `49743edda` on develop `be5259211`, with this plan): exit 0; performance, tests and security are left to CI.
 Execution: the task owner builds it on the #1166 branch, one PR for both; a red test commit, then the fix commit; `challenge --local` and `check --plan-stage Complete` run once at the end.
 
 ## Risks + recovery
