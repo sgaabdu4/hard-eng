@@ -842,7 +842,7 @@ def test_capture_fails_with_no_image_when_a_frame_slips_past(
 
 EVAL_REPLIES = (
     ("data-he-ring", '{"missing": [], "boxes": []}'),
-    ("responseStatus", '[200, false, "http://x/", false]'),
+    ("page.responseStatus", '[200, false, "http://x/", false]'),
 )
 
 

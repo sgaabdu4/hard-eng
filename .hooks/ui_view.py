@@ -48,7 +48,8 @@ for (const el of document.body.querySelectorAll("*")) {
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
     const hit = document.elementFromPoint(x, y);
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
-    if (cover && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none" && (hit.matches("img,video,canvas,svg") || painted(hit, getComputedStyle(hit)))) found.push({ rule: "covered-text", at: key, by: cover });
+    const hs = cover && getComputedStyle(hit), fill = hs ? rgb(hs.backgroundColor) : [];
+    if (cover && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none" && (hit.matches("img,video,canvas,svg") || painted(hit, hs) || fill.length === 3 || fill[3] >= 0.99)) found.push({ rule: "covered-text", at: key, by: cover });
   }
   viewItems.push([key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover]);
 }

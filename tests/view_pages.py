@@ -15,7 +15,7 @@ CSS = (
     "nav a{display:block;padding:12px 0;color:#1d1d1f}"
     "main{flex:1;min-width:0;display:flex;flex-direction:column}"
     ".top{flex:none;display:flex;justify-content:space-between;align-items:center;padding:16px 24px}"
-    ".top.stacked{flex-direction:column;align-items:flex-start;gap:8px}"
+    ".top.stacked{flex-direction:column;align-items:flex-start;gap:8px;padding-bottom:24px}.top.stacked .acts{padding-top:0}"
     "h1{font-size:28px;font-weight:700}"
     ".list{flex:1;min-height:0;overflow-y:auto;list-style:none;padding:0 24px}"
     ".msg{padding:12px 0}"
