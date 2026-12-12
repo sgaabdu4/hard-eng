@@ -184,7 +184,7 @@ def test_local_complete_check_names_every_opened_image_that_matches_no_capture(
     stray_look(root, head, after, strays)
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None and problem.startswith("3 After images")
-    measured = ui_proof.measured_problem(root, head, [after, *strays], ["/account"])
+    measured = ui_proof.measured_problem(root, head, [after, *strays], ["/account"], "")
     assert measured is not None
     assert problem == f"{measured}\n{ui_needs.prepare_command([])}"
 

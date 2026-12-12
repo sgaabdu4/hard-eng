@@ -162,27 +162,57 @@ def _base_record(
     return max(found, key=lambda item: item[:2])[2] if found else None
 
 
+def branch_base(root: Path, base_branch: str, head: str) -> str:
+    """The commit the local proof compares with: the merge base with the base branch, else the local default branch point; read one time while the references are kept."""
+    from plans import default_branch_point
+    from project_files import keep
+    from ui_proof import merge_base
+
+    return keep(
+        "references",
+        ("branch_base", str(root), base_branch, head),
+        lambda: (
+            merge_base(root, base_branch, head=head) or default_branch_point(root) or ""
+        ),
+    )
+
+
 def old_finder(
     root: Path, evidence: Path, point: Callable[[], str]
-) -> Callable[[Mapping[str, object]], bool]:
-    """Whether the base capture of a record's screen records each of its findings, so none of them is new and none blocks."""
+) -> Callable[[Mapping[str, object]], str | None]:
+    """How to clear the findings of a record: None when the base capture of its screen records each of them, so none is new and none blocks; the base steps when that capture is missing; else fix the screen."""
+    fix = "fix the screen and capture it again"
 
-    def old(record: Mapping[str, object]) -> bool:
+    def new_findings(record: Mapping[str, object]) -> str | None:
         from look_ends import clean_commits
+        from project_files import keep
         from ui_proof import _stem, browser_record_files, unrecorded
 
-        base = point()
-        items = browser_record_files(evidence) if base else []
-        held = clean_commits(root, base, [r for _, r in items]) if items else set()
-        items = [
-            (path, r)
-            for path, r in items
-            if r.get("commit") in held and r.get("commit") != record.get("commit")
-        ]
-        found = base and _base_record(root, base, _stem(record), record, items)
-        return bool(found) and not unrecorded(record, cast(dict[str, object], found))
+        if not (base := point()):
+            return fix
+        items = browser_record_files(evidence)
+        held = keep(
+            "records",
+            ("base_captures", str(root), base, *(str(path) for path, _ in items[:1])),
+            lambda: clean_commits(root, base, [r for _, r in items]),
+        )
+        stem = _stem(record)
+        found = _base_record(
+            root,
+            base,
+            stem,
+            record,
+            [
+                (path, r)
+                for path, r in items
+                if r.get("commit") in held and r.get("image") != record.get("image")
+            ],
+        )
+        if found is None:
+            return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
+        return fix if unrecorded(record, found) else None
 
-    return old
+    return new_findings
 
 
 def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:

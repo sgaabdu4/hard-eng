@@ -624,9 +624,9 @@ def record_path(root: Path, head: str, hashes: list[str]) -> Path:
 
 
 def kept_verdict(
-    root: Path, head: str, digests: list[str], keys: list[str]
+    root: Path, head: str, digests: list[str], keys: list[str], old: set[str]
 ) -> dict[str, object] | None:
-    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head."""
+    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`)."""
     path = record_path(root, head, digests)
     try:
         record = json.loads(path.read_text())
@@ -639,6 +639,7 @@ def kept_verdict(
     same = isinstance(entries, list) and all(
         isinstance(item, dict)
         and item.get("inputs") == wanted.get(str(item.get("sha256")))
+        and not (item.get("skipped") and item.get("sha256") in old)
         for item in entries
     )
     return record if same and len(entries) == len(digests) else None
@@ -797,7 +798,8 @@ def look_command(root: Path, argv: list[str]) -> int:
     lacking = lacks_record(root, digests)
     keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
     point = branch_point(root, head)
-    kept = kept_verdict(root, head, digests, keys)
+    old, same = old_findings(root, head, point, images, digests)
+    kept = kept_verdict(root, head, digests, keys, old)
     base, covered = held_from(
         root, head, point, kept, dict(zip(digests, keys, strict=True))
     )
@@ -818,8 +820,9 @@ def look_command(root: Path, argv: list[str]) -> int:
         )
         if notice:
             print(notice.format(count=len(pending)))
-    old = old_findings(root, head, point, images, digests)
-    skipped = measured_fails(root, head, [d for d in digests if d not in covered], old)
+    skipped = measured_fails(
+        root, head, [d for d in digests if d not in covered], old, same
+    )
     sent = [
         i for i, d in zip(images, digests, strict=True) if d not in covered | skipped
     ]
@@ -861,6 +864,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             digests,
             rules,
             old,
+            same,
         )
         with_passes(root, record, head, {d for d in digests if d not in covered}, base)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
