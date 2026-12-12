@@ -357,6 +357,29 @@ def test_big_change_still_needs_a_plan_and_names_why(
     assert f"Size: big, because {reason}" in capsys.readouterr().out
 
 
+EXCEPTION = "needs a plan unless only dependency versions change"
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("bun.lock", EXCEPTION),
+        ("deno.lock", EXCEPTION),
+        ("package.json", EXCEPTION),
+        ("deno.json", "always needs a plan"),
+        ("deno.jsonc", "always needs a plan"),
+        ("requirements.txt", "always needs a plan"),
+        (".github/package.json", "always needs a plan"),
+    ],
+)
+def test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it(
+    name: str, reason: str
+) -> None:
+    assert (
+        change_size._file_reason(name, "1", "1") == f"it changes {name}, which {reason}"
+    )
+
+
 def test_unknown_branch_point_is_big(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
