@@ -545,17 +545,17 @@ def build_in_progress(root: Path, changed: set[str]) -> bool:
 
 
 def touched_since_update(path: Path) -> bool:
-    """A long-lived branch differs from its base in every plan; only a commit after the last Hard Eng update that touches the plan counts."""
-    log = (path.parent, "log", "-1", "--format=%H")
+    """A long-lived branch differs from its base in every plan; only a commit after the last Hard Eng update that touches the plan counts, and an update with no parent in this history counts every plan."""
+    log = (path.parent, "log", "-1", "--format=%H %P")
     try:
         if _git_output(path.parent, "status", "--porcelain", "--", path.name).strip():
             return True
-        updated = _git_output(*log, "--", f":/{SOURCE_FILE}").strip()
+        updated, *parents = _git_output(*log, "--", f":/{SOURCE_FILE}").split() or [""]
         after = ("--no-merges", "--ancestry-path", f"{updated}..HEAD", "--", path.name)
-        written = updated and _git_output(*log, *after).strip()
+        written = parents and _git_output(*log, *after).strip()
     except (subprocess.CalledProcessError, OSError):
         return True
-    return not updated or bool(written)
+    return not parents or bool(written)
 
 
 def reasoned(value: str, name: str) -> None:
