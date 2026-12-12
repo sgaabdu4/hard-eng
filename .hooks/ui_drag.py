@@ -11,6 +11,8 @@ from ui_rules import MARKUP_TOKEN_SUFFIXES as MARKUP_SUFFIXES
 from ui_rules import STYLE_TOKEN_SUFFIXES as STYLE_SUFFIXES
 
 WEB_SUFFIXES = (".js", ".ts", *MARKUP_SUFFIXES)
+UI_SOURCE = (*WEB_SUFFIXES, *STYLE_SUFFIXES, ".dart", ".swift")
+TOUCH_MOVE = re.compile(r"(?i)touchmove")
 MOVE_HANDLER = re.compile(
     r"(?i)(?:\bon:?|@|v-on:|\(|['\"])(?:pointer|mouse|touch)move\b"
 )
@@ -39,6 +41,9 @@ WEB_ITEM = re.compile(
 )
 HOOK_ITEM = re.compile(r"\buse(?:Sortable|Draggable)\(|\bdraggable\(\{")
 HOOK_REFS = re.compile(r"\{([^{}]*)\}\s*=\s*use(?:Sortable|Draggable)\(")
+HOOK_OBJECT = re.compile(
+    r"\b(?:const|let|var)\s+(\w+)\s*=\s*use(?:Sortable|Draggable)\("
+)
 ELEMENT_REF = re.compile(r"\bdraggable\(\{[^}]*?\belement:\s*(\w+)")
 SDK_REORDER = re.compile(
     r"\b(?:Sliver)?Reorderable(?:ListView|List|DragStartListener|DelayedDragStartListener)(?:\.\w+)?\("
@@ -57,7 +62,7 @@ FIELD_STEP = (
     "Keep the item compact: open its details in a panel or dialog from a small button"
 )
 MOTION = re.compile(
-    r"@keyframes|\banimation\s*:\s*(?!none\b)[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
+    r"@keyframes|\banimation\s*:\s*(?!none\b)(?![^;{}\n]*\binfinite\b)[^;{}\n]*?(?<![\w.-])\d*\.?\d+m?s\b"
     r"|\banimation-name\s*:\s*(?!none\b)[\w-]"
     r"|(?<![\w-])animate-(?!spin\b|pulse\b|ping\b|none\b)[a-z]"
     r"|\.animate\(|startViewTransition|view-transition-name|<motion\.|AnimatePresence|\buseSpring\("
@@ -255,6 +260,11 @@ def _hook_refs(text: str) -> re.Pattern[str] | None:
     }
     names = {name for name in names if name.lower().endswith("ref")}
     names.update(ELEMENT_REF.findall(text))
+    names.update(
+        f"{found}.{member}"
+        for found in HOOK_OBJECT.findall(text)
+        for member in ("setNodeRef", "ref")
+    )
     if not names:
         return None
     return re.compile(rf"\sref=\{{(?:{'|'.join(map(re.escape, sorted(names)))})\}}")
@@ -297,14 +307,19 @@ def _field_findings(name: str, numbers: set[int], text: str) -> list[str]:
 
 
 def _flutter_reorder(text: str) -> bool:
-    return ".removeAt(" in text and ".insert(" in text and not SDK_REORDER.search(text)
+    code = "\n".join(row for row in text.splitlines() if not COMMENT_LINE.match(row))
+    return ".removeAt(" in code and ".insert(" in code and not SDK_REORDER.search(code)
 
 
 def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
     """The files whose patch adds a drag, swipe or animation line, tests and comments left out."""
     moving = []
     for name, patch in changes:
-        if patch is None or is_test_path(PurePosixPath(name)):
+        if (
+            patch is None
+            or not name.endswith(UI_SOURCE)
+            or is_test_path(PurePosixPath(name))
+        ):
             continue
         added = [
             line[1:]
@@ -318,7 +333,7 @@ def motion_files(changes: Iterable[tuple[str, str | None]]) -> list[str]:
         if any(
             any(pattern.search(line) for pattern in patterns)
             or (
-                dragged
+                (dragged or TOUCH_MOVE.search(line))
                 and MOVE_HANDLER.search(line)
                 and "removeEventListener" not in line
             )
