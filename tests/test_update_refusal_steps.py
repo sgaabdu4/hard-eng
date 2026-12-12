@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import Mock
 
 import pytest
 import update
-from conftest import commit, git
+from conftest import add_origin, commit, default_policy, git
+from test_setup import repository as setup_repository
 from test_updates import select_release
 
 WORKFLOW = ".agents/skills/he/references/workflow.md"
@@ -22,9 +25,15 @@ def test_already_differs_names_the_commit_and_the_restore_step(
     source, target, _ = release
     config = target / "hard-eng.gates.json"
     gates = json.loads(config.read_text())
-    gates["shipping"] = {**gates.get("shipping", {}), "base": "integration"}
+    gates["shipping"] = {**default_policy(), "base": "integration"}
     config.write_text(json.dumps(gates))
     commit(target, "an integration base")
+    add_origin(target)
+    git(target, "fetch", "-q", "origin")
+    git(target, "remote", "set-head", "origin", "main")
+    gates["shipping"]["base"] = "unpushed"
+    config.write_text(json.dumps(gates))
+    commit(target, "a base edit that the remote does not hold")
     (target / WORKFLOW).write_text("local custom instructions\n")
     if project_file:
         (target / "notes.txt").write_text("project notes\n")
@@ -43,3 +52,16 @@ def test_already_differs_names_the_commit_and_the_restore_step(
         assert f"git revert {edited}" in text
     assert "report the fault to Hard Eng" in text
     assert git(target, "status", "--porcelain") == ""
+
+
+def test_an_install_that_passes_builds_no_refusal(
+    installer: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_edits
+
+    setup_repository(tmp_path)
+    monkeypatch.setattr(
+        local_edits, "differs", Mock(side_effect=AssertionError("refusal built"))
+    )
+    installer.install(tmp_path)
+    assert (tmp_path / WORKFLOW).is_file()
