@@ -859,18 +859,29 @@ def changed_files(clone: Path, branch: str) -> list[str]:
 
 
 def prepare(
-    name: str, case: Path, scratch: Path, branch: str, base: str, head: str
+    name: str,
+    case: Path,
+    scratch: Path,
+    branch: str,
+    base: str,
+    head: str,
+    built: dict[tuple[bool, bool], dict[str, Path]],
 ) -> dict[str, Clone]:
+    """Entries with the same install and session start share one clone for each side; each run restores the clone's state first."""
+    entry = ENTRIES[name]
+    paths = built.setdefault((entry.keeps_marker, entry.needs_session), {})
     clones: dict[str, Clone] = {}
     for side in SIDES:
-        path = scratch / f"{name}-{side}-case"
-        clone = Clone(ENTRIES[name], path, scratch, scratch / "counter")
-        equal = "-equal" if clone.entry.keeps_marker else ""
-        tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{equal}"
-        session = clone.start_session if clone.entry.needs_session else None
-        build_clone(
-            case, tree, path, branch, base, head, session, clone.entry.keeps_marker
-        )
+        path = paths.get(side, scratch / f"{name}-{side}-case")
+        clone = Clone(entry, path, scratch, scratch / "counter")
+        if side not in paths:
+            equal = "-equal" if entry.keeps_marker else ""
+            tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{equal}"
+            session = clone.start_session if entry.needs_session else None
+            build_clone(
+                case, tree, path, branch, base, head, session, entry.keeps_marker
+            )
+            paths[side] = path
         clones[side] = clone
     listed = {tuple(changed_files(clone.path, branch)) for clone in clones.values()}
     if len(listed) != 1:
@@ -929,8 +940,11 @@ def main(argv: list[str]) -> int:
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             prepare_trees(source, commits, scratch, names)
+            built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
-                clones = prepare(name, case, scratch, branch, case_base, case_head)
+                clones = prepare(
+                    name, case, scratch, branch, case_base, case_head, built
+                )
                 if (
                     name == "session"
                     and not (clones["base"].path / SOURCE_MARKER).exists()
