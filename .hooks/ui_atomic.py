@@ -431,7 +431,7 @@ def disclosure_findings(
             holders.setdefault(entry, []).append(name)
         elif hits:
             found += [
-                f"{name}:{line}: a hand-made disclosure toggle ({what}) outside the shared disclosure part; use that library part"
+                f"{name}:{line}: a hand-made disclosure toggle ({what}) outside the shared disclosure part; use that library part, or add aria-haspopup to a toggle that opens a popup"
                 for line, what in hits
             ]
     found += [
