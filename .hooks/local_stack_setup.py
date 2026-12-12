@@ -582,7 +582,7 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
 
     from env_config import sentry_notice
 
-    if notice := sentry_notice(root):
+    if notice := sentry_notice(root, _ci_texts(root)):
         print(notice, file=sys.stderr)
     backends = local_stack_backends(root)
     if not backends or SCRIPT in changes:
