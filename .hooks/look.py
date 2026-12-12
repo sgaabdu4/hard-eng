@@ -869,12 +869,19 @@ def look_command(root: Path, argv: list[str]) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
     print_result(root, head, point, record, path)
+    record_time(root, timed, str(record["outcome"]), started, path.parents[2])
+    return 0 if record["outcome"] == "clean" else 1
+
+
+def record_time(
+    root: Path, timed: bool, outcome: str, started: float, common: Path
+) -> None:
+    """Keep how long a run with a reviewer took: a not done run as its own step, so it never replaces the time of a finished one."""
     if timed:
         from ship_status import NOT_DONE, record_step
 
-        step = NOT_DONE if str(record["outcome"]).startswith("not done") else "look"
-        record_step(root, step, time.monotonic() - started, path.parents[2])
-    return 0 if record["outcome"] == "clean" else 1
+        step = NOT_DONE if outcome.startswith("not done") else "look"
+        record_step(root, step, time.monotonic() - started, common)
 
 
 def reviewer_ran(fresh: dict[str, object] | None) -> bool:
