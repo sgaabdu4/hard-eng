@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge, fold and ship."""
 
 import time
 from argparse import ArgumentParser, Namespace
@@ -12,6 +12,7 @@ DELIVER_COMMANDS = frozenset(
         "bug-audit",
         "challenge",
         "env-config",
+        "fold",
         "local-stack",
         "ship",
         "gap-issue",
@@ -131,6 +132,12 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
+    folding = add_parser(
+        "fold",
+        help="Join the branch's commits under the commit limit; the tree and the history checks stay the same",
+    )
+    folding.add_argument("--base", help="Base ref; defaults to the branch point")
+    folding.add_argument("--max", type=int, help="Most commits to keep; defaults to 79")
     shipping = add_parser(
         "ship", help="Verify PR delivery or perform guarded shipping actions"
     )
@@ -226,6 +233,10 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
         from gap_issue import file_gap
 
         return file_gap(root, args.text)
+    if args.command == "fold":
+        from fold import fold
+
+        return fold(root, args.base, args.max)
     if args.command == "challenge":
         from challenge_host import host_review
 
