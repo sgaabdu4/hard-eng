@@ -534,7 +534,9 @@ def measure_page(
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from browser_notes import session_actions
     from ui_measure import measure_script, same_element_script
+    from ui_motion import reduced_motion
 
+    still = reduced_motion(tool, folder, session)
     reply = require(
         run_tool(
             tool,
@@ -553,9 +555,6 @@ def measure_page(
             f"close session {session} and open the page again with `browser --session {session} open <url>`"
         )
     axe = axe_on_screen(tool, folder, session)
-    from ui_motion import reduced_motion
-
-    still = reduced_motion(tool, folder, session)
     own = [item for item in page["found"] if item["rule"] == "contrast"]
     axe_contrast = [str(item["at"]) for item in axe if item["rule"] == "contrast"]
     if own and axe_contrast:
