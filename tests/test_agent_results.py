@@ -73,7 +73,9 @@ def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> N
     )
 
 
-@pytest.mark.parametrize("returns", ["nothing", "cut rule lines", "rule lines", "file"])
+@pytest.mark.parametrize(
+    "returns", ["nothing", "cut rule lines", "a rule sentence", "rule lines", "file"]
+)
 def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
     tmp_path: Path, returns: str
 ) -> None:
@@ -84,7 +86,7 @@ def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
         return Client("opus", lambda: Ready("1", None), run, "none")
 
     def judged(_: agent_checks.Run) -> list[str]:
-        assert returns in {"rule lines", "file"}
+        assert returns not in {"nothing", "cut rule lines"}
         return []
 
     case = next(case for case in CASES if case.name == "closing-round-scope")
@@ -93,7 +95,8 @@ def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
     lines = rule_lines(SOURCE, name, starts)
     text = {
         "nothing": "",
-        "cut rule lines": "\n".join(line[:60] for line in lines),
+        "cut rule lines": "\n".join(line[:30] for line in lines),
+        "a rule sentence": max(lines[0].split(". "), key=len),
         "rule lines": "\n".join(f"{path}:9:{line}" for line in lines),
         "file": path.read_text(),
     }[returns]
@@ -106,10 +109,10 @@ def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
         options,
         tmp_path / "run",
     )
-    if returns in {"rule lines", "file"}:
-        assert found.status == "pass"
-    else:
+    if returns in {"nothing", "cut rule lines"}:
         assert (found.status, found.reasons) == ("fail", [f"never read {name}"])
+    else:
+        assert found.status == "pass"
 
 
 @pytest.mark.parametrize(
