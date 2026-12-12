@@ -694,6 +694,13 @@ def past_the_exclude_limit(
     monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", 300)
 
 
+def scans_every_file_after_an_edit(runner: ModuleType, semgrep: Semgrep) -> None:
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert not any(part.startswith("--include") for part in semgrep.scans[-1])
+    assert semgrep.excluded() == []
+
+
 def test_past_the_exclude_limit_the_scan_names_only_files_not_yet_passed(
     runner: ModuleType,
     semgrep: Semgrep,
@@ -724,10 +731,7 @@ def test_past_the_exclude_limit_a_changed_ignore_file_scans_every_file(
 ) -> None:
     past_the_exclude_limit(runner, semgrep, monkeypatch)
     (runner.ROOT / ".semgrepignore").write_text("n00.md\n")
-    (runner.ROOT / "a.py").write_text("A = 2\n")
-    assert not semgrep.run(runner)
-    assert not any(part.startswith("--include") for part in semgrep.scans[-1])
-    assert semgrep.excluded() == []
+    scans_every_file_after_an_edit(runner, semgrep)
 
 
 def test_past_the_exclude_limit_a_listed_name_that_is_no_file_scans_every_file(
@@ -739,10 +743,7 @@ def test_past_the_exclude_limit_a_listed_name_that_is_no_file_scans_every_file(
     (runner.ROOT / "gone.py").write_text("G = 1\n")
     subprocess.run(["git", "add", "gone.py"], cwd=runner.ROOT, check=True)
     (runner.ROOT / "gone.py").unlink()
-    (runner.ROOT / "a.py").write_text("A = 2\n")
-    assert not semgrep.run(runner)
-    assert not any(part.startswith("--include") for part in semgrep.scans[-1])
-    assert semgrep.excluded() == []
+    scans_every_file_after_an_edit(runner, semgrep)
 
 
 @pytest.mark.parametrize("option", ["--include=*.py", "--no-git-ignore"])
@@ -859,6 +860,14 @@ def test_a_time_out_retry_after_an_include_cut_names_only_the_late_file(
     ]
 
 
+def scans_in_two_runs(runner: ModuleType, semgrep: Semgrep, command: list[str]) -> int:
+    gate: Gate = {**SECURITY, "command": command}
+    group: Group = {"path": ".", "checks": [gate]}
+    for _ in range(2):
+        assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
+    return len(semgrep.scans)
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -871,32 +880,20 @@ def test_a_time_out_retry_after_an_include_cut_names_only_the_late_file(
 def test_a_scan_that_reads_files_git_does_not_list_is_never_skipped(
     runner: ModuleType, semgrep: Semgrep, command: list[str]
 ) -> None:
-    gate: Gate = {**SECURITY, "command": command}
-    group: Group = {"path": ".", "checks": [gate]}
-    for _ in range(2):
-        assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
-    assert len(semgrep.scans) == 2
+    assert scans_in_two_runs(runner, semgrep, command) == 2
 
 
 def test_a_scan_with_no_scan_word_that_reads_only_listed_files_reuses_its_pass(
     runner: ModuleType, semgrep: Semgrep
 ) -> None:
-    gate: Gate = {**SECURITY, "command": [SCAN[0], *SCAN[2:]]}
-    group: Group = {"path": ".", "checks": [gate]}
-    for _ in range(2):
-        assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
-    assert len(semgrep.scans) == 1
+    assert scans_in_two_runs(runner, semgrep, [SCAN[0], *SCAN[2:]]) == 1
 
 
 def test_a_config_given_with_its_short_flag_is_a_rule_source_not_a_target(
     runner: ModuleType, semgrep: Semgrep
 ) -> None:
     command = [part if part != "--config" else "-f" for part in SCAN]
-    gate: Gate = {**SECURITY, "command": command}
-    group: Group = {"path": ".", "checks": [gate]}
-    for _ in range(2):
-        assert not runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
-    assert len(semgrep.scans) == 1
+    assert scans_in_two_runs(runner, semgrep, command) == 1
 
 
 def test_past_the_exclude_limit_the_include_list_counts_bytes_not_characters(
