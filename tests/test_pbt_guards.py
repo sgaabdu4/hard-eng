@@ -8,6 +8,7 @@ import formal_gates
 import pbt_guards
 import plan_tests
 import pytest
+import removed_tests
 import requirement_registry
 import whole_project
 from conftest import SOURCE, seed_repo
@@ -384,10 +385,10 @@ def test_property_tests_are_recognized_as_real_tests(tmp_path: Path) -> None:
         (3, "    }"),
     ]
 
-    assert comments.test_name(ts_block) == math_id
-    assert comments.test_name(it_block) == str_id
-    assert comments.test_name(dart_block) == dart_id
-    assert comments.test_name(rust_block) == "commutes"
+    assert removed_tests.test_name(ts_block) == math_id
+    assert removed_tests.test_name(it_block) == str_id
+    assert removed_tests.test_name(dart_block) == dart_id
+    assert removed_tests.test_name(rust_block) == "commutes"
 
     root = _repo(
         tmp_path,
