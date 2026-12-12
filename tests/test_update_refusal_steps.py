@@ -65,3 +65,16 @@ def test_an_install_that_passes_builds_no_refusal(
     )
     installer.install(tmp_path)
     assert (tmp_path / WORKFLOW).is_file()
+
+
+def test_already_differs_names_no_update_commit(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = release
+    (target / WORKFLOW).write_text("local custom instructions\n")
+    select_release(source, monkeypatch)
+    with pytest.raises(ValueError) as refused:
+        update.update(target)
+    assert f"{WORKFLOW} already differs" in str(refused.value)
+    assert "changed it last" not in str(refused.value)
+    assert "report the fault to Hard Eng" in str(refused.value)
