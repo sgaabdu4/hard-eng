@@ -3,14 +3,16 @@
 import os
 import shutil
 import sys
+from functools import partial
 from pathlib import Path
+from types import ModuleType
 
 import backend_queries
 import env_config
 import generated_marks
 import pytest
-from conftest import commit, git, init
-from gate_config import listed_names, regular_files, validate_file_sizes
+from conftest import commit, copy_product_docs, count_hook_calls, git, init
+from gate_config import listed_names, load_groups, regular_files, validate_file_sizes
 from generated_marks import ONE_COMMIT
 
 OPENED: list[str] = []
@@ -309,3 +311,25 @@ def test_an_install_lists_no_hooks_or_installed_skill_file(
     every = set(listed_names(root))
     assert set(regular_files(root)[1]) == (own if installed else every)
     assert set(regular_files(root, listed_names(root))[1]) == every
+
+
+def test_a_config_load_with_no_install_record_walks_no_official_copy(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    commit(root, "Add the code")
+    installer.install(root)
+    (root / ".hooks/hard-eng-source.json").unlink()
+    copy_product_docs(root)
+    commit(root, "Add the product documents")
+    load = partial(load_groups, root, starting=True)
+    before = count_hook_calls(load)
+    copy = root / ".agents/skills/e2e/references/official/demo"
+    copy.mkdir(parents=True)
+    (copy / "SOURCE.json").write_text("{}\n")
+    for number in range(50):
+        (copy / f"guide-{number}.md").write_text(f"# Guide {number}\n")
+    commit(root, "Add an official copy")
+    assert count_hook_calls(load) == before
