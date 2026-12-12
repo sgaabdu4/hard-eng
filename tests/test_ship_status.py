@@ -107,3 +107,24 @@ def test_a_finished_look_records_how_long_it_took_and_a_refused_rerun_does_not(
     ship_status.record_step(project, "look", 1.0)
     look.look_command(project, ["--host", "claude", *map(str, images)])
     assert ship_status.recorded(project)["look"] == 1.0
+
+
+def test_a_look_run_that_ends_not_done_records_its_time_as_its_own_step(
+    tmp_path: Path,
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import challenge_host
+
+    images = make_images(project, 2)
+    install_agent(tmp_path, "codex", 1, good_answer(2))
+    assert str(run_look(project, "claude", images)["outcome"]).startswith("not done")
+    times = ship_status.recorded(project)
+    assert "look" not in times
+    assert [step for step in times if "not done" in step]
+    monkeypatch.setattr(challenge_host, "look_first", lambda *_: "screens changed")
+    ship_status.status(project)
+    shown = capsys.readouterr().out
+    assert "look <After screenshots of this commit>: no run of it was timed" in shown
+    assert "its last run that ended not done took" in shown
