@@ -241,16 +241,22 @@ def sync(
         },
         {PurePosixPath(name).stem for name in drop},
     )
-    for entry in folder.iterdir():
-        if entry.is_dir():
-            shutil.rmtree(entry)
-        elif entry.name != "SOURCE.json":
-            entry.unlink()
-    for name, content in sorted(built.items()):
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_bytes(content)
-    formatter(folder)
-    split_oversized(folder)
+    staged = Path(tempfile.mkdtemp(prefix=f"{folder.name}-staged-", dir=folder.parent))
+    try:
+        for name, content in sorted(built.items()):
+            (staged / name).parent.mkdir(parents=True, exist_ok=True)
+            (staged / name).write_bytes(content)
+        formatter(staged)
+        split_oversized(staged)
+        for entry in folder.iterdir():
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            elif entry.name != "SOURCE.json":
+                entry.unlink()
+        for entry in staged.iterdir():
+            entry.rename(folder / entry.name)
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
     record.write_text(
         json.dumps(
             {
