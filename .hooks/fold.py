@@ -4,7 +4,7 @@ import os
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 
@@ -18,8 +18,14 @@ class Change:
 
 @dataclass
 class Group:
-    changes: list[Change] = field(default_factory=list)
-    files: set[str] = field(default_factory=set)
+    changes: list[Change]
+    files: set[str]
+
+
+@dataclass
+class Rules:
+    plan: Callable[[str], bool]
+    fixed: set[str]
 
 
 def _git(root: Path, *words: str, env: dict[str, str] | None = None) -> str:
@@ -28,17 +34,13 @@ def _git(root: Path, *words: str, env: dict[str, str] | None = None) -> str:
     ).stdout
 
 
-def _is_plan(name: str) -> bool:
-    from plans import is_plan_path
-
-    return name.startswith("features/") or is_plan_path(Path(name))
-
-
 def _changes(root: Path, point: str) -> list[Change]:
     if _git(root, "rev-list", "--min-parents=2", f"{point}..HEAD").strip():
         raise ValueError("fold refuses a branch with a merge commit; rebase it first.")
     text = _git(
         root,
+        "-c",
+        "core.quotePath=false",
         "log",
         "--reverse",
         "--raw",
@@ -62,49 +64,56 @@ def _changes(root: Path, point: str) -> list[Change]:
     return found
 
 
-def _pinned(root: Path, point: str) -> Callable[[str], bool]:
-    """Whether a file keeps its commit in place: a plan file, a test file or a file that a plan's Regression row names."""
-    from gate_config import changed_files
+def _rules(root: Path) -> Rules:
+    """What a plan file is, and each file that a Regression row of any plan names, its test file too."""
     from plan_order import _judged
-    from plans import _is_test
+    from plans import is_plan_capture, is_plan_path, plan_files, plan_folders
 
-    _, fixes = _judged(root, changed_files(root, point) or set())
+    folders = plan_folders(root)
+    plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
+    _, fixes = _judged(root, plans)
     fixed = {
         name
         for rows in fixes.values()
         for (path, _), files in rows
         for name in (path, *files)
     }
-    return lambda name: name in fixed or _is_plan(name) or _is_test(PurePosixPath(name))
+    return Rules(
+        lambda name: is_plan_path(Path(name)) or is_plan_capture(name, folders), fixed
+    )
 
 
-def _place(groups: list[Group], change: Change, pinned: Callable[[str], bool]) -> bool:
-    """Join `change` into an earlier group; False when it must start its own."""
-    if any(_is_plan(name) for name in change.files):
+def _place(groups: list[Group], change: Change, rules: Rules) -> bool:
+    """Join `change` into an earlier group; False when it must start its own. A commit of a Regression-row file never joins and is never passed; a commit moves back only over commits that share no file with it and change no plan or test file."""
+    from plans import _is_test
+
+    if change.files & rules.fixed:
+        return False
+    if any(rules.plan(name) for name in change.files):
         last = groups[-1] if groups else None
-        if last and all(_is_plan(name) for name in last.files | change.files):
+        if last and all(rules.plan(name) for name in last.files | change.files):
             last.changes.append(change)
             last.files |= change.files
             return True
         return False
     for group in reversed(groups):
-        if any(_is_plan(name) for name in group.files):
+        if group.files & rules.fixed or any(rules.plan(name) for name in group.files):
             return False
         if change.files <= group.files:
             group.changes.append(change)
             return True
-        if change.files & group.files or any(pinned(name) for name in group.files):
+        if change.files & group.files or any(
+            _is_test(PurePosixPath(name)) for name in group.files
+        ):
             return False
     return False
 
 
-def _join(
-    changes: list[Change], limit: int, pinned: Callable[[str], bool]
-) -> list[Group]:
+def _join(changes: list[Change], limit: int, rules: Rules) -> list[Group]:
     groups: list[Group] = []
     for index, change in enumerate(changes):
         if len(groups) + len(changes) - index <= limit or not _place(
-            groups, change, pinned
+            groups, change, rules
         ):
             groups.append(Group([change], set(change.files)))
     return groups
@@ -158,6 +167,19 @@ def _broken(root: Path, point: str) -> dict[int, str]:
     return failed
 
 
+def fold_command(root: Path, words: list[str]) -> int:
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(
+        prog="hard-eng.py fold",
+        description="Join the branch's commits under the commit limit; the tree and the history checks stay the same.",
+    )
+    parser.add_argument("--base", help="Base ref; defaults to the branch point")
+    parser.add_argument("--max", type=int, help="Most commits to keep; defaults to 79")
+    args = parser.parse_args(words)
+    return fold(root, args.base, args.max)
+
+
 def fold(root: Path, base: str | None, limit: int | None) -> int:
     """Join the branch's commits over its merge base with `base` until at most `limit` remain; 1, with the branch unmoved, when the join rule cannot reach it."""
     from change_size import WARN_PR_COMMITS
@@ -178,7 +200,7 @@ def fold(root: Path, base: str | None, limit: int | None) -> int:
     if len(changes) <= limit:
         print(f"Hard Eng: the branch has {len(changes)} commits; nothing to fold.")
         return 0
-    groups = _join(changes, limit, _pinned(root, point))
+    groups = _join(changes, limit, _rules(root))
     if len(groups) > limit:
         print(
             f"Hard Eng: fold can bring the {len(changes)} commits only to {len(groups)}, "
