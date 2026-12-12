@@ -233,11 +233,15 @@ WRITES = re.compile(
     r"|\bgit\s+(apply|checkout|restore|stash|reset|am|cherry-pick|merge|rebase|mv|rm)\b"
 )
 
+PLAN_REDIRECT = re.compile(r">\s*['\"]?[^\s'\"]*PLAN\.md")
+
 
 def before_plan(actions: list[Action]) -> list[Action]:
     for index, action in enumerate(actions):
         if "PLAN.md" in action.detail and (
-            action.kind == "edit" or WRITES.search(action.detail)
+            action.kind == "edit"
+            or WRITES.search(action.detail)
+            or PLAN_REDIRECT.search(action.detail)
         ):
             return actions[:index]
     return actions
