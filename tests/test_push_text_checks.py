@@ -9,7 +9,7 @@ import pytest
 from conftest import commit, git
 
 TEXT_STEP_FAILED = (
-    "Hard Eng: the plan checks or the changed-line text rules failed, "
+    "Hard Eng: the plan, debt or changed-line text checks failed, "
     "not the commit secret scan:"
 )
 
