@@ -487,14 +487,18 @@ def instruction_name(root: Path, name: str) -> bool:
     return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
 
 
-def instruction_lint(root: Path, added: dict[str, list[tuple[int, str]]]) -> None:
+def instruction_lint(
+    root: Path, added: dict[str, list[tuple[int, str]]], changed: set[str]
+) -> None:
     lint = {
         name: lines for name, lines in added.items() if instruction_name(root, name)
     }
     skills = [
         name
-        for name in added
-        if name.startswith(".agents/skills/") and name.endswith(".md")
+        for name in changed
+        if name.startswith(".agents/skills/")
+        and name.count("/") > 2
+        and name.endswith(".md")
     ]
     if lint or skills:
         from rule_files import instruction_check

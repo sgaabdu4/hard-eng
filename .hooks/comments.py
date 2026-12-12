@@ -994,7 +994,7 @@ def validate_suppressions(
         env_config_quick_check(root, added, changed)
     if not empty:
         ui_source_check(root, added)
-        instruction_lint(root, added)
+        instruction_lint(root, added, changed)
         if screens:
             text_walls_check(root, point, joins, added, removed)
     return changed
