@@ -139,17 +139,20 @@ def from_event(view: View, event: Event) -> Item:
     return item(view, event.date, event.author, event_excerpt(event))
 
 
-def in_scope(ctx: Context, view: View) -> bool:
-    if view.role != "done":
-        return True
-    moved = ctx.snapshot.moves.get(text(view.card.get("id")))
-    return (
-        moved is not None and hours_since(ctx.now, moved) <= ctx.config.done_grace_hours
-    )
-
-
 def newest(ctx: Context, view: View) -> Event | None:
-    return view.after[-1] if view.after and in_scope(ctx, view) else None
+    """The newest event after our last comment; past the Done grace window, only a comment newer than the move to Done."""
+    if not view.after or view.role != "done":
+        return view.after[-1] if view.after else None
+    moved = ctx.snapshot.moves.get(text(view.card.get("id")))
+    if moved is not None and hours_since(ctx.now, moved) <= ctx.config.done_grace_hours:
+        return view.after[-1]
+    late = [
+        event
+        for event in view.after
+        if event.kind == "comment"
+        and (moved is None or parse_time(event.date) > parse_time(moved))
+    ]
+    return late[-1] if late else None
 
 
 def may_request(ctx: Context, event: Event) -> bool:
