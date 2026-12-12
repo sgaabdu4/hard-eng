@@ -313,6 +313,28 @@ def test_a_pr_tool_call_with_a_failing_body_is_refused() -> None:
     assert tool(update, repository="other/repo", body=FAILING) == ""
 
 
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("gh pr create --draft --title T --body-file passing.md", True),
+        ("gh pr create -d --title T --body-file passing.md", True),
+        ("gh pr create --draft=true --title T --body-file passing.md", True),
+        ("gh pr create --draft=false --title T --body-file passing.md", False),
+        ("gh pr create --title --draft --body-file passing.md", False),
+        ("gh pr create --title T --body-file passing.md", False),
+    ],
+)
+def test_a_draft_pr_is_refused_when_it_opens(
+    bodies: Path, command: str, refused: bool
+) -> None:
+    assert ("open it ready" in bash(command, bodies)) is refused
+    create = "mcp__t3-code__pull_request_create"
+    tool = {"tool_name": create, "tool_input": {"title": "T", "body": PASSING}}
+    assert refusal(tool) == ""
+    tool["tool_input"] = {"title": "T", "body": PASSING, "draft": True}
+    assert "open it ready" in refusal(tool)
+
+
 def test_other_commands_load_no_pr_text_module() -> None:
     script = f"""
 import sys
