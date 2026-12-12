@@ -339,19 +339,28 @@ def unrecorded_project(
 
 
 @pytest.mark.parametrize(
-    "code",
+    ("code", "record"),
     [
-        "docs/references/official/big.py",
-        ".agents/skills/deploy/references/official/tools/big.py",
+        ("docs/references/official/big.py", ""),
+        (".agents/skills/deploy/references/official/tools/big.py", ""),
+        (".agents/skills/deploy/references/official/big.py", "kept"),
+        (".agents/skills/deploy/references/official/tools/big.py", "deleted"),
     ],
 )
 def test_a_project_file_in_a_folder_named_official_keeps_its_checks(
-    installer: ModuleType, tmp_path: Path, code: str
+    installer: ModuleType, tmp_path: Path, code: str, record: str
 ) -> None:
     root = unrecorded_project(installer, tmp_path / "project", code)
+    if record:
+        source = (root / code).parent / "SOURCE.json"
+        source.write_text("{}\n")
+        commit(root, "Add a source record")
+        if record == "deleted":
+            source.unlink()
 
-    with pytest.raises(ValueError, match="HE-FILE-LENGTH"):
+    with pytest.raises(ValueError, match="HE-FILE-LENGTH") as refused:
         load_groups(root, starting=True)
+    assert f"{code}: 1001 lines" in str(refused.value)
 
 
 def test_a_config_load_with_no_install_record_walks_no_official_copy(
