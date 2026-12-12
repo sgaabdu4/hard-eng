@@ -30,6 +30,7 @@ Hosts: the full check runs in every host and in CI.
 
 ## Acceptance + steps
 
+- [ ] Regression: a project that tracks a `vercel.json` and has no CI deploy job is hosted in production → `tests/test_env_config.py::test_a_tracked_host_config_marks_production`, fixed in `.hooks/env_config.py`
 - [ ] Each source marks the project as hosted in production: a `vercel.json`, a wrangler config, an Appwrite config with functions or sites, a `codemagic.yaml`, an `.iss` script and a workflow that runs `notarytool` → `tests/test_env_config.py`, in `.hooks/env_config.py`
 - [ ] The `opennext` canary flow adds `environments/` files with a Sentry DSN before its check → `tests/test_release_canary.py`, in `release_canary.py`
 - [ ] Rule text: the Activation section of `.agents/skills/he/references/env-config.md` names each source → `tests/test_skill_links.py`
