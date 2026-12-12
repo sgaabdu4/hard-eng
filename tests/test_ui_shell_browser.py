@@ -41,7 +41,7 @@ def rules(tmp_path: Path, name: str) -> list[list[str]]:
         pytest.param("", ["text-size"], id="no-mark-no-wait"),
     ],
 )
-def test_capture_and_measure_wait_for_the_app(
+def test_capture_waits_for_the_app(
     tmp_path: Path, site: str, browser: ModuleType, mark: str, found: list[str]
 ) -> None:
     write_page(tmp_path, mark, TAKE_OVER)
@@ -50,22 +50,41 @@ def test_capture_and_measure_wait_for_the_app(
         browser.browser_command(tmp_path, ["capture", url, "--session", session()]) == 0
     )
     assert rules(tmp_path, "capture") == [found] * 3
+
+
+def test_measure_waits_for_the_app(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    write_page(tmp_path, "data-early-shell", TAKE_OVER)
+    url = f"{site}/orders.html"
     name = session()
-    plain_step(tmp_path, name, "set", "viewport", "390", "900")
-    plain_step(tmp_path, name, "open", url)
-    assert (
-        browser.browser_command(
+    try:
+        plain_step(tmp_path, name, "set", "viewport", "390", "900")
+        plain_step(tmp_path, name, "open", url)
+        measured = browser.browser_command(
             tmp_path, ["measure", "--session", name, "--name", "open"]
         )
-        == 0
-    )
-    assert rules(tmp_path, "open") == [found]
+    finally:
+        plain_step(tmp_path, name, "close")
+    assert measured == 0
+    assert rules(tmp_path, "open") == [[]]
 
 
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param("", id="never"),
+        pytest.param(TAKE_OVER.replace("1500", "4000"), id="after-the-settle-time"),
+    ],
+)
 def test_a_page_that_keeps_its_shell_keeps_no_image(
-    tmp_path: Path, site: str, browser: ModuleType, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    script: str,
 ) -> None:
-    write_page(tmp_path, "data-early-shell", "")
+    write_page(tmp_path, "data-early-shell", script)
     url = f"{site}/orders.html"
     assert (
         browser.browser_command(tmp_path, ["capture", url, "--session", session()]) != 0

@@ -110,10 +110,64 @@ EMPTY_REACT = VITE.replace("MOUNT", '<div id="root"></div>')
             {"docs/index.html": "<!doctype html><body><div id=root></div></body>\n"},
             id="no-app-script",
         ),
+        pytest.param(
+            {
+                "index.html": EMPTY_REACT.replace(
+                    '<script type="module" src="/src/main.tsx"></script>',
+                    '<!-- <script type="module" src="/src/main.tsx"></script> -->',
+                )
+            },
+            id="commented-out-loader",
+        ),
     ],
 )
 def test_rendered_and_plain_pages_pass(files: dict[str, str]) -> None:
     assert shell_findings(files) == []
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {"index.html": VITE.replace("MOUNT", "<orders-app></orders-app>")},
+            id="empty-custom-element-mount",
+        ),
+        pytest.param(
+            {
+                "index.html": VITE.replace(
+                    "MOUNT",
+                    '<div id="root"></div><input type="hidden" name="t" value="x">',
+                )
+            },
+            id="hidden-input-beside-the-mount",
+        ),
+        pytest.param(
+            {
+                "index.html": VITE.replace(
+                    "MOUNT", '<div id="root"></div><div hidden><p>Fallback</p></div>'
+                )
+            },
+            id="hidden-text-beside-the-mount",
+        ),
+        pytest.param(
+            {
+                "package.json": json.dumps({"devDependencies": {"vite-ssg": "28.0.0"}}),
+                "apps/admin/package.json": json.dumps(
+                    {"dependencies": {"react": "19.2.0"}}
+                ),
+                "apps/admin/index.html": EMPTY_REACT,
+            },
+            id="prerender-tool-only-in-the-workspace-root",
+        ),
+        pytest.param({"static/index.html": EMPTY_REACT}, id="authored-entry-in-static"),
+    ],
+)
+def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
+    files: dict[str, str],
+) -> None:
+    assert [finding.split(":")[0] for finding in shell_findings(files)] == [
+        name for name in files if name.endswith(".html")
+    ]
 
 
 def react_project(tmp_path: Path) -> Path:
