@@ -425,10 +425,14 @@ def first_ui_file(root: Path, texts: dict[str, str]) -> str | None:
     ]
     if not names:
         return None
-    from ui_exempt import exemption, pdf_scripts
+    from ui_exempt import exemption, image_parts, pdf_scripts
 
-    pdf_names = pdf_scripts(texts)
-    names = [name for name in names if not exemption(name, texts[name], pdf_names)]
+    pdf_names, image_names = pdf_scripts(texts), image_parts(texts)
+    names = [
+        name
+        for name in names
+        if not exemption(name, texts[name], pdf_names, image_names)
+    ]
     skipped = generated_sources(root, names)
     return next((name for name in names if name not in skipped), None)
 

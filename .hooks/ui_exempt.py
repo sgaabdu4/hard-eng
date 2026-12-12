@@ -39,6 +39,9 @@ def import_forms(module: str) -> list[re.Pattern[str]]:
 
 PDF_IMPORTS = import_forms(PDF_MODULE)
 EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
+IMAGE_IMPORTS = import_forms(IMAGE_MODULE)
+LOCAL_IMPORTS = import_forms(LOCAL_MODULE)
+ANY_IMPORTS = import_forms(r"[^'\"]+")
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 USED_NAME = re.compile(r"(?:(?<=\.\.\.)|(?<![\w$.]))[A-Za-z_$][\w$]*")
@@ -101,11 +104,10 @@ def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
     """A part that uses a value of a held PDF script one import away, and draws only tags named by that script's values or by a parameter (`pdf.View`); a screen of HTML or library parts that calls a PDF helper stays a screen."""
     if not pdf_names:
         return False
-    local, every = import_forms(LOCAL_MODULE), import_forms(r"[^'\"]+")
     folder = posixpath.dirname(name)
     hits = [
         hit
-        for pattern in local
+        for pattern in LOCAL_IMPORTS
         for hit in pattern.finditer(code)
         if pdf_names
         & module_files(posixpath.normpath(posixpath.join(folder, hit["module"])))
@@ -122,7 +124,7 @@ def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
         return False
     imported = {
         bound
-        for pattern in every
+        for pattern in ANY_IMPORTS
         for hit in pattern.finditer(code)
         for bound in bound_names(hit["bound"])
     }
@@ -132,13 +134,52 @@ def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
     )
 
 
+def image_code(text: str) -> bool:
+    return "ImageResponse" in text and used_import(code_of(text), IMAGE_IMPORTS)
+
+
+def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
+    """The held scripts that only image code imports, one relative import away, worked out once for each scan; a test that imports one does not count."""
+    images = {
+        name
+        for name, text in texts.items()
+        if name.endswith(SCRIPT_SUFFIXES) and image_code(text)
+    }
+    if not images:
+        return frozenset()
+    from plans import _is_test
+
+    importers: dict[str, set[str]] = {}
+    for name, text in texts.items():
+        if (
+            not name.endswith(SCRIPT_SUFFIXES)
+            or "./" not in text
+            or _is_test(PurePosixPath(name))
+        ):
+            continue
+        folder, code = posixpath.dirname(name), code_of(text)
+        for pattern in LOCAL_IMPORTS:
+            for hit in pattern.finditer(code):
+                path = posixpath.normpath(posixpath.join(folder, hit["module"]))
+                for target in texts.keys() & module_files(path):
+                    importers.setdefault(target, set()).add(name)
+    return frozenset(
+        target
+        for target, names in importers.items()
+        if target not in images and names <= images
+    )
+
+
 def code_of(text: str) -> str:
     """The text without comments; a string is read whole, so a /* inside it opens nothing, and a line comment is matched before a block comment, so a // line that holds /* hides nothing."""
     return COMMENT.sub(lambda hit: hit["string"] or "", text)
 
 
 def exemption(
-    name: str, text: str, pdf_names: frozenset[str] = frozenset()
+    name: str,
+    text: str,
+    pdf_names: frozenset[str] = frozenset(),
+    image_names: frozenset[str] = frozenset(),
 ) -> str | None:
     path = PurePosixPath(name)
     script = name.endswith(SCRIPT_SUFFIXES)
@@ -156,11 +197,7 @@ def exemption(
         return "email"
     if script and server_file(name):
         return "server"
-    if (
-        script
-        and "ImageResponse" in text
-        and used_import(code, import_forms(IMAGE_MODULE))
-    ):
+    if script and (name in image_names or image_code(text)):
         return "image"
     if path.suffix in (".ts", ".js") and STANDALONE.search(code):
         return "standalone"
