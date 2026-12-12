@@ -417,8 +417,8 @@ def disclosure_findings(
     exempt_files: set[str],
 ) -> list[str]:
     """One shared disclosure part for each app: a hand-made toggle outside the library fails, and so does a second file of one `ui_library` entry that holds one."""
+    from ui_library import library_entry
     from ui_raw import STYLE_SUFFIXES
-    from ui_whole import inside
 
     found: list[str] = []
     holders: dict[str, list[str]] = {}
@@ -426,7 +426,7 @@ def disclosure_findings(
         if name in token_files or name in exempt_files or name.endswith(STYLE_SUFFIXES):
             continue
         hits = disclosure_hits(texts[name])
-        entry = next((pattern for pattern in library if inside(name, [pattern])), "")
+        entry = library_entry(name, library)
         if hits and entry:
             holders.setdefault(entry, []).append(name)
         elif hits:
