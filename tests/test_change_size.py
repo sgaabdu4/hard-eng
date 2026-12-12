@@ -857,6 +857,38 @@ def test_a_full_check_warns_from_80_commits_and_never_refuses(repository: Path) 
     assert change_size.commit_note(repository) == ""
 
 
+def test_pre_push_refuses_a_branch_over_the_commit_cap(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """HE-PR-COMMITS at pre-push: 79 commits are silent, 80 warn, 101 are refused with ship's split steps; a push into another base only warns."""
+    import gate_times
+    import gitleaks_scan
+    import push_text
+
+    monkeypatch.setattr(push_text, "push_text_checks", lambda _root, _base: 0)
+    monkeypatch.setattr(gitleaks_scan, "commit_secret_scan", lambda *_: 0)
+    monkeypatch.setattr(gate_times, "gate_budget", lambda _root: 60.0)
+    monkeypatch.delenv(push_text.PUSH_TARGET, raising=False)
+    git(repository, "branch", "-M", "main")
+    git(repository, "switch", "-qc", "work")
+    add_commits(repository, 79)
+    assert push_text.commit_secrets_check(repository, None) == 0
+    assert capsys.readouterr().out == ""
+    add_commits(repository, 1)
+    assert push_text.commit_secrets_check(repository, None) == 0
+    assert "this branch has 80 commits" in capsys.readouterr().out
+    add_commits(repository, 21)
+    assert push_text.commit_secrets_check(repository, None) == 1
+    refused = capsys.readouterr().out
+    assert f"Hard Eng: {change_size.commits_problem(101)}" in refused
+    assert f"allows at most {change_size.MAX_PR_COMMITS}" in refused
+    monkeypatch.setenv(push_text.PUSH_TARGET, "main")
+    assert push_text.commit_secrets_check(repository, None) == 0
+    assert "this branch has 101 commits" in capsys.readouterr().out
+
+
 def test_the_commit_warning_counts_a_merge_commit_as_github_does(
     repository: Path,
 ) -> None:
