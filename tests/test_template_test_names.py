@@ -1,6 +1,5 @@
 """A plan names a test that a template string names, when exactly one pattern fits."""
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -124,13 +123,3 @@ def test_a_group_path_reads_a_template_string_test_name(
     (tmp_path / "web").mkdir()
     (tmp_path / "web/calls.test.ts").write_text(source)
     assert_found(tmp_path, "web/calls.test.ts", name, found)
-
-
-def test_a_missing_name_in_a_file_with_no_template_hole_loads_no_matcher(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delitem(sys.modules, "template_names", raising=False)
-    (tmp_path / "web").mkdir()
-    (tmp_path / "web/calls.test.ts").write_text("test('saves a', () => {});\n")
-    assert_found(tmp_path, "web/calls.test.ts", "loads a", False)
-    assert "template_names" not in sys.modules

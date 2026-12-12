@@ -118,13 +118,67 @@ TEMPLATE_SUFFIXES = {
 }
 
 
+TITLE_CALLS = ("testWidgets", "test", "it", "specify")
+
+
+def _title_start(text: str, found: int, call: str) -> int | None:
+    """Where the first argument of the test call at `found` starts; None for a longer name, a method or a modifier other than concurrent."""
+    before = text[found - 1 : found] if found else ""
+    if before and (before.isalnum() or before in "_.$"):
+        return None
+    after = found + len(call)
+    after += len(".concurrent") if text.startswith(".concurrent", after) else 0
+    if not text.startswith("(", after):
+        return None
+    start = after + 1
+    while start < len(text) and text[start].isspace():
+        start += 1
+    return start
+
+
+def _template_literal(text: str, start: int) -> tuple[str, list[str], int] | None:
+    """The body, the fixed parts and the end of the quoted title at `start` that holds a `${...}`; None for any other argument."""
+    quote = text[start : start + 1]
+    if not quote or quote not in "'\"`":
+        return None
+    parts: list[str] = []
+    part, index = "", start + 1
+    while index < len(text) and text[index] != quote:
+        if text[index] == "\n":
+            return None
+        if text.startswith("${", index):
+            close = text.find("}", index)
+            if close < 0 or "\n" in text[index:close]:
+                return None
+            parts.append(part)
+            part, index = "", close + 1
+            continue
+        step = 2 if text[index] == "\\" else 1
+        part += text[index : index + step]
+        index += step
+    if index >= len(text) or not parts:
+        return None
+    return text[start + 1 : index], [*parts, part], index + 1
+
+
 def _template_end(text: str, name: str, at: int) -> int | None:
-    """Where the one template title of a test call that `name` fits ends; a group path fits no whole template."""
+    """Where the one template title of a test call that `name` fits ends, each `${...}` taking any text; None when no pattern or two patterns fit, for a pattern with no fixed text and for a group path."""
     if "${" not in text or any(mark in name for mark in RUNNER_GROUP_MARKS):
         return None
-    from template_names import template_end
-
-    return template_end(text, name, at)
+    fits: dict[str, int] = {}
+    for call in TITLE_CALLS:
+        found = text.find(call, at)
+        while found >= 0:
+            start = _title_start(text, found, call)
+            literal = None if start is None else _template_literal(text, start)
+            if (
+                literal
+                and "".join(literal[1]).strip()
+                and re.fullmatch(".*".join(map(re.escape, literal[1])), name)
+            ):
+                fits[literal[0]] = min(fits.get(literal[0], literal[2]), literal[2])
+            found = text.find(call, found + 1)
+    return next(iter(fits.values())) if len(fits) == 1 else None
 
 
 def _group_path_found(text: str, name: str, file: Path) -> bool:
