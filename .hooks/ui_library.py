@@ -61,10 +61,11 @@ SWIFT_PART = re.compile(
 KOTLIN_PART = re.compile(
     r"^(?P<notes>(?:@[\w.]+(?:\((?:[^()]|\([^()]*\))*\))?\s+)+)"
     r"(?P<mods>(?:(?:public|internal|private|inline)[ \t]+)*)"
-    r"fun[ \t]+(?:<[^<>\n]*>[ \t]+)?(?P<name>[A-Z]\w*)[ \t]*\(",
+    r"fun[ \t]+(?:<[^<>\n]*>[ \t]+)?(?:[A-Z][\w.]*(?:<[^<>\n]*>)?\.)?(?P<name>[A-Z]\w*)[ \t]*\(",
     re.MULTILINE,
 )
-COMPONENT_NAME = re.compile(r"[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*")
+COMPONENT_NAME = re.compile(r"[A-Z][A-Za-z0-9]*")
+NO_COMPONENT_FILES = (".ts", ".mts", ".cts")
 COMPOSABLE = re.compile(r"@Composable\b")
 PREVIEW = re.compile(r"@Preview\w*")
 
@@ -138,10 +139,11 @@ def parts_by_language(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
 def part_findings(files: dict[str, str]) -> list[str]:
     by_language = parts_by_language(files)
     found = [
-        f"UI library: {len(names)} library files hold a part named {part} ({', '.join(names)}). Merge them into one part or rename one"
+        f"UI library: {len(named)} library files hold a part named {part} ({', '.join(named)}). Merge them into one part or rename one"
         for language in sorted(by_language)
         for part, names in sorted(by_language[language].items())
-        if len(names) > 1 and COMPONENT_NAME.fullmatch(part)
+        if COMPONENT_NAME.fullmatch(part)
+        and len(named := [n for n in names if not n.endswith(NO_COMPONENT_FILES)]) > 1
     ]
     for language, parts in sorted(by_language.items()):
         found += _role_findings(language, parts, files)
