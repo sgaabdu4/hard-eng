@@ -955,3 +955,21 @@ def test_a_passing_changed_complete_plan_starts_no_word_comparison(
     monkeypatch.setattr(plans, "validate_plan", counted_validate)
     assert change_size.judged_stage(root, base, None) == "Complete"
     assert calls.count("validate") == 1 and "show" not in calls
+
+
+def test_a_baseline_repair_plan_passes_the_draft_check(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "app.py").write_text("value = 1\n")
+    base = commit(root, "base")
+    gates = "the base fails the lint and types gates; the rerun is pending"
+    repair = draft_plan(completed_plan, "Clarification", gates, pending_ux=False)
+    (root / "PLAN.md").write_text(repair.replace("Result: Passed", "Result: Failed", 1))
+    (root / "app.py").write_text("value = 2\n")
+    assert change_size.judged_stage(root, base, "Draft", quick=True) == "Draft"
+    notice, unfinished = plans.planning_feedback(root, {"PLAN.md", "app.py"})
+    assert f"waiting for: {gates}" in notice and not unfinished
+    with pytest.raises(ValueError, match="plan is Draft; this check requires Complete"):
+        change_size.judged_stage(root, base, None, quick=True)
