@@ -20,6 +20,7 @@ SUPABASE_CONFIGS = frozenset({"config.toml", "config.jsonc"})
 TOOL_FOLDERS = frozenset({".agents", ".claude", ".hooks"})
 EXACT = r"\d+\.\d+\.\d+"
 EXACT_VERSION = re.compile(EXACT)
+QUOTE = "[\"']"
 SUPABASE_STEPS = {
     "supabase start": "starts the Supabase stack in Docker and applies migrations and seed data to a new database",
     "supabase migration up": "applies new migrations to a database that already exists",
@@ -28,14 +29,14 @@ CLI_PINS = {
     "Supabase": (
         re.compile(rf"aqua:supabase/cli@{EXACT}\b|(?<![\w/:-])supabase@{EXACT}\b"),
         re.compile(
-            rf'(?m)^\s*"?(?:aqua:supabase/cli|supabase)"?\s*=\s*(?:"({EXACT})"|{{[^}}\n]*version\s*=\s*"({EXACT})")'
+            rf"(?m)^\s*{QUOTE}?(?:aqua:supabase/cli|supabase){QUOTE}?\s*=\s*(?:{QUOTE}({EXACT}){QUOTE}|{{[^}}\n]*version\s*=\s*{QUOTE}({EXACT}){QUOTE})"
         ),
         "supabase",
     ),
     "Appwrite": (
         re.compile(rf"appwrite-cli@{EXACT}\b"),
         re.compile(
-            rf'(?m)^\s*"?npm:appwrite-cli"?\s*=\s*(?:"({EXACT})"|{{[^}}\n]*version\s*=\s*"({EXACT})")'
+            rf"(?m)^\s*{QUOTE}?npm:appwrite-cli{QUOTE}?\s*=\s*(?:{QUOTE}({EXACT}){QUOTE}|{{[^}}\n]*version\s*=\s*{QUOTE}({EXACT}){QUOTE})"
         ),
         "appwrite-cli",
     ),
