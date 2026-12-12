@@ -343,7 +343,7 @@ def test_other_commands_load_no_pr_text_module() -> None:
 import sys
 sys.path.insert(0, {str(SOURCE / ".hooks")!r})
 import polling
-for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests"):
+for command in ("git status", "glab mr view 12","gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests"):
     polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
 print(*(name in sys.modules for name in ("pr_text", "pr_create_check", "merge_guard")))
 """
@@ -556,3 +556,26 @@ def test_the_create_hook_refuses_a_screen_change_without_pictures(
     (folder / "body.md").write_text(_VALID)
     edit = "gh pr edit 12 --body-file body.md"
     assert pr_create_check.pr_write_problem(edit, str(folder), root) is not None
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("glab mr create --title T --description-file failing.md", LABEL),
+        ("glab mr create --title T --description-file=failing.md", LABEL),
+        ("glab mr update 12 --description-file failing.md", LABEL),
+        ("glab mr update 12 -R group/app --description-file failing.md", ""),
+        ("glab mr create --title T --draft --description-file passing.md", "ready"),
+        ("glab mr create --title T -d 'Summary'", "--description-file"),
+        ("glab mr update 12 --description 'Summary'", "--description-file"),
+        ("glab mr create --title T --description-file passing.md", ""),
+        ("glab mr update 12 --description-file passing.md --attach a.png", ""),
+        ("glab mr update 12 --title New", ""),
+        ("glab mr view 12", ""),
+    ],
+)
+def test_a_glab_mr_write_with_a_failing_description_is_refused(
+    bodies: Path, command: str, refused: str
+) -> None:
+    problem = bash(command, bodies)
+    assert (refused in problem) if refused else (problem == "")
