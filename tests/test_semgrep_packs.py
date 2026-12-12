@@ -233,8 +233,12 @@ def test_parallel_scans_on_a_cold_runner_fetch_once(
         return fetch(repository, commit)
 
     monkeypatch.setattr(semgrep_packs, "archive", slow)
+
+    def scan(_index: int) -> list[str]:
+        return scanned(tmp_path, SCAN)
+
     with ThreadPoolExecutor(2) as pool:
-        commands = list(pool.map(lambda _: scanned(tmp_path, SCAN), range(2)))
+        commands = list(pool.map(scan, range(2)))
     assert commands[0] == commands[1]
     assert pinned == ["semgrep/semgrep-rules@0123"]
 
