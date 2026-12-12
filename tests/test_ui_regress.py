@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import cast
 
 import local_ui_proof
 import look
@@ -9,7 +10,12 @@ import pytest
 import ui_measure
 from conftest import commit, git
 from test_local_ui_proof import DESIGN, clear_ci, web_change_repo
-from test_ui_quality import REAL_UX, WIDTHS, write_look
+from test_look import good_answer, install_agent, look_project, run_look
+from test_look_fail_fast import TOO_SMALL, assert_none_read, entries, old_pages
+from test_merged_ui_route import delivered, mark_merged
+from test_ui_quality import REAL_UX, WIDTHS, full_ship, ready, write_look
+
+project = pytest.fixture(look_project)
 
 WHOLE: dict[str, object] = {
     "window": [1280, 900],
@@ -186,9 +192,7 @@ def test_a_new_clip_finding_at_the_head_is_refused(
 LONG_LINE: list[dict[str, object]] = [
     {"rule": "long-line", "at": "Terms text", "chars": 96, "measure": 80}
 ]
-
-
-@pytest.mark.parametrize(
+OLD_OR_NEW = pytest.mark.parametrize(
     ("head_findings", "blocked"),
     [
         (LONG_LINE, False),
@@ -196,6 +200,9 @@ LONG_LINE: list[dict[str, object]] = [
     ],
     ids=["the-long-line-its-base-records", "a-new-long-line"],
 )
+
+
+@OLD_OR_NEW
 def test_a_changed_screen_blocks_only_on_findings_its_base_capture_lacks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -214,14 +221,7 @@ def test_a_changed_screen_blocks_only_on_findings_its_base_capture_lacks(
     assert blocked or found == ""
 
 
-@pytest.mark.parametrize(
-    ("head_findings", "blocked"),
-    [
-        (LONG_LINE, False),
-        ([*LONG_LINE, {**LONG_LINE[0], "at": "Refund text"}], True),
-    ],
-    ids=["the-long-line-its-base-records", "a-new-long-line"],
-)
+@OLD_OR_NEW
 def test_ship_judges_a_changed_screen_by_the_findings_its_base_capture_lacks(
     tmp_path: Path, head_findings: list[dict[str, object]], blocked: bool
 ) -> None:
@@ -233,7 +233,7 @@ def test_ship_judges_a_changed_screen_by_the_findings_its_base_capture_lacks(
     captures(root, "after", every(WHOLE), findings=head_findings)
     head = git(root, "rev-parse", "HEAD").strip()
     after = [f"after-{width}".encode() for width in WIDTHS]
-    found = measured_problem(root, head, after) or ""
+    found = measured_problem(root, head, after, (), base) or ""
     assert ("has findings (long-line)" in found) is blocked
     assert blocked or found == ""
 
@@ -347,3 +347,98 @@ def test_the_base_steps_quote_a_capture_name_with_a_space(
     after = captures(root, "account details", every(WHOLE))
     write_look(root, git(root, "rev-parse", "HEAD").strip(), after)
     assert "--name 'account details-base'" in problem(root)
+
+
+def test_delivered_keeps_the_old_findings_that_ready_excused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ship_evidence import kept_captures
+
+    fixture, fake, _ = full_ship(tmp_path, monkeypatch, findings=LONG_LINE)
+    root = fixture.root
+    base = git(root, "rev-parse", "origin/main")
+    captures(root, "after-base", every(WHOLE), commit=base, findings=LONG_LINE)
+    pull = fake.pulls[0]
+    cast(dict[str, object], pull["base"])["sha"] = base
+    ready(root, fixture)
+    assert kept_captures(root, fixture.head)
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src/App.tsx").write_text("export const App = () => <p>Merged</p>;\n")
+    merge = commit(root, "merge commit")
+    git(root, "update-ref", "refs/remotes/origin/main", merge)
+    mark_merged(monkeypatch, fake, merge, merge, str(pull["body"]))
+    assert delivered(root).merged_sha == merge
+
+
+def test_a_changed_screen_with_findings_and_no_base_capture_gets_the_base_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design=DESIGN)
+    after = captures(root, "after", every(WHOLE), findings=LONG_LINE)
+    write_look(root, git(root, "rev-parse", "HEAD"), after)
+    found = problem(root)
+    assert "has findings (long-line)" in found and "--name after-base" in found
+
+
+def test_a_dirty_after_capture_keeps_a_clean_base_capture_of_its_own_commit(
+    tmp_path: Path,
+) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main")
+    captures(root, "after-base", every(WHOLE), commit=base, findings=LONG_LINE)
+    captures(root, "after", every(WHOLE), commit=base, findings=LONG_LINE)
+    after = next(
+        record
+        for path in (root / ".hard-eng/browser").glob("*.json")
+        if (record := json.loads(path.read_text()))["image"] == "after-390.png"
+    )
+    assert old_finder(root, root, lambda: base)({**after, "dirty": True}) is None
+
+
+def test_a_changed_screen_with_old_findings_stays_in_the_drift_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_skipped
+    import ui_drift
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main")
+    captures(root, "after-base", every(WHOLE), commit=base, findings=LONG_LINE)
+    captures(root, "after", every(WHOLE), findings=LONG_LINE)
+    images = [root / f".hard-eng/browser/after-{width}.png" for width in WIDTHS]
+    digests = [look.sha256(image.read_bytes()) for image in images]
+    seen: set[str] = set()
+
+    def drift(records: list[dict[str, object]]) -> list[str]:
+        seen.update(str(record["sha256"]) for record in records)
+        return ["the card padding is 16 px on one page and 24 px on another"]
+
+    monkeypatch.setattr(ui_drift, "drift_problem", drift)
+    head = git(root, "rev-parse", "HEAD")
+    old, same = look_skipped.old_findings(root, head, base, images, digests)
+    assert look_skipped.measured_fails(root, head, digests, old, same) == set(digests)
+    assert set(digests) <= seen
+
+
+def test_a_look_refusal_ends_once_the_base_capture_records_the_findings(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = old_pages(project, TOO_SMALL, base=False)
+    assert_none_read(tmp_path, project, images)
+    base = git(project, "rev-parse", "origin/main")
+    for image, width in zip(images, (390, 768, 1280), strict=True):
+        before = image.with_name(f"before-{width}.png")
+        before.write_bytes(image.read_bytes() + b" at the base")
+        path = ui_measure.write_record(project, before, width, TOO_SMALL, "/home")
+        path.write_text(
+            json.dumps({**json.loads(path.read_text()), "commit": base, "dirty": False})
+        )
+    capsys.readouterr()
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "clean"
+    assert all(item["read"] is True for item in entries(record).values())
+    assert "the base capture of the same screen records them" in capsys.readouterr().out

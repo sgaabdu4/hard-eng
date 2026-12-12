@@ -359,6 +359,11 @@ ROW_SHAPES = {
         ".t{margin-bottom:12px}.acts{margin-bottom:4px}.f{height:44px}",
         1,
     ),
+    "a-search-field-whose-action-is-hidden": (
+        "<h1 class=t>Clients</h1><div class=acts><input aria-label=Search class=f><button class=b>Export</button></div><p class=help>Search by name.</p>",
+        ".t{margin-bottom:12px}.acts{margin-bottom:4px}.f{display:block;height:44px}.b{display:none}.help{margin:0}",
+        0,
+    ),
 }
 
 
