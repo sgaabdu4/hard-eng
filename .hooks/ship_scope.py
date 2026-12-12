@@ -201,12 +201,13 @@ def plan_target_problem(root: Path, verification: str) -> str | None:
 def ship_size(root: Path) -> tuple[bool, str]:
     """The size verdict `ship` reads: a big change that only moves dependency versions or pins is small, by the rule `check` applies, so it ships with no plan and no review."""
     from change_size import merge_point, size_verdict
-    from debt_change import dependency_bump
-    from plans import default_branch_point
 
     verdict = size_verdict(root)
     if verdict[0]:
         return verdict
+    from debt_change import dependency_bump
+    from plans import default_branch_point
+
     point = merge_point(root) or default_branch_point(root)
     if point is not None and dependency_bump(root, point):
         return True, "only dependency versions or pins changed"

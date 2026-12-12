@@ -11,6 +11,7 @@ import plans
 import pytest
 import ship_actions
 import ship_scope
+import ship_status
 import tool_pins
 from conftest import SOURCE, commit, git, init
 from gate_config import DEBT_FILE, SOURCE_FILE
@@ -255,6 +256,7 @@ def test_ship_takes_a_version_only_bump_with_no_plan_or_review(
     )
     record = json.loads((root / ".git/hard-eng/ship/1.json").read_text())
     assert (record["head"], record["result"]) == (head, "passed")
+    assert ship_status.reviewed(root, head)
 
 
 def test_a_bump_that_drops_recorded_findings_needs_no_plan(

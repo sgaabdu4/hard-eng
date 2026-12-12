@@ -227,13 +227,13 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
         step = (args.local, args.task or "", args.answer or "")
         return host_review(root, args.base, args.host, step)
     import ship_status
-
-    if args.status:
-        return ship_status.status(root)
-    from ship_actions import run
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
+    if args.status:
+        return ship_status.status(root)
+    from ship_actions import run
+
     started = time.monotonic()
     code = run(root, args.plan, args.pr, args.stage, args.worktree, args.merge_method)
     if code == 0 and args.stage in ("ready", "merge"):
