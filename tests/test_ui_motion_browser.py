@@ -1,11 +1,13 @@
 """Motion rules of `browser measure`, and the share of empty space on the first screen."""
 
+import json
 from pathlib import Path
 from types import ModuleType
 from typing import cast
 
 import pytest
-from measure_pages import found, measure_html
+from measure_pages import BASE, found, measure_html
+from test_browser import plain_step, session
 
 
 def motion(
@@ -213,3 +215,101 @@ def test_the_measure_waits_for_entries_that_start_after_the_first_one(
         for n in range(5)
     ]
     assert runs == [[]] * 5
+
+
+def test_a_keyframe_animation_of_a_layout_property_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div class=bar>Growing bar</div>"
+        "<details open><summary>More</summary><div class=body>Details</div></details>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track><div class=fill></div></div>"
+    )
+    css = (
+        "@keyframes grow{from{width:0}to{width:200px}}.bar{animation:grow 200ms ease-out}"
+        "@keyframes open{from{height:0}to{height:40px}}.body{animation:open 200ms ease-out}"
+        "@keyframes fill{from{width:0}to{width:40%}}"
+        ".track{width:200px;height:8px;background:#ccc}.fill{height:8px;background:#36c;animation:fill 300ms linear}"
+    )
+    items = motion(tmp_path, site, browser, body, css)
+    assert [(item["at"], item["why"]) for item in items] == [("Growing bar", "width")]
+
+
+MOVING = (
+    "@keyframes pulse{50%{transform:scale(1.1)}}@keyframes rise{from{translate:0 8px}}"
+    ".badge,.calm{animation:pulse 2s ease-in-out infinite}.card{animation:rise 300ms ease-out}"
+    ".spin{display:inline-block;animation:pulse 1s linear infinite}"
+    "@media (prefers-reduced-motion: reduce){.calm{animation:none}.unused{color:red}}"
+)
+MOVING_BODY = (
+    "<span class=badge>Pulsing badge</span><span class=calm>Calm badge</span>"
+    "<div class=card>Rising card</div>"
+    "<div role=status><i class=spin aria-hidden=true>A</i><span>Loading</span></div>"
+)
+
+
+def test_an_element_that_still_moves_under_reduced_motion_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages" / "r.html").write_text(
+        f"<!doctype html><html lang=en><title>T</title><style>{BASE}{MOVING}</style><body><main>{MOVING_BODY}</main></body>"
+    )
+    tab = session()
+    plain_step(tmp_path, tab, "set", "viewport", "1280", "900")
+    plain_step(tmp_path, tab, "open", f"{site}/r.html")
+    try:
+        plain_step(tmp_path, tab, "set", "media", "dark")
+        assert (
+            browser.browser_command(
+                tmp_path, ["measure", "--session", tab, "--name", "r"]
+            )
+            == 0
+        )
+        scheme = plain_step(
+            tmp_path,
+            tab,
+            "eval",
+            "[matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]",
+        )
+    finally:
+        plain_step(tmp_path, tab, "close")
+    record = json.loads((tmp_path / ".hard-eng/browser/r-1280.json").read_text())
+    items = found(record, "motion-guard")
+    assert sorted((item["at"], item["why"]) for item in items) == [
+        ("Pulsing badge", "reduced"),
+        ("Rising card", "reduced"),
+    ]
+    assert json.loads(scheme) == [True, False]
+
+
+OVERLAYS = (
+    "<div popover id=p1>Plain popover</div><div popover id=p2 class=soft>Fading popover</div>"
+    "<div role=menu class=menu>Plain menu</div><div role=alert class=toast>Saved alert</div>"
+    "<script>p1.showPopover();p2.showPopover();</script>"
+)
+OVERLAY_CSS = (
+    "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}"
+    ".soft{transition:opacity .2s ease-out,display .2s allow-discrete}@starting-style{.soft:popover-open{opacity:0}}"
+    ".menu{position:absolute;top:300px;left:20px;background:#fff;border:1px solid #888}"
+    ".toast{position:fixed;bottom:20px;left:20px}"
+)
+
+
+def test_an_overlay_that_appears_with_no_motion_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = measure_html(tmp_path, site, browser, OVERLAYS, OVERLAY_CSS)
+    assert sorted(item["at"] for item in found(record, "enter-motion")) == [
+        "Plain menu",
+        "Plain popover",
+    ]
+    reduced = measure_html(
+        tmp_path,
+        site,
+        browser,
+        OVERLAYS,
+        OVERLAY_CSS,
+        name="calm",
+        steps=[("set", "media", "reduced-motion")],
+    )
+    assert found(reduced, "enter-motion") == []
