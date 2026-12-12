@@ -9,7 +9,7 @@ from typing import IO, cast
 import process_group
 import pytest
 from command_words import direct
-from conftest import SOURCE, configure, gate
+from conftest import SOURCE, commit, configure, gate
 from gate_config import Gate, Group
 from reports import quick_groups
 
@@ -369,6 +369,28 @@ def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
         runner.check(quick=True)
     with pytest.raises(ValueError, match="Acceptance \\+ steps line needs"):
         runner.check()
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "refusal"),
+    [
+        (".agents/skills/s/references/r.md", "y" * 36001, "has 36001 bytes; Codex"),
+        ("src/long.py", "value = 1\n" * 1001, "1001"),
+    ],
+    ids=["skill-bytes", "module-lines"],
+)
+def test_a_quick_check_refuses_a_changed_file_over_its_size_limit(
+    runner: ModuleType, tmp_path: Path, name: str, text: str, refusal: str
+) -> None:
+    configure(tmp_path, [gate("format", "pass", role="format", parallel=True)])
+    with (tmp_path / ".git/config").open("a") as config:
+        config.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
+    commit(tmp_path, "base")
+    assert runner.check(quick=True) == 0
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text(text)
+    with pytest.raises(ValueError, match=refusal):
+        runner.check(quick=True)
 
 
 def test_the_first_quick_check_in_a_checkout_runs_the_install_one_time(
