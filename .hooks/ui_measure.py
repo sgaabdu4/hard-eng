@@ -765,15 +765,21 @@ let headRow = pageHead?.parentElement;
 while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS)) headRow = headRow.parentElement;
 if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
 const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
-const controlBoxes = new Map(controls.map((c) => [c, c.getBoundingClientRect()]));
 const underTitle = (el, b) => {
   if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("li,tr,[role=listitem],[role=row],form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
   let block = pageHead;
   while (block.parentElement && !block.parentElement.contains(el)) block = block.parentElement;
   if (!block.parentElement || block.parentElement.matches("body,main,form,dialog,[role=main]")) return false;
   let next = block.nextElementSibling;
-  while (next && !next.getClientRects().length) next = next.nextElementSibling;
-  return Boolean(next?.contains(el));
+  while (next && !next.getClientRects().length && getComputedStyle(next).display !== "contents") next = next.nextElementSibling;
+  if (!next?.contains(el)) return false;
+  for (let n = el.parentElement; n !== block.parentElement; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (opaque(s.backgroundColor) || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")) return false;
+  }
+  let row = next;
+  while (row.firstElementChild && getComputedStyle(row).display === "contents") row = row.firstElementChild;
+  return b.top - row.getBoundingClientRect().top < b.height / 2;
 };
 const grouped = (el, b) => {
   if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;
@@ -783,7 +789,7 @@ const grouped = (el, b) => {
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;
-  const b = controlBoxes.get(el);
+  const b = el.getBoundingClientRect();
   if (grouped(el, b)) {
     reach.push({ at, grouped: true });
     continue;
