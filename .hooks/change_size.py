@@ -955,7 +955,7 @@ def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) 
 
 
 MAX_PR_COMMITS = 100
-RELEASED_IF_KNOWN = "--glob=refs/remotes/origin/HEA[D]"
+SHIPPED = ("--ignore-missing", "--not", "refs/remotes/origin/HEAD")
 WARN_PR_COMMITS = 80
 JOIN_COMMITS = (
     "Or join neighbour commits on the same base commit: `git diff <old head> <new head>` "
@@ -977,22 +977,12 @@ def commits_problem(count: int) -> str | None:
 
 def branch_commits(root: Path, base: str | None = None) -> int | None:
     """The commits of the branch over its base, as a PR counts them; a clone with no local base refs counts from the base that the caller resolved."""
-    point = default_branch_point(root) or base
-    if point is None:
+    if (point := default_branch_point(root) or base) is None:
         return None
     try:
-        return int(
-            _git_output(
-                root, "rev-list", "--count", "HEAD", "--not", point, RELEASED_IF_KNOWN
-            )
-        )
+        return int(_git_output(root, "rev-list", "--count", f"{point}..HEAD", *SHIPPED))
     except (subprocess.CalledProcessError, OSError, ValueError):
         return None
-
-
-def commit_note(root: Path, base: str | None = None) -> str:
-    """Warn when the branch nears or passes the HE-PR-COMMITS cap; empty when it does not."""
-    return count_note(branch_commits(root, base))
 
 
 def count_note(count: int | None) -> str:

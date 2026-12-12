@@ -824,7 +824,7 @@ def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
     if not quick:
         import change_size
 
-        if note := change_size.commit_note(ROOT):
+        if note := change_size.count_note(change_size.branch_commits(ROOT)):
             print(note)
     elif base:
         from dart_changed import changed_dart
