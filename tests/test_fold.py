@@ -2,6 +2,7 @@
 
 import json
 from argparse import ArgumentParser
+from collections.abc import Callable
 from pathlib import Path
 
 import change_size
@@ -48,9 +49,17 @@ def test_a_fold_keeps_plan_commits_apart_from_code_commits(repository: Path) -> 
     commit(repository, "an older test in the same file")
     write(repository, PLAN, plan())
     commit(repository, "plan first")
-    write(repository, TEST, "def test_other():\n    pass\n\n\ndef test_works():\n    pass\n")
+    write(
+        repository,
+        TEST,
+        "def test_other():\n    pass\n\n\ndef test_works():\n    pass\n",
+    )
     commit(repository, "the test the plan names")
-    write(repository, TEST, "def test_other():\n    pass\n\n\ndef test_works():\n    pass\n\n")
+    write(
+        repository,
+        TEST,
+        "def test_other():\n    pass\n\n\ndef test_works():\n    pass\n\n",
+    )
     commit(repository, "the test again")
     write(repository, PLAN, plan().replace("Status: Ready", "Status: Complete"))
     commit(repository, "plan done")
@@ -103,7 +112,11 @@ def test_a_different_tree_is_refused(
     base = git(repository, "rev-parse", "HEAD")
     round_robin(repository, 4, 2)
     head = git(repository, "rev-parse", "HEAD")
-    monkeypatch.setattr(fold_module, "_build", lambda root, point, groups: base)
+
+    def built(root: Path, point: str, groups: object) -> str:
+        return base
+
+    monkeypatch.setattr(fold_module, "_build", built)
     with pytest.raises(ValueError, match="different tree"):
         fold(repository, base, 2)
     assert git(repository, "rev-parse", "HEAD") == head
@@ -120,7 +133,10 @@ def test_a_fold_that_breaks_a_passing_history_rule_is_refused(
         if git(repository, "rev-parse", "HEAD") != head:
             raise ValueError("a history rule broke")
 
-    monkeypatch.setattr(change_size, "_history", lambda root, point: [rule])
+    def rules(root: Path, point: str | None) -> list[Callable[[], object]]:
+        return [rule]
+
+    monkeypatch.setattr(change_size, "_history", rules)
     with pytest.raises(ValueError, match="a history rule broke"):
         fold(repository, base, 2)
     assert git(repository, "rev-parse", "HEAD") == head
