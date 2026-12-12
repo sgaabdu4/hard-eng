@@ -451,9 +451,12 @@ def test_security_scan_gives_each_rule_time_to_finish_under_load(
 
 
 def test_python_security_gate_replaces_only_the_registry_sha1_rule(
-    runner: ModuleType,
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import hot_paths
     import yaml
+
+    monkeypatch.setattr(hot_paths, "pinned_scan", lambda command: command)
 
     group: Group = {"path": ".", "checks": []}
     scan = ["semgrep", "scan", "--config", "{}", "--error", "."]

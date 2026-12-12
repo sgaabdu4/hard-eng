@@ -18,7 +18,7 @@ SCAN = [
     "semgrep",
     "scan",
     "--config",
-    "p/python",
+    "p/secrets",
     "--config",
     "rules.yml",
     "--jobs",
@@ -54,7 +54,7 @@ class Semgrep:
         self.unnamed = False
         self.log = "Scan Status\nScan Summary\n"
         self.code = 0
-        self.packs = {"p/python": b"rules: [{id: one}]\n"}
+        self.packs = {"p/secrets": b"rules: [{id: one}]\n"}
         self.tool = "tool one"
         self.fetched = 0
         self.sources = SOURCES
@@ -329,7 +329,7 @@ def test_a_changed_rule_set_scans_every_file(
 ) -> None:
     assert not semgrep.run(runner)
     if change == "registry pack":
-        semgrep.packs["p/python"] = b"rules: [{id: two}]\n"
+        semgrep.packs["p/secrets"] = b"rules: [{id: two}]\n"
     else:
         (runner.ROOT / "rules.yml").write_text("rules: [one]\n")
     assert not semgrep.run(runner)
@@ -823,7 +823,7 @@ def test_one_pack_served_as_yaml_or_as_json_gives_one_key(
             return body
 
         monkeypatch.setattr(gate_cache, "registry_pack", served)
-        keys.append(gate_cache.rule_material(["--config", "p/python"], tmp_path, "1"))
+        keys.append(gate_cache.rule_material(["--config", "p/secrets"], tmp_path, "1"))
     assert keys[0] == keys[1] != keys[2]
 
 
