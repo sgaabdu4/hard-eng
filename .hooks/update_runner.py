@@ -761,7 +761,7 @@ def build_update(root: Path, base: str, repair: bool) -> str:
     if update_blocker(root) is None and revision_at(root, tip) is None:
         return NOT_PUBLISHED
     expected = update_branch_tip(root)
-    if unfinished_update(root, tip):
+    if unfinished_update(root, tip, held_elsewhere=False):
         return (
             f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
             f"`{UPDATE_COMMAND}` before a newer update is prepared."
@@ -836,8 +836,9 @@ def refuse_untracked_overlap(
 
 
 def branch_current(root: Path, tip: str) -> bool:
-    """The update branch sits on the base tip and holds the newest verified release."""
+    """The update branch sits on the base tip with only update commits, and holds the newest verified release."""
     from update import latest_verified
+    from update_pr import branch_commits, generated
 
     current = revision_at(root, tip)
     waiting = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
@@ -850,11 +851,14 @@ def branch_current(root: Path, tip: str) -> bool:
     )
     return bool(
         current
-        and waiting
         and HEX_REVISION.fullmatch(current)
         and based.returncode == 0
         and waiting == (latest_verified(current) or current)
         and (waiting != current or update_branch_tip(root) != tip)
+        and all(
+            generated(subject, files)
+            for _, subject, files in branch_commits(root, tip, branch)
+        )
     )
 
 
