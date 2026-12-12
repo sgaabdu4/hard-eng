@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-When `ship --stage delivered` cannot pass on the PR head, it judges captures at the merge commit or at a later base commit. `look` on such a commit found no branch point, because the commit is on the base branch, so it printed "this head has no branch point" and judged every picture. Old findings on parts the PR never changed then blocked delivered. Now, on a base-branch commit, the two untouched checks (`look_ends.ends_of` for judgement items and `look_skipped.old_findings` for measure findings) take the point of the pull request merged nearest below the commit: the first parent of its merge commit, or, for a rebase merge, where its head left the base. The pull request is the one whose head holds a look record: its head is the second parent of the merge commit, or a commit on the first-parent line has the tree of its head. The walk stops at the first other merge commit, so a later merge never moves the point past this pull request. With no such pull request the old line stays and no picture counts as untouched. Every other reader of the branch point, such as the closing reads, keeps today's point.
+When `ship --stage delivered` cannot pass on the PR head, it judges captures at the merge commit or at a later base commit. `look` on such a commit found no branch point, because the commit is on the base branch, so it printed "this head has no branch point" and judged every picture. Old findings on parts the PR never changed then blocked delivered. Now, on a commit of the base's first-parent line, the two untouched checks (`look_ends.ends_of` for judgement items and `look_skipped.old_findings` for measure findings) take the point of the pull request being delivered. That pull request is the one whose look records name this run's `--plan`; delivered already refuses a look record whose plan is not the pull request's. For each such record head, the rule is bounded: when the head is an ancestor of this commit, the point is the first parent of the commit on the first-parent line whose second parent is that head (a merge commit); otherwise, when a commit on the line after the head's merge base has the head's tree (a rebase merge), the point is that merge base. When heads give different points, when none fits, when the run has no plan, or when the commit is not on the first-parent line of the remote base (such as the old pull request head after the merge), the old line stays and no picture counts as untouched. A fast-forward merge keeps no trace of the old base tip, so it gets no point. Every other reader of the branch point, such as the closing reads, keeps today's point.
 Journeys: N/A — no product user journey; this is a design review check.
 
 ## Sources + coverage
@@ -17,8 +17,10 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/look_passes.py` (`branch_point`, and the new `merged_point` and `base_point`); `.hooks/look_ends.py` (`ends_of`, the judgement items); `.hooks/look_skipped.py` (`old_findings`, the measure findings).
+Owners: `.hooks/look_passes.py` (`branch_point`, and the new `base_point`, `merged_point` and `on_base_line`); `.hooks/look.py` (`look_command` takes the point once and passes it to both checks); `.hooks/look_ends.py` (`ends_of`, the judgement items); `.hooks/look_skipped.py` (`old_findings`, the measure findings, unchanged code that now gets that point).
 Same cause: N/A — one cause in one place: both untouched checks read the branch point, and both now read it through `base_point`; no other check judges untouched pictures.
+Review declined: .hooks/look_skipped.py:23 .hooks/ui_proof.py:465 .hooks/ui_proof.py:674 tests/test_look_ends.py:279 the measure exception stops at look, because delivered's capture check refuses every recorded finding :: ready on the pull request head runs the same check (`ui_evidence` calls `ship_problem`, then `evidence_problem` and `capture_set_problem`), so an old measure finding is refused at the head too; this change gives the fallback commit the same split as the head, which is what #1242 asks, and the capture check is outside it
+Review declined: .hooks/look_passes.py:46 .hooks/look_passes.py:64 .hooks/gitlab_ship.py:121 tests/test_look_ends.py:293 a GitLab fast-forward merge puts the recorded head itself on the base, so look there gets no point :: git keeps no trace of the old base tip after a fast-forward, so the point would need new stored state; the issue and the task name the merge commit and the rebase merge, and a fast-forward keeps today's result, which judges more pictures and never hides a finding
 Single source: `look_passes.base_point` is the one point both untouched checks use.
 
 ## Decisions + authorization
@@ -30,8 +32,9 @@ Authority: Autonomous — the coordinator's task: "Look should take the PR's own
 ## Acceptance + steps
 
 - [x] A merged pull request keeps its untouched split on a later base commit → `tests/test_look_ends.py::test_a_merged_pull_request_keeps_its_untouched_split_on_a_later_base_commit`
+- [x] The merged point is only for the base line → `tests/test_look_ends.py::test_the_merged_point_is_only_for_the_base_line`
 
-Estimated commits: 5 (the plan, the red test, its replay and changed-picture rows, the fix, the plan evidence).
+Estimated commits: 9 (the plan, the red test, its replay and changed-picture rows, the first fix, the plan evidence, the review rows in the plan, the review red test, the review fix, the closing evidence).
 
 ## Baseline + execution
 
