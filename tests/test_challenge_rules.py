@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import challenge
+import challenge_bundle
 import challenge_host
 import pytest
 from conftest import commit, fake_cli, git
@@ -333,13 +334,55 @@ def test_the_cut_note_names_each_file_the_diff_cuts_or_leaves_out(
     assert prompt.index(challenge.CUT_RULE) < prompt.index("\nFENCE ")
 
 
-def test_the_cut_note_of_a_change_with_many_files_keeps_the_prompt_in_its_limit(
+def test_the_cut_note_of_a_change_with_many_files_names_every_cut_file(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for index in range(1000):
         (branch / f"module_{index:04}.py").write_text(f"value = {index}\n")
     prompt = prompt_sent(branch, tmp_path, monkeypatch)
     note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
-    assert note.count(", ") == 59
-    assert " more after them" in note
-    assert len(prompt.encode()) < 64_000
+    assert note.endswith(", module_0999.py]")
+    assert note.count(", ") > 500
+    assert len(prompt.encode()) < challenge_bundle.PROMPT_LIMIT_BYTES
+
+
+def cut_change(branch: Path) -> None:
+    (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
+
+
+@pytest.mark.parametrize(
+    ("output", "outcome"),
+    [
+        ("Looks right.\nVERDICT: clean", "not done: codex did not write"),
+        (f"{challenge.CUT_READ}\nVERDICT: clean", "clean"),
+        ("huge.py:9 wrong\nVERDICT: findings", "findings"),
+    ],
+)
+def test_a_clean_review_of_a_cut_diff_counts_only_when_it_says_it_read_each_cut_file(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+    outcome: str,
+) -> None:
+    cut_change(branch)
+    big(branch)
+    fake_cli(tmp_path / "bin", "codex", output)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    challenge.challenge(branch, None, None)
+    assert record_of(branch)["outcome"].startswith(outcome)
+    assert challenge.CUT_READ in challenge.CUT_RULE
+
+
+def test_a_host_hand_in_of_a_cut_diff_needs_the_line_that_it_read_each_cut_file(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cut_change(branch)
+    token = asked(branch, monkeypatch, capsys)
+    session(monkeypatch, CODEX)
+    challenge_host.task(branch, token)
+    with pytest.raises(ValueError, match="read each cut file"):
+        challenge_host.answer(branch, token, "Looks right.\nVERDICT: clean")
+    text = f"Looks right.\n{challenge.CUT_READ}\nVERDICT: clean"
+    assert challenge_host.answer(branch, token, text) == 0
+    assert record_of(branch)["outcome"] == "clean"

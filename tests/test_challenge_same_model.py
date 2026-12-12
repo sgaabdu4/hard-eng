@@ -15,9 +15,16 @@ import models
 import push_text
 import pytest
 import ship_actions
+import update
 from conftest import SOURCE, commit, fake_cli, git, record_challenge
 from test_challenge import big, record_of, small
-from test_challenge_carry import on_main
+from test_challenge_carry import SOURCE as HARD_ENG_SOURCE
+from test_challenge_carry import (
+    installs_all_but_the_project_skill,
+    moved,
+    on_main,
+    release,
+)
 from test_pre_push_challenge_and_speed import _complete_branch
 from test_push_check import push_input, stub_snapshot, update_line
 from test_quick_dart_analysis import write_parts
@@ -63,6 +70,24 @@ def test_a_same_model_result_on_a_big_change_does_not_carry_over_a_rebase(
     big(branch)
     same_model_review(branch, tmp_path, monkeypatch)
     assert challenge_carry.carried(branch, rebased_over_unrelated_base(branch)) == {}
+
+
+@pytest.mark.parametrize("once", [True, False])
+def test_a_same_model_review_does_not_carry_across_a_hard_eng_update(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, once: bool
+) -> None:
+    on_main(branch, {HARD_ENG_SOURCE: release("a")}, "install")
+    git(branch, "rebase", "-q", "main")
+    big(branch)
+    old = same_model_review(branch, tmp_path, monkeypatch)
+    if not once:
+        point = git(branch, "merge-base", "HEAD", "main")
+        challenge.save(branch, (old, point), "codex", ("clean", "VERDICT: clean"))
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    monkeypatch.setattr(update, "release_installed", installs_all_but_the_project_skill)
+    moved(branch, {".hooks/tool.py": "x = 1\n"})
+    found = challenge_carry.carried(branch, git(branch, "rev-parse", "HEAD"))
+    assert (found.get("carried_reason") == "hard-eng-update") is not once
 
 
 def plan_edit(branch: Path, text: str) -> str:

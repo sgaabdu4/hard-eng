@@ -679,7 +679,7 @@ def test_an_eval_agent_does_not_inherit_host_markers(
 
 
 OPUS_RUN = Namespace(
-    model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False, read=[]
+    model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
 )
 
 
