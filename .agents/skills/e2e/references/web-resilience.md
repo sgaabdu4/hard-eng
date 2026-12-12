@@ -1,6 +1,10 @@
 # Web resilience, browser floor and throttled profiling
 
-Apply to web apps and PWAs alongside [E2E](../SKILL.md) and [Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance) (native platform APIs, progressive enhancement, performance and accessibility).
+Apply to web apps and PWAs alongside [E2E](../SKILL.md).
+
+## Modern Web Guidance
+
+Before you build or change a web UI feature (dialog, drag, form, loading state, animation), read its guide in `official/modern-web-guidance/`: Chrome's guides at a pinned commit, with native APIs, browser support and fallbacks. Find it by folder and file name (`ui-behaviors/drag.md`), or search the text: `grep -ril '<feature words>' .agents/skills/e2e/references/official/modern-web-guidance`. Also read the area guide (`css/css.md`, `html/html.md`, `js/js.md`, `forms/forms.md`, `accessibility/accessibility.md`, `performance/performance.md`). Use only these local files; never run the upstream `npx` tool.
 
 ## Version skew + forward-compatible parsing
 
