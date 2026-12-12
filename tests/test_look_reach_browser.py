@@ -330,9 +330,21 @@ def test_an_action_on_the_first_row_after_the_title_block_is_grouped_above_a_lis
 ) -> None:
     _, marked, _ = reach_of(tmp_path, site, browser, "listed", LISTED_HEAD)
     assert marked == ["Add a visit"], marked
+    contents = LISTED_HEAD.replace(
+        META_ROW, f"<div style='display:contents'>{META_ROW}</div>"
+    )
+    _, marked, _ = reach_of(tmp_path, site, browser, "contents", contents)
+    assert marked == ["Add a visit"], marked
+    lower = "<div class=bar style='width:1200px'><span>Last visit</span>"
+    lower += f"<button style='{BUTTON}'>Open visit</button></div>"
+    joined = LISTED_HEAD.replace(META_ROW, f"<div>{META_ROW}{lower}</div>")
+    _, marked, far = reach_of(tmp_path, site, browser, "joined", joined)
+    assert marked == ["Add a visit"], marked
+    assert far["Open visit"] is False
     second = LISTED_HEAD.replace("</header>", "</header><p>Showing this week</p>")
     in_item = LISTED_HEAD.replace(META_ROW, f"<ul><li>{META_ROW}</li></ul>")
-    for page, html in (("second", second), ("item", in_item)):
+    card = LISTED_HEAD.replace("margin-top:12px", "border:1px solid #888")
+    for page, html in (("second", second), ("item", in_item), ("card", card)):
         _, marked, far = reach_of(tmp_path, site, browser, page, html)
         assert marked == [], marked
         assert far["Add a visit"] is False

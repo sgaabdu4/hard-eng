@@ -59,6 +59,7 @@ Review declined: .hooks/ui_measure.py:774 a count that wraps in a narrow column 
 Review declined: .hooks/ui_measure.py:774 an open dropdown below the meta row adds a lower row :: the measure reads the page in its settled state, and a capture with an open menu in the head is a different, rare state.
 Review declined: .hooks/ui_measure.py:771 a labelled section that holds the count and the action inside the page header keeps the action far :: a labelled section for a one-row count in the head is rare; a section that does not hold the title is a card boundary, as the issue asks.
 Review declined: .hooks/plan_order.py:288 .hooks/ui_proof.py:114 .hooks/native_ui.py:116 .hooks/flutter_screens.py:74 .hooks/flutter_screens.py:92 .hooks/flutter_screens.py:87 points on the mock order, screen proof and widget guideline checks :: this branch does not change these files; they came from main's #1236 hotfix through the rebase, so its own follow-up owns them.
+Review declined: .hooks/turn_rules.py:429 a cited session can clear a skip the user declined :: this branch does not change this file; it came from main's #1246 hotfix through the rebase, so that hotfix's follow-up owns it.
 Review declined: .hooks/ui_measure.py:768 a heading stretched beside a column of stacked rows overlaps them all :: this is develop's #1185 title-row overlap, ported unchanged; a stretched heading beside stacked action rows is rare.
 
 ## ux_reference
