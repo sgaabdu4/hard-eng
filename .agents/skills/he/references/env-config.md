@@ -4,10 +4,10 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 
 ## Activation
 
-- A project opts in. The check is active only when one of these holds:
+- The check is active only when one of these holds (an empty `shipping.environments` list counts as not set):
   - `environments` or `environments/` holds any non-schema entry (regular file, symlink, nested file, or non-JSON file; `environments/schema.json` and `environments/*.schema.json` stay ignored).
   - `shipping.environments` is a non-empty list in `hard-eng.gates.json`.
-- Hosting manifests and deploy workflows never activate it: a static check cannot tell which projects are hosted, so it does not guess. Every other project stays unaffected, and an empty `shipping.environments` list counts as not set.
+  - A CI job deploys to an environment whose name holds the word `production` or `staging`: the text, or the `name` key, of a job `environment` in `.github/workflows/*.yml`, `*.yaml` or `.gitlab-ci.yml`; `${{ inputs.env }}` holds no such word. Only the full check reads CI files. That environment is then required, and its file must hold a Sentry DSN tagged with its name; until it does, the full check fails, and an update never records that finding as old debt.
 
 ## Required environments
 
@@ -85,3 +85,11 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 - Full checks enforce the whole repository automatically.
 - `check --quick` runs the full gate when `hard-eng.gates.json`, `trello.json`, an `environments/` entry, a package manifest, `.gitignore`, `.gitattributes`, or a `.env*` file changed, and otherwise checks added lines of changed production source files.
 - `python3 .hooks/hard-eng.py env-config` prints every current finding or `HE-ENV-CONFIG: clean.`.
+
+## Sentry project
+
+Setup prints `Sentry setup pending:` while a deployed environment's file is missing or holds no valid DSN tagged with its name. Fix a bad DSN or tag in place. When the project has no Sentry project yet, use a Sentry token on `sentry.io` or your own Sentry host; with no token, ask the user for one with the scopes below:
+
+1. Create the project: `POST /api/0/teams/<org>/<team>/projects/` with body `{"name": "<project>"}` (scope `project:write`; `GET /api/0/organizations/<org>/teams/` lists team slugs).
+2. Read its DSN: `GET /api/0/projects/<org>/<slug>/keys/`, with the `slug` from step 1's reply (scope `project:read`); the DSN is `[0].dsn.public`.
+3. Put it in each hosted file as `"sentry": {"dsn": "<dsn>", "environment": "<file's name>"}`, and the same keys in `local.json` with `"dsn": null`.
