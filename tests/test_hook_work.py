@@ -785,6 +785,32 @@ def test_a_pre_push_clone_keeps_the_source_marker_of_the_case(
     assert not kept or marker.read_text() == '{"revision": "case"}\n'
 
 
+def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds(
+    tmp_path: Path,
+) -> None:
+    base, head = tmp_path / "base", tmp_path / "head"
+    files = {
+        base: [".hooks/kept.py", ".agents/skills/he/old.md"],
+        head: [".hooks/kept.py", ".hooks/added.py", ".agents/models.json"],
+    }
+    for tree, names in files.items():
+        for name in names:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text("VALUE = 1\n")
+    (head / ".hooks/__pycache__").mkdir()
+    (head / ".hooks/__pycache__/kept.cpython.pyc").write_bytes(b"")
+    hook_work.equal_installed_paths(base, head)
+    assert (base / ".hooks/added.py").read_text() == ""
+    assert Path(
+        importlib.util.cache_from_source(str(base / ".hooks/added.py"))
+    ).is_file()
+    assert (head / ".agents/skills/he/old.md").read_text() == ""
+    assert (head / ".hooks/kept.py").read_text() == "VALUE = 1\n"
+    assert not (base / ".agents/models.json").exists()
+    assert not (base / ".hooks/__pycache__/kept.cpython.pyc").exists()
+    assert hook_work.installed_paths(base) == hook_work.installed_paths(head)
+
+
 def temp_folders(folder: Path) -> list[Path]:
     return sorted(folder.glob("hook-work-*"))
 

@@ -19,6 +19,7 @@ from types import FrameType
 from typing import NamedTuple
 
 OWNED = (".hooks", ".agents")
+INSTALLED = (".hooks", ".agents/skills")
 GITLINK = "160000"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
 UPDATE_NOT_MEASURED = (
@@ -105,6 +106,30 @@ def extract_tree(source: Path, commit: str, tree: Path) -> None:
         raise ValueError(f"git archive failed for {commit}")
     if not compileall.compile_dir(tree / ".hooks", quiet=2, force=True):
         raise ValueError(f"the hook modules of {commit} do not compile")
+
+
+def installed_paths(tree: Path) -> set[str]:
+    found = set()
+    for folder in INSTALLED:
+        for current, children, files in os.walk(tree / folder):
+            children[:] = [name for name in children if name != "__pycache__"]
+            links = [name for name in children if os.path.islink(f"{current}/{name}")]
+            found.update(
+                os.path.relpath(f"{current}/{name}", tree) for name in files + links
+            )
+    return found
+
+
+def equal_installed_paths(base: Path, head: Path) -> None:
+    """Each tree gets an empty file at each installed path that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files."""
+    held = {tree: installed_paths(tree) for tree in (base, head)}
+    for tree, other in ((base, head), (head, base)):
+        for name in sorted(held[other] - held[tree]):
+            path = tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            if name.startswith(".hooks/") and path.suffix == ".py":
+                compileall.compile_file(path, quiet=2, force=True)
 
 
 def link_submodules(case: Path, clone: Path) -> None:
@@ -808,6 +833,7 @@ def main(argv: list[str]) -> int:
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             for side in ("base", "head"):
                 extract_tree(source, commits[side], scratch / f"{side}-tree")
+            equal_installed_paths(scratch / "base-tree", scratch / "head-tree")
             for name in names:
                 clones = prepare(name, case, scratch, branch, case_base, case_head)
                 if (
