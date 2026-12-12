@@ -235,7 +235,7 @@ def validate_comments(root: Path, base: str | None) -> None:
         raise ValueError(comment_refusal(found))
 
 
-PYTHON_OFF = re.compile(
+PYTHON_OFF = (
     r"#\s*((?:(?:ruff|flake8)\s*:\s*)?(?i:noqa)|type:\s*ignore|pyrefly:\s*ignore"
     r"|pyright:\s*ignore|pyre-(?:ignore|fixme)|pylint:\s*disable"
     r"|ruff:\s*(?:file-ignore|ignore|disable)\["
@@ -244,22 +244,22 @@ PYTHON_OFF = re.compile(
     r"|^\s*@skip(If|Unless)?\(|^__test__\s*=\s*False\b|\braise\s+SkipTest\b"
     r"|^\s*from\s+pytest\s+import\s[^#]*?\b(skip|xfail|importorskip)\b"
 )
-SCRIPT_OFF = re.compile(
+SCRIPT_OFF = (
     r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore|deno-(?:lint|fmt|coverage)-ignore(?:-(?:file|start|stop))?"
     r"|(?:^\s*(?:\*(?=\s))?\s*|(?://|/\*+(?:\s+\*(?=\s))?)\s*)fallow-override-threshold-next-line\b[\s,]+max(?:Cyclomatic|Cognitive|Crap|UnitSize)\s*="
     r"|\b(it|test|describe|suite)(?:\.(?:concurrent|sequential|shuffle))*\.(skip|ignore|only|fixme|todo|fail|failing|fails|if|runIf)(If)?(?:[.(]|\b)"
     r"|\bDeno\.test\.(?:ignore|only)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\("
 )
-DART_OFF = re.compile(r"//\s*ignore(_for_file)?:|@Skip\(")
-SWIFT_OFF = re.compile(
+DART_OFF = r"//\s*ignore(_for_file)?:|@Skip\("
+SWIFT_OFF = (
     r"swift-format-ignore|\bXCTSkip|<(Skipped|Selected)Tests>"
     r'|"(skipped|selected)Tests"|\bskipped\s*=\s*"YES"|\.enabled\(if:\s*false\)'
 )
-RUST_OFF = re.compile(
+RUST_OFF = (
     r"#\s*!?\s*\[\s*(?:allow|expect)\s*\(|#\s*!?\s*\[\s*ignore\b"
     r"|\brustfmt\s*::\s*skip\b"
 )
-RUST_CFG_ATTR = re.compile(
+RUST_CFG_ATTR = (
     r"#\s*!?\s*\[\s*cfg_attr\s*\([^\]]*?\b(?:(?:allow|expect)\s*\(|ignore\b)"
     r"|#\s*!?\s*\[\s*cfg(?:_attr)?\s*\([^\]]*?\bnot\s*\(\s*clippy\s*\)"
 )
@@ -344,7 +344,7 @@ def disabled_classes(root: Path, name: str, added: list[tuple[int, str]]) -> lis
 def off_hit(pattern: re.Pattern[str], text: str, in_test: bool) -> re.Match[str] | None:
     """The first match, leaving out a skip name used as a bare value outside a test file."""
     for hit in pattern.finditer(text):
-        bare = pattern is SCRIPT_OFF and hit[2] and hit[0][-1:] not in "(."
+        bare = pattern.pattern == SCRIPT_OFF and hit[2] and hit[0][-1:] not in "(."
         if in_test or not bare:
             return hit
     return None
@@ -373,10 +373,10 @@ def marks_in_file(
 def switch_off_pattern(name: str) -> re.Pattern[str] | None:
     suffix = Path(name).suffix
     if suffix in {".swift", ".xcscheme", ".xctestplan"}:
-        return SWIFT_OFF
-    return {".py": PYTHON_OFF, ".dart": DART_OFF, ".rs": RUST_OFF}.get(
-        suffix, SCRIPT_OFF if suffix in JAVASCRIPT else None
-    )
+        return re.compile(SWIFT_OFF)
+    found = {**dict.fromkeys(JAVASCRIPT, SCRIPT_OFF), ".py": PYTHON_OFF}
+    found = {**found, ".dart": DART_OFF, ".rs": RUST_OFF}.get(suffix)
+    return re.compile(found) if found else None
 
 
 def pattern_switch_offs(
@@ -425,7 +425,7 @@ def rust_cfg_attr_hits(
     masked = without_literals(name, code_without_comments(raw, ".rs"))
     wanted = {number for number, _ in lines}
     found = []
-    for hit in RUST_CFG_ATTR.finditer(masked):
+    for hit in re.finditer(RUST_CFG_ATTR, masked):
         first = masked.count("\n", 0, hit.start()) + 1
         last = first + hit[0].count("\n")
         if wanted.intersection(range(first, last + 1)):
