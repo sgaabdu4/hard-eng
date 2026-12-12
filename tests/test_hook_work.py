@@ -758,6 +758,33 @@ def test_the_installed_hook_modules_keep_their_compiled_files_valid(
     assert stamp == int(script.stat().st_mtime)
 
 
+@pytest.mark.parametrize(("entry", "kept"), [("pre-push", True), ("session", False)])
+def test_a_pre_push_clone_keeps_the_source_marker_of_the_case(
+    entry: str, kept: bool, tmp_path: Path
+) -> None:
+    source, base, _ = hooks_repository(tmp_path)
+    case = case_repository(tmp_path)
+    git(case, "switch", "-q", "develop")
+    (case / ".hooks").mkdir()
+    (case / hook_work.SOURCE_MARKER).write_text('{"revision": "case"}\n')
+    head = commit(case, "install")
+    tree, clone = tmp_path / "tree", tmp_path / "clone"
+    hook_work.extract_tree(source, base, tree)
+    hook_work.build_clone(
+        case,
+        tree,
+        clone,
+        "develop",
+        head,
+        head,
+        None,
+        hook_work.ENTRIES[entry].keeps_marker,
+    )
+    marker = clone / hook_work.SOURCE_MARKER
+    assert marker.is_file() is kept
+    assert not kept or marker.read_text() == '{"revision": "case"}\n'
+
+
 def temp_folders(folder: Path) -> list[Path]:
     return sorted(folder.glob("hook-work-*"))
 

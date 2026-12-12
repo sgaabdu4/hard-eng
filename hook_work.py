@@ -28,6 +28,15 @@ UPDATE_NOT_MEASURED = (
 )
 CRASH = "Traceback (most recent call last):"
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
+PROXIES = (
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+)
+DEAD_PORT = "http://127.0.0.1:9"
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
@@ -137,13 +146,19 @@ def remove_owned_files(clone: Path) -> None:
             (clone / path).unlink(missing_ok=True)
 
 
-def install(clone: Path, tree: Path) -> None:
+def install(clone: Path, tree: Path, keep_marker: bool = False) -> None:
+    """Replace the install folders with the tree; with `keep_marker`, the case's source marker stays, as a real install holds one."""
+    marker = clone / SOURCE_MARKER
+    kept = marker.read_bytes() if keep_marker and marker.is_file() else None
     remove_owned_files(clone)
     for name in OWNED:
         if (tree / name).is_dir():
             shutil.copytree(
                 tree / name, clone / name, symlinks=True, dirs_exist_ok=True
             )
+    if kept is not None:
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_bytes(kept)
     git(clone, "add", "-A")
     git(
         clone,
@@ -185,6 +200,7 @@ def build_clone(
     base: str,
     head: str,
     before_change: Callable[[], None] | None,
+    keep_marker: bool = False,
 ) -> None:
     """A clone whose `branch` holds the case's base with the hooks under test installed, and whose checked out branch holds the case's own change on top; `before_change` runs between the two."""
     done = subprocess.run(
@@ -199,7 +215,7 @@ def build_clone(
         exclude.write("__pycache__/\n.hard-eng/\ncoverage/\n")
     link_submodules(case, clone)
     git(clone, "checkout", "-q", "--detach", base)
-    install(clone, tree)
+    install(clone, tree, keep_marker)
     git(clone, "branch", "-f", branch, "HEAD")
     remote = clone.parent / f"{clone.name}-remote.git"
     git(clone.parent, "init", "-q", "--bare", "-b", branch, str(remote))
@@ -326,6 +342,7 @@ class Entry(NamedTuple):
     stdin: Callable[[Path], str]
     needs_session: bool
     idle: str
+    keeps_marker: bool = True
 
 
 class Once(NamedTuple):
@@ -383,7 +400,11 @@ ENTRIES = {
     ),
     "pre-push": Entry((".hooks/hard-eng.py", "pre-push"), push_lines, False, ""),
     "session": Entry(
-        (".hooks/hard-eng.py", "session", "claude"), session_payload, False, ""
+        (".hooks/hard-eng.py", "session", "claude"),
+        session_payload,
+        False,
+        "",
+        keeps_marker=False,
     ),
     "guard": Entry((".hooks/polling.py",), guard_payload, False, ""),
 }
@@ -395,6 +416,10 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     }
     env["PYTHONHASHSEED"] = "0"
     env["CLAUDE_PROJECT_DIR"] = str(clone)
+    for name in PROXIES:
+        env[name] = DEAD_PORT
+    for name in ("NO_PROXY", "no_proxy"):
+        env.pop(name, None)
     temporary = clone.parent / f"{clone.name}-temp"
     temporary.mkdir(exist_ok=True)
     env["TMPDIR"] = str(temporary)
@@ -733,7 +758,9 @@ def prepare(
         clone = Clone(ENTRIES[name], path, scratch, scratch / "counter")
         tree = scratch / f"{'head' if side == 'head' else 'base'}-tree"
         session = clone.start_session if clone.entry.needs_session else None
-        build_clone(case, tree, path, branch, base, head, session)
+        build_clone(
+            case, tree, path, branch, base, head, session, clone.entry.keeps_marker
+        )
         clones[side] = clone
     listed = {tuple(changed_files(clone.path, branch)) for clone in clones.values()}
     if len(listed) != 1:
