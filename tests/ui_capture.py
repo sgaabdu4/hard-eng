@@ -81,9 +81,7 @@ def shared_session(browser: ModuleType) -> Generator[str]:
 
 
 def close_shared() -> None:
-    """Close this worker's shared browser at the end of the test session, and remove its namespace folder."""
-    from browser_engine import drop_namespace
-
+    """Close this worker's shared browser at the end of the test session; the run's seal folder holds its namespace."""
     env = {**os.environ, "AGENT_BROWSER_NAMESPACE": NAMESPACE}
     for tool in opened:
         subprocess.run(
@@ -93,7 +91,6 @@ def close_shared() -> None:
             check=False,
             timeout=60,
         )
-        drop_namespace(tool, Path.cwd(), env)
 
 
 def capture(
