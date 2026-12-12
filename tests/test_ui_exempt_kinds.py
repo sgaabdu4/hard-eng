@@ -36,6 +36,19 @@ KINDS = {
         "callback.ts",
         "export const page = `<!doctype html>\n<html><body>\n{body}\n</body></html>`;\n",
     ),
+    "server": (
+        "a route handler",
+        "pages/api/notify.ts",
+        "export const POST = () => new Response(`\n{body}\n`);\n",
+    ),
+    "image": (
+        "image code",
+        "Share.tsx",
+        (
+            'import { ImageResponse } from "next/og";\n'
+            "export const share = () => new ImageResponse(\n  <div>\n{body}\n  </div>\n);\n"
+        ),
+    ),
 }
 CHECKS = {
     "typed value": (
@@ -105,6 +118,7 @@ EXEMPT: dict[str, set[str]] = {
         "disclosure toggle",
     },
 }
+EXEMPT["server"] = EXEMPT["image"] = EXEMPT["standalone"]
 ROWS = [
     (kind, check)
     for kind in KINDS
