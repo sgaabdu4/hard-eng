@@ -94,7 +94,7 @@ RUST_TEST = (
 
 
 RUNNER_GROUP_MARKS = (" > ", " › ")
-TITLE_CALLS = {"it", "test", "it.only", "test.only"}
+TITLE_CALLS = {"it", "test", "it.concurrent", "test.concurrent"}
 
 
 def names_tests(path: PurePosixPath) -> bool:
