@@ -738,11 +738,16 @@ def worktrees(root: Path) -> list[dict[str, str]]:
     ]
 
 
-def require_checkout(pull: _PullRequest, noun: str, branch: str, head: str) -> None:
+def require_checkout(
+    root: Path, pull: _PullRequest, noun: str, branch: str, head: str
+) -> None:
     if pull.state != "open" or pull.draft:
         raise NotOpen(noun, pull)
     if branch != pull.head_ref:
-        raise ShippingError(f"ship from the {noun} branch: git switch {pull.head_ref}")
+        ref = f"refs/heads/{pull.head_ref}"
+        held = [w["worktree"] for w in worktrees(root) if w.get("branch") == ref]
+        step = f"cd {held[0]}" if held else f"git switch {pull.head_ref}"
+        raise ShippingError(f"ship from the {noun} branch: {step}")
     if head != pull.head_sha:
         raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
 
