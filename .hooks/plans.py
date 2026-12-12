@@ -3,7 +3,6 @@
 import re
 import subprocess
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
@@ -541,24 +540,21 @@ def build_in_progress(root: Path, changed: set[str]) -> bool:
 
 
 def touched_since_update(path: Path) -> bool:
-    """A long-lived branch differs from its base in every plan; only edits after the last Hard Eng update count."""
+    """A long-lived branch differs from its base in every plan; only a commit after the last Hard Eng update that touches the plan counts."""
     root = path.parent
     try:
         if _git_output(root, "status", "--porcelain", "--", path.name).strip():
             return True
         updated = _git_output(
-            root, "log", "-1", "--format=%cI", "--", f":/{SOURCE_FILE}"
+            root, "log", "-1", "--format=%H", "--", f":/{SOURCE_FILE}"
         ).strip()
-        written = _git_output(
-            root, "log", "-1", "--format=%aI", "--", path.name
-        ).strip()
+        after = ["--first-parent", "--ancestry-path", f"{updated}..HEAD"]
+        written = updated and _git_output(
+            root, "log", "-1", "--format=%H", *after, "--", path.name
+        )
     except (subprocess.CalledProcessError, OSError):
         return True
-    return (
-        not updated
-        or not written
-        or datetime.fromisoformat(written) > datetime.fromisoformat(updated)
-    )
+    return not updated or bool(written.strip())
 
 
 def reasoned(value: str, name: str) -> None:
