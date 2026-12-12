@@ -18,6 +18,7 @@ from conftest import ux_rules_block
 from plans import usability_rules
 from test_shipping import (
     _PR_URL,
+    _SUMMARY,
     _UI_BODY,
     _UNDO,
     FakeGitHub,
@@ -579,7 +580,7 @@ def unchanged_ship(
     )
     base = _native(fixture.root, "rev-parse", "origin/main")
     if note:
-        fake.pulls[0]["body"] = f"{UNCHANGED_NOTE}\n{_UNDO}"
+        fake.pulls[0]["body"] = f"{_SUMMARY}{UNCHANGED_NOTE}\n{_UNDO}"
     return fixture, base
 
 
@@ -624,7 +625,7 @@ def test_the_unchanged_note_on_a_visible_change_needs_the_plan_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture, fake = ship_setup(tmp_path, monkeypatch)
-    fake.pulls[0]["body"] = f"{UNCHANGED_NOTE}\n{_UNDO}"
+    fake.pulls[0]["body"] = f"{_SUMMARY}{UNCHANGED_NOTE}\n{_UNDO}"
     with pytest.raises(shipping.ShippingError, match="stands only beside"):
         ready(fixture.root, fixture)
 
@@ -732,7 +733,7 @@ def test_an_unchanged_flutter_screen_still_needs_the_guideline_test(
         packages=FLUTTER_PACKAGE,
     )
     base = _native(fixture.root, "rev-parse", "origin/main")
-    fake.pulls[0]["body"] = f"{UNCHANGED_NOTE}\n{_UNDO}"
+    fake.pulls[0]["body"] = f"{_SUMMARY}{UNCHANGED_NOTE}\n{_UNDO}"
     write_pair(fixture.root, base, fixture.head)
     with pytest.raises(shipping.ShippingError, match="meetsGuideline"):
         ready(fixture.root, fixture)
