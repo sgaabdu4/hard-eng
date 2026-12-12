@@ -68,5 +68,6 @@ def test_a_body_that_does_not_open_with_summary_fails() -> None:
         "# Summary\n\n",
         "Intro.\n\n" + summary,
         "## Summary of it\n\n",
+        "    ## Summary\n\n",
     ):
         assert any("`## Summary`" in found for found in body_problems(opening + rest))
