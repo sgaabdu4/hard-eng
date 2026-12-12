@@ -531,8 +531,8 @@ def test_codex_rules_forbid_kill_by_name_and_blanket_staging(tmp_path: Path) -> 
         for pattern in ([tool], ["xargs", tool], [f"/usr/bin/{tool}"]):
             assert "by its PID or session" in found[json.dumps(pattern)]
     for lead in ([gits], [wrappers, gits]):
-        add = json.dumps([*lead, "add", ["-A", "--all", "."]])
-        commit = json.dumps([*lead, "commit", ["-a", "-am"]])
+        add = json.dumps([*lead, "add", ["-A", "--all", ".", "./", "-u", "--update"]])
+        commit = json.dumps([*lead, "commit", ["-a", "-am", "--all"]])
         assert "git add <paths>" in found[add]
         assert "git add <paths>" in found[commit]
     assert (
