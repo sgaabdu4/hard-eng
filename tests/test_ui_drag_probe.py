@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 from test_browser import page, plain_step, session
-from ui_drag_probe import Frame, Log, drag_faults
+from ui_drag_probe import Frame, Log, drag_faults, log_script
 
 ITEM = [16.0, 200.0, 300.0, 56.0]
 HEAD = [0.0, 0.0, 390.0, 60.0]
@@ -24,6 +24,7 @@ def frame(
         "down": down,
         "pointer": pointer,
         "scroll": scroll,
+        "page": 0,
         "head": HEAD,
         "moving": moving,
         "sibs": sibs or [[16.0, 256.0, 300.0, 56.0]],
@@ -58,6 +59,8 @@ def good_log() -> Log:
         },
         "frames": frames,
         "changes": 0,
+        "native": False,
+        "order": [3, 7],
     }
 
 
@@ -77,6 +80,8 @@ def test_a_drag_that_keeps_every_rule_passes() -> None:
         (0, {"anims": 0}, "no animation"),
         (None, {"reduced": True}, "reduced-motion"),
         (4, {"head": [0.0, -30.0, 390.0, 60.0]}, "header or title moved"),
+        (2, {"page": 400}, "page jump"),
+        (13, {"down": True}, "no release"),
     ],
     ids=[
         "no overflow",
@@ -88,6 +93,8 @@ def test_a_drag_that_keeps_every_rule_passes() -> None:
         "no drop animation",
         "motion under reduced motion",
         "header moves",
+        "page jumps behind a list scroller",
+        "no release",
     ],
 )
 def test_each_broken_rule_is_a_fault(
@@ -109,12 +116,58 @@ def test_scrolling_in_the_edge_zone_is_no_page_jump() -> None:
     assert not [item for item in drag_faults(log) if "page jump" in item]
 
 
+def test_coming_back_from_the_edge_after_a_scroll_is_no_page_jump() -> None:
+    log = good_log()
+    log["frames"][-5] = frame(True, [40.0, 880.0], [ITEM], scroll=120)
+    log["frames"][-4] = frame(True, [40.0, 330.0], [ITEM], scroll=120)
+    assert not [item for item in drag_faults(log) if "page jump" in item]
+
+
+def test_an_item_that_covers_the_header_mid_drag_is_a_fault() -> None:
+    log = good_log()
+    log["frames"][6] = frame(True, [40.0, 40.0], [ITEM, [16.0, 20.0, 300.0, 56.0]])
+    assert [item for item in drag_faults(log) if "covered" in item]
+
+
+def test_a_drop_that_leaves_the_item_in_place_is_a_fault() -> None:
+    log = good_log()
+    log["order"] = [3, 3]
+    assert [item for item in drag_faults(log) if "old place" in item]
+
+
+def test_a_script_drop_animation_under_reduced_motion_is_a_fault() -> None:
+    log = good_log()
+    log["start"]["reduced"] = True
+    log["frames"][-3:] = [
+        frame(False, [40.0, 330.0], [[16.0, 310.0 - step * 4, 300.0, 56.0]])
+        for step in range(3)
+    ]
+    assert [item for item in drag_faults(log) if "reduced-motion" in item]
+
+
+def test_a_native_drag_is_not_judged_by_a_box_under_the_pointer() -> None:
+    log = good_log()
+    log["native"] = True
+    for item in log["frames"]:
+        item["moving"] = [ITEM]
+    assert drag_faults(log) == []
+
+
+def test_selectors_reach_the_page_script_unchanged() -> None:
+    item = '[data-status="TODO"] > li'
+    script = log_script(item, "#i7", '[data-part="ITEM"]')
+    assert json.dumps(item) in script
+    assert json.dumps('[data-part="ITEM"]') in script
+    assert json.dumps("#i7") in script
+
+
 GOOD = """<style>body{margin:0;font:16px sans-serif}header{position:sticky;top:0;height:60px;background:#fff;z-index:5}
 ul{list-style:none;margin:0;padding:0 16px;position:relative}li{height:56px;border-bottom:1px solid #ccc;background:#fff;
 transition:translate .15s}li.lift{transition:none;position:relative;z-index:3}</style>
 <header><h1>Photos</h1></header><ul id=list></ul><script>
 const list = document.getElementById("list");
-for (let i = 0; i < 30; i++) list.insertAdjacentHTML("beforeend", `<li id=i${i}>Photo ${i}</li>`);
+for (let i = 0; i < 30; i++) list.insertAdjacentHTML("beforeend",
+  `<li id=i${i}><b class=grip>=</b> <img width=24 height=24 alt=""> Photo ${i}</li>`);
 let held = null;
 list.addEventListener("pointerdown", (e) => {
   const li = e.target.closest("li"); if (!li) return;
@@ -146,17 +199,31 @@ BROKEN = (
     )
     .replace("li.animate(", "void (")
     .replace("transition:translate .15s", "transition:none")
+    .replace("<header>", "<header><i style='display:block;width:9px;height:9px;animation:spin 1s linear infinite'></i>")
+    .replace("</style>", "@keyframes spin{to{rotate:1turn}}</style>")
 )
+SHORT = GOOD.replace("i < 30", "i < 8").replace("body{margin:0;", "body{margin:0;padding-bottom:3000px;")
+STILL_SIBLINGS = GOOD.replace("held.over = Math.round(dy / 56);", "held.over = Math.round(dy / 56); return;")
+GRIP = GOOD.replace(
+    'const li = e.target.closest("li"); if (!li) return;',
+    'const li = e.target.closest(".grip") && e.target.closest("li"); if (!li) return;',
+)
+NATIVE = """<style>body{margin:0;font:16px sans-serif}header{height:60px}li{height:56px;border-bottom:1px solid #ccc;background:#fff}</style>
+<header><h1>Photos</h1></header><ul id=list></ul><script>
+const list = document.getElementById("list");
+for (let i = 0; i < 30; i++) list.insertAdjacentHTML("beforeend", `<li draggable=true id=i${i}>Photo ${i}</li>`);
+let held = null;
+list.addEventListener("dragstart", (e) => { held = e.target; });
+list.addEventListener("dragover", (e) => { e.preventDefault(); const li = e.target.closest("li");
+  if (!li || li === held) return; const items = [...list.children];
+  list.insertBefore(held, items.indexOf(li) > items.indexOf(held) ? li.nextSibling : li); });
+list.addEventListener("drop", (e) => { e.preventDefault(); held.animate([{ opacity: 0.4 }, { opacity: 1 }], 200); });
+</script>"""
 
 
-@pytest.mark.parametrize(
-    ("body", "faults"),
-    [(GOOD, []), (BROKEN, ["page jump", "no animation"])],
-    ids=["good", "broken"],
-)
-def test_a_real_mouse_drag_is_judged_frame_by_frame(
-    tmp_path: Path, site: str, browser: ModuleType, body: str, faults: list[str]
-) -> None:
+def run_drag(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, *extra: str
+) -> tuple[int, list[str], str]:
     page(tmp_path, "drag.html", body)
     name = session()
     plain_step(tmp_path, name, "set", "viewport", "390", "900")
@@ -164,23 +231,53 @@ def test_a_real_mouse_drag_is_judged_frame_by_frame(
         plain_step(tmp_path, name, "open", f"{site}/drag.html")
         code = browser.browser_command(
             tmp_path,
-            [
-                "drag",
-                "--session",
-                name,
-                "--name",
-                "photos",
-                "--item",
-                "#i3",
-                "--to",
-                "#i7",
-            ],
+            ["drag", "--session", name, "--name", "photos", "--item", "#i3", *extra],
+        )
+        frames = plain_step(
+            tmp_path, name, "eval", "String('__heDrag' in window)"
         )
     finally:
         plain_step(tmp_path, name, "close")
     found = json.loads((tmp_path / ".hard-eng/browser/photos-drag.json").read_text())
-    assert code == (1 if faults else 0)
+    return code, found["faults"], frames
+
+
+@pytest.mark.parametrize(
+    ("body", "extra", "faults"),
+    [
+        (GOOD, (), []),
+        (BROKEN, (), ["page jump", "no animation"]),
+        (SHORT, (), ["does not overflow"]),
+        (STILL_SIBLINGS, (), ["making room"]),
+        (GRIP, ("--handle", ".grip"), []),
+        (NATIVE, (), []),
+    ],
+    ids=["good", "broken", "short list", "class only", "grip", "native drag"],
+)
+def test_a_real_mouse_drag_is_judged_frame_by_frame(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    body: str,
+    extra: tuple[str, ...],
+    faults: list[str],
+) -> None:
+    code, found, _ = run_drag(tmp_path, site, browser, body, "--to", "#i7", *extra)
+    assert code == (1 if faults else 0), found
     for fault in faults:
-        assert [item for item in found["faults"] if fault in item], found["faults"]
-    assert len(found["faults"]) >= len(faults)
-    assert bool(found["faults"]) == bool(faults), found["faults"]
+        assert [item for item in found if fault in item], found
+    assert len(found) == len(faults), found
+
+
+def test_the_probe_leaves_no_frame_log_running(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, _, running = run_drag(tmp_path, site, browser, GOOD, "--to", "#i7")
+    assert json.loads(running) == "false"
+
+
+def test_a_drop_target_off_screen_is_refused(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    with pytest.raises(ValueError, match="off screen"):
+        run_drag(tmp_path, site, browser, GOOD, "--to", "#i29")
