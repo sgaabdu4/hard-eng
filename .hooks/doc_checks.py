@@ -507,15 +507,16 @@ def skill_lines(text: str) -> Iterator[tuple[int, str, str | None]]:
             yield number, line, fence
 
 
-def skill_targets(text: str) -> Iterator[tuple[int, str]]:
-    """Real routes: prose links and Mermaid routes; other fences are examples."""
+def skill_targets(text: str, house: bool = True) -> Iterator[tuple[int, str]]:
+    """Real routes: prose links and Mermaid routes; other fences are examples. A path label routes only in Hard Eng's own skills."""
     _, link, code, _, click, label, external, _, _ = skill_patterns()
     for number, line, fence in skill_lines(text):
         found: list[str] = []
         if fence == "mermaid":
             clicked = click.match(line)
             # A node label that is only a path, such as P[../he-plan/SKILL.md], routes like a click.
-            found = [clicked.group(1)] if clicked else label.findall(line)
+            labels = label.findall(line) if house else []
+            found = [clicked.group(1)] if clicked else labels
         elif fence is None:
             found = link.findall(code.sub("", line))
         for target in found:
@@ -540,27 +541,31 @@ def skill_anchors(text: str) -> set[str]:
 
 
 def link_failures(
-    root: Path, documents: list[str], exists: Callable[[str], bool]
+    root: Path, documents: list[str], exists: Callable[[str], bool], house: bool = True
 ) -> list[str]:
     """Each link of the skill documents to a path that `exists` refuses, or to a heading that its page lacks."""
     failures: list[str] = []
     for source in documents:
         text = (root / source).read_text()
-        for number, target in skill_targets(text):
+        for number, target in skill_targets(text, house):
             location, _, fragment = target.partition("#")
             # Resolve lexically so ../ from a symlinked skill stays under its skills folder.
-            resolved = os.path.normpath(Path(source).parent / location)
+            resolved = (local_path(source, location) or "").rstrip("/")
             where = f"{source}:{number} {target}"
             if location and not exists(resolved):
                 failures.append(f"{where}: missing file")
             elif fragment and (not location or resolved.endswith(".md")):
+                if location and not (root / resolved).is_file():
+                    continue
                 page = text if not location else (root / resolved).read_text()
                 if fragment not in skill_anchors(page):
                     failures.append(f"{where}: missing section")
     return failures
 
 
-def frontmatter_failures(root: Path, skills: list[Path]) -> list[str]:
+def frontmatter_failures(
+    root: Path, skills: list[Path], house: bool = True
+) -> list[str]:
     """Hosts silently drop metadata they cannot read, so the skill stops triggering."""
     import yaml
 
@@ -581,13 +586,14 @@ def frontmatter_failures(root: Path, skills: list[Path]) -> list[str]:
             failures.append(f"{name}: invalid YAML: {str(error).splitlines()[0]}")
             continue
         fields: dict[object, object] = loaded if isinstance(loaded, dict) else {}
-        failures += _field_failures(skill, name, head, fields)
+        failures += _field_failures(skill, name, head, fields, house)
     return failures
 
 
 def _field_failures(
-    skill: Path, name: str, head: str, fields: dict[object, object]
+    skill: Path, name: str, head: str, fields: dict[object, object], house: bool
 ) -> list[str]:
+    """What a host needs, then Hard Eng's own house rules for its skills."""
     import yaml
 
     failures: list[str] = []
@@ -596,6 +602,8 @@ def _field_failures(
     description = fields.get("description")
     if not isinstance(description, str) or not 0 < len(description.strip()) <= 1024:
         failures.append(f"{name}: description must be 1-1024 characters")
+    if not house:
+        return failures
     raw = next(
         (
             line[12:].strip()
@@ -638,7 +646,7 @@ def installed_skills(texts: dict[str, str]) -> set[str]:
 
 
 def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]:
-    """The dead links, unreadable frontmatter and oversized files of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
+    """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
     folders = {
         "/".join(name.split("/")[:3])
         for name in names
@@ -654,15 +662,16 @@ def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]
     modules = submodule_paths(root)
     documents = [
         name
-        for name in names
+        for name in texts
         if name.endswith(".md") and any(name.startswith(f"{skill}/") for skill in own)
     ]
-    skills = [root / name for name in own]
+    skills = [root / name for name in own if f"{name}/SKILL.md" in texts]
     return [
         *link_failures(
             root,
             documents,
-            lambda path: opens(root, names, known, modules, path.rstrip("/") or "."),
+            lambda path: opens(root, names, known, modules, path or "."),
+            house=False,
         ),
-        *frontmatter_failures(root, skills),
+        *frontmatter_failures(root, skills, house=False),
     ]
