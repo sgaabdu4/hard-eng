@@ -9,7 +9,7 @@ Journeys: N/A — Hard Eng has no app screens; the change is the command guard, 
 
 ## Sources + coverage
 
-Sources: issue #963 with its comment, read in full; issue #1117, read in full; issue #993, read in full; issue #1005 with its comment, read in full; issue #964 with its comment, read in full; issue #999, read in full; issue #1066, read in full; issue #992 with its comment, read in full; the coordinator's note of 12 Dec on the branches `fix/guards-current` and `fix/sweep-small`, read in full; the `fix/sweep-small` plan's #963 and #964 rows with the task owner's #964 ruling, read in full; the `fix/guards-current` plan's #992 and #993 rows, read in full
+Sources: issue #963 with its comment, read in full; issue #1117, read in full; issue #1198, read in full; issue #993, read in full; issue #1005 with its comment, read in full; issue #964 with its comment, read in full; issue #999, read in full; issue #1066, read in full; issue #992 with its comment, read in full; the coordinator's note of 12 Dec on the branches `fix/guards-current` and `fix/sweep-small`, read in full; the `fix/sweep-small` plan's #963 and #964 rows with the task owner's #964 ruling, read in full; the `fix/guards-current` plan's #992 and #993 rows, read in full
 Reviewer: Codex gpt-6.2-sol second reader (read-only; only the seven issues with comments and this plan), 12 Dec; 9 points. Fixed in the rows: the exact perl `select` form, per-form refusal and near-miss pairs with the message words, the `-f body="$(cat reply.md)"` form, both comment commands, the Codex limits for comment writes and `kill $(pgrep ...)`, the full #993 line, "Skip local check once" and the coordinator words, the split steps and the shared cap, the standard-input hand-in. Kept with reasons: (7) the `fold` command is a new command, not a fix; (8) #999's suggestion says the data is already there, but the code shows the lock holds no owner and no fork point is stored (see its rows). Second run, 12 Dec, with #992, the coordinator's note and the `fix/sweep-small` rows added; 10 points. Fixed: the stale three-round line in this Reviewer line, the settle-sleep near miss and the #963 time row. Kept: the other points repeat the first run's, kept above or declined below; #992 stays Later with its numbers.
 Deliverables: None
 
@@ -37,6 +37,7 @@ Deliverables: None
 - Issue #999 problem 2, the Stop hook blocks while the agent's own check holds the lock (not done: the lock holds no owner and each open resets its time; telling this session's check apart needs a new write in `check` or a transcript reader for each host): Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md)
 - Issue #1066, a reviewer that took a task and did not hand in is blocked at Stop with the exact command: In scope — A reviewer session that took a task and did not hand in is blocked at Stop with the exact hand-in command and its review on standard input
 - Issue #1066 tests, after the hand-in the session ends and a session with no task is not affected: In scope — After the hand-in, or with no task taken, the Stop hook does not block for the review
+- Issue #1198, the widest-run test counts overlap by a 0.03 s sleep and fails under CI load: In scope — The widest-run helper holds each fake gate on a shared condition until the expected count runs together, so no sleep decides how many overlap
 
 ## Repository context
 
@@ -72,6 +73,7 @@ Hosts: the command guard runs in Claude Code and Antigravity; Codex reads only t
 - [x] Commits that the default branch holds never count, so a hotfix or a join branch counts only its own commits, and a branch with 101 commits of its own still counts 101 → `tests/test_commit_cap.py::test_released_commits_on_the_default_branch_never_count`
 - [x] A reviewer session that took a task and did not hand in is blocked at Stop with the exact hand-in command and its review on standard input → `tests/test_challenge_host.py::test_a_reviewer_that_did_not_hand_in_is_held_at_stop`
 - [x] After the hand-in, or with no task taken, the Stop hook does not block for the review → `tests/test_challenge_host.py::test_a_reviewer_that_did_not_hand_in_is_held_at_stop`
+- [x] The widest-run helper holds each fake gate on a shared condition until the expected count runs together, so no sleep decides how many overlap → `tests/test_gate_memory.py::test_gates_with_no_record_run_as_many_at_once_as_the_old_budget_allowed`
 
 ## Baseline + execution
 
