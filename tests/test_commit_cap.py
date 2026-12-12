@@ -77,8 +77,10 @@ def test_pre_push_refuses_a_branch_over_the_commit_cap(
 def test_released_commits_on_the_default_branch_never_count(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """HE-PR-COMMITS counts what the default branch does not hold, as ship counts a PR's own commits: a hotfix or a join counts its own; 101 commits of a branch's own still count 101."""
+    """HE-PR-COMMITS counts what the default branch does not hold, as ship counts a PR's own commits: a hotfix or a join counts its own; 101 commits of a branch's own still count 101, also when every commit has the same date."""
     monkeypatch.setattr(change_size, "default_branch_point", Mock(return_value=None))
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
     git(repository, "branch", "-M", "main")
     git(repository, "branch", "develop")
     add_commits(repository, 102)
