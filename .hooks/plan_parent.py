@@ -191,7 +191,7 @@ def rides_on_steps(root: Path, path: Path) -> bool:
 
 def carried_by_steps(
     root: Path, paths: list[Path], building: Callable[[str], bool]
-) -> list[str]:
+) -> dict[Path, str]:
     """The plan texts that stand for the work in hand: a Draft parent that rides on its steps gives way to those of them that are in the middle of their build."""
     carried: dict[Path, str] = {}
     for path in paths:
@@ -201,7 +201,7 @@ def carried_by_steps(
         for step in steps(root, path):
             if building(text := step.read_text()):
                 carried[step] = text
-    return list(carried.values())
+    return carried
 
 
 def design_notice(

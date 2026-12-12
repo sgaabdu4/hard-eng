@@ -20,6 +20,7 @@ HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
 
 UNCHANGED_PASS = "Hard Eng: unchanged since last passing check; not rerun."
+NEWER_CHECK = "Hard Eng: a check that started after your last edit holds this checkout's lock, so it checks these changes. Read its exit notice + fix its findings. Don't claim done before it passes."
 SHIP_CLAIM = re.compile(r"^[*_ ]*Ready for ship[*_]*\s*[—–-]", re.MULTILINE)
 
 
@@ -625,11 +626,11 @@ def integrated_services(root: Path, files: list[Path] | None = None) -> list[str
 
 
 def passed_notice(
-    building: bool, notice: str, agent: str | None, output: str
+    building: str | None, notice: str, agent: str | None, output: str
 ) -> JsonObject:
     if building:
         return {
-            "systemMessage": "Hard Eng: build in progress; checks pass at Ready. "
+            "systemMessage": f"Hard Eng: build in progress; checks pass at {building}. "
             "Finish needs Complete + `check --plan-stage Complete`."
         }
     return {"systemMessage": notice} if notice else completion_notice(agent, output)
@@ -657,12 +658,12 @@ def show_decisions(root: Path, names: list[str], state: Path | None) -> str:
     )
 
 
-def check_words(base: str, building: bool) -> list[str]:
-    stage = ["--plan-stage", "Ready"] if building else []
+def check_words(base: str, building: str | None) -> list[str]:
+    stage = ["--plan-stage", building] if building else []
     return ["check", "--quick", "--base", base, *stage]
 
 
-def run_check(root: Path, base: str, building: bool) -> tuple[int, str]:
+def run_check(root: Path, base: str, building: str | None) -> tuple[int, str]:
     import tempfile
 
     with tempfile.TemporaryFile() as log:
@@ -736,7 +737,8 @@ def kept_reply(
         and lock_time(failed.get("lock")) == failed.get("at")
     ):
         return None
-    rerun = " ".join(check_words(str(verified["base"]), verified["building"] is True))
+    stage = verified["building"]
+    rerun = " ".join(check_words(str(verified["base"]), str(stage) if stage else None))
     return failed_block(
         str(failed.get("output")),
         f"\nHard Eng: unchanged since the last failing check; not rerun. Cause fixed with no file edit → run `python3 .hooks/hard-eng.py {rerun}`; the next Stop then checks again.",
@@ -898,14 +900,23 @@ def checked_changes(
     scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
-    from plans import QUICK_PASS, SMALL_SIZE, build_in_progress
-    from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
+    from plan_waits import stop_stage
+    from plans import QUICK_PASS, SMALL_SIZE
+    from process_group import (
+        check_after_edits,
+        covering_minutes,
+        lock_and_pass,
+        lock_time,
+        passed_note,
+    )
     from turn_text import last_message
 
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
-    building = not SHIP_CLAIM.search(last_message(payload)) and build_in_progress(
-        root, set(changed)
+    building = (
+        None
+        if SHIP_CLAIM.search(last_message(payload))
+        else stop_stage(root, set(changed))
     )
     verified: JsonObject = {
         "base": base,
@@ -915,11 +926,13 @@ def checked_changes(
     if (saved := last_check(state)) and (kept := kept_reply(root, saved, verified)):
         return kept
     held, passed, lock = lock_and_pass(root)
+    if held and check_after_edits(root, lock, changed):
+        return {"systemMessage": NEWER_CHECK}
     if held:
-        step = "check --plan-stage Ready" if building else "check"
+        step = f"check --plan-stage {building}" if building else "check"
         return {
             "decision": "block",
-            "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, so this turn's changes are not checked; that check may predate your last edits. You started it after your last edit → read its exit notice + fix its findings. Else → start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
+            "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, and it may have started before your last edit, so this turn's changes are not checked. Start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
         }
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
@@ -927,7 +940,7 @@ def checked_changes(
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:
-        building, notice = False, QUICK_PASS
+        building, notice = None, QUICK_PASS
     decisions = show_decisions(root, changed, state)
     if returncode == 0:
         if state is not None and not state.exists():

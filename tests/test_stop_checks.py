@@ -1,6 +1,7 @@
 """Ending a turn must not rerun a passing check or leave an interrupted one running."""
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -90,23 +91,23 @@ def test_unchanged_turn_after_a_passing_check_does_not_rerun_it(
 def test_unchanged_turn_during_a_build_reuses_the_pass_for_that_stage(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import plans
+    import plan_waits
 
-    def building(*_: object) -> bool:
-        return True
+    def building(*_: object) -> str:
+        return "Ready"
 
-    def finished(*_: object) -> bool:
-        return False
+    def finished(*_: object) -> None:
+        return None
 
     runs = install_check(repository, "raise SystemExit(0)\n")
-    monkeypatch.setattr(plans, "build_in_progress", building)
+    monkeypatch.setattr(plan_waits, "stop_stage", building)
     payload: JsonObject = {"session_id": "known"}
     assert agent_hooks.record_session(repository, payload)
     (repository / "work.py").write_text("value = 1\n")
     assert "build in progress" in str(agent_hooks.completion(repository, payload))
     assert "not rerun" in str(agent_hooks.completion(repository, payload))
     assert runs.read_text().count("run") == 1
-    monkeypatch.setattr(plans, "build_in_progress", finished)
+    monkeypatch.setattr(plan_waits, "stop_stage", finished)
     assert "not rerun" not in str(agent_hooks.completion(repository, payload))
     assert runs.read_text().count("run") == 2
 
@@ -117,18 +118,19 @@ def test_the_lock_message_names_the_check_that_runs_gates_in_a_build(
 ) -> None:
     import fcntl
 
-    import plans
+    import plan_waits
 
-    def build_state(*_: object) -> bool:
-        return building
+    def build_state(*_: object) -> str | None:
+        return "Ready" if building else None
 
-    monkeypatch.setattr(plans, "build_in_progress", build_state)
+    monkeypatch.setattr(plan_waits, "stop_stage", build_state)
     (repository / ".git/info/exclude").write_text(".hard-eng/\n")
     payload: JsonObject = {"session_id": "busy"}
     assert agent_hooks.record_session(repository, payload)
     (repository / "work.py").write_text("value = 1\n")
     with (repository / ".git/hard-eng-check.lock").open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
+        os.utime(held.name, ns=(0, 0))
         reason = str(agent_hooks.completion(repository, payload)["reason"])
     assert ("check --plan-stage Ready" in reason) == building
     assert "`python3 .hooks/hard-eng.py check" in reason
