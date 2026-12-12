@@ -24,6 +24,31 @@ def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
     assert "shipped-format" in {check["name"] for check in kept}
 
 
+HOOK_TEXT_TESTS = (
+    "tests/test_updates.py::test_installed_hooks_pass_react_doctor_command_input_rule",
+    "tests/test_agent_hooks.py::test_installed_hooks_spell_out_no_claude_email_address",
+)
+
+
+def test_the_static_and_local_full_check_run_the_tests_that_read_every_shipped_hook_file() -> (
+    None
+):
+    """Installed projects scan the shipped hook files; no focused run picks these tests, and the quick check stays fast."""
+    packages = json.loads((SOURCE / "hard-eng.gates.json").read_text())["packages"]
+    groups = cast("list[Group]", packages)
+
+    def commands(chosen: list[Group]) -> str:
+        return " ".join(" ".join(g["command"]) for c in chosen for g in c["checks"])
+
+    static = commands(quick_groups(SOURCE, groups, static=True))
+    local = commands(quick_groups(SOURCE, groups, quick=False, ci_owned=True))
+    quick = commands(quick_groups(SOURCE, groups))
+    for test in HOOK_TEXT_TESTS:
+        assert test in static and test in local and test not in quick
+        path, _, name = test.partition("::")
+        assert f"def {name}(" in (SOURCE / path).read_text()
+
+
 def test_quick_set_leaves_out_slow_and_unlabelled_gates(runner: ModuleType) -> None:
     slow = [
         "tests",
