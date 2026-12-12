@@ -116,6 +116,11 @@ def test_copied_rule_sentence_fails(tmp_path: Path) -> None:
         validate_requirements(root)
 
 
+def test_every_word_of_a_rule_sentence_out_of_order_is_no_copy(tmp_path: Path) -> None:
+    mixed = "Every package lines in executable of percent seventy least at cover must tests.\n"
+    validate_requirements(proven(tmp_path, **{"README.md": mixed}))
+
+
 @pytest.mark.parametrize(
     "installed",
     [
