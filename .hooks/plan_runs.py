@@ -296,7 +296,7 @@ def ux_proof_errors(
         )
     ):
         errors.append(
-            "UX Before needs the actual baseline image; only a new app or design-system mock may explain its absence"
+            "UX Before needs exactly one Markdown image, one picture of the actual baseline; only a new app or design-system mock may explain its absence"
         )
     proposed_raw = _try_field(content, "Proposed", errors)
     proposed = UX_IMAGE.fullmatch(proposed_raw) if proposed_raw is not None else None
