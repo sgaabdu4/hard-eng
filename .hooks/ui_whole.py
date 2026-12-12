@@ -302,7 +302,7 @@ def setting_findings(
     root: Path, texts: dict[str, str], ui_paths: list[str], library: list[str]
 ) -> list[str]:
     if not library:
-        named = sorted(read_index(texts.get(INDEX_NAME, "")))
+        named = list(read_index(texts.get(INDEX_NAME, "")))
         value = named or guessed_library(root, list(texts), ui_paths) or ["<folder>/*"]
         known = f"{INDEX_NAME} already names {', '.join(named)}. " if named else ""
         return [
@@ -350,7 +350,7 @@ def indexed_library(
     root: Path, names: list[str], ui_paths: list[str], index: str
 ) -> list[str]:
     """The sections of UI-LIBRARY.md as library entries, when they pass the library rules; else none."""
-    return passing_library(root, names, ui_paths, sorted(read_index(index)))
+    return passing_library(root, names, ui_paths, list(read_index(index)))
 
 
 def guessed_library(root: Path, names: list[str], ui_paths: list[str]) -> list[str]:
