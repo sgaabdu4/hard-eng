@@ -403,27 +403,29 @@ def disclosure_findings(
     token_files: set[str],
     exempt_files: set[str],
 ) -> list[str]:
-    """One shared disclosure part: a hand-made toggle outside the library fails, and so does a second library file that holds one."""
+    """One shared disclosure part for each app: a hand-made toggle outside the library fails, and so does a second file of one `ui_library` entry that holds one."""
     from ui_raw import STYLE_SUFFIXES
     from ui_whole import inside
 
     found: list[str] = []
-    holders: list[str] = []
+    holders: dict[str, list[str]] = {}
     for name in web_judged:
         if name in token_files or name in exempt_files or name.endswith(STYLE_SUFFIXES):
             continue
         hits = disclosure_hits(texts[name])
-        if hits and inside(name, library):
-            holders.append(name)
+        entry = next((pattern for pattern in library if inside(name, [pattern])), "")
+        if hits and entry:
+            holders.setdefault(entry, []).append(name)
         elif hits:
             found += [
                 f"{name}:{line}: a hand-made disclosure toggle ({what}) outside the shared disclosure part; use that library part"
                 for line, what in hits
             ]
-    if len(holders) > 1:
-        found.append(
-            f"disclosure: {len(holders)} library files hold a disclosure toggle ({', '.join(sorted(holders))}). Keep one disclosure part"
-        )
+    found += [
+        f"disclosure: {len(names)} library files in {entry} hold a disclosure toggle ({', '.join(sorted(names))}). Keep one disclosure part"
+        for entry, names in holders.items()
+        if len(names) > 1
+    ]
     return found
 
 
