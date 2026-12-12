@@ -6,11 +6,11 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 from plans import _is_test as is_test_path
+from ui_rules import COMMENT_LINE, UNOWNED
+from ui_rules import MARKUP_TOKEN_SUFFIXES as MARKUP_SUFFIXES
+from ui_rules import STYLE_TOKEN_SUFFIXES as STYLE_SUFFIXES
 
-UNOWNED = (".hooks/", ".agents/", ".claude/")
-STYLE_SUFFIXES = (".css", ".scss", ".less")
-WEB_SUFFIXES = (".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte", ".astro", ".html")
-COMMENT_LINE = re.compile(r"^\s*(?:\{\s*)?(?://|/\*|<!--|\*(?:\s|/|$))")
+WEB_SUFFIXES = (".js", ".ts", *MARKUP_SUFFIXES)
 MOVE_HANDLER = re.compile(
     r"(?i)(?:\bon:?|@|v-on:|\(|['\"])(?:pointer|mouse|touch)move\b"
 )
@@ -33,7 +33,6 @@ SMOOTH = re.compile(
     r"scroll-behavior\s*:\s*smooth\b|scrollBehavior\s*:\s*['\"]smooth['\"]"
     r"|(?<![\w-])scroll-smooth(?![\w-])"
 )
-MARKUP_SUFFIXES = (".jsx", ".tsx", ".vue", ".svelte", ".astro", ".html")
 WEB_ITEM = re.compile(
     r"(?<=\s)draggable(?:=(?:\{(?!false\})[^}]*\}|\"(?!false\")[^\"]*\"|'(?!false')[^']*'))?(?=[\s>/])"
     r"|ref=\{set\w*NodeRef\}|<(?:VueDraggable|draggable)\b|v-draggable|use:dndzone|\bcdkDrag(?![A-Za-z])"

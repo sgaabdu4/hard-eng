@@ -736,20 +736,11 @@ def ship_problem(
     downloaded: dict[str, bytes] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `count_reads` also needs a clean look read of every After image on this branch, after it left the base."""
-    from ship_evidence import UI_APPEARANCE_UNCHANGED
+    from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
     changes, visible = visible_changes(root, files, patterns)
-    if not videos:
-        from ui_drag import motion_files
-
-        if moving := motion_files(
-            (change.path, change.patch) for change in changes if change.path in visible
-        ):
-            return (
-                f"{', '.join(moving)} add a drag, swipe or animation, and stills cannot show it; "
-                "add a `Before:` and `After:` pair whose After is a video of it moving "
-                "(the test runner's video of the journey, on the deployed test site)"
-            )
+    if problem := motion_problem(changes, visible, videos):
+        return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
         return problem
