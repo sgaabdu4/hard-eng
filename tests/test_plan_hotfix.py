@@ -168,7 +168,9 @@ def default_tip(root: Path, tip: str) -> None:
     git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 
-@pytest.mark.parametrize("follow", ["none", "open plan on both branches"])
+@pytest.mark.parametrize(
+    "follow", ["none", "open plan on both branches", "open plan, join edits"]
+)
 def test_a_join_that_carries_two_landed_hotfixes_passes(
     repository: Path, follow: str
 ) -> None:
@@ -194,6 +196,11 @@ def test_a_join_that_carries_two_landed_hotfixes_passes(
     default_tip(repository, git(repository, "rev-parse", "HEAD"))
     git(repository, "switch", "-qc", "join", develop)
     git(repository, "merge", "-q", "--no-ff", default, "-m", "Join the default branch")
+    if follow == "open plan, join edits":
+        write(repository, FIXED, "v = 'retry'\n")
+        with pytest.raises(ValueError, match=f"{FOLLOW} .* is open.*{FIXED}"):
+            hotfix_problem(repository, develop)
+        return
     hotfix_problem(repository, develop)
 
 
