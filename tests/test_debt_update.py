@@ -375,11 +375,15 @@ def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_
     base = gate_update(runner, tmp_path, monkeypatch, "print('clean')", changed)
     assert debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {})) == 0
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    with pytest.raises(
-        ValueError,
-        match="no old finding of ./lint.*git stash.*git switch --detach",
-    ):
+    with pytest.raises(ValueError) as refused:
         debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {}))
+    steps = str(refused.value)
+    assert "no old finding of ./lint" in steps
+    assert (
+        f"`git fetch origin {UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`"
+        in steps
+    )
+    assert "in the worktree of" not in steps
     monkeypatch.delenv("GITHUB_ACTIONS")
     assert runner.adopt(update=True) == 0
     record = debt.load_record(tmp_path)
