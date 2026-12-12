@@ -20,6 +20,7 @@ TEST_NAMES = {
     "lcov-tests": re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$"),
     "dart-tests": re.compile(r"^test/.*_test\.dart$"),
 }
+BUN_COVERAGE_ON = re.compile(r"(?m)^\s*coverage\s*=\s*true")
 DART_OPTIONS = {
     "--coverage": False,
     "--coverage-path": True,
@@ -136,9 +137,7 @@ def javascript_rerun(
     runner = Path(words[0]).name
     if words[:2] == ["bun", "test"]:
         bunfig = folder / "bunfig.toml"
-        if bunfig.is_file() and re.search(
-            r"(?m)^\s*coverage\s*=\s*true", bunfig.read_text()
-        ):
+        if bunfig.is_file() and BUN_COVERAGE_ON.search(bunfig.read_text()):
             return None
         rest = without(words[2:], BUN_OPTIONS)
         wanted = [f"./{name}" for name in paths]
