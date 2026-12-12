@@ -140,7 +140,16 @@ SKETCH = "# Online\n\nStaging and production on Cloudflare Workers.\n\nDelivery 
             "never names cloudflare workers",
         ),
         (HOSTED.replace("Deploy\n", "Merge\n"), "Delivery target: Deploy"),
-        (HOSTED.replace(" into develop", " into development"), "names the develop branch"),
+        (
+            HOSTED.replace(" into develop", " into development"),
+            "never names the release flow",
+        ),
+        (
+            HOSTED.replace(
+                "PRs merge into develop", "production uses the release flow"
+            ),
+            None,
+        ),
         (HOSTED, None),
         (HOSTED.replace("Deploy\n", "Deploy; Delivery: Pending\n"), None),
     ],
