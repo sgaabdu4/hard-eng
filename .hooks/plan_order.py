@@ -272,7 +272,7 @@ def _mocked(lines: list[str]) -> bool:
     )
 
 
-def _screen_change(patterns: list[str]) -> Callable[[Commit], str | None]:
+def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | None]:
     from ui_proof import Change, is_visible, matches
 
     def shown(commit: Commit) -> str | None:
@@ -281,7 +281,16 @@ def _screen_change(patterns: list[str]) -> Callable[[Commit], str | None]:
                 name
                 for name, touch in sorted(commit.files.items())
                 if matches(name, patterns)
-                and is_visible(Change(name, "\n".join(touch.patch) or None))
+                and is_visible(
+                    Change(
+                        name,
+                        "\n".join(touch.patch) or None,
+                        (root / name).read_text(errors="replace")
+                        if name.endswith((".dart", ".swift"))
+                        and (root / name).is_file()
+                        else None,
+                    )
+                )
             ),
             None,
         )
@@ -407,7 +416,7 @@ def mock_first(
             mark, plan = found, name
         if mark < touched:
             break
-    shown = _screen_change(patterns) if touched <= mark else None
+    shown = _screen_change(branch.root, patterns) if touched <= mark else None
     screen = next(
         (
             (n, name)

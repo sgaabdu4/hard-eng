@@ -31,12 +31,6 @@ NATIVE_NON_SWIFT = (".dart", ".arb", ".storyboard", ".xib") + (
 NATIVE = (".swift", *NATIVE_NON_SWIFT)
 NATIVE_ASSET_EXTRAS = frozenset((".icns", ".pdf", ".plist"))
 NATIVE_BUNDLE_DIR_SUFFIXES = (".xcassets", ".lproj")
-GUIDELINES = (
-    "textContrastGuideline",
-    "labeledTapTargetGuideline",
-    "iOSTapTargetGuideline",
-    "androidTapTargetGuideline",
-)
 WEB_LANGUAGES = frozenset(("javascript", "deno"))
 WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
 SWIFT_WEB_APP_SUFFIXES = frozenset(
@@ -110,7 +104,7 @@ APPLE_UI_SYMBOL = re.compile(
     r")\b"
 )
 DART_UI = re.compile(
-    r"Widget"
+    r"Widget\b"
     r"|\b(?:extends|implements|with|on)\s+(?:[A-Za-z_]\w*\.)*"
     r"(?:(?:Consumer)?State\s*<"
     r"|(?:CustomPainter|CustomClipper|BoxPainter"
@@ -346,18 +340,19 @@ def is_swift_visible(text: str) -> bool:
     return _swift_code_is_visible(_swift_code_only(text))
 
 
-def swift_change_is_visible(patch: str, text: str) -> bool:
-    if is_swift_visible(text):
+def change_is_visible(patch: str, text: str, shows: Callable[[str], bool]) -> bool:
+    """Whether the file's text, or its text before the patch, holds UI code by the `shows` test of its language."""
+    if shows(text):
         return True
     old_lines = _reconstruct_old_lines(patch, text.splitlines())
     if old_lines is not None:
-        return is_swift_visible("\n".join(old_lines))
+        return shows("\n".join(old_lines))
     deleted = "\n".join(
         line[1:]
         for line in patch.splitlines()
         if line.startswith("-") and not line.startswith("---")
     )
-    return bool(deleted) and is_swift_visible(deleted)
+    return bool(deleted) and shows(deleted)
 
 
 def is_dart_visible(text: str) -> bool:
@@ -863,30 +858,6 @@ def native_visible_set(
         _commit_is_native(visible, others, root, commit, verify_native=verify_native)
         for commit in commits
     )
-
-
-def guideline_problem(root: Path, visible: list[str]) -> str | None:
-    """Each changed Flutter screen file has a widget test that imports it and checks the four accessibility guidelines."""
-    from flutter_screens import flutter_packages, screen_files
-
-    screens = [name for name in screen_files(root, visible) if name.endswith(".dart")]
-    packages = flutter_packages(root)
-    for screen in screens:
-        base = next(item for item in packages if screen.startswith(f"{item}lib/"))
-        inside = screen.removeprefix(f"{base}lib/")
-        tests = [
-            path.read_text(errors="replace")
-            for path in sorted((root / base / "test").rglob("*_test.dart"))
-        ]
-        covering = [
-            text for text in tests if inside in text and "meetsGuideline" in text
-        ]
-        if not covering:
-            return f"the Flutter screen {screen} changed, but no widget test imports it and calls meetsGuideline; add one"
-        for guideline in GUIDELINES:
-            if not any(guideline in text for text in covering):
-                return f"the widget test for {screen} does not check {guideline}; add it with meetsGuideline"
-    return None
 
 
 _RETRY_NATIVE_HEADS: ContextVar[tuple[str, ...]] = ContextVar(
