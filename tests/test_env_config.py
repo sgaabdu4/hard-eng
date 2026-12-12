@@ -129,7 +129,8 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     }
     _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": shipping_policy}))
     _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
-    _write(tmp_path, ".github/workflows/deploy.yml", "run: wrangler deploy\n")
+    block = "env:\n  C: |\n    environment: staging\nrun: wrangler deploy\n"
+    _write(tmp_path, ".github/workflows/deploy.yml", block)
     for name in ("release", "pub-dev", "github-pages", "appwrite-ci"):
         _deploy_workflow(tmp_path, name, f".github/workflows/{name}.yml")
     _write(tmp_path, "src/app.ts", "export const key = process.env.API_KEY;\n")
@@ -148,8 +149,8 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
 def _deploy_workflow(
     root: Path, environment: str, path: str = ".github/workflows/deploy.yml"
 ) -> None:
-    job = f"  deploy:\n    runs-on: x\n    environment: {environment}\n    steps:\n"
-    _write(root, path, f"on: push\njobs:\n{job}      - run: make deploy\n")
+    job = f"  deploy:\n    runs-on: ubuntu-latest\n    environment: {environment}\n"
+    _write(root, path, f"on: push\njobs:\n{job}    steps:\n      - run: make deploy\n")
 
 
 def _deploy_lines(findings: list[str]) -> list[str]:
@@ -183,7 +184,10 @@ def test_a_project_that_deploys_from_ci_needs_its_environments(
     assert any("environments/local.json:1 is missing" in f for f in findings)
     assert any("environments/production.json:1 is missing" in f for f in findings)
 
-    _deploy_workflow(tmp_path, "\n      name: ${{ x && 'production' || 'staging' }}")
+    ref = "${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}"
+    _deploy_workflow(tmp_path, f"\n      name: {ref}")
+    wide = (tmp_path / ".github/workflows/deploy.yml").read_text().replace("  ", "    ")
+    _write(tmp_path, ".github/workflows/deploy.yml", wide)
     findings = env_config.env_config_findings(tmp_path)
     assert _deploy_lines(findings) == [_deploys("production"), _deploys("staging")]
     assert any("environments/staging.json:1 is missing" in f for f in findings)
