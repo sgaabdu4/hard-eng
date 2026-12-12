@@ -167,6 +167,17 @@ def test_one_fetch_builds_every_pinned_pack(tmp_path: Path, pinned: list[str]) -
     assert pinned == ["semgrep/semgrep-rules@0123"]
 
 
+def test_two_packs_with_the_same_rules_pass_their_rules_file_once(
+    tmp_path: Path, pinned: list[str]
+) -> None:
+    pins = json.loads(semgrep_packs.PINS.read_text())
+    pins["packs"]["p/typescript"] = pins["packs"]["p/python"]
+    semgrep_packs.PINS.write_text(json.dumps(pins))
+    command = scanned(tmp_path, [*SCAN[:5], "--config", "p/typescript", *SCAN[5:]])
+    assert command.count("--config") == 1
+    assert json.loads(config_of(command).read_text())["rules"] == built_rules()
+
+
 def test_an_excluded_pack_rule_is_left_out(tmp_path: Path, pinned: list[str]) -> None:
     command = scanned(tmp_path, [*SCAN[:3], "--exclude-rule", IDS[1], *SCAN[3:]])
     assert IDS[1] not in command
