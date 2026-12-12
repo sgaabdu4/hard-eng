@@ -70,3 +70,17 @@ def test_a_refused_file_argument_names_the_file() -> None:
     assert "sends a file" in str(gitlab_merge.glab_merge_problem(command, "/nowhere"))
     gh = "gh api graphql --input missing.graphql"
     assert "sends a file" in str(merge_guard.merge_problem(gh, "/nowhere"))
+
+
+def test_a_call_with_no_file_argument_reads_no_file() -> None:
+    arguments = ["-X", "POST", "projects/1/issues/3/notes", "-f", "body=hi"]
+    assert merge_guard.sent_words("/nowhere", arguments) == set()
+    command = "glab api -X POST projects/1/issues/3/notes -f body=hi"
+    assert gitlab_merge.glab_merge_problem(command, "/nowhere") is None
+
+
+def test_the_uploads_endpoint_passes_by_its_path() -> None:
+    upload = "glab api -X POST projects/:id/uploads --form file=@missing.png"
+    assert gitlab_merge.glab_merge_problem(upload, "/nowhere") is None
+    notes = upload.replace("uploads", "issues/3/notes")
+    assert gitlab_merge.glab_merge_problem(notes, "/nowhere")
