@@ -180,7 +180,7 @@ def prepare_command(
         children, copies = typing_scope(ROOT, group, every_group(groups), timeout)
         validate_typing(directory, language, group.get("sources", []), children, copies)
         if language == "python":
-            from project_setup import python_interpreter
+            from project_setup import python_target
 
             native = (
                 "pyrefly.toml"
@@ -202,8 +202,7 @@ def prepare_command(
                 *command,
                 "--config",
                 native,
-                "--python-interpreter-path",
-                python_interpreter(directory, timeout),
+                *python_target(directory, timeout),
                 *map(
                     str, sorted(production_files(directory, scope, include_tests=True))
                 ),
