@@ -8,7 +8,12 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from change_size import _is_dependency_file, _pin_file
-from project_files import DEPENDENCY_LOCKS, MCP_FILES, SKILL_SUBMODULES
+from project_files import (
+    DEPENDENCY_LOCKS,
+    MCP_FILES,
+    SKILL_SUBMODULES,
+    VERSION_MANIFESTS,
+)
 
 REQUIREMENT = re.compile(
     r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?([^;@]*)(.*)", re.DOTALL
@@ -60,12 +65,12 @@ def load_yaml(text: str) -> object:
         raise ValueError(str(error)) from error
 
 
-READERS: dict[str, Callable[[str], object]] = {
-    "package.json": json.loads,
-    "pubspec.yaml": load_yaml,
-    "pyproject.toml": tomllib.loads,
-    "Cargo.toml": tomllib.loads,
+PARSERS: dict[str, Callable[[str], object]] = {
+    ".json": json.loads,
+    ".yaml": load_yaml,
+    ".toml": tomllib.loads,
 }
+READERS = {name: PARSERS[PurePosixPath(name).suffix] for name in VERSION_MANIFESTS}
 
 
 def version(value: object) -> object:
