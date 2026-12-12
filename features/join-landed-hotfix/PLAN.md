@@ -1,0 +1,62 @@
+# A join carries landed hotfixes without judging them again
+
+Status: Ready
+
+## Outcome + scope
+
+A Hotfix plan counts as landed when the default branch's tip holds it with its `Hotfix:` line, as well as when the branch point holds it. A join of the default branch into develop then carries each landed hotfix without the hotfix size and step-file rules judging the whole join. A hotfix PR into the default branch is still judged in full, because the default branch does not hold its plan yet. Non-goals: the hotfix rules themselves, the follow-up hold rule, the join route.
+Journeys: N/A — Hard Eng has no app screens.
+
+## Sources + coverage
+
+Sources: issue #1228, read in full
+Reviewer: N/A — one small source; the independent review runs on the build.
+Deliverables: None
+
+- Issue #1228 problem, a join that carries two hotfixes fails the size and step-file rules: In scope — A join into develop that carries two hotfix plans the default branch tip holds gives no hotfix problem
+- Issue #1228 suggestion, a hotfix PR into the default branch is still judged in full: In scope — A hotfix PR into the default branch over the size cap still fails while the default branch tip lacks its plan
+
+## Repository context
+
+Owners: `.hooks/plan_hotfix.py` (`_landed`, `hotfix_problem`); the default branch name → `forge.release_branch`.
+Same cause: `plan_hotfix._landed` read only the branch point, so a join judged each landed hotfix against the whole join; the fix also reads the default branch tip. Searched `_landed` and `hotfix_problem` in `.hooks`; `change_size` calls `hotfix_problem`, and no other rule judges a hotfix plan.
+Single source: the default branch name → `forge.release_branch`, as the join review check reads it.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: The coordinator named the fix, the branch and the tests (12 Dec 2026); the PR is not merged here.
+Hosts: the plan check runs in every host.
+
+## Acceptance + steps
+
+- [ ] A join into develop that carries two hotfix plans the default branch tip holds gives no hotfix problem → `tests/test_plan_hotfix.py::test_a_join_that_carries_two_landed_hotfixes_passes`, in `.hooks/plan_hotfix.py`
+- [ ] A hotfix PR into the default branch over the size cap still fails while the default branch tip lacks its plan → `tests/test_plan_hotfix.py::test_a_hotfix_into_the_default_branch_is_still_judged_in_full`
+- [ ] Regression: a join of two landed hotfixes fails "more than 200 lines or 6 files" and "which no step names" → `tests/test_plan_hotfix.py::test_a_join_that_carries_two_landed_hotfixes_passes`, fixed in `.hooks/plan_hotfix.py`
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Pending — the build records it
+Execution: one builder on `fix/join-landed-hotfix` from origin/develop in its own worktree: the failing test, then the fix, then the reviews; hook work keeps counts head <= base; the PR into develop says `Closes #1228` after `pr-text` passes, and the coordinator merges it.
+
+## Risks + recovery
+
+- A hotfix plan that lands on the default branch and is then edited on a task branch counts as landed, so the edit is the follow-up's work, as it already is once develop holds the plan. Recovery: revert the commit.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending — the build records it
+E2E: N/A — a plan check rule, proved by the tests above.
+Real service: N/A — no service is called.
+AI calls: N/A — no AI or paid-media call.
+Retro: Pending — the build runs it
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
