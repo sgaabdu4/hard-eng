@@ -590,6 +590,17 @@ def run_tool(
     return done
 
 
+def step_verb(steps: list[str]) -> str:
+    """The first word after the global options; an option outside the plain flags takes the next word as its value."""
+    words = iter(steps)
+    for word in words:
+        if not word.startswith("-"):
+            return word
+        if word not in PLAIN_FLAGS and "=" not in word:
+            next(words, None)
+    return ""
+
+
 def closed(tool: str, folder: Path, session: str, space: dict[str, str]) -> None:
     """A closed session leaves no init scripts and no pointer note; the checkout's last one leaves no namespace folder."""
     from browser_engine import drop_namespace
@@ -943,8 +954,7 @@ def dispatch(root: Path, argv: list[str]) -> int:
     record_action(folder, steps)
     record_pointer(folder, steps)
     space = checkout_space(folder, session)
-    found = session_step([step for step in steps if step not in PLAIN_FLAGS])
-    if found and found[1][:1] == ["close"]:
+    if step_verb(steps) == "close":
         done = subprocess.run(
             [tool, *steps], cwd=folder, env=space, check=False, timeout=STEP_TIMEOUT
         )
