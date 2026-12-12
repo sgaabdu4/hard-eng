@@ -52,12 +52,12 @@ def test_a_base_ref_comes_from_the_remote_when_one_exists(project: Path) -> None
     assert "no base branch ref" in str(refusal(project, MERGED_RUN))
 
 
-def test_a_base_on_a_remote_not_named_origin_is_found(project: Path) -> None:
+def test_a_base_on_a_remote_not_named_origin_is_refused(project: Path) -> None:
     plan(project, "Ready", READY)
     git(project, "remote", "add", "upstream", "https://example.invalid/app.git")
     git(project, "update-ref", "refs/remotes/upstream/main", "refs/remotes/origin/main")
     git(project, "update-ref", "-d", "refs/remotes/origin/main")
-    assert refusal(project, MERGED_RUN) is None
+    assert "no base branch ref" in str(refusal(project, MERGED_RUN))
 
 
 def test_a_branch_on_another_remote_is_not_the_base_when_origin_exists(
