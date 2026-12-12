@@ -3,13 +3,14 @@
 import failed_gates
 
 LOG = (
+    "FAIL lint (exit 1; elapsed 1.0s; limit 600s per command) @ .\n"
+    "FAIL types (exit 1; elapsed 2.0s; limit 600s per command) @ .\n"
+    "FAIL dead-code (exit 1; elapsed 3.0s; limit 600s per command) @ .\n"
     "OUTPUT ./lint\nlint line 1\nlint line 2\n"
     "OUTPUT ./types\n"
     + "".join(f"types line {number}\n" for number in range(1, 9))
     + "OUTPUT ./dead-code\n\ndead line 1\n"
-    + "FAIL lint (exit 1; elapsed 1.0s; limit 600s per command) @ .\n"
-    + "FAIL types (exit 1; elapsed 2.0s; limit 600s per command) @ .\n"
-    + "FAIL dead-code (exit 1; elapsed 3.0s; limit 600s per command) @ .\n"
+    + "Hard Eng: verification failed in ./lint, ./types, ./dead-code; the next stage is blocked.\n"
 )
 
 
