@@ -353,6 +353,10 @@ def push_text_checks(root: Path, base: str | None) -> int:
 
         attempt(problems, lambda: validate_local_ui_proof(root, base, changed_names))
     if problems:
+        print(
+            "Hard Eng: the plan checks or the changed-line text rules failed, "
+            "not the commit secret scan:"
+        )
         print("\n".join(f"Hard Eng: {problem}" for problem in problems))
         return 1
     print("Hard Eng: the plan checks and the changed-line text rules passed.")
