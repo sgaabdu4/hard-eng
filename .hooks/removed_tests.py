@@ -687,7 +687,8 @@ def package_removals(
         folder
         for folder in folders
         for old in moves
-        if old.startswith(folder) and is_code(old)
+        if old.startswith(folder)
+        and (is_code(old) or (old.endswith(".go") and not old.endswith("_test.go")))
     }
     if not folders:
         return set()
