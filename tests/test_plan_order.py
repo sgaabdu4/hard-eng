@@ -684,9 +684,11 @@ def test_a_fix_plan_written_before_the_regression_rule_is_not_judged(
 ) -> None:
     base = git(repository, "rev-parse", "HEAD")
     write(repository, PLAN, fix_plan(""))
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+    for when in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+        monkeypatch.setenv(when, "2001-01-01T00:00:00Z")
     commit(repository, "an old fix plan")
-    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    for when in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+        monkeypatch.delenv(when)
     write(repository, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
     commit(repository, "install the Regression rule")
     order_problem(repository, base)
