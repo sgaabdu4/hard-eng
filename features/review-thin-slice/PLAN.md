@@ -34,8 +34,8 @@ Authority: Autonomous — the coordinator's task message: "Keep it small and det
 - [ ] Regression: The second review with findings on one change asks whether the part is needed, also when its findings sit on a line that the fix round added; the first review with findings and a clean round do not ask → `tests/test_challenge_rules.py::test_the_second_round_with_findings_asks_whether_the_part_is_needed` (fails before the fix in `.hooks/challenge.py`)
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On develop e861c421e, before any edit: `tests/test_challenge_rules.py` round tests (the first review with findings prints no question; the third does), 2 passed.
 Execution: One builder, this session. One fix: the threshold and the rule text. Reviews run through `challenge`.
 
 ## Risks + recovery
