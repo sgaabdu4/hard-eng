@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from .board import CARD_NUMBER as NUMBER
 from .board import TAG, Event, Snapshot, asks, questions_in
 from .config import Config
 from .shapes import Obj, parse_time, stamp, text
@@ -50,7 +51,6 @@ OPEN_PR = (
 WAITS = re.compile(rf"next release|not built yet|{WORKING}|{OPEN_PR}", re.IGNORECASE)
 WAITS_IN_DOING = re.compile(OPEN_PR, re.IGNORECASE)
 LIVE = re.compile(r"\b(?:(?:is|are) (?:now |already )?live|went live)\b", re.IGNORECASE)
-NUMBER = re.compile(r"^\s*#(\d+)")
 ACK_WORD = r"(?:ok(?:ay)?|thanks?(?: you)?|works?|done)"
 ACK = re.compile(rf"{ACK_WORD}(?:[\s,.!]+{ACK_WORD})*[\s,.!]*", re.IGNORECASE)
 SPECIAL_TAGS = frozenset({"card", "board"})

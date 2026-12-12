@@ -9,14 +9,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .api import OPENER, TrelloError
-from .board import Snapshot
+from .board import CARD_NUMBER, Snapshot
 from .config import Config, check_key_file_path
 from .secrets import TRACKER_TOKEN, Place, git
 from .shapes import Json, Obj, obj, objs, parse_time, text
 
 GATES = "hard-eng.gates.json"
 MERGED_FOR = timedelta(hours=1)
-CARD_NUMBER = re.compile(r"^\s*#(\d+)")
 CARD_BRANCH = re.compile(r"(?:^|/)card(\d+)(?:[-/_.]|$)")
 NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next";\s*results="true"')
 PULL_FIELDS = "number,url,title,body,headRefName,mergedAt"
