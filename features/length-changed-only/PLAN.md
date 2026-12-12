@@ -93,3 +93,6 @@ Evidence: after the rebase onto origin/develop `be5259211`: 57 test files that n
 Retro: Run `hook_work.py` and the fresh-tree timing before the first review, since both found a design fault (a lazy import, a racily clean work tree) that a test could not show; and put a new shared name in a module every hook already loads.
 E2E: N/A — a check's file reads, proved by tests on real Git repositories.
 Real service: N/A — no outside service is called.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
