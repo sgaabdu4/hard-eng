@@ -28,15 +28,16 @@ def _hits(name: str, text: str) -> list[str]:
     from coverage_sources import PLAYWRIGHT_IMPORT
     from source_scan import scan
 
-    spans = list(scan(text, PurePosixPath(name).suffix))
-    comments = [(start, close) for comment, start, close, _ in spans if comment]
+    spans = [
+        (start, close) for _, start, close, _ in scan(text, PurePosixPath(name).suffix)
+    ]
     if not any(
-        not any(start <= found.start() < close for start, close in comments)
+        not any(start <= found.start() < close for start, close in spans)
         for found in PLAYWRIGHT_IMPORT.finditer(text)
     ):
         return []
     masked = list(text)
-    for _, start, close, _ in spans:
+    for start, close in spans:
         masked[start:close] = " " * (close - start)
     flat = "".join(masked)
     hits: list[str] = []
