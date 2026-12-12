@@ -1,4 +1,4 @@
-"""The checks of the PreToolUse command hook (Claude Code and Antigravity): refuse a merge that skips ship, a command that skips a Git hook, a PR body that breaks the PR text rules, and foreground polling (HE-NO-FOREGROUND-POLL)."""
+"""The checks of the PreToolUse command hook (Claude Code and Antigravity): refuse a merge that skips ship, a command that skips a Git hook, a PR body that breaks the PR text rules, a kill by name, blanket staging, an inline comment body, and foreground polling (HE-NO-FOREGROUND-POLL)."""
 
 import json
 import sys
@@ -354,6 +354,83 @@ def gate_skip_refusal(
     return None
 
 
+KILL_STEP = "Kill refused: killing by name can stop other agents' processes: stop the process you started, by its PID or session."
+STAGE_STEP = "Staging refused: stage named paths: `git add <paths>`."
+COMMENT_STEP = "Comment refused: write the comment from a file: `--input <file>` or `-F body=@<file>`."
+LEADS = frozenset(("sudo", "env", "xargs", "nohup", "exec", "command", "time"))
+KILLERS = frozenset(("pkill", "killall"))
+BLANKET_ADDS = frozenset(("-A", "--all", "."))
+VALUE_FLAGS = frozenset(("-m", "-F", "-c", "-C", "-t", "--message", "--file"))
+FIELD_FLAGS = frozenset(("-f", "-F", "--field", "--raw-field"))
+
+
+def lead_word(words: list[str]) -> str:
+    """The program a simple command runs, past `sudo`, `xargs` and other leads, their flags and variable settings."""
+    for word in words:
+        if word not in LEADS and word[:1] != "-" and "=" not in word:
+            return word.rsplit("/", 1)[-1]
+    return ""
+
+
+def blanket(words: list[str]) -> bool:
+    """Whether a `git add` stages everything or a `git commit` stages every tracked change with `-a`."""
+    if "add" in words:
+        tail = words[words.index("add") + 1 :]
+        return any(w in BLANKET_ADDS or short_flag(w, "A") for w in tail)
+    if "commit" not in words:
+        return False
+    tail = words[words.index("commit") + 1 :]
+    return any(
+        short_flag(w, "a") and (at == 0 or tail[at - 1] not in VALUE_FLAGS)
+        for at, w in enumerate(tail)
+    )
+
+
+def short_flag(word: str, letter: str) -> bool:
+    return word[:1] == "-" and word[1:2] != "-" and letter in word
+
+
+def inline_body(words: list[str]) -> bool:
+    """Whether a `gh` comment write sets its body in shell text, not from a file."""
+    if "api" in words:
+        from itertools import pairwise
+
+        return "comments" in "/".join(words).split("/") and any(
+            flag in FIELD_FLAGS
+            and value.startswith("body=")
+            and not (flag in ("-F", "--field") and value.startswith("body=@"))
+            for flag, value in pairwise(words)
+        )
+    return "comment" in words and any(
+        w in ("--body", "-b") or w.startswith("--body=") for w in words
+    )
+
+
+def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | None:
+    """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell."""
+    kills = "pkill" in bare or "killall" in bare or "pgrep" in bare
+    stages = "git" in bare and ("-a" in bare or "--all" in bare or " ." in bare)
+    comments = "gh" in bare and "comment" in bare and ("body" in bare or " -b" in bare)
+    if not (kills or stages or comments):
+        return None
+    try:
+        segments = shell_segments(command.replace("\\\n", ""))
+    except ValueError:
+        return None
+    leads = {lead_word(words) for words in segments}
+    fed = "pgrep" in leads and any(
+        lead_word(words) == "kill" and (words[0] == "xargs" or "$" in words)
+        for words in segments
+    )
+    if kills and (leads & KILLERS or fed):
+        return deny(KILL_STEP, agy)
+    if stages and any(lead_word(w) == "git" and blanket(w) for w in segments):
+        return deny(STAGE_STEP, agy)
+    if comments and any(lead_word(w) == "gh" and inline_body(w) for w in segments):
+        return deny(COMMENT_STEP, agy)
+    return None
+
+
 def decision(payload: object) -> dict[str, object] | None:
     if not isinstance(payload, dict):
         return None
@@ -367,6 +444,8 @@ def decision(payload: object) -> dict[str, object] | None:
     if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
         return refusal
     if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):
+        return refusal
+    if refusal := shared_refusal(command, bare_lower, agy):
         return refusal
     if skip_poll or ("sleep" not in command and "select(" not in command):
         return None

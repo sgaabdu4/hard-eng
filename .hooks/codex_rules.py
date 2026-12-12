@@ -22,6 +22,13 @@ HOOK_SKIP_NOTE = (
     "# git config core.hooksPath and other wrappers are not caught here.\n"
 )
 HOOK_SKIP_STEP = "This skips a Git hook. Run the command without it and fix the finding the hook reports."
+SHARED_NOTE = (
+    "# Killing by name and blanket staging reach other agents' work. Only these\n"
+    "# leading words are caught;\n"
+    "# kill $(pgrep ...), a later blanket flag and inline comment bodies are not caught here.\n"
+)
+KILL_STEP = "Killing by name can stop other agents' processes: stop the process you started, by its PID or session."
+STAGE_STEP = "Stage named paths: git add <paths>."
 
 
 def leads(tool: str) -> list[list[str]]:
@@ -54,6 +61,15 @@ def rules(root: Path) -> str:
         for pattern in ([gits, *skip], [list(WRAPPERS), gits, *skip])
     ]
     text += HOOK_SKIP_NOTE + forbidden(skips, HOOK_SKIP_STEP)
+    text += SHARED_NOTE + forbidden(
+        [lead for tool in ("pkill", "killall") for lead in leads(tool)], KILL_STEP
+    )
+    stages: list[list[str | list[str]]] = [
+        [*lead, *tail]
+        for tail in (["add", ["-A", "--all", "."]], ["commit", ["-a", "-am"]])
+        for lead in ([gits], [list(WRAPPERS), gits])
+    ]
+    text += forbidden(stages, STAGE_STEP)
     if detect_forge(root) == "gitlab":
         text += forbidden(
             [
