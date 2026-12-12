@@ -516,7 +516,11 @@ def measured_digest_problem(
 
 
 def measured_problem(
-    root: Path, head: str, after: list[bytes], routes: Sequence[str], point: str
+    root: Path,
+    head: str,
+    after: list[bytes],
+    routes: Sequence[str] = (),
+    point: str = "",
 ) -> str | None:
     from ui_regress import old_finder
 

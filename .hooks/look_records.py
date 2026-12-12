@@ -822,13 +822,12 @@ def with_owner_lines(
     head: str,
     digests: list[str],
     plan: dict[str, tuple[str, str]] | None,
-    old: Collection[str] = (),
-    same: Collection[str] = (),
+    pages: tuple[Collection[str], Collection[str]] = ((), ()),
 ) -> None:
-    """Give the record one line for each Usability rule, in rule order: the reviewer's line for a judged rule, the owner's line for the others. An owner Fail makes the run findings, and the reviewer's own Fail that it replaces stays under `reviewer_fails`, so the next run still rechecks it."""
+    """Give the record one line for each Usability rule, in rule order: the reviewer's line for a judged rule, the owner's line for the others. An owner Fail makes the run findings, and the reviewer's own Fail that it replaces stays under `reviewer_fails`, so the next run still rechecks it. `pages` are the old and the same-byte pages of `look_skipped.old_findings`."""
     if record["outcome"] not in ("clean", "findings"):
         return
-    owned = owner_lines(root, head, digests, plan, old, same)
+    owned = owner_lines(root, head, digests, plan, *pages)
     own = {split_rule_line(line)[0]: line for line in cast(list[str], record["rules"])}
     if replaced := [
         own[name]
