@@ -11,6 +11,7 @@ import push_text
 import pytest
 import ship_status
 from conftest import commit, git
+from gate_config import JsonObject
 from test_challenge import big, record_of
 
 MARKS = (
@@ -612,24 +613,21 @@ def test_a_reviewer_that_did_not_hand_in_is_held_at_stop(
     import turn_text
 
     token = asked(branch, monkeypatch, capsys)
-    passed = {"systemMessage": "checked"}
-    for marks in (ASKER, CODEX):
-        stop = {"session_id": next(iter(marks.values()))}
+    passed: JsonObject = {"systemMessage": "checked"}
+    reviewer: JsonObject = {"session_id": "codex-9"}
+    asker: JsonObject = {"session_id": "claude-1"}
+    for stop in (asker, reviewer):
         assert turn_text.with_turn_problems(stop, passed, branch) == passed
     session(monkeypatch, CODEX)
     assert challenge_host.task(branch, token) == 0
     capsys.readouterr()
-    held = turn_text.with_turn_problems({"session_id": "codex-9"}, passed, branch)
+    held = turn_text.with_turn_problems(reviewer, passed, branch)
     assert held["decision"] == "block"
     assert held["reason"] == (
         f"Hand in your review: run `(cd {branch} && python3 .hooks/hard-eng.py "
         f"challenge --answer {token})` with your review on standard input, the "
         "VERDICT line last."
     )
-    asker = {"session_id": "claude-1"}
     assert turn_text.with_turn_problems(asker, passed, branch) == passed
     assert challenge_host.answer(branch, token, FINDING) == 0
-    assert (
-        turn_text.with_turn_problems({"session_id": "codex-9"}, passed, branch)
-        == passed
-    )
+    assert turn_text.with_turn_problems(reviewer, passed, branch) == passed
