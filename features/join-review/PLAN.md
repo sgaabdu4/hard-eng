@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-A join of the default branch into the base needs no new independent review when it holds no hand-made change: every non-merge commit it adds is on the default branch, and each merge commit it adds that is not on the default branch holds git's own merge of its two parents (`git merge-tree --write-tree`). The test reuses the join route's own checks in `ship_record`, and it runs only where a review would be asked for, so a branch with a review record starts no added process. The push guard, `ship --stage ready` and `ship --stage merge` read the same rule. A join with a hand-resolved conflict, an edited merge or an own commit keeps the review. Non-goals: the size rule, the review of any other branch, the join merge route itself.
+A join of the default branch into the base needs no new independent review when it holds no hand-made change: every non-merge commit it adds is on the default branch, and each merge commit it adds that is not on the default branch holds git's own merge of its two parents (`git merge-tree --write-tree`). The test reuses the join route's own checks in `ship_record`, and it runs only where a review would be asked for, so a branch whose review record already passes the review check starts no added process; a clean join whose record holds open findings, as the #1206 join did, runs the test and passes. The push guard, `ship --stage ready` and `ship --stage merge` read the same rule. A join with a hand-resolved conflict, an edited merge or an own commit keeps the review. Non-goals: the size rule, the review of any other branch, the join merge route itself.
 Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
@@ -13,7 +13,7 @@ Sources: issue #1206, read in full; the coordinator's message of 12 Dec that nam
 Reviewer: Codex second reader, 12 Dec — 5 points; fixed: a hand-resolved conflict case, the refusal before the fix, each refused case named, the ship rows, a Later row for the 9 findings, the merge wording, the delivery steps; not changed: a merge that is already on the default branch is not checked again, as the code reads only merges outside it
 Deliverables: None
 
-- Issue #1206 problem, a join of main into develop cannot be pushed when its fresh review gives findings: In scope — A clean join of a big main change into develop, with a merge commit or as a fast-forward, passes the push guard with no review; before the fix the guard refuses it with "has no independent review"
+- Issue #1206 problem, a join of main into develop cannot be pushed when its fresh review gives findings: In scope — A clean join of a big main change into develop, with a merge commit or as a fast-forward, and with a review record that holds open findings, passes the push guard with no review; before the fix the guard refuses it with "has no independent review"
 - Issue #1206 suggestion, no new review when every non-merge commit is on main and the merge tree equals git's own merge: In scope — A join with an edited merge commit, an own commit or a hand-resolved conflict is still refused with no review
 - Coordinator's message, every place that asks for a review of a join agrees: In scope — `ship --stage ready` and `ship --stage merge` need no review for a clean join and still need one for each refused case, as the push guard does
 - Coordinator's message, the 9 review findings on the hotfix code that blocked the join: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the coordinator's message of 12 Dec sends them to the follow-up plan `features/sentry-hosted-sources/PLAN.md`, after this fix lets the join merge
@@ -33,7 +33,7 @@ Hosts: the push guard and `ship` run in every host.
 
 ## Acceptance + steps
 
-- [x] A clean join of a big main change into develop, with a merge commit or as a fast-forward, passes the push guard with no review; before the fix the guard refuses it with "has no independent review" → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, in `.hooks/ship_record.py` and `.hooks/challenge.py`
+- [x] A clean join of a big main change into develop, with a merge commit or as a fast-forward, and with a review record that holds open findings, passes the push guard with no review; before the fix the guard refuses it with "has no independent review" → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, in `.hooks/ship_record.py` and `.hooks/challenge.py`
 - [x] A join with an edited merge commit, an own commit or a hand-resolved conflict is still refused with no review → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`
 - [x] `ship --stage ready` and `ship --stage merge` need no review for a clean join and still need one for each refused case, as the push guard does → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, through `challenge.shipping_note` and `ship_status.reviewed`
 - [x] Regression: a clean join of a big main change is refused by the push guard with "has no independent review" → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`, fixed in `.hooks/ship_record.py`, `.hooks/challenge.py` and `AGENTS.override.md`
@@ -52,6 +52,7 @@ Review declined: .hooks/challenge.py:955 a hotfix PR into main whose branch merg
 Review declined: .hooks/ship_record.py:106 a checkout made with `git init` and fetches has no `origin/HEAD`, so a real join still asks for a review :: the check then asks for a review as it does today, never a false pass; `git clone` writes `origin/HEAD` and a CI checkout names the default branch in its event file.
 Review declined: .hooks/ship_record.py:121 a merge driver set only in the checking clone can rebuild a hand-resolved tree :: a clone-local `ours` driver that matches a hand resolution exactly is rare, and the join PR's CI still runs every gate on the merged tree.
 Review declined: .hooks/ship_record.py:106 a big push with no review starts three Git processes for the join test before its refusal :: the test runs only on a path that already refuses the push or the ship stage, where a join must be told from other work, and that needs Git; every path that passes starts no added process.
+Review declined: .hooks/ship_record.py:124 .hooks/challenge.py:955 the refusal factory builds a closure on every big check, even when the stored review passes :: a closure is one function object and starts no process; hook work shows pre-push counts equal to base, and a direct helper at each of the three refusal sites would push `challenge.py` past its 1000-line limit.
 Review declined: .hooks/ship_record.py:121 Git older than 2.38 has no `merge-tree --write-tree` :: the command then fails and the check asks for a review as it does today, never a false pass.
 
 ## ux_reference
