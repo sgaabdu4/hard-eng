@@ -470,7 +470,11 @@ def split_tests(name: str, block: list[tuple[int, str]]) -> list[list[tuple[int,
     helpers: list[int] = []
     function: int | None = None
     starts = (len(t) - len(lead) for _, t in block if test_start(lead := t.lstrip()))
-    limit = next(starts, 0)
+    limit = next(starts, None)
+    if limit is None:
+        limit = min(
+            (len(t) - len(t.lstrip()) for _, t in block if t.strip()), default=0
+        )
     for number, text in block:
         stripped = text.lstrip()
         level = len(text) - len(stripped)
