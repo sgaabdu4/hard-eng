@@ -428,12 +428,12 @@ def reached_hook_files(run: Callable[[], object]) -> set[str]:
 
     def importing(
         name: str,
-        scope: Mapping[str, object] | None = None,
-        local: Mapping[str, object] | None = None,
-        names: Sequence[str] = (),
+        globals: Mapping[str, object] | None = None,
+        locals: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
         level: int = 0,
     ) -> ModuleType:
-        module = real_import(name, scope, local, names, level)
+        module = real_import(name, globals, locals, fromlist, level)
         note(getattr(sys.modules.get(name), "__file__", None))
         return module
 
