@@ -530,6 +530,10 @@ def test_a_pr_from_a_named_head_is_measured_from_that_branch(
     assert tool is not None and "301 files" in tool
 
 
+def _no_block_problem(*_arguments: object) -> None:
+    return None
+
+
 def test_the_create_hook_refuses_a_screen_change_without_pictures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -537,7 +541,7 @@ def test_the_create_hook_refuses_a_screen_change_without_pictures(
     import pr_create_check
     from test_pr_text import _VALID, _project
 
-    monkeypatch.setattr(look, "block_problem", lambda *_arguments: None)
+    monkeypatch.setattr(look, "block_problem", _no_block_problem)
     root = _project(tmp_path, ui_paths=["src/**"])
     (root / "src").mkdir()
     (root / "src/App.ts").write_text("export const a = 2;\n")

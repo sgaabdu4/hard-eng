@@ -742,9 +742,7 @@ def _ui_form_problems(
     urls: list[str] = []
     ui_paths = file_names(files, patterns)
     try:
-        urls = attachment_urls(
-            body, ui_paths, patterns, gitlab=gitlab, local=pictures
-        )
+        urls = attachment_urls(body, ui_paths, patterns, gitlab=gitlab, local=pictures)
     except ValueError as error:
         problems.append(str(error))
     after_count = (

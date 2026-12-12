@@ -73,6 +73,10 @@ def test_a_body_that_does_not_open_with_summary_fails() -> None:
         assert any("`## Summary`" in found for found in body_problems(opening + rest))
 
 
+def _no_block_problem(*_arguments: object) -> None:
+    return None
+
+
 def test_a_local_picture_path_counts_in_a_body_file_not_sent_yet(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -81,7 +85,7 @@ def test_a_local_picture_path_counts_in_a_body_file_not_sent_yet(
     import look
     from test_pr_text import _ui_problem
 
-    monkeypatch.setattr(look, "block_problem", lambda *_arguments: None)
+    monkeypatch.setattr(look, "block_problem", _no_block_problem)
     root = _project(tmp_path, ui_paths=["src/**"])
     (root / "src").mkdir()
     (root / "src/App.ts").write_text("export const a = 2;\n")

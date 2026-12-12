@@ -28,7 +28,11 @@ GLAB_SWITCHES = ("--draft", "--wip", "--fill", "-f", "--fill-commit-body", "--we
 GLAB_SWITCHES += ("-w", "-y", "--yes", "--no-editor", "-r", "--ready", "--signoff")
 GLAB_SWITCHES += ("--fill-description", "--fill-title", "--auto-merge", "--recover")
 GLAB_SWITCHES += ("--lock-discussion", "--unlock-discussion", "--unassign", "--push")
-GLAB_SWITCHES += ("--allow-collaboration", "--copy-issue-labels", "--squash-before-merge")
+GLAB_SWITCHES += (
+    "--allow-collaboration",
+    "--copy-issue-labels",
+    "--squash-before-merge",
+)
 GLAB_SWITCHES += ("--remove-source-branch", "--create-source-branch")
 PR_TOOL = re.compile(r"pull_request_(?:create|update)$")
 CREATE_BODY = ("--body", "-b", "--body-file", "-F", "--fill", "-f", "--fill-first")
