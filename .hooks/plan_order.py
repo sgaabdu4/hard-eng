@@ -167,6 +167,7 @@ class Branch:
     def __init__(self, root: Path, point: str, commits: list[Commit]) -> None:
         self.root, self.point, self.commits = root, point, commits
         self.updated: list[datetime | None] = []
+        self.rule: list[datetime | None] = []
         self.held: dict[str, list[str]] = {}
 
     def lines_before(self, name: str, stop: int) -> list[str]:
@@ -507,15 +508,17 @@ def _late_regression(
     branch: Branch, plan: str, test: tuple[str, str], files: frozenset[str]
 ) -> str | None:
     path, name = test
+    added = first(branch.commits, path, _test_line(name))
+    # A Rust unit test lives in the file it fixes, so its own commit is not the fix.
     fixed = next(
         (
             index
             for index, commit in enumerate(branch.commits)
-            if not files.isdisjoint(commit.files)
+            if not (files - {path}).isdisjoint(commit.files)
+            or (path in files and path in commit.files and index != added)
         ),
         None,
     )
-    added = first(branch.commits, path, _test_line(name))
     if fixed is None or added is None or added < fixed or branch.before_update(fixed):
         return None
     return (
@@ -540,7 +543,9 @@ def _rule_date(root: Path) -> datetime | None:
 
 def _older_than_rule(branch: Branch, plan: str) -> bool:
     written = next((c.date for c in branch.commits if plan in c.files), None)
-    rule = _rule_date(branch.root) if written else None
+    if written and not branch.rule:
+        branch.rule.append(_rule_date(branch.root))
+    rule = branch.rule[0] if written else None
     return rule is not None and datetime.fromisoformat(written or "") < rule
 
 
