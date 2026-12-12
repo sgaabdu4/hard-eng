@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 import update
+import update_pr
 from conftest import commit, git
 from test_updates import select_release
 
@@ -30,7 +31,17 @@ def test_an_update_beside_a_project_file_fetches_nothing_and_plans_no_tree(
     monkeypatch.setattr(update, "fetch_sources", work)
     monkeypatch.setattr(ci_setup, "base_plan", work)
     monkeypatch.setattr(update, "update_plan", work)
+    scans: list[tuple[str, ...]] = []
+    lines = update_pr.git_lines
+
+    def counted(root: Path, *args: str) -> list[str] | None:
+        if "--name-only" in args:
+            scans.append(args)
+        return lines(root, *args)
+
+    monkeypatch.setattr(update_pr, "git_lines", counted)
     assert update.check_scaffold_update(target, base) is False
+    assert not scans
     assert not change_size.update_only(target, base, names)
     assert work.call_count == 0
 
