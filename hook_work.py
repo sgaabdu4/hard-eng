@@ -324,7 +324,6 @@ def build_clone(
     git(clone, "branch", "-f", branch, "HEAD")
     remote = clone.parent / f"{clone.name}-remote.git"
     git(clone.parent, "init", "-q", "--bare", "--template=", "-b", branch, str(remote))
-    (remote / "objects/info").mkdir(parents=True, exist_ok=True)
     (remote / "objects/info/alternates").write_text(f"{clone / '.git/objects'}\n")
     git(remote, "update-ref", f"refs/heads/{branch}", git(clone, "rev-parse", "HEAD"))
     git(clone, "remote", "set-url", "origin", str(remote))
