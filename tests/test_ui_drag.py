@@ -324,6 +324,9 @@ def patch(*added_lines: str) -> str:
     ("name", "line"),
     [
         ("src/app.css", "@keyframes lift { from { scale: 1; } to { scale: 1.05; } }"),
+        ("src/app.css", ".hero { animation: lift 0.7s ease-out both; }"),
+        ("src/Card.tsx", "const lifted = { animation: 'lift 200ms ease-out' };"),
+        ("src/Card.tsx", "<Swipeable onSwipeLeft={archive}>"),
         ("src/Photo.tsx", '<li className="animate-bounce">'),
         (
             "src/Photo.tsx",
@@ -347,6 +350,10 @@ def test_a_motion_line_needs_a_recording(name: str, line: str) -> None:
         ("src/Photo.tsx", '<span className="animate-spin" aria-hidden />'),
         ("src/Photo.tsx", "// item.animate() runs on drop"),
         ("src/Photo.test.tsx", "<li onPointerMove={move}>"),
+        ("lib/l10n/app_en.dart", "'Swipe down from the top right, then tap +.';"),
+        ("src/photo.css", ".hero { animation: none; }"),
+        ("src/Fade.tsx", "function fade<T>(shown: boolean, animation: T): T {"),
+        ("lib/route.dart", ") => PageTransition(animation: animation, child: child),"),
     ],
 )
 def test_a_line_without_new_motion_needs_no_recording(name: str, line: str) -> None:
