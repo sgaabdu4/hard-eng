@@ -946,23 +946,22 @@ def checked_review(
 ) -> str | dict[str, str] | None:
     """The stored review of a big change, or the line for one that was not done; a clean review carries as `challenge` would carry it; a clean join of the default branch needs none; raises when its review is missing."""
     from challenge_carry import carried
-    from ship_record import joins_cleanly
+    from ship_record import join_refusal
 
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
     branch_start = default_branch_point(root) if point is None else point
-    if joins_cleanly(root, revision, branch_start):
-        return None
+    refuse = join_refusal(root, revision, branch_start)
     path = store(root, revision).with_suffix(".json")
     if not path.is_file() and not (path.parent.is_dir() and carried(root, revision)):
-        raise ValueError(
+        return refuse(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
     record = json.loads(path.read_text())
     if branch_start is not None and record.get("covers") != branch_start:
-        raise ValueError(
+        return refuse(
             f"This change is big ({reason}) and the review of revision {revision} does not "
             f"cover the whole branch from {branch_start}. Run `python3 .hooks/hard-eng.py challenge` first."
         )
@@ -971,7 +970,7 @@ def checked_review(
     if record["outcome"] == "findings" and (
         open_findings := unanswered_findings(root, record, revision, point=branch_start)
     ):
-        raise ValueError(
+        return refuse(
             f"The independent review of revision {revision} found problems that nothing answers: "
             f"{', '.join(open_findings)}. Reviewer output: {record['output']}. "
             "Answer each one in one of two ways, then run `python3 .hooks/hard-eng.py challenge` again: "

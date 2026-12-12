@@ -4,7 +4,10 @@ import json
 import subprocess
 import time
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
@@ -112,8 +115,20 @@ def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.splitlines()
-    return bool(merges) and all(_unedited(root, *line.split()) for line in merges)
+    )
+    return merges.returncode == 0 and all(
+        _unedited(root, *line.split()) for line in merges.stdout.splitlines()
+    )
+
+
+def join_refusal(root: Path, head: str, point: str | None) -> "Callable[[str], None]":
+    """A refusal that raises its message unless `head` joins the default branch cleanly, so the join test runs only where a review would be asked for."""
+
+    def refuse(message: str) -> None:
+        if not joins_cleanly(root, head, point):
+            raise ValueError(message)
+
+    return refuse
 
 
 def _unedited(root: Path, merge: str, *parents: str) -> bool:
