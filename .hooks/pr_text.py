@@ -551,6 +551,9 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                     policy["ui_paths"],
                     lambda plan: (root / plan).read_text(),
                     gitlab=_local_gitlab_context(root),
+                    pictures=Path(body_file).resolve().parent
+                    if body_file != "-"
+                    else Path.cwd(),
                     read_before=lambda old_name: [
                         held_text(root, reference, old_name)
                         for reference in before_refs
@@ -713,6 +716,7 @@ def _ui_form_problems(
     gitlab: tuple[str, str | None] | None = None,
     read_before: Callable[[str], Sequence[str | None] | str | None] | None = None,
     root: Path,
+    pictures: Path | None = None,
 ) -> list[str]:
     from look import block_problem
     from ship_evidence import (
@@ -731,13 +735,15 @@ def _ui_form_problems(
     urls: list[str] = []
     ui_paths = file_names(files, patterns)
     try:
-        urls = attachment_urls(body, ui_paths, patterns, gitlab=gitlab)
+        urls = attachment_urls(
+            body, ui_paths, patterns, gitlab=gitlab, local=pictures
+        )
     except ValueError as error:
         problems.append(str(error))
     after_count = (
         len(urls) // 2
         if urls
-        else (after_attachment_count(body, gitlab) if ui_paths else 0)
+        else (after_attachment_count(body, gitlab, pictures) if ui_paths else 0)
     )
     if after_count and (problem := block_problem(body, after_count)):
         problems.append(problem)
