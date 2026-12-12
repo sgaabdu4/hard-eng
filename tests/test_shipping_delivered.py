@@ -33,8 +33,10 @@ def _delivered_fake(
     release: bool = False,
     ui_paths: list[str] | None = None,
     files: list[dict[str, object]] | None = None,
+    delivery: list[dict[str, object]] | None = None,
 ) -> Fixture:
-    fixture = _fixture(tmp_path, target="Merge", ui_paths=ui_paths)
+    target = "Deploy" if delivery else "Merge"
+    fixture = _fixture(tmp_path, target=target, ui_paths=ui_paths, delivery=delivery)
     pull = _pull(
         fixture,
         state="closed",
