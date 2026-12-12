@@ -1,8 +1,5 @@
 """Page script text for the page fault rules of `browser measure`: heading and action-row gaps, stuck hidden text, long lines, edge text, nested cards and broken images. It reads the shared element pass of ui_shape."""
 
-import json
-
-FAULT_LIMITS = {"measure": 80}
 FAULT_RULES = {
     "heading-gap": "Spacing",
     "action-row-gap": "Spacing",
@@ -14,7 +11,6 @@ FAULT_RULES = {
     "nested-card": "No clutter",
 }
 FAULTS_JS = r"""{
-const FX = FAULTS_JSON;
 const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading]";
 const preview = (el) => info.get(el).s.pointerEvents === "none" || !!el.closest('[aria-hidden="true"],[role=img],[inert]');
 const stacked = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
@@ -91,7 +87,7 @@ for (const b of els) {
   const gap = down.v - up.v;
   if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep - 0.5)) report({ rule: "touching-blocks", at: gist(b), above: gist(a), gap: px1(gap) });
 }
-const measureChars = (SCALE.measure || [])[0] || FX.measure;
+const measureChars = (SCALE.measure || [])[0] || 80;
 const pageWidth = document.documentElement.clientWidth;
 for (const el of els) {
   if (!hasText(el) || preview(el)) continue;
@@ -153,4 +149,4 @@ for (const el of main.querySelectorAll("*")) {
 
 def faults_script() -> str:
     """The page fault rules of a page, after the shared element pass."""
-    return FAULTS_JS.replace("FAULTS_JSON", json.dumps(FAULT_LIMITS))
+    return FAULTS_JS
