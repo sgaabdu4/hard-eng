@@ -423,9 +423,14 @@ def flag_values(words: list[str]) -> list[str]:
 
 
 def inline_body(words: list[str]) -> bool:
-    """Whether a `gh` comment write sets its body in shell text, not from a file; the subcommand words right after `gh` choose the form."""
+    """Whether a `gh` comment write sets its body in shell text, not from a file; the subcommand words right after `gh`, past a repository flag, choose the form."""
     at = next((i for i, w in enumerate(words) if w.rsplit("/", 1)[-1] == "gh"), 0)
-    sub, words = words[at + 1 : at + 3], flag_values(words[at + 1 :])
+    rest = words[at + 1 :]
+    if rest[1:2] in (["-R"], ["--repo"]):
+        del rest[1:3]
+    elif rest[1:2] and rest[1].startswith("--repo="):
+        del rest[1]
+    sub, words = rest[:2], flag_values(rest)
     if sub[:1] == ["api"]:
         from itertools import pairwise
 
@@ -438,27 +443,32 @@ def inline_body(words: list[str]) -> bool:
     return "comment" in sub and any(w in ("--body", "-b") for w in words)
 
 
-def shared_refusal(command: str, bare: str, agy: bool) -> dict[str, object] | None:
-    """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell."""
-    kills = "pkill" in bare or "killall" in bare or "pgrep" in bare
-    stages = "git" in bare and ("add" in bare or "commit" in bare)
-    comments = "gh" in bare and "comment" in bare and ("body" in bare or " -b" in bare)
-    if not (kills or stages or comments):
-        return None
+def fed_kill(segments: list[list[str]]) -> bool:
+    """Whether `kill` takes its PIDs from `pgrep`: a substitution, which the shell reader puts right after the `kill`, or a pipe into `xargs kill`."""
+    from itertools import pairwise
+
+    return any(
+        lead_word(first) == "pgrep"
+        and lead_word(second) == "kill"
+        and second[0] == "xargs"
+        or lead_word(first) == "kill"
+        and "$" in first
+        and lead_word(second) == "pgrep"
+        for first, second in pairwise(segments)
+    )
+
+
+def shared_refusal(
+    command: str, agy: bool, kills: bool, stages: bool, comments: bool
+) -> dict[str, object] | None:
+    """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell; the caller names which ones the command may hold."""
     from merge_guard import command_segments
 
     try:
         segments = command_segments(command, fold=False)
     except ValueError:
         return None
-    leads = {lead_word(words) for words in segments}
-    substituted = "$(pgrep" in bare or "`pgrep" in bare
-    fed = "pgrep" in leads and any(
-        lead_word(words) == "kill"
-        and (words[0] == "xargs" or ("$" in words and substituted))
-        for words in segments
-    )
-    if kills and (leads & KILLERS or fed):
+    if kills and ({lead_word(w) for w in segments} & KILLERS or fed_kill(segments)):
         return deny(KILL_STEP, agy)
     if stages and any(lead_word(w) == "git" and blanket(w) for w in segments):
         return deny(STAGE_STEP, agy)
@@ -521,14 +531,16 @@ def decision(payload: object) -> dict[str, object] | None:
         return refusal
     if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):
         return refusal
-    shared = (
-        "pkill" in bare_lower
-        or "killall" in bare_lower
-        or "pgrep" in bare_lower
-        or "comment" in bare_lower
-        or ("git" in bare_lower and ("add" in bare_lower or "commit" in bare_lower))
+    kills = "pkill" in bare_lower or "killall" in bare_lower or "pgrep" in bare_lower
+    stages = "git" in bare_lower and ("add" in bare_lower or "commit" in bare_lower)
+    comments = (
+        "gh" in bare_lower
+        and "comment" in bare_lower
+        and ("body" in bare_lower or " -b" in bare_lower)
     )
-    if shared and (refusal := shared_refusal(command, bare_lower, agy)):
+    if (kills or stages or comments) and (
+        refusal := shared_refusal(command, agy, kills, stages, comments)
+    ):
         return refusal
     if skip_poll or ("sleep" not in command and "select(" not in command):
         return None
