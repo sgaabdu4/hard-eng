@@ -206,6 +206,22 @@ def test_a_pr_that_adds_one_plan_and_edits_another_names_the_added_plan(
     assert plan_in(root, base, head, two) == NAME
 
 
+def test_a_pr_that_archives_a_plan_and_rewrites_it_in_place_names_the_rewritten_plan(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root, old, base = repository(tmp_path, completed_plan)
+    archive = "features/archive/PLAN.md"
+    (root / archive).parent.mkdir(parents=True)
+    (root / archive).write_text(old)
+    (root / NAME).write_text(completed_plan)
+    head = commit(root, "archive the old plan and write the next one in its place")
+    files = files_of((archive, "added"), (NAME, "modified"))
+    assert plan_in(root, base, head, files) == NAME
+    (root / archive).write_text(old.replace("test_old", "test_kept"))
+    repointed = commit(root, "repoint a test of the archived plan")
+    assert plan_in(root, base, repointed, files) == NAME
+
+
 def _historical_ui_plans(completed_plan: str) -> tuple[str, str, str]:
     old_base = completed_plan.replace(
         ROW, f"- [x] Observe src/ screen helper → {OLD_REF}."
