@@ -938,22 +938,16 @@ def design_hits(
     root: Path, candidates: dict[str, list[tuple[int, str]]], texts: dict[str, str]
 ) -> list[str]:
     """The font and faint text findings of the added lines against DESIGN.md; a file that the token rules already read is not opened again."""
-    lined = {
-        name: lines
-        for name, lines in candidates.items()
-        if any(has_mark(text) for _, text in lines)
-    }
-    if not lined:
-        return []
+    from comments import UI_SUFFIXES
     from ui_rules import UNOWNED
-    from ui_tokens import TOKEN_READER_SUFFIXES
 
     marked = {
         name: {number for number, text in lines}
-        for name, lines in lined.items()
-        if name.endswith(TOKEN_READER_SUFFIXES)
+        for name, lines in candidates.items()
+        if name.endswith(UI_SUFFIXES[:-1])
         and not name.startswith(UNOWNED)
         and not is_test_path(PurePosixPath(name))
+        and any(has_mark(text) for _, text in lines)
     }
     design_file = root / "DESIGN.md"
     if not marked or not design_file.is_file():
