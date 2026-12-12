@@ -65,6 +65,7 @@ TREE = {
     ".hooks/ui_motion.py": "x = 1\n",
     ".hooks/ui_sprawl.py": "x = 1\n",
     ".hooks/ui_tokens.py": "x = 1\n",
+    ".hooks/ui_scale.py": "x = 1\n",
     ".hooks/tool_setup.py": "x = 1\n",
     "features/a/PLAN.md": "# A\n",
     "tests/test_app.py": "def test_a() -> None: ...\n",
@@ -373,7 +374,7 @@ def test_a_taking_hook_change_refuses_the_carried_capture(
         ".hooks/ui_alignment.py",
         ".hooks/ui_motion.py",
         ".hooks/ui_sprawl.py",
-        ".hooks/ui_tokens.py",
+        ".hooks/ui_scale.py",
         ".hooks/browser_engine.py",
     ],
 )
@@ -388,6 +389,14 @@ def test_a_change_to_the_shape_script_voids_a_capture(
 
 def test_a_bun_reach_change_keeps_the_carried_capture(tmp_path: Path) -> None:
     root, _ = captured_then(tmp_path, {".hooks/bun_reach.py": "x = 2\n"})
+    assert after_problem(root) is None
+
+
+def test_a_change_to_the_check_time_token_code_keeps_the_carried_capture(
+    tmp_path: Path,
+) -> None:
+    assert ".hooks/ui_tokens.py" not in capture_fresh.TAKING_FILES
+    root, _ = captured_then(tmp_path, {".hooks/ui_tokens.py": "x = 2\n"})
     assert after_problem(root) is None
 
 
