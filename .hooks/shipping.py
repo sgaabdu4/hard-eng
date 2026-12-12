@@ -880,7 +880,7 @@ def _ready_state(
 
         problem = bypass_problem(root, *identity, pull.head_sha)
         if problem is not None:
-            raise ShippingError(f"PR mergeability is not clean: {problem}")
+            raise ShippingError(f"PR mergeability is not clean: blocked: {problem}")
     elif pull.mergeable is not True or pull.mergeable_state != "clean":
         raise ShippingError(f"PR mergeability is not clean: {pull.mergeable_state}")
     return bypass
