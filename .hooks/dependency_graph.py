@@ -359,6 +359,34 @@ def shared_only(shared: Group, names: set[str]) -> Group:
     return {**shared, "checks": checks}
 
 
+def shared_for(
+    root: Path, groups: list[Group], names: set[str], base: str
+) -> list[Group]:
+    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check after each package's install gates, as a shared gate may run a package's tools."""
+    from debt import shared_names
+    from plans import is_documentation, is_plan_capture, plan_folders
+
+    folders = plan_folders(root)
+    if all(
+        is_documentation(Path(name))
+        or is_plan_capture(name, folders)
+        or is_workflow(name)
+        for name in shared_names(root, base, names)
+    ):
+        return [shared_only(groups[-1], names)]
+    print("No package reads this change; running the shared checks.")
+    installs: list[Group] = [
+        {**group, "checks": setup}
+        for group in groups[:-1]
+        if (
+            setup := [
+                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
+            ]
+        )
+    ]
+    return [*installs, groups[-1]]
+
+
 def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str]:
     """A file of another language than its group is also read by the nearest group above it of its own."""
     suffix = Path(name).suffix
