@@ -502,7 +502,10 @@ def sent_words(cwd: str | None, arguments: list[str]) -> set[str] | None:
             return None
         try:
             with open(path if path.startswith("/") else f"{cwd}/{path}") as sent:
-                words.update(WORD.findall(sent.read().lower()))
+                text = sent.read().lower()
+            if "\\u" in text:
+                return None
+            words.update(WORD.findall(text))
         except (OSError, UnicodeError):
             return None
     return words
@@ -535,7 +538,7 @@ def gh_problem(
         )
         opaque = hidden and any("graphql" in word.lower() for word in positionals[1:])
         if opaque or words_of(arguments) & API_WORDS:
-            return "a `gh api` call that merges, or that reads its query from a file, must go through ship."
+            return "a `gh api` call that merges, or that sends a file or query the guard cannot read, must go through ship."
     if positionals[:1] == ["alias"] and positionals[1:2] not in (["list"], ["delete"]):
         return "a `gh alias` change can hide a merge."
     return None
