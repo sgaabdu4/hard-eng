@@ -712,6 +712,60 @@ def test_planned_removal_with_a_reason_allows_only_the_named_test(
             validate_suppressions(root, "HEAD")
 
 
+RETIRED = (
+    "import 'package:flutter_test/flutter_test.dart';\n\n"
+    "void check(int v) {\n  expect(v, 1);\n}\n\n"
+    "void main() {\n"
+    "  testWidgets('clears \"sent\"', (t) async {\n    expect(a(), 1);\n  });\n"
+    "  testWidgets('${flag ? 'a' : 'b'} row', (t) async {\n    expect(b(), 1);\n  });\n"
+    "}\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("entry", "deleted", "passes"),
+    [
+        ("- Removed test file: `test/a_test.dart` :: the app left", True, True),
+        ("Removed test file: test/a_test.dart :: the app left", False, False),
+        ("Removed test file: test/b_test.dart :: the app left", True, False),
+        ("Removed test file: test/a_test.dart ::", True, False),
+    ],
+)
+def test_a_removed_test_file_line_covers_only_a_deleted_file(
+    tmp_path: Path, entry: str, deleted: bool, passes: bool
+) -> None:
+    root = switch_root(tmp_path, "test/a_test.dart", RETIRED)
+    if deleted:
+        (root / "test/a_test.dart").unlink()
+    else:
+        (root / "test/a_test.dart").write_text("void main() {}\n")
+    (root / "features/x").mkdir(parents=True)
+    (root / "features/x/PLAN.md").write_text(f"# Plan\n\n{entry}\n")
+    if passes:
+        validate_suppressions(root, "HEAD")
+    else:
+        with pytest.raises(ValueError, match=r"tests lose 3 assertion lines net"):
+            validate_suppressions(root, "HEAD")
+
+
+def test_a_named_removal_keeps_quote_marks_and_the_message_prints_the_name(
+    tmp_path: Path,
+) -> None:
+    root = switch_root(tmp_path, "test/a_test.dart", RETIRED)
+    kept = RETIRED.replace(
+        "  testWidgets('clears \"sent\"', (t) async {\n    expect(a(), 1);\n  });\n", ""
+    )
+    (root / "test/a_test.dart").write_text(kept)
+    with pytest.raises(ValueError, match=OFF) as error:
+        validate_suppressions(root, "HEAD")
+    assert 'test/a_test.dart :: clears "sent"' in str(error.value)
+    (root / "features/x").mkdir(parents=True)
+    (root / "features/x/PLAN.md").write_text(
+        'Removed test: test/a_test.dart :: `clears "sent"` :: the form left\n'
+    )
+    validate_suppressions(root, "HEAD")
+
+
 KEEP = "test('keeps a', () => {\n  expect(a()).toBe(1);\n});\n"
 
 

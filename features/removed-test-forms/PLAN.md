@@ -1,0 +1,71 @@
+# Removed test lines that a deleted test file cannot cover
+
+Status: Complete
+Hotfix: "You build a Hard Eng hotfix to main. A client's live fix PR into its main is blocked on it" — the coordinator's brief of 12 Dec 2026 for issue #1212
+
+## Outcome + scope
+
+A branch that deletes whole test files can record them in its plan, so HE-NO-SWITCH-OFF no longer counts their assertion lines as lost. A named `Removed test:` line keeps quote marks that belong to the test name, and the failure text prints each lost named test the way Hard Eng names it. Non-goals: parsing `${...}` nesting in Dart or JS test names (the file line covers deleted files), any other rule, PRs into installed projects.
+Journeys: N/A — Hard Eng has no app screens; the change is the changed-lines check and its text.
+
+## Sources + coverage
+
+Sources: issue #1212, read in full; the coordinator's brief of 12 Dec for #1212, read in full; the shared builder brief of 12 Dec, read in full
+Reviewer: `challenge --local`, one first round and one closing round on the delta
+Deliverables: None
+
+- Issue #1212 problem 1 and suggestion 2, a name that ends in a quote mark never matches: In scope — A `Removed test:` line strips one pair of wrapping backticks only, so `clears "sent"` matches the test of that name
+- Issue #1212 problem 2, a `${...}` name that holds a quote is cut: Out of scope — the coordinator's brief: do not parse `${...}` nesting; the file line covers deleted files
+- Issue #1212 problem 3 and suggestion 1, the top of a deleted test file has no name: In scope — `Removed test file: <path> :: <reason>` covers every removed block of that file, helpers included, only when the file is gone at the head
+- Issue #1212 suggestion 3, the failure text prints the computed name: In scope — The failure text lists `<path> :: <name>` for each lost named test and names the file form
+- Coordinator's brief, the testing reference names the file form: In scope — The `Removed test:` row of `.agents/skills/he/references/testing.md` names the file form, with no wider row
+- Coordinator's brief, real proof on a client branch that retires an app: In scope — Logic: on that branch the lost lines fall from 13 to 2 with the plan lines it holds
+
+## Repository context
+
+Owners: `.hooks/comments.py` (`REMOVAL`, `recorded_removals`, `lost_assertions`, `assertion_balance`, `whole_branch_balance`, the HE-NO-SWITCH-OFF text in `validate_suppressions`); `.agents/skills/he/references/testing.md` (Strength row).
+Same cause: `recorded_removals` is the only reader of `Removed test` lines; searched `.hooks` for `Removed test`, `REMOVAL`, `tests lose` and `removed at`; no other reader.
+Single source: the plan line forms → `comments.REMOVAL`; the test name → `comments.test_name`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+Hosts: the changed-lines check runs in every host and in CI; the failure text reaches Claude Code, Codex and Antigravity the same way.
+
+## Acceptance + steps
+
+- [x] Regression: `- Removed test file: <path> :: <reason>` for a deleted Dart test file, with a helper `expect` above the first test and a `${...}` test name, passes; the same line while the file still exists, a line for another path and a line with no reason still fail → `tests/test_comments.py::test_a_removed_test_file_line_covers_only_a_deleted_file`, fixed in `.hooks/comments.py`
+- [x] Regression: the failure text holds `test/a_test.dart :: clears "sent"`, and a `Removed test:` line with that name in backticks passes → `tests/test_comments.py::test_a_named_removal_keeps_quote_marks_and_the_message_prints_the_name`, fixed in `.hooks/comments.py`
+- [x] The existing backtick, wrong-name, wrong-file and no-reason rows keep their result → `tests/test_comments.py::test_planned_removal_with_a_reason_allows_only_the_named_test`
+- [x] Rule text: the Strength row of `.agents/skills/he/references/testing.md` names the file form → N/A — rule text; `tests/test_skill_links.py`, `tests/test_challenge_carry.py` and `biome ci` check it
+- [x] Logic: on a client branch that retires an app, the lost lines fall from 13 to 2 with the plan lines it holds; the 2 left are nameless blocks in files that still exist, and a file line for one of them does not cover it → N/A — read only, with a script in the task's scratch folder that loads this `comments.py`
+- [x] Logic: hook work reads "yes" on counts for every entry → N/A — measured with `hook_work.py --base origin/main`, recorded in Verification
+
+## Baseline + execution
+
+Result: Passed
+Evidence: on main's code the two new tests fail (2 failed, 10 passed); on the client branch main's code counts 13 lost lines against 12 gained
+Execution: one builder in this worktree: the failing tests, then the fix; review through `challenge`, one first round and one closing round on the delta.
+
+## Risks + recovery
+
+- A file line could hide lost assertions of a file that stays; the line covers a path only when that path is gone at the head. Recovery: revert the hotfix.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Passed
+Evidence: `tests/test_comments.py` and `tests/test_comments_push_range.py` 387 passed; ruff, ruff format and pyrefly clean on the changed files; Semgrep `performance.yaml` 0 findings on `.hooks/comments.py`
+E2E: N/A — changed-lines check text; the tests run the real check on real Git repositories.
+Real service: N/A — the check reads local files and calls no service.
+AI calls: N/A — no AI or paid-media call.
+Retro: the plan line forms had no test for a deleted file or a quote-ended name; both now have one
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
+Closes #1212
