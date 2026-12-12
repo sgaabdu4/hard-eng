@@ -424,9 +424,9 @@ def gitlab_checks(
         job: dict[str, JsonValue] = newest_run(candidates) if candidates else {}
         stopped = push_only and job.get("status") == "canceled"
         if not candidates or stopped:
-            from delivered_wait import MissingCheck
+            from delivered_wait import held
 
-            waiting = waiting or MissingCheck(name, runs, stopped=stopped)
+            waiting = held(waiting, name, runs, stopped)
             continue
         pending = _verify_job_result(job, name, valid_shas, policy["ci_seconds"])
         waiting = waiting or pending
