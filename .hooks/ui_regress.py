@@ -168,10 +168,17 @@ def old_finder(
     """Whether the base capture of a record's screen records each of its findings, so none of them is new and none blocks."""
 
     def old(record: Mapping[str, object]) -> bool:
+        from look_ends import clean_commits
         from ui_proof import _stem, browser_record_files, unrecorded
 
         base = point()
         items = browser_record_files(evidence) if base else []
+        held = clean_commits(root, base, [r for _, r in items]) if items else set()
+        items = [
+            (path, r)
+            for path, r in items
+            if r.get("commit") in held and r.get("commit") != record.get("commit")
+        ]
         found = base and _base_record(root, base, _stem(record), record, items)
         return bool(found) and not unrecorded(record, cast(dict[str, object], found))
 
