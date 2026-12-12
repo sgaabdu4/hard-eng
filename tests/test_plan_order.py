@@ -692,3 +692,41 @@ def test_a_fix_plan_written_before_the_regression_rule_is_not_judged(
     write(repository, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
     commit(repository, "install the Regression rule")
     order_problem(repository, base)
+
+
+def test_a_rust_test_in_the_fixed_file_may_land_before_the_fix(
+    repository: Path,
+) -> None:
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    base = commit(repository, "the crate")
+    row = "- [ ] Regression: tax → `src/lib.rs` → `src/lib.rs::test_tax`"
+    write(repository, PLAN, fix_plan(row))
+    commit(repository, "plan first")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_tax() {}\n}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n" + tests)
+    commit(repository, "failing test")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests)
+    commit(repository, "fix")
+    order_problem(repository, base)
+
+
+def test_the_rule_date_is_read_once_for_all_fix_plans(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_order
+
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan(""))
+    write(repository, "features/other/PLAN.md", fix_plan(""))
+    commit(repository, "two fix plans")
+    reads: list[Path] = []
+    real = plan_order._rule_date
+
+    def counted(root: Path) -> object:
+        reads.append(root)
+        return real(root)
+
+    monkeypatch.setattr(plan_order, "_rule_date", counted)
+    with pytest.raises(ValueError, match="features/other/PLAN.md"):
+        order_problem(repository, base)
+    assert len(reads) == 1
