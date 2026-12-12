@@ -623,3 +623,91 @@ def test_gitlab_delivered_fails_at_once_on_a_failed_job_of_the_merge_commit(
         _gitlab_delivered(repo, merged)
     assert str(refused.value) == "required check is not successful: hard-eng"
     assert clock.slept == []
+
+
+def test_delivered_stops_at_the_limit_while_it_walks_later_commits_with_no_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    fixture, fake, (first, *_rest, tip) = _world(
+        tmp_path, monkeypatch, None, None, None, {}
+    )
+
+    def slow(root: Path, *args: str) -> str:
+        if "/check-runs?" in args[-1]:
+            clock.now += 100
+        return fake(root, *args)
+
+    monkeypatch.setattr(shipping, "gh", slow)
+    with pytest.raises(
+        shipping.PendingCheck, match="time limit of 180 seconds"
+    ) as refused:
+        _verify(fixture)
+    assert first in str(refused.value)
+    assert tip not in str(refused.value)
+
+
+def test_delivered_checks_for_a_revert_once_for_the_later_commit_that_passed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    fixture, _fake, _ = _world(tmp_path, monkeypatch, None, None, None, {})
+    inner = delivered_wait._reverted
+    scans: list[str] = []
+
+    def counted(root: Path, merged: str, commit: str) -> bool:
+        scans.append(commit)
+        return inner(root, merged, commit)
+
+    monkeypatch.setattr(delivered_wait, "_reverted", counted)
+    assert _verify(fixture).merged_sha == fixture.head
+    assert len(scans) == 1
+
+
+def test_a_deploy_check_refuses_a_side_branch_commit_that_holds_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    answer, fixture, later = _deployed_world(tmp_path, monkeypatch)
+    root = fixture.root
+    side = _child(root, fixture.head, "side")
+    tree = _native(root, "rev-parse", f"{later}^{{tree}}")
+    tip = _native(root, "commit-tree", tree, "-p", later, "-p", side, "-m", "join")
+    patch_remote_tip(monkeypatch, tip)
+    _native(root, "update-ref", "refs/remotes/origin/main", tip)
+    answer.write_text(side)
+    with pytest.raises(shipping.ShippingError, match="did not prove revision: live"):
+        _verify(fixture)
+
+
+def _lint_first(monkeypatch: pytest.MonkeyPatch, check: str) -> None:
+    inner = shipping.load_policy
+
+    def two_checks(root: Path, required: bool = True) -> shipping.ShippingPolicy:
+        policy = cast(shipping.ShippingPolicy, inner(root, required))
+        return {**policy, "checks": ["lint", check]}
+
+    monkeypatch.setattr(shipping, "load_policy", two_checks)
+
+
+def test_delivered_fails_at_once_on_a_cancelled_check_after_a_missing_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    fixture, fake, _ = _world(tmp_path, monkeypatch, {})
+    fake.runs[fixture.head] = [_base_run(7, 11, conclusion="failure")]
+    fake.checks[fixture.head] = [_build(fixture.head, 11, conclusion="cancelled")]
+    _lint_first(monkeypatch, "build")
+    with pytest.raises(shipping.ShippingError) as refused:
+        _verify(fixture)
+    assert str(refused.value) == "required check is not successful: build"
+    assert clock.slept == []
+
+
+def test_gitlab_delivered_fails_at_once_on_a_cancelled_job_after_a_missing_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    repo, merged, _later = _gitlab_world(
+        tmp_path, monkeypatch, [(601, "failed")], {601: ["canceled"]}
+    )
+    _lint_first(monkeypatch, "hard-eng")
+    with pytest.raises(shipping.ShippingError) as refused:
+        _gitlab_delivered(repo, merged)
+    assert str(refused.value) == "required check is not successful: hard-eng"
+    assert clock.slept == []
