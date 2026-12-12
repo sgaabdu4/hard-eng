@@ -76,3 +76,18 @@ def test_a_reason_over_several_lines_and_a_colored_excerpt_reach_the_summary() -
         "tsc:\n  FAIL tsc: tsc -b failed:\n  src/a.ts(1,1): error TS2322: bad;" in shown
     )
     assert "format:\n  a.ts format bad\n" in shown
+
+
+def test_a_debt_refusal_after_a_failed_exit_keeps_its_adopt_line() -> None:
+    log = (
+        "OUTPUT ./lint\nlint bad\n"
+        "FAIL lint (exit 1; elapsed 1.0s; limit 600s per command) @ .\n"
+        "OUTPUT ./types\ntypes error\n"
+        "FAIL types (exit 1; elapsed 2.0s; limit 600s per command) @ .\n"
+        "FAIL types @ .: 2 recorded lines are fixed; run `adopt`\n"
+    )
+    shown = failed_gates.failure_summary(log)
+    assert (
+        "types:\n  FAIL types @ .: 2 recorded lines are fixed; run `adopt`\n"
+        "  types error\n"
+    ) in shown
