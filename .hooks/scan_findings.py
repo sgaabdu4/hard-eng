@@ -46,6 +46,11 @@ def read_error(path: Path, directory: Path) -> str:
     return ""
 
 
+def no_finding_reason(path: Path, directory: Path, stdout: bool) -> str:
+    """Why a failed scan printed no finding: where its stdout report went, or why its report could not be read."""
+    return tool_error(path, directory) if stdout else read_error(path, directory)
+
+
 def semgrep_findings(path: Path) -> list[str]:
     try:
         return [

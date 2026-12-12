@@ -42,11 +42,10 @@ from scan_findings import (
     deno_audit_findings,
     import_linter_findings,
     jscpd_findings,
+    no_finding_reason,
     performance_budget_findings,
     performance_xcode_findings,
-    read_error,
     semgrep_findings,
-    tool_error,
     trivy_findings,
     validate_semgrep_log,
 )
@@ -802,9 +801,8 @@ def scanner_result(
             print(
                 f"{gate['name']}: Add a [build-system] table to pyproject.toml and run `uv sync`."
             )
-        if not lines and gate.get("report", {}).get("stdout") is True:
-            print(f"{gate['name']}: {tool_error(path, directory)}")
-        elif not lines and (problem := read_error(path, directory)):
+        stdout = gate.get("report", {}).get("stdout") is True
+        if not lines and (problem := no_finding_reason(path, directory, stdout)):
             print(f"{gate['name']}: {problem}")
     return False
 
