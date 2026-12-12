@@ -120,7 +120,7 @@ def attachment_urls(
     urls = before + after
     if not before or len(before) != len(after) or len(set(urls)) != len(urls):
         upload_hint = (
-            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads -F file=@<path>` "
+            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
             "and place the returned `/uploads/...` links under `Before:`/`After:` with "
             "`glab mr update <iid> --description-file <body.md>` (`glab mr update --attach` appends unlabelled links at the end) "
             if gitlab_host is not None
@@ -156,6 +156,7 @@ def later_base_commits(
     root: Path, merged: str, base_ref: str, head: str, digests: set[str]
 ) -> tuple[list[str], list[str]]:
     """The commits of the capture and look records of the After images (by digest) that delivered also judges."""
+    from delivered_wait import later_base_problem
     from look_records import on_branch, record_heads
     from ui_proof import browser_record_files
     from update import COMMIT_ID
@@ -174,14 +175,8 @@ def later_base_commits(
     ):
         if commit in (merged, head) or on_branch(root, commit, merged):
             continue
-        if not on_branch(root, merged, commit):
-            refused.append(
-                f"The capture at {commit[:12]} is not judged: it is not a commit that holds the merge commit ({merged[:12]})."
-            )
-        elif not on_branch(root, commit, f"refs/remotes/origin/{base_ref}"):
-            refused.append(
-                f"The capture at {commit[:12]} is not judged: it is not on the remote base branch ({base_ref})."
-            )
+        if problem := later_base_problem(root, merged, commit, base_ref):
+            refused.append(f"The capture at {commit[:12]} is not judged: {problem}.")
         else:
             judged.append(commit)
     return judged, refused

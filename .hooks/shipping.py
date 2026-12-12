@@ -7,8 +7,7 @@ import math
 import os
 import re
 import subprocess
-import time
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -66,6 +65,10 @@ class ShippingError(ValueError):
 class PendingCheck(ShippingError):
     """A required check has not concluded yet; it has not failed."""
 
+    def __init__(self, message: str, check: str) -> None:
+        super().__init__(message)
+        self.check = check
+
 
 class NotOpen(ShippingError):
     """The ready proof refused a request that is not open; it keeps the request it read."""
@@ -79,8 +82,6 @@ def require_open(pull: _PullRequest, noun: str) -> None:
     if pull.state != "open" or pull.draft:
         raise NotOpen(noun, pull)
 
-
-CHECK_POLL_SECONDS = 15
 
 _CONFIG_KEYS = {
     "base",
@@ -106,7 +107,6 @@ _PR_URL = re.compile(
 )
 _GH_TIMEOUT = 30.0
 _GIT_TIMEOUT = 30.0
-_DELIVERY_TIMEOUT = 120.0
 FETCH_TIMEOUT = 120.0
 _THREADS_QUERY = (
     "query($owner:String!,$name:String!,$number:Int!){"
@@ -579,19 +579,23 @@ def _pending(
         from ci_usage import queue_note
 
         note = queue_note(root, repository, run, budget)
-    return PendingCheck(f"required check has not completed: {run['name']}{note}")
+    name = str(run["name"])
+    return PendingCheck(f"required check has not completed: {name}{note}", name)
 
 
-def _push_suites(root: Path, repository: str, revision: str, base: str) -> set[int]:
+def _push_runs(
+    root: Path, repository: str, revision: str, base: str
+) -> list[dict[str, JsonValue]]:
     endpoint = (
         f"repos/{repository}/actions/runs?head_sha={revision}&event=push&per_page=100"
     )
     runs = _api_items(root, endpoint, "workflow_runs", "push runs query")
-    return {
-        run["check_suite_id"]
-        for run in runs
-        if isinstance(run.get("check_suite_id"), int) and run.get("head_branch") == base
-    }
+    return [run for run in runs if run.get("head_branch") == base]
+
+
+def _run_state(run: dict[str, JsonValue]) -> tuple[str, bool, bool]:
+    label = f"'{run.get('name')}' run {run.get('id')}"
+    return label, run.get("status") == "completed", run.get("conclusion") == "cancelled"
 
 
 def _from_push(
@@ -636,13 +640,22 @@ def _checks(
         ):
             by_name[name].append(item)
     base = branch or policy["base"]
-    suites = _push_suites(root, repository, revision, base) if push_only else set()
+    runs = _push_runs(root, repository, revision, base) if push_only else []
+    suites = {
+        suite for run in runs if isinstance(suite := run.get("check_suite_id"), int)
+    }
     waiting: PendingCheck | None = None
     for name, candidates in by_name.items():
-        if not candidates:
-            waiting = waiting or PendingCheck(f"required check missing: {name}")
+        run: dict[str, JsonValue] = (
+            newest_run(_from_push(candidates, suites)) if candidates else {}
+        )
+        stopped = push_only and run.get("conclusion") == "cancelled"
+        if not candidates or stopped:
+            from delivered_wait import held
+
+            states = [_run_state(found) for found in runs]
+            waiting = held(waiting, name, states, stopped)
             continue
-        run = newest_run(_from_push(candidates, suites))
         if run.get("truncated") is True or (
             isinstance(run.get("output"), dict)
             and run["output"].get("truncated") is True
@@ -673,22 +686,6 @@ def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None
         raise ShippingError(f"required check is outside the CI budget: {name}")
 
 
-def wait_for_delivered_checks(limit: float, check: Callable[[], None]) -> None:
-    """Poll delivered base-branch checks until they pass or ci_seconds expires."""
-    deadline = time.monotonic() + limit
-    while True:
-        try:
-            return check()
-        except PendingCheck as pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise PendingCheck(
-                    f"{pending}; the time limit of {limit:g} seconds "
-                    "(shipping ci_seconds) ended first"
-                ) from pending
-        time.sleep(min(CHECK_POLL_SECONDS, remaining))
-
-
 def _stage_checks(
     root: Path,
     repository: str,
@@ -696,14 +693,21 @@ def _stage_checks(
     policy: ShippingPolicy,
     stage: str,
     branch: str,
+    remote: str,
 ) -> None:
     """Ready judges the PR head at once; delivered waits while a base check is not done."""
     if stage != "delivered":
         return _checks(root, repository, revision, policy, True)
+    from delivered_wait import wait_for_delivered_checks
+
     wait_for_delivered_checks(
+        root,
         policy["ci_seconds"],
-        lambda: _checks(
-            root, repository, revision, policy, True, push_only=True, branch=branch
+        revision,
+        branch,
+        remote,
+        lambda commit: _checks(
+            root, repository, commit, policy, True, push_only=True, branch=branch
         ),
     )
 
@@ -780,10 +784,16 @@ def _remote_sha(root: Path, base: str, remote_url: str) -> str:
     return _sha(rows[0][0], "current remote base")
 
 
+def _fetch_remote_base(root: Path, base: str, remote_url: str) -> str:
+    ref = f"refs/remotes/origin/{base}"
+    spec = f"refs/heads/{base}:{ref}"
+    git(root, "fetch", "--no-tags", remote_url, spec, timeout=FETCH_TIMEOUT)
+    return ref
+
+
 def _remote_base(root: Path, base: str, remote_url: str) -> str:
     expected = _remote_sha(root, base, remote_url)
-    ref = f"refs/heads/{base}:refs/remotes/origin/{base}"
-    git(root, "fetch", "--no-tags", remote_url, ref, timeout=FETCH_TIMEOUT)
+    _fetch_remote_base(root, base, remote_url)
     current = _remote_sha(root, base, remote_url)
     if current != expected:
         raise ShippingError("remote base changed during verification")
@@ -880,29 +890,10 @@ def _ready_state(
 
         problem = bypass_problem(root, *identity, pull.head_sha)
         if problem is not None:
-            raise ShippingError(f"PR mergeability is not clean: {problem}")
+            raise ShippingError(f"PR mergeability is not clean: blocked: {problem}")
     elif pull.mergeable is not True or pull.mergeable_state != "clean":
-        raise ShippingError("PR mergeability is not clean")
+        raise ShippingError(f"PR mergeability is not clean: {pull.mergeable_state}")
     return bypass
-
-
-def _delivery(root: Path, policy: ShippingPolicy, revision: str, pr_url: str) -> None:
-    for item in policy["delivery"]:
-        env = os.environ.copy()
-        env.update({"HE_SHIP_REVISION": revision, "HE_SHIP_PR_URL": pr_url})
-        command = item["command"]
-        try:
-            stdout = _run(root, command[0], tuple(command[1:]), _DELIVERY_TIMEOUT, env)
-        except ShippingError as error:
-            raise ShippingError(
-                f"delivery check failed: {item['name']}: {error}"
-            ) from error
-        value = _json(stdout, f"delivery check {item['name']}")
-        data = _object(value, f"delivery check {item['name']}")
-        if data.get("status") != "passed" or data.get("revision") != revision:
-            raise ShippingError(
-                f"delivery check did not prove revision: {item['name']}"
-            )
 
 
 def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
@@ -935,7 +926,7 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         raise ShippingError("PR URL repository does not match origin")
     _clean(resolved_root)
     resolved_plan, target = plan_scope(
-        resolved_root, plan, policy, (owner, name, number)
+        resolved_root, plan, policy, (owner, name, number), stage == "ready"
     )
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
@@ -973,9 +964,12 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
             repository,
             revision,
             merged_sha,
+            origin_url,
         )
         if stage == "delivered" and target == "Deploy":
-            _delivery(resolved_root, policy, revision, url)
+            from delivered_wait import delivery
+
+            delivery(resolved_root, policy, revision, url, pull.base_ref, origin_url)
         current = _pull(resolved_root, owner, name, number)
         if current != pull:
             raise ShippingError("PR changed during shipping verification")

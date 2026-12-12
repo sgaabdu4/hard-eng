@@ -860,7 +860,10 @@ def run(
     worktree: str | None,
     merge_method: str | None,
 ) -> int:
+    from forge import pr_address
+
     require_stage_options(stage, worktree, merge_method)
+    pr_url = pr_address(coordinator, pr_url)
     target = Path(worktree).resolve() if worktree else coordinator.resolve()
     if common_directory(coordinator) != common_directory(target):
         raise ValueError("Shipping target belongs to a different repository")
@@ -880,7 +883,7 @@ def run(
         from update_runner import start_tidy
 
         try:
-            shipment = merge(target, plan_path, shipment, shipment.method)
+            shipment = merge(target, shipment.plan, shipment, shipment.method)
         finally:
             start_tidy(target)
     if stage == "cleanup":

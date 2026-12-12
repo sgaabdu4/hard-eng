@@ -152,7 +152,9 @@ def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
         raise ShippingError("shipping plan must be inside the repository")
     if not resolved_plan.is_file():
         raise ShippingError(
-            "shipping plan not found in this checkout; check out the PR's head branch"
+            "shipping plan not found in this checkout; before the merge, check out "
+            "the PR's head branch; after it, pull the base branch, which then holds "
+            "the plan"
         )
     try:
         from plans import plan_sections, validate_plan
@@ -197,7 +199,7 @@ def plan_target_problem(root: Path, verification: str) -> str | None:
 
 
 def delivery_scope(
-    root: Path, plan: Path | None, delivery: list[Delivery]
+    root: Path, plan: Path | None, delivery: list[Delivery], infer: bool
 ) -> tuple[Path | None, str]:
     if plan is not None:
         return plan_target(root, plan)
@@ -205,8 +207,27 @@ def delivery_scope(
 
     small, reason = size_verdict(root)
     if not small:
-        raise ShippingError(f"a big change needs a plan: {reason}")
+        found = branch_plans(root) if infer else []
+        if len(found) == 1:
+            return plan_target(root, found[0])
+        raise ShippingError(
+            f"a big change needs a plan: {reason}; pass --plan <the branch's PLAN.md>"
+        )
     return None, "Deploy" if delivery else "Merge"
+
+
+def branch_plans(root: Path) -> list[Path]:
+    """The plans that the branch adds or changes since it left the base branch."""
+    from plans import default_branch_point, is_plan_path
+    from shipping import git
+
+    point = default_branch_point(root)
+    if point is None:
+        return []
+    names = git(
+        root, "diff", "--name-only", "--no-renames", "--diff-filter=AM", point, "HEAD"
+    )
+    return [root / name for name in names.splitlines() if is_plan_path(Path(name))]
 
 
 def plan_scope(
@@ -214,12 +235,13 @@ def plan_scope(
     plan: Path | None,
     policy: ShippingPolicy,
     identity: tuple[str, str, int],
+    infer: bool,
 ) -> tuple[Path | None, str]:
-    """The plan and delivery target; a release, hotfix or join needs no plan even when the branch is big."""
+    """The plan and delivery target; with infer, the branch's one plan when none is passed; a release, hotfix or join needs no plan even when the branch is big."""
     from ship_record import route
 
     try:
-        return delivery_scope(root, plan, policy["delivery"])
+        return delivery_scope(root, plan, policy["delivery"], infer)
     except ShippingError:
         found = route(root, _pull(root, *identity), policy["base"])
         if plan is not None or found not in ("release", "join"):
@@ -347,6 +369,7 @@ def verify_stage_files_and_checks(
     repository: str,
     revision: str,
     merged_sha: str | None,
+    remote: str,
 ) -> None:
     """Verify delivered files and UI evidence before reading required CI checks; a release shows no screens, because each came in through a PR into the base that showed them."""
     from ship_record import route
@@ -358,4 +381,4 @@ def verify_stage_files_and_checks(
     files = delivered_files(root, pull, identity, policy, plan, stage)
     if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":
         _ui_evidence(root, pull, files, policy, plan, merged_sha)
-    _stage_checks(root, repository, revision, policy, stage, pull.base_ref)
+    _stage_checks(root, repository, revision, policy, stage, pull.base_ref, remote)

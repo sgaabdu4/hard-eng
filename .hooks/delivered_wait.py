@@ -1,0 +1,264 @@
+"""The delivered stage's proof that a merge reached the base branch: its checks and its deploy, for GitHub and GitLab."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+import shipping
+from gate_config import JsonValue
+from shipping import (
+    _SHA,
+    PendingCheck,
+    ShippingError,
+    ShippingPolicy,
+    _json,
+    _object,
+    _run,
+    git,
+)
+
+CHECK_POLL_SECONDS = 15
+_DELIVERY_TIMEOUT = 120.0
+
+
+class MissingCheck(PendingCheck):
+    """A required check with no run, or (`stopped`) a cancelled one; `cancelled` names a cancelled base run once all have ended."""
+
+    def __init__(
+        self,
+        check: str,
+        runs: Sequence[tuple[str, bool, bool]],
+        *,
+        stopped: bool = False,
+    ) -> None:
+        found = "was cancelled" if stopped else "missing"
+        super().__init__(f"required check {found}: {check}", check)
+        self.stopped = stopped
+        self.ended = bool(runs) and all(done for _, done, _ in runs)
+        cut = [label for label, _, cancelled in runs if cancelled]
+        self.runs, self.cancelled = len(runs), cut[0] if self.ended and cut else ""
+
+    @property
+    def unsuperseded(self) -> bool:
+        return self.stopped and not self.cancelled and (self.ended or not self.runs)
+
+
+def held(
+    waiting: PendingCheck | None,
+    check: str,
+    runs: Sequence[tuple[str, bool, bool]],
+    stopped: bool,
+) -> PendingCheck:
+    missing = MissingCheck(check, runs, stopped=stopped)
+    if missing.unsuperseded:
+        raise missing
+    return waiting or missing
+
+
+def later_base_problem(root: Path, merged: str, commit: str, base: str) -> str:
+    from look_records import on_branch
+
+    if not on_branch(root, merged, commit):
+        return f"it is not a commit that holds the merge commit ({merged[:12]})"
+    line = git(
+        root, "rev-list", "--first-parent", f"{merged}..refs/remotes/origin/{base}"
+    )
+    if commit not in line.split():
+        return f"it is not on the remote base branch ({base})"
+    if _reverted(root, merged, commit):
+        return f"a later commit reverts the merge commit ({merged[:12]})"
+    return ""
+
+
+def _reverted(root: Path, merged: str, commit: str) -> bool:
+    span = f"{merged}..{commit}"
+    named = re.compile(rf"\breverts? commit {merged}\b", re.IGNORECASE)
+    if named.search(git(root, "log", "--format=%B", span)):
+        return True
+    undo = _patch_ids(root, "diff", merged, f"{merged}^")
+    return bool(undo & _patch_ids(root, "log", "-p", span))
+
+
+def _patch_ids(root: Path, command: str, *args: str) -> set[str]:
+    try:
+        shown = subprocess.run(
+            ["git", command, "--no-color", "--no-ext-diff", *args],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            timeout=60,
+        ).stdout
+        ids = subprocess.run(
+            ["git", "patch-id", "--stable"],
+            cwd=root,
+            input=shown,
+            capture_output=True,
+            check=True,
+            timeout=60,
+        ).stdout
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise ShippingError(
+            "could not read the commits after the merge commit"
+        ) from error
+    return {line.split()[0] for line in ids.decode().splitlines() if line.strip()}
+
+
+def delivery(
+    root: Path,
+    policy: ShippingPolicy,
+    revision: str,
+    pr_url: str,
+    base: str,
+    remote: str,
+) -> None:
+    for item in policy["delivery"]:
+        env = os.environ.copy()
+        env.update({"HE_SHIP_REVISION": revision, "HE_SHIP_PR_URL": pr_url})
+        command = item["command"]
+        try:
+            stdout = _run(root, command[0], tuple(command[1:]), _DELIVERY_TIMEOUT, env)
+        except ShippingError as error:
+            raise ShippingError(
+                f"delivery check failed: {item['name']}: {error}"
+            ) from error
+        value = _json(stdout, f"delivery check {item['name']}")
+        data = _object(value, f"delivery check {item['name']}")
+        observed = data.get("revision")
+        if data.get("status") != "passed" or not (
+            observed == revision
+            or _deployed_later(root, item["name"], revision, base, remote, observed)
+        ):
+            raise ShippingError(
+                f"delivery check did not prove revision: {item['name']}"
+            )
+
+
+def _deployed_later(
+    root: Path, name: str, merged: str, base: str, remote: str, observed: JsonValue
+) -> bool:
+    if not isinstance(observed, str) or not _SHA.match(observed):
+        return False
+    shipping._fetch_remote_base(root, base, remote)
+    if later_base_problem(root, merged, observed, base):
+        return False
+    print(
+        f"Hard Eng: delivery check {name} found later {base} commit {observed[:12]}, "
+        f"which contains merge commit {merged[:12]}.",
+        flush=True,
+    )
+    return True
+
+
+def _later(root: Path, commit: str, base: str, remote: str) -> list[str]:
+    span = f"{commit}..{shipping._fetch_remote_base(root, base, remote)}"
+    return git(
+        root, "rev-list", "--first-parent", "--ancestry-path", "--reverse", span
+    ).split()
+
+
+def _failed(error: ShippingError, commit: str, merged: str, base: str) -> ShippingError:
+    if isinstance(error, MissingCheck):
+        error = ShippingError(f"required check is not successful: {error.check}")
+    if commit == merged:
+        return error
+    return ShippingError(
+        f"{error} on later {base} commit {commit}, which contains merge commit {merged}"
+    )
+
+
+def _judge(
+    root: Path, check: Callable[[str], None], commit: str, merged: str, base: str
+) -> None:
+    try:
+        check(commit)
+    except MissingCheck as missing:
+        if not missing.unsuperseded:
+            raise
+        raise _failed(missing, commit, merged, base) from missing
+    except PendingCheck:
+        raise
+    except ShippingError as error:
+        if commit == merged:
+            raise
+        raise _failed(error, commit, merged, base) from error
+    if commit != merged:
+        if problem := later_base_problem(root, merged, commit, base):
+            raise ShippingError(
+                f"later {base} commit {commit} cannot prove merge commit "
+                f"{merged}: {problem}"
+            )
+        print(
+            f"Hard Eng: required checks passed on later {base} commit {commit[:12]}, "
+            f"which contains merge commit {merged[:12]}.",
+            flush=True,
+        )
+
+
+def _state(pending: PendingCheck, base: str) -> str:
+    if not isinstance(pending, MissingCheck):
+        return "not completed"
+    if pending.cancelled:
+        return f"{pending.cancelled} was cancelled and no later {base} commit has a run yet"
+    if pending.stopped:
+        return "it was cancelled and a base run is not done yet"
+    if pending.ended:
+        return "its base runs ended without it"
+    return "its base run is still running" if pending.runs else "no run yet"
+
+
+def wait_for_delivered_checks(
+    root: Path,
+    limit: float,
+    merged: str,
+    base: str,
+    remote: str,
+    check: Callable[[str], None],
+) -> None:
+    """Poll base-branch checks until they pass or ci_seconds ends; a cancelled base run moves on to later base commits."""
+    deadline = time.monotonic() + limit
+    commit, ahead, said = merged, list[str](), ("", "", "")
+    while True:
+        try:
+            return _judge(root, check, commit, merged, base)
+        except MissingCheck as missing:
+            pending = missing
+            if missing.cancelled:
+                ahead = _later(root, commit, base, remote)
+            if missing.cancelled and ahead:
+                print(
+                    f"Hard Eng: {missing.cancelled} on {base} commit {commit[:12]} was "
+                    f"cancelled, so required check {missing.check} has no result there; "
+                    f"judging the later {base} commits that contain it.",
+                    flush=True,
+                )
+            if (
+                ahead
+                and (missing.cancelled or not missing.runs)
+                and time.monotonic() < deadline
+            ):
+                commit = ahead.pop(0)
+                continue
+        except PendingCheck as error:
+            pending = error
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PendingCheck(
+                f"{pending}; the time limit of {limit:g} seconds (shipping ci_seconds) "
+                f"ended first on {base} commit {commit}",
+                pending.check,
+            ) from pending
+        reason = (pending.check, commit, _state(pending, base))
+        if reason != said:
+            said = reason
+            print(
+                f"Hard Eng: waiting for required check {pending.check} on {base} commit "
+                f"{commit[:12]}: {reason[2]}; {remaining:.0f} s left of the {limit:g} s "
+                "limit (shipping ci_seconds).",
+                flush=True,
+            )
+        time.sleep(min(CHECK_POLL_SECONDS, remaining))

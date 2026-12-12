@@ -17,6 +17,7 @@ from update_runner import (
     UPDATE_BRANCH,
     UPDATE_COMMAND,
     UPDATE_REF,
+    UPDATE_SUBJECT,
     branch_current,
     candidate_worktree,
     fetch_base,
@@ -364,6 +365,35 @@ def refusal(commits: list[tuple[str, str]]) -> str:
     )
 
 
+def revision_follows(revision: str, reference: str) -> bool:
+    """Whether upstream's history puts revision after reference."""
+    import tempfile
+
+    from update import REPOSITORY
+
+    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--bare",
+                "--filter=blob:none",
+                REPOSITORY,
+                temporary,
+            ],
+            check=True,
+            timeout=120,
+        )
+        ordered = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", reference, revision],
+            cwd=temporary,
+            check=False,
+            timeout=30,
+        )
+    return revision != reference and ordered.returncode == 0
+
+
 def generated(subject: str, files: list[str]) -> bool:
     """A commit that the update writes: the one that moves the release marker, or the repair."""
     return SOURCE_FILE in files or subject == REPAIR_SUBJECT
@@ -385,6 +415,23 @@ def branch_commits(
         f"{tip}...{branch}",
     )
     return generated_commits(listing or [])
+
+
+def project_setup_edit(root: Path, base: str, names: set[str]) -> bool:
+    """Whether a commit since base that no update wrote changes a file that setup writes and the release does not install, so the change mixes project work with the update; no scan runs when a file setup never writes already makes it mixed, which the update proof finds by path."""
+    from local_edits import setup_may_write
+    from update import maybe_installed
+
+    rest = {name for name in names if not maybe_installed(name)}
+    if not rest or not all(map(setup_may_write, rest)):
+        return False
+    listing = ["log", "--format=%x01%H%x1f%s", "--name-only", f"{base}..HEAD"]
+    return any(
+        not subject.startswith(UPDATE_SUBJECT)
+        and subject != REPAIR_SUBJECT
+        and bool(rest & set(files))
+        for _, subject, files in generated_commits(git_lines(root, *listing) or [])
+    )
 
 
 def newest_generated(commits: list[tuple[str, str, list[str]]]) -> int:
@@ -553,8 +600,6 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     if strays:
         print(refusal(strays))
         return None
-    from update import revision_follows
-
     theirs = revision_at(root, remote)
     ours = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
     if theirs and ours and revision_follows(theirs, ours):
@@ -826,7 +871,7 @@ def publish(root: Path, merge: bool = True) -> int:
         pushed_ok, stopped = push_lines(root, expected)
         if not pushed_ok:
             return failed_push(root, stopped)
-    title = REPAIR_TITLE if repair else f"Update Hard Eng to {revision[:12]}"
+    title = REPAIR_TITLE if repair else f"{UPDATE_SUBJECT}{revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
 
 

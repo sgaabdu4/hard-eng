@@ -227,31 +227,6 @@ def shared_sources(revision: str, previous: str) -> tuple[Path, Path]:
     return source_trees.shared(REPOSITORY, revision, previous, fetch_sources)
 
 
-def revision_follows(revision: str, reference: str) -> bool:
-    """Whether upstream's history puts revision after reference."""
-    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
-        subprocess.run(
-            [
-                "git",
-                "clone",
-                "--quiet",
-                "--bare",
-                "--filter=blob:none",
-                REPOSITORY,
-                temporary,
-            ],
-            check=True,
-            timeout=120,
-        )
-        ordered = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", reference, revision],
-            cwd=temporary,
-            check=False,
-            timeout=30,
-        )
-    return revision != reference and ordered.returncode == 0
-
-
 def scaffold_files(source: Path) -> set[str]:
     skills = list((source / ".agents/skills").iterdir())
     if any(skill.is_symlink() and not skill.is_dir() for skill in skills):
@@ -933,7 +908,11 @@ def check_scaffold_update(
     found = update_in_diff(root, base)
     if found is None or (not rules_proven and found[2] & RULE_FILES):
         return False
+    from update_pr import project_setup_edit
+
     names = found[2] - {DEBT_FILE}
+    if project_setup_edit(root, base, names):
+        return False
     if update_wrote(root, base, names, found[:2], whole=True) != names:
         return False
     if sources:

@@ -8,6 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import delivered_wait
 import pytest
 import shipping
 from conftest import plan_document
@@ -688,8 +689,9 @@ def test_ready_rejects_changed_pr_head_during_final_recheck(
     ],
 )
 def test_a_delivery_check_must_report_passed_for_the_new_revision(
-    tmp_path: Path, answer: dict[str, str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: dict[str, str]
 ) -> None:
+    patch_remote_tip(monkeypatch, "1" * 40)
     code = "import sys; print(sys.argv[1])"
     command = [sys.executable, "-c", code, json.dumps(answer)]
     _delivery_refusal(tmp_path, command, "did not prove revision: live")
@@ -702,13 +704,20 @@ def _delivery_refusal(tmp_path: Path, command: list[str], match: str) -> None:
     policy = shipping.load_policy(fixture.root, required=True)
     assert policy is not None
     with pytest.raises(shipping.ShippingError, match=match):
-        shipping._delivery(fixture.root, policy, "1" * 40, _PR_URL)
+        delivered_wait.delivery(
+            fixture.root,
+            policy,
+            "1" * 40,
+            _PR_URL,
+            "main",
+            "https://example.invalid/r.git",
+        )
 
 
 def test_a_delivery_check_that_runs_too_long_says_it_timed_out_and_after_how_many_seconds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(shipping, "_DELIVERY_TIMEOUT", 0.5)
+    monkeypatch.setattr(delivered_wait, "_DELIVERY_TIMEOUT", 0.5)
     command = [sys.executable, "-c", "import time; time.sleep(30)"]
     _delivery_refusal(tmp_path, command, r"live: .*timed out after 0\.5 seconds")
 
@@ -731,11 +740,8 @@ def test_delivered_deploy_rejects_old_live_revision_then_passes(
 ) -> None:
     deployed = tmp_path / "live-revision"
     code = (
-        "import json, os, sys; actual=open("
-        + repr(str(deployed))
-        + ").read().strip(); "
-        "expected=os.environ['HE_SHIP_REVISION']; "
-        "sys.exit(1) if actual != expected else print(json.dumps({'status':'passed','revision':expected}))"
+        "import json; actual=open(" + repr(str(deployed)) + ").read().strip(); "
+        "print(json.dumps({'status':'passed','revision':actual}))"
     )
     fixture = _fixture(
         tmp_path,
@@ -776,7 +782,7 @@ def test_delivered_deploy_rejects_old_live_revision_then_passes(
         return real_git(root, *args, **limits)
 
     monkeypatch.setattr(shipping, "git", controlled_git)
-    with pytest.raises(shipping.ShippingError, match="delivery check failed"):
+    with pytest.raises(shipping.ShippingError, match="did not prove revision: live"):
         shipping.verify(
             fixture.root,
             fixture.plan,

@@ -1,6 +1,7 @@
 """Refuse a merge that skips ship: a `gh` command that merges, or that the guard cannot read, passes only as one plain `gh pr merge` with a passed ship record, or as the exact typed merge of a ready PR in a repo with no Hard Eng."""
 
 import json
+import os
 import re
 import shlex
 from itertools import chain, pairwise
@@ -489,7 +490,62 @@ def field_values(arguments: list[str]) -> list[str]:
     return values
 
 
-def gh_problem(arguments: list[str], later: list[str]) -> str | None:
+def sent_paths(arguments: list[str]) -> list[str]:
+    paths = [value for flag, value in pairwise(arguments) if flag == "--input"]
+    paths += [
+        word.partition("=")[2] for word in arguments if word.startswith("--input=")
+    ]
+    return paths + [word.partition("=@")[2] for word in arguments if "=@" in word]
+
+
+def named_words(arguments: list[str]) -> list[str]:
+    """The arguments without the paths of the files they send, whose text the guard reads instead."""
+    return [
+        "" if flag == "--input" else word.partition("=@")[0]
+        for flag, word in pairwise(["", *arguments])
+        if not word.startswith("--input=")
+    ]
+
+
+def sent_words(source: tuple[str, str] | None, arguments: list[str]) -> set[str] | None:
+    """The words of the local regular files an API call sends, read under the names in the unfolded command; None for stdin, a device, a file that cannot be read, or no lone command to read them for."""
+    if not sent_paths(arguments):
+        return set()
+    if source is None:
+        return None
+    cwd, command = source
+    words: set[str] = set()
+    for path in sent_paths(command_segments(command, fold=False)[0]):
+        full = path if path.startswith("/") else f"{cwd}/{path}"
+        if path in ("", "-") or not os.path.isfile(full):
+            return None
+        try:
+            with open(full) as sent:
+                text = sent.read()
+            if "\\u" in text:
+                text = json.dumps(json.loads(text), ensure_ascii=False)
+            words.update(WORD.findall(text.lower()))
+        except (OSError, ValueError):
+            return None
+    return words
+
+
+def read_source(
+    cwd: str, command: str, index: int, segment: list[str]
+) -> tuple[str, str] | None:
+    """Where the first command reads the files it sends, when it is the tool itself with no wrapper and nothing in the command line runs before it."""
+    if (
+        index
+        or segment[:1] not in (["gh"], ["glab"])
+        or any(word.endswith("$") for word in segment)
+    ):
+        return None
+    return cwd, command
+
+
+def gh_problem(
+    arguments: list[str], later: list[str], source: tuple[str, str] | None
+) -> str | None:
     positionals, index = list[str](), 0
     while index < len(arguments):
         word = arguments[index]
@@ -506,13 +562,13 @@ def gh_problem(arguments: list[str], later: list[str]) -> str | None:
     if positionals[:1] == ["pr"] and "merge" in positionals[1:]:
         return PLAIN_REASON
     if positionals[:1] == ["api"]:
-        hidden = any(
-            word == "--input" or word.startswith("--input=") or "=@" in word
-            for word in arguments
-        ) or any("$" in value for value in field_values(arguments))
-        opaque = hidden and any("graphql" in word.lower() for word in positionals[1:])
-        if opaque or words_of(arguments) & API_WORDS:
-            return "a `gh api` call that merges, or that reads its query from a file, must go through ship."
+        opaque = any("graphql" in word.lower() for word in positionals[1:]) and (
+            any("$" in value for value in field_values(arguments))
+            or (sent := sent_words(source, arguments)) is None
+            or bool(sent & API_WORDS)
+        )
+        if opaque or words_of(named_words(arguments)) & API_WORDS:
+            return "a `gh api` call that merges, or that sends a file or query the guard cannot read, must go through ship."
     if positionals[:1] == ["alias"] and positionals[1:2] not in (["list"], ["delete"]):
         return "a `gh alias` change can hide a merge."
     return None
@@ -535,11 +591,13 @@ def effective_command(segment: list[str], tool: str = "gh") -> tuple[str, list[s
     return name, rest
 
 
-def segment_problem(segment: list[str], later: list[str]) -> tuple[str | None, bool]:
+def segment_problem(
+    segment: list[str], later: list[str], source: tuple[str, str] | None
+) -> tuple[str | None, bool]:
     name, rest = effective_command(segment)
     if name == "gh":
         return gh_problem(
-            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else []
+            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else [], source
         ), False
     if name.startswith("$") and holds_code(["gh", *rest]):
         return PLAIN_REASON, False
@@ -567,7 +625,9 @@ def merge_problem(command: str, cwd: str) -> str | None:
     reads_stdin = False
     for index, segment in enumerate(segments):
         problem, stdin = segment_problem(
-            segment, list(chain.from_iterable(segments[index + 1 :]))
+            segment,
+            list(chain.from_iterable(segments[index + 1 :])),
+            read_source(cwd, command, index, segment),
         )
         if problem:
             return f"{problem} {STEP}"

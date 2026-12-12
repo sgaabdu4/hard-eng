@@ -35,7 +35,6 @@ from shipping import (
     _branch,
     _clean,
     _delivered,
-    _delivery,
     _object,
     _optional_text,
     _PullRequest,
@@ -47,7 +46,6 @@ from shipping import (
     load_policy,
     newest_run,
     require_open,
-    wait_for_delivered_checks,
 )
 
 GITLAB_PENDING_STATUSES = frozenset(
@@ -382,7 +380,7 @@ def _verify_job_result(
         raise ShippingError(f"required check sets allow_failure: {name}")
     status = job.get("status")
     if status in GITLAB_PENDING_STATUSES:
-        return PendingCheck(f"required check has not completed: {name}")
+        return PendingCheck(f"required check has not completed: {name}", name)
     if status in GITLAB_SKIPPED_STATUSES:
         raise ShippingError(
             f"required check was skipped; gate its steps, not the job: {name}"
@@ -393,6 +391,12 @@ def _verify_job_result(
     if duration < 0 or duration > budget:
         raise ShippingError(f"required check is outside the CI budget: {name}")
     return None
+
+
+def _pipeline_state(pipeline: dict[str, JsonValue]) -> tuple[str, bool, bool]:
+    status = pipeline.get("status")
+    label = f"pipeline {pipeline.get('id')}"
+    return label, status not in GITLAB_PENDING_STATUSES, status == "canceled"
 
 
 def gitlab_checks(
@@ -414,14 +418,17 @@ def gitlab_checks(
     by_name = _collect_pipeline_jobs(
         root, host, project, pipelines, policy["checks"], completed_only
     )
+    runs = [_pipeline_state(pipeline) for pipeline in pipelines] if push_only else []
     waiting: PendingCheck | None = None
     for name, candidates in by_name.items():
-        if not candidates:
-            waiting = waiting or PendingCheck(f"required check missing: {name}")
+        job: dict[str, JsonValue] = newest_run(candidates) if candidates else {}
+        stopped = push_only and job.get("status") == "canceled"
+        if not candidates or stopped:
+            from delivered_wait import held
+
+            waiting = held(waiting, name, runs, stopped)
             continue
-        pending = _verify_job_result(
-            newest_run(candidates), name, valid_shas, policy["ci_seconds"]
-        )
+        pending = _verify_job_result(job, name, valid_shas, policy["ci_seconds"])
         waiting = waiting or pending
     if waiting is not None:
         raise waiting
@@ -436,13 +443,20 @@ def _stage_gitlab_checks(
     stage: str,
     branch: str,
     mr_iid: int,
+    remote: str,
 ) -> None:
     if stage != "delivered":
         return gitlab_checks(root, host, project, revision, policy, mr_iid=mr_iid)
+    from delivered_wait import wait_for_delivered_checks
+
     wait_for_delivered_checks(
+        root,
         policy["ci_seconds"],
-        lambda: gitlab_checks(
-            root, host, project, revision, policy, push_only=True, branch=branch
+        revision,
+        branch,
+        remote,
+        lambda commit: gitlab_checks(
+            root, host, project, commit, policy, push_only=True, branch=branch
         ),
     )
 
@@ -617,12 +631,15 @@ def _resolve_gitlab_scope(
     plan: Path | None,
     pull: _PullRequest,
     policy: ShippingPolicy,
+    infer: bool,
 ) -> tuple[Path | None, str]:
     from ship_record import route
     from ship_scope import delivery_scope, target_problem
 
     try:
-        resolved_plan, target = delivery_scope(resolved_root, plan, policy["delivery"])
+        resolved_plan, target = delivery_scope(
+            resolved_root, plan, policy["delivery"], infer
+        )
     except ShippingError:
         if plan is not None or route(resolved_root, pull, policy["base"]) not in (
             "release",
@@ -704,7 +721,9 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         raise ShippingError("MR URL repository does not match origin")
     _clean(resolved_root)
     pull, proj = fetch_gitlab_pull(resolved_root, host, project, iid)
-    resolved_plan, target = _resolve_gitlab_scope(resolved_root, plan, pull, policy)
+    resolved_plan, target = _resolve_gitlab_scope(
+        resolved_root, plan, pull, policy, local_head == pull.head_sha
+    )
     reject_attribution(resolved_root, "pr", pull.body, "MR description", ShippingError)
     if not base_matches(resolved_root, pull, policy["base"]):
         raise ShippingError("MR target branch does not match shipping policy")
@@ -737,10 +756,20 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
             merged_sha,
         )
         _stage_gitlab_checks(
-            resolved_root, host, project, revision, policy, stage, pull.base_ref, iid
+            resolved_root,
+            host,
+            project,
+            revision,
+            policy,
+            stage,
+            pull.base_ref,
+            iid,
+            origin_url,
         )
         if stage == "delivered" and target == "Deploy":
-            _delivery(resolved_root, policy, revision, url)
+            from delivered_wait import delivery
+
+            delivery(resolved_root, policy, revision, url, pull.base_ref, origin_url)
         current, _ = fetch_gitlab_pull(resolved_root, host, project, iid, proj)
         if _pull_changed(pull, current):
             raise ShippingError("MR changed during shipping verification")

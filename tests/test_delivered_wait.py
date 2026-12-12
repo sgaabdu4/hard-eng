@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
+import delivered_wait
 import pytest
 import shipping
 from test_shipping import _PR_URL, FakeGitHub, Fixture, _check, _fixture, _pull
@@ -30,7 +31,7 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     fake = Clock()
-    monkeypatch.setattr(shipping, "time", fake)
+    monkeypatch.setattr(delivered_wait, "time", fake)
     return fake
 
 
