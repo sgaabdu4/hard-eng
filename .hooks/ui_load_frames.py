@@ -14,7 +14,8 @@ FAIL_DATA = ("network", "route", "**", "--abort", "--resource-type", "xhr,fetch"
 HOLD_ON = f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'hold')"
 EMPTY_ON = ("eval", f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'empty')")
 MODE = "window.__heMode || ''"
-RELEASE = "window.__heRelease()"
+PAGE_TEXT = "document.body ? document.body.innerText : ''"
+RETRY_WAITS = 8
 FRAME_PARTS = (
     "header,nav,h1,[role=banner],[role=navigation],"
     ":is(header,[role=banner]) :is(a,button,[role=button])"
@@ -35,6 +36,7 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
   const bar = el.matches(BAR) ? el : el.closest(BAR);
   const own = bar || el;
   if (el.localName !== "h1" && own.parentElement && own.parentElement.closest(CONTENT_JSON)) continue;
+  if (el.localName !== "h1" && own.closest("main") && !own.querySelector("h1")) continue;
   const name = NAMES.has(el.localName) ? el.localName : el.getAttribute("role");
   counts[name] = (counts[name] || 0) + 1;
   parts[`${name} ${counts[name]}`] = [box.left, box.top + scrollY, box.right, box.bottom + scrollY].map(Math.round);
@@ -79,7 +81,7 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
     return found + moved
 
 
-StatePage = tuple[str, bool, list[Finding]]
+StatePage = tuple[bool, list[Finding]]
 
 
 def settled(step: Callable[..., str]) -> tuple[int, bool, str, bool]:
@@ -117,20 +119,35 @@ def state_open(
     return None
 
 
+def past_held(
+    step: Callable[..., str], opened: tuple[bool, str] | None, held: str
+) -> tuple[bool, str] | None:
+    """Wait while the page still shows the held page's text, as an app that retries a failed request does, and return its blank flag and landing place; None when it never moved past it. A held page with no text is not waited on, so a blank state page is judged as blank."""
+    for _ in range(RETRY_WAITS):
+        if opened is None or not held or json.loads(step("eval", PAGE_TEXT)) != held:
+            return opened
+        step("wait", "1000")
+        _, blank, landed, _ = settled_after_moves(step)
+        opened = (blank, landed)
+    return None
+
+
 def state_pages(
     step: Callable[..., str],
     measure: Callable[[], list[Finding]],
     url: str,
-    widths: tuple[int, ...],
+    places: dict[int, tuple[Path, str, str]],
 ) -> dict[int, dict[str, StatePage | None]]:
-    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it."""
-    pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in widths}
+    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, or never moves past the held page, is None and not measured."""
+    pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in places}
     step(*FAIL_DATA)
     for state, setup in (("error", ()), ("empty", EMPTY_ON)):
-        for width in widths:
+        for width, (_, landed, held) in places.items():
             step("set", "viewport", str(width), "900")
             opened = state_open(step, url, setup, state if setup else "")
-            pages[width][state] = (opened[1], opened[0], measure()) if opened else None
+            page = past_held(step, opened, held)
+            reached = page is not None and page[1] == landed
+            pages[width][state] = (page[0], measure()) if page and reached else None
         if not setup:
             step("network", "unroute", "**")
     return pages
@@ -148,23 +165,24 @@ def state_extra(
 
 def add_states(
     pages: dict[int, dict[str, StatePage | None]],
-    records: dict[int, tuple[Path, str]],
+    places: dict[int, tuple[Path, str, str]],
 ) -> None:
-    """Add each state page's findings to the record of its width when it stayed on the loaded page's place; name in the record and on the screen each state that went elsewhere, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
-    for width, (record, landed) in records.items():
+    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
+    for width, (record, _, _) in places.items():
         payload = json.loads(record.read_text())
         loaded = [item for item in payload["findings"] if "state" not in item]
         missed: list[str] = []
         for state, page in pages[width].items():
-            if page is None or page[0] != landed:
+            if page is None:
                 missed.append(state)
             else:
-                payload["findings"] += state_extra(state, page[1], page[2], loaded)
+                payload["findings"] += state_extra(state, *page, loaded)
         if missed:
             payload["states_not_reached"] = missed
             print(
-                f"browser: the {' and '.join(missed)} state at width {width} left the page, "
-                "so its faults were not measured; its record names it",
+                f"browser: the {' and '.join(missed)} state at width {width} left the page "
+                "or never moved past the held page, so its faults were not measured; "
+                "its record names it",
                 file=sys.stderr,
             )
         record.write_text(json.dumps(payload, indent=2) + "\n")

@@ -15,7 +15,6 @@ if (window.__heHold) return;
 const HOLD = HOLD_MS;
 const SIGNS = SIGNS_JSON;
 const log = [];
-const held = [];
 let holdAll = false;
 let emptyAll = false;
 try {
@@ -26,21 +25,19 @@ try {
 } catch { holdAll = false; }
 const emptied = (value) => Array.isArray(value) ? [] : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, emptied(item)])) : value;
 const emptyText = (text) => { try { return JSON.stringify(emptied(JSON.parse(text))); } catch { return text; } };
-const jsonReply = (status, type) => emptyAll && status >= 200 && status < 300 && status !== 204 && /json/i.test(type || "");
+const jsonReply = (status, type) => emptyAll && status >= 200 && status < 300 && status !== 204 && /[/+]json\\s*(;|$)/i.test(type || "");
 const emptyReply = (reply) => reply.clone().text().then((text) => {
   const copy = new Response(emptyText(text), { status: reply.status, statusText: reply.statusText, headers: reply.headers });
   Object.defineProperty(copy, "url", { value: reply.url });
   return copy;
 }, () => reply);
 const later = (entry, send) => {
-  if (!holdAll) { setTimeout(send, HOLD); return; }
-  entry.held = true;
-  held.push(() => { entry.held = false; setTimeout(send, HOLD); });
+  if (holdAll) entry.held = true;
+  else setTimeout(send, HOLD);
 };
 Object.defineProperty(window, "__heHold", { value: HOLD });
 Object.defineProperty(window, "__heMode", { value: holdAll ? "hold" : emptyAll ? "empty" : "" });
 Object.defineProperty(window, "__heRequests", { value: log });
-Object.defineProperty(window, "__heRelease", { value: () => { holdAll = false; for (const send of held.splice(0)) send(); return true; } });
 FRAME_LOG_JS
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
 let serial = 0;
@@ -133,7 +130,8 @@ const limited = busy();
 if (observer) observer.disconnect();
 BLANK_JS
 const page = performance.getEntriesByType("navigation")[0];
-return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, location.origin + location.pathname, limited]);
+const route = /^#!?\\//.test(location.hash) ? location.hash : "";
+return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, location.origin + location.pathname + route, limited]);
 })()"""
 
 
@@ -145,7 +143,7 @@ def settle_script() -> str:
 
 
 def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; a page opened with the hold key set to `hold` in session storage holds every request until `__heRelease()`, and one opened with it set to `empty` gets every list in a JSON reply emptied."""
+    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged; a page opened with the hold key set to `hold` in session storage holds every request for that open, and one opened with it set to `empty` gets every list in a JSON reply emptied."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"])).replace(
         "HOLD_KEY_JSON", json.dumps(HOLD_KEY)
     )

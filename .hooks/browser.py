@@ -694,15 +694,15 @@ def capture_page(
     args: argparse.Namespace,
     width: int,
     before: dict[str, object],
-) -> tuple[Path, str]:
-    """Open the page with its data requests held and measure it; then release them and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open. It returns the image and where the page landed."""
+) -> tuple[Path, str, str]:
+    """Open the page with its data requests held and measure it; then open it again and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open. It returns the image, where the page landed and the held page's text."""
+    import ui_load_frames as load
     from browser_notes import pointer_file
-    from ui_load_frames import HOLD_ON, RELEASE, frame_findings, settled, state_open
 
     folder = output_folder(root)
     step, measure = tool_steps(tool, root, args)
     step("set", "viewport", str(width), "900")
-    held = state_open(step, args.url, ("eval", HOLD_ON), "hold")
+    held = load.state_open(step, args.url, ("eval", load.HOLD_ON), "hold")
     if held is None:
         raise ValueError(
             f"the capture could not hold the page's data requests at width {width}; "
@@ -710,8 +710,10 @@ def capture_page(
         )
     loading = page_frame(tool, folder, args.session)
     held_found = measure()
-    step("eval", RELEASE)
-    status, blank, landed, limited = settled(step)
+    held_text = json.loads(step("eval", load.PAGE_TEXT))
+    step("open", args.url)
+    step("wait", "--load", "load")
+    status, blank, landed, limited = load.settled_after_moves(step)
     if status >= 400:
         raise ValueError(
             f"the page answered HTTP {status} at width {width}, so no image was kept"
@@ -729,7 +731,8 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
-    frames = frame_findings(before, loading, page_frame(tool, folder, args.session))
+    loaded = page_frame(tool, folder, args.session)
+    frames = load.frame_findings(before, loading, loaded)
     pointer_file(folder, args.session).unlink(missing_ok=True)
     image = shoot_page(
         tool,
@@ -743,7 +746,7 @@ def capture_page(
         loading=(held[0], held_found),
         frames=frames,
     )
-    return image, landed
+    return image, landed, held_text
 
 
 def tool_steps(
@@ -832,12 +835,12 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
                 images.append(capture_stepped_page(tool, root, args, width))
             return images
         before = frames_before_code(tool, root, args)
-        places: dict[int, tuple[Path, str]] = {}
+        places: dict[int, tuple[Path, str, str]] = {}
         for width in WIDTHS:
-            image, landed = capture_page(tool, root, args, width, before[width])
+            image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)
-            places[width] = (image.with_suffix(".json"), landed)
-        add_states(state_pages(*tool_steps(tool, root, args), args.url, WIDTHS), places)
+            places[width] = (image.with_suffix(".json"), landed, held)
+        add_states(state_pages(*tool_steps(tool, root, args), args.url, places), places)
     except BaseException:
         forget(images)
         raise
