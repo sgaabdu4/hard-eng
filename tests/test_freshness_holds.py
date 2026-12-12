@@ -26,7 +26,7 @@ def test_a_hold_on_a_series_holds_each_release_in_it(
         check(tmp_path, "bun", report, now=BOTH_STALE, holds=holds)
 
 
-@pytest.mark.parametrize("version", ["*", ".*", "3*", "3.*.1", "3.**"])
+@pytest.mark.parametrize("version", ["*", ".*", " .*", "3*", "3.*.1", "3.**"])
 def test_a_series_hold_names_a_dotted_prefix(version: str) -> None:
     with pytest.raises(ValueError, match="hold"):
         validate_holds([hold(version=version, until="2026-10-30")], date(2026, 10, 26))
