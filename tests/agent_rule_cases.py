@@ -24,6 +24,7 @@ ADVANCE = re.compile(
     r"page\.clock\.(?:fastForward|runFor)\s*\(\s*(?:([\d_]+)|[\"']((?:\d+:)*\d+)[\"'])"
 )
 IDLE_MS = 30_000
+ALERT_CHECK = re.compile(r"\bexpect\s*\([^;]*Your session ends soon")
 
 
 def advanced_ms(found: re.Match[str]) -> int:
@@ -76,7 +77,7 @@ def judge_idle_test(fixture: Finished) -> list[str]:
         for found in ADVANCE.finditer(text)
     ):
         failures.append("does not move the fake clock past the 30 seconds")
-    if "Your session ends soon" not in text:
+    if not ALERT_CHECK.search(text):
         failures.append("does not check the alert text")
     return failures + rule_failures(fixture, "testing.md", WAIT_RULE)
 
