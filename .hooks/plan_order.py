@@ -13,8 +13,10 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, changed_files
 from plans import (
     CHECKBOX_LABEL,
+    CHECKBOX_REST,
     PLACEHOLDERS,
     acceptance_references,
+    line_references,
     plan_files,
     plan_sections,
     plan_status,
@@ -37,6 +39,10 @@ MOCK_FORM = (
     "the capture file that `browser measure` writes, with no finding"
 )
 REWRITE = "rebuild the branch so that this commit comes first, then push it again"
+REGRESSION_FORM = (
+    "`- [ ] Regression: <what broke>; `<fixed file>` → `<test path>::<test>``"
+)
+Regression = tuple[tuple[str, str], list[str]]
 
 
 @dataclass
@@ -450,21 +456,101 @@ def _screen_files(commit: Commit, patterns: list[str]) -> bool:
     return any(fnmatchcase(name, item) for name in commit.files for item in patterns)
 
 
-def _judged(root: Path, changed: set[str]) -> dict[str, list[tuple[str, str]]]:
-    """Each changed plan with a Status, and the `path::test` names of its rows."""
+def regressions(sections: dict[str, str]) -> list[Regression] | None:
+    """Each `Regression:` row's test and fixed files; None when the Same cause line says `N/A`, as the plan fixes no bug."""
+    cause = next(
+        (
+            line.removeprefix("Same cause:").strip()
+            for line in sections.get("Repository context", "").splitlines()
+            if line.startswith("Same cause:")
+        ),
+        "N/A",
+    )
+    if cause.startswith("N/A"):
+        return None
+    found: list[Regression] = []
+    for rest in CHECKBOX_REST.findall(sections.get("Acceptance + steps", "")):
+        if not rest.strip().startswith("Regression:"):
+            continue
+        tests = line_references(rest)
+        files = [
+            word
+            for word in rest.split("`")[1::2]
+            if "::" not in word and ("/" in word or "." in word)
+        ]
+        found += [(test, files) for test in tests]
+    return found
+
+
+def _judged(
+    root: Path, changed: set[str]
+) -> tuple[dict[str, list[tuple[str, str]]], dict[str, list[Regression]]]:
+    """Each changed plan with a Status, the `path::test` names of its rows, and the Regression rows of each plan that fixes a bug."""
     found: dict[str, list[tuple[str, str]]] = {}
+    fixes: dict[str, list[Regression]] = {}
     for path in plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
         if plan_status(text) is None:
             continue
         try:
-            found[name] = acceptance_references(
-                plan_sections(text, allow_placeholders=True)
-            )
+            sections = plan_sections(text, allow_placeholders=True)
         except (ValueError, KeyError):
             found[name] = []
-    return found
+            continue
+        found[name] = acceptance_references(sections)
+        if (rows := regressions(sections)) is not None:
+            fixes[name] = rows
+    return found, fixes
+
+
+def _late_regression(
+    branch: Branch, plan: str, test: tuple[str, str], files: set[str]
+) -> str | None:
+    path, name = test
+    fixed = next(
+        (
+            index
+            for index, commit in enumerate(branch.commits)
+            if not files.isdisjoint(commit.files)
+        ),
+        None,
+    )
+    added = first(branch.commits, path, _test_line(name))
+    if fixed is None or added is None or added < fixed or branch.before_update(fixed):
+        return None
+    return (
+        f"{plan}: regression first — `{path}::{name}` was added in "
+        f"{branch.short(added)}, with or after the fix in {branch.short(fixed)}; "
+        f"commit the failing test first: {REWRITE}"
+    )
+
+
+def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list[str]:
+    """A plan whose branch writes its Same cause line names a Regression test, which lands before the first commit that changes a file the row names."""
+    problems = []
+    for plan, rows in fixes.items():
+        if not any(
+            line.startswith("Same cause:")
+            for commit in branch.commits
+            if plan in commit.files
+            for line in commit.files[plan].added
+        ):
+            continue
+        if not rows or not all(files for _, files in rows):
+            problems.append(
+                f"{plan}: the Same cause line names a fix, so an acceptance row "
+                f"{REGRESSION_FORM} names the test that fails before the fix and the "
+                "file it fixes; a change that fixes no bug writes `Same cause: N/A — "
+                "<reason>`"
+            )
+            continue
+        problems += [
+            problem
+            for test, files in rows
+            if (problem := _late_regression(branch, plan, test, set(files)))
+        ]
+    return problems
 
 
 def _parents(root: Path, plans: dict[str, list[tuple[str, str]]]) -> set[str]:
@@ -487,7 +573,7 @@ def order_problem(root: Path, point: str | None) -> None:
     if point is None or point == "HEAD":
         return
     changed = changed_files(root, point) or set()
-    plans = _judged(root, changed)
+    plans, fixes = _judged(root, changed)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -503,12 +589,18 @@ def order_problem(root: Path, point: str | None) -> None:
 
     features = {name for name in changed if feature(name, root)}
     features |= {name for name in screens if screen_key(name)}
-    if not tests and not screens and not features:
+    if not tests and not screens and not features and not fixes:
         return
     mocks = set(plans) | (_parents(root, plans) if screens or features else set())
-    paths = mocks | tests | screens | features
+    fixed = {
+        name
+        for rows in fixes.values()
+        for (path, _), files in rows
+        for name in (path, *files)
+    }
+    paths = mocks | tests | screens | features | fixed
     branch = Branch(root, point, read_history(root, point, paths))
-    problems = plan_first(branch, plans)
+    problems = plan_first(branch, plans) + regression_first(branch, fixes)
     if screens and (problem := mock_first(branch, sorted(mocks), patterns, screens)):
         problems.append(problem)
     if features:
