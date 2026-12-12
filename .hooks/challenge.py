@@ -155,7 +155,7 @@ ROUNDS = (
     "holds the fault? Yes: fix the fault as usual. No: remove the part or ask the "
     "user, and add no more code to it."
 )
-ROUNDS_FROM = 3
+ROUNDS_FROM = 2
 HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
@@ -883,7 +883,7 @@ def save(
 
 
 def say_fix(root: Path, revision: str, outcome: str) -> None:
-    """Tell the working session, never the reviewing one, what to do with findings; from the third review of this branch that ended with findings, ask whether the part they lie in is needed."""
+    """Tell the working session, never the reviewing one, what to do with findings; from the second review of this branch that ended with findings, ask whether the part they lie in is needed."""
     if outcome != "findings":
         return
     print(FIX_RULES)
