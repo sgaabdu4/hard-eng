@@ -370,6 +370,32 @@ def test_delivered_keeps_the_old_findings_that_ready_excused(
     assert delivered(root).merged_sha == merge
 
 
+def test_the_kept_captures_pick_the_same_base_capture_as_ready(tmp_path: Path) -> None:
+    import os
+    from types import SimpleNamespace
+
+    from ship_evidence import keep_captures, kept_captures
+    from ui_proof import captures_from
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main")
+    head = git(root, "rev-parse", "HEAD")
+    captures(root, "b-older", every(WHOLE), commit=base)
+    captures(root, "a-newer", every(WHOLE), commit=base, findings=LONG_LINE)
+    after = captures(root, "after", every(WHOLE), findings=LONG_LINE)
+    folder = root / ".hard-eng/browser"
+    for path in folder.glob("b-older-*"):
+        os.utime(path, ns=(1, 1))
+    record = json.loads((folder / "after-390.json").read_text())
+    judge = old_finder(root, root, lambda: base)
+    assert judge(record) is None
+    pull = SimpleNamespace(body="", head_sha=head)
+    keep_captures(root, pull, {look.sha256(after)}, [], [], "")
+    with captures_from(kept_captures(root, head)):
+        assert judge(record) is None
+
+
 def test_a_changed_screen_with_findings_and_no_base_capture_gets_the_base_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
