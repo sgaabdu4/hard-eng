@@ -678,6 +678,11 @@ def test_an_eval_agent_does_not_inherit_host_markers(
     assert (seen["CODEX_HOME"], seen["PATH"]) == ("fresh", os.environ["PATH"])
 
 
+OPUS_RUN = Namespace(
+    model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False, read=[]
+)
+
+
 @pytest.mark.parametrize(
     ("used", "status"), [("claude-opus-9", "pass"), ("claude-haiku-9", "blocked")]
 )
@@ -691,10 +696,7 @@ def test_a_run_on_another_model_than_requested_is_not_graded(
         judge=lambda _: []
     )
     client = Client("opus", lambda: Ready("1", None), run, "none")
-    options = Namespace(
-        model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
-    )
-    outcome = agent_checks.execute(case, client, options, tmp_path / "evidence")
+    outcome = agent_checks.execute(case, client, OPUS_RUN, tmp_path / "evidence")
     assert outcome.status == status
 
 
@@ -716,10 +718,7 @@ def test_the_action_log_leaves_out_the_whole_result_that_the_judges_read_in_memo
         judge=judge
     )
     client = Client("opus", lambda: Ready("1", None), run, "none")
-    options = Namespace(
-        model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
-    )
-    agent_checks.execute(case, client, options, tmp_path / "evidence")
+    agent_checks.execute(case, client, OPUS_RUN, tmp_path / "evidence")
     logged = json.loads((tmp_path / "evidence/actions.json").read_text())
     assert logged == [{"kind": "command", "detail": "ls", "ok": True, "output": "end"}]
     assert seen == ["whole result"]
