@@ -274,9 +274,11 @@ def run_gate(
 ) -> bool:
     """Run a gate under its own limit and record how long a pass took."""
     import gate_memory
-    from gate_schedule import gate_memory_bytes
+    from gate_schedule import STATIC_RUN, gate_memory_bytes
     from process_group import install_key, note_install
 
+    if STATIC_RUN.previewing():
+        return run_limited_gate(group, gate, timeout, output_lock, groups, related_base)
     key = gate_times.gate_key(group, gate, related_base)
     limit = gate_times.gate_limit(ROOT, key, timeout)
     name = f"{group['path']}/{gate['name']}"
