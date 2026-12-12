@@ -1,5 +1,6 @@
 """Ask a tool which files it checks and compare that with the files git tracks."""
 
+import os
 import re
 import subprocess
 import tomllib
@@ -77,17 +78,27 @@ def tracked(directory: Path, suffixes: tuple[str, ...]) -> list[str]:
     ]
 
 
+def files_below(folder: str, prefix: str, names: set[str]) -> None:
+    try:
+        entries = os.scandir(folder)
+    except OSError:
+        return
+    with entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                files_below(entry.path, f"{prefix}{entry.name}/", names)
+            elif entry.is_file():
+                names.add(prefix + entry.name)
+
+
 def installed_files(directory: Path) -> set[str]:
     """The files Hard Eng writes into a project, which the project does not check; Hard Eng's own source has no such files."""
     if not (directory / MARKER).is_file():
         return set()
     from update import scaffold_files
 
-    names = {
-        path.relative_to(directory).as_posix()
-        for path in (directory / ".hooks").rglob("*")
-        if path.is_file()
-    }
+    names: set[str] = set()
+    files_below(f"{directory}/.hooks", ".hooks/", names)
     if (directory / ".agents/skills").is_dir():
         names |= scaffold_files(directory)
     return names
