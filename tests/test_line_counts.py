@@ -322,17 +322,33 @@ def test_an_install_lists_no_hooks_or_installed_skill_file(
     assert set(regular_files(root, listed_names(root))[1]) == every
 
 
-def test_a_config_load_with_no_install_record_walks_no_official_copy(
-    installer: ModuleType, tmp_path: Path
-) -> None:
-    root = tmp_path / "project"
+def unrecorded_project(installer: ModuleType, root: Path, code: str) -> Path:
     init(root)
-    (root / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    (root / code).parent.mkdir(parents=True, exist_ok=True)
+    (root / code).write_text("value = 1\n" * (1001 if "official" in code else 1))
     commit(root, "Add the code")
     installer.install(root)
     (root / ".hooks/hard-eng-source.json").unlink()
     copy_product_docs(root)
     commit(root, "Add the product documents")
+    return root
+
+
+def test_a_project_file_in_a_folder_named_official_keeps_its_checks(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    root = unrecorded_project(
+        installer, tmp_path / "project", "docs/references/official/big.py"
+    )
+
+    with pytest.raises(ValueError, match="HE-FILE-LENGTH"):
+        load_groups(root, starting=True)
+
+
+def test_a_config_load_with_no_install_record_walks_no_official_copy(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    root = unrecorded_project(installer, tmp_path / "project", "calc.py")
     load = partial(load_groups, root, starting=True)
     before = count_hook_calls(load)
     copy = root / ".agents/skills/e2e/references/official/demo"
