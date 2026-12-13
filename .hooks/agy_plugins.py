@@ -6,18 +6,9 @@ import tomllib
 from pathlib import Path
 
 from gate_config import JsonObject, JsonValue, json_file
-from mcp_sync import (
-    AGY_AUTH_PROVIDER,
-    copy_stdio_fields,
-    nonempty_str,
-    peer_transport_target,
-    string_dict,
-    string_list,
-    timeout_seconds,
-    valid_agy_oauth,
-)
 from project_files import read_project_file
 
+AGY_AUTH_PROVIDER = "google_credentials"
 CODEX_DEFAULT_STARTUP_TIMEOUT = 10
 CODEX_DEFAULT_TOOL_TIMEOUT = 60
 
@@ -186,7 +177,10 @@ def _agy_oauth_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]
     if "oauth" in entry:
         oauth = entry["oauth"]
         if not isinstance(oauth, dict) or (
-            "clientId" in oauth and nonempty_str(oauth["clientId"]) is None
+            "clientId" in oauth
+            and (
+                not isinstance(oauth["clientId"], str) or not oauth["clientId"].strip()
+            )
         ):
             hits.append(
                 f'{rel_cfg} server `{server}` sets invalid "oauth.clientId"; '
@@ -247,7 +241,7 @@ def _peer_launchers_from_texts(root: Path, texts: dict[str, str]) -> dict[str, s
             )
         except ValueError:
             continue
-        servers = parsed.get(section, {}) if isinstance(parsed, dict) else {}
+        servers: object = parsed.get(section) if isinstance(parsed, dict) else None
         if not isinstance(servers, dict):
             continue
         for server, entry in servers.items():
@@ -316,6 +310,8 @@ def agy_plugin_hits(root: Path, texts: dict[str, str]) -> list[str]:
 
 
 def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
+    from mcp_sync import string_list, timeout_seconds
+
     if isinstance(disabled := source.get("disabled"), bool):
         target["disabled"] = disabled
     for key in ("disabledTools", "enabledTools"):
@@ -328,6 +324,8 @@ def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
 
 
 def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
+    from mcp_sync import copy_stdio_fields
+
     mirrored: JsonObject = {"command": command}
     copy_stdio_fields(settings, mirrored)
     _copy_agy_common_fields(settings, mirrored)
@@ -335,6 +333,8 @@ def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
 
 
 def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
+    from mcp_sync import string_dict, valid_agy_oauth
+
     if settings.get("headersHelper"):
         return None
     mirrored: JsonObject = {"url": url}
@@ -349,6 +349,8 @@ def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
 
 
 def agy_server_from_claude(settings: JsonValue) -> JsonObject | None:
+    from mcp_sync import peer_transport_target
+
     if not isinstance(settings, dict) or settings.get("enabledTools") == []:
         return None
     resolved = peer_transport_target(settings)
@@ -363,6 +365,8 @@ def agy_server_from_claude(settings: JsonValue) -> JsonObject | None:
 
 
 def merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
+    from mcp_sync import string_list
+
     if not isinstance(codex, dict):
         return
     if "enabledTools" not in target and codex.get("enabled_tools") == []:
@@ -379,6 +383,8 @@ def merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
 
 
 def _codex_timeout(settings: JsonObject) -> int | None:
+    from mcp_sync import timeout_seconds
+
     tool = timeout_seconds(settings.get("tool_timeout_sec"))
     startup = timeout_seconds(settings.get("startup_timeout_sec"))
     if tool is None and startup is None:
@@ -390,6 +396,8 @@ def _codex_timeout(settings: JsonObject) -> int | None:
 
 
 def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
+    from mcp_sync import string_dict
+
     if (
         settings.get("bearer_token_env_var")
         or settings.get("env_http_headers")
@@ -403,6 +411,8 @@ def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
 
 
 def agy_server_from_codex(settings: JsonValue) -> JsonObject | None:
+    from mcp_sync import copy_stdio_fields, nonempty_str
+
     if (
         not isinstance(settings, dict)
         or settings.get("enabled_tools") == []
@@ -435,26 +445,29 @@ def _mirrored_for_plugin(
     service: str, claude_servers: JsonObject, codex_servers: JsonObject
 ) -> JsonObject | None:
     from mcp_setup import retired_server
+    from mcp_sync import entries_disagree
 
-    if (
-        service in claude_servers
-        and not retired_server(service, claude_servers[service])
-        and (mirrored := agy_server_from_claude(claude_servers[service])) is not None
+    if service in claude_servers and not retired_server(
+        service, claude_servers[service]
     ):
+        mirrored = agy_server_from_claude(claude_servers[service])
+        if mirrored is None:
+            return None
         codex_entry = codex_servers.get(service)
         if codex_entry is not None and not retired_server(service, codex_entry):
+            if (
+                entries_disagree(claude_servers[service], codex_entry)
+                and agy_server_from_codex(codex_entry) is not None
+            ):
+                return None
             merge_codex_tool_filters(mirrored, codex_entry)
         return mirrored
-    if (
-        service in codex_servers
-        and not retired_server(service, codex_servers[service])
-        and (mirrored := agy_server_from_codex(codex_servers[service])) is not None
-    ):
-        return mirrored
+    if service in codex_servers and not retired_server(service, codex_servers[service]):
+        return agy_server_from_codex(codex_servers[service])
     return None
 
 
-def _fill_plugin_server(
+def _plugin_fill_candidate(
     service: str,
     existing: JsonObject,
     detected: dict[str, JsonObject],
@@ -463,25 +476,21 @@ def _fill_plugin_server(
     codex_servers: JsonObject,
     pending: set[str],
     agy_defined: set[str],
-) -> None:
+) -> JsonObject | None:
     if service in existing:
-        return
+        return None
     if service in detected:
-        existing[service] = detected[service]
-        return
+        return detected[service]
+    if service in agy_defined:
+        return None
     if service in peer_launchers:
         mirrored = _mirrored_for_plugin(service, claude_servers, codex_servers)
         if mirrored is not None and mirrored.get("command") == peer_launchers[service]:
-            existing[service] = mirrored
-        else:
-            existing[service] = {"command": peer_launchers[service]}
-        return
-    if service in pending or service in agy_defined:
-        return
-    if (
-        mirrored := _mirrored_for_plugin(service, claude_servers, codex_servers)
-    ) is not None:
-        existing[service] = mirrored
+            return mirrored
+        return None
+    if service in pending:
+        return None
+    return _mirrored_for_plugin(service, claude_servers, codex_servers)
 
 
 def _sync_one_plugin(
@@ -509,8 +518,11 @@ def _sync_one_plugin(
         raise TypeError(f"Conflicting MCP servers in {rel_cfg}; expected an object")
     for server in {k for k, v in existing.items() if retired_server(k, v)}:
         del existing[server]
-    _fill_plugin_server(
-        folder.name.lower(),
+    if errors := _server_errors(root, rel_cfg, existing, peer_launchers):
+        raise ValueError("; ".join(errors))
+    service = folder.name.lower()
+    candidate = _plugin_fill_candidate(
+        service,
         existing,
         detected,
         peer_launchers,
@@ -519,13 +531,32 @@ def _sync_one_plugin(
         pending,
         agy_defined,
     )
-    if errors := _server_errors(root, rel_cfg, existing, peer_launchers):
-        raise ValueError("; ".join(errors))
+    if candidate is not None and not _server_errors(
+        root, rel_cfg, {service: candidate}, peer_launchers
+    ):
+        existing[service] = candidate
     if json.dumps(current) != before:
         if current == {"mcpServers": {}}:
             return ([rel_cfg] if has_mcp else []), set()
         changes[rel_cfg] = json_file(root, current)
     return [], set(existing.keys())
+
+
+def _existing_bundle_servers(root: Path, folders: list[Path]) -> set[str]:
+    from mcp_setup import retired_server
+
+    found: set[str] = set()
+    for folder in folders:
+        rel_cfg = f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json"
+        if is_git_ignored(root, rel_cfg):
+            continue
+        cfg = folder / "mcp_config.json"
+        if not cfg.is_file() or cfg.is_symlink():
+            continue
+        servers, _ = _parse_mcp_config(root, cfg)
+        if servers is not None:
+            found.update(k for k, v in servers.items() if not retired_server(k, v))
+    return found
 
 
 def sync_agy_plugins(
@@ -544,6 +575,7 @@ def sync_agy_plugins(
     peer_launchers = _peer_launchers_from_maps(
         root, detected, claude_servers, codex_servers
     )
+    all_bundle_servers = _existing_bundle_servers(root, folders)
     retired: list[str] = []
     covered: set[str] = set()
     for folder in folders:
@@ -561,7 +593,7 @@ def sync_agy_plugins(
             claude_servers,
             codex_servers,
             pending,
-            agy_existing | covered,
+            agy_existing | all_bundle_servers | covered,
         )
         retired.extend(plugin_retired)
         covered.update(plugin_servers)
@@ -609,6 +641,18 @@ def resolved_config_path(root: Path, name: str) -> str:
         return name
     resolved = path.resolve()
     root_resolved = root.resolve()
-    if resolved.is_relative_to(root_resolved):
-        return resolved.relative_to(root_resolved).as_posix()
+    if not resolved.is_relative_to(root_resolved):
+        return name
+    target = resolved.relative_to(root_resolved).as_posix()
+    if target != name and _git_tracked(root, name) and _git_tracked(root, target):
+        return target
     return name
+
+
+def shared_config_destinations(root: Path) -> set[str]:
+    counts: dict[str, int] = {}
+    for name in (".mcp.json", ".codex/config.toml", ".agents/mcp_config.json"):
+        if (root / name).exists() or (root / name).is_symlink():
+            dest = resolved_config_path(root, name)
+            counts[dest] = counts.get(dest, 0) + 1
+    return {dest for dest, count in counts.items() if count > 1}

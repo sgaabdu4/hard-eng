@@ -605,6 +605,80 @@ def whole_scan(changed: set[str] | None) -> bool:
     return changed is None or is_ci_env() or bool(os.environ.get("CI"))
 
 
+def _mcp_alias_changed(
+    root: Path, texts: dict[str, str], names: list[str], changed: set[str]
+) -> bool:
+    root_resolved = root.resolve()
+    for logical in (".mcp.json", ".codex/config.toml", ".agents/mcp_config.json"):
+        if logical in texts or logical not in names:
+            continue
+        path = root / logical
+        if not path.is_symlink():
+            continue
+        try:
+            target = path.resolve().relative_to(root_resolved).as_posix()
+        except ValueError:
+            continue
+        if target in changed:
+            return True
+    return False
+
+
+def _mcp_drift_needed(
+    root: Path,
+    texts: dict[str, str],
+    names: list[str],
+    changed: set[str] | None,
+    scan_all: bool,
+    has_plugins: bool,
+) -> bool:
+    mcp_scan = scan_all or (
+        changed is not None
+        and (
+            ".mcp.json" in changed
+            or ".codex/config.toml" in changed
+            or ".agents/mcp_config.json" in changed
+            or any(
+                "/mcp_config.json" in name
+                and name[:16] == ".agents/plugins/"
+                and name.count("/") == 3
+                for name in changed
+            )
+            or (
+                (
+                    (".mcp.json" not in texts and ".mcp.json" in names)
+                    or (
+                        ".codex/config.toml" not in texts
+                        and ".codex/config.toml" in names
+                    )
+                    or (
+                        ".agents/mcp_config.json" not in texts
+                        and ".agents/mcp_config.json" in names
+                    )
+                )
+                and _mcp_alias_changed(root, texts, names, changed)
+            )
+        )
+    )
+    return mcp_scan and (
+        ".mcp.json" in texts
+        or ".codex/config.toml" in texts
+        or ".agents/mcp_config.json" in texts
+        or ".mcp.json" in names
+        or ".codex/config.toml" in names
+        or ".agents/mcp_config.json" in names
+        or (
+            has_plugins
+            and any(
+                "/mcp_config.json" in name
+                and name[:16] == ".agents/plugins/"
+                and name.count("/") == 3
+                for name in names
+            )
+        )
+    )
+
+
 def whole_kinds(
     root: Path, changed: set[str] | None = None
 ) -> list[tuple[str, list[str]]]:
@@ -689,47 +763,14 @@ def whole_kinds(
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))
-    has_plugins = any(name.startswith(".agents/plugins/") for name in texts)
+    has_plugins = any(name[:16] == ".agents/plugins/" for name in texts)
     if has_plugins:
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
 
         if plugin_hits := agy_plugin_hits(root, texts):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
-    has_plugin_mcp = has_plugins and any(
-        name.startswith(".agents/plugins/")
-        and name.endswith("/mcp_config.json")
-        and name.count("/") == 3
-        for name in names
-    )
-    if (
-        has_plugin_mcp
-        or ".mcp.json" in texts
-        or ".codex/config.toml" in texts
-        or ".agents/mcp_config.json" in texts
-        or ".mcp.json" in names
-        or ".codex/config.toml" in names
-        or ".agents/mcp_config.json" in names
-    ) and (
-        scan_all
-        or (
-            changed is not None
-            and (
-                ".mcp.json" in changed
-                or ".codex/config.toml" in changed
-                or ".agents/mcp_config.json" in changed
-                or (
-                    has_plugin_mcp
-                    and any(
-                        name.startswith(".agents/plugins/")
-                        and name.endswith("/mcp_config.json")
-                        and name.count("/") == 3
-                        for name in changed
-                    )
-                )
-            )
-        )
-    ):
-        from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
+    if _mcp_drift_needed(root, texts, names, changed, scan_all, has_plugins):
+        from mcp_drift import MCP_DRIFT_HEADER, mcp_drift_hits
 
         if drift_hits := mcp_drift_hits(root, texts, names):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
