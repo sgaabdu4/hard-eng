@@ -651,6 +651,37 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         "tests",
         "dead-code",
     ]
+    ws_groups: list[Group] = [
+        {"path": ".", "language": "dart", "checks": [install]},
+        {
+            "path": "packages/app",
+            "language": "dart",
+            "checks": [generated, tests, reader],
+        },
+        {"path": "packages/other", "language": "dart", "checks": [generated, tests]},
+    ]
+    (repository / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": ws_groups})
+    )
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.0.0'}\n"
+    )
+    ws_base = commit(repository, "workspace gates")
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.2.0'}\n"
+    )
+    commit(repository, "bump workspace decimate")
+    ws_run = debt_update.update_run(repository, ws_groups, ws_base)
+    assert [
+        f"{group['path']}/{gate['name']}"
+        for group in ws_run
+        for gate in group["checks"]
+    ] == [
+        "./lockfile",
+        "packages/app/generate-code",
+        "packages/app/tests",
+        "packages/app/dead-code",
+    ]
 
 
 def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
@@ -691,6 +722,16 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
                         "command": ["flutter", "analyze"],
                     },
                     {
+                        "name": "shell-analyze",
+                        "role": "types",
+                        "command": ["sh", "-c", "dart analyze --fatal-infos lib"],
+                    },
+                    {
+                        "name": "asset-lint",
+                        "role": "lint",
+                        "command": ["dart", "run", "tool/check_assets.dart"],
+                    },
+                    {
                         "name": "format",
                         "role": "format",
                         "command": ["dart", "format", "--output=none", "."],
@@ -707,9 +748,9 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
                 "language": "dart",
                 "checks": [
                     {
-                        "name": "analyze",
+                        "name": "analyze/lib",
                         "role": "types",
-                        "command": ["dart", "analyze", "--fatal-infos", "."],
+                        "command": ["dart", "analyze", "--fatal-infos", "lib"],
                     },
                     {
                         "name": "custom-lint",
@@ -766,6 +807,7 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
     for rel in (
         "analysis_options.yaml",
         "packages/a/analysis_options.yaml",
+        "packages/a/analyze/analysis_options.yaml",
         "packages/b/analysis_options.yaml",
     ):
         path = repository / rel
@@ -780,7 +822,8 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
         "./analyze-lib",
         "./analyze-it",
         "./flutter-analyze",
-        "packages/a/analyze",
+        "./shell-analyze",
+        "packages/a/analyze/lib",
         "packages/a/custom-lint",
         "packages/a/sub/analyze",
         "packages/b/analyze",
@@ -788,9 +831,14 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
     (repository / "packages/a/analysis_options.yaml").write_text(
         "plugins:\n  flutter_skill_lints: ^2.0.0\n"
     )
-    commit(repository, "bump package a analysis options")
+    base3 = commit(repository, "bump package a analysis options")
     assert debt_update.changed_gate_keys(repository, base2) == {
-        "packages/a/analyze",
+        "packages/a/analyze/lib",
         "packages/a/custom-lint",
         "packages/a/sub/analyze",
     }
+    (repository / "packages/a/analyze/analysis_options.yaml").write_text(
+        "plugins:\n  flutter_skill_lints: ^2.0.0\n"
+    )
+    commit(repository, "bump nested path matching gate name prefix")
+    assert debt_update.changed_gate_keys(repository, base3) == set()
