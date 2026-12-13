@@ -52,16 +52,6 @@ def _parse(argv: list[str]) -> tuple[argparse.Namespace, dict[str, str]]:
 def _evidence(root: Path) -> UiEvidence:
     found = head_evidence(root)
     if isinstance(found, UiEvidence):
-        if found.unread_plans:
-            raise ValueError(
-                "look prepare: these Surface lines name no route: "
-                + "; ".join(
-                    f"{plan}: `{_surface_line(root / plan)}`"
-                    for plan in found.unread_plans
-                )
-                + "; put each route right after the surface kind, starting with `/`, "
-                "as in `Surface: Existing — /settings, rendered by ...`"
-            )
         if found.groups:
             return found
         reason = "this change is native; take native screenshots, then run `look`"
@@ -88,13 +78,6 @@ def _images(root: Path, groups: tuple[RouteGroup, ...]) -> list[str]:
         for name in dict.fromkeys(names)
         for width in WIDTHS
     ]
-
-
-def _surface_line(plan: Path) -> str:
-    from ui_proof import reference_section
-
-    lines = reference_section(plan.read_text()).splitlines()
-    return next((line for line in lines if line.startswith("Surface:")), "Surface:")
 
 
 def prepare(root: Path, argv: list[str]) -> int:

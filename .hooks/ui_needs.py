@@ -19,7 +19,7 @@ from local_ui_proof import (
     evidence_root,
     local_visible_context,
 )
-from ui_plan_owner import plans_reference_problem
+from ui_plan_owner import owner_lines, plans_reference_problem
 from ui_proof import (
     ROUTE_PARAM,
     UNCHANGED_LINE,
@@ -54,7 +54,6 @@ class UiEvidence:
     drift: str | None = None
     look: str | None = None
     saved_sign_ins: tuple[str, ...] = ()
-    unread_plans: tuple[str, ...] = ()
 
 
 def saved_sign_ins(evidence: Path) -> tuple[str, ...]:
@@ -181,6 +180,101 @@ def _route_groups(
     return tuple(groups)
 
 
+def _surface_line(text: str) -> str | None:
+    return next(
+        (
+            line
+            for line in reference_section(text).splitlines()
+            if line.startswith("Surface:")
+        ),
+        None,
+    )
+
+
+def _web_plan_routes(
+    root: Path,
+    active: dict[str, str],
+    plan_routes: dict[str, tuple[str, ...]],
+    visible: list[str],
+    candidates: list[str],
+) -> tuple[dict[str, tuple[str, ...]], str | None]:
+    web: dict[str, tuple[str, ...]] = {}
+    unread: list[str] = []
+    for name, routes in plan_routes.items():
+        if not routes and len(active) > 1:
+            owned = list(owner_lines(active[name], visible)) or list(
+                owner_lines(active[name], candidates)
+            )
+            if owned and is_native(owned, root):
+                continue
+        web[name] = routes
+        if not routes and (line := _surface_line(active[name])) is not None:
+            unread.append(f"{name}: `{line}`")
+    if not unread:
+        return web, None
+    return (
+        web,
+        "these Surface lines name no route: "
+        + "; ".join(unread)
+        + "; put each route right after the surface kind, starting with `/`, "
+        "as in `Surface: Existing — /settings, rendered by ...`",
+    )
+
+
+def _web_evidence(
+    root: Path,
+    evidence: Path,
+    head: str,
+    active: dict[str, str],
+    plan_routes: dict[str, tuple[str, ...]],
+    visible: list[str],
+    candidates: list[str],
+    dirty_ui: bool,
+    min_mtime_ns: int,
+    new_findings: NewFindings,
+    point: partial[str],
+) -> tuple[UiEvidence | str | None, tuple[RouteGroup, ...], dict[str, tuple[str, ...]]]:
+    from ui_drift import library_file, screens_problem
+    from ui_regress import regress_problem
+
+    web_routes, problem = _web_plan_routes(
+        root, active, plan_routes, visible, candidates
+    )
+    if problem:
+        return problem, (), web_routes
+    if not web_routes and plan_routes:
+        return None, (), web_routes
+    library = library_file(root, visible) if web_routes else None
+    groups = _route_groups(
+        root,
+        evidence,
+        head,
+        web_routes,
+        dirty_ui,
+        min_mtime_ns,
+        library is not None,
+        new_findings,
+    )
+    if any(group.problem for group in groups):
+        return (
+            UiEvidence(head, groups, saved_sign_ins=saved_sign_ins(evidence)),
+            groups,
+            web_routes,
+        )
+    routes = sorted({route for group in web_routes.values() for route in group})
+    screens = [(list(group.clean), group.plans) for group in groups]
+    if drift := screens_problem(
+        root,
+        head,
+        evidence,
+        library,
+        routes if web_routes else None,
+        allow_dirty=dirty_ui,
+    ) or regress_problem(root, evidence, screens, active, point):
+        return UiEvidence(head, groups, drift=drift), groups, web_routes
+    return None, groups, web_routes
+
+
 def ui_evidence(
     root: Path, base: str | None, context: VisibleContext | None
 ) -> UiEvidence | str | None:
@@ -216,45 +310,27 @@ def ui_evidence(
             return problem
         if not plan_routes:
             return None
-    from ui_regress import branch_base, old_finder, regress_problem
+    from ui_regress import branch_base, old_finder
 
     point = partial(branch_base, root, base_branch, head)
     new_findings = old_finder(root, evidence, point)
     groups: tuple[RouteGroup, ...] = ()
-    unread_plans: tuple[str, ...] = ()
     if not is_native(list(dict.fromkeys((*visible, *candidates))), root):
-        from ui_drift import library_file, screens_problem
-
-        unread_plans = tuple(name for name, routes in plan_routes.items() if not routes)
-        library = library_file(root, visible) if plan_routes else None
-        groups = _route_groups(
+        early, groups, plan_routes = _web_evidence(
             root,
             evidence,
             head,
+            active,
             plan_routes,
+            visible,
+            candidates,
             dirty_ui,
             min_mtime_ns,
-            library is not None,
             new_findings,
+            point,
         )
-        if any(group.problem for group in groups):
-            return UiEvidence(
-                head,
-                groups,
-                saved_sign_ins=saved_sign_ins(evidence),
-                unread_plans=unread_plans,
-            )
-        routes = sorted({route for group in plan_routes.values() for route in group})
-        screens = [(list(group.clean), group.plans) for group in groups]
-        if drift := screens_problem(
-            root,
-            head,
-            evidence,
-            library,
-            routes if plan_routes else None,
-            allow_dirty=dirty_ui,
-        ) or regress_problem(root, evidence, screens, active, point):
-            return UiEvidence(head, groups, drift=drift, unread_plans=unread_plans)
+        if early is not None:
+            return early
     scopes = [*plan_routes.values(), *(routes for _, routes in unchanged)]
     listed = [route for scope in scopes for route in scope] if all(scopes) else []
     look = _local_look_problem(
@@ -275,7 +351,7 @@ def ui_evidence(
             new_findings,
         ),
     )
-    return UiEvidence(head, groups, look=look, unread_plans=unread_plans)
+    return UiEvidence(head, groups, look=look)
 
 
 def needs_problem(root: Path, base: str | None, context: VisibleContext) -> str | None:
