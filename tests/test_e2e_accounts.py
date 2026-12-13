@@ -435,6 +435,207 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
             False,
             "password",
         ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
+                    "export default {\n"
+                    '  use: { baseURL: "https://staging.example.test" },\n'
+                    "  projects: [\n"
+                    '    { name: "local", testDir: "e2e/local", use: { baseURL: `http://127.0.0.1:${port}` } },\n'
+                    '    { name: "staging", testDir: "e2e/staging" },\n'
+                    "  ],\n"
+                    "};\n"
+                ),
+                "e2e/local/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("local override", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
+                    "export default {\n"
+                    "  use: { baseURL: `http://127.0.0.1:${port}` },\n"
+                    "  metadata: { url: process.env.STAGING_REPORT_URL },\n"
+                    "};\n"
+                ),
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "e2e/products.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("products local", async () => { await updateRole(id, "admin"); });\n'
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/locator-before-try.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("declares locator before try", async ({ page }) => {\n'
+                    '  const revokeButton = page.getByRole("button", { name: "Revoke all sessions" });\n'
+                    "  try { await revokeButton.click(); }\n"
+                    "  finally { await signInAsStaff(); }\n"
+                    "});\n"
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/sibling-button-var.spec.ts": (
+                    'import { expect, test } from "@playwright/test";\n'
+                    'test("checks visible only", async ({ page }) => {\n'
+                    '  const button = page.getByRole("button", { name: "Revoke all sessions" });\n'
+                    "  await expect(button).toBeVisible();\n"
+                    "});\n"
+                    'test("dismisses dialog", async ({ page }) => {\n'
+                    '  const button = page.getByRole("button", { name: "Dismiss" });\n'
+                    "  await button.click();\n"
+                    "});\n"
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/password-strength.spec.ts": (
+                    'import { expect, test } from "@playwright/test";\n'
+                    'test("checks live password strength", async ({ page }) => {\n'
+                    '  await page.getByLabel("New password").fill("weak");\n'
+                    '  await expect(page.getByText("Too short")).toBeVisible();\n'
+                    "});\n"
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/log-restore-string.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("logs string in finally", async () => {\n'
+                    '  try { await auth.updatePassword("orig", "tmp"); }\n'
+                    '  finally { console.log("restorePassword skipped"); }\n'
+                    "});\n"
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/title-reset-password.spec.ts": (
+                    'import { expect, test } from "@playwright/test";\n'
+                    'test("resetPassword requires verification", async ({ page }) => {\n'
+                    '  await expect(page.getByText("Verify")).toBeVisible();\n'
+                    "});\n"
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_if_branch_finalizer.py": (
+                    "def restore_password() -> None:\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "def test_branch(request, should_change) -> None:\n"
+                    "    if should_change:\n"
+                    "        request.addfinalizer(restore_password)\n"
+                    '        auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_addcleanup_same_args.py": (
+                    "import unittest\n"
+                    "class StaffCase(unittest.TestCase):\n"
+                    "    def test_repeat(self) -> None:\n"
+                    '        self.addCleanup(auth.update_password, "staff", "temporary")\n'
+                    '        auth.update_password("staff", "temporary")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/conftest.py": (
+                    "import pytest\n"
+                    "def _restore() -> None:\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "@pytest.fixture(autouse=True)\n"
+                    "def staff_pw(request) -> None:\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                    "    assert check_saved()\n"
+                    "    request.addfinalizer(_restore)\n"
+                ),
+                "e2e/test_smoke.py": "def test_smoke() -> None:\n    pass\n",
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_setup_module.py": (
+                    "def setup_module() -> None:\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                    "    assert check_saved()\n"
+                    "def teardown_module() -> None:\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "def test_smoke() -> None:\n"
+                    "    pass\n"
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_class_yield_fixture.py": (
+                    "import pytest\n"
+                    "class TestStaff:\n"
+                    "    @pytest.fixture(autouse=True)\n"
+                    "    def restore_pw(self):\n"
+                    "        yield\n"
+                    '        auth.update_password("staff", "orig")\n'
+                    "    def test_change(self) -> None:\n"
+                    '        auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            True,
+            "",
+        ),
     ],
     ids=[
         "fail-multiline-update-user-password",
@@ -464,6 +665,19 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
         "fail-catch-and-finally-repeat-same-role-write",
         "fail-conditional-addfinalizer-does-not-cover",
         "fail-page-close-does-not-borrow-module-close",
+        "ok-project-loopback-baseurl-overrides-hosted-root",
+        "ok-metadata-staging-report-env-stays-local",
+        "ok-products-spec-filename-not-hosted",
+        "ok-locator-declared-before-try-clicked-in-try",
+        "ok-sibling-test-button-var-does-not-taint-visibility",
+        "ok-fill-new-password-without-submit-strength-check",
+        "fail-console-log-restore-string-in-finally",
+        "ok-test-title-resetpassword-read-only",
+        "ok-conditional-branch-finalizer-covers-same-branch",
+        "fail-addcleanup-repeats-same-password-args",
+        "fail-conftest-autouse-late-finalizer",
+        "fail-setup-module-mutation-with-only-teardown-module",
+        "ok-class-scoped-autouse-yield-fixture",
     ],
 )
 def test_hosted_e2e_account_precision_round1_cases(
