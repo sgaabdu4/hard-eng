@@ -19,8 +19,8 @@ Deliverables: None
 - #1201 comment, a capture that reads a page while the marker is still there is a fault: In scope — A page that keeps its early shell past the settle limit keeps no image
 - Every installed project kind (React, Vue or Svelte single-page apps, Next.js, Flutter): In scope — one red and one fixed fixture per web kind
 - #1201 Check 2, each route in the router has its own shell: Proposal — not built: a hand-written route list cannot be read without running the app, and no build may run in a hook; the browser check of each captured route (blank-before-code) judges it at run time; yes — coordinator, task message of 12 Dec 2026 ("go ahead with the shell-marker wait and check 2 on c6239c58c now")
-- #1201 Check 4, realistic data: Later — coordinator — Authority: "check 4 waits for slot 8" (coordinator answer of 12 Dec 2026)
-- #1201 related lesson, outside test data: Later — coordinator — Authority: "for outside test data, build nothing more and report it" (coordinator answer of 12 Dec 2026); test retries are already refused by `.hooks/retry_forms.py`
+- #1201 Check 4, realistic data: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003, coordinator answer of 12 Dec 2026: check 4 waits for slot 8)
+- #1201 related lesson, outside test data: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003, coordinator answer of 12 Dec 2026: build nothing more and report it); test retries are already refused by `.hooks/retry_forms.py`
 - Old findings at an update: In scope — Old shell findings are recorded and an added one still fails
 - No client names anywhere: In scope — No client or project name, local path or project revision appears in code, tests, plans or PR text
 
