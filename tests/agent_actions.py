@@ -9,7 +9,8 @@ from typing import NamedTuple
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 REFERENCE_FILE = re.compile(r"skills/[\w-]+/[\w./-]+\.md$")
 SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
-LINE_PREFIX = re.compile(r"^(?:[^\s:]+:\d+:|\d+\s*(?:\t|→|:))")
+LINE_PREFIX = re.compile(r"^(?:[^\s:]+\.md(?::\d+:|-\d+-)|\d+\s*(?:\t|→|:|-))")
+PATH_LINE = re.compile(r"^([^\s:]+\.md)(?::\d+:|-\d+-)(.*)$")
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
@@ -188,22 +189,28 @@ def read_file(seen_lines: set[str], lines: set[str] | frozenset[str]) -> bool:
     )
 
 
-def matched_group(
-    paths: list[Path],
-    unique: set[str],
-    action_lines: list[tuple[str, set[str]]],
-) -> list[Path]:
-    if len(paths) == 1:
-        return paths
-    named = [
-        path
-        for path in paths
-        if any(
-            path.name in detail and (unique & returned)
-            for detail, returned in action_lines
-        )
-    ]
-    return named or paths
+def names_path(prefix: str, rel: str) -> bool:
+    clean = prefix.removeprefix("./")
+    return rel == clean or rel.endswith(f"/{clean}") or clean.endswith(f"/{rel}")
+
+
+def file_returned_lines(actions: list[Action], rel: str) -> set[str]:
+    """Whole lines in ok actions that identify rel itself: a Read of rel or path-prefixed grep/rg lines for rel."""
+    lines: set[str] = set()
+    for action in actions:
+        if action.kind == "reference" and names_path(action.detail, rel):
+            lines.update(returned_lines(action.result))
+            continue
+        if action.kind != "command":
+            continue
+        for raw in action.result.splitlines():
+            if (
+                (found := PATH_LINE.match(raw.strip()))
+                and names_path(found.group(1), rel)
+                and (text := found.group(2).strip())
+            ):
+                lines.add(text)
+    return lines
 
 
 def rule_files_read(actions: list[Action], root: Path) -> list[str]:
@@ -213,33 +220,26 @@ def rule_files_read(actions: list[Action], root: Path) -> list[str]:
         for action in actions
         if action.ok and action.kind in {"command", "reference", "skill"}
     ]
-    action_lines = [
-        (action.detail, returned_lines(action.result)) for action in ok_actions
-    ]
-    seen_lines: set[str] = set().union(*(returned for _, returned in action_lines))
+    seen_lines = returned_lines("\n".join(action.result for action in ok_actions))
     loaded = {
         action.detail
         for action in ok_actions
         if action.kind == "skill" and not action.result
     }
     files = {path: file_lines(path) for path in root.glob(".agents/skills/*/**/*.md")}
-    content_counts = Counter(line for lines in set(files.values()) for line in lines)
-    groups: dict[frozenset[str], list[Path]] = {}
+    counts = Counter(line for lines in files.values() for line in lines)
+    found: list[str] = []
     for path, lines in files.items():
-        groups.setdefault(lines, []).append(path)
-    found: set[str] = {
-        path.relative_to(root).as_posix()
-        for path in files
-        if path.name == "SKILL.md" and path.parent.name in loaded
-    }
-    for lines, paths in groups.items():
-        unique = {line for line in lines if content_counts[line] == 1}
-        if not read_file(seen_lines, unique):
+        rel = path.relative_to(root).as_posix()
+        if path.name == "SKILL.md" and path.parent.name in loaded:
+            found.append(rel)
             continue
-        found.update(
-            path.relative_to(root).as_posix()
-            for path in matched_group(paths, unique, action_lines)
-        )
+        unique = {line for line in lines if counts[line] == 1}
+        if unique:
+            if read_file(seen_lines, unique):
+                found.append(rel)
+        elif read_file(file_returned_lines(ok_actions, rel), lines):
+            found.append(rel)
     return sorted(found)
 
 
