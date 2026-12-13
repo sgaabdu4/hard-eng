@@ -139,7 +139,7 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     )
     _write(tmp_path, "tests/fixtures/vercel.json", '{"cleanUrls": true}\n')
     _write(tmp_path, ".agents/templates/wrangler.toml", 'name = "tpl"\n')
-    block = "on: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # xcrun notarytool submit app.zip\n          wrangler deploy\n    environment:\n      name: release\nenv:\n  C: |\n    environment: staging\n      name: staging\n"
+    block = "on: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Test notarytool wrapper\n        run: |\n          # xcrun notarytool submit app.zip\n          wrangler deploy\n    environment:\n      name: release\nenv:\n  C: |\n    environment: staging\n      name: staging\n"
     _write(tmp_path, ".github/workflows/deploy.yml", block)
     _deploy_workflow(tmp_path, "production", ".github/workflows/old.yml.off")
     _deploy_workflow(tmp_path, "production", "web/.github/workflows/deploy.yml")
@@ -149,6 +149,12 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     _write(tmp_path, ".gitignore", ".env.local\n.env.*.local\n")
     _commit_all(tmp_path)
     assert env_config.env_config_findings(tmp_path) == []
+
+    _write(tmp_path, "wrangler.jsonc", '{"name": "scratch"}\n')
+    assert env_config.env_config_findings(tmp_path) == []
+    assert env_config.env_config_command(tmp_path) == 0
+    assert env_config.sentry_notice(tmp_path, {}) is None
+    (tmp_path / "wrangler.jsonc").unlink()
 
     _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
     env_config.env_config_quick_check(
@@ -565,6 +571,11 @@ def test_a_tracked_host_config_marks_production(
         ("codemagic.yaml", "workflows:\n  release: {}\n", "codemagic.yaml"),
         ("scripts/installer.iss", "[Setup]\nAppName=App\n", "scripts/installer.iss"),
         (
+            "installer/test_runner.iss",
+            "[Setup]\nAppName=App\n",
+            "installer/test_runner.iss",
+        ),
+        (
             ".github/workflows/notarize.yml",
             "on: push\njobs:\n  sign:\n    runs-on: macos-latest\n    steps:\n      - run: xcrun notarytool submit app.zip\n",
             ".github/workflows/notarize.yml: job `sign`",
@@ -639,6 +650,13 @@ def test_ci_deploy_reader_handles_inline_maps_folded_names_ref_checks_and_github
     assert env_config.deploy_environments({".github/workflows/d.yml": inline_prod}) == {
         "production": ".github/workflows/d.yml: job `deploy`"
     }
+    inline_comma = (
+        "on: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n"
+        """    environment: {name: "${{ format('{0}-{1}', 'production', matrix.region) }}", url: https://staging.example.com}\n"""
+    )
+    assert env_config.deploy_environments(
+        {".github/workflows/c.yml": inline_comma}
+    ) == {"production": ".github/workflows/c.yml: job `deploy`"}
 
     folded = (
         "on: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n"
