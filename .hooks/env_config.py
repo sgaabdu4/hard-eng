@@ -359,7 +359,11 @@ def _runs_notarytool(code: str) -> bool:
             tokens.pop(0)
         if tokens and (
             tokens[0] == "notarytool"
-            or (tokens[0] == "xcrun" and "notarytool" in tokens[1:])
+            or (
+                tokens[0] == "xcrun"
+                and "notarytool" in tokens[1:]
+                and not ({"-f", "--find"} & set(tokens[1 : tokens.index("notarytool")]))
+            )
         ):
             return True
     return False
