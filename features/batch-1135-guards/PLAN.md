@@ -35,7 +35,8 @@ Hosts: the plan check runs in every host.
 - [ ] A hotfix over the cap still fails under a stacked feature → `tests/test_plan_hotfix.py::test_a_hotfix_over_the_cap_still_fails_under_a_stacked_feature`
 - [ ] Regression: a 50-line hotfix with a 200-line feature stacked on it fails the cap and the step-file rule → `tests/test_plan_hotfix.py::test_a_feature_stacked_on_a_hotfix_does_not_count_against_it`, fixed in `.hooks/plan_hotfix.py`
 - [ ] Opening a PR into a base that lists far more files than the branch changes against its shipping base is refused → `tests/test_pr_create_check.py::test_a_pr_into_a_base_that_inflates_its_files_is_refused`, in `.hooks/pr_create_check.py` and `.hooks/command_guard.py`
-- [ ] A PR into its own base, or with its own head, passes → `tests/test_pr_create_check.py::test_a_pr_into_its_own_base_or_from_another_head_passes`
+- [ ] A PR into its own base, a release head or another owner's head passes → `tests/test_pr_create_check.py::test_a_pr_into_its_own_base_or_from_another_head_passes`
+- [ ] A PR from a named local head is measured from that branch, not the checked-out one → `tests/test_pr_create_check.py::test_a_pr_from_a_named_head_is_measured_from_that_branch`
 - [ ] A release from the shipping base and a hotfix from the default branch pass → `tests/test_pr_create_check.py::test_a_release_or_hotfix_into_the_default_branch_passes`
 - [ ] Regression: a branch on develop opens a PR into main that lists 301 files and is not refused → `tests/test_pr_create_check.py::test_a_pr_into_a_base_that_inflates_its_files_is_refused`, fixed in `.hooks/pr_create_check.py`
 
