@@ -10,9 +10,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
-from flutter_screens import guideline_problem
+from flutter_screens import dart_import_visible, guideline_problem, resolve_dart_pending
 from gate_config import JsonValue
 from native_ui import (
     ASSETS,
@@ -29,7 +29,11 @@ from plans import _is_test as is_test_path
 from project_files import json_record, keep, keeping, parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
 
+if TYPE_CHECKING:
+    from dart_imports import DartPending
+
 NewFindings = Callable[[Mapping[str, object]], str | None]
+TextReader = Callable[[str], str | None]
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
 )
@@ -68,6 +72,7 @@ class Change:
     path: str
     patch: str | None
     text: str | None = None
+    renamed: bool = False
 
 
 def sha256(data: bytes) -> str:
@@ -82,18 +87,29 @@ def changed_lines(patch: str) -> list[str]:
     ]
 
 
-def is_visible(change: Change) -> bool:
-    """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
+def _stage(change: Change, defer: bool = False) -> "tuple[bool, bool] | DartPending":
     path = PurePosixPath(change.path)
     if is_test_path(path):
-        return False
+        return False, False
     if change.patch is None:
-        return True
+        return True, False
     suffix = path.suffix.lower()
-    comment_only = is_comment_only_patch(suffix, change.patch, change.text)
+    if suffix == ".dart":
+        dart = dart_import_visible(
+            change.patch, change.text, path, change.renamed, is_theme_path, defer
+        )
+        if dart is not None:
+            return dart
+    return _fallback_visible(change, path, suffix, change.patch), False
+
+
+def _fallback_visible(
+    change: Change, path: PurePosixPath, suffix: str, patch: str
+) -> bool:
+    comment_only = is_comment_only_patch(suffix, patch, change.text)
     if comment_only is True:
         return False
-    lines = changed_lines(change.patch)
+    lines = changed_lines(patch)
     if comment_only is None and not any(
         line.strip() and not COMMENT_LINE.match(line) for line in lines
     ):
@@ -108,14 +124,22 @@ def is_visible(change: Change) -> bool:
     if change.text is None and suffix in {".dart", ".swift"}:
         return suffix == ".swift" or "lib" in path.parts
     if suffix == ".dart":
-        return "lib" in path.parts and change_is_visible(
-            change.patch, text, is_dart_visible
-        )
+        return "lib" in path.parts and change_is_visible(patch, text, is_dart_visible)
     if suffix == ".swift":
-        return change_is_visible(change.patch, text, is_swift_visible)
+        return change_is_visible(patch, text, is_swift_visible)
     return suffix in {".js", ".ts"} and any(
         PAGE_WRITE.search(line) or TEMPLATE_MARKUP.search(line) for line in lines
     )
+
+
+def is_visible(
+    change: Change, root: Path | None = None, fetch: TextReader | None = None
+) -> bool:
+    """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
+    if root is not None:
+        return bool(visible_files([change], root, fetch))
+    result = _stage(change)
+    return result[0] if isinstance(result, tuple) else True
 
 
 def matches(name: str, patterns: list[str]) -> bool:
@@ -138,8 +162,12 @@ def ui_names(item: Mapping[str, object], patterns: list[str]) -> list[tuple[str,
     return []
 
 
-def visible_files(changes: list[Change]) -> list[str]:
-    return [change.path for change in changes if is_visible(change)]
+def visible_files(
+    changes: Sequence[Change], root: Path, fetch: TextReader | None = None
+) -> list[str]:
+    staged = [_stage(c, True) for c in changes]
+    flags = resolve_dart_pending(root, staged, is_theme_path, fetch)
+    return [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
 
 
 def reference_section(plan_text: str) -> str:
@@ -699,29 +727,34 @@ def evidence_problem(
     return None
 
 
-def visible_changes(
+def _classify_changes(
     root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
-) -> tuple[list[Change], list[str]]:
-    """The PR's changed UI files, and the names of those that can change what a screen shows, generated sources left out."""
+) -> tuple[list[Change], list[tuple[bool, bool]], list[str]]:
     from gate_config import generated_sources
 
     changes = [
         Change(
             name,
-            patch
-            if isinstance(patch := item.get("patch") if is_new else None, str)
-            else None,
-            (root / name).read_text(errors="replace")
-            if (root / name).is_file()
-            else None,
+            p if isinstance(p := item.get("patch") if is_new else None, str) else None,
+            f.read_text(errors="replace") if (f := root / name).is_file() else None,
+            bool(item.get("previous_filename") or item.get("status") == "renamed"),
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
     ]
-    visible = visible_files(changes)
-    return changes, [
-        name for name in visible if name not in generated_sources(root, visible)
-    ]
+    staged = [_stage(c, True) for c in changes]
+    flags = resolve_dart_pending(root, staged, is_theme_path)
+    visible = [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
+    generated = generated_sources(root, visible)
+    return changes, flags, [name for name in visible if name not in generated]
+
+
+def visible_changes(
+    root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
+) -> tuple[list[Change], list[str]]:
+    """The PR's changed UI files, and the names of those that can change what a screen shows, generated sources left out."""
+    changes, _, visible = _classify_changes(root, files, patterns)
+    return changes, visible
 
 
 def ship_problem(
@@ -739,12 +772,14 @@ def ship_problem(
     plan_digest: str = "",
     count_reads: bool = False,
     downloaded: dict[str, bytes] | None = None,
+    classified: tuple[list[Change], list[tuple[bool, bool]], list[str]] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `count_reads` also needs a clean look read of every After image on this branch, after it left the base."""
     from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
-    changes, visible = visible_changes(root, files, patterns)
-    if problem := motion_problem(root, changes, videos):
+    changes, flags, visible = classified or _classify_changes(root, files, patterns)
+    motion = [c for c, (_, uri) in zip(changes, flags, strict=True) if not uri]
+    if problem := motion_problem(root, motion, videos):
         return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
@@ -922,6 +957,7 @@ def ui_evidence(
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
     downloaded = {url: fetched[url] for url in after} if fetch is not None else {}
     kept = kept_captures(root, pull.head_sha) if merged else None
+    classified = _classify_changes(root, files, patterns)
 
     def judged_at(commit: str, saved: Path | None = None) -> str | None:
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
@@ -945,6 +981,7 @@ def ui_evidence(
                     plan_digest=plan_digest,
                     count_reads=merged is None,
                     downloaded=downloaded,
+                    classified=classified,
                 )
             except ValueError as error:
                 if merged is None:
@@ -958,6 +995,6 @@ def ui_evidence(
         )
     elif not problem and not merged:
         digests = {sha256(data) for data in downloaded.values()}
-        keep_captures(root, pull, digests, files, patterns, plan_text)
+        keep_captures(root, pull, digests, classified[2], plan_text)
     if problem:
         raise ValueError(f"UI evidence: {problem}")

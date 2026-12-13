@@ -5,6 +5,7 @@ import os
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import cast
 
 from debt import (
     ADOPT,
@@ -15,7 +16,7 @@ from debt import (
     sole_update,
     update_change,
 )
-from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE
+from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
 
 UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it. If the update alone cannot pass its checks: {BASE_FIRST}"
 WAITS = f"{DEBT_FILE} waits for a PR into {{0}} to record the old findings, so this branch keeps it as it is and owes nothing; once that PR merges, merge {{0}} into this branch, run {ADOPT} and commit."
@@ -23,17 +24,24 @@ KEPT = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} waits for a PR into {{}} to record the
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
-def pr_head(root: Path) -> str:
-    """The PR head: the second parent of the merge commit that a GitHub pull_request run or a GitLab merged-results pipeline checks out, else HEAD; a sync merge at a branch tip has the base as its first parent too."""
+def _head_parents(root: Path) -> list[str]:
     from plans import _git_output
 
+    try:
+        return _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+    except subprocess.CalledProcessError:
+        return []
+
+
+def pr_head(root: Path) -> str:
+    """The PR head: the second parent of the merge commit that a GitHub pull_request run or a GitLab merged-results pipeline checks out, else HEAD; a sync merge at a branch tip has the base as its first parent too."""
     merged = os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result" or (
         os.environ.get("GITHUB_ACTIONS") == "true"
         and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
     )
     if not merged:
         return "HEAD"
-    parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+    parents = _head_parents(root)
     return parents[1] if len(parents) == 2 else "HEAD"
 
 
@@ -46,32 +54,36 @@ def received_record(root: Path, base: str) -> tuple[str, Record] | None:
     )
 
 
+def _merge_head(root: Path) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+
+
 def newest(root: Path, base: str) -> tuple[str, Record] | None:
     from plans import _git_output
 
     head = pr_head(root)
-    merging = ""
-    if head == "HEAD":
-        merging = subprocess.run(
-            ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
+    merging = _merge_head(root) if head == "HEAD" else ""
     span = f"{base}..{head}"
-    line = set(_git_output(root, "rev-list", "--first-parent", span).split())
+    try:
+        line = set(_git_output(root, "rev-list", "--first-parent", span).split())
+        found = _git_output(
+            root, "rev-list", "--first-parent", "--merges", "--parents", span
+        )
+    except subprocess.CalledProcessError:
+        return None
     merges = [("HEAD", merging)] if merging else []
-    found = _git_output(
-        root, "rev-list", "--first-parent", "--merges", "--parents", span
-    )
     merges += [(merge.split()[1], merge.split()[2]) for merge in found.splitlines()]
     for first, other in merges:
         text = git_file(root, other, DEBT_FILE)
         if text is None or ancestor(root, other, base):
             continue
-        meet = _git_output(root, "merge-base", first, other).strip()
-        if meet not in line:
+        if _merge_base(root, first, other) not in line:
             return other, parse(json.loads(text))
     return None
 
@@ -148,24 +160,263 @@ def own_record(root: Path, base: str) -> Record | None:
     return None if foreign(root, base, record) else record
 
 
+def _is_push_ci() -> bool:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return os.environ.get("GITHUB_EVENT_NAME") == "push"
+    return (
+        os.environ.get("GITLAB_CI") == "true"
+        and not os.environ.get("CI_MERGE_REQUEST_IID")
+        and bool(os.environ.get("CI_COMMIT_BRANCH"))
+    )
+
+
+def _landed_direct_join(root: Path, base: str) -> str | None:
+    """The default-branch parent of a landed CI push merge on the shipping base, when HEAD is git's own merge of `(base, main)` and `parents[1]` is on the default branch's first-parent line after `base`."""
+    if not _is_push_ci():
+        return None
+    from forge import release_branch
+    from plans import _git_output
+    from ship_record import _joins_other_base, _remote_tip, _unedited
+
+    parents = _head_parents(root)
+    if len(parents) != 2:
+        return None
+    ref = f"{base}^{{commit}}"
+    try:
+        base_sha = _git_output(root, "rev-parse", "--verify", ref).strip()
+    except subprocess.CalledProcessError:
+        return None
+    if parents[0] != base_sha:
+        return None
+    default = release_branch(root)
+    tip = _remote_tip(root, default) if default else None
+    if tip is None or not _joins_other_base(root, "HEAD", base, default, tip):
+        return None
+    try:
+        line = set(
+            _git_output(
+                root, "rev-list", "--first-parent", f"{base_sha}..{tip}"
+            ).split()
+        )
+    except subprocess.CalledProcessError:
+        return None
+    if parents[1] not in line or not _unedited(root, "HEAD", parents[0], parents[1]):
+        return None
+    return parents[1]
+
+
+def join_target(root: Path, base: str | None) -> str | None:
+    """For a GitLab merged-results join, the target parent of the synthetic merge (not the fork point); else `base`."""
+    if base is None or os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") != "merged_result":
+        return base
+    from ship_record import join_tip
+
+    parents = _head_parents(root)
+    if len(parents) == 2 and join_tip(root, parents[1], parents[0]) is not None:
+        return parents[0]
+    return base
+
+
+def _join_source(root: Path, base: str) -> str | None:
+    from ship_record import join_tip
+
+    head = pr_head(root)
+    merging = _merge_head(root) if head == "HEAD" else ""
+    if (tip := join_tip(root, head, base, merging)) is not None:
+        return tip
+    return _landed_direct_join(root, base) if head == "HEAD" else None
+
+
+def join_source(root: Path, base: str | None) -> str | None:
+    """The remote default-branch tip when this change is a pure join into `base` (committed, in-progress merge, direct PR, or its landed CI push), cached while `references` is kept; else None."""
+    target = join_target(root, base)
+    if target is None:
+        return None
+    from project_files import keep
+
+    return keep(
+        "references",
+        ("join_source", str(root), target),
+        lambda: _join_source(root, target),
+    )
+
+
+def direct_join(root: Path, base: str | None) -> bool:
+    """A CI direct PR from the default branch into `base`, or its landed CI push merge on `base`: neither can drop lines fixed only on `base`."""
+    target = join_target(root, base)
+    if target is None:
+        return False
+    head = pr_head(root)
+    if head != "HEAD":
+        if (tip := join_source(root, target)) is None:
+            return False
+        from plans import _git_output
+
+        ref = f"{head}^{{commit}}"
+        return _git_output(root, "rev-parse", ref).strip() == tip
+    return _landed_direct_join(root, target) is not None
+
+
+def direct_join_active(root: Path) -> bool:
+    """Whether the active check (or CI merge base) is a direct join of the default branch."""
+    if pr_head(root) == "HEAD" and not _is_push_ci():
+        return False
+    from plans import default_branch_point
+    from project_files import KEPT
+
+    named = cast(
+        "tuple[Path, str] | None",
+        KEPT.get("references", {}).get(("freshness base",)),
+    )
+    if named is not None and named[0] == root and named[1]:
+        base: str | None = named[1]
+    else:
+        parents = _head_parents(root)
+        base = parents[0] if len(parents) == 2 else default_branch_point(root)
+    return direct_join(root, base)
+
+
+def fixed_line_problem(
+    root: Path, group: Group, gate: Gate, fixed: Counter[str]
+) -> bool:
+    """Refuse fixed recorded gate lines unless this is a verified CI direct join whose head cannot drop lines fixed only on the base."""
+    if direct_join_active(root):
+        return False
+    print(
+        f"FAIL {gate['name']} @ {group['path']}: {fixed.total()} recorded lines are fixed; run "
+        f"{ADOPT} to drop them from {DEBT_FILE}"
+    )
+    return True
+
+
+def merged_record(root: Path, base: str) -> tuple[str, Record] | None:
+    """The default tip and its record on a pure join, else the commit and record brought by the newest merge."""
+    target = join_target(root, base) or base
+    if (tip := join_source(root, target)) is not None and (
+        record := base_record(root, tip)
+    ) is not None:
+        return tip, record
+    return received_record(root, target)
+
+
 def kept_mark(root: Path, base: str, current: Record) -> list[str] | None:
     """A PR keeps a mark for another branch as the base holds it or a merge brought it, and owes nothing; None when the change holds no such mark."""
-    if not foreign(root, base, current):
+    target = join_target(root, base) or base
+    if not foreign(root, target, current):
         return None
-    found = received_record(root, base)
-    held = (base_record(root, base), found[1] if found else None)
-    if any(record and record.text() == current.text() for record in held):
+    if (before := base_record(root, target)) and before.text() == current.text():
+        return []
+    found = received_record(root, target)
+    if found and found[1].text() == current.text():
+        return []
+    if (
+        (tip := join_source(root, target)) is not None
+        and (tip_rec := base_record(root, tip)) is not None
+        and tip_rec.text() == current.text()
+    ):
         return []
     return [KEPT.format(current.pending)]
 
 
+def _resolve_target(root: Path, base: str | None) -> str | None:
+    if base is None:
+        from plans import default_branch_point
+
+        base = default_branch_point(root)
+    return join_target(root, base)
+
+
+def _has_merge_since(lines: list[str], target: str) -> bool:
+    """Whether any commit reachable from HEAD before `target` in the cached `rev-list --parents` graph has >= 2 parents."""
+    if not lines:
+        return False
+    parents = {parts[0]: parts[1:] for line in lines if (parts := line.split())}
+    if target not in parents:
+        return any(len(node) > 1 for node in parents.values())
+    seen: set[str] = {target}
+    stack = [lines[0].split()[0]]
+    while stack:
+        commit = stack.pop()
+        if commit in seen or commit not in parents:
+            continue
+        seen.add(commit)
+        if len(node := parents[commit]) > 1:
+            return True
+        stack.extend(node)
+    return False
+
+
+def _has_branch_merge(root: Path, target: str) -> bool:
+    """Whether this checkout can carry a merged branch: always possible in CI PR/push, else only with `MERGE_HEAD` or a merge commit since `target` in the cached shipping-branch history."""
+    if pr_head(root) != "HEAD" or _is_push_ci():
+        return True
+    from generated_marks import pre_push_snapshot
+    from plans import default_branch_point
+    from project_files import is_ci_env
+    from ship_record import branch_history, has_merge_head
+
+    if not (pre_push_snapshot(root) or is_ci_env()) and has_merge_head(root):
+        return True
+    point = default_branch_point(root) or target
+    lines = branch_history(root, point)
+    return lines is None or _has_merge_since(lines, target)
+
+
+def _deleted_debt(root: Path, target: str) -> bool:
+    from gate_config import changed_files
+
+    changed = changed_files(root, target)
+    return changed is None or DEBT_FILE in changed
+
+
+def _foreign_mark_cleared(
+    root: Path, target: str, mark_branch: str, found: tuple[str, Record] | None
+) -> bool:
+    """Only a merge from the remote branch that owns the mark, after that branch cleared it, may clear the base's foreign mark."""
+    from forge import release_branch
+    from ship_record import _remote_tip
+
+    if (tip := join_source(root, target)) is not None and mark_branch == release_branch(
+        root
+    ):
+        tip_rec = base_record(root, tip)
+        return tip_rec is None or not foreign(root, target, tip_rec)
+    if found is None or (owner := _remote_tip(root, mark_branch)) is None:
+        return False
+    if not ancestor(root, found[0], owner):
+        return False
+    meet = _merge_base(root, target, found[0])
+    return meet is not None and foreign(root, target, base_record(root, meet))
+
+
+def dropped_foreign_mark(
+    root: Path, base: str | None, current: Record | None, full: bool
+) -> list[str]:
+    """Refuse deleting or overwriting a foreign waiting mark unless the branch that owns the mark cleared it."""
+    if not full or (target := _resolve_target(root, base)) is None:
+        return []
+    has_merge = _has_branch_merge(root, target)
+    if current is None and not has_merge and not _deleted_debt(root, target):
+        return []
+    found = merged_record(root, target) if has_merge else None
+    if found is not None and foreign(root, target, found[1]):
+        return [KEPT.format(found[1].pending)]
+    before = base_record(root, target)
+    if before is None or not foreign(root, target, before):
+        return []
+    if _foreign_mark_cleared(root, target, before.pending, found):
+        return []
+    return [KEPT.format(before.pending)]
+
+
 def merged_change(root: Path, base: str, current: Record) -> bool:
     """A change that keeps a mark for another branch, or counts once against a record a merge brought into a base with none of its own: the check judges it as an ordinary PR, not as an update."""
-    if foreign(root, base, current):
+    target = join_target(root, base) or base
+    if foreign(root, target, current):
         return True
-    if own_record(root, base) is not None:
+    if own_record(root, target) is not None:
         return False
-    found = received_record(root, base)
+    found = received_record(root, target)
     return found is not None and not found[1].pending
 
 
@@ -173,11 +424,12 @@ def received_base(root: Path, base: str | None) -> tuple[Record | None, bool]:
     """The record the check counts a change against, and whether the change records an update: the base's own, or at a base with none the record a merge brought, which the change counts once as an ordinary PR, as `adopt` does."""
     if base is None:
         return None, False
-    before = own_record(root, base)
-    found = None if before is not None else received_record(root, base)
+    target = join_target(root, base) or base
+    before = own_record(root, target)
+    found = None if before is not None else received_record(root, target)
     if found is not None and not found[1].pending:
         return found[1], False
-    return before, update_change(root, base)
+    return before, update_change(root, target)
 
 
 def kept_lines(
@@ -198,21 +450,13 @@ def kept_lines(
     return lines
 
 
-def combined(before: Record, received: Record, start: Record | None) -> Record | None:
-    """A sync after main moved counts once against both records: each line keeps the smaller of its two counts and each shared schedule the larger PR count. When one side recorded a later update, its extra schedules come as it holds them, and its lines keep what it added since `start`, the record at the merge base. None when the shared schedules differ."""
-    shared = min(len(before.schedules), len(received.schedules))
-    if [total for total, _ in before.schedules[:shared]] != [
-        total for total, _ in received.schedules[:shared]
-    ]:
-        return None
-    side = max(before, received, key=lambda record: len(record.schedules))
-    since = start if len(side.schedules) > shared else None
-    schedules = [
-        (total, max(ours, theirs))
-        for (total, ours), (_, theirs) in zip(
-            before.schedules[:shared], received.schedules[:shared], strict=True
-        )
-    ] + side.schedules[shared:]
+def _shared_record(
+    before: Record,
+    received: Record,
+    side: Record,
+    since: Record | None,
+    schedules: list[tuple[int, int]],
+) -> Record:
     return Record(
         kept_lines(
             before.gates,
@@ -230,14 +474,136 @@ def combined(before: Record, received: Record, start: Record | None) -> Record |
     )
 
 
-def merge_base_record(root: Path, base: str, commit: str) -> Record | None:
+def combined(before: Record, received: Record, start: Record | None) -> Record | None:
+    """A sync after main moved counts once against both records: each line keeps the smaller of its two counts and each shared schedule the larger PR count. When one side recorded a later update, its extra schedules come as it holds them, and its lines keep what it added since `start`, the record at the merge base. None when the shared schedules differ."""
+    shared = min(len(before.schedules), len(received.schedules))
+    if [total for total, _ in before.schedules[:shared]] != [
+        total for total, _ in received.schedules[:shared]
+    ]:
+        return None
+    side = max(before, received, key=lambda record: len(record.schedules))
+    since = start if len(side.schedules) > shared else None
+    schedules = [
+        (total, max(ours, theirs))
+        for (total, ours), (_, theirs) in zip(
+            before.schedules[:shared], received.schedules[:shared], strict=True
+        )
+    ] + side.schedules[shared:]
+    return _shared_record(before, received, side, since, schedules)
+
+
+def _merge_base(root: Path, base: str, commit: str) -> str | None:
     from plans import _git_output
 
     try:
-        point = _git_output(root, "merge-base", base, commit).strip()
+        return _git_output(root, "merge-base", base, commit).strip()
     except subprocess.CalledProcessError:
         return None
-    return base_record(root, point)
+
+
+def merge_base_record(root: Path, base: str, commit: str) -> Record | None:
+    point = _merge_base(root, base, commit)
+    return None if point is None else base_record(root, point)
+
+
+def join_base(root: Path, base: str | None, before: Record | None) -> Record | None:
+    """The expected debt record of a pure join into `base` (without counting a PR); None when not a join or a waiting mark applies."""
+    target = join_target(root, base)
+    if target is None or (before is not None and before.pending):
+        return None
+    if (tip := join_source(root, target)) is None:
+        return None
+    received = base_record(root, tip)
+    if received is not None and received.pending:
+        return None
+    if before is None:
+        return received
+    if received is None:
+        return before
+    from debt_update import combine_join_records
+
+    return combine_join_records(root, target, tip, before, received)
+
+
+def join_problems(root: Path, base: str, current: Record) -> list[str] | None:
+    """A pure join of the remote default branch keeps the joined schedules with zero debt growth and no fabricated waiting mark; None when this change is not a join."""
+    from debt import growth
+
+    target = join_target(root, base) or base
+    expected = join_base(root, target, own_record(root, target))
+    if expected is None:
+        return None
+    if current.pending:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: only a Hard Eng update marks {DEBT_FILE} as waiting; run {ADOPT}"
+        ]
+    if grown := growth(current, expected):
+        return [
+            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
+        ]
+    if current.schedules != expected.schedules:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: a join keeps the joined schedules of {DEBT_FILE}; run {ADOPT}"
+        ]
+    return []
+
+
+def record_problems(
+    root: Path,
+    base: str | None,
+    current: Record,
+    before: Record | None,
+    updating: bool,
+    full: bool,
+) -> list[str]:
+    """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
+    from debt import (
+        growth,
+        new_file_problems,
+        no_change,
+        schedule_problems,
+        update_problems,
+    )
+
+    if before is None or base is None:
+        if (
+            base is not None
+            and (joined := join_problems(root, base, current)) is not None
+        ):
+            return joined
+        return new_file_problems(root, base, current)
+    if full and (joined := join_problems(root, base, current)) is not None:
+        return joined
+    grown = growth(current, before)
+    if not grown and (
+        not (full and schedule_problems(current, before, base=base))
+        or no_change(root, base)
+        or (current.schedules == before.schedules and dependency_bump(root, base))
+    ):
+        return []
+    if not full and (joined := join_problems(root, base, current)) is not None:
+        return joined
+    if updating:
+        return update_problems(root, base, current, before, full)
+    if grown:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
+        ]
+    return schedule_problems(current, before, base=base)
+
+
+def keeps_schedules(root: Path, base: str) -> bool:
+    """A dependency bump or pure default-branch join keeps each schedule and counts no PR."""
+    target = join_target(root, base) or base
+    return dependency_bump(root, target) or join_source(root, target) is not None
+
+
+def keeps_fixed_rules(root: Path, base: str | None) -> bool:
+    """An update PR or a verified CI direct default-branch join does not fail on recorded rule lines that are already fixed."""
+    target = join_target(root, base)
+    return target is not None and (
+        update_change(root, target) or direct_join(root, target)
+    )
 
 
 def recording_base(
@@ -246,23 +612,26 @@ def recording_base(
     """The record `adopt` counts against, whether it records a Hard Eng update, and whether that record came with a merge: the base's own record, one a merge brought into a base with none, or both records together when the base holds one too. A change with a merged record counts against it once as an ordinary PR, and git's text merge of the file does not limit it. A mark for another branch waits for that branch's PR."""
     if base is None:
         return None, False, False
-    held = base_record(root, base)
-    before = None if foreign(root, base, held) else held
-    found = None if update else received_record(root, base)
-    refuse_mark(root, base, (held, before), found, update)
+    target = join_target(root, base) or base
+    held = base_record(root, target)
+    before = None if foreign(root, target, held) else held
+    found = None if update else merged_record(root, target)
+    refuse_mark(root, target, (held, before), found, update)
+    if not update and (joined := join_base(root, target, before)) is not None:
+        return joined, False, True
     if found is None or found[1].pending:
-        return before, update_change(root, base), False
+        return before, update_change(root, target), False
     commit, received = found
-    if before is None and git_file(root, base, SOURCE_FILE):
+    if before is None and git_file(root, target, SOURCE_FILE):
         return received, False, True
     if before is not None:
         start = None
         if len(before.schedules) != len(received.schedules):
-            start = merge_base_record(root, base, commit)
+            start = merge_base_record(root, target, commit)
         both = combined(before, received, start)
         if both is not None and both.text() != before.text():
             return both, False, True
-    return before, update_change(root, base), False
+    return before, update_change(root, target), False
 
 
 def refuse_mark(
@@ -485,15 +854,16 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
 
     given = base is not None
     base = base or default_branch_point(root)
+    target = join_target(root, base)
     if (
-        base is not None
-        and git_file(root, base, DEBT_FILE) is None
-        and git_file(root, base, SOURCE_FILE) is not None
-        and not update_change(root, base)
-        and received_record(root, base) is None
+        target is not None
+        and git_file(root, target, DEBT_FILE) is None
+        and git_file(root, target, SOURCE_FILE) is not None
+        and not update_change(root, target)
+        and merged_record(root, target) is None
     ):
         raise ValueError(
             f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng, or a merge that brings a record, can add {DEBT_FILE}; repair the findings that `check` prints instead"
-            + ("" if given else lone_install_step(root, base))
+            + ("" if given else lone_install_step(root, target))
         )
-    return base
+    return target

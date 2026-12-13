@@ -4,7 +4,7 @@ import codecs
 import os
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from fnmatch import fnmatchcase
@@ -81,19 +81,20 @@ def _commit(chunk: str) -> Commit:
             if line.startswith(":"):
                 meta, _, name = line.partition("\t")
                 files[_unquote(name)] = Touch(meta.split()[-1][:1])
-        elif hunk:
-            if current is not None and line[:1] in {"+", "-"}:
+        elif hunk or line.startswith("@@"):
+            if current is not None and (
+                line.startswith("@@") or line[:1] in {"+", "-"}
+            ):
                 current.patch.append(line)
                 if line[0] == "+":
                     current.added.append(line[1:])
+            hunk = True
         elif line.startswith(("--- a/", "+++ b/", '--- "a/', '+++ "b/')):
             current = files.get(
                 _unquote(line[4:].removesuffix("\t"))
                 .removeprefix("a/")
                 .removeprefix("b/")
             )
-        elif line.startswith("@@"):
-            hunk = True
     return Commit(sha, date, files)
 
 
@@ -222,7 +223,11 @@ def _test_line(name: str) -> Callable[[Touch], bool]:
     found = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
 
     def adds(touch: Touch) -> bool:
-        signs = {line[0] for line in touch.patch if found.search(line, 1)}
+        signs = {
+            line[0]
+            for line in touch.patch
+            if line[:1] in {"+", "-"} and found.search(line, 1)
+        }
         return signs == {"+"}
 
     return adds
@@ -289,10 +294,55 @@ def _mocked(lines: list[str]) -> bool:
     )
 
 
-def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | None]:
+def _dart_history_texts(
+    root: Path, commits: Sequence[Commit], name: str
+) -> dict[str, str | None]:
+    from native_ui import _reconstruct_old_lines
+
+    cur: str | None = (
+        (root / name).read_text(errors="replace") if (root / name).is_file() else None
+    )
+    out: dict[str, str | None] = {}
+    touching = [commit for commit in commits if name in commit.files]
+    for idx in range(len(touching) - 1, -1, -1):
+        commit = touching[idx]
+        touch = commit.files[name]
+        out[commit.sha] = None if touch.status == "D" else cur
+        if idx == 0:
+            break
+        new_lines: list[str] | None = (
+            []
+            if touch.status == "D"
+            else (cur.splitlines() if cur is not None else None)
+        )
+        if new_lines is not None:
+            prev = _reconstruct_old_lines("\n".join(touch.patch), new_lines)
+            cur = "\n".join(prev) if prev is not None else None
+    return out
+
+
+def _screen_change(
+    root: Path, patterns: list[str], commits: Sequence[Commit]
+) -> Callable[[Commit], str | None]:
     from ui_proof import Change, is_visible, matches
 
+    dart_cache: dict[str, dict[str, str | None]] = {}
+
+    def text_for(commit: Commit, name: str) -> str | None:
+        if name.endswith(".swift"):
+            return (
+                (root / name).read_text(errors="replace")
+                if (root / name).is_file()
+                else None
+            )
+        if not name.endswith(".dart"):
+            return None
+        if name not in dart_cache:
+            dart_cache[name] = _dart_history_texts(root, commits, name)
+        return dart_cache[name].get(commit.sha)
+
     def shown(commit: Commit) -> str | None:
+        sha = commit.sha
         return next(
             (
                 name
@@ -302,11 +352,10 @@ def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | 
                     Change(
                         name,
                         "\n".join(touch.patch) or None,
-                        (root / name).read_text(errors="replace")
-                        if name.endswith((".dart", ".swift"))
-                        and (root / name).is_file()
-                        else None,
-                    )
+                        text_for(commit, name),
+                    ),
+                    root,
+                    lambda rel: _held(root, sha, rel),
                 )
             ),
             None,
@@ -437,7 +486,11 @@ def mock_first(
             mark, plan = found, name
         if mark < touched:
             break
-    shown = _screen_change(branch.root, patterns) if touched <= mark else None
+    shown = (
+        _screen_change(branch.root, patterns, branch.commits)
+        if touched <= mark
+        else None
+    )
     screen = next(
         (
             (n, name)

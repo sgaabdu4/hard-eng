@@ -1,6 +1,7 @@
 """The passed ship record that the merge hook reads, and the merge method that the record names."""
 
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -31,7 +32,7 @@ def is_release(pull: Pull, base: str) -> bool:
     return pull.head_ref == base and pull.base_ref != base
 
 
-def _contains(root: Path, ancestor: str, commit: str) -> bool:
+def _is_ancestor(root: Path, ancestor: str, commit: str) -> bool:
     return (
         subprocess.run(
             ["git", "merge-base", "--is-ancestor", ancestor, commit],
@@ -96,21 +97,88 @@ def is_join(root: Path, pull: Pull, default: str, before: str | None = None) -> 
 
 def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
     return (
-        _contains(root, tip, head)
-        and not _contains(root, tip, base_tip)
+        _is_ancestor(root, tip, head)
+        and not _is_ancestor(root, tip, base_tip)
         and not _carries_own_work(root, head, tip, base_tip)
     )
 
 
-def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
-    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents."""
+def _ci_target_branch() -> str:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        event = os.environ.get("GITHUB_EVENT_NAME", "")
+        if event == "pull_request":
+            return os.environ.get("GITHUB_BASE_REF", "")
+        if event == "push":
+            return os.environ.get("GITHUB_REF_NAME") or os.environ.get(
+                "GITHUB_REF", ""
+            ).removeprefix("refs/heads/")
+    if os.environ.get("CI_MERGE_REQUEST_IID"):
+        return os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "")
+    if os.environ.get("GITLAB_CI") == "true":
+        return os.environ.get("CI_COMMIT_BRANCH", "")
+    return ""
+
+
+def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) -> bool:
+    """Whether `(base, head)` targets a shipping base other than `default`, never `default` itself."""
+    from debt_change import committed_base
+    from project_files import keep
+
+    ci_target = _ci_target_branch()
+    if ci_target == default:
+        return False
+    named = keep(
+        "references",
+        ("base branch", str(root), base),
+        lambda: committed_base(root, base),
+    )
+    if named == default:
+        return False
+    if head == "HEAD":
+        branch = subprocess.run(
+            ["git", "branch", "--show-current"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if branch == default:
+            return False
+    if named and _is_ancestor(root, base, tip):
+        target_tip = _remote_tip(root, named)
+        if target_tip is not None and not _is_ancestor(root, base, target_tip):
+            return False
+    return True
+
+
+def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
+    """The remote default-branch tip when `head` (or an in-progress merge of `merging`) joins it into `base` with no own non-merge commits; else None."""
     from forge import release_branch
 
-    tip = _remote_tip(root, release_branch(root))
-    if point is None or tip is None or not _adds_only(root, head, tip, point):
+    default = release_branch(root)
+    tip = _remote_tip(root, default) if default else None
+    if tip is None or _is_ancestor(root, tip, base):
+        return None
+    matched = (
+        _is_ancestor(root, tip, head) and not _carries_own_work(root, head, tip, base)
+    ) or (
+        bool(merging)
+        and _is_ancestor(root, tip, merging)
+        and not _carries_own_work(root, head, tip, base)
+        and not _carries_own_work(root, merging, tip, base)
+    )
+    if not matched or not _joins_other_base(root, head, base, default, tip):
+        return None
+    return tip
+
+
+def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
+    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents."""
+    if point is None or (tip := join_tip(root, head, point)) is None:
         return False
+    span = point + ".." + head
     merges = subprocess.run(
-        ["git", "rev-list", "--merges", "--parents", point + ".." + head, "--not", tip],
+        ["git", "rev-list", "--merges", "--parents", span, "--not", tip],
         cwd=root,
         capture_output=True,
         text=True,
@@ -139,8 +207,9 @@ def _unedited(root: Path, merge: str, *parents: str) -> bool:
         text=True,
         check=False,
     )
+    ref = merge + "^{tree}"
     tree = subprocess.run(
-        ["git", "rev-parse", merge + "^{tree}"],
+        ["git", "rev-parse", ref],
         cwd=root,
         capture_output=True,
         text=True,
@@ -217,6 +286,40 @@ def record_ship(
     if delivery_target is not None:
         payload["delivery_target"] = delivery_target
     (folder / f"{number}.json").write_text(json.dumps(payload))
+
+
+def has_merge_head(root: Path) -> bool:
+    """Whether `root` has an in-progress git merge (`MERGE_HEAD`), checked without starting a subprocess."""
+    dot = root / ".git"
+    if dot.is_dir():
+        return (dot / "MERGE_HEAD").is_file()
+    if dot.is_file():
+        line = dot.read_text().strip()
+        if line.startswith("gitdir:"):
+            path = Path(line.split(":", 1)[1].strip())
+            return (
+                (path if path.is_absolute() else root / path) / "MERGE_HEAD"
+            ).is_file()
+    return False
+
+
+SHIPPED_REV_FILTER = ("--ignore-missing", "--not", "refs/remotes/origin/HEAD")
+
+
+def branch_history(root: Path, point: str) -> list[str] | None:
+    """`rev-list --parents` lines of `point..HEAD` excluding `origin/HEAD`, cached while `references` is kept."""
+    from plans import _git_output
+    from project_files import keep
+
+    def read() -> list[str] | None:
+        try:
+            return _git_output(
+                root, "rev-list", "--parents", f"{point}..HEAD", *SHIPPED_REV_FILTER
+            ).splitlines()
+        except (subprocess.CalledProcessError, OSError):
+            return None
+
+    return keep("references", ("branch_history", str(root), point), read)
 
 
 def forget_ship(root: Path, number: int) -> None:

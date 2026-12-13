@@ -232,6 +232,114 @@ def kept_and_started(
     )
 
 
+def _join_diff(
+    current: Record, fresh: Record, ran: list[Group], only: bool
+) -> tuple[int, int]:
+    """Extra and missing finding counts across the gates `ran` and (unless `only`) rules, compared in neutral form."""
+    from debt import by_form, ruff_check
+    from debt_rules import rule_form
+
+    extra = missing = 0
+    for group in ran:
+        for gate in group["checks"]:
+            key = f"{group['path']}/{gate['name']}"
+            ruff = ruff_check(gate["command"]) >= 0
+            cur = by_form(current.gates.get(key, Counter()), ruff)
+            now = by_form(fresh.gates.get(key, Counter()), ruff)
+            extra += (cur - now).total()
+            missing += (now - cur).total()
+    if only:
+        return extra, missing
+    for key in current.rules.keys() | fresh.rules.keys():
+        cur = Counter(
+            rule_form(line) for line in current.rules.get(key, Counter()).elements()
+        )
+        now = Counter(
+            rule_form(line) for line in fresh.rules.get(key, Counter()).elements()
+        )
+        extra += (cur - now).total()
+        missing += (now - cur).total()
+    return extra, missing
+
+
+def _derive_for_judge(
+    root: Path,
+    base: str,
+    run: tuple[list[Group], list[Group]],
+    found: tuple[set[str], dict[str, str]],
+    held: Record | None,
+    with_rules: bool,
+) -> tuple[Record, list[str]]:
+    """Derive a record for CI update/join rescanning with a single whole-project rule scan and all unrecordable problems."""
+    from debt import derived
+
+    fresh, refused, left_out, rule_counts, notes = derived(
+        root, base, run, found, held, None, with_rules
+    )
+    counts = Counter(left_out) + rule_counts
+    problems = (
+        [
+            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
+            for key in refused
+        ]
+        + notes
+        + [
+            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix them on this branch"
+            for key, count in sorted(counts.items())
+            if count
+        ]
+    )
+    return fresh, problems
+
+
+def _judge_join_or_merged(
+    root: Path,
+    base: str,
+    actual: Record | None,
+    current: Record,
+    run: tuple[list[Group], list[Group]],
+    found: tuple[set[str], dict[str, str]],
+    only: bool,
+) -> int | None:
+    """Judge a merged sync or pure default-branch join without re-demanding `adopt --update`; None for an ordinary update PR."""
+    from debt import require_shrink
+    from debt_change import (
+        direct_join,
+        dropped_foreign_mark,
+        foreign,
+        join_base,
+        merged_change,
+        own_record,
+    )
+
+    if not (actual is not None and foreign(root, base, actual)) and (
+        dropped := dropped_foreign_mark(root, base, actual, True)
+    ):
+        raise ValueError("\n".join(dropped))
+    if (
+        not foreign(root, base, current)
+        and join_base(root, base, own_record(root, base)) is not None
+    ):
+        require_shrink(root, base)
+        fresh, problems = _derive_for_judge(root, base, run, found, None, not only)
+        extra, missing = _join_diff(current, fresh, run[1], only)
+        if missing:
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; fix them on this branch"
+            )
+        elif extra and not direct_join(root, base):
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} holds {extra} recorded line{'s' * (extra != 1)} already fixed on this branch; run {ADOPT}"
+            )
+        if problems:
+            raise ValueError("\n".join(problems))
+        return 0
+    if merged_change(root, base, current):
+        require_shrink(root, base)
+        return 0
+    return None
+
+
 def judge_update(
     root: Path,
     base: str,
@@ -240,17 +348,22 @@ def judge_update(
     languages: LanguageFilter = NO_LANGUAGES,
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
-    from debt import RAN, derived, gate_keys, require_shrink
-    from debt_change import merged_change
+    from debt import RAN, gate_keys
+    from debt_change import join_target
 
+    base = join_target(root, base) or base
     failed = found[0] | (
         {key for key, bad in RAN.items() if bad} if AFTER_RUN else set()
     )
     found = failed & gate_keys(run[1]), found[1]
-    current = load_record(root) or Record({}, {}, [])
-    if merged_change(root, base, current):
-        require_shrink(root, base)
-        return 0
+    actual = load_record(root)
+    current = actual or Record({}, {}, [])
+    if (
+        done := _judge_join_or_merged(
+            root, base, actual, current, run, found, bool(languages.only)
+        )
+    ) is not None:
+        return done
     start = base_record(root, base) or Record({}, {}, [])
     problems = []
     if current.pending:
@@ -281,7 +394,7 @@ def judge_update(
             }
             held = Record(gates, start.rules, start.schedules)
         only = bool(languages.only)
-        fresh, refused, _ = derived(root, base, run, found, held, None, not only)
+        fresh, problems = _derive_for_judge(root, base, run, found, held, not only)
         mine = gate_keys(language_groups(run[0], languages))
         trusted = changed_gate_keys(root, hop or base) - mine
         kept = {key: lines for key, lines in fresh.gates.items() if key not in trusted}
@@ -290,10 +403,6 @@ def judge_update(
         }
         fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
-        problems = [
-            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
-            for key in refused
-        ]
         extra = (flat(current) - flat(fresh)).total()
         missing = (flat(fresh) - flat(current)).total()
         if extra or missing:
@@ -307,3 +416,280 @@ def judge_update(
     if problems:
         raise ValueError("\n".join(problems))
     return 0
+
+
+def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:
+    from plans import _git_output
+
+    deleted = _git_output(
+        root,
+        "log",
+        "-m",
+        "--first-parent",
+        "--diff-filter=D",
+        "--format=%H",
+        f"{point}..{commit}",
+        "--",
+        DEBT_FILE,
+    ).strip()
+    return not deleted
+
+
+def _retained_schedules(
+    root: Path,
+    point: str,
+    commit: str,
+    start: Record,
+    current: Record,
+    kept_lines: bool,
+) -> bool:
+    """Whether `commit` kept `start`'s schedules as its prefix without deleting the debt file or inheriting them beside an earlier independent debt file."""
+    n = len(start.schedules)
+    if (
+        not kept_lines
+        or len(current.schedules) < n
+        or any(
+            total != old_total or prs < old_prs
+            for (total, prs), (old_total, old_prs) in zip(
+                current.schedules[:n], start.schedules, strict=True
+            )
+        )
+    ):
+        return False
+    from debt_change import _merge_base, ancestor
+    from plans import _git_output
+
+    merges = _git_output(
+        root,
+        "rev-list",
+        "--first-parent",
+        "--merges",
+        "--parents",
+        f"{point}..{commit}",
+    ).splitlines()
+    for line in merges:
+        parts = line.split()
+        if len(parts) > 2 and not ancestor(root, point, parts[1]):
+            if base_record(root, parts[1]) is None:
+                return True
+            prev = _merge_base(root, parts[1], point)
+            if prev is not None and base_record(root, prev) is not None:
+                return True
+            m_rec = base_record(root, parts[0])
+            return m_rec is not None and m_rec.schedules[:n] == start.schedules
+    return True
+
+
+def _independent_lines(
+    ours: dict[str, Counter[str]],
+    theirs: dict[str, Counter[str]],
+    start: dict[str, Counter[str]],
+    kept_start: tuple[bool, bool],
+) -> dict[str, Counter[str]]:
+    """Keep shared lines still on both sides plus lines added independently on either side since `start`, without doubling shared additions."""
+    left_keeps, right_keeps = kept_start
+    lines = {}
+    for key in ours.keys() | theirs.keys():
+        old = start.get(key, Counter())
+        shared_old = old if left_keeps and right_keeps else Counter()
+        left_old = old if left_keeps else Counter()
+        right_old = old if right_keeps else Counter()
+        left, right = ours.get(key, Counter()), theirs.get(key, Counter())
+        kept = (
+            (left & right & shared_old) + ((left - left_old) | (right - right_old))
+        ) & (left | right)
+        if kept:
+            lines[key] = kept
+    return lines
+
+
+type ExtraSchedule = tuple[int, int, dict[str, Counter[str]], dict[str, Counter[str]]]
+
+
+def _subtract_table(
+    current: dict[str, Counter[str]], baseline: dict[str, Counter[str]]
+) -> dict[str, Counter[str]]:
+    out: dict[str, Counter[str]] = {}
+    for key, lines in current.items():
+        if diff := lines - baseline.get(key, Counter()):
+            out[key] = diff
+    return out
+
+
+def _attribute_table(
+    rec_table: dict[str, Counter[str]],
+    seen: dict[str, Counter[str]],
+    bucket: dict[str, Counter[str]],
+) -> None:
+    for key, lines in rec_table.items():
+        if added := lines - seen.get(key, Counter()):
+            bucket[key] = bucket.get(key, Counter()) + added
+            seen[key] = seen.get(key, Counter()) + added
+
+
+def _extra_schedules(
+    root: Path,
+    span: tuple[str | None, str],
+    current: Record,
+    start: Record | None,
+    kept_start: bool,
+) -> list[ExtraSchedule]:
+    """Attribute each extra schedule on `commit` to the findings it originally recorded, using git history when multiple extra schedules exist or any lines were fixed."""
+    start_depth = len(start.schedules) if kept_start and start is not None else 0
+    extra = current.schedules[start_depth:]
+    if not extra:
+        return []
+    start_gates = start.gates if kept_start and start is not None else {}
+    start_rules = start.rules if kept_start and start is not None else {}
+    cur_gates = _subtract_table(current.gates, start_gates)
+    cur_rules = _subtract_table(current.rules, start_rules)
+    cur_count = sum(
+        lines.total() for lines in (*cur_gates.values(), *cur_rules.values())
+    )
+    if len(extra) == 1 and extra[0][0] <= cur_count:
+        return [(extra[0][0], extra[0][1], cur_gates, cur_rules)]
+    from plans import _git_output
+
+    point, commit = span
+    revs = _git_output(
+        root,
+        "log",
+        "-m",
+        "--first-parent",
+        "--format=%H",
+        f"{point}..{commit}" if point is not None else commit,
+        "--",
+        DEBT_FILE,
+    ).splitlines()
+    history: list[Record] = []
+    for rev in revs:
+        rec = base_record(root, rev)
+        if rec is None or (start_depth and len(rec.schedules) <= start_depth):
+            break
+        history.append(rec)
+    seen_gates = {key: Counter(lines) for key, lines in start_gates.items()}
+    seen_rules = {key: Counter(lines) for key, lines in start_rules.items()}
+    buckets: list[ExtraSchedule] = [(total, prs, {}, {}) for total, prs in extra]
+    for rec in reversed(history):
+        idx = min(len(buckets) - 1, max(0, len(rec.schedules) - 1 - start_depth))
+        _attribute_table(rec.gates, seen_gates, buckets[idx][2])
+        _attribute_table(rec.rules, seen_rules, buckets[idx][3])
+    _attribute_table(cur_gates, seen_gates, buckets[-1][2])
+    _attribute_table(cur_rules, seen_rules, buckets[-1][3])
+    return buckets
+
+
+def _consume_overlap(
+    left: dict[str, Counter[str]], right: dict[str, Counter[str]]
+) -> int:
+    total = 0
+    for key in left.keys() & right.keys():
+        if common := left[key] & right[key]:
+            total += common.total()
+            left[key] -= common
+            right[key] -= common
+    return total
+
+
+def _pair_extra_schedules(
+    ours: list[ExtraSchedule], theirs: list[ExtraSchedule]
+) -> list[tuple[int, int]]:
+    """Deduplicate overlapping independent updates without double-counting or aging unrelated findings on either branch."""
+    o_totals = [total for total, _, _, _ in ours]
+    t_totals = [total for total, _, _, _ in theirs]
+    t_prs = [prs for _, prs, _, _ in theirs]
+    for t_idx, (t_orig, _, t_gates, t_rules) in enumerate(theirs):
+        for o_idx, (_, o_prs, o_gates, o_rules) in enumerate(ours):
+            overlap = _consume_overlap(o_gates, t_gates) + _consume_overlap(
+                o_rules, t_rules
+            )
+            if not overlap:
+                continue
+            if t_prs[t_idx] >= o_prs:
+                o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
+            elif overlap == t_orig:
+                t_prs[t_idx] = o_prs
+                o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
+            else:
+                t_totals[t_idx] = max(0, t_totals[t_idx] - overlap)
+    kept_ours = [
+        (total, prs)
+        for total, (_, prs, _, _) in zip(o_totals, ours, strict=True)
+        if total
+    ]
+    kept_theirs = [
+        (total, prs) for total, prs in zip(t_totals, t_prs, strict=True) if total
+    ]
+    all_theirs_kept = all(
+        total == orig and prs == orig_prs
+        for total, (orig, orig_prs, _, _), prs in zip(
+            t_totals, theirs, t_prs, strict=True
+        )
+    )
+    return (kept_theirs + kept_ours) if all_theirs_kept else (kept_ours + kept_theirs)
+
+
+def _shared_only_join(
+    before: Record,
+    received: Record,
+    start: Record | None,
+    shared_schedules: list[tuple[int, int]],
+    extras: tuple[list[tuple[int, int]], list[tuple[int, int]]],
+) -> Record:
+    from debt_change import _shared_record
+
+    ours_extra, theirs_extra = extras
+    side = received if theirs_extra else before
+    since = start if ours_extra or theirs_extra else None
+    return _shared_record(
+        before, received, side, since, shared_schedules + theirs_extra + ours_extra
+    )
+
+
+def combine_join_records(
+    root: Path, target: str, tip: str, before: Record, received: Record
+) -> Record:
+    """Combine `before` (shipping base) and `received` (default branch) using their merge base and debt history."""
+    from debt_change import _merge_base
+
+    point = _merge_base(root, target, tip)
+    start = None if point is None else base_record(root, point)
+    if point is not None and start is not None:
+        left_lines = _debt_not_deleted(root, point, target)
+        right_lines = _debt_not_deleted(root, point, tip)
+        left_sched = _retained_schedules(root, point, target, start, before, left_lines)
+        right_sched = _retained_schedules(
+            root, point, tip, start, received, right_lines
+        )
+    else:
+        left_lines = right_lines = left_sched = right_sched = False
+    n = 0 if start is None else len(start.schedules)
+    shared = n if left_sched and right_sched else 0
+    shared_schedules = [
+        (total, max(ours, theirs))
+        for (total, ours), (_, theirs) in zip(
+            before.schedules[:shared], received.schedules[:shared], strict=True
+        )
+    ]
+    ours_extra = before.schedules[n:] if shared else before.schedules
+    theirs_extra = received.schedules[n:] if shared else received.schedules
+    if shared and not (ours_extra and theirs_extra):
+        return _shared_only_join(
+            before, received, start, shared_schedules, (ours_extra, theirs_extra)
+        )
+    full_realign = left_lines and right_lines and not shared
+    origin = None if full_realign else point
+    ours_entries = _extra_schedules(
+        root, (origin, target), before, start, False if full_realign else left_sched
+    )
+    theirs_entries = _extra_schedules(
+        root, (origin, tip), received, start, False if full_realign else right_sched
+    )
+    start_gates = {} if start is None else start.gates
+    start_rules = {} if start is None else start.rules
+    kept = (left_lines, right_lines)
+    return Record(
+        _independent_lines(before.gates, received.gates, start_gates, kept),
+        _independent_lines(before.rules, received.rules, start_rules, kept),
+        shared_schedules + _pair_extra_schedules(ours_entries, theirs_entries),
+    )

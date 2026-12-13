@@ -260,10 +260,10 @@ def test_interrupted_update_stops_every_process_and_records_failure(
     inner = tmp_path / "inner.py"
     inner.write_text(
         setup
-        + "update.update = lambda root, repair=False, remember=False: subprocess.run(\n"
-        f"    ['sh', '-c', \"trap '' TERM; {work}\"],\n"
-        "    check=True,\n"
-        ")\n"
+        + "update.update = lambda root, repair=False, remember=None, take_update=False: (\n"
+        f"    subprocess.run(['sh', '-c', \"trap '' TERM; {work}\"], check=True),\n"
+        "    'No newer revision.',\n"
+        ")[1]\n"
         "raise SystemExit(update_runner.apply_update(Path.cwd()))\n"
     )
     supervisor = tmp_path / "supervisor.py"
@@ -301,7 +301,7 @@ def test_a_stop_after_the_result_is_recorded_keeps_the_result(
         "from pathlib import Path\n"
         f"sys.path.insert(0, {str(SOURCE / '.hooks')!r})\n"
         "import update, update_runner\n"
-        "update.update = lambda root, repair=False, remember=False: None\n"
+        "update.update = lambda root, repair=False, remember=None, take_update=False: 'No newer revision.'\n"
         "code = update_runner.apply_update(Path.cwd())\n"
         "os.kill(os.getpid(), signal.SIGTERM)\n"
         "raise SystemExit(code)\n"

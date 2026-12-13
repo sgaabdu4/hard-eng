@@ -169,7 +169,9 @@ def _dirty_ui_paths(root: Path, patterns: list[str], visible: list[str]) -> list
     visible_set = set(visible)
     extra = [item for item in candidates if item not in visible_set]
     extra_visible = (
-        set(visible_files(_local_changes(root, "HEAD", extra))) if extra else set()
+        set(visible_files(_local_changes(root, "HEAD", extra), root))
+        if extra
+        else set()
     )
     return [item for item in candidates if item in visible_set or item in extra_visible]
 
@@ -427,7 +429,7 @@ def local_visible_context(
         point = default_branch_point(root) or "HEAD"
     from gate_config import generated_sources
 
-    visible = visible_files(_local_changes(root, point, candidates))
+    visible = visible_files(_local_changes(root, point, candidates), root)
     visible = [name for name in visible if name not in generated_sources(root, visible)]
     return (
         (head, base_branch, patterns, changed, visible, candidates) if visible else None

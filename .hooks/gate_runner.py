@@ -963,7 +963,7 @@ def main() -> int:
     if args.command in {"update", "update-pr"}:
         from update_runner import update_main
 
-        return update_main(ROOT, args.command == "update-pr", args.apply, args.merge)
+        return update_main(ROOT, args)
     from deliver import DELIVER_COMMANDS
 
     if args.command in DELIVER_COMMANDS:

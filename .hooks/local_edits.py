@@ -41,8 +41,8 @@ def differs(root: Path, name: str) -> ValueError:
     )
 
 
-def conflict_blocks(merged: str) -> str:
-    """The conflict blocks of a merge, local lines first, cut after a fixed number of lines."""
+def conflict_blocks(merged: str, limit: int | None = SHOWN_LINES) -> str:
+    """The conflict blocks of a merge, local lines first, cut after `limit` lines when set."""
     shown: list[str] = []
     inside = False
     for line in merged.splitlines():
@@ -50,8 +50,8 @@ def conflict_blocks(merged: str) -> str:
         if inside:
             shown.append(line)
         inside = inside and not line.startswith(">>>>>>> ")
-    if len(shown) > SHOWN_LINES:
-        shown = [*shown[:SHOWN_LINES], "..."]
+    if limit is not None and len(shown) > limit:
+        shown = [*shown[:limit], "..."]
     return "\n".join(shown)
 
 
@@ -66,43 +66,181 @@ def refusal_reason(stderr: str) -> str:
     return "\n".join(lines[heading:])
 
 
-def merge_local_edits(name: str, target: Path, old: Path, content: str) -> str:
+def _run_merge_file(
+    target: Path, old: Path, new: Path, *, theirs: bool = False
+) -> "subprocess.CompletedProcess[str]":
+    head = ["git"] if theirs else ["git", "-c", "merge.conflictStyle=merge"]
+    flags = (
+        ["--theirs"]
+        if theirs
+        else ["-L", "local lines", "-L", "installed lines", "-L", "update lines"]
+    )
+    return subprocess.run(
+        [*head, "merge-file", "-p", *flags, str(target), str(old), str(new)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _conflict_error(name: str, merged: str) -> ValueError:
+    from hook_chain import SETUP_COMMAND
+
+    return ValueError(
+        f"{name} {CONFLICT_HEADING}\n"
+        "Each block below shows the local lines, then the update's lines:\n"
+        f"{conflict_blocks(merged)}\n"
+        f"In {name}, put the update's lines in place of those local lines. "
+        "To keep your own change, add it again after this update is in, on "
+        "lines that it does not change. If checks on the base branch block "
+        f"fixing this first, rerun with `{SETUP_COMMAND} -s -- --take-update` "
+        "(or, once this release is installed, "
+        "`python3 .hooks/hard-eng.py update --take-update`) to take the "
+        "update's lines on overlapping hunks only"
+    )
+
+
+def merge_local_edits(
+    name: str,
+    target: Path,
+    old: Path,
+    content: str,
+    *,
+    take_update: bool = False,
+    replaced: dict[str, str] | None = None,
+) -> str:
     with tempfile.TemporaryDirectory(prefix="hard-eng-merge-") as folder:
+        local = Path(folder) / "local"
+        base = Path(folder) / "old"
         new = Path(folder) / "new"
-        new.write_text(content)
-        merged = subprocess.run(
-            [
-                "git",
-                *("-c", "merge.conflictStyle=merge"),
-                "merge-file",
-                "-p",
-                *("-L", "local lines", "-L", "installed lines", "-L", "update lines"),
-                str(target),
-                str(old),
-                str(new),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    if merged.returncode != 0:
-        raise ValueError(
-            f"{name} {CONFLICT_HEADING}\n"
-            "Each block below shows the local lines, then the update's lines:\n"
-            f"{conflict_blocks(merged.stdout)}\n"
-            f"In {name}, put the update's lines in place of those local lines. "
-            "To keep your own change, add it again after this update is in, on "
-            "lines that it does not change"
-        )
+        local.write_text(target.read_text(), newline="\n")
+        base.write_text(old.read_text(), newline="\n")
+        new.write_text(content.replace("\r\n", "\n"), newline="\n")
+        merged = _run_merge_file(local, base, new)
+        if merged.returncode == 0:
+            resolved = merged.stdout
+        elif not (
+            1 <= merged.returncode <= 127
+            and (blocks := conflict_blocks(merged.stdout, limit=None))
+        ):
+            detail = merged.stderr.strip() or f"exit {merged.returncode}"
+            raise ValueError(f"{name} could not merge local edits: {detail}")
+        elif not take_update:
+            raise _conflict_error(name, merged.stdout)
+        else:
+            taken = _run_merge_file(local, base, new, theirs=True)
+            if taken.returncode != 0:
+                detail = taken.stderr.strip() or f"exit {taken.returncode}"
+                raise ValueError(
+                    f"{name} could not resolve conflicts with --take-update: {detail}"
+                )
+            resolved = taken.stdout
+            if replaced is not None:
+                replaced[name] = blocks
     if name.endswith(".py"):
         try:
-            compile(merged.stdout, name, "exec")
+            compile(resolved, name, "exec")
         except SyntaxError as error:
             raise ValueError(
                 f"{name} does not compile after adding the update to local edits: "
                 f"{error.msg}"
             ) from error
-    return merged.stdout
+    return resolved
+
+
+def collect_replaced(plan: object, replaced: dict[str, str] | None) -> None:
+    """Copy replaced conflict blocks from a `--plan` payload when requested."""
+    if replaced is None or not isinstance(plan, dict) or "replaced" not in plan:
+        return
+    notes = plan["replaced"]
+    if not isinstance(notes, dict) or not all(
+        isinstance(name, str) and isinstance(blocks, str)
+        for name, blocks in notes.items()
+    ):
+        raise TypeError("Setup plan replaced field must map file names to text")
+    replaced.update(notes)
+
+
+def with_replaced_note(summary: str, replaced: dict[str, str]) -> str:
+    """Append overlapping merged-skill hunks resolved with `--take-update`."""
+    if not replaced:
+        return summary
+    header = (
+        "Resolved overlapping local edits with --take-update "
+        "(non-conflicting local lines were kept; re-add any needed "
+        "local lines after the update PR merges):"
+    )
+    parts = [
+        summary,
+        header,
+        *(f"{name}:\n{blocks}" for name, blocks in sorted(replaced.items())),
+    ]
+    return "\n".join(parts)
+
+
+def resolve_scaffold_edit(
+    root: Path,
+    name: str,
+    target: Path,
+    previous: Path | None,
+    content: str,
+    *,
+    take_update: bool = False,
+    replaced: dict[str, str] | None = None,
+) -> str:
+    """Keep upstream content when unchanged, merge local edits for MERGED_SKILL, else refuse."""
+    if target.read_text() == content:
+        return content
+    old = previous / name if previous is not None else None
+    if old is None or not old.is_file():
+        raise differs(root, name)
+    if target.read_bytes() == old.read_bytes():
+        return content
+    if not name.startswith(MERGED_SKILL):
+        raise differs(root, name)
+    return merge_local_edits(
+        name, target, old, content, take_update=take_update, replaced=replaced
+    )
+
+
+def refuse_untracked_overlap(
+    root: Path, tip: str, landed: str, revision: str, repair: bool
+) -> None:
+    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them."""
+    from update import local_state
+
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", tip, landed],
+        cwd=root,
+        text=True,
+    )
+    names = list(filter(None, changed.split("\0")))
+    if not names:
+        return
+    parents = {
+        str(parent)
+        for name in names
+        for parent in Path(name).parents
+        if parent != Path(".")
+        and ((root / parent).is_symlink() or (root / parent).is_file())
+    }
+    found = [
+        line[3:].strip('"')
+        for line in local_state(root, [*names, *sorted(parents)])
+        if line.startswith(("?? ", "!! "))
+    ]
+    if found:
+        from hook_chain import SETUP_COMMAND
+        from update_runner import remember_failure, update_attempt
+
+        error = ValueError(
+            "The update would replace local files that Git does not track: "
+            + ", ".join(found)
+            + f"; move or rename them, then rerun setup to retry: {SETUP_COMMAND}"
+        )
+        if not repair:
+            remember_failure(root, update_attempt(tip, revision), error)
+        raise error
 
 
 SETUP_WRITABLE_NAMES = frozenset(
@@ -244,3 +382,83 @@ def maybe_setup_written(name: str, kind: str = "", *, has_dart: bool = False) ->
 def setup_may_write(name: str) -> bool:
     """Whether an update or setup pass can write `name` in any project, before any fetch or tree plan."""
     return maybe_setup_written(name, "M", has_dart=True)
+
+
+def old_generation_files(root: Path) -> list[str]:
+    return [
+        name
+        for name in OLD_GENERATION
+        if (root / name).is_file()
+        and (root / name).resolve() == root.resolve() / name
+        and "Generated by Hard Eng"
+        in (root / name).read_text(errors="replace").split("<!-- hard-eng:end -->")[-1]
+    ]
+
+
+def exclude_block(root: Path) -> tuple[Path, str] | None:
+    """The shared exclude file without the old markers; worktrees may still need its patterns."""
+    command = ["git", "rev-parse", "--path-format=absolute", "--git-path"]
+    path = subprocess.check_output([*command, "info/exclude"], cwd=root, text=True)
+    exclude = Path(path.strip())
+    text = exclude.read_text() if exclude.is_file() else ""
+    start, end = (
+        "# >>> hard-eng repository fallback >>>",
+        "# <<< hard-eng repository fallback <<<",
+    )
+    if start not in text or end not in text:
+        return None
+    lines = text.splitlines(keepends=True)
+    return exclude, "".join(line for line in lines if line.strip() not in {start, end})
+
+
+def verify_target_repo(root: Path, source: Path) -> None:
+    if root == source:
+        raise ValueError(
+            "Run setup against the target project, not the scaffold source"
+        )
+    git_root = subprocess.check_output(
+        ["git", "rev-parse", "--show-toplevel"], cwd=root, text=True
+    ).strip()
+    if Path(git_root).resolve() != root:
+        raise ValueError("Run setup from the target Git repository root")
+
+
+def validate_destinations(root: Path, changes: dict[str, str], hook: Path) -> None:
+    import os
+
+    from update import retired_link
+
+    for name in (*changes, os.path.relpath(hook, root)):
+        target = root / name
+        for path in (target, *target.parents):
+            if path == root:
+                break
+            if (path == hook and path.is_symlink()) or retired_link(root, path):
+                continue
+            if path.is_symlink():
+                raise ValueError(
+                    f"{path.relative_to(root)} is a symlink; preserve it and ask before changing it"
+                )
+            if path.exists() and (
+                not path.is_file() if path == target else not path.is_dir()
+            ):
+                raise ValueError(f"Conflicting destination {path.relative_to(root)}")
+
+
+def install_record(
+    source: Path, root: Path, unused: set[str], changes: dict[str, str]
+) -> None:
+    from debt import updated_debt
+    from gate_config import SOURCE_FILE, json_file
+
+    revision = None
+    if not subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=source, text=True
+    ):
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=source, text=True
+        ).strip()
+    skills = (source / ".agents/skills").iterdir()
+    names = sorted(s.name for s in skills if s.is_dir() and s.name not in unused)
+    changes[SOURCE_FILE] = json_file(root, {"revision": revision, "skills": names})
+    updated_debt(root, changes)

@@ -11,9 +11,12 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 
 from gate_config import BASE_FIRST, SOURCE_FILE
+
+if TYPE_CHECKING:
+    from argparse import Namespace
 
 RESULT_FILE = ".hard-eng/update-result.txt"
 LOG_FILE = ".hard-eng/update.log"
@@ -164,12 +167,12 @@ def freshness_note(root: Path) -> str:
         result = last_result(root)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         return f"Hard Eng freshness unknown: {error}."
-    if NOT_PUBLISHED in result:
+    first, _, rest = result.partition("\n")
+    if NOT_PUBLISHED in first:
         return NOT_PUBLISHED
     if result == "none recorded yet":
         return "Hard Eng freshness unknown: no update result yet."
-    if "failed" in result:
-        first, _, rest = result.partition("\n")
+    if "failed" in first:
         more = f" (the rest is in {RESULT_FILE})" if rest else ""
         return f"Scaffold may be stale. Last Hard Eng update: {first}{more}"
     return ""
@@ -364,7 +367,9 @@ def exclusive(handle: TextIO) -> bool:
     return True
 
 
-def locked_update(root: Path, repair: bool = False) -> str:
+def locked_update(
+    root: Path, repair: bool = False, *, take_update: bool = False
+) -> str:
     if (blocker := update_blocker(root)) is not None:
         return blocker
     with lock_file(root).open("a") as handle:
@@ -377,7 +382,7 @@ def locked_update(root: Path, repair: bool = False) -> str:
 
         remove_stale_candidates(root)
         try:
-            outcome = prepare_update(root, repair)
+            outcome = prepare_update(root, repair, take_update=take_update)
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
             if repair:
                 record_result(root, failed_update(error))
@@ -642,7 +647,9 @@ def failure_kind(error: Exception) -> type[Exception]:
     return ValueError
 
 
-def prepare_update(root: Path, repair: bool = False) -> str:
+def prepare_update(
+    root: Path, repair: bool = False, *, take_update: bool = False
+) -> str:
     """Build the update as one commit on its own branch from the remote base; it first undoes what earlier reruns left in the main hooks folder."""
     from stale_updates import settle_worktree_hook
 
@@ -656,12 +663,13 @@ def prepare_update(root: Path, repair: bool = False) -> str:
         base = update_base(root)
         if not published(root, base):
             return f"{NOT_PUBLISHED} {note}".strip()
-        built = build_update(root, base, repair)
+        built = build_update(root, base, repair, take_update=take_update)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         if not note:
             raise
         raise failure_kind(error)(f"{str(error).rstrip('.')}. {note}") from error
-    return f"{built} {note}".strip()
+    head, sep, tail = built.partition("\n")
+    return f"{head} {note}".strip() + sep + tail
 
 
 def free_step(root: Path, worktree: Path) -> str:
@@ -752,7 +760,9 @@ def detached_merged_update(root: Path, worktree: Path, tip: str) -> bool:
     return done.returncode == 0
 
 
-def build_update(root: Path, base: str, repair: bool) -> str:
+def build_update(
+    root: Path, base: str, repair: bool, *, take_update: bool = False
+) -> str:
     from hook_chain import use_own_hooks
     from update import update
     from update_pr import branch_worktree, unfinished_update
@@ -766,7 +776,9 @@ def build_update(root: Path, base: str, repair: bool) -> str:
 
         return UNFINISHED
     if branch_current(root, tip):
-        return ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
+        ready = ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
+        first, sep, tail = last_result(root).partition("\n")
+        return ready + sep + tail if sep and ready in first else ready
     if (worktree := branch_worktree(root)) is not None and not detached_merged_update(
         root, worktree, tip
     ):
@@ -780,58 +792,27 @@ def build_update(root: Path, base: str, repair: bool) -> str:
         for name in LOCAL_INPUTS:
             if (candidate / name).is_symlink():
                 (candidate / name).unlink()
-        outcome = update(candidate, repair, remember=None if repair else root)
+        outcome = update(
+            candidate,
+            repair,
+            remember=None if (repair or take_update) else root,
+            take_update=take_update,
+        )
         revision = installed_revision(candidate)
         landed = built_commit(candidate, tip)
     if landed is None or not isinstance(revision, str):
         return outcome
-    refuse_untracked_overlap(root, tip, landed, revision, repair)
+    from local_edits import refuse_untracked_overlap
+
+    refuse_untracked_overlap(root, tip, landed, revision, repair or take_update)
     # Work committed or checked out on the branch during the build stays.
     if branch_worktree(root) or not set_update_branch(root, landed, expected):
         return (
             f"{UPDATE_BRANCH} changed while the update was prepared, so it was kept; "
             f"rerun `python3 .hooks/hard-eng.py update` once that work is finished."
         )
-    return ready_message(revision)
-
-
-def refuse_untracked_overlap(
-    root: Path, tip: str, landed: str, revision: str, repair: bool
-) -> None:
-    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them."""
-    from update import local_state
-
-    changed = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", tip, landed],
-        cwd=root,
-        text=True,
-    )
-    names = list(filter(None, changed.split("\0")))
-    if not names:
-        return
-    parents = {
-        str(parent)
-        for name in names
-        for parent in Path(name).parents
-        if parent != Path(".")
-        and ((root / parent).is_symlink() or (root / parent).is_file())
-    }
-    found = [
-        line[3:].strip('"')
-        for line in local_state(root, [*names, *sorted(parents)])
-        if line.startswith(("?? ", "!! "))
-    ]
-    if found:
-        from hook_chain import SETUP_COMMAND
-
-        error = ValueError(
-            "The update would replace local files that Git does not track: "
-            + ", ".join(found)
-            + f"; move or rename them, then rerun setup to retry: {SETUP_COMMAND}"
-        )
-        if not repair:
-            remember_failure(root, update_attempt(tip, revision), error)
-        raise error
+    _, sep, detail = outcome.partition("\n")
+    return ready_message(revision) + sep + detail
 
 
 def current_commits(root: Path, tip: str) -> list[tuple[str, str, list[str]]] | None:
@@ -859,11 +840,11 @@ def branch_current(root: Path, tip: str) -> bool:
     return current_commits(root, tip) is not None
 
 
-def apply_update(root: Path) -> int:
+def apply_update(root: Path, *, take_update: bool = False) -> int:
     """Prepare the update branch and record the outcome; the supervising process holds the lock."""
     signal.signal(signal.SIGTERM, interrupt_update)
     try:
-        outcome = prepare_update(root)
+        outcome = prepare_update(root, take_update=take_update)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         outcome = failed_update(error)
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -904,7 +885,7 @@ def stop_group(update: "subprocess.Popen[bytes]") -> None:
             time.sleep(0.1)
 
 
-def run_update(root: Path) -> int:
+def run_update(root: Path, *, take_update: bool = False) -> int:
     """Hold the repository's update lock while one update runs in its own process group."""
     from stale_updates import remove_stale_candidates
 
@@ -918,7 +899,7 @@ def run_update(root: Path) -> int:
         try:
             remove_stale_candidates(root)
             update = subprocess.Popen(
-                update_command("--apply"),
+                update_command("--apply", *(["--take-update"] if take_update else [])),
                 cwd=root,
                 process_group=0,
                 pass_fds=(handle.fileno(),),
@@ -947,7 +928,7 @@ def run_update(root: Path) -> int:
         tidy(root)
     result = last_result(root)
     print(result)
-    return 1 if "Hard Eng update failed" in result else 0
+    return 1 if "Hard Eng update failed" in result.partition("\n")[0] else 0
 
 
 def start_update(root: Path) -> str:
@@ -989,9 +970,13 @@ def start_tidy(root: Path) -> None:
         )
 
 
-def update_main(root: Path, publishing: bool, apply: bool, merge: bool = True) -> int:
-    if publishing:
+def update_main(root: Path, args: "Namespace") -> int:
+    if args.command == "update-pr":
         from update_pr import publish
 
-        return publish(root, merge)
-    return apply_update(root) if apply else run_update(root)
+        return publish(root, args.merge)
+    return (
+        apply_update(root, take_update=args.take_update)
+        if args.apply
+        else run_update(root, take_update=args.take_update)
+    )

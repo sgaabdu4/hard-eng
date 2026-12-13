@@ -947,7 +947,6 @@ def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) 
 
 
 MAX_PR_COMMITS = 100
-SHIPPED = ("--ignore-missing", "--not", "refs/remotes/origin/HEAD")
 WARN_PR_COMMITS = 80
 JOIN_COMMITS = (
     "Or join neighbour commits on the same base commit: `git diff <old head> <new head>` "
@@ -971,10 +970,10 @@ def branch_commits(root: Path, base: str | None = None) -> int | None:
     """The commits of the branch over its base, as a PR counts them; a clone with no local base refs counts from the base that the caller resolved."""
     if (point := default_branch_point(root) or base) is None:
         return None
-    try:
-        return int(_git_output(root, "rev-list", "--count", f"{point}..HEAD", *SHIPPED))
-    except (subprocess.CalledProcessError, OSError, ValueError):
-        return None
+    from ship_record import branch_history
+
+    lines = branch_history(root, point)
+    return None if lines is None else len(lines)
 
 
 def count_note(count: int | None) -> str:

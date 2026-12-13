@@ -881,7 +881,7 @@ def test_setup_runs_the_verified_revisions_own_install_step(
         "SOURCE_FILE = '.hooks/hard-eng-source.json'\n\n\n"
         "def latest_verified(previous: str) -> None:\n    return None\n\n\n"
         "def freshness_notice(*arguments: object) -> None:\n    return None\n\n\n"
-        "def update(root: object, repair: bool = False, remember: object = None) -> str:\n"
+        "def update(root: object, repair: bool = False, remember: object = None, take_update: bool = False) -> str:\n"
         "    module = Path(__file__).parents[1] / 'component'\n"
         "    assert (module / 'contract.txt').read_text() == 'pinned'\n"
         "    assert subprocess.check_output(['git', '-C', str(module), 'rev-parse', '--is-shallow-repository'], text=True).strip() == 'true'\n"

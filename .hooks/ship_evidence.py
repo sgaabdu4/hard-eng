@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -250,8 +250,7 @@ def keep_captures(
     root: Path,
     pull: Described,
     digests: set[str],
-    files: Sequence[Mapping[str, object]],
-    patterns: list[str],
+    visible: list[str],
     plan_text: str,
 ) -> None:
     """Keep the capture records that ready judged for this head where every checkout of the repository finds them: every width of each capture set of an After image or of an image of the look record whose block the body holds, every capture set of the same screens, which holds the base capture of old findings, and both sets of the unchanged pair when a visible change judged it. Nothing is written when no capture record was judged."""
@@ -264,7 +263,6 @@ def keep_captures(
         browser_record_files,
         pair_stems,
         reference_section,
-        visible_changes,
     )
     from ui_regress import _same_screen
 
@@ -284,9 +282,7 @@ def keep_captures(
         for _, record in items
         if any(_same_screen(record, judged) for judged in after)
     }
-    pair = visible_changes(root, files, patterns)[1] and UNCHANGED_LINE.match(
-        reference_section(plan_text)
-    )
+    pair = UNCHANGED_LINE.match(reference_section(plan_text)) if visible else None
     stems |= set(pair_stems(root, pair)[0] if pair else [])
     folder = store(root, pull.head_sha, "browser")
     if folder.is_dir():

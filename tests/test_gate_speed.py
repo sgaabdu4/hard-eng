@@ -894,7 +894,7 @@ def test_only_a_full_check_counts_the_branch_commits(
     for quick, expected in ((True, 0), (False, 1)):
         with counted_git() as starts:
             assert runner.check(base=base, quick=quick) == 0
-        assert started(starts, "rev-list", "--count") == expected, starts
+        assert started(starts, "rev-list", "--parents") == expected, starts
 
 
 LOAD_AFTER_PROOF = """

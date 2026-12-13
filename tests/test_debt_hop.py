@@ -422,6 +422,7 @@ def test_a_branch_that_merges_its_marked_base_records_the_mark(
 def landed(root: Path, branch: str, target: str) -> None:
     git(root, "switch", "-q", target)
     git(root, "merge", "-q", "--ff-only", branch)
+    git(root, "update-ref", f"refs/remotes/origin/{target}", target)
 
 
 def second_update(root: Path) -> None:

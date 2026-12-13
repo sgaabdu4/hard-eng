@@ -555,6 +555,7 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                         held_text(root, reference, old_name)
                         for reference in before_refs
                     ],
+                    root=root,
                 )
             )
     if problems:
@@ -711,6 +712,7 @@ def _ui_form_problems(
     *,
     gitlab: tuple[str, str | None] | None = None,
     read_before: Callable[[str], Sequence[str | None] | str | None] | None = None,
+    root: Path,
 ) -> list[str]:
     from look import block_problem
     from ship_evidence import (
@@ -747,15 +749,26 @@ def _ui_form_problems(
             and item.get("status") != "removed"
             and isinstance(item.get("patch"), str)
             else None,
+            bool(item.get("previous_filename") or item.get("status") == "renamed"),
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
     ]
-    source_texts = _source_texts(raw_changes, read_plan)
+    source_texts = _source_texts(
+        [(name, patch) for name, patch, _ in raw_changes], read_plan
+    )
+
+    def read_optional(path: str) -> str | None:
+        try:
+            return read_plan(path)
+        except (KeyError, OSError, ValueError):
+            return None
+
     changes = [
-        Change(name, patch, source_texts.get(name)) for name, patch in raw_changes
+        Change(name, patch, source_texts.get(name), renamed=renamed)
+        for name, patch, renamed in raw_changes
     ]
-    visible = visible_files(changes)
+    visible = visible_files(changes, root, read_optional)
     if not visible:
         return problems
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
@@ -844,6 +857,7 @@ def ui_problems(
         patterns,
         lambda plan: _read_remote(root, owner, name, plan, head_sha),
         read_before=_remote_base_reader(root, owner, name, head_sha, base_sha),
+        root=root,
     )
 
 
