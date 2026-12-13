@@ -24,32 +24,6 @@ COMMON_FOLDER_LOCK = threading.Lock()
 STOPPED_AT_LIMIT: set[str] = set()
 MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
-SETTLED: dict[str, bool] = {}
-TRACK_SETTLED = [False]
-
-
-def reset_settled(partial: bool) -> None:
-    """Enable settled-gate tracking for full check and CI runs (never on push snapshots or partial local runs)."""
-    TRACK_SETTLED[0] = not (
-        (partial and not os.getenv("CI")) or os.getenv("HARD_ENG_PUSH_REF")
-    )
-    if TRACK_SETTLED[0]:
-        SETTLED.clear()
-
-
-def run_red_checks(
-    root: Path,
-    base: str | None,
-    groups: list[Group],
-    failed_gates: list[str],
-    shard: str | None,
-) -> bool:
-    """Run Mechanism 2 pre-fix red checks lazily when tracking was enabled for this run."""
-    if not TRACK_SETTLED[0]:
-        return False
-    from regression_red import check_regressions
-
-    return check_regressions(root, base, groups, failed_gates, shard)
 
 
 def gate_store(root: Path) -> Path:
@@ -281,10 +255,7 @@ def settle_gate_time(root: Path, key: str, failed: bool, seconds: float) -> bool
     peak = MEASURED.pop(key, None)
     part_run = key in PART_RUNS
     PART_RUNS.discard(key)
-    stopped = key in STOPPED_AT_LIMIT
-    if TRACK_SETTLED[0]:
-        SETTLED[key] = True if stopped else failed
-    if stopped:
+    if key in STOPPED_AT_LIMIT:
         record_gate_timeout(root, key)
         return True
     if not failed and not part_run:

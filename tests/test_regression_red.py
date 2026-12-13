@@ -1,5 +1,6 @@
 """Pre-fix red verification for Regression rows across Python, Bun, Dart/Flutter, and Swift (#1106)."""
 
+import json
 import stat
 import subprocess
 import sys
@@ -7,7 +8,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, cast
 
-import gate_times
 import plan_order
 import process_group
 import project_files
@@ -94,6 +94,11 @@ def _setup_calc_fix(
     repo: Path, test_body: str, fixed_body: str, row: str | None = None
 ) -> tuple[str, str]:
     write(repo, "src/calc.py", "def total(x: int) -> int:\n    return x\n")
+    write(
+        repo,
+        "hard-eng.gates.json",
+        json.dumps({"packages": [_python_group()], "shared": []}),
+    )
     base = commit(repo, "base buggy code")
     line = (
         row
@@ -150,6 +155,11 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
         == []
     )
     nested = [_python_group("."), _python_group("sub")]
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": nested, "shared": []}),
+    )
     write(repository, "sub/src/m.py", "V = 0\n")
     sub_base = commit(repository, "sub base")
     sub_row = "- [ ] Regression: V=0; `sub/src/m.py` → `sub/tests/test_m.py::test_v`"
@@ -219,7 +229,7 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
         "def test_tax() -> None:\n"
         "    assert os.environ.get('TZ') == 'Pacific/Kiritimati'\n"
         "    assert BASE_FACTOR == 2\n"
-        "    assert Path('tests/untracked_data.txt').read_text().strip() == 'branch'\n"
+        "    assert Path('tests/branch_data.txt').read_text().strip() == 'branch'\n"
         "    assert total(10) == 11\n",
         "def total(x: int) -> int:\n    return x + 1\n",
     )
@@ -227,8 +237,10 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
     write(repository, "vendor/lib.py", "V = 'new'\n")
     (repository / "tests/fixture.txt").unlink()
     write(repository, "tests/fixture.txt", "replaced\n")
-    commit(repository, "update root conftest, vendor, and replace symlink fixture")
-    write(repository, "tests/untracked_data.txt", "branch\n")
+    write(repository, "tests/branch_data.txt", "branch\n")
+    commit(
+        repository, "update root conftest, vendor, branch fixture, and replace symlink"
+    )
 
     head_run = subprocess.run(
         [
@@ -286,7 +298,6 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
     assert vendor_seen == ["V = 'old'\n"]
     assert (repository / "src/secret.txt").read_text() == "keep\n"
     assert len(_worktrees(repository)) == 1
-    (repository / "tests/untracked_data.txt").unlink()
     monkeypatch.setattr(regression_red, "run_in_group", real_run)
     _assert_helper_and_runner_failures(repository, base)
 
@@ -320,11 +331,21 @@ def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
     fake_pytest.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
     fake_pytest.chmod(fake_pytest.stat().st_mode | stat.S_IXUSR)
     bad_runner = [_python_group(cmd=[str(fake_pytest)])]
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": bad_runner, "shared": []}),
+    )
     incomplete = regression_red.regression_red_problems(
         repository, base2, bad_runner, ran=RAN_ROOT
     )
     assert len(incomplete) == 1 and "did not run and fail" in incomplete[0]
 
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": [_python_group()], "shared": []}),
+    )
     write(
         repository,
         "tests/test_helper.py",
@@ -550,8 +571,12 @@ def test_single_test_commands_for_each_stack(tmp_path: Path) -> None:
     )
     (root / ".dart_tool").mkdir(parents=True)
     (root / ".dart_tool/package_config.json").write_text('{"configVersion": 2}\n')
-    regression_commands.prepare_deps(
-        root, work, cast(Group, {"path": "app", "language": "dart", "checks": []})
+    regression_red.prepare_deps(
+        root,
+        work,
+        cast(Group, {"path": "app", "language": "dart", "checks": []}),
+        cast(Gate, {"name": "tests", "role": "tests", "command": ["dart", "test"]}),
+        60.0,
     )
     assert (work / ".dart_tool/package_config.json").is_file()
     _assert_python_and_js_commands(root, work)
@@ -617,6 +642,11 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
             },
         )
     ]
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": groups, "shared": []}),
+    )
     assert regression_red.regression_red_problems(
         repository, base, groups, ran=RAN_ROOT
     ) == [
@@ -677,8 +707,9 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
         *,
         shard: str | None = None,
         ran: dict[str, bool] | None = None,
+        installs: dict[str, bool] | None = None,
     ) -> list[str]:
-        del groups, failed_gates, ran
+        del groups, failed_gates, ran, installs
         calls.append((root, base, shard))
         return [
             "`tests/test_a.py::test_x` passes on the code before the fix at `abc123456789`; it does not reproduce the bug."
@@ -772,8 +803,6 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 monkeypatch.setenv("HARD_ENG_PUSH_REF", env_val)
             monkeypatch.delenv("CI", raising=False)
             process_group.clean_start(lock_file, repository, base, "Complete", partial)
-            gate_times.SETTLED.clear()
-            gate_times.SETTLED.update(settled)
             calls.clear()
             failed = process_group.finish_check(
                 lock_file,
@@ -795,7 +824,6 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             process_group.clean_start(
                 lock_file, repository, base, "Complete", shard is not None
             )
-            gate_times.SETTLED["./tests"] = False
             calls.clear()
             repro_refused.clear()
             failed = process_group.finish_check(
@@ -810,8 +838,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             assert failed
             assert repro_refused == [[]]
     finally:
-        gate_times.SETTLED.clear()
-        gate_times.TRACK_SETTLED[0] = False
+        process_group.PARTIAL.clear()
         lock_file.close()
 
 
@@ -819,6 +846,11 @@ def test_a_pin_row_triggers_no_pre_fix_red_run(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(repository, "src/calc.py", "def total(x: int) -> int:\n    return x\n")
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": [_python_group()], "shared": []}),
+    )
     base = commit(repository, "base")
     pin_row = "- [ ] Pin: total keeps behavior; `src/calc.py` → `tests/test_calc.py::test_pin`"
     write(repository, PLAN, plan().replace(ROW, f"{ROW}\n{pin_row}"))

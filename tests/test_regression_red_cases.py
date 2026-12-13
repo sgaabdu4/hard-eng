@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 from typing import cast
 
-import gate_times
 import process_group
 import pytest
 import regression_commands
@@ -20,6 +19,11 @@ def test_inline_module_splice_with_branch_imports_and_worktree_remove_error(
     repository: Path, tmp_path: Path
 ) -> None:
     write(repository, "tests/mod.py", "def helper() -> int:\n    return 0\n")
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": [_python_group()], "shared": []}),
+    )
     base = commit(repository, "buggy inline helper")
     row = "- [ ] Regression: helper 0; `tests/mod.py` → `tests/mod.py::test_h`"
     write(repository, PLAN, _fix_plan(row))
@@ -87,8 +91,6 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
                 process_group.clean_start(
                     lock_file, repository, base, "Complete", partial
                 )
-                gate_times.settle_gate_time(repository, "./tests", False, 1.0)
-                assert "./tests" not in gate_times.SETTLED
                 failed = process_group.finish_check(
                     lock_file,
                     repository,
@@ -103,14 +105,11 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
             monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
             monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(repository))
             process_group.clean_start(lock_file, repository, base, "Complete", False)
-            assert gate_times.TRACK_SETTLED[0] is True
-            gate_times.settle_gate_time(repository, "./tests", False, 1.0)
-            assert gate_times.SETTLED.get("./tests") is False
+            assert id(lock_file) not in process_group.PARTIAL
         finally:
             if saved_mod is not None:
                 sys.modules["regression_red"] = saved_mod
-            gate_times.SETTLED.clear()
-            gate_times.TRACK_SETTLED[0] = False
+            process_group.PARTIAL.clear()
     finally:
         lock_file.close()
 
@@ -245,6 +244,7 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
     def fake_poetry(_root_pkg: Path) -> Path:
         return poetry_venv
 
+    monkeypatch.setattr(regression_commands, "poetry_venv", fake_poetry)
     poetry_gate = cast(
         Gate,
         {
@@ -262,14 +262,7 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
         },
     )
     poetry_built = regression_commands.build_run(
-        root,
-        work,
-        py_group,
-        poetry_gate,
-        "py/tests/test_a.py",
-        "test_x",
-        "test_x",
-        poetry_venv_fn=fake_poetry,
+        root, work, py_group, poetry_gate, "py/tests/test_a.py", "test_x", "test_x"
     )
     assert poetry_built is not None
     assert poetry_built[1]["VIRTUAL_ENV"] == str(poetry_venv)
@@ -299,10 +292,7 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
     assert "web/test-support/setup.ts" in regression_commands.setup_overlay_paths(
         root, js_root, cwd_gate
     )
-
-    regression_commands.overlay_entry(
-        root, root.resolve(), work.resolve(), "tests/link.txt"
-    )
+    regression_red.overlay_entry(root, root.resolve(), work.resolve(), "tests/link.txt")
     dst_link = work / "tests/link.txt"
     assert dst_link.is_symlink()
     assert dst_link.resolve() == (work / "shared/data.txt").resolve()
@@ -327,11 +317,6 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
     (root / "app/.dart_tool/package_config.json").write_text('{"configVersion": 2}\n')
     (work / "app/.dart_tool").mkdir(parents=True)
     (work / "app/.dart_tool/package_config.json").symlink_to(outside)
-    dart_group = cast(Group, {"path": "app", "language": "dart", "checks": []})
-    regression_commands.prepare_deps(root, work, dart_group)
-    assert outside.read_text() == '{"keep": true}\n'
-    assert not (work / "app/.dart_tool/package_config.json").is_symlink()
-
     chrome_gate = cast(
         Gate,
         {
@@ -340,6 +325,10 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
             "command": ["dart", "test", "--platform=chrome"],
         },
     )
+    dart_group = cast(Group, {"path": "app", "language": "dart", "checks": []})
+    regression_red.prepare_deps(root, work, dart_group, chrome_gate, 60.0)
+    assert outside.read_text() == '{"keep": true}\n'
+    assert not (work / "app/.dart_tool/package_config.json").is_symlink()
     chrome_built = regression_commands.build_run(
         root,
         work,
@@ -501,6 +490,9 @@ def test_round4_inline_class_setup_and_shard_first_only(
     )
     g1 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate1]})
     g2 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate2]})
+    write(
+        repository, "hard-eng.gates.json", json.dumps({"packages": [g1], "shared": []})
+    )
     assert shards.shard_needs_dart(repository, g1, py_gate1, [g1], base=base) is True
     assert (
         regression_red.regression_red_problems(
@@ -938,8 +930,8 @@ def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
     def fake_run(cmd: list[str], **_kw: object) -> None:
         pod_calls.append(cmd)
 
-    monkeypatch.setattr(regression_commands, "run_in_group", fake_run)
-    regression_commands.prepare_deps(root, work, swift_group, spm_gate, 60.0)
+    monkeypatch.setattr(regression_red, "run_in_group", fake_run)
+    regression_red.prepare_deps(root, work, swift_group, spm_gate, 60.0)
     assert not (work / "ios/Pods").is_symlink()
     assert pod_calls and "pod" in " ".join(pod_calls[0])
 

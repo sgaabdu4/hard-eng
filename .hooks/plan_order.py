@@ -85,12 +85,6 @@ def _unquote(text: str) -> str:
     return text
 
 
-def _record_patch_line(current: Touch, line: str) -> None:
-    current.patch.append(line)
-    if line[0] == "+":
-        current.added.append(line[1:])
-
-
 def _commit(chunk: str) -> Commit:
     head, _, body = chunk.partition("\n")
     sha, _, date = head.partition(" ")
@@ -108,7 +102,9 @@ def _commit(chunk: str) -> Commit:
             if current is not None and (
                 line.startswith("@@") or line[:1] in {"+", "-"}
             ):
-                _record_patch_line(current, line)
+                current.patch.append(line)
+                if line[0] == "+":
+                    current.added.append(line[1:])
             hunk = True
         elif line.startswith(("--- a/", "+++ b/", '--- "a/', '+++ "b/')):
             current = files.get(
@@ -272,14 +268,12 @@ def plan_first(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
     skip: set[str] | None = None,
-    *,
-    full: bool = True,
 ) -> list[str]:
     """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
     added: dict[str, int] = {}
     for path, name in {ref for refs in plans.values() for ref in refs}:
         if (
-            index := _first_test_commit(branch, _norm_path(path), name, full=full)
+            index := first(branch.commits, _norm_path(path), _test_line(name))
         ) is not None:
             added[f"{path}::{name}"] = index
     naming = {
@@ -672,13 +666,15 @@ def first_change(
             return index
         if path in files and path in commit.files:
             names = test_commits.get(index)
-            if not names:
-                return index
             if not full:
+                if not names:
+                    return index
                 continue
+            if not names and not path.endswith(".rs"):
+                return index
             from test_boundaries import test_only_commit
 
-            if not test_only_commit(branch.root, commit.sha, path, names):
+            if not test_only_commit(branch.root, commit.sha, path, names or set()):
                 return index
     return None
 
@@ -697,8 +693,7 @@ def _late_ordered(
     by_commit: dict[int, set[str]] = {}
     for (where, item), idx in tests.items():
         if where == path and idx is not None:
-            base = item.split("[", 1)[0]
-            by_commit.setdefault(idx, set()).update({base, base.rsplit("::", 1)[-1]})
+            by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
     changed_at = first_change(branch, path, files, by_commit, full=full)
     if changed_at is None or added is None:
         return None, None
@@ -856,7 +851,7 @@ def _order_problems(
     *,
     full: bool = True,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    plan_issues = plan_first(branch, found.plans, full=full)
+    plan_issues = plan_first(branch, found.plans)
     fix_issues, candidates = regression_first(branch, found.fixes, full=full)
     pin_issues = _pin_issues(branch, found.pins)
     mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
@@ -870,9 +865,9 @@ def _order_problems(
     )
     if landed and plan_issues:
         landed_plans = {k: v for k, v in found.plans.items() if k in landed}
-        plan_issues = plan_first(
-            branch, found.plans, skip=landed, full=full
-        ) + plan_first(extra, landed_plans, full=full)
+        plan_issues = plan_first(branch, found.plans, skip=landed) + plan_first(
+            extra, landed_plans
+        )
     judged_fixes = {
         k: v for k, v in found.fixes.items() if k not in landed or (v[0] and not v[1])
     }

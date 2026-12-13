@@ -48,7 +48,13 @@ def state_key(root: Path, point: str, plans: list[Path]) -> tuple[Path, str] | N
 
 
 def passed(key: tuple[Path, str] | None) -> bool:
-    return key is not None and key[0].is_file()
+    if key is None:
+        return False
+    if key[0].is_file():
+        return True
+    if key[1].endswith("-push"):
+        return key[0].with_name(key[1].removesuffix("-push")).is_file()
+    return False
 
 
 def remember(key: tuple[Path, str] | None) -> None:

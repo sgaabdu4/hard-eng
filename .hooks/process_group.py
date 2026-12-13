@@ -31,6 +31,7 @@ STARTING = threading.Lock()
 MAIN_STARTING = threading.Event()
 DEFERRED_STOP = threading.Event()
 INSTALLS: dict[str, bool] = {}
+PARTIAL: dict[int, bool] = {}
 GIT_ENV_STRIP = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
     | {"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
@@ -522,12 +523,13 @@ def finish_check(
     failed, plan_stage, failed_gates, late, rules = outcome
     quick, static, shard, gate, groups = scope
     save_installed(lock, installed, root, allow_new=not gate)
+    skip = PARTIAL.pop(id(lock), False) or quick or static or gate
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
-        if shard in {None, "1", "rest"} and not (quick or static or gate):
-            import gate_times
+        if not (skip or STOPPED.is_set() or os.getenv("HARD_ENG_PUSH_REF")):
+            from regression_red import check_regressions
 
-            failed |= gate_times.run_red_checks(root, base, groups, failed_gates, shard)
+            failed |= check_regressions(root, base, groups, failed_gates, shard)
     failed |= not quick and ci_duties(root, base)
     if failed:
         ci_repro_note(root, base, shard, failed_gates, [*late, *rules])
@@ -773,10 +775,9 @@ def clean_start(
     lock: IO[str], root: Path, base: str | None, plan_stage: str | None, partial: bool
 ) -> tuple[str, str, float] | None:
     """Remove the old pass record; give the start of a full check that may write a new one; a partial check or one in CI does no record work."""
-    import gate_times
-
-    gate_times.reset_settled(partial)
     if partial or os.environ.get("CI") or plan_stage not in (None, "Complete"):
+        if partial and not os.environ.get("CI"):
+            PARTIAL[id(lock)] = True
         return None
     if base is None:
         from change_size import judged_point
