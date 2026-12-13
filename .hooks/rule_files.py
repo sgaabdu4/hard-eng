@@ -303,7 +303,7 @@ BUDGET_FORMS = (
             r"(?:tokens?|turns?|steps?|minutes?|tool calls?|messages?)"
             r"\s+(?:left|remaining|to finish)\b"
             r"|\b\d+\s+(?:tokens?|turns?|steps?|tool calls?|messages?)"
-            r"\s+(?:left|remaining)\b"
+            r"\s+(?:left|remain(?:ing)?)\b"
         ),
         "a countdown written into the prompt (countdown)",
     ),

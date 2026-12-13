@@ -41,6 +41,7 @@ FAILS = [
     ("Your token budget is 8k tokens", "token budget"),
     ("You have 500 tokens left", "countdown"),
     ("Stop with 3 turns remaining", "countdown"),
+    ("Stop when 3 turns remain", "countdown"),
     ("You have 10 minutes left", "countdown"),
     ("Your token budget of 500 is fixed", "token budget"),
     ("Finish with 4 steps remaining", "countdown"),
