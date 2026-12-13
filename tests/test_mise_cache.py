@@ -716,7 +716,11 @@ def test_static_literal_sdk_tools_legacy_no_impact_and_custom_bun_if(
 
     custom_bun = (
         "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6\n"
-        "        if: steps.impact.outputs.proven != 'true' || vars.RUN_EXTRA == 'true'\n"
+        "        if: steps.impact.outputs.proven != 'true' || "
+        "(steps.impact.outputs.mise_store != 'kept' && "
+        "((steps.impact.outputs.tools != '' && steps.mise-cache.outputs.cache-hit != 'true') || "
+        "(steps.impact.outputs.native_tools != '' && steps.native-cache.outputs.cache-hit != 'true')))"
+        " || vars.RUN_EXTRA == 'true'\n"
     )
     assert ci_mise_cache.strip_shard_seed(custom_bun) == custom_bun
 
