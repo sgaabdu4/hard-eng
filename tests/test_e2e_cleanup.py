@@ -1141,3 +1141,22 @@ def test_port_zero_and_listen_port_zero_count_as_free_port_helpers(
     else:
         with pytest.raises(ValueError, match="E2E-PORTS"):
             validate_whole_project(root)
+
+
+def test_check_leftovers_refusal_names_accounts_and_tagged_rows(
+    tmp_path: Path,
+) -> None:
+    from e2e_cleanup import check_leftovers
+
+    missing = check_leftovers(tmp_path)
+    assert len(missing) == 1
+    assert "tagged" in missing[0] and "account" in missing[0]
+
+    script = tmp_path / "nonzero.py"
+    script.write_text("print('2')\n")
+    (tmp_path / "hard-eng.gates.json").write_text(
+        json.dumps({"e2e": {"leftovers": [sys.executable, str(script)]}})
+    )
+    nonzero = check_leftovers(tmp_path, run_id="101")
+    assert len(nonzero) == 1
+    assert "tagged rows" in nonzero[0] and "account" in nonzero[0]
