@@ -481,3 +481,43 @@ def test_ordinary_second_push_and_debt_holding_feature_skip_extra_probes(
     )
     debt.require_shrink(project, first_push, full=True)
     assert seen_points == [dev_mid]
+
+
+def test_unresolvable_base_and_non_git_dir_do_not_crash_debt_checks(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An all-zeros or missing base and a non-git directory return no dropped-mark error instead of crashing git."""
+    git(project, "switch", "-qc", "side")
+    (project / "side.py").write_text("side = 1\n")
+    side = commit(project, "side work")
+    git(project, "switch", "-q", "main")
+    (project / "base.py").write_text("base = 1\n")
+    commit(project, "base work")
+    git(project, "merge", "-q", "--no-ff", "--no-edit", side)
+
+    assert debt_change.received_record(project, "0" * 40) is None
+    assert debt.shrink_problems(project, "0" * 40, full=True) == []
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    assert debt.shrink_problems(project, "0" * 40, full=True) == []
+    assert debt.shrink_problems(project, "missing-ref", full=True) == []
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    unborn = tmp_path / "unborn"
+    unborn.mkdir()
+    git(unborn, "init", "-q")
+    for folder in (plain, unborn):
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+        monkeypatch.delenv("CI_MERGE_REQUEST_EVENT_TYPE", raising=False)
+        assert debt.shrink_problems(folder, "HEAD", full=True) == []
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        assert debt.shrink_problems(folder, "0" * 40, full=True) == []
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+        assert debt.shrink_problems(folder, "0" * 40, full=True) == []
+        monkeypatch.delenv("GITHUB_ACTIONS")
+        monkeypatch.delenv("GITHUB_EVENT_NAME")
+        monkeypatch.setenv("CI_MERGE_REQUEST_EVENT_TYPE", "merged_result")
+        assert debt.shrink_problems(folder, "HEAD", full=True) == []
