@@ -368,12 +368,20 @@ def test_take_update_branch_passes_release_installed_and_setup_installed_in_ci(
     select_release(source, monkeypatch)
     revision = git(source, "rev-parse", "HEAD")
     monkeypatch.setattr(update_runner.signal, "signal", Mock())
-    monkeypatch.setenv(
-        "PYTHONPATH", patched_python_env(tmp_path, revision)["PYTHONPATH"]
+    cli = subprocess.run(
+        [
+            sys.executable,
+            str(target / ".hooks/hard-eng.py"),
+            "update",
+            "--take-update",
+        ],
+        cwd=target,
+        env=patched_python_env(tmp_path, revision),
+        capture_output=True,
+        text=True,
+        check=False,
     )
-
-    code = update_runner.run_update(target, take_update=True)
-    assert code == 0
+    assert cli.returncode == 0, cli.stdout + cli.stderr
     result_text = (target / update_runner.RESULT_FILE).read_text()
     assert "When a step failed, stop." in result_text
     assert update_runner.NOT_PUBLISHED in result_text
@@ -411,9 +419,13 @@ def test_take_update_branch_passes_release_installed_and_setup_installed_in_ci(
 
         assert update.check_scaffold_update(worktree, base) is True
         assert base_plan_calls >= 1
-        assert update.release_installed(worktree, base, names, revision, old) is True
+        installed = {name for name in names if update.maybe_installed(name)}
+        assert SKILL in installed
+        assert (
+            update.release_installed(worktree, base, installed, revision, old) is True
+        )
         fetched = update.shared_sources(revision, old)
-        assert ci_setup.setup_installed(worktree, base, names, fetched) is True
+        assert ci_setup.setup_installed(worktree, base, installed, fetched) is True
     finally:
         git(target, "worktree", "remove", "--force", str(worktree))
 
