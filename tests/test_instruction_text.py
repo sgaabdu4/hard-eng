@@ -400,9 +400,7 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
     guide.write_text(f"# Guide\n\n{new_prose}\n")
     commit(root, "prose baseline")
     prose_base = git(root, "rev-parse", "HEAD")
-    guide.write_text(
-        f"# Guide\n\n{FENCE}text\n{new_prose}\n{FENCE}\n{old_fenced}\n"
-    )
+    guide.write_text(f"# Guide\n\n{FENCE}text\n{new_prose}\n{FENCE}\n{old_fenced}\n")
     validate_rules(root, prose_base, full=True)
 
     guide.write_text(f"# Guide\n\n{new_prose}\n")

@@ -70,17 +70,13 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
 ) -> None:
     root = _setup_repo(tmp_path)
     (root / ".gitignore").write_text("features/scratch/\n")
-    failures.repeat_note(
-        root, "Failed gates: lint\na.py:1: error: bad return value\n"
-    )
+    failures.repeat_note(root, "Failed gates: lint\na.py:1: error: bad return value\n")
     (root / "app.py").write_text("x = 2\n")
     failures.repeat_note(
         root, "Failed gates: types\nb.py:2: error: wrong argument type\n"
     )
     (root / "app.py").write_text("x = 3\n")
-    failures.repeat_note(
-        root, "Failed gates: lint\nc.py:9: error: bad return value\n"
-    )
+    failures.repeat_note(root, "Failed gates: lint\nc.py:9: error: bad return value\n")
     for folder in ("features/c", "features/d", "features/billing", "features/scratch"):
         (root / folder).mkdir(parents=True)
     (root / "features/c/PLAN.md").write_text(
@@ -95,8 +91,7 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
         "Retro: extra detail here → None — manual.\n"
     )
     (root / "features/billing/plan.md").write_text(
-        "# Billing\n\n## Verification\n\n"
-        "Retro: lowercase plan cause → None — manual.\n"
+        "# Billing\n\n## Verification\n\nRetro: lowercase plan cause → None — manual.\n"
     )
     (root / "features/scratch/PLAN.md").write_text(
         "# Scratch\n\n## Verification\n\n"

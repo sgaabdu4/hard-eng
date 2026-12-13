@@ -16,7 +16,8 @@ from agent_actions import Action
 from agent_checks import CASES, Access, Outcome, Run, fixture, main
 from agent_clients import Agent, Client, Ready, claude_run, codex_access, codex_run
 from conftest import SOURCE, commit, init
-from test_agent_rule_cases import GOOD_SPEC, TESTING as TESTING_RULE
+from test_agent_rule_cases import GOOD_SPEC
+from test_agent_rule_cases import TESTING as TESTING_RULE
 
 GOOD_DIAGNOSIS = (
     "The latest commit breaks `average`: it now floors with `//`, "
@@ -185,6 +186,62 @@ def _write_fake_codex_delegate(
     return codex
 
 
+def _assert_delegate_cli_runs(
+    tmp_path: Path,
+    root: Path,
+    base: str,
+    case: agent_checks.Case,
+    rule_text: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    claude_ev = tmp_path / "claude-ev"
+    claude_ev.mkdir()
+    _write_fake_claude_delegate(
+        bin_dir, str(root / TESTING_RULE), rule_text, str(root / "e2e/idle.spec.ts")
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    claude_agent = claude_run(
+        root,
+        claude_ev,
+        Namespace(model="claude-m", effort="low", timeout=60),
+        case.prompt,
+        "sandboxed",
+    )
+    assert len(claude_agent.subagent_actions) == 2
+    assert (
+        case.judge(
+            Run(root, base, "", [], [], subagent_actions=claude_agent.subagent_actions)
+        )
+        == []
+    )
+
+    codex_dir = tmp_path / "codex-trial"
+    codex_project = codex_dir / "project"
+    codex_project.mkdir(parents=True)
+    codex_ev = codex_dir / "evidence"
+    codex_ev.mkdir()
+    user_codex = tmp_path / "user-codex"
+    user_codex.mkdir()
+    (user_codex / "auth.json").write_text("{}\n")
+    _write_fake_codex_delegate(bin_dir, "parent-1", "child-1", TESTING_RULE, rule_text)
+    monkeypatch.setenv("CODEX_HOME", str(user_codex))
+    agent = codex_run(
+        codex_project,
+        codex_ev,
+        Namespace(model="m", effort="low", timeout=60),
+        case.prompt,
+        "sandboxed",
+    )
+    assert agent.actions == []
+    assert len(agent.subagent_actions) == 2
+    assert (codex_ev / "subagent-1.jsonl").is_file()
+    assert (
+        case.judge(Run(root, base, "", [], [], subagent_actions=agent.subagent_actions))
+        == []
+    )
+
+
 def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -244,28 +301,6 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     )
     assert len(agent_actions.claude_subagent_actions(claude_sidechain)) == 1
 
-    claude_ev = tmp_path / "claude-ev"
-    claude_ev.mkdir()
-    bin_dir = tmp_path / "bin"
-    _write_fake_claude_delegate(
-        bin_dir, str(root / TESTING_RULE), rule_text, str(root / "e2e/idle.spec.ts")
-    )
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    claude_agent = claude_run(
-        root,
-        claude_ev,
-        Namespace(model="claude-m", effort="low", timeout=60),
-        case.prompt,
-        "sandboxed",
-    )
-    assert len(claude_agent.subagent_actions) == 2
-    assert (
-        case.judge(
-            Run(root, base, "", [], [], subagent_actions=claude_agent.subagent_actions)
-        )
-        == []
-    )
-
     codex_stream_child: list[dict[str, object]] = [
         {
             "type": "item.completed",
@@ -278,31 +313,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
         }
     ]
     assert len(agent_actions.codex_subagent_actions(codex_stream_child)) == 1
-
-    codex_dir = tmp_path / "codex-trial"
-    codex_project = codex_dir / "project"
-    codex_project.mkdir(parents=True)
-    codex_ev = codex_dir / "evidence"
-    codex_ev.mkdir()
-    user_codex = tmp_path / "user-codex"
-    user_codex.mkdir()
-    (user_codex / "auth.json").write_text("{}\n")
-    _write_fake_codex_delegate(bin_dir, "parent-1", "child-1", TESTING_RULE, rule_text)
-    monkeypatch.setenv("CODEX_HOME", str(user_codex))
-    agent = codex_run(
-        codex_project,
-        codex_ev,
-        Namespace(model="m", effort="low", timeout=60),
-        case.prompt,
-        "sandboxed",
-    )
-    assert agent.actions == []
-    assert len(agent.subagent_actions) == 2
-    assert (codex_ev / "subagent-1.jsonl").is_file()
-    assert (
-        case.judge(Run(root, base, "", [], [], subagent_actions=agent.subagent_actions))
-        == []
-    )
+    _assert_delegate_cli_runs(tmp_path, root, base, case, rule_text, monkeypatch)
 
 
 def test_compare_requires_two_runs_and_a_prune_threshold_and_stops_a_failing_arm_early(
@@ -535,6 +546,39 @@ def test_judge_runs_on_the_other_client_not_the_same_one(
     assert "claude" in blocked_quota.reasons[0]
 
 
+def _write_prior_result(
+    folder: Path,
+    head: str,
+    client: str,
+    model: str,
+    runs: list[dict[str, object]],
+    *,
+    version: str = "1",
+    extra: dict[str, object] | None = None,
+) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    doc: dict[str, object] = {
+        "tested_commit": head,
+        "uncommitted_changes": False,
+        "source": "checkout",
+        "bare": False,
+        "feature_map": False,
+        "timeout": 1800,
+        "client": {
+            "name": client,
+            "version": version,
+            "requested_model": model,
+            "requested_effort": "high",
+            "isolation": "none",
+            "judge": False,
+            "judge_client": None,
+        },
+        "runs": runs,
+        **(extra or {}),
+    }
+    (folder / "results.json").write_text(json.dumps(doc))
+
+
 def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -569,24 +613,12 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     monkeypatch.setattr(agent_checks, "execute", fake_execute)
 
     prior_dir = source / "coverage/agent-checks/prior-fallback"
-    prior_dir.mkdir(parents=True)
-    prior_key: dict[str, object] = {
-        "tested_commit": head,
-        "uncommitted_changes": False,
-        "source": "checkout",
-        "bare": False,
-        "feature_map": False,
-        "timeout": 1800,
-        "client": {
-            "name": "codex",
-            "version": "1",
-            "requested_model": "fallback-m",
-            "requested_effort": "high",
-            "isolation": "none",
-            "judge": False,
-            "judge_client": None,
-        },
-        "runs": [
+    _write_prior_result(
+        prior_dir,
+        head,
+        "codex",
+        "fallback-m",
+        [
             {
                 "case": "review-only",
                 "run": 1,
@@ -595,8 +627,7 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
                 "evidence": str(prior_dir / "review-only"),
             }
         ],
-    }
-    (prior_dir / "results.json").write_text(json.dumps(prior_key))
+    )
 
     monkeypatch.setattr(
         sys,
@@ -625,21 +656,12 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     executed.clear()
 
     cmp_dir = source / "coverage/agent-checks/prior-compare"
-    cmp_dir.mkdir(parents=True)
-    cmp_doc: dict[str, object] = {
-        **prior_key,
-        "compare": "HEAD",
-        "prune_threshold": 1.0,
-        "client": {
-            "name": "codex",
-            "version": "1",
-            "requested_model": "compare-m",
-            "requested_effort": "high",
-            "isolation": "none",
-            "judge": False,
-            "judge_client": None,
-        },
-        "runs": [
+    _write_prior_result(
+        cmp_dir,
+        head,
+        "codex",
+        "compare-m",
+        [
             {
                 "arm": "baseline",
                 "case": "hosted-greenfield",
@@ -665,8 +687,8 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
                 "evidence": "",
             },
         ],
-    }
-    (cmp_dir / "results.json").write_text(json.dumps(cmp_doc))
+        extra={"compare": "HEAD", "prune_threshold": 1.0},
+    )
     monkeypatch.setattr(
         sys,
         "argv",
@@ -696,19 +718,12 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     executed.clear()
 
     other_dir = source / "coverage/agent-checks/prior-claude"
-    other_dir.mkdir(parents=True)
-    other_key: dict[str, object] = {
-        **prior_key,
-        "client": {
-            "name": "claude",
-            "version": "2",
-            "requested_model": "claude-m",
-            "requested_effort": "high",
-            "isolation": "none",
-            "judge": False,
-            "judge_client": None,
-        },
-        "runs": [
+    _write_prior_result(
+        other_dir,
+        head,
+        "claude",
+        "claude-m",
+        [
             {
                 "case": "planning-only",
                 "run": 1,
@@ -717,8 +732,8 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
                 "evidence": str(other_dir / "planning-only"),
             }
         ],
-    }
-    (other_dir / "results.json").write_text(json.dumps(other_key))
+        version="2",
+    )
 
     def codex_quota(_root: Path, who: str) -> str | None:
         return "codex at usage limit" if who == "codex" else None
