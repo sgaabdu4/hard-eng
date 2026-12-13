@@ -41,7 +41,7 @@ STRIPPED_ENV = _parts(
     "GH_TOKEN GITHUB_TOKEN GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_EVENT_PATH "
     "GITLAB_CI GITLAB_TOKEN GL_TOKEN CI_JOB_TOKEN HARD_ENG_GATE_STORE "
     "HARD_ENG_TOOLS_DIR HARD_ENG_NATIVE_DATA_DIR RUNNER_TEMP "
-    "MISE_DATA_DIR MISE_CACHE_DIR MISE_STATE_DIR BUN_INSTALL_CACHE_DIR "
+    "MISE_DATA_DIR MISE_CACHE_DIR MISE_STATE_DIR BUN_INSTALL_CACHE_DIR UV_CACHE_DIR "
     "UV_PROJECT_ENVIRONMENT VIRTUAL_ENV POETRY_ACTIVE NO_PROXY no_proxy "
     "HE_COMPARE_FORGE_HOST HE_COMPARE_SCANNER_UV_CACHE HE_COMPARE_SDK_UV"
 )
@@ -143,7 +143,7 @@ class _Patch(importlib.abc.MetaPathFinder):
                     if hasattr(module, "scanner_uv_env"):
                         orig_uv = module.scanner_uv_env
                         module.scanner_uv_env = lambda base=None: {**orig_uv(base), "UV_CACHE_DIR": _SC_UV, "UV_OFFLINE": "1"}
-                    if hasattr(module, "managed_command"):
+                    elif hasattr(module, "managed_command"):
                         orig_mc = module.managed_command
                         def _mc(command, directory=None):
                             cmd = orig_mc(command, directory)
@@ -381,13 +381,9 @@ def build_tree(source: Path, commit_sha: str, tree_hash: str, trees_dir: Path) -
 
 
 def ensure_tree(
-    source: Path,
-    ref: str,
-    trees_dir: Path,
-    roots: list[Path],
-    resolved: tuple[str, str] | None = None,
+    source: Path, resolved: tuple[str, str], trees_dir: Path, roots: list[Path]
 ) -> TreeRef:
-    sha, tree = resolve_revision(source, ref) if resolved is None else resolved
+    sha, tree = resolved
     target = trees_dir / tree
     require_outside_checkout(trees_dir, "--out trees", roots)
     require_outside_checkout(target, "cached tree", roots)
@@ -438,12 +434,17 @@ def clone_dir(src: Path | None, dst: Path) -> None:
         shutil.copytree(real, dst, symlinks=True)
 
 
-def active_mise_sdk() -> Path | None:
-    if not ("__MISE_DIFF" in os.environ or os.environ.get("CI") == "true"):
-        return None
-    if not (data := env_dir("MISE_DATA_DIR")) or not (uv := shutil.which("uv")):
-        return None
-    return data if Path(uv).resolve().is_relative_to(data.resolve()) else None
+def prepare_uv_caches(host: Path, side: Path, extra: dict[str, str]) -> None:
+    extra["UV_OFFLINE"] = "1"
+    dep_uv, dep_copy = env_dir("UV_CACHE_DIR"), side / "dep-uv-cache"
+    if dep_uv is not None:
+        clone_dir(dep_uv, dep_copy)
+        extra["UV_CACHE_DIR"] = str(dep_copy)
+    if dep_uv is not None and dep_copy.is_dir():
+        extra["HE_COMPARE_SCANNER_UV_CACHE"] = str(dep_copy)
+    elif (host_uv := host / "uv-cache").is_dir():
+        clone_dir(host_uv, side / "uv-cache")
+        extra["HE_COMPARE_SCANNER_UV_CACHE"] = str(side / "uv-cache")
 
 
 def merge_tool_dir(src: Path, dst: Path) -> None:
@@ -515,15 +516,15 @@ def prepare_side_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> dict[str
         r = f"mise/{kind}"
         src = first_dir([env_dir(ek), host / "shared" / r, host / r, ddir / r])
         clone_dir(src, store / r)
+    from tool_setup import _uv_from_mise
+
     extra: dict[str, str] = {}
-    if active_mise_sdk() is not None:
+    if _uv_from_mise():
         extra["HE_COMPARE_SDK_UV"] = "1"
     if bun := first_dir([env_dir("BUN_INSTALL_CACHE_DIR"), host / "bun/cache"]):
         clone_dir(bun, side / "bun/cache")
         extra["BUN_INSTALL_CACHE_DIR"] = str(side / "bun/cache")
-    if uv_src := first_dir([host / "uv-cache", env_dir("UV_CACHE_DIR")]):
-        clone_dir(uv_src, side / "uv-cache")
-        extra["HE_COMPARE_SCANNER_UV_CACHE"] = str(side / "uv-cache")
+    prepare_uv_caches(host, side, extra)
     return extra
 
 
@@ -852,7 +853,9 @@ def compare_project(
     try:
         if target.error or target.previous_rev is None:
             raise ValueError(target.error or "missing project metadata")
-        prev = ensure_tree(source, target.previous_rev, trees_dir, roots)
+        prev = ensure_tree(
+            source, resolve_revision(source, target.previous_rev), trees_dir, roots
+        )
     except (MissingRevisionError, OSError, ValueError) as error:
         err = failed_side(str(error))
         sides = {"base": err, "head": err}
@@ -945,8 +948,8 @@ def main(
         base_pair = resolve_revision(repo, args.base)
         head_pair = resolve_revision(repo, args.head)
         targets = [resolve_project_target(e) for e in load_projects(args.projects)]
-        base_tree = ensure_tree(repo, args.base, trees_dir, roots, resolved=base_pair)
-        head_tree = ensure_tree(repo, args.head, trees_dir, roots, resolved=head_pair)
+        base_tree = ensure_tree(repo, base_pair, trees_dir, roots)
+        head_tree = ensure_tree(repo, head_pair, trees_dir, roots)
     except (MissingRevisionError, OSError, ValueError) as error:
         print(f"Hard Eng project_compare: {error}", file=sys.stderr)
         return 1
