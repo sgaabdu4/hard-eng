@@ -1,8 +1,7 @@
 """The `Controls:` line of a visible-change plan: each control names the shared part it reuses, or a new part with a mockup that `look` has opened."""
 
 import os
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 MOCKUP_OPEN = " — mockup !["
@@ -12,7 +11,7 @@ SKIP_IGNORE: list[bool] = []
 
 
 def plain_word(text: str) -> bool:
-    return bool(text) and not any(c.isspace() or c == "`" for c in text)
+    return bool(text) and "`" not in text and "".join(text.split()) == text
 
 
 def reused_part(entry: str) -> str | None:
@@ -76,14 +75,17 @@ def looked_hashes(root: Path) -> set[str]:
     return found
 
 
-@contextmanager
-def without_ignore_check() -> Generator[None]:
-    """Defer reused-part ignore checks during native validation so ship's tracked_problem runs first."""
-    SKIP_IGNORE.append(True)
-    try:
-        yield
-    finally:
+class _WithoutIgnoreCheck:
+    def __enter__(self) -> None:
+        SKIP_IGNORE.append(True)
+
+    def __exit__(self, *_: object) -> None:
         SKIP_IGNORE.pop()
+
+
+def without_ignore_check() -> _WithoutIgnoreCheck:
+    """Defer reused-part ignore checks during native validation so ship's tracked_problem runs first."""
+    return _WithoutIgnoreCheck()
 
 
 def symlink_prefix(relative: Path, top: Path) -> str:
@@ -243,9 +245,14 @@ def listed_or_gitlink(held: str, name: str, root: Path) -> bool:
 
 def ignore_state(root: Path) -> str | object:
     """Resolve once per Controls pass: skip, raw held listing string, or fallback to Git."""
-    from generated_marks import held_listing, pre_push_snapshot, repository_top
+    from generated_marks import (
+        ONE_COMMIT,
+        held_listing,
+        pre_push_snapshot,
+        repository_top,
+    )
 
-    if pre_push_snapshot(repository_top(root)):
+    if ONE_COMMIT in os.environ and pre_push_snapshot(repository_top(root)):
         return _SKIP
     held = held_listing(root)
     return _CHECK_GIT if held is None else held
@@ -256,7 +263,11 @@ def is_ignored(path: str, root: Path, state: str | object) -> bool:
     if state is _SKIP:
         return False
     if isinstance(state, str):
-        fast = fast_name(path, root)
+        fast = (
+            path
+            if not path.startswith(("/", ".")) and "//" not in path and "/." not in path
+            else fast_name(path, root)
+        )
         if fast is not None and clean_regular(state, fast):
             return False
     names = relative_paths(path, root)
@@ -386,10 +397,10 @@ def controls_problem(
             cached.append(ignore_state(repo))
         return cached[0]
 
-    problems = (
-        entry_problem(entry, root, tracked, get_state) for entry in line.split("; ")
-    )
-    return next((problem for problem in problems if problem), None)
+    for entry in line.split("; "):
+        if problem := entry_problem(entry, root, tracked, get_state):
+            return problem
+    return None
 
 
 def judged_controls(
