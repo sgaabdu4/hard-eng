@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import unicodedata
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from conftest import commit, git, init
@@ -201,6 +203,7 @@ def _setup_ignored_controls(project: Path) -> tuple[Path, Path]:
     (project / "design/link.png").symlink_to("ignored.png")
     (project / "design/forced.png").write_bytes(MOCKUP)
     (project / "design/CaseMatch.png").write_bytes(MOCKUP)
+    (project / "design/Cafe\u0301.png").write_bytes(MOCKUP)
     (project / "src/ui/IgnoredTarget.tsx").write_text("export {};\n")
     (project / "src/ui/TrackedIgnoredLink.tsx").symlink_to("IgnoredTarget.tsx")
     outside = project.parent / "External.tsx"
@@ -246,6 +249,11 @@ def test_local_plan_check_refuses_a_gitignored_controls_path(
         accepted_lines.append(
             "Search box — new `src/ui/SearchField.tsx` — mockup ![M](design/casematch.png)"
         )
+    decomposed = unicodedata.normalize("NFD", "design/Café.png")
+    if (project / decomposed).is_file():
+        accepted_lines.append(
+            f"Search box — new `src/ui/SearchField.tsx` — mockup ![M]({decomposed})"
+        )
     for accepted in accepted_lines:
         plan = project / "PLAN.md"
         plan.write_text(with_controls(visual_plan, accepted))
@@ -253,7 +261,10 @@ def test_local_plan_check_refuses_a_gitignored_controls_path(
     if with_listing:
         held = generated_marks.held_listing(project)
         assert held is not None
-        assert not plan_controls.is_ignored("design/casematch.png", project, held)
+        if (project / "design/casematch.png").is_file():
+            assert not plan_controls.is_ignored("design/casematch.png", project, held)
+        if (project / decomposed).is_file():
+            assert not plan_controls.is_ignored(decomposed, project, held)
     if not with_listing:
         (project / "PLAN.md").write_text(with_controls(visual_plan, ignored_lines[0]))
         commit(project, "plan naming ignored mockup")
@@ -272,17 +283,16 @@ def test_local_plan_check_refuses_a_gitignored_controls_path(
 def _check_ship_plan_target(
     project: Path,
     visual_plan: str,
-    spy: object,
+    spy: Mock,
+    held_spy: Mock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from unittest.mock import Mock
-
     import plan_controls
     import ship_scope
 
-    assert isinstance(spy, Mock)
     plan = project / "PLAN.md"
     spy.reset_mock()
+    held_spy.reset_mock()
     look_spy = Mock(wraps=plan_controls.looked_hashes)
     monkeypatch.setattr(plan_controls, "looked_hashes", look_spy)
     plan.write_text(
@@ -294,11 +304,23 @@ def _check_ship_plan_target(
     )
     assert ship_scope.plan_target(project, plan)[1] == "Merge"
     assert look_spy.call_count == 1
+    assert held_spy.call_count == 1
     assert [
         call.args[0][-1]
         for call in spy.call_args_list
         if "check-ignore" in call.args[0]
-    ] == ["design/search.png", "src/ui/PasswordField.tsx"]
+    ] == ["design/search.png"]
+    held_spy.reset_mock()
+    spy.reset_mock()
+    plan.write_text(
+        with_controls(visual_plan, "Password box — reuses `src/ui/PasswordField.tsx`")
+        + "\nDelivery target: Merge\n"
+    )
+    assert ship_scope.plan_target(project, plan)[1] == "Merge"
+    assert held_spy.call_count == 0
+    assert not [
+        call.args[0] for call in spy.call_args_list if "check-ignore" in call.args[0]
+    ]
     plan.write_text(
         with_controls(visual_plan, "Password box — reuses `src/ui/Untracked.tsx`")
         + "\nDelivery target: Merge\n"
@@ -319,7 +341,6 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
     project: Path, visual_plan: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import subprocess
-    from unittest.mock import Mock
 
     import generated_marks
     import plan_controls
@@ -348,7 +369,22 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
     )
     assert validate_plan(plan) == "Complete"
     assert spy.call_args_list == []
+    for fast_mockup in (
+        "./design/search.png",
+        f"{project.resolve()}/design/search.png",
+    ):
+        plan.write_text(
+            with_controls(
+                visual_plan,
+                f"Search box — new `src/ui/SearchField.tsx` — mockup ![M]({fast_mockup})",
+            )
+        )
+        assert validate_plan(plan) == "Complete"
     assert path_walk_spy.call_args_list == []
+    assert not [
+        call.args[0] for call in spy.call_args_list if "check-ignore" in call.args[0]
+    ]
+    spy.reset_mock()
     assert "ignored by Git" in refusal(
         project, visual_plan, "Password box — reuses `src/ui/Untracked.tsx`"
     )
@@ -378,7 +414,7 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
     )
     assert validate_plan(plan) == "Complete"
     assert held_spy.call_count == 1
-    _check_ship_plan_target(project, visual_plan, spy, monkeypatch)
+    _check_ship_plan_target(project, visual_plan, spy, held_spy, monkeypatch)
     monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(project.resolve()))
     spy.reset_mock()
     plan.write_text(
