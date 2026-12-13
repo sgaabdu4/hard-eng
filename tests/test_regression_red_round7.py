@@ -45,9 +45,12 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
 
     monkeypatch.setattr(gate_schedule, "PASSED_TESTS", set(), raising=False)
     called: list[str] = []
-    monkeypatch.setattr(
-        regression_red, "_run_group", lambda *_a: called.append("ran") or []
-    )
+
+    def fake_run_group(*_args: object) -> list[str]:
+        called.append("ran")
+        return []
+
+    monkeypatch.setattr(regression_red, "_run_group", fake_run_group)
     assert (
         regression_red.check_regressions(repository, base, [_python_group()], [], None)
         is False
@@ -113,7 +116,13 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
     )
     commit(repository, "plan after test")
     plan_probs = plan_order.plan_first(
-        plan_order.Branch(repository, base),
+        plan_order.Branch(
+            repository,
+            base,
+            plan_order.read_history(
+                repository, base, {"tests/cart.test.ts", "features/g/PLAN.md"}
+            ),
+        ),
         {"features/g/PLAN.md": [("tests/cart.test.ts", "cart > adds tax")]},
     )
     assert any("plan first" in p for p in plan_probs)
@@ -140,7 +149,13 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
     )
     commit(repository, "late cash row in template")
     p1 = test_boundaries.pin_first(
-        plan_order.Branch(repository, base2),
+        plan_order.Branch(
+            repository,
+            base2,
+            plan_order.read_history(
+                repository, base2, {"tests/bill.test.ts", "src/bill.ts"}
+            ),
+        ),
         {
             "features/p1/PLAN.md": (
                 [
@@ -148,7 +163,7 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
                         "tests/bill.test.ts",
                         "adds tax with cash",
                         "adds tax with cash",
-                        ("src/bill.ts",),
+                        frozenset({"src/bill.ts"}),
                     )
                 ],
                 False,
@@ -157,8 +172,9 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
     )
     assert any("pin first" in p for p in p1)
 
-    base3 = git(repository, "rev-parse", "HEAD")
     write(repository, "src/lit.ts", "export const lit = (x: number) => x;\n")
+    commit(repository, "base lit")
+    base3 = git(repository, "rev-parse", "HEAD")
     write(
         repository,
         "tests/lit.test.ts",
@@ -174,7 +190,13 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
     )
     commit(repository, "rewrite to literal after refactor")
     p2 = test_boundaries.pin_first(
-        plan_order.Branch(repository, base3),
+        plan_order.Branch(
+            repository,
+            base3,
+            plan_order.read_history(
+                repository, base3, {"tests/lit.test.ts", "src/lit.ts"}
+            ),
+        ),
         {
             "features/p2/PLAN.md": (
                 [
@@ -182,7 +204,7 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
                         "tests/lit.test.ts",
                         "adds tax with cash",
                         "adds tax with cash",
-                        ("src/lit.ts",),
+                        frozenset({"src/lit.ts"}),
                     )
                 ],
                 False,
@@ -201,7 +223,13 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
     )
     commit(repository, "late test.each")
     p3 = test_boundaries.pin_first(
-        plan_order.Branch(repository, base4),
+        plan_order.Branch(
+            repository,
+            base4,
+            plan_order.read_history(
+                repository, base4, {"tests/ref.test.ts", "src/ref.ts"}
+            ),
+        ),
         {
             "features/p3/PLAN.md": (
                 [
@@ -209,7 +237,7 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
                         "tests/ref.test.ts",
                         "handles small refunds",
                         "handles small refunds",
-                        ("src/ref.ts",),
+                        frozenset({"src/ref.ts"}),
                     )
                 ],
                 False,

@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -31,7 +32,7 @@ STARTING = threading.Lock()
 MAIN_STARTING = threading.Event()
 DEFERRED_STOP = threading.Event()
 INSTALLS: dict[str, bool] = {}
-PARTIAL: dict[int, bool] = {}
+NARROW = ("--language", "--without-dependents", "--related-tests")
 GIT_ENV_STRIP = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
     | {"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
@@ -523,11 +524,11 @@ def finish_check(
     failed, plan_stage, failed_gates, late, rules = outcome
     quick, static, shard, gate, groups = scope
     save_installed(lock, installed, root, allow_new=not gate)
-    part = PARTIAL.pop(id(lock), False) if PARTIAL else False
-    skip = part or quick or static or gate
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
-        if not (skip or STOPPED.is_set() or os.getenv("HARD_ENG_PUSH_REF")):
+        full = shard in {None, "1", "rest"} and not (quick or static or gate)
+        skip = not full or STOPPED.is_set() or os.getenv("HARD_ENG_PUSH_REF")
+        if not skip and not any(a.startswith(NARROW) for a in sys.argv[1:]):
             from regression_red import check_regressions
 
             failed |= check_regressions(root, base, groups, failed_gates, shard)
@@ -777,8 +778,6 @@ def clean_start(
 ) -> tuple[str, str, float] | None:
     """Remove the old pass record; give the start of a full check that may write a new one; a partial check or one in CI does no record work."""
     if partial or os.environ.get("CI") or plan_stage not in (None, "Complete"):
-        if partial and not (os.environ.get("CI") or os.getenv("HARD_ENG_PUSH_REF")):
-            PARTIAL[id(lock)] = True
         return None
     if base is None:
         from change_size import judged_point

@@ -802,6 +802,13 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             else:
                 monkeypatch.setenv("HARD_ENG_PUSH_REF", env_val)
             monkeypatch.delenv("CI", raising=False)
+            monkeypatch.setattr(
+                sys,
+                "argv",
+                ["hard-eng.py", "check", "--related-tests"]
+                if partial and shard is None and gate is None
+                else ["hard-eng.py", "check"],
+            )
             process_group.clean_start(lock_file, repository, base, "Complete", partial)
             calls.clear()
             failed = process_group.finish_check(
@@ -816,6 +823,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             assert not failed
 
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+        monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
         for shard in (None, "rest", "1"):
             if shard is None:
                 monkeypatch.delenv("CI", raising=False)
@@ -838,7 +846,6 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             assert failed
             assert repro_refused == [[]]
     finally:
-        process_group.PARTIAL.clear()
         lock_file.close()
 
 

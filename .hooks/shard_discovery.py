@@ -62,12 +62,19 @@ def override_given(arguments: list[str], index: int) -> tuple[str, str] | None:
 
 def _pytest_table(path: Path) -> dict[str, object] | None:
     section = file_sections(path)
-    if path.name == "pyproject.toml":
+    if path.suffix == ".toml":
         table = section("tool.pytest") or {}
         legacy = table.get("ini_options")
         native = {key: table[key] for key in table if key != "ini_options"}
-        return native or (legacy if isinstance(legacy, dict) else None)
-    return section("tool:pytest" if path.name == "setup.cfg" else "pytest")
+        return (
+            native
+            or (legacy if isinstance(legacy, dict) else None)
+            or (None if path.name == "pyproject.toml" else section("pytest"))
+        )
+    if path.name == "setup.cfg":
+        return section("tool:pytest")
+    found = section("pytest")
+    return section("tool:pytest") if found is None and path.suffix == ".cfg" else found
 
 
 def _string_list(value: object, default: list[str]) -> list[str]:
