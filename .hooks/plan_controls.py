@@ -165,8 +165,24 @@ def under_gitlink(held: str, name: str) -> bool:
     )
 
 
+def fast_name(path: str, root: Path) -> str | None:
+    """Repository-relative spelling of `path` using string normalization only, or None if it needs resolution."""
+    if ".." in path.split("/"):
+        return None
+    if path.startswith("/"):
+        norm = Path(os.path.normpath(path))
+        if not norm.is_relative_to(root):
+            return None
+        name = norm.relative_to(root).as_posix()
+    else:
+        name = os.path.normpath(path)
+    return None if name in ("", ".") or name.startswith("..") else name
+
+
 def on_disk_case(name: str, top: Path) -> str:
-    """The on-disk spelling of `name` under `top`, so a case-insensitive checkout matches Git's listing."""
+    """The on-disk spelling of `name` under `top`, so a case-insensitive or Unicode-normalizing checkout matches Git's listing."""
+    import unicodedata
+
     current = top
     parts: list[str] = []
     for part in name.split("/"):
@@ -177,9 +193,13 @@ def on_disk_case(name: str, top: Path) -> str:
         if part in entries:
             exact = part
         else:
-            folded = part.casefold()
+            folded = unicodedata.normalize("NFC", part).casefold()
             exact = next(
-                (item for item in entries if item.casefold() == folded),
+                (
+                    item
+                    for item in entries
+                    if unicodedata.normalize("NFC", item).casefold() == folded
+                ),
                 part,
             )
         parts.append(exact)
@@ -187,11 +207,30 @@ def on_disk_case(name: str, top: Path) -> str:
     return "/".join(parts)
 
 
+def same_entry(first: Path, second: Path) -> bool:
+    try:
+        return os.path.samestat(os.lstat(first), os.lstat(second))
+    except OSError:
+        return False
+
+
 def listed_or_gitlink(held: str, name: str, root: Path) -> bool:
     if in_listing(held, name) or under_gitlink(held, name):
         return True
-    disk = on_disk_case(name, root.resolve())
-    return disk != name and (in_listing(held, disk) or under_gitlink(held, disk))
+    import unicodedata
+
+    top = root.resolve()
+    disk = on_disk_case(name, top)
+    variants = {
+        disk,
+        unicodedata.normalize("NFC", disk),
+        unicodedata.normalize("NFD", disk),
+    } - {name}
+    return any(
+        same_entry(top / name, top / variant)
+        and (in_listing(held, variant) or under_gitlink(held, variant))
+        for variant in variants
+    )
 
 
 def ignore_state(root: Path | None) -> str | object:
@@ -210,8 +249,10 @@ def is_ignored(path: str, root: Path, state: str | object) -> bool:
     """Whether Git ignores `path` or its resolved target inside `root`, reusing any held listing."""
     if state is _SKIP:
         return False
-    if isinstance(state, str) and clean_regular(state, path):
-        return False
+    if isinstance(state, str):
+        fast = fast_name(path, root)
+        if fast is not None and clean_regular(state, fast):
+            return False
     names = relative_paths(path, root)
     if not names:
         return False
@@ -229,7 +270,10 @@ def is_ignored(path: str, root: Path, state: str | object) -> bool:
 
 
 def mockup_problem(
-    entry: str, mockup: str, root: Path, state: str | object = _SKIP
+    entry: str,
+    mockup: str,
+    root: Path,
+    get_state: Callable[[], str | object],
 ) -> str | None:
     image = root / mockup
     if (
@@ -240,7 +284,7 @@ def mockup_problem(
         return f"Controls: the mockup in `{entry}` must be an image file in the repository, written as a path from the repository root, and `{mockup}` is not"
     import hashlib
 
-    if is_ignored(mockup, root, state):
+    if is_ignored(mockup, root, get_state()):
         return f"Controls: the mockup `{mockup}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
         return None
@@ -261,11 +305,16 @@ def is_tracked(part: str, root: Path) -> bool:
     return listed.returncode == 0
 
 
+def has_symlink(part: str, root: Path) -> bool:
+    top = root.resolve()
+    return (top / part).resolve() != Path(os.path.normpath(top / part))
+
+
 def part_problem(
     part: str,
     root: Path,
-    tracked: bool = False,
-    state: str | object = _SKIP,
+    tracked: bool,
+    get_state: Callable[[], str | object],
 ) -> str | None:
     """The shared part must be a file under the project's `ui_paths` when it has any, and not a test file; the full gate also needs it tracked."""
     from plans import _is_test
@@ -278,7 +327,11 @@ def part_problem(
         )
     if tracked and not is_tracked(part, root):
         return f"Controls: the shared part `{part}` is not a tracked file"
-    if not SKIP_IGNORE and is_ignored(part, root, state):
+    if (
+        not SKIP_IGNORE
+        and (not tracked or has_symlink(part, root))
+        and is_ignored(part, root, get_state())
+    ):
         return f"Controls: the shared part `{part}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     import fnmatch
     import json
@@ -296,11 +349,11 @@ def part_problem(
 def entry_problem(
     entry: str,
     root: Path | None,
-    tracked: bool = False,
-    state: str | object = _SKIP,
+    tracked: bool,
+    get_state: Callable[[], str | object],
 ) -> str | None:
     if reused := reused_part(entry):
-        return None if root is None else part_problem(reused, root, tracked, state)
+        return None if root is None else part_problem(reused, root, tracked, get_state)
     if tracked:
         return None
     is_new, mockup = new_part(entry)
@@ -308,7 +361,7 @@ def entry_problem(
         return f"Controls: `{entry}` needs `— reuses `<repo path>`` or `— new `<repo path>` — mockup ![..](..)``"
     if mockup is None:
         return f"Controls: the new shared part in `{entry}` needs a mockup image"
-    return None if root is None else mockup_problem(entry, mockup, root, state)
+    return None if root is None else mockup_problem(entry, mockup, root, get_state)
 
 
 def controls_problem(
@@ -320,9 +373,15 @@ def controls_problem(
     line = found[0].strip()
     if line.startswith("None — ") and line[7:8].strip():
         return None
-    state = ignore_state(root)
+    cached: list[str | object] = []
+
+    def get_state() -> str | object:
+        if not cached:
+            cached.append(ignore_state(root))
+        return cached[0]
+
     problems = (
-        entry_problem(entry, root, tracked, state) for entry in line.split("; ")
+        entry_problem(entry, root, tracked, get_state) for entry in line.split("; ")
     )
     return next((problem for problem in problems if problem), None)
 
