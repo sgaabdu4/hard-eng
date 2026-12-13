@@ -7,6 +7,10 @@ from unittest import mock
 
 import ci_setup
 import debt
+import debt_change
+import debt_rules
+import debt_update
+import env_config
 import pytest
 import update
 import update_pr
@@ -374,3 +378,113 @@ def test_the_update_proof_reads_no_commit_history_when_the_release_moved(
         update, "commit_subjects", mock.Mock(side_effect=AssertionError)
     )
     assert update.update_since(project, base) == (NEW, OLD)
+
+
+def test_first_record_update_allows_only_clean_env_json_fixes(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
+    (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [LINT["checks"][0]], "packages": []})
+    )
+    (project / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    main = commit(project, "deploy config before debt")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    envs = project / "environments"
+    envs.mkdir()
+    clean_local = (
+        json.dumps({"sentry": {"dsn": None, "environment": "local"}}, indent=2) + "\n"
+    )
+    clean_prod = (
+        json.dumps(
+            {
+                "sentry": {
+                    "dsn": "https://abc123@o1.ingest.sentry.io/42",
+                    "environment": "production",
+                }
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    (envs / "local.json").write_text(clean_local)
+    (envs / "production.json").write_text(clean_prod)
+    env_tip = commit(project, "Add clean environment configs for HE-ENV-CONFIG")
+    assert env_config.env_config_findings(project) == []
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
+    capsys.readouterr()
+    git(project, "add", debt.DEBT_FILE)
+    recorded_tip = commit(project, "Record first debt with clean env configs")
+    for full in (False, True):
+        debt.require_shrink(project, main, full=full)
+    assert debt.judged_update(project, main) is True
+    assert (
+        debt_update.judge_update(project, main, ([LINT], [LINT]), ({"./lint"}, FOUND))
+        == 0
+    )
+    saved = (project / debt.DEBT_FILE).read_text()
+    forged = json.loads(saved)
+    forged["schedules"] = [{"total": 100, "prs": 1}]
+    (project / debt.DEBT_FILE).write_text(json.dumps(forged))
+    with pytest.raises(ValueError, match="starts with one schedule"):
+        debt.require_shrink(project, main)
+    padded = json.loads(saved)
+    padded["rules"][MARKER]["fake.py:N holds a TODO marker"] = 1
+    (project / debt.DEBT_FILE).write_text(json.dumps(padded))
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        debt_update.judge_update(project, main, ([LINT], [LINT]), ({"./lint"}, FOUND))
+    env_rule = json.loads(saved)
+    env_rule["rules"]["HE-ENV-CONFIG"] = {"environments/production.json:N bad": 1}
+    env_rule["schedules"] = [{"total": 4, "prs": 0}]
+    (project / debt.DEBT_FILE).write_text(json.dumps(env_rule))
+    assert debt_change.beside_other_work(
+        project, main, None, True, debt.parse(env_rule)
+    )
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    (project / debt.DEBT_FILE).write_text(saved)
+    (envs / "production.json").write_text(
+        '{"sentry": {"dsn": "", "environment": "production"}}\n'
+    )
+    findings = env_config.env_config_findings(project)
+    assert findings and any(
+        debt_rules.never_recorded("HE-ENV-CONFIG", hit) for hit in findings
+    )
+    assert debt_rules.never_recorded(
+        "HE-ENV-CONFIG",
+        "environments/production.json:1 stores a secret value at apiKey",
+    )
+    assert debt_change.beside_other_work(
+        project, main, None, True, debt.parse(json.loads(saved))
+    )
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    (envs / "production.json").write_text(clean_prod)
+    with monkeypatch.context() as patched:
+        patched.setenv("GITHUB_ACTIONS", "true")
+        (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], "main").text())
+        patched.setattr(debt_update, "changed_gate_keys", lambda *_: {"./lint"})
+        with pytest.raises(ValueError, match="no old finding of ./lint"):
+            debt_update.judge_update(project, main, ([], []), (set(), {}))
+    git(project, "reset", "--hard", "-q", recorded_tip)
+    (project / "lib").mkdir()
+    (project / "lib/app.dart").write_text("void main() {}\n")
+    commit(project, "smuggle code edit beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    git(project, "reset", "--hard", "-q", env_tip)
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": []})
+    )
+    commit(project, "hand-edit gates beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out

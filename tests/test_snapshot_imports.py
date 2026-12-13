@@ -9,7 +9,7 @@ import pytest
 import ship_actions
 import worktree_cleanup
 from conftest import commit, init
-from shipping import Shipment, git
+from shipping import Shipment, ShippingError, git
 
 
 def project(root: Path, imported: bool = True, importer_tracked: bool = True) -> str:
@@ -650,3 +650,86 @@ def test_prepare_checkout_initializes_submodule_before_copying_native_config(
         "optional",
     )
     assert (prep / "optional/README.md").read_text() == "opt\n"
+
+
+def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    _write_tree(outside, {"secret.dart": "const leak = 1;\n"})
+    main = tmp_path / "main"
+    init(main)
+    _write_tree(
+        main,
+        {
+            ".gitignore": "lib/firebase_options.dart\nlib/chained.dart\n",
+            "pubspec.yaml": "name: app\n",
+            "lib/main.dart": (
+                "import 'package:app/firebase_options.dart';\n"
+                "import 'package:app/chained.dart';\n"
+                "void main() {}\n"
+            ),
+        },
+    )
+    rev = commit(main, "start")
+    (main / "lib/firebase_options.dart").write_text("const key = 'main';\n")
+    (main / "lib/chained.dart").symlink_to(outside / "secret.dart")
+    linked = tmp_path / "linked"
+    git(main, "worktree", "add", "-b", "feature/wt", str(linked), rev)
+    (linked / "lib/firebase_options.dart").write_text("const key = 'wt';\n")
+    (linked / "lib/chained.dart").symlink_to(main / "lib/chained.dart")
+    hook = main / ".git/hooks/post-checkout"
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"ln -sf '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
+        f"ln -sf '{main.resolve() / 'lib/chained.dart'}' \"$PWD/lib/chained.dart\"\n"
+    )
+    hook.chmod(0o755)
+    group: gate_runner.Group = {
+        "path": ".",
+        "language": "dart",
+        "sources": ["lib"],
+        "checks": [],
+    }
+    with ship_actions.snapshot(
+        linked, rev, ship_actions.snapshot_environment(linked)
+    ) as snap:
+        dart = snap / "lib/firebase_options.dart"
+        assert dart.is_file() and not dart.is_symlink()
+        assert dart.read_text() == "const key = 'wt';\n"
+        assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
+        chained = snap / "lib/chained.dart"
+        assert not chained.exists() and not chained.is_symlink()
+    (linked / "lib/firebase_options.dart").unlink()
+    (linked / "lib/firebase_options.dart").symlink_to(
+        main.resolve() / "lib/firebase_options.dart"
+    )
+    with ship_actions.snapshot(
+        linked, rev, ship_actions.snapshot_environment(linked)
+    ) as snap:
+        dart = snap / "lib/firebase_options.dart"
+        assert dart.is_file() and not dart.is_symlink()
+        assert dart.read_text() == "const key = 'main';\n"
+        assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
+    with monkeypatch.context() as patched:
+        patched.setattr(ship_actions, "worktrees", Mock(return_value=[]))
+        ship_actions._strip_legacy_dart_links(
+            linked, linked, [("lib/firebase_options.dart", True)]
+        )
+        patched.setattr(
+            ship_actions, "worktrees", Mock(side_effect=ShippingError("none"))
+        )
+        ship_actions._strip_legacy_dart_links(
+            linked, linked, [("lib/firebase_options.dart", True)]
+        )
+    hook.unlink()
+    (linked / "lib/firebase_options.dart").unlink()
+    (linked / "lib/firebase_options.dart").write_text("const key = 'wt';\n")
+    (linked / "lib/chained.dart").unlink()
+    monkeypatch.setattr(
+        ship_actions, "worktrees", Mock(side_effect=AssertionError("called worktrees"))
+    )
+    with ship_actions.snapshot(
+        linked, rev, ship_actions.snapshot_environment(linked)
+    ) as snap:
+        assert (snap / "lib/firebase_options.dart").read_text() == "const key = 'wt';\n"
