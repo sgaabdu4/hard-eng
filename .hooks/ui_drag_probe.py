@@ -1,8 +1,11 @@
 """The browser drag probe: a frame log that a real mouse drag fills, and the judge that reads it."""
 
+import argparse
 import json
 import re
+import sys
 from itertools import pairwise
+from pathlib import Path
 from typing import TypedDict
 
 Box = list[float]
@@ -305,3 +308,47 @@ def drag_faults(log: Log) -> list[str]:
     if not _room_made(log):
         faults.append("no frame showed siblings making room or a drop marker")
     return faults + _drop_faults(log)
+
+
+def drag(root: Path, argv: list[str]) -> int:
+    """Drag one item of the open page to another with real mouse steps, and judge every frame of it."""
+    from browser import ensure_tool, limit_sessions, output_folder, require, run_tool
+
+    parser = argparse.ArgumentParser(prog="hard-eng.py browser drag")
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--item", required=True)
+    parser.add_argument("--to", required=True)
+    parser.add_argument("--handle")
+    args = parser.parse_args(argv)
+    tool, folder = ensure_tool(), output_folder(root)
+    limit_sessions(tool, folder, args.session)
+    session = args.session
+
+    def step(*arguments: str) -> str:
+        return require(run_tool(tool, folder, session, *arguments))
+
+    script = log_script(args.item, args.to, args.handle)
+    reply = json.loads(json.loads(step("eval", script)))
+    if "missing" in reply:
+        raise ValueError(f"no element on the open page matches {reply['missing']}")
+    if "offscreen" in reply:
+        raise ValueError(
+            f"{reply['offscreen']} is off screen or at its edge, where auto-scroll "
+            "moves the list; drag between items in the middle of the screen"
+        )
+    start = [str(round(value)) for value in reply["from"]]
+    step("mouse", "move", *start)
+    step("mouse", "down")
+    for x, y in path(reply["from"], reply["to"]):
+        step("mouse", "move", str(x), str(y))
+    step("mouse", "up")
+    step("wait", "800")
+    log = json.loads(json.loads(step("eval", READ_JS)))
+    faults = drag_faults(log)
+    record = folder / f"{args.name}-drag.json"
+    record.write_text(json.dumps({"faults": faults, "start": log["start"]}, indent=2))
+    print(record)
+    for fault in faults:
+        print(f"drag: {fault}", file=sys.stderr)
+    return 1 if faults else 0
