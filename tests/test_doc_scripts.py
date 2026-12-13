@@ -176,7 +176,7 @@ def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
         "AGENTS.md:1 names `hard-eng.py nonexistent`; .hooks/hard-eng.py has no "
         "`nonexistent` command" in message
     )
-    assert message.count(" names `hard-eng.py ") == 5
+    assert message.count(" names `hard-eng.py ") == 6
 
     bare = {"README.md": "# Bare\n\n`python3 .hooks/hard-eng.py bogus`.\n"}
     validate_whole_project(project(tmp_path, bare, "bare"))

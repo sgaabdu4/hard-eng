@@ -136,7 +136,9 @@ def test_a_core_doc_that_names_a_file_this_branch_removed_fails_check(
     assert message.splitlines()[0].startswith(f"{HEADER}:")
     assert "README.md:2 names scripts/old.sh, which this branch removed" in message
     assert "README.md:3 names lib/old.py, which this branch removed" in message
-    assert "README.md:8 names scripts/commented.sh, which this branch removed" in message
+    assert (
+        "README.md:8 names scripts/commented.sh, which this branch removed" in message
+    )
     assert (
         ".github/copilot-instructions.md:1 names lib/old.py, which this branch removed"
         in message
