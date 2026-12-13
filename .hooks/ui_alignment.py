@@ -265,11 +265,14 @@ for (const table of tables) {
       const cb = info.get(cell).b;
       let line = lines.find((l) => overlapY(l, cb) > 0);
       if (!line) lines.push((line = { top: cb.top, bottom: cb.bottom, baselines: [] }));
-      line.baselines.push(t.top + fontOf(t.s).ascent);
+      line.baselines.push({ cell, base: t.top + fontOf(t.s).ascent });
     });
     for (const { baselines } of lines) {
-      const off = baselines.length > 1 ? Math.max(...baselines) - Math.min(...baselines) : 0;
-      if (off > AL.baseline_px) report({ rule: "cell-baseline", at: gist(row), off: Math.round(off * 10) / 10 });
+      if (baselines.length < 2) continue;
+      let lo = baselines[0], hi = baselines[0];
+      for (const item of baselines) { if (item.base < lo.base) lo = item; if (item.base > hi.base) hi = item; }
+      const off = hi.base - lo.base;
+      if (off > AL.baseline_px) report({ rule: "cell-baseline", at: gist(hi.cell), selector: selectorOf(hi.cell), with: gist(lo.cell), with_selector: selectorOf(lo.cell), baselines: [px1(lo.base), px1(hi.base)], off: px1(off), limit: AL.baseline_px });
     }
   }
   const offColumn = (entries) => new Set(entries.map((e) => e.align)).size > 1 || Math.max(...entries.map((e) => e.v)) - Math.min(...entries.map((e) => e.v)) > AL.column_px;
@@ -277,8 +280,11 @@ for (const table of tables) {
     if (!offColumn(all)) continue;
     const entries = all.filter((e) => !textCentredIn(e.cell, e.t));
     if (!entries.length || !offColumn(entries)) continue;
+    let lo = entries[0], hi = entries[0];
+    for (const e of entries) { if (e.v < lo.v) lo = e; if (e.v > hi.v) hi = e; }
+    if (hi.v - lo.v <= AL.column_px) hi = entries.find((e) => e.align !== lo.align) || hi;
     const edges = [...new Set(entries.map((e) => round(e.v)))].sort((a, z) => a - z);
-    report({ rule: "column-edge", at: gist(entries[0].cell), column, edges });
+    report({ rule: "column-edge", at: gist(hi.cell), selector: selectorOf(hi.cell), with: gist(lo.cell), with_selector: selectorOf(lo.cell), column, edges, values: [round(lo.v), round(hi.v)], limit: AL.column_px });
   }
 }
 
@@ -324,7 +330,7 @@ for (const group of repeated) {
     const head = end ? t.right : t.left;
     if (Math.abs(head - (end ? text.right : text.left)) <= LIMITS.scale_px) continue;
     const row = end ? text.right : textCentredIn(match, text) ? info.get(match).b.left : text.left;
-    if (Math.abs(head - row) > LIMITS.scale_px) report({ rule: "list-header-edge", at: gist(c), header: round(head), row: round(row) });
+    if (Math.abs(head - row) > LIMITS.scale_px) report({ rule: "list-header-edge", at: gist(c), selector: selectorOf(c), with: gist(match), with_selector: selectorOf(match), header: round(head), row: round(row), limit: LIMITS.scale_px });
   }
 }
 
@@ -349,7 +355,7 @@ for (const [parent, own] of kids) {
     || Math.abs(centre - (lineTop + lh / 2)) <= AL.lead_px
     || Math.abs(centre - (bb.top + bb.bottom) / 2) <= AL.lead_px
     || Math.abs(lb.bottom - (t.top + font.ascent)) <= AL.lead_px;
-  if (!meets) report({ rule: "leading-align", at: gist(block), lead: gist(lead), top: round(lb.top - lineTop) });
+  if (!meets) report({ rule: "leading-align", at: gist(block), selector: selectorOf(block), lead: gist(lead), lead_selector: selectorOf(lead), top: round(lb.top - lineTop), values: [round(lb.top), round(lineTop)], limit: AL.lead_px });
 }
 
 if (innerWidth >= AL.desktop_px) {
@@ -416,7 +422,7 @@ for (const cards of cardsIn.values()) {
     if (a.bar || z.bar || overlapX(a, z) <= LIMITS.scale_px) continue;
     const left = Math.abs(a.left - z.left), right = Math.abs(a.right - z.right);
     const centred = a.placed && z.placed && Math.abs(left - right) <= AL.edge_seen && (a.left - z.left) * (a.right - z.right) < 0;
-    if ((left > LIMITS.scale_px || right > LIMITS.scale_px) && !centred && stackedTogether(a, z)) report({ rule: "stacked-card-edges", at: gist(z.el), above: gist(a.el), left: round(left), right: round(right) });
+    if ((left > LIMITS.scale_px || right > LIMITS.scale_px) && !centred && stackedTogether(a, z)) report({ rule: "stacked-card-edges", at: gist(z.el), selector: selectorOf(z.el), above: gist(a.el), above_selector: selectorOf(a.el), left: round(left), right: round(right), left_edges: [round(a.left), round(z.left)], right_edges: [round(a.right), round(z.right)], limit: LIMITS.scale_px });
   }
 }
 
