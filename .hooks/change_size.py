@@ -973,7 +973,7 @@ def branch_commits(root: Path, base: str | None = None) -> int | None:
         return None
     from ship_record import branch_history
 
-    lines = branch_history(root, point, SHIPPED)
+    lines = branch_history(root, point)
     return None if lines is None else len(lines)
 
 

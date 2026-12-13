@@ -147,9 +147,7 @@ def counts(
     return found
 
 
-def rule_lines(
-    root: Path, base: str | None, refused: Counter[str] | None = None
-) -> dict[str, Counter[str]]:
+def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
     """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
     from debt_change import join_target
     from whole_project import whole_kinds
@@ -163,12 +161,25 @@ def rule_lines(
     ):
         key = rule_key(header)
         for hit, (line, count, _) in zip(hits, row, strict=True):
-            if never_recorded(key, hit):
-                if refused is not None:
-                    refused[f"rule {key}"] += 1
-            elif count:
+            if count and not never_recorded(key, hit):
                 lines.setdefault(key, Counter())[DIGIT_RUN.sub("N", line)] += count
     return lines
+
+
+def unrecordable_rules(root: Path) -> tuple[Counter[str], list[str]]:
+    """Whole-project rule hits that hard-eng.debt.json can never record (named rule counts and unheaded setup instructions), for CI update rescan verdicts."""
+    from whole_project import whole_kinds
+
+    found: Counter[str] = Counter()
+    notes: list[str] = []
+    for header, hits in whole_kinds(root):
+        key = rule_key(header)
+        for hit in hits:
+            if not key:
+                notes.append(hit)
+            elif never_recorded(key, hit):
+                found[f"rule {key}"] += 1
+    return found, notes
 
 
 def _rule_places(
@@ -259,7 +270,7 @@ def known_rule_lines(
     root: Path, base: str | None, limit: Record | None, left_out: Counter[str]
 ) -> dict[str, Counter[str]]:
     """The rule lines to record: all at an install or update; else only those the record, or for a waiting mark the base tree, already holds."""
-    rules = rule_lines(root, base, left_out)
+    rules = rule_lines(root, base)
     known = None if limit is None or limit.pending else limit.rules
     if limit is not None and limit.pending and base is not None:
         from debt_change import join_target
@@ -268,7 +279,7 @@ def known_rule_lines(
     if known is not None:
         for key, found in rules.items():
             kept = still_found(known.get(key, Counter()), found)
-            left_out[f"rule {key}"] += (found - kept).total()
+            left_out[f"rule {key}"] = (found - kept).total()
             rules[key] = kept
     return {key: found for key, found in rules.items() if found}
 
