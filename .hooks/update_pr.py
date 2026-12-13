@@ -754,18 +754,14 @@ def record_waiting(root: Path) -> bool:
 
 
 def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool]:
-    from debt_update import stale_env_record
-
-    refusal, marked = tip_refusal(root) if check_tip else (None, True)
+    refusal = tip_refusal(root)[0] if check_tip else None
     if refusal is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
             f"{refusal}. {fix_steps(root)}"
         )
         return None, False
-    if (marked or stale_env_record(root, UPDATE_REF, base=base)) and not record_waiting(
-        root
-    ):
+    if not record_waiting(root):
         return None, False
     return replaceable_remote(root, base)
 
