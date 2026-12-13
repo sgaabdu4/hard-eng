@@ -360,6 +360,49 @@ ROUND11_CASES: list[tuple[str, dict[str, str], bool, str]] = [
         False,
         "password",
     ),
+    (
+        "fail-npm-run-local-override-then-playwright-hosted-same-run",
+        {
+            "package.json": (
+                '{"scripts":{"browser:local":"cypress run --config baseUrl=http://localhost:${E2E_PORT:-3000}"}}\n'
+            ),
+            "playwright.config.ts": (
+                'export default { use: { baseURL: "https://staging.example.test" } };\n'
+            ),
+            ".github/workflows/e2e.yml": (
+                "jobs:\n"
+                "  e2e:\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          npm run browser:local\n"
+                "          npx playwright test\n"
+            ),
+        },
+        False,
+        r"always\(\)",
+    ),
+    (
+        "fail-cypress-options-post-session-deep-nested-body",
+        {
+            "cypress/e2e/session_deep_nested.cy.ts": (
+                'cy.visit("https://staging.example.test");\n'
+                'cy.request({ method: "POST", body: { session: { id: sessionId } }, url: "/api/sessions/revoke" });\n'
+            )
+        },
+        False,
+        "session",
+    ),
+    (
+        "fail-cypress-options-delete-session-deep-nested-body-template-url",
+        {
+            "cypress/e2e/session_deep_nested_tpl.cy.ts": (
+                'cy.visit("https://staging.example.test");\n'
+                'cy.request({ url: `/api/sessions/${sessionId}`, body: { meta: { reason: "test" } }, method: "DELETE" });\n'
+            )
+        },
+        False,
+        "session",
+    ),
 ]
 
 
