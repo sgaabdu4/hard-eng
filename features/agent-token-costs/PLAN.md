@@ -89,6 +89,8 @@ Evidence: Pending
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
+Review declined: .hooks/rule_files.py:296 a bullet `- Token budget: 16,000` in an API settings list fails :: a deterministic form cannot tell an API setting from a prompt allocation; the check skips code spans, so write the setting as `Token budget: 16,000`, as the Wording passes row says
+Review declined: .hooks/rule_files.py:305 `Once you have 5 messages remaining in the queue` fails :: the same limit of a text form; a count in a code span passes, and four rounds of narrower forms each drew a new near miss
 Review declined: .hooks/process_group.py:456 .hooks/agent_hooks.py:433 a tracked folder moved during a check keeps its files' change times :: a folder move while a check runs is rare, and Stop records no pass on this path, so the next Stop, with the lock free, checks the change in full
 Review declined: .hooks/process_group.py:458 .hooks/gate_runner.py:262 hard-eng.gates.json:26 a check that makes its report folder moves the root folder's time after a root file is deleted :: the Stop then blocks, as develop does today for every held lock
 Review declined: .hooks/process_group.py:450 `git rm --cached` after a check starts leaves the file's change time older than the check :: an index-only change while a check runs is rare, and the next Stop, with the lock free, checks the change in full
