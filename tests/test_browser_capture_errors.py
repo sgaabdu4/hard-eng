@@ -1,5 +1,6 @@
 """A capture that fails names a missing local server in one line; a capture that succeeds does no probe."""
 
+import json
 import socket
 import sys
 from collections.abc import Callable
@@ -42,8 +43,21 @@ def failing(_tool: str, _root: Path, _args: object, _width: int) -> Path:
     raise ValueError("the page did not load")
 
 
-def one_image(_tool: str, _root: Path, _args: object, _width: int) -> Path:
-    return Path("a.png")
+def clean_image(folder: Path, width: int) -> Path:
+    """An image path with the clean record that a capture writes beside it."""
+    image = folder / f"a-{width}.png"
+    record: dict[str, object] = {
+        "image": image.name,
+        "width": width,
+        "findings": [],
+        "route": "/",
+    }
+    image.with_suffix(".json").write_text(json.dumps(record))
+    return image
+
+
+def one_image(_tool: str, root: Path, _args: object, width: int) -> Path:
+    return clean_image(root, width)
 
 
 def capture_code(browser: ModuleType, folder: Path, url: str, name: str) -> int:

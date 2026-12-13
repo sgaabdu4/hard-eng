@@ -13,6 +13,7 @@ from test_look import (
     prompt_text,
     run_look,
 )
+from ui_capture import findings_code
 
 project = pytest.fixture(look_project)
 
@@ -81,13 +82,10 @@ def test_a_capture_record_holds_the_steps_taken_on_the_page(
     folder = tmp_path / ".hard-eng/browser"
     record = json.loads((folder / "menu-1280.json").read_text())
     assert record["steps"] == ["click", "check"]
-    assert (
-        browser.browser_command(
-            tmp_path,
-            ["capture", f"{site}/menu.html", "--session", name, "--name", "fresh"],
-        )
-        == 0
-    )
+    assert browser.browser_command(
+        tmp_path,
+        ["capture", f"{site}/menu.html", "--session", name, "--name", "fresh"],
+    ) == findings_code(folder, "fresh")
     assert "steps" not in json.loads((folder / "fresh-390.json").read_text())
 
 

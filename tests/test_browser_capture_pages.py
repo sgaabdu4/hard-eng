@@ -8,6 +8,7 @@ from types import ModuleType
 import pytest
 from png_reader import decode
 from test_browser import LOGIN, Site, is_red, page, session
+from ui_capture import findings_code
 
 RED_SQUARE = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
@@ -165,7 +166,7 @@ def test_a_capture_of_the_sign_in_page_itself_with_a_saved_sign_in_passes(
 ) -> None:
     state = signed_out_state(tmp_path, site)
     code = capture(browser, tmp_path, f"{site}/login", "in", "--state", str(state))
-    assert code == 0
+    assert code == findings_code(tmp_path / ".hard-eng/browser", "in")
 
 
 def test_a_page_still_busy_at_the_settle_limit_is_marked_in_its_record(
