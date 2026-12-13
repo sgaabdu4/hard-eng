@@ -255,7 +255,7 @@ def delivery_scope(
         return plan_target(root, plan)
     small, reason = ship_size(root, hotfix)
     if not small:
-        found = branch_plans(root) if infer else []
+        found = branch_plans(root, hotfix) if infer else []
         if len(found) == 1:
             return plan_target(root, found[0])
         raise ShippingError(
@@ -264,12 +264,12 @@ def delivery_scope(
     return None, "Deploy" if delivery else "Merge"
 
 
-def branch_plans(root: Path) -> list[Path]:
-    """The plans that the branch adds or changes since it left the base branch."""
+def branch_plans(root: Path, hotfix: str | None = None) -> list[Path]:
+    """The plans that the branch adds or changes since it left the base branch, or, for a hotfix, its target."""
     from plans import default_branch_point, is_plan_path
     from shipping import git
 
-    point = default_branch_point(root)
+    point = _merge_base(root, hotfix) if hotfix else default_branch_point(root)
     if point is None:
         return []
     names = git(
