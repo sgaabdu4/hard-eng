@@ -800,7 +800,7 @@ def sole_update(root: Path, base: str) -> bool:
 
 
 def judged_update(root: Path, base: str) -> bool:
-    """The change holds only a Hard Eng update, or a first-record update with clean `environments/*.json` fixes, so CI derives its debt record again."""
+    """The change holds only a Hard Eng update, or a first-record update with `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
     if not update_change(root, base):
         return False
     from debt_change import first_record_update

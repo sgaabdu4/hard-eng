@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import cast
 
 from debt import (
@@ -14,7 +14,6 @@ from debt import (
     git_file,
     load_record,
     parse,
-    sole_update,
     update_change,
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
@@ -571,7 +570,7 @@ def record_problems(
             and (joined := join_problems(root, base, current)) is not None
         ):
             return joined
-        return new_file_problems(root, base, current)
+        return new_file_problems(root, base, current, full)
     if full and (joined := join_problems(root, base, current)) is not None:
         return joined
     grown = growth(current, before)
@@ -656,73 +655,74 @@ def refuse_mark(
         raise ValueError(UPDATE_ALONE)
 
 
-def _env_json(path: str) -> bool:
-    from env_config_names import ENV_DIR
+def _first_record_kind(root: Path, base: str) -> str:
+    """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
+    from env_config import env_json_files
+    from plans import _git_output, is_plan_path
 
-    return PurePosixPath(path).parent == PurePosixPath(ENV_DIR) and path.endswith(
-        ".json"
-    )
-
-
-def first_record_env_fix(root: Path, base: str, record: Record | None = None) -> bool:
-    """True when a verified first-record update carries only companion `environments/*.json` fixes and `HE-ENV-CONFIG` is clean."""
-    from env_config import env_config_findings
-    from plans import _git_output
-
-    if record is not None and "HE-ENV-CONFIG" in record.rules:
-        return False
     diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
     names = set(diff.splitlines()) - {DEBT_FILE}
-    env_files = {name for name in names if _env_json(name)}
-    rest = names - env_files
-    return (
-        bool(env_files)
-        and bool(rest)
-        and git_file(root, base, SOURCE_FILE) is not None
-        and update_alone(root, base, rest)
-        and not env_config_findings(root)
-    )
+    if not names or update_alone(root, base, names):
+        return "sole"
+    if not update_change(root, base) or git_file(root, base, SOURCE_FILE) is None:
+        return "other"
+    env_files = set(env_json_files(sorted(names)))
+    if not env_files:
+        return "other"
+    rest = names - env_files - {n for n in names if is_plan_path(Path(n))}
+    return "env" if rest and update_alone(root, base, rest) else "other"
 
 
-def first_record_update(root: Path, base: str, record: Record | None = None) -> bool:
-    """True for a sole Hard Eng update, or a verified first-record update carrying only clean `environments/*.json` fixes."""
-    if sole_update(root, base):
-        return True
-    if not update_change(root, base) or own_record(root, base) is not None:
+def _clean_env_fix(
+    root: Path, record: Record | None, *, check_disk: bool = True
+) -> bool:
+    if record is not None and "HE-ENV-CONFIG" in record.rules:
         return False
-    if record is None:
-        try:
-            record = load_record(root)
-        except ValueError:
-            return False
-    return first_record_env_fix(root, base, record)
+    if not check_disk:
+        return True
+    from env_config import env_config_findings
+
+    return not env_config_findings(root)
+
+
+def first_record_update(root: Path, base: str) -> bool:
+    """True for a sole Hard Eng update, or a first-record update carrying only `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
+    kind = _first_record_kind(root, base)
+    return kind == "sole" or (kind == "env" and own_record(root, base) is None)
 
 
 def beside_other_work(
     root: Path, base: str | None, before: Record | None, updating: bool, new: Record
 ) -> bool:
     """A first record that holds lines, written in a change that holds other work beside the update; a scan that finds nothing writes no record, so the check has nothing to refuse."""
-    return bool(
+    if not (
         base is not None
         and before is None
         and updating
         and new.lines()
         and git_file(root, base, SOURCE_FILE)
-        and not sole_update(root, base)
-        and not first_record_env_fix(root, base, new)
-    )
+    ):
+        return False
+    kind = _first_record_kind(root, base)
+    if kind == "sole":
+        return False
+    return not (kind == "env" and _clean_env_fix(root, new))
 
 
-def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
-    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or with clean `environments/*.json` fixes), or in the first install, which may bring project files such as its performance suite; a release PR that carries the update and counted PRs only keeps its share."""
+def new_file_problems(
+    root: Path, base: str | None, current: Record, full: bool = True
+) -> list[str]:
+    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or with clean `environments/<name>.json` fixes and their plan), or in the first install; a release PR that carries the update and counted PRs only keeps its share."""
     if base is None:
         return []
-    sole = first_record_update(root, base, current)
+    kind = _first_record_kind(root, base)
     if current.pending or current.schedules == [(current.lines(), 0)]:
-        if git_file(root, base, SOURCE_FILE) is None or sole:
+        if git_file(root, base, SOURCE_FILE) is None or kind == "sole":
+            return []
+        if kind == "env" and _clean_env_fix(root, current, check_disk=full):
             return []
         return [UPDATE_ALONE]
-    if not sole:
+    if kind == "other":
         if (count := current.lines()) <= (allowed := current.allowed()):
             return []
         return [

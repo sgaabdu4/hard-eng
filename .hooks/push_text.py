@@ -393,3 +393,115 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     if note := change_size.count_note(count):
         print(note)
     return scanned or judged
+
+
+def _strip_main_copies(
+    root: Path,
+    checkout: Path,
+    pre: list[str],
+    untracked: set[str],
+    main_roots: set[Path],
+    in_root: "Callable[[Path, Path], bool]",
+) -> None:
+    resolved = root.resolve()
+    for name in pre:
+        if name not in untracked or not in_root(root / name, resolved):
+            continue
+        raw = (checkout / name).read_bytes()
+        if raw != (root / name).read_bytes() and any(
+            (m / name).is_file()
+            and in_root(m / name, m)
+            and (m / name).read_bytes() == raw
+            for m in main_roots
+        ):
+            (checkout / name).unlink()
+
+
+def main_roots(
+    root: Path,
+    cache: list[set[Path]],
+    list_worktrees: "Callable[[Path], list[dict[str, str]]]",
+) -> set[Path]:
+    if not cache:
+        roots: set[Path] = set()
+        try:
+            listed = list_worktrees(root)
+            if (
+                listed
+                and "bare" not in listed[0]
+                and (top := listed[0].get("worktree"))
+            ):
+                roots = {Path(top), Path(top).resolve()}
+        except (OSError, ValueError):
+            pass
+        cache.append(roots)
+    return cache[0]
+
+
+def copyable_local_source(
+    source: Path,
+    name: str,
+    in_root: "Callable[[Path, Path], bool]",
+    load_main: "Callable[[], set[Path]]",
+) -> bool:
+    """True when `source` is a legacy same-path `.dart` link pointing inside the main checkout."""
+    roots = load_main()
+    return source.readlink() in {r / name for r in roots} and any(
+        in_root(source, r) for r in roots
+    )
+
+
+def strip_snapshot_links(
+    root: Path,
+    checkout: Path,
+    wanted: list[tuple[str, bool]],
+    linked: bool,
+    helpers: "tuple[Callable[..., str], Callable[[Path, Path], bool], Callable[[Path, str], bool], Callable[[], set[Path]]]",
+) -> None:
+    """Remove untracked legacy `.dart` symlinks and main-checkout pre-copies from a push snapshot."""
+    run_git, in_root, is_generated, load_main = helpers
+    copied = {n for n, c in wanted if c}
+    links = {n for n in copied if n.endswith(".dart") and (checkout / n).is_symlink()}
+    if linked:
+        snap = run_git(
+            checkout,
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--",
+            "*.dart",
+        )
+        links |= {n for n in snap.split("\0") if n and (checkout / n).is_symlink()}
+    pre = [
+        n
+        for n in copied
+        if linked and (checkout / n).is_file() and not (checkout / n).is_symlink()
+    ]
+    if not links and not pre:
+        return
+    main_roots = load_main()
+    roots = {root, root.resolve()} | main_roots
+    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
+    if not (candidates := [*legacy, *pre]):
+        return
+    untracked = set(
+        run_git(checkout, "ls-files", "-z", "--others", "--", *candidates).split("\0")
+    ) - {""}
+    for name in legacy:
+        if name not in untracked:
+            continue
+        target = (checkout / name).readlink()
+        (checkout / name).unlink()
+        if (
+            name not in copied
+            and target.is_file()
+            and any(in_root(target, r) for r in main_roots)
+            and not is_generated(checkout, name)
+        ):
+            import shutil
+
+            shutil.copy2(target, checkout / name)
+    if pre:
+        _strip_main_copies(root, checkout, pre, untracked, main_roots, in_root)

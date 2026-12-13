@@ -38,11 +38,14 @@ from project_files import keeping
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
+    copyable_local_source,
     enforce_push_challenge,
+    main_roots,
     package_in_submodule,
     push_check,
     runner_text,
     spared,
+    strip_snapshot_links,
     warn_push_budget,
 )
 from ship_record import forget_ship, record_ship
@@ -196,19 +199,22 @@ def local_files(root: Path) -> Iterator[tuple[str, bool]]:
         "--exclude-standard",
         "--directory",
     )
-    hooks = Path(
-        git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks").strip()
-    ).resolve()
+    raw_hooks = git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    if not ignored:
+        return
+    hooks, root_str = os.path.realpath(raw_hooks.strip()), str(root)
     for name in filter(None, ignored.split("\0")):
-        source = root / name
-        base = name.rsplit("/", 1)[-1]
+        source, base = f"{root_str}/{name}", name.rsplit("/", 1)[-1]
         if name in LOCAL_FILES or (
-            base.startswith(".env") and not name.endswith(".dart") and source.is_file()
+            base.startswith(".env")
+            and not name.endswith(".dart")
+            and os.path.isfile(source)
         ):
             yield name, False
         elif (
-            (name.endswith(".dart") or base in NATIVE_CONFIG_FILES) and source.is_file()
-        ) or source.resolve() == hooks:
+            (name.endswith(".dart") or base in NATIVE_CONFIG_FILES)
+            and os.path.isfile(source)
+        ) or os.path.realpath(source) == hooks:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
             yield name, True
 
@@ -310,7 +316,7 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
 
 
 def _submodule_paths(checkout: Path) -> set[Path]:
-    if not (checkout / ".gitmodules").is_file():
+    if not os.path.isfile(f"{checkout}/.gitmodules"):
         return set()
     return {
         Path(entry.split("\t", 1)[1])
@@ -330,54 +336,42 @@ def _safe_parents(checkout: Path, target: Path, submodules: set[Path]) -> bool:
     )
 
 
-def _main_roots(root: Path) -> set[Path]:
-    with suppress(ShippingError, OSError):
-        listed = worktrees(root)
-        if listed and "bare" not in listed[0] and (top := listed[0].get("worktree")):
-            return {Path(top), Path(top).resolve()}
-    return set()
-
-
-def _copyable(
-    root: Path, source: Path, name: str, resolved: Path, cache: list[set[Path]]
-) -> bool:
-    if within_root(source, resolved):
-        return True
-    if not source.is_symlink():
-        return False
-    cache[:] = cache or [_main_roots(root)]
-    return source.readlink() in {r / name for r in cache[0]} and any(
-        within_root(source, r) for r in cache[0]
-    )
-
-
 def _strip_legacy_dart_links(
-    root: Path, checkout: Path, wanted: list[tuple[str, bool]]
+    root: Path,
+    checkout: Path,
+    wanted: list[tuple[str, bool]],
+    cache: list[set[Path]] | None = None,
 ) -> None:
-    links = [
+    linked = os.path.isfile(f"{root}/.git")
+    if not linked and not [
         n
         for n, c in wanted
         if c and n.endswith(".dart") and (checkout / n).is_symlink()
-    ]
-    if not links:
+    ]:
         return
-    roots = {root, root.resolve()} | _main_roots(root)
-    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
-    if not legacy:
-        return
-    untracked = set(
-        git(checkout, "ls-files", "-z", "--others", "--", *legacy).split("\0")
-    ) - {""}
-    for name in legacy:
-        if name in untracked:
-            (checkout / name).unlink()
+    held = [] if cache is None else cache
+    strip_snapshot_links(
+        root,
+        checkout,
+        wanted,
+        linked,
+        (
+            git,
+            within_root,
+            lambda c, n: written_by_generator(c, n, {}),
+            partial(main_roots, root, held, worktrees),
+        ),
+    )
 
 
 def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
     wanted = list(local_files(root))
+    main_cache: list[set[Path]] = []
     if replace_legacy:
-        _strip_legacy_dart_links(root, checkout, wanted)
+        _strip_legacy_dart_links(root, checkout, wanted, main_cache)
+    if not wanted:
+        return
     dart = {
         n
         for n, _ in wanted
@@ -393,8 +387,8 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
     }
     imported = imported_files(checkout, missing) if missing else set()
     resolved: Path | None = None
-    main_cache: list[set[Path]] = []
-    submodules = _submodule_paths(checkout) if wanted else set()
+    submodules = _submodule_paths(checkout)
+    load_main = partial(main_roots, root, main_cache, worktrees)
     for name, copied in wanted:
         if name in dart and name not in imported:
             continue
@@ -403,9 +397,12 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
             continue
         if copied and not source.is_dir():
             resolved = resolved or root.resolve()
-            if _copyable(root, source, name, resolved, main_cache) and _safe_parents(
-                checkout, target, submodules
-            ):
+            can_copy = within_root(source, resolved) or (
+                name.endswith(".dart")
+                and source.is_symlink()
+                and copyable_local_source(source, name, within_root, load_main)
+            )
+            if can_copy and _safe_parents(checkout, target, submodules):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
         elif target.parent.is_dir() and not (
