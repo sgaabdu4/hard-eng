@@ -428,9 +428,8 @@ def test_this_repository_is_found_from_an_ssh_or_https_origin(
 
 @pytest.fixture
 def branch_on_develop(repository: Path) -> Path:
-    gates = {"packages": [], "shared": [], "shipping": default_policy()}
-    gates["shipping"]["base"] = "develop"
-    (repository / "hard-eng.gates.json").write_text(json.dumps(gates))
+    policy = {**default_policy(), "base": "develop"}
+    (repository / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
     git(
         repository,
         "update-ref",
