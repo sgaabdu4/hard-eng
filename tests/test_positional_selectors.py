@@ -27,20 +27,48 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  await page.locator("tbody tr:nth-child(2) td").click();\n'
         '  await page.locator("section:nth-of-type(3) button").click();\n'
         "  await page.locator(`tr:nth-child(${idx})`).click();\n"
+        """  await page.locator(`tr[data-payload='{"state":"ready"}']:nth-child(2)`).click();\n"""
         '  const css = "<style>tr:nth-child(2) { color: red; }</style>";\n'
+        "  const tpl = `<style>tr:nth-child(${row}) { display: none }</style>`;\n"
+        '  await page.getByLabel("CSS selector").fill("li:nth-child(2)");\n'
         '  // page.locator("li:nth-child(1)")\n'
         '  await page.getByRole("button", { name: "Save" }).click();\n'
+        "  void css; void tpl;\n"
         "});\n"
     )
     found = _hits("tests/e2e/orders.spec.ts", ui_ts)
-    assert len(found) == 3
-    assert found[0].startswith("tests/e2e/orders.spec.ts:3 uses a positional selector")
+    assert [hit.split(" ")[0] for hit in found] == [
+        "tests/e2e/orders.spec.ts:3",
+        "tests/e2e/orders.spec.ts:4",
+        "tests/e2e/orders.spec.ts:5",
+        "tests/e2e/orders.spec.ts:6",
+    ]
     assert "nth-child" in found[0]
     assert "use a role and accessible name, a label or a data attribute" in found[0]
-    assert found[1].startswith("tests/e2e/orders.spec.ts:4 uses a positional selector")
     assert "nth-of-type" in found[1]
-    assert found[2].startswith("tests/e2e/orders.spec.ts:5 uses a positional selector")
-    assert "nth-child" in found[2]
+
+    fixture_py = (
+        "def test_fixture_page(page, row: int) -> None:\n"
+        '    page.locator(f"tr:nth-child({row})").click()\n'
+        '    page.locator(r".Button_root__a1b2c").click()\n'
+    )
+    py_found = _hits("tests/test_checkout.py", fixture_py)
+    assert [hit.split(" ")[0] for hit in py_found] == [
+        "tests/test_checkout.py:2",
+        "tests/test_checkout.py:3",
+    ]
+
+    dart_web = (
+        "import 'package:flutter_test/flutter_test.dart';\n"
+        "void main() {\n"
+        "  testWidgets('web view', (tester) async {\n"
+        "    web.document.querySelector('iframe:nth-child(2)');\n"
+        "  });\n"
+        "}\n"
+    )
+    assert [
+        hit.split(" ")[0] for hit in _hits("test/widget/web_test.dart", dart_web)
+    ] == ["test/widget/web_test.dart:4"]
 
     unit_ts = 'const selector = "li:nth-child(2)";\n'
     assert _hits("tests/parser.test.ts", unit_ts) == []
@@ -53,7 +81,13 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         '    page.locator("xpath=ancestor::section[1]").click()\n'
         '    page.locator("//table//tr[2]/td").click()\n'
         '    page.locator("(//button)[1]").click()\n'
+        '    page.locator(\n'
+        '        """xpath=//tr\n'
+        '        [2]"""\n'
+        "    ).click()\n"
         '    page.goto("https://example.com/items[1]")\n'
+        '    page.goto("//cdn.example.test/reports/Q4[1].pdf")\n'
+        "    page.locator(\"xpath=//input[@name='items[1]']\").click()\n"
         "    page.locator(\"xpath=//section[@data-testid='orders']\").click()\n"
         '    # page.locator("//div[1]")\n'
     )
@@ -62,6 +96,7 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         "tests/e2e/test_orders.py:3",
         "tests/e2e/test_orders.py:4",
         "tests/e2e/test_orders.py:5",
+        "tests/e2e/test_orders.py:7",
     ]
     assert all("indexed XPath" in hit for hit in found)
 
@@ -72,8 +107,12 @@ def test_hashed_css_module_selectors_fail_and_bem_classes_pass() -> None:
         'test("card", () => {\n'
         "  const { container } = render(<div />);\n"
         '  container.querySelector(".Button_root__a1b2c");\n'
+        '  container.querySelector("button.Button_root__QmZkp");\n'
         '  container.querySelector("div > ._card_9f8e7_14");\n'
+        '  container.querySelector(".dialog._card_qmzpk_14");\n'
+        '  container.querySelector("._Card_9f8e7_14");\n'
         '  container.querySelector(".dd-hero__actions a");\n'
+        '  container.querySelector(".grid__column-12");\n'
         "  container.querySelector(\"[data-testid='submit']\");\n"
         '  const mutmut = "shop.price.x_discount__mutmut_1";\n'
         "  void mutmut;\n"
@@ -83,6 +122,9 @@ def test_hashed_css_module_selectors_fail_and_bem_classes_pass() -> None:
     assert [hit.split(" ")[0] for hit in found] == [
         "tests/card.test.tsx:4",
         "tests/card.test.tsx:5",
+        "tests/card.test.tsx:6",
+        "tests/card.test.tsx:7",
+        "tests/card.test.tsx:8",
     ]
     assert all("hashed CSS-module class" in hit for hit in found)
 
@@ -92,6 +134,10 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
         'import { test } from "@playwright/test";\n'
         'test("click", async ({ page }) => {\n'
         "  await page.mouse.click(120, 45);\n"
+        "  const { mouse } = page;\n"
+        "  await mouse.click(15, 25);\n"
+        "  await page.mouse\n"
+        "    .click(220, 45);\n"
         '  const note = "page.mouse.click(10, 20)";\n'
         "  // page.mouse.click(10, 20)\n"
         '  await page.getByLabel("Email").click();\n'
@@ -99,11 +145,12 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
         "});\n"
     )
     ts_found = _hits("tests/e2e/login.spec.ts", ui_ts)
-    assert len(ts_found) == 1
-    assert ts_found[0].startswith(
-        "tests/e2e/login.spec.ts:3 uses a positional selector"
-    )
-    assert "mouse.click" in ts_found[0]
+    assert [hit.split(" ")[0] for hit in ts_found] == [
+        "tests/e2e/login.spec.ts:3",
+        "tests/e2e/login.spec.ts:5",
+        "tests/e2e/login.spec.ts:7",
+    ]
+    assert all("mouse.click" in hit for hit in ts_found)
 
     ui_dart = (
         "import 'package:flutter_test/flutter_test.dart';\n"
@@ -137,23 +184,6 @@ def test_whole_blocks_formats_positional_selector_findings_and_respects_debt(
         'test("nav", async ({ page }) => {\n'
         '  await page.locator("nav li:nth-child(2)").click();\n'
         "});\n"
-    )
-    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=t@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "base",
-        ],
-        check=True,
     )
 
     blocks = whole_project.whole_blocks(root)
