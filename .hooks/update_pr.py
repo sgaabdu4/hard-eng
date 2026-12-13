@@ -285,10 +285,14 @@ def load_refusal(tree: Path) -> str | None:
     return None
 
 
-def tip_refusal(root: Path) -> str | None:
-    """The new release's load refusal on the update branch tip."""
+def tip_refusal(root: Path) -> tuple[str | None, str | None]:
+    """The new release's load refusal on the update branch tip, and its debt file text (empty when absent)."""
     with candidate_worktree(root, f"refs/heads/{UPDATE_BRANCH}") as tip:
-        return load_refusal(tip)
+        mark = tip / DEBT_FILE
+        text = (
+            mark.read_text(encoding="utf-8", errors="replace") if mark.is_file() else ""
+        )
+        return load_refusal(tip), text
 
 
 def fix_steps(root: Path) -> str:
@@ -698,13 +702,16 @@ def scan_update(root: Path, branch: str, timeout: float) -> bool:
     return True
 
 
-def record_waiting(root: Path, base: str | None = None) -> bool:
+def record_waiting(
+    root: Path, base: str | None = None, text: str | None = None
+) -> bool:
     """Scan with the new release when the update branch holds the waiting mark or a stale first-record env debt, and commit the record; False leaves the branch as it was."""
     from debt_update import stale_env_record
 
     branch = f"refs/heads/{UPDATE_BRANCH}"
-    shown = git_lines(root, "show", f"{branch}:{DEBT_FILE}")
-    text = "" if shown is None else "\n".join(shown)
+    if text is None:
+        shown = git_lines(root, "show", f"{branch}:{DEBT_FILE}")
+        text = "" if shown is None else "\n".join(shown)
     if not text or not (
         text.startswith(WAITING_HEAD)
         or (base is not None and stale_env_record(root, branch, text, base))
@@ -751,14 +758,14 @@ def record_waiting(root: Path, base: str | None = None) -> bool:
 
 
 def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool]:
-    refusal = tip_refusal(root) if check_tip else None
+    refusal, debt_text = tip_refusal(root) if check_tip else (None, None)
     if refusal is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
             f"{refusal}. {fix_steps(root)}"
         )
         return None, False
-    if not record_waiting(root, base):
+    if debt_text != "" and not record_waiting(root, base, debt_text):
         return None, False
     return replaceable_remote(root, base)
 
