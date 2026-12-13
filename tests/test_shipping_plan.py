@@ -143,3 +143,43 @@ def test_an_edited_complete_plan_with_no_delivery_target_fails_the_plan_check(
     (old / ".hooks/hard-eng-source.json").write_text('{"revision": "1"}\n')
     commit(old, "Update Hard Eng")
     assert plan_stage(old, old / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
+
+
+def test_non_shipping_complete_plan_reuses_kept_gates_config_without_reopening(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a non-shipping repo, check parses hard-eng.gates.json once and plan_stage does not reopen it."""
+    import gate_config
+    import project_files
+    from plans import plan_stage
+
+    root = runner.ROOT
+    gates = root / "hard-eng.gates.json"
+    gates.write_text(
+        json.dumps(
+            {
+                "packages": [],
+                "shared": [{"name": "ok", "command": [sys.executable, "-c", "pass"]}],
+            }
+        )
+    )
+    reads = 0
+    real_read_text = Path.read_text
+
+    def count_gates_read(
+        self: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        nonlocal reads
+        if self == gates:
+            reads += 1
+        return real_read_text(self, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, "read_text", count_gates_read)
+    with project_files.keeping("references", "listings", "records"):
+        gate_config.load_groups(root)
+        reads = 0
+        assert plan_stage(root, root / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
+    assert reads == 0
