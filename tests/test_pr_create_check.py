@@ -12,6 +12,7 @@ from agent_actions import Action
 from agent_checks import Run
 from agent_fixtures import judge_pr_text_first
 from conftest import SOURCE, commit, default_policy, git
+from gate_config import JsonObject
 from test_agent_checks import assert_judged, case_fixture
 
 HOOK = SOURCE / ".hooks/polling.py"
@@ -685,9 +686,11 @@ def test_the_create_hook_checks_only_the_text_of_a_pr_this_checkout_does_not_hol
     ):
         assert pr_create_check.pr_write_problem(command, str(folder), root) is None
     tool = "mcp__t3-code__pull_request_create"
-    other = {"body": _VALID, "base": "main", "head": "other"}
+    other: JsonObject = {"body": _VALID, "base": "main", "head": "other"}
     assert pr_create_check.pr_tool_problem(tool, other, root, None) is None
-    own = "gh pr create --title T --base main --head feature/shipping --body-file body.md"
+    own = (
+        "gh pr create --title T --base main --head feature/shipping --body-file body.md"
+    )
     assert pr_create_check.pr_write_problem(own, str(folder), root) is not None
-    held = {**other, "head": "feature/shipping"}
+    held: JsonObject = {**other, "head": "feature/shipping"}
     assert pr_create_check.pr_tool_problem(tool, held, root, None) is not None
