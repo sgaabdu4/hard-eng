@@ -289,7 +289,7 @@ OVERLAYS = (
     "<div style='position:fixed;top:20px;left:20px;width:200px;height:120px;clip-path:polygon(0 0,100% 0,100% 90%,90% 100%,0 100%)'><div role=tooltip style='position:fixed;top:40px;left:40px'>Cut-corner tooltip</div><div role=tooltip style='position:fixed;top:200px;left:40px'>Outside cut-corner</div></div>"
     "<div style='position:fixed;top:20px;left:260px;width:160px;height:60px;clip-path:inset(-32px)'><div role=tooltip style='position:fixed;top:92px;left:270px'>Inset-expanded tooltip</div></div>"
     "<aside style='height:40px;overflow:auto;content-visibility:auto;contain-intrinsic-size:auto 40px'><div role=menu class=menu style=top:0>Sidebar menu<div style='position:fixed;top:200px'><div class=sub>Clipped flyout</div></div></div></aside>"
-    "<details open style='position:relative;animation:fadein .2s ease-out'><summary aria-label=Actions></summary><div role=menu class=menu style=top:20px>Details menu</div></details>"
+    "<details open style='position:fixed;top:420px;left:500px;animation:fadein .2s ease-out'><summary aria-label=Actions></summary><div role=menu class=menu style=top:20px>Details menu</div></details>"
     "<div style='position:fixed;top:360px;left:640px;animation:fadein .2s ease-out'><main><canvas width=80 height=40></canvas><div role=menu class=menu style=top:10px>Canvas menu</div></main></div>"
     "<main style='position:fixed;top:160px;left:640px;animation:fadein .2s ease-out'><div id=main-host></div></main>"
     "<div style='position:relative;margin-left:900px;animation:fadein .2s ease-out'><div><button id=barBtn>Bar</button><div id=bar-host></div></div></div>"
