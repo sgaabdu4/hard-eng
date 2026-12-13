@@ -1,9 +1,6 @@
 """What ship says about a Hard Eng release that is newer than the installed one."""
 
-from __future__ import annotations
-
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from update_runner import (
     LOG_FILE,
@@ -13,9 +10,6 @@ from update_runner import (
     last_result,
     update_running,
 )
-
-if TYPE_CHECKING:
-    from gate_config import JsonValue
 
 UNFINISHED = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
@@ -162,9 +156,17 @@ def _verified_update_head(
     return (rev_base, rev_update) if written == non_debt else None
 
 
-def _github_failed_checks(root: Path, pull: dict[str, JsonValue]) -> set[str] | None:
+def _github_open_failing_pull(
+    root: Path, base: str
+) -> tuple[str, object, set[str]] | None:
     import update_pr
 
+    pull = update_pr.open_pull(root)
+    if pull is None or pull.get("baseRefName") != base:
+        return None
+    url = pull.get("url")
+    if not isinstance(url, str) or not url:
+        return None
     policy = update_pr.load_policy(root, required=False)
     required = set(policy["checks"]) if policy else set()
     real_failed = update_pr.FAILED - {"CANCELLED"}
@@ -180,7 +182,7 @@ def _github_failed_checks(root: Path, pull: dict[str, JsonValue]) -> set[str] | 
             if not isinstance(name, str) or not name:
                 return None
             failed.add(name)
-    return failed or None
+    return (url, pull.get("headRefOid"), failed) if failed else None
 
 
 def _github_blocked_input(
@@ -191,16 +193,11 @@ def _github_blocked_input(
     import update_pr
     from forge import pr_address
 
-    pull = update_pr.open_pull(root)
-    if pull is None or pull.get("baseRefName") != base:
+    found = _github_open_failing_pull(root, base)
+    if found is None:
         return None
-    url = pull.get("url")
-    if not isinstance(url, str) or not url:
-        return None
+    url, head_oid, failed = found
     if pr_address(root, task).rstrip("/") == url.rstrip("/"):
-        return None
-    failed = _github_failed_checks(root, pull)
-    if not failed:
         return None
     viewed = json.loads(
         update_pr.gh(root, "pr", "view", task, "--json", "baseRefName,headRefName,url")
@@ -214,7 +211,7 @@ def _github_blocked_input(
     viewed_url = viewed.get("url")
     if isinstance(viewed_url, str) and viewed_url.rstrip("/") == url.rstrip("/"):
         return None
-    return url, pull.get("headRefOid"), failed
+    return url, head_oid, failed
 
 
 def _gitlab_blocked_input(
@@ -269,6 +266,7 @@ def _gitlab_blocked_input(
 
 def _base_failed_checks(root: Path, is_gitlab: bool, base: str, tip: str) -> set[str]:
     import update_pr
+    from gate_config import JsonValue
     from shipping import _api_items
 
     if is_gitlab:
