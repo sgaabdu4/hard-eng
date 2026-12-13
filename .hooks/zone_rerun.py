@@ -121,15 +121,29 @@ def without(words: list[str], options: dict[str, bool], dotted: str = "") -> lis
     return kept
 
 
-def ignored_paths(words: list[str], directory: Path) -> list[Path]:
-    """The folders and files that pytest's `--ignore` leaves out of its folder walk; a file named on the command line still runs."""
-    found: list[str] = []
-    for before, word in zip(["", *words], words, strict=False):
-        if word.startswith("--ignore="):
-            found.append(word.removeprefix("--ignore="))
-        elif before == "--ignore":
-            found.append(word)
-    return [(directory / value).resolve() for value in found]
+def pytest_selection(ran: list[str], files: list[str], directory: Path) -> list[str]:
+    """The changed files that the first run collected: under the paths the command names, else among the files its testpaths hold, and outside Hard Eng's `--ignore=` splits; a file named on the command line runs even under `--ignore`."""
+    from shards import discover_test_files, named_path
+
+    starts = [
+        (directory / word.split("::")[0]).resolve()
+        for word in ran
+        if named_path(directory, [word])
+    ]
+    if not starts:
+        base, sizes = discover_test_files(directory, {"path": ".", "checks": []})
+        starts = [(base / name).resolve() for name in sizes]
+    ignored = [
+        (directory / word.removeprefix("--ignore=")).resolve()
+        for word in ran
+        if word.startswith("--ignore=")
+    ]
+    return [
+        name
+        for name in files
+        if any((path := (directory / name).resolve()).is_relative_to(s) for s in starts)
+        and not any(path.is_relative_to(skipped) for skipped in ignored)
+    ]
 
 
 def pytest_rerun(
@@ -139,24 +153,20 @@ def pytest_rerun(
     from shards import named_path, pytest_addopts, runner_arguments, uses_coverage
 
     try:
-        runner_arguments(ran)
+        args = runner_arguments(ran)
     except ValueError:
         return None
-    settings = pytest_addopts(directory)[1]
-    if named_path(directory, settings):
+    if named_path(directory, pytest_addopts(directory)[1]):
         return None
-    kept = without(
-        [word for word in ran if named_path(directory, [word]) is None],
-        {"--junitxml": True},
-    )
-    ignored = ignored_paths([*settings, *kept], directory)
-    chosen = [
-        name
-        for name in files
-        if not any(
-            (directory / name).resolve().is_relative_to(path) for path in ignored
-        )
+    prefix = ran[: len(ran) - len(args)]
+    kept = [
+        *prefix,
+        *without(
+            [word for word in args if named_path(directory, [word]) is None],
+            {"--junitxml": True},
+        ),
     ]
+    chosen = pytest_selection(args, files, directory)
     if not chosen:
         return [], directory
     return [
@@ -295,6 +305,8 @@ def rerun_behind_utc(
             return
         if not narrowed[0]:
             return
+        named = {(narrowed[1] / word).resolve() for word in narrowed[0]}
+        files = [name for name in files if (directory / name).resolve() in named]
         from gitleaks_scan import run_gate_command
         from temp_budget import budget_bytes
 
