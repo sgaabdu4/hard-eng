@@ -695,11 +695,20 @@ def whole_kinds(
 
         if plugin_hits := agy_plugin_hits(root, texts):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
+    has_plugin_mcp = has_plugins and any(
+        name.startswith(".agents/plugins/")
+        and name.endswith("/mcp_config.json")
+        and name.count("/") == 3
+        for name in names
+    )
     if (
-        has_plugins
+        has_plugin_mcp
         or ".mcp.json" in texts
         or ".codex/config.toml" in texts
         or ".agents/mcp_config.json" in texts
+        or ".mcp.json" in names
+        or ".codex/config.toml" in names
+        or ".agents/mcp_config.json" in names
     ) and (
         scan_all
         or (
@@ -709,15 +718,20 @@ def whole_kinds(
                 or ".codex/config.toml" in changed
                 or ".agents/mcp_config.json" in changed
                 or (
-                    has_plugins
-                    and any(name.startswith(".agents/plugins/") for name in changed)
+                    has_plugin_mcp
+                    and any(
+                        name.startswith(".agents/plugins/")
+                        and name.endswith("/mcp_config.json")
+                        and name.count("/") == 3
+                        for name in changed
+                    )
                 )
             )
         )
     ):
-        from agy_plugins import MCP_DRIFT_HEADER, mcp_drift_hits
+        from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
 
-        if drift_hits := mcp_drift_hits(texts):
+        if drift_hits := mcp_drift_hits(root, texts, names):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")
