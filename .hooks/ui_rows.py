@@ -80,7 +80,10 @@ SCROLL_BOX_JS = r"""const shortScrollBox = (el, s) => {
 };
 const scrollsY = (el, s) => (s.overflowY === "auto" || s.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 1;
 const POPUP = "textarea,pre,code,dialog,[role=dialog],[role=listbox],[role=menu],[role=combobox]";
-const pageScrolls = () => document.scrollingElement.scrollHeight > innerHeight + 1 && ![document.documentElement, document.body].some((e) => /hidden|clip/.test(getComputedStyle(e).overflowY));
+const pageScrolls = () => {
+  const root = getComputedStyle(document.documentElement).overflowY;
+  return document.scrollingElement.scrollHeight > innerHeight + 1 && !/hidden|clip/.test(root === "visible" ? getComputedStyle(document.body).overflowY : root);
+};
 const scrollsX = (el, s) => (s.overflowX === "auto" || s.overflowX === "scroll") && el.scrollWidth > el.clientWidth + 1;
 const nestedOn = (el, scrolls, axis) => {
   for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (scrolls(p, getComputedStyle(p))) return found.push({ rule: "nested-scroll", at: name(el), outer: name(p), axis, viewport: [innerWidth, innerHeight] });
