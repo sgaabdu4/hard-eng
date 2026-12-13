@@ -591,6 +591,11 @@ TAMPER_CASES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
         {"other-hooks/post-checkout": NEW_L},
     ),
     "tampered": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L + "# tampered\n"}),
+    "fixture-hook": (
+        {"tests/fixtures/post-checkout": OLD_L},
+        {"tests/fixtures/post-checkout": NEW_L},
+    ),
+    "crlf": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L.replace("\n", "\r\n")}),
 }
 
 
@@ -645,6 +650,12 @@ def test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_upd
         debt.require_shrink(ci, base, full=True)
     git(ci, "config", "core.hooksPath", str(ci.parent / "runner-hooks"))
     assert debt.sole_update(ci, base)
+    assert hook_chain.tracked_hooks_path(ci, base, names | {"other/pre-push"}) == (
+        ".husky/_" if hooks == ".husky" else hooks
+    )
+    if hooks != ".husky":
+        (ci / hook).chmod(0o644)
+        assert not debt.sole_update(ci, base)
 
 
 @pytest.mark.parametrize("kind", TAMPER_CASES)
