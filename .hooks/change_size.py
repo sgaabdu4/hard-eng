@@ -25,6 +25,7 @@ from plans import (
     default_branch_point,
     is_documentation,
     is_plan_path,
+    lazy_age,
     plan_files,
     plan_sections,
     plan_status,
@@ -705,9 +706,10 @@ def held_text(root: Path, reference: str, name: str) -> str | None:
 def fails_todays_rules(root: Path, path: Path) -> bool:
     if plan_status(path.read_text()) != "Complete":
         return False
+    age = lazy_age(path)
     try:
-        validate_plan(path)
-        _validate_shipping(root, path, "Complete")
+        validate_plan(path, age=age)
+        _validate_shipping(root, path, "Complete", age=age)
     except ValueError:
         return True
     return False

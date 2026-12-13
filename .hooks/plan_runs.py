@@ -494,6 +494,7 @@ def active_plan_errors(
     status: str,
     *,
     changed: bool,
+    age: Callable[[], bool] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     if decisions := sections.get("Decisions + authorization", "").strip():
@@ -503,13 +504,7 @@ def active_plan_errors(
         except ValueError as error:
             errors.append(str(error))
     legacy = status == "Complete" and not changed
-    asked: list[bool] = []
-
-    def age() -> bool:
-        asked[:] = asked or [plans.touched_since_update(path)]
-        return asked[0]
-
-    soft = age if status == "Complete" else None
+    soft = (age or plans.lazy_age(path)) if status == "Complete" else None
     errors.extend(
         plans.readiness_errors(sections, status, legacy=legacy, age=soft, plan=path)
     )
