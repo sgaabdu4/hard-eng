@@ -213,6 +213,14 @@ def test_a_one_route_surface_still_refuses_another_route(
         ready(fixture.root, fixture)
 
 
+def test_an_unclosed_backtick_in_surface_is_refused_by_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = full_ship(tmp_path, monkeypatch, ux=surface_ux("/one, `/two"))
+    with pytest.raises(shipping.ShippingError, match="unclosed backtick"):
+        ready(fixture.root, fixture)
+
+
 LONG_SURFACE = (
     "Surface: Existing — /work/calls, /work/people, /work/items/[itemId]/preview, "
     "/work/visits/[visitId], /work/leads/[leadId], /work/cases and /work/numbers, "

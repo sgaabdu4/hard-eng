@@ -251,21 +251,52 @@ def test_look_prepare_stops_on_a_surface_line_that_names_no_route(
     assert opened == []
 
 
-def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _mixed_web_swift_repo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    swift_path: str = "ios/Toolbar.swift",
+    swift_body: str = 'struct Toolbar: View { var body: some View { Text("New") } }\n',
+) -> tuple[Path, str]:
     root = web_change_repo(tmp_path / "work")
     clear_ci(monkeypatch)
     gates = json.loads((root / "hard-eng.gates.json").read_text())
     gates["packages"].append({"path": "ios", "language": "swift", "checks": []})
     gates["shipping"]["ui_paths"] = ["src/**", "ios/**"]
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
-    (root / "ios").mkdir(exist_ok=True)
-    (root / "ios/Toolbar.swift").write_text(
-        'struct Toolbar: View { var body: some View { Text("New") } }\n'
-    )
+    target = root / swift_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(swift_body)
     base_plan = (root / "PLAN.md").read_text()
     (root / "PLAN.md").unlink()
+    return root, base_plan
+
+
+@pytest.mark.parametrize(
+    ("swift_path", "swift_body", "surface"),
+    [
+        (
+            "ios/Toolbar.swift",
+            'struct Toolbar: View { var body: some View { Text("New") } }\n',
+            "Settings toolbar in ios/Toolbar.swift",
+        ),
+        (
+            "ios/SettingsModel.swift",
+            'struct SettingsModel { let label = "New" }\n',
+            "Settings model in ios/SettingsModel.swift",
+        ),
+    ],
+    ids=["visible-swift", "candidate-only-swift"],
+)
+def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    swift_path: str,
+    swift_body: str,
+    surface: str,
+) -> None:
+    root, base_plan = _mixed_web_swift_repo(
+        tmp_path, monkeypatch, swift_path=swift_path, swift_body=swift_body
+    )
     (root / "features/web").mkdir(parents=True)
     (root / "features/web/PLAN.md").write_text(
         base_plan.replace(
@@ -277,7 +308,7 @@ def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
     (root / "features/native/PLAN.md").write_text(
         base_plan.replace(
             "Surface: Existing — /account, rendered by app/account/page.tsx",
-            "Surface: Existing — Settings toolbar in ios/Toolbar.swift",
+            f"Surface: Existing — {surface}",
         )
     )
     commit(root, "mixed web and native plans")
@@ -286,6 +317,29 @@ def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
     command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
     assert look.look_main(root, command) == 0
     assert opened == ["http://127.0.0.1:9/settings"]
+
+
+def test_routed_multi_plan_web_branch_skips_per_file_native_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_needs
+
+    clear_ci(monkeypatch)
+    root = route_plans(tmp_path / "work", ("/account", "/settings"))
+    (root / "src/icon.svg").write_text("<svg viewBox='0 0 10 10'></svg>\n")
+    commit(root, "add svg to routed multi-plan web branch")
+    calls: list[list[str]] = []
+    real_is_native = ui_needs.is_native
+
+    def count_native(paths: list[str], repo_root: Path) -> bool:
+        calls.append(list(paths))
+        return real_is_native(paths, repo_root)
+
+    monkeypatch.setattr(ui_needs, "is_native", count_native)
+    context = local_ui_proof.local_visible_context(root, "origin/main")
+    assert context is not None
+    ui_needs.ui_evidence(root, "origin/main", context)
+    assert len(calls) == 1
 
 
 def test_local_complete_check_refuses_a_route_free_web_plan_directly(
@@ -304,18 +358,7 @@ def test_look_prepare_refuses_cross_platform_route_free_plan_beside_backend_plan
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    root = web_change_repo(tmp_path / "work")
-    clear_ci(monkeypatch)
-    gates = json.loads((root / "hard-eng.gates.json").read_text())
-    gates["packages"].append({"path": "ios", "language": "swift", "checks": []})
-    gates["shipping"]["ui_paths"] = ["src/**", "ios/**"]
-    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
-    (root / "ios").mkdir(exist_ok=True)
-    (root / "ios/Toolbar.swift").write_text(
-        'struct Toolbar: View { var body: some View { Text("New") } }\n'
-    )
-    base_plan = (root / "PLAN.md").read_text()
-    (root / "PLAN.md").unlink()
+    root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
     (root / "features/settings").mkdir(parents=True)
     (root / "features/settings/PLAN.md").write_text(
         base_plan.replace(

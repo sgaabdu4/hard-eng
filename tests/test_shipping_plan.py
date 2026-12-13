@@ -178,8 +178,13 @@ def test_pre_update_complete_plan_checks_age_once_across_rules_and_shipping(
         age_calls += 1
         return real_touched(path)
 
+    import change_size
+
     monkeypatch.setattr(plans, "touched_since_update", count_touched)
     assert plans.plan_stage(old, old / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
+    assert age_calls == 1
+    age_calls = 0
+    assert change_size.fails_todays_rules(old, old / "PLAN.md") is False
     assert age_calls == 1
 
 
