@@ -7,7 +7,7 @@ from pathlib import Path
 import comments
 import pytest
 from conftest import commit, git, init
-from switch_off_forms import RETRY_FORMS, RETRY_LINES, SWITCHES
+from switch_off_forms import RETRY_FORMS, RETRY_LINES, RUFF_FORMS, SWITCHES, TEST_FLAGS
 
 FINDING = re.compile(r"([^\s;]+:\d+) (?:adds|holds) ([^;\n]+)")
 LOSS = re.compile(r"tests lose \d+ assertion lines net")
@@ -54,7 +54,38 @@ SWIFT_XCODE_FORMS = [
         'let a = 1\nskipped = "YES"\n',
     ),
     ("ios/Runner.xctestplan", 'let a = 1\n"skippedTests" : [\n'),
+    ("ios/RunnerTests/Suite.swift", "@Suite(.dis" + "abled(if: ready))\nstruct A {}\n"),
     ("ios/Runner/Comments.swift", "// first\n// second\nlet a = 1\n"),
+]
+
+EXTRA_FORMS = [
+    ("app.py", "ok = 1\nx = 1  # pyre-ig" + "nore\n"),
+    ("app.py", "ok = 1\nx = 1  # pyre-ig" + "nore[16]\n"),
+    ("app.py", "ok = 1\nx = 1  # pyre-fix" + "me[16]\n"),
+    ("pytest.ini", "[pytest]\nre" + "tries = 2\n"),
+    ("pyproject.toml", "[tool.pytest.ini_options]\nre" + "runs = 2\n"),
+    *(
+        ("a.test.ts", f"{caller}.{form}(cond)('s', () => {{}});\n")
+        for caller in ("it", "test", "describe")
+        for form in (
+            "to" + "do",
+            "to" + "doIf",
+            "fai" + "ling",
+            "fa" + "ils",
+            "i" + "f",
+            "run" + "If",
+        )
+    ),
+    *(
+        ("a.test.ts", f"{form}'s', () => {{}});\n")
+        for form in (
+            "test.concurrent.sk" + "ip(",
+            "it.concurrent.to" + "do(",
+            "describe.sequential.sk" + "ip(",
+            "describe.shuffle.on" + "ly(",
+            "test.concurrent.sequential.fix" + "me(",
+        )
+    ),
 ]
 
 
@@ -116,9 +147,12 @@ def test_full_check_matches_location_and_pattern_of_switch_offs_retries_and_xcod
     commit(root, "baseline")
     cases = [
         *((name, text) for name, text, _ in SWITCHES),
+        *(("app.py", f"x = 1  {form}\n") for form, _ in RUFF_FORMS),
+        *(("t.py", text) for text, line in TEST_FLAGS if line is not None),
         *((name, text) for name, text, _ in RETRY_FORMS),
         *((name, text) for name, text, line in RETRY_LINES if line is not None),
         *SWIFT_XCODE_FORMS,
+        *EXTRA_FORMS,
     ]
     placed: list[str] = []
     for index, (name, text) in enumerate(cases):
