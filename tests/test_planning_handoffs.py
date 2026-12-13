@@ -459,20 +459,23 @@ def test_a_count_rule_passes_with_its_counts_or_a_reason(
 
 
 @pytest.mark.parametrize(
-    ("rule", "refused"),
-    [("Craft", True), ("Widths", True), ("States", False), ("No_clutter", False)],
+    "rule",
+    "Hierarchy Alignment Spacing Design_system Craft Accessibility Widths States No_clutter".split(),
 )
 def test_a_rule_that_every_screen_change_shows_refuses_na(
-    tmp_path: Path, visual_plan: str, rule: str, refused: bool
+    tmp_path: Path, visual_plan: str, rule: str
 ) -> None:
-    path = tmp_path / "PLAN.md"
-    path.write_text(rules_plan(visual_plan, **{rule: "N/A — waits for a decision"}))
-    if not refused:
+    text = rules_plan(visual_plan, **{rule: "N/A — waits for a decision"})
+    (path := tmp_path / "PLAN.md").write_text(text)
+    if rule in {"States", "No_clutter"}:
         assert validate_plan(path) == "Complete"
         return
     with pytest.raises(ValueError, match="Status: Draft` with a Blocker") as found:
         validate_plan(path)
-    assert f"UX Rules: {rule} " in str(found.value)
+    assert f"UX Rules: {rule.replace('_', ' ')} " in str(found.value)
+    assert (
+        validate_plan(finished_before_the_update(tmp_path / rule, text)) == "Complete"
+    )
 
 
 def test_a_failed_count_rule_needs_no_count(tmp_path: Path, visual_plan: str) -> None:
