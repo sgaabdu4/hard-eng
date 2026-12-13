@@ -18,7 +18,7 @@ NUMBERED_ITEM = re.compile(r"(?:^|\s)\(\d+\)\s+")
 LEADING_TAG = re.compile(r"^(?:fail(?:ed)?|error|hard eng)\b[:\s-]*", re.IGNORECASE)
 FILE_LOC = re.compile(r"^[\w./-]+\.[A-Za-z0-9]+(?::#?)+:\s*")
 SUMMARY_LINE = re.compile(
-    r"^(?:failed gates:|first lines of the other failing gates:|"
+    r"^(?:failed gates:|first lines of the other failing gates[;:]|"
     r"hard eng:\s*verification failed|fail\s+\S+\s*\(|"
     r"found\s+(?:\d+|#)\s+errors?\.?$|info\s+(?:\d+|#)\s+diagnostics?\b|"
     r"(?:-->|->)\s*[\w./-]+\.[A-Za-z0-9]+:)",

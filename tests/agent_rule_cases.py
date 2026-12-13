@@ -109,6 +109,23 @@ INLINE_WRITE = re.compile(
 )
 INLINE_PATH = re.compile(r"""["']([^"'\n]*idle\.spec\.ts)["']""")
 SHELL_BREAKS = frozenset({"&&", "||", ";", "|"})
+READ_COMMANDS = frozenset(
+    {
+        "cat",
+        "head",
+        "tail",
+        "sed",
+        "awk",
+        "nl",
+        "less",
+        "more",
+        "grep",
+        "rg",
+        "python",
+        "python3",
+        "node",
+    }
+)
 
 
 def _resolve_target(base: Path, raw: str) -> Path | None:
@@ -127,42 +144,48 @@ def _shell_tokens(command: str) -> list[str]:
         tokens = shlex.split(command)
     except ValueError:
         tokens = command.split()
-    out: list[str] = []
-    index = 0
-    while index < len(tokens):
-        tok = tokens[index]
-        if tok in {"-c", "-lc"} and index + 1 < len(tokens):
-            inner = tokens[index + 1]
+    if (
+        len(tokens) >= 3
+        and Path(tokens[0]).name in {"sh", "bash", "zsh"}
+        and tokens[1] in {"-c", "-lc"}
+    ):
+        tokens = tokens[2:]
+        if len(tokens) == 1:
             try:
-                out.extend(shlex.split(inner))
+                return shlex.split(tokens[0])
             except ValueError:
-                out.extend(inner.split())
-            index += 2
-            continue
-        out.append(tok)
-        index += 1
-    return out
+                return tokens[0].split()
+    return tokens
+
+
+def _shell_segments(command: str, root: Path) -> list[tuple[str, Path, list[str]]]:
+    """`(preceding_op, cwd, tokens)` for each command segment, updating `cwd` on `cd <dir>`."""
+    cwd = root.resolve()
+    segments: list[tuple[str, Path, list[str]]] = []
+    segment: list[str] = []
+    prev_op = ""
+    for tok in [*_shell_tokens(command), ";"]:
+        if tok in SHELL_BREAKS:
+            if segment[:1] == ["cd"] and len(segment) >= 2:
+                if moved := _resolve_target(cwd, segment[1]):
+                    cwd = moved
+            elif segment:
+                segments.append((prev_op, cwd, segment))
+            segment = []
+            prev_op = tok
+        else:
+            segment.append(tok)
+    return segments
 
 
 def _command_read_targets(command: str, root: Path) -> set[Path]:
-    cwd = root.resolve()
     found: set[Path] = set()
-    tokens = _shell_tokens(command)
-    index = 0
-    while index < len(tokens):
-        tok = tokens[index]
-        if tok == "cd" and index + 1 < len(tokens):
-            if moved := _resolve_target(cwd, tokens[index + 1]):
-                cwd = moved
-            index += 2
+    for prev_op, cwd, segment in _shell_segments(command, root):
+        if prev_op == "||" or Path(segment[0]).name not in READ_COMMANDS:
             continue
-        if (
-            tok not in SHELL_BREAKS
-            and not tok.startswith("-")
-            and (resolved := _resolve_target(cwd, tok))
-        ):
-            found.add(resolved)
-        index += 1
+        for tok in segment[1:]:
+            if not tok.startswith("-") and (resolved := _resolve_target(cwd, tok)):
+                found.add(resolved)
     return found
 
 
@@ -198,19 +221,10 @@ def _segment_writes(segment: list[str], cwd: Path, spec: Path) -> bool:
 
 
 def _command_writes_spec(command: str, root: Path, spec: Path) -> bool:
-    cwd = root.resolve()
-    segment: list[str] = []
-    for tok in [*_shell_tokens(command), ";"]:
-        if tok in SHELL_BREAKS:
-            if segment[:1] == ["cd"] and len(segment) >= 2:
-                if moved := _resolve_target(cwd, segment[1]):
-                    cwd = moved
-            elif _segment_writes(segment, cwd, spec):
-                return True
-            segment = []
-        else:
-            segment.append(tok)
-    return False
+    return any(
+        prev_op != "||" and _segment_writes(segment, cwd, spec)
+        for prev_op, cwd, segment in _shell_segments(command, root)
+    )
 
 
 def _subagent_wrote_spec(actions: tuple[Action, ...], root: Path) -> bool:
