@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 STEP_VERBS = frozenset({"click", "wait"})
-CSS_ESC = r"\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|.)"
+CSS_ESC_BODY = r"[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|\r\n|[\s\S]"
+CSS_ESC = rf"\\(?:{CSS_ESC_BODY})"
 ATTR_STEP = re.compile(
     rf"\[\s*((?:{CSS_ESC}|[^\s=~|^$*\]])+)\s*[~|^$*]?=\s*(?:\"((?:{CSS_ESC}|[^\"\\])*)\"|'((?:{CSS_ESC}|[^'\\])*)'|((?:{CSS_ESC}|[^\s\]])+))"
 )
-QUOTED_TEXT = re.compile(r'"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'')
-CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|.)")
+QUOTED_TEXT = re.compile(rf'"((?:{CSS_ESC}|[^"\\])*)"|\'((?:{CSS_ESC}|[^\'\\])*)\'')
+CSS_ESCAPE = re.compile(rf"\\({CSS_ESC_BODY})")
 
 
 class Page(NamedTuple):
@@ -118,6 +119,8 @@ def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) ->
 def _unescape_css(text: str) -> str:
     def replace(match: re.Match[str]) -> str:
         part = match.group(1)
+        if part in ("\r\n", "\n", "\r", "\f"):
+            return ""
         if len(part) > 1 or part in "0123456789abcdefABCDEF":
             try:
                 code = int(part.strip(), 16)
