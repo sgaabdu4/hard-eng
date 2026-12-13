@@ -69,7 +69,7 @@ def repeat_note(root: Path, output: str) -> str:
     if count and state and state == last:
         return ""
     count += 1
-    seen[key] = (count, state, ordered[0])
+    seen[key] = (count, state, "\n".join(ordered[:5]))
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(dict(list(seen.items())[-100:])))
     if count < 2:
