@@ -156,11 +156,10 @@ def without(words: list[str], options: dict[str, bool], dotted: str = "") -> lis
     return kept
 
 
-def _moves_pytest_config(args: list[str], has_targets: bool = False) -> bool:
+def _moves_pytest_config(args: list[str]) -> bool:
     """Whether pytest arguments move its config or override its test discovery."""
     from shards import override_given
 
-    blocked = {"addopts"} if has_targets else PYTEST_COLLECTION_OVERRIDES
     for index, word in enumerate(args):
         if word == "--":
             break
@@ -169,7 +168,10 @@ def _moves_pytest_config(args: list[str], has_targets: bool = False) -> bool:
         ):
             return True
         override = override_given(args, index)
-        if override is not None and override[1].partition("=")[0].strip() in blocked:
+        if (
+            override is not None
+            and override[1].partition("=")[0].strip() in PYTEST_COLLECTION_OVERRIDES
+        ):
             return True
     return False
 
@@ -245,10 +247,7 @@ def pytest_rerun(
         return None
     addopts = pytest_addopts(directory)[1]
     positional = pytest_positional_indexes(args, directory)
-    if any(
-        _moves_pytest_config(group, bool(positional))
-        for group in (args, addopts, env_opts)
-    ) or any(
+    if any(_moves_pytest_config(group) for group in (args, addopts, env_opts)) or any(
         pytest_positional_indexes(group, directory) for group in (addopts, env_opts)
     ):
         return None
@@ -266,7 +265,7 @@ def pytest_rerun(
     return [
         *kept,
         f"--junitxml={report}",
-        *(["--no-cov"] if uses_coverage(directory, ran) else []),
+        *(["--no-cov"] if uses_coverage(directory, [*ran, *env_opts]) else []),
         *chosen,
     ], directory
 
