@@ -211,11 +211,11 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
             "export const ok = keptImport;\n"
         ),
         "settings.toml": (
-            "[server.pool]\nsize = 4\n\n"
-            "[worker.pool]\nsize = 4\n\n"
             "db.legacy_timeout = 30\n"
             "test_db.legacy_timeout = 60\n"
-            "server.legacy_timeout = 30\n"
+            "server.legacy_timeout = 30\n\n"
+            "[server.pool]\nsize = 4\n\n"
+            "[worker.pool]\nsize = 4\n"
         ),
     }
     root = project(tmp_path, files)
@@ -224,9 +224,9 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
         'import {\n  keptImport,\n} from "./internal";\nexport const ok = keptImport;\n'
     )
     (root / "settings.toml").write_text(
-        "[worker.pool]\nsize = 4\n\n"
         "test_db.legacy_timeout = 60\n"
-        "server = { legacy_timeout = 30 }\n"
+        "server = { legacy_timeout = 30 }\n\n"
+        "[worker.pool]\nsize = 4\n"
     )
     message = branch_refusal(root, base)
     assert (

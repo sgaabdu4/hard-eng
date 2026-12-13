@@ -437,7 +437,7 @@ def doc_hits(
     docs = sorted(name for name in texts if is_core(name))
     gone = removed_paths(root, changed) if changed else set()
     symbol_hits: list[str] = []
-    if removed:
+    if removed and docs:
         from doc_symbols import removed_symbol_hits
 
         symbol_hits = removed_symbol_hits(texts, docs, removed, renames)
