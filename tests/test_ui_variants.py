@@ -112,16 +112,10 @@ REAL_PATTERNS = {
 }
 
 
-ENTRY_STYLE = (
-    "dialog,[role=dialog]{animation:fade .2s ease-out}@keyframes fade{from{opacity:0}}"
-    "@media (prefers-reduced-motion: reduce){dialog,[role=dialog]{animation:none}}"
-)
-
-
 def limit_page(tmp_path: Path, body: str) -> None:
     (tmp_path / "pages/limit.html").write_text(
         "<!doctype html><html lang=en><title>Limit</title>"
-        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}{ENTRY_STYLE}</style><body>{body}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
 
 
@@ -267,8 +261,17 @@ BEHIND = (
     f"<p style='{META}'>Posted yesterday</p><p style='{META}'>Ends in three days</p>"
     "</section></main>"
 )
-SHEET = f"<div role=dialog aria-modal=true style='{SHEET_STYLE}'>{{inner}}</div>"
-MODAL = "<dialog id=d>{inner}</dialog><script>document.getElementById('d').showModal()</script>"
+ENTRY = (
+    "<style>dialog,[role=dialog]{animation:fade .2s ease-out}@keyframes fade{from{opacity:0}}"
+    "@media (prefers-reduced-motion: reduce){dialog,[role=dialog]{animation:none}}</style>"
+)
+SHEET = (
+    ENTRY + f"<div role=dialog aria-modal=true style='{SHEET_STYLE}'>{{inner}}</div>"
+)
+MODAL = (
+    ENTRY
+    + "<dialog id=d>{inner}</dialog><script>document.getElementById('d').showModal()</script>"
+)
 BOXLESS = (
     "<div role=dialog aria-modal=true style='position:relative'>"
     f"<div style='{SHEET_STYLE}'>{{inner}}</div></div>"
