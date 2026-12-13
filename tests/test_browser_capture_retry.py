@@ -78,6 +78,28 @@ def test_a_no_reply_error_on_a_page_with_a_click_is_not_retried(
     assert len(widths) == 1
 
 
+def test_a_no_reply_error_on_a_wait_only_state_is_retried(
+    tmp_path: Path,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    widths = stubbed(browser, monkeypatch, tmp_path, [NO_REPLY, "", "", ""])
+    states = tmp_path / "states.json"
+    page = {
+        "name": "r",
+        "url": "https://example.com/",
+        "steps": [["wait", "#results"]],
+    }
+    states.write_text(json.dumps([page]))
+    code = browser.browser_command(
+        tmp_path, ["capture", "--states", str(states), "--session", session()]
+    )
+    assert code == 0
+    assert capsys.readouterr().err.count("browser: retried") == 1
+    assert len(widths) == 4
+
+
 def test_a_second_no_reply_error_exits_one(
     tmp_path: Path,
     browser: ModuleType,
