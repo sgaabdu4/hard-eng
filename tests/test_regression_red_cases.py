@@ -420,3 +420,329 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
     assert "passes on the code before the fix" in (
         regression_red._judge_outcome("swift", 0, swift_testing_pass, spm_target) or ""
     )
+
+
+def test_round4_inline_class_setup_and_shard_first_only(
+    repository: Path,
+) -> None:
+    import shards
+    import test_boundaries
+
+    pre_src = (
+        "def calc(x: int) -> int:\n    return x\n\n"
+        "class TestTotals:\n"
+        "    def test_tax(self) -> None:\n"
+        "        assert calc(1) == 2\n"
+    )
+    head_src = (
+        "import pytest\n\n"
+        "def calc(x: int) -> int:\n    return x + 1\n\n"
+        "@pytest.mark.parametrize('x', [1])\n"
+        "class TestTotals:\n"
+        "    def test_tax(self, x: int) -> None:\n"
+        "        assert calc(x) == 2\n"
+    )
+    spliced = test_boundaries.splice_python_tests(
+        pre_src, head_src, {"TestTotals::test_tax"}
+    )
+    assert spliced is not None
+    assert "import pytest" in spliced
+    assert "@pytest.mark.parametrize('x', [1])" in spliced
+    assert "return x\n" in spliced and "return x + 1" not in spliced
+
+    write(repository, "app.py", "def v() -> int:\n    return 1\n")
+    write(repository, "tests/test_a.py", "def test_a() -> None:\n    assert True\n")
+    write(repository, "tests/test_b.py", "def test_b() -> None:\n    assert True\n")
+    write(repository, ".hooks/dart_declarations.pubspec.lock", "packages: {}\n")
+    base = commit(repository, "shard base")
+    write(
+        repository,
+        PLAN,
+        """# Fix shard
+
+Status: Complete
+
+## Repository context
+
+Same cause: wrong value (`tests/test_b.py::test_v`)
+
+## Acceptance + steps
+
+- [x] Regression: fails before fix; `app.py` → `tests/test_b.py::test_v`
+""",
+    )
+    commit(repository, "plan shard")
+    write(
+        repository,
+        "tests/test_b.py",
+        "import dart_coverage\n\n"
+        "def test_b() -> None:\n    assert bool(dart_coverage)\n\n"
+        "def test_v() -> None:\n    assert True\n",
+    )
+    commit(repository, "add reg test b")
+    write(repository, "app.py", "def v() -> int:\n    return 2\n")
+    pre = commit(repository, "fix app")
+    del pre
+    py_gate1 = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["pytest"],
+            "shards": 2,
+            "part": "1",
+        },
+    )
+    py_gate2 = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["pytest"],
+            "shards": 2,
+            "part": "2",
+        },
+    )
+    g1 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate1]})
+    g2 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate2]})
+    assert shards.shard_needs_dart(repository, g1, py_gate1, [g1]) is True
+    assert (
+        regression_red.regression_red_problems(
+            repository, base, [g2], shard="2", ran={"./tests@shard": False}
+        )
+        == []
+    )
+    shard1 = regression_red.regression_red_problems(
+        repository, base, [g1], shard="1", ran={"./tests@shard": False}
+    )
+    assert len(shard1) == 1 and "passes on the code before the fix" in shard1[0]
+
+
+def test_round4_python_shell_env_addopts_uv_flags_and_custom_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import regression_commands
+
+    root, work = tmp_path / "root", tmp_path / "work"
+    for folder in (root, work):
+        (folder / "sub/tests").mkdir(parents=True)
+        (folder / "packages/sib/src").mkdir(parents=True)
+    (work / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\naddopts = "-p pytester --cov=app --cov-fail-under=100"\n'
+    )
+    custom_venv = tmp_path / "custom-venv"
+    site = custom_venv / "lib/python3.12/site-packages"
+    site.mkdir(parents=True)
+    (site / "sib.pth").write_text(f"{(root / 'packages/sib/src').resolve()}\n")
+    py_group = cast(Group, {"path": ".", "language": "python", "checks": []})
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-p pytester --cov=app")
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(custom_venv))
+
+    env_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["sh", "-c", "APP_ENV=test uv --quiet run pytest tests/"],
+        },
+    )
+    built = regression_commands.build_run(
+        root, work, py_group, env_gate, "tests/test_a.py", "test_x", "test_x"
+    )
+    assert built is not None
+    cmd, env, cwd = built
+    assert cwd == work
+    assert not any(tok.startswith("APP_ENV=") for tok in cmd)
+    assert env["APP_ENV"] == "test"
+    assert "--no-sync" in cmd and cmd[cmd.index("run") + 1] == "--no-sync"
+    assert str((work / "packages/sib/src").resolve()) in env["PYTHONPATH"]
+    addopts_val = cmd[cmd.index("-o") + 1]
+    assert "-p pytester" in addopts_val and "--cov" not in addopts_val
+    assert "-p pytester" in env.get("PYTEST_ADDOPTS", "")
+    assert "--cov" not in env.get("PYTEST_ADDOPTS", "")
+
+    export_cd_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                "export APP_ENV=staging; cd sub && pytest tests/",
+            ],
+        },
+    )
+    built_cd = regression_commands.build_run(
+        root, work, py_group, export_cd_gate, "sub/tests/test_a.py", "test_x", "test_x"
+    )
+    assert built_cd is not None
+    cmd_cd, env_cd, cwd_cd = built_cd
+    assert env_cd["APP_ENV"] == "staging"
+    assert cwd_cd == work / "sub"
+    assert cmd_cd[-1] == "tests/test_a.py::test_x"
+
+
+def test_round4_swift_dart_submodules_and_xcode_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+
+    import regression_commands
+    import ship_actions
+
+    assert regression_red._is_test_input("Tests/CartTests/Fixture.swift") is True
+
+    root, work = tmp_path / "root", tmp_path / "work"
+    (work / "Tests").mkdir(parents=True)
+    (work / "Tests/TaxTests.swift").write_text(
+        "class TaxTests {\n    func testTax() {}\n}\n"
+    )
+    (work / "App.xcodeproj").mkdir(parents=True)
+    (work / "App.xcodeproj/project.pbxproj").write_text(
+        "/* Begin PBXBuildFile section */\n"
+        "\t\tBF01 /* TaxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FR01 /* TaxTests.swift */; };\n"
+        "/* End PBXBuildFile section */\n"
+        "/* Begin PBXFileReference section */\n"
+        "\t\tFR01 /* TaxTests.swift */ = {isa = PBXFileReference; path = Tests/TaxTests.swift; };\n"
+        "/* End PBXFileReference section */\n"
+        "/* Begin PBXNativeTarget section */\n"
+        '\t\tNT01 /* CartTests */ = {isa = PBXNativeTarget; buildPhases = (BP01 /* Sources */,); name = CartTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+        "/* End PBXNativeTarget section */\n"
+        "/* Begin PBXSourcesBuildPhase section */\n"
+        "\t\tBP01 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (BF01 /* TaxTests.swift in Sources */,); };\n"
+        "/* End PBXSourcesBuildPhase section */\n"
+    )
+    swift_group = cast(Group, {"path": ".", "language": "swift", "checks": []})
+    bash_xcode = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["bash", "-c", "xcodebuild test -scheme App"],
+        },
+    )
+    xc_built = regression_commands.build_run(
+        root,
+        work,
+        swift_group,
+        bash_xcode,
+        "Tests/TaxTests.swift",
+        "testTax",
+        "testTax",
+    )
+    assert xc_built is not None
+    assert "-only-testing:CartTests/TaxTests/testTax" in xc_built[0][2]
+
+    spm_gate = cast(
+        Gate, {"name": "tests", "role": "tests", "command": ["swift", "test"]}
+    )
+    spm_built = regression_commands.build_run(
+        root, work, swift_group, spm_gate, "Tests/TaxTests.swift", "testTax", "testTax"
+    )
+    assert spm_built is not None
+    flt = spm_built[0][spm_built[0].index("--filter") + 1]
+    assert re.search(flt, "CartTests.TaxTests/testTax")
+    assert re.search(flt, "TaxTests/testTax()")
+    assert not re.search(flt, "RegionalTaxTests/testTax")
+    assert not re.search(flt, "CartTests.RegionalTaxTests/testTax")
+
+    dart_group = cast(Group, {"path": ".", "language": "dart", "checks": []})
+    flutter_chrome = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["flutter", "test", "--platform", "chrome"],
+        },
+    )
+    fl_built = regression_commands.build_run(
+        root, work, dart_group, flutter_chrome, "test/a_test.dart", "tax", "tax"
+    )
+    assert (
+        fl_built is not None and "--platform" in fl_built[0] and "chrome" in fl_built[0]
+    )
+
+    dart_target = regression_red.Target(
+        "test/a_test.dart",
+        "loading spinner is visible",
+        "loading spinner is visible",
+        frozenset(),
+        "deadbeef1234",
+        dart_group,
+        flutter_chrome,
+    )
+    visible_loading = (
+        '{"type":"testStart","test":{"id":3,"name":"loading spinner is visible","groupIDs":[2],"line":12}}\n'
+        '{"type":"testDone","testID":3,"result":"failure","hidden":false,"skipped":false}\n'
+    )
+    assert (
+        regression_red._judge_outcome("dart", 1, visible_loading, dart_target) is None
+    )
+
+    unbuildable = regression_red.Target(
+        "tests/test_a.py",
+        "test_x",
+        "test_x",
+        frozenset(),
+        "deadbeef1234",
+        cast(Group, {"path": ".", "language": "python", "checks": []}),
+        cast(Gate, {"name": "tests", "role": "tests", "command": ["echo", "nope"]}),
+    )
+    assert regression_red._run_one_target(root, work, unbuildable, 30.0) is not None
+
+    # Submodule pre-fix checkout + drop_derived_data cleanup
+    sub_origin = tmp_path / "sub-origin"
+    sub_origin.mkdir()
+    git(sub_origin, "init", "-b", "main")
+    git(sub_origin, "config", "user.email", "t@example.com")
+    git(sub_origin, "config", "user.name", "t")
+    write(sub_origin, "mod.py", "VAL = 1\n")
+    commit(sub_origin, "sub v1")
+
+    main_repo = tmp_path / "main-repo"
+    main_repo.mkdir()
+    git(main_repo, "init", "-b", "main")
+    git(main_repo, "config", "user.email", "t@example.com")
+    git(main_repo, "config", "user.name", "t")
+    git(
+        main_repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(sub_origin),
+        "vendor_lib",
+    )
+    write(main_repo, "tests/test_sub.py", "def test_ok() -> None:\n    assert True\n")
+    sub_base = commit(main_repo, "add submodule")
+    write(
+        main_repo,
+        "tests/test_sub.py",
+        "import sys; sys.path.insert(0, 'vendor_lib')\n"
+        "import mod\n\n"
+        "def test_sub_val() -> None:\n    assert mod.VAL == 2\n",
+    )
+    pre_sha = commit(main_repo, "add red test")
+    write(sub_origin, "mod.py", "VAL = 2\n")
+    commit(sub_origin, "sub v2")
+    git(main_repo / "vendor_lib", "pull", "-q", "origin", "main")
+    git(main_repo, "add", "vendor_lib")
+    commit(main_repo, "bump submodule fix")
+    del sub_base
+    dropped: list[Path] = []
+    monkeypatch.setattr(ship_actions, "drop_derived_data", dropped.append)
+    py_sub_group = cast(Group, {"path": ".", "language": "python", "checks": []})
+    py_sub_gate = cast(Gate, {"name": "tests", "role": "tests", "command": ["pytest"]})
+    sub_item = regression_red.Target(
+        "tests/test_sub.py",
+        "test_sub_val",
+        "test_sub_val",
+        frozenset({"vendor_lib"}),
+        pre_sha,
+        py_sub_group,
+        py_sub_gate,
+    )
+    assert regression_red._run_group(main_repo, pre_sha, [sub_item], 60.0) == []
+    assert len(dropped) == 1
