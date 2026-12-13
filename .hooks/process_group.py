@@ -407,7 +407,7 @@ PROJECT_FLAGS = frozenset({"--project", "--directory", "--cwd", "-C"})
 NO_NESTED_DART_ROLES = frozenset({"format", "lockfiles", "duplicates"})
 
 
-def _shared_project_path(hit_gate: "Gate") -> PurePosixPath | None:
+def _shared_project_path(hit_gate: "Gate") -> PurePosixPath:
     args = hit_gate["command"][1:]
     for index, arg in enumerate(args):
         flag, eq, value = arg.partition("=")
@@ -416,14 +416,14 @@ def _shared_project_path(hit_gate: "Gate") -> PurePosixPath | None:
                 return PurePosixPath(value)
             if not eq and index + 1 < len(args) and args[index + 1]:
                 return PurePosixPath(args[index + 1])
-    return None
+    return PurePosixPath(".")
 
 
 def _shared_prereq(
     gate: "Gate",
     group: "Group",
     shared_tool: str,
-    target_path: PurePosixPath | None,
+    target_path: PurePosixPath,
 ) -> bool:
     if (
         _is_shared(group)
@@ -432,8 +432,6 @@ def _shared_prereq(
         or Path(gate["command"][0]).name != shared_tool
     ):
         return False
-    if target_path is None:
-        return True
     here = PurePosixPath(group["path"])
     return here == target_path or here in target_path.parents
 
@@ -494,7 +492,7 @@ def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
     shared_tool = Path(hit_gate["command"][0]).name if is_shared else ""
     if shared_tool in {"sh", "bash"}:
         shared_tool = ""
-    target_path = _shared_project_path(hit_gate) if is_shared else None
+    target_path = _shared_project_path(hit_gate) if is_shared else PurePosixPath(".")
     result: list[Group] = []
     for index, group in enumerate(groups):
         if index == hit_index:

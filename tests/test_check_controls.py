@@ -76,17 +76,13 @@ def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
     assert "ready for ship" in out
 
     (tmp_path / "pkg/source.py").write_text("value = 2\n")
-    assert runner.check(base=head, verify_plan=False, full=False) == 0
-    assert "ran-pkg" not in capsys.readouterr().out
-
-    assert runner.check(base=head, verify_plan=False, full=True) == 0
-    assert "ran-pkg" in capsys.readouterr().out
-
-    monkeypatch.setattr(update, "check_scaffold_update", _always_true)
-    assert runner.check(base=head, verify_plan=False, full=False) == 0
-    assert "ran-pkg" not in capsys.readouterr().out
-    assert runner.check(base=head, verify_plan=False, full=True) == 0
-    assert "ran-pkg" in capsys.readouterr().out
+    for scaffold in (False, True):
+        if scaffold:
+            monkeypatch.setattr(update, "check_scaffold_update", _always_true)
+        assert runner.check(base=head, verify_plan=False, full=False) == 0
+        assert "ran-pkg" not in capsys.readouterr().out
+        assert runner.check(base=head, verify_plan=False, full=True) == 0
+        assert "ran-pkg" in capsys.readouterr().out
 
     monkeypatch.setattr(runner, "judged_update", _always_true)
     audited: list[str | None] = []
@@ -478,7 +474,7 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
     assert [
         (g["path"], [c["name"] for c in g["checks"]])
         for g in process_group.select_gate(ws_groups, "sphinx")
-    ] == [(".", ["sync"]), ("packages/api", ["api-sync"]), (".", ["sphinx"])]
+    ] == [(".", ["sync"]), (".", ["sphinx"])]
 
     configure(
         tmp_path,
