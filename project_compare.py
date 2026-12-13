@@ -1,6 +1,7 @@
 """`project_compare.py`: resumable offline comparison of two Hard Eng revisions across sealed project copies."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -92,16 +93,13 @@ INSTALL_SCRIPT = (
 SITECUSTOMIZE_SCRIPT = """import importlib.abc, importlib.machinery, os, subprocess, sys
 from pathlib import Path
 
-_MIRROR = os.environ.get("HE_COMPARE_MIRROR", "")
-_ORIGIN_URL = os.environ.get("HE_COMPARE_ORIGIN_URL", "")
+_MIRROR, _ORIGIN_URL = os.environ.get("HE_COMPARE_MIRROR", ""), os.environ.get("HE_COMPARE_ORIGIN_URL", "")
 _STRIP_GIT = set("GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_SUPER_PREFIX GIT_SHALLOW_FILE GIT_NAMESPACE".split())
 
-
-def _git(cwd: Path | None, env: dict[str, str], *args: str, check: bool = True, timeout: int = 120):
+def _git(cwd, env, *args, check=True, timeout=120):
     return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=check, timeout=timeout)
 
-
-def _populate_submodules(tree: Path, donor: Path, env: dict[str, str]) -> None:
+def _populate_submodules(tree, donor, env):
     if not (tree / ".gitmodules").is_file():
         return
     declared = _git(tree, env, "config", "-f", ".gitmodules", "-z", "--get-regexp", r"^submodule\\..*\\.path$", check=False)
@@ -120,9 +118,8 @@ def _populate_submodules(tree: Path, donor: Path, env: dict[str, str]) -> None:
         _git(tree, env, "config", f"submodule.{name}.url", Path(git_dir.stdout.strip()).as_uri())
         _git(tree, env, "-c", "protocol.file.allow=always", "submodule", "update", "--quiet", "--init", "--depth=1", "--", sub_path)
 
-
-def _make_fetch(module: object, mirror: Path):
-    def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, Path]:
+def _make_fetch(module, mirror):
+    def fetch_sources(temporary, revision, previous):
         source, old = temporary / "source", temporary / "previous"
         env = {k: v for k, v in os.environ.items() if k not in _STRIP_GIT}
         _git(None, env, "clone", "--quiet", "--shared", "--no-checkout", str(mirror), str(source))
@@ -136,7 +133,6 @@ def _make_fetch(module: object, mirror: Path):
         return source, old
     return fetch_sources
 
-
 class _Patch(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path, target=None):
         if name not in ("update", "forge"):
@@ -145,7 +141,6 @@ class _Patch(importlib.abc.MetaPathFinder):
         if spec is None or spec.loader is None:
             return spec
         original_exec = spec.loader.exec_module
-
         def exec_module(module):
             original_exec(module)
             if name == "update" and _MIRROR:
@@ -160,7 +155,6 @@ class _Patch(importlib.abc.MetaPathFinder):
         spec.loader.exec_module = exec_module
         return spec
 
-
 sys.meta_path.insert(0, _Patch())
 """
 
@@ -171,6 +165,7 @@ class MissingRevisionError(ValueError):
 
 class ProjectEntry(NamedTuple):
     tag: str
+    key: str
     path: Path
     base_branch: str
 
@@ -217,14 +212,19 @@ ProjectResult = TypedDict(
 
 
 def clean_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARS}
-    for name in ("NO_PROXY", "no_proxy"):
-        env.pop(name, None)
-    for name in PROXIES:
-        env[name] = DEAD_PORT
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["GIT_SSH_COMMAND"] = "false"
-    env["GIT_ALLOW_PROTOCOL"] = "file"
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in GIT_LOCATION_VARS and k not in {"NO_PROXY", "no_proxy"}
+    }
+    env.update(dict.fromkeys(PROXIES, DEAD_PORT))
+    env.update(
+        {
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_SSH_COMMAND": "false",
+            "GIT_ALLOW_PROTOCOL": "file",
+        }
+    )
     if extra:
         env.update(extra)
     return env
@@ -316,13 +316,10 @@ def load_projects(list_path: Path) -> list[ProjectEntry]:
             raise ValueError(
                 f"{list_path}:{line_no}: expected '<local path>\\t<base branch>'"
             )
-        entries.append(
-            ProjectEntry(
-                f"p{line_no}",
-                Path(parts[0].strip()).expanduser().resolve(),
-                parts[1].strip(),
-            )
-        )
+        resolved_path = Path(parts[0].strip()).expanduser().resolve()
+        branch = parts[1].strip()
+        key = hashlib.sha256(f"{resolved_path}\t{branch}".encode()).hexdigest()[:12]
+        entries.append(ProjectEntry(f"p{line_no}", key, resolved_path, branch))
     if not entries:
         raise ValueError(f"project list is empty: {list_path}")
     return entries
@@ -462,22 +459,28 @@ def write_stubs(stubs_dir: Path) -> None:
         stub.chmod(0o755)
 
 
-def host_tools_dir() -> str:
-    if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
-        return custom
-    return str(
-        Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "hard-eng-tools"
-    )
+def host_tool_env() -> dict[str, str]:
+    root = os.environ.get("RUNNER_TEMP") or os.environ.get("TMPDIR")
+    shared = Path(root or tempfile.gettempdir()) / "hard-eng-tools"
+    storage = shared if "RUNNER_TEMP" in os.environ else shared / "shared"
+    defaults = {
+        "HARD_ENG_TOOLS_DIR": str(storage),
+        "MISE_DATA_DIR": str(storage / "mise/data"),
+        "MISE_CACHE_DIR": str(storage / "mise/cache"),
+        "MISE_STATE_DIR": str(storage / "mise/state"),
+        "BUN_INSTALL_CACHE_DIR": str(shared / "bun/cache"),
+    }
+    return {k: os.environ.get(k) or v for k, v in defaults.items()}
 
 
 def sealed_env(
     scratch: Path, source: Path, *, origin_url: str = "", uv_env: Path | None = None
 ) -> dict[str, str]:
-    tools_dir = host_tools_dir()
+    tool_env = host_tool_env()
     env = clean_git_env()
     for name in STRIPPED_ENV:
         env.pop(name, None)
-    env["HARD_ENG_TOOLS_DIR"] = tools_dir
+    env.update(tool_env)
     env["PATH"] = f"{scratch / 'stubs'}{os.pathsep}{env.get('PATH', '')}"
     env["TMPDIR"] = str(scratch / "tmp")
     env["AGENT_BROWSER_SOCKET_DIR"] = str(scratch / "ab")
@@ -533,37 +536,52 @@ def resolve_project_target(entry: ProjectEntry) -> ProjectTarget:
     )
 
 
+def donor_submodule_dir(
+    donor: Path, name: str, sub_path: str, git_env: dict[str, str]
+) -> Path | None:
+    donor_sub = donor / sub_path
+    if (donor_sub / ".git").exists():
+        found = run_git(donor_sub, "rev-parse", "--absolute-git-dir", env=git_env)
+        if found.returncode == 0 and found.stdout.strip():
+            return Path(found.stdout.strip())
+    common = run_git(
+        donor, "rev-parse", "--path-format=absolute", "--git-common-dir", env=git_env
+    )
+    if common.returncode == 0 and common.stdout.strip():
+        module_dir = Path(common.stdout.strip()) / "modules" / name
+        if (module_dir / "HEAD").is_file():
+            return module_dir
+    return None
+
+
 def populate_local_submodules(tree: Path, donor: Path, git_env: dict[str, str]) -> None:
     if not (tree / ".gitmodules").is_file():
         return
-    listed = run_git(
-        tree,
+    args = (
         "config",
         "-f",
         ".gitmodules",
         "-z",
         "--get-regexp",
         r"^submodule\..*\.path$",
-        env=git_env,
     )
+    listed = run_git(tree, *args, env=git_env)
     if listed.returncode != 0:
         return
     run_git(tree, "submodule", "init", env=git_env)
     for item in filter(None, listed.stdout.split("\0")):
         key, _, sub_path = item.partition("\n")
-        donor_sub = donor / sub_path
-        if not (donor_sub / ".git").exists():
-            continue
-        git_dir = run_git(donor_sub, "rev-parse", "--absolute-git-dir", env=git_env)
-        if git_dir.returncode != 0 or not git_dir.stdout.strip():
-            continue
         name = key.removeprefix("submodule.").removesuffix(".path")
-        uri = Path(git_dir.stdout.strip()).as_uri()
-        git_output(tree, "config", f"submodule.{name}.url", uri, env=git_env)
+        git_dir = donor_submodule_dir(donor, name, sub_path, git_env)
+        if git_dir is None:
+            continue
+        git_output(
+            tree, "config", f"submodule.{name}.url", git_dir.as_uri(), env=git_env
+        )
         sub_cmd = ("-c", "protocol.file.allow=always", "submodule", "update", "--quiet")
         git_output(tree, *sub_cmd, "--init", "--depth=1", "--", sub_path, env=git_env)
         if (tree / sub_path / ".gitmodules").is_file():
-            populate_local_submodules(tree / sub_path, donor_sub, git_env)
+            populate_local_submodules(tree / sub_path, donor / sub_path, git_env)
 
 
 def prepare_sealed_copy(
@@ -660,18 +678,8 @@ def rewrite_source_revision(
             return
         git_output(copy_dir, "commit", "-q", "--amend", "--no-edit", env=git_env)
     else:
-        git_output(
-            copy_dir,
-            "commit",
-            "-q",
-            "-m",
-            f"Update Hard Eng to {full_sha}",
-            env=git_env,
-        )
-
-
-def normalize_line(line: str) -> str:
-    return SHA.sub("SHA", TIME.sub("T", line.rstrip()))
+        msg = f"Update Hard Eng to {full_sha}"
+        git_output(copy_dir, "commit", "-q", "-m", msg, env=git_env)
 
 
 def parse_check_output(
@@ -691,18 +699,17 @@ def parse_check_output(
         gates[f"{match[2]}@{match[3]}"] = match[1]
     for match in GATE_ERROR.finditer(text):
         gates[f"{match[1]}@{match[2]}"] = "FAIL"
-        diagnostics.add(normalize_line(match[0]))
-    for match in GATE_DEBT_PASS.finditer(text):
-        gates[f"{match[1]}@{match[2]}"] = "PASS"
-    for match in GATE_DEBT_FAIL.finditer(text):
-        gates[f"{match[1]}@{match[2]}"] = "FAIL"
+        diagnostics.add(SHA.sub("SHA", TIME.sub("T", match[0].rstrip())))
+    for pattern, status in ((GATE_DEBT_PASS, "PASS"), (GATE_DEBT_FAIL, "FAIL")):
+        for match in pattern.finditer(text):
+            gates[f"{match[1]}@{match[2]}"] = status
     for line in text.splitlines():
         if (
             line.startswith(SAID_PREFIXES)
             or GATE_DEBT_FAIL.match(line)
             or GATE_DEBT_PASS.match(line)
         ):
-            diagnostics.add(normalize_line(line))
+            diagnostics.add(SHA.sub("SHA", TIME.sub("T", line.rstrip())))
     return gates, sorted(diagnostics)
 
 
@@ -838,9 +845,11 @@ def compare_project(
 
 
 def result_file(
-    out: Path, tag: str, base_tree: str, head_tree: str, project_head: str
+    out: Path, project_key: str, base_tree: str, head_tree: str, project_head: str
 ) -> Path:
-    return out / "results" / tag / f"{base_tree}-{head_tree}-{project_head}.json"
+    return (
+        out / "results" / project_key / f"{base_tree}-{head_tree}-{project_head}.json"
+    )
 
 
 def load_complete_result(
@@ -933,7 +942,7 @@ def main(
 
     paths = [
         result_file(
-            out, t.entry.tag, base_tree.tree_hash, head_tree.tree_hash, t.project_head
+            out, t.entry.key, base_tree.tree_hash, head_tree.tree_hash, t.project_head
         )
         for t in targets
     ]
