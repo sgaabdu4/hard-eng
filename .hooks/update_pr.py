@@ -116,10 +116,48 @@ def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     return judged_runs(entries)
 
 
+def _pure_commits(root: Path, tip: str, head: str) -> list[tuple[str, str, list[str]]]:
+    listed = branch_commits(root, tip, head)
+    return [] if project_commits(listed) else listed
+
+
+def base_blocked_detail(root: Path, task: str) -> tuple[str, str, str] | None:
+    """The update PR or MR, its base, and the reason ('base', 'upgrade', or 'first_debt') when a repair targeting `base` may ship ahead of a failing verified update."""
+    from forge import detect_forge
+    from update_gates import github_blocked_pr, judge_base_blocked
+
+    is_gitlab = detect_forge(root) == "gitlab"
+    try:
+        base = update_base(root)
+        if is_gitlab:
+            from gitlab_tools import gitlab_blocked_mr
+
+            found = gitlab_blocked_mr(root, task, base, UPDATE_BRANCH)
+        else:
+            found = github_blocked_pr(root, task, base, open_pull(root), gh)
+        if found is None:
+            return None
+        url, head_sha, item = found
+        reason = judge_base_blocked(
+            root,
+            base,
+            is_gitlab,
+            head_sha,
+            item,
+            list_commits=_pure_commits,
+            record_subject=RECORD_SUBJECT,
+            policy_loader=load_policy,
+            entries_for_github=rollup_entries,
+            failed_states=FAILED - {"CANCELLED"},
+            skipped_states=SKIPPED,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return (url, base, reason) if reason is not None else None
+
+
 def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
     """The update PR or MR and its base when a repair targeting the update base may ship ahead of a failing verified update."""
-    from update_notices import base_blocked_detail
-
     found = base_blocked_detail(root, task)
     return found[:2] if found is not None else None
 
@@ -377,35 +415,6 @@ def refusal(commits: list[tuple[str, str]]) -> str:
     )
 
 
-def revision_follows(revision: str, reference: str) -> bool:
-    """Whether upstream's history puts revision after reference."""
-    import tempfile
-
-    from update import REPOSITORY
-
-    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
-        subprocess.run(
-            [
-                "git",
-                "clone",
-                "--quiet",
-                "--bare",
-                "--filter=blob:none",
-                REPOSITORY,
-                temporary,
-            ],
-            check=True,
-            timeout=120,
-        )
-        ordered = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", reference, revision],
-            cwd=temporary,
-            check=False,
-            timeout=30,
-        )
-    return revision != reference and ordered.returncode == 0
-
-
 def generated(subject: str, files: list[str]) -> bool:
     """A commit that the update writes: the one that moves the release marker, or the repair."""
     return SOURCE_FILE in files or subject == REPAIR_SUBJECT
@@ -614,13 +623,16 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
         return None
     theirs = revision_at(root, remote)
     ours = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
-    if theirs and ours and revision_follows(theirs, ours):
-        print(
-            f"origin/{UPDATE_BRANCH} holds a newer Hard Eng update than this branch, so it was "
-            f"not replaced. Run `{UPDATE_COMMAND}` after `git fetch origin {UPDATE_BRANCH}` "
-            "to rebuild this branch from the newer release."
-        )
-        return None
+    if theirs and ours:
+        from release_history import revision_follows
+
+        if revision_follows(theirs, ours):
+            print(
+                f"origin/{UPDATE_BRANCH} holds a newer Hard Eng update than this branch, so it was "
+                f"not replaced. Run `{UPDATE_COMMAND}` after `git fetch origin {UPDATE_BRANCH}` "
+                "to rebuild this branch from the newer release."
+            )
+            return None
     return tip[0]
 
 
@@ -829,16 +841,23 @@ def publish(root: Path, merge: bool = True) -> int:
     tip = fetch_base(root, base)
     current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
     listed: list[tuple[str, str, list[str]]] | None = None
+    stale_repair = (
+        revision == current
+        and not merged_update(root, tip)
+        and not unfinished_update(root, tip)
+        and not holds(root, tip, UPDATE_REF)
+    )
     if (
         revision is None
         or (revision == current and merged_update(root, tip))
+        or stale_repair
         or (
             revision != current
             and not unfinished_update(root, tip)
             and (listed := current_commits(root, tip)) is None
         )
     ):
-        outcome = locked_update(root)
+        outcome = locked_update(root, repair=stale_repair)
         print(outcome)
         if outcome.startswith("Hard Eng update failed"):
             return 1

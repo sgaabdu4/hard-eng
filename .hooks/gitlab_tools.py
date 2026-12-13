@@ -81,9 +81,9 @@ def _latest_jobs_by_name(
     return by_name
 
 
-def _mr_pipeline_jobs(
+def _mr_newest_pipeline_jobs(
     root: Path, host: str, project: str, iid: int, head: str
-) -> list[dict[str, JsonValue]] | None:
+) -> tuple[dict[str, JsonValue], list[dict[str, JsonValue]]] | None:
     from gitlab_ship import matching_mr_pipelines
 
     matched, _ = matching_mr_pipelines(root, host, project, iid, head)
@@ -91,23 +91,40 @@ def _mr_pipeline_jobs(
         return None
     newest = max(matched, key=_numeric_id)
     enc = project_api_path(project)
-    return glab_api_items(
+    jobs = glab_api_items(
         root,
         f"projects/{enc}/pipelines/{newest['id']}/jobs?include_retried=true",
         "MR pipeline jobs",
         hostname=host,
     )
+    return newest, jobs
 
 
-def _gitlab_mr_jobs(
+def _mr_pipeline_jobs(
+    root: Path, host: str, project: str, iid: int, head: str
+) -> list[dict[str, JsonValue]] | None:
+    found = _mr_newest_pipeline_jobs(root, host, project, iid, head)
+    return found[1] if found is not None else None
+
+
+def _mr_head_target(
     root: Path, mr: dict[str, JsonValue]
-) -> dict[str, dict[str, JsonValue]] | None:
+) -> tuple[str, str, int, str] | None:
     host, project = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
     iid = mr.get("iid")
     head = str(mr.get("sha") or "").lower()
     if not isinstance(iid, int) or isinstance(iid, bool) or not head:
         return None
-    jobs = _mr_pipeline_jobs(root, host, project, iid, head)
+    return host, project, iid, head
+
+
+def _gitlab_mr_jobs(
+    root: Path, mr: dict[str, JsonValue]
+) -> dict[str, dict[str, JsonValue]] | None:
+    target = _mr_head_target(root, mr)
+    if target is None:
+        return None
+    jobs = _mr_pipeline_jobs(root, *target)
     return _latest_jobs_by_name(jobs) if jobs is not None else None
 
 
@@ -144,40 +161,69 @@ def gitlab_mr_check_state(
     return "pending" if pending else "passing"
 
 
+def _sharded_hard_eng_failed(by_name: dict[str, dict[str, JsonValue]]) -> bool:
+    prereqs = [
+        job
+        for name, job in by_name.items()
+        if name in {"hard-eng-checks", "hard-eng-tests"}
+        or name.startswith("hard-eng-tests ")
+    ]
+    if not prereqs:
+        return False
+    if any(
+        job.get("allow_failure") is True
+        or job.get("status") in GITLAB_SKIPPED | {"canceled"}
+        for job in prereqs
+    ):
+        return False
+    return any(job.get("status") == "failed" for job in prereqs)
+
+
 def gitlab_mr_failed_jobs(
     root: Path,
     mr: dict[str, JsonValue],
     required: list[str] | None = None,
 ) -> set[str] | None:
-    """Failed (not canceled) job names on the MR's newest head pipeline; None when passing, pending, or any required job is skipped or allow_failure."""
-    by_name = _gitlab_mr_jobs(root, mr)
-    if by_name is None:
+    """Failed (not canceled) job names on the MR's newest non-canceled head pipeline; None when passing, pending, or any required job is missing, canceled, skipped, or allow_failure (excusing the sharded `hard-eng` aggregate only when a shard prerequisite failed)."""
+    target = _mr_head_target(root, mr)
+    if target is None:
         return None
+    found = _mr_newest_pipeline_jobs(root, *target)
+    if found is None:
+        return None
+    newest, jobs = found
+    if newest.get("status") == "canceled":
+        return None
+    by_name = _latest_jobs_by_name(jobs)
     req_set = set(required or [])
-    if req_set and any(
-        job.get("status") in GITLAB_SKIPPED or job.get("allow_failure") is True
-        for name in req_set
-        if (job := by_name.get(name)) is not None
-    ):
+    if req_set and not req_set <= set(by_name):
         return None
+    sharded_failed = _sharded_hard_eng_failed(by_name)
+    for name in req_set:
+        job = by_name[name]
+        status = job.get("status")
+        if job.get("allow_failure") is True or status == "canceled":
+            return None
+        if status in GITLAB_SKIPPED and not (
+            name == "hard-eng" and status == "skipped" and sharded_failed
+        ):
+            return None
     failed = {
         name
         for name, job in by_name.items()
-        if job.get("status") == "failed"
-        and (job.get("allow_failure") is not True or name in req_set)
+        if job.get("status") == "failed" and job.get("allow_failure") is not True
     }
     return failed or None
 
 
 def gitlab_base_failed_jobs(root: Path, base: str, tip: str) -> set[str]:
-    """Failed (not canceled) job names on the newest non-canceled pipeline for `tip` on `base`."""
+    """Failed (not canceled) job names on the newest non-canceled push pipeline for `tip` on `base`."""
+    from gitlab_ship import _pipelines_for_revision
+
     host, project = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
     enc = project_api_path(project)
-    pipelines = glab_api_items(
-        root,
-        f"projects/{enc}/pipelines?sha={tip}&ref={quote(base, safe='')}",
-        "base pipelines",
-        hostname=host,
+    pipelines, _ = _pipelines_for_revision(
+        root, host, project, tip, push_only=True, branch=base
     )
     candidates = [
         pipeline
@@ -198,6 +244,48 @@ def gitlab_base_failed_jobs(root: Path, base: str, tip: str) -> set[str]:
         for name, job in _latest_jobs_by_name(jobs).items()
         if job.get("status") == "failed" and job.get("allow_failure") is not True
     }
+
+
+def gitlab_blocked_mr(
+    root: Path, task: str, base: str, update_branch: str
+) -> tuple[str, object, dict[str, JsonValue]] | None:
+    """Open same-project update MR targeting `base` when `task` is a distinct same-project MR targeting `base`."""
+    from forge import gitlab_mr, pr_address
+
+    parsed = parse_gitlab_mr_url(pr_address(root, task))
+    if parsed is None:
+        return None
+    host, project, task_iid = parsed
+    origin_host, origin_project = gitlab_origin(
+        git(root, "remote", "get-url", "origin").strip()
+    )
+    if origin_host != host or origin_project != project.lower():
+        return None
+    mr = gitlab_open_mr(root, update_branch, base)
+    if mr is None or mr.get("target_branch") != base:
+        return None
+    if (
+        not isinstance(mr.get("source_project_id"), int)
+        or isinstance(mr.get("source_project_id"), bool)
+        or mr.get("source_project_id") != mr.get("target_project_id")
+        or mr.get("source_branch") != update_branch
+        or mr.get("iid") == task_iid
+    ):
+        return None
+    url = mr.get("web_url")
+    if not isinstance(url, str) or not url:
+        return None
+    task_mr = gitlab_mr(root, host, project, task_iid)
+    if (
+        not isinstance(task_mr, dict)
+        or task_mr.get("target_branch") != base
+        or not isinstance(task_mr.get("source_project_id"), int)
+        or isinstance(task_mr.get("source_project_id"), bool)
+        or task_mr.get("source_project_id") != task_mr.get("target_project_id")
+        or task_mr.get("source_branch") == update_branch
+    ):
+        return None
+    return url, mr.get("sha"), mr
 
 
 def gitlab_create_or_update_mr(
