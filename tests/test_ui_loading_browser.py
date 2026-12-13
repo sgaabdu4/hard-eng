@@ -522,7 +522,10 @@ def test_state_opens_leave_the_held_and_loaded_pages_alone(
     } == missed
 
 
-def test_a_state_page_that_moves_while_it_is_measured_is_not_reached() -> None:
+@pytest.mark.parametrize("stops", [False, True], ids=["after", "during"])
+def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
+    stops: bool,
+) -> None:
     from ui_load_frames import MODE, PAGE_TEXT, state_pages
 
     plots, sign_in = "http://127.0.0.1/plots.html", "http://localhost/signin.html"
@@ -543,6 +546,8 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached() -> None:
 
     def measure() -> list[dict[str, object]]:
         moved[0] = True
+        if stops:
+            raise ValueError("eval failed: the page navigated during the script")
         return [{"rule": "text-size", "at": "Use your garden account"}]
 
     places = {390: (Path("plots-390.json"), plots, "Rows arrive soon")}
