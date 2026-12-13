@@ -227,3 +227,18 @@ def test_a_hotfix_into_the_default_branch_is_still_judged_in_full(
     default_tip(repository, base)
     with pytest.raises(ValueError, match="Hotfix .* more than 200"):
         hotfix_problem(repository, base)
+
+
+def test_a_follow_up_plan_added_later_does_not_end_the_hotfix(
+    repository: Path,
+) -> None:
+    write(repository, FIXED, "x = 0\n")
+    base = commit(repository, "app")
+    write(repository, HOTFIX, hotfix())
+    commit(repository, "hotfix plan")
+    write(repository, FOLLOW, follow_up())
+    commit(repository, "its follow-up plan")
+    write(repository, FIXED, "".join(f"x = {n}\n" for n in range(260)))
+    commit(repository, "the hotfix grows past the cap")
+    with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)
