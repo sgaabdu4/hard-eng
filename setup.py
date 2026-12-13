@@ -654,6 +654,31 @@ def prepare_skill_links(root: Path, unused: set[str]) -> dict[str, str]:
     return links
 
 
+def configure_ignores(root: Path, changes: dict[str, str]) -> None:
+    ignores = (
+        (root / ".gitignore").read_text() if (root / ".gitignore").exists() else ""
+    )
+    ignores = "".join(
+        line
+        for line in ignores.splitlines(keepends=True)
+        if line.strip().strip("/") not in {".codebase-memory", ".context-mode"}
+    )
+    for pattern in (
+        ".git/",
+        "__pycache__/",
+        ".hard-eng/",
+        ".claude/worktrees/",
+        "coverage/",
+        ".coverage",
+        ".coverage.*",
+    ):
+        if pattern not in ignores.splitlines():
+            ignores += (
+                ("" if not ignores or ignores.endswith("\n") else "\n") + pattern + "\n"
+            )
+    changes[".gitignore"] = ignores
+
+
 def retired_config(root: Path) -> GateConfig | None:
     """Regenerate a pre-rebuild families configuration, keeping runnable commands."""
     from gate_config import validate_gate
@@ -714,23 +739,6 @@ def configure_semgrep_ignore(
         )
 
 
-def install_record(root: Path, unused: set[str], changes: dict[str, str]) -> None:
-    from debt import updated_debt
-    from gate_config import SOURCE_FILE, json_file
-
-    revision = None
-    if not subprocess.check_output(
-        ["git", "status", "--porcelain"], cwd=SOURCE, text=True
-    ):
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=SOURCE, text=True
-        ).strip()
-    skills = (SOURCE / ".agents/skills").iterdir()
-    names = sorted(s.name for s in skills if s.is_dir() and s.name not in unused)
-    changes[SOURCE_FILE] = json_file(root, {"revision": revision, "skills": names})
-    updated_debt(root, changes)
-
-
 def plan_install(
     root: Path,
     previous: Path | None = None,
@@ -761,13 +769,13 @@ def plan_install(
     from update import local_settings, old_generation
 
     local_settings(root)
-    from local_edits import configure_ignores, validate_destinations
+    from local_edits import install_record, validate_destinations
 
     retired += old_generation(root, changes) + configure_mcp(
         root, changes, services, files
     )
     configure_ignores(root, changes)
-    install_record(root, unused, changes)
+    install_record(SOURCE, root, unused, changes)
     generated = (
         retired_config(root)
         if (root / "hard-eng.gates.json").exists()

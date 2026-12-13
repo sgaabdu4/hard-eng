@@ -668,7 +668,7 @@ def prepare_update(
         if not note:
             raise
         raise failure_kind(error)(f"{str(error).rstrip('.')}. {note}") from error
-    head, sep, tail = built.partition("\n")
+    head, sep, tail = f"{built}".partition("\n")
     return f"{head} {note}".strip() + sep + tail
 
 
