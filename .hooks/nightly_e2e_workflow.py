@@ -51,9 +51,15 @@ CRON_NAMES: tuple[dict[str, int], ...] = (
 
 PINNED_CHECKOUT_RE = re.compile(r"^actions/checkout@[0-9a-f]{40}\b")
 UNPINNED_CHECKOUT_RE = re.compile(r"actions/checkout@(?!([0-9a-f]{40})\b)")
-CORS_STEP_RE = re.compile(r"\bhard-eng\.py\s+nightly-e2e\s+cors-check\b")
-CLEANUP_STEP_RE = re.compile(r"\bhard-eng\.py\s+e2e-cleanup\b")
-FILE_ISSUES_STEP_RE = re.compile(r"\bhard-eng\.py\s+nightly-e2e\s+file-issues\b")
+CORS_STEP_RE = re.compile(
+    r"(?m)^\s*python3\s+\.hooks/hard-eng\.py\s+nightly-e2e\s+cors-check(?:\s|$)"
+)
+CLEANUP_STEP_RE = re.compile(
+    r"(?m)^\s*python3\s+\.hooks/hard-eng\.py\s+e2e-cleanup(?:\s|$)"
+)
+FILE_ISSUES_STEP_RE = re.compile(
+    r"(?m)^\s*python3\s+\.hooks/hard-eng\.py\s+nightly-e2e\s+file-issues(?:\s|$)"
+)
 FAILURE_PATH_IF_RE = re.compile(
     r"^always\(\)(?:\s*&&\s*(?:!cancelled\(\)|steps\.validate\.outcome\s*==\s*'success'))?$"
 )
@@ -65,7 +71,7 @@ PLAN_CLOSES_RE = re.compile(
     r"(?im)^(?:\s*[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9][0-9]*)\b"
 )
 NEGATED_CLOSE_RE = re.compile(
-    r"(?i)\b(?:not|never|no|without|don['’]t|doesn['’]t|didn['’]t|won['’]t|cannot|can['’]t)\s+$"
+    r"(?i)\b(?:not|never|no|without|don['’]t|doesn['’]t|didn['’]t|won['’]t|cannot|can['’]t)\b[^.;:!?\n,(]*$"
 )
 REVERT_COMMIT_RE = re.compile(r"(?im)^This reverts commit ([0-9a-f]{7,40})\b\.?$")
 SCRUB_PIPE = (
@@ -147,7 +153,7 @@ def render_nightly_workflow(config: NightlyConfig) -> str:
     note = "HE-SEND-LIMIT: command must provision prerequisites and use sandbox/capture or isolated staging provider accounts."
     run = (
         "      - name: Run deterministic nightly E2E suite\n"
-        "        id: suite\n        timeout-minutes: 18\n        env:\n"
+        "        id: suite\n        timeout-minutes: 16\n        env:\n"
         f"          HARD_ENG_NIGHTLY_FINDINGS: {SUITE_REPORT_PATH}\n        run: |\n"
         f"{_scrubbed_run(cmd, note)}"
         "        continue-on-error: true\n"
@@ -219,15 +225,46 @@ def _check_schedule(wf: str, parsed: dict[object, object], want_cron: str) -> li
     return []
 
 
+def _suite_step_matches(step: object, want_cmd: str) -> bool:
+    if (
+        not want_cmd
+        or not isinstance(step, dict)
+        or not isinstance(run := step.get("run"), str)
+    ):
+        return False
+    active = _active_shell(run)
+    if "scrub_text" not in active:
+        return False
+    return any(
+        line.strip().removesuffix('>"$log" 2>&1').strip() == want_cmd
+        for line in active.splitlines()
+    )
+
+
+def _timeout_budget_issues(wf: str, job_to: object, steps: list[object]) -> list[str]:
+    if not _is_pos_int(job_to):
+        return [f"{wf}: nightly-e2e job must set positive integer timeout-minutes"]
+    total = 0
+    for s in steps:
+        if not isinstance(s, dict) or not isinstance(s.get("run"), str):
+            continue
+        if str(s.get("run")).strip() == "exit 1":
+            continue
+        st = s.get("timeout-minutes")
+        if not _is_pos_int(st):
+            return [f"{wf}: workflow step missing integer timeout-minutes"]
+        total += cast(int, st)
+    if total + 2 > cast(int, job_to):
+        return [
+            f"{wf}: sum of step timeouts ({total}m + 2m margin) exceeds job timeout ({job_to}m)"
+        ]
+    return []
+
+
 def _producer_issues(
     wf: str, job: dict[object, object], steps: list[object], config: NightlyConfig
 ) -> list[str]:
     issues: list[str] = []
-    job_to = job.get("timeout-minutes")
-    if not _is_pos_int(job_to):
-        issues.append(
-            f"{wf}: nightly-e2e job must set positive integer timeout-minutes"
-        )
     want_cors, want_cmd = (
         bool(config["cors_error_endpoints"]),
         shlex.join(config["command"]),
@@ -237,32 +274,12 @@ def _producer_issues(
         issues.append(
             f"{wf}: CORS step mismatch with configured cors_error_endpoints; rerun nightly-e2e render-workflow --write"
         )
-    suite_steps = [
-        s
-        for s in steps
-        if isinstance(s, dict)
-        and isinstance(run := s.get("run"), str)
-        and want_cmd
-        and want_cmd in _active_shell(run)
-        and "scrub_text" in _active_shell(run)
-    ]
+    suite_steps = [s for s in steps if _suite_step_matches(s, want_cmd)]
     if bool(want_cmd) != bool(suite_steps):
         issues.append(
             f"{wf}: suite step must run configured command with scrubbed output; rerun nightly-e2e render-workflow --write"
         )
-    prod = [*cors_steps, *suite_steps]
-    if _is_pos_int(job_to):
-        total = 0
-        for s in prod:
-            st = s.get("timeout-minutes") if isinstance(s, dict) else None
-            if not _is_pos_int(st):
-                issues.append(f"{wf}: producer step missing integer timeout-minutes")
-            else:
-                total += cast(int, st)
-        if prod and total >= cast(int, job_to):
-            issues.append(
-                f"{wf}: producer step timeouts ({total}m) must stay below job timeout ({job_to}m) so cleanup can run"
-            )
+    issues.extend(_timeout_budget_issues(wf, job.get("timeout-minutes"), steps))
     return issues
 
 

@@ -963,7 +963,7 @@ def test_repair_first_gate_and_session_surfacing_zero_overhead_when_unconfigured
 
     plan_path.write_text(
         ready_plan(plan_document())
-        + '\nNightly E2E: N/A — user, this session: defer #42, "Defer nightly issue #42 until after launch."\n'
+        + '\nNightly E2E: N/A — user, this session: defer (#42), "Defer nightly issue #42 until after launch."\n'
     )
     assert plans.validate_plans(root, base_sha, "Ready") == "Ready"
 
