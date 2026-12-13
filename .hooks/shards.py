@@ -68,6 +68,9 @@ SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
 RECORD_STEP = "      - name: Restore the record of passed gates\n"
 SAVE_STEP = "      - name: Save the record of passed gates\n"
+SHARE_STEP = "      - name: Share the record of passed gates with the base branch\n"
+NATIVE_CACHE_STEP = "      - name: Cache native check tools\n"
+SEED_STEP = "      - name: Seed mise tool installs on the base branch\n"
 STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
 DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1"
 HEADER = "  hard-eng:\n    name: hard-eng\n"
@@ -856,7 +859,7 @@ def merge_reports(root: Path, group: Group, gate: Gate, command: list[str]) -> N
 
 def without_record(text: str) -> str:
     """A shard job runs no cached gate, so it neither restores nor saves the record of passed gates."""
-    for step in (RECORD_STEP, SAVE_STEP):
+    for step in (RECORD_STEP, SAVE_STEP, SHARE_STEP):
         if (start := text.find(step)) >= 0:
             text = text[:start] + text[step_end(text, start + len(step)) :]
     return text
@@ -883,8 +886,12 @@ def split_job(content: str, numbers: str) -> str | None:
     rest = content[start + len(HEADER) :].rstrip("\n") + "\n"
     checks = CHECK_LINE.sub(lambda match: match[1] + " --shard rest", rest)
     checks = IMPACT_LINE.sub(lambda match: match[1] + " --shard rest", checks)
-    tests = without_record(
-        CHECK_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', rest)
+    from ci_mise_cache import strip_shard_seed
+
+    tests = strip_shard_seed(
+        without_record(
+            CHECK_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', rest)
+        )
     )
     tests = IMPACT_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', tests)
     tests = tests.replace(

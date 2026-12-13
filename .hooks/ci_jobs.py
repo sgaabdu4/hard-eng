@@ -209,6 +209,21 @@ def bootstrap_bun(tools: list[str]) -> str | None:
     return TOOL_VERSIONS["bun"]
 
 
+def _print_impact_tools(
+    root: Path, needed: list[Group], groups: list[Group], is_shard: bool
+) -> list[str]:
+    from ci_setup import impact_tools
+
+    tools = impact_tools(root, needed, groups)
+    print("tools=" + " ".join(tools))
+    if not is_shard:
+        from tool_setup import required_packages
+
+        if native := required_packages(root, needed, include_uv=False):
+            print("native_tools=" + " ".join(native))
+    return tools
+
+
 def impact_outputs(
     root: Path,
     base: str,
@@ -217,35 +232,59 @@ def impact_outputs(
     shard: str | None = None,
 ) -> int:
     """Tell CI the runner, the tools and whether Swift is affected, before tools exist."""
-    from ci_setup import impact_tools, push_base, require_ci_base
+    from ci_mise_cache import mise_store_kept, proven_outputs
+    from ci_setup import push_base, require_ci_base
     from dependency_graph import DOCS_ROLES
     from gate_config import affected_groups, parse_config
+    from gate_times import STORE_VARIABLE
     from project_files import keeping
 
     require_ci_base(base, root)
     base = push_base(root, base) or base
-    done = False
+    done = carried = False
+    kept_store = bool(os.environ.get(STORE_VARIABLE))
+    mise_kept = mise_store_kept()
+    is_shard = str(shard).isdecimal() or bool(os.environ.get("CI_NODE_INDEX"))
+    is_impact = os.environ.get("GITHUB_JOB") == "impact"
     with (
         redirect_stdout(sys.stderr),
         suppress(OSError, subprocess.SubprocessError),
         keeping("references", "listings"),
     ):
         done = proven(base, judge=None)
-        if done and not str(shard).isdecimal():
+        if done and not is_shard:
             from debt import judged_update
 
             done = not judged_update(root, base)
-    from gate_cache import STORE_VARIABLE
+        if done and not kept_store and not is_shard and not is_impact:
+            from ci_usage import carry_proven_cache
 
-    if os.environ.get(STORE_VARIABLE):
+            carried = carry_proven_cache(root)
+    if kept_store:
         print("gate_store=kept")
+    if mise_kept:
+        print("mise_store=kept")
     if done:
         if shard is not None and shard.isdecimal():
             from shards import mark_shard
 
             mark_shard(root, shard, True)
+        apple, tail = proven_outputs(
+            root,
+            base,
+            shard,
+            languages,
+            carried,
+            kept_store,
+            mise_kept,
+            is_shard,
+            is_impact,
+        )
         print(
-            "docs_only=true\nproven=true\nrunner=" + impact_runner([]) + "\napple=false"
+            "docs_only=true\nproven=true\nrunner="
+            + impact_runner([])
+            + f"\napple={str(apple).lower()}"
+            + tail
         )
         return 0
     config = parse_config((root / "hard-eng.gates.json").read_text())
@@ -266,8 +305,7 @@ def impact_outputs(
         and all(gate.get("role") in DOCS_ROLES for gate in selected[0]["checks"])
     )
     print(f"docs_only={str(docs_only).lower()}")
-    tools = impact_tools(root, needed, groups)
-    print("tools=" + " ".join(tools))
+    tools = _print_impact_tools(root, needed, groups, is_shard)
     print("runner=" + impact_runner(selected))
     print(f"apple={str(has_swift(selected)).lower()}")
     if bun := bootstrap_bun(tools):
@@ -276,15 +314,30 @@ def impact_outputs(
 
 
 STORE_SKIP = "steps.impact.outputs.gate_store != 'kept'"
+PERMISSIONS = "  pull-requests: read # Find the merged PR whose passed checks cover a base-branch push.\n"
+
+
+def already_grouped(expr: str) -> bool:
+    if not (expr.startswith("(") and expr.endswith(")")):
+        return False
+    depth = 0
+    for index, char in enumerate(expr):
+        depth += (char == "(") - (char == ")")
+        if depth == 0 and index < len(expr) - 1:
+            return False
+    return depth == 0
 
 
 def with_store_skip(text: str) -> str:
     """Each record step, as the project has it, also skips when `impact` reports a kept gate store; the YAML parser finds each step and its whole condition, and only that condition changes."""
     import yaml
 
-    from shards import RECORD_STEP, SAVE_STEP
+    from shards import RECORD_STEP, SAVE_STEP, SHARE_STEP
 
-    names = {step.partition("name: ")[2].strip() for step in (RECORD_STEP, SAVE_STEP)}
+    names = {
+        step.partition("name: ")[2].strip()
+        for step in (RECORD_STEP, SAVE_STEP, SHARE_STEP)
+    }
     try:
         root = yaml.compose(text)
     except yaml.YAMLError:
@@ -334,7 +387,9 @@ def joined_condition(source: str, condition: str, style: str | None) -> str:
     wrapped = condition.startswith("${{") and condition.endswith("}}")
     inner = condition[3:-2].strip() if wrapped else condition
     joined = (
-        f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
+        f"({inner}) && {STORE_SKIP}"
+        if "||" in inner and not already_grouped(inner)
+        else f"{inner} && {STORE_SKIP}"
     )
     written = f"${{{{ {joined} }}}}" if wrapped else joined
     tail = source[len(source.rstrip()) :]
@@ -910,19 +965,4 @@ def migrate_impact_token(content: str) -> str:
     if IMPACT_TOKEN in step or IMPACT_BASE not in step:
         return content
     step = step.replace(IMPACT_BASE, IMPACT_BASE + IMPACT_TOKEN, 1)
-    return content[:start] + step + content[end:]
-
-
-DOCS_SCAN = "      - name: Run the secret scan for docs-only changes\n"
-MISE_TOKEN = "          GITHUB_TOKEN: ${{ github.token }}\n"
-
-
-def migrate_docs_token(content: str) -> str:
-    """mise reads GITHUB_TOKEN, not GH_TOKEN; without it runners hit the anonymous limit."""
-    start = content.find(DOCS_SCAN)
-    end = content.find("      - ", start + 1)
-    step = content[start:end]
-    if start < 0 or end < 0 or "GITHUB_TOKEN:" in step or IMPACT_TOKEN not in step:
-        return content
-    step = step.replace(IMPACT_TOKEN, IMPACT_TOKEN + MISE_TOKEN, 1)
     return content[:start] + step + content[end:]

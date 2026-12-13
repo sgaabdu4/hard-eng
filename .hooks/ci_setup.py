@@ -16,7 +16,6 @@ from ci_jobs import (
     HARD_ENG_CHECK_COMMAND,
     PR_TEXT,
     migrate_bun_version,
-    migrate_docs_token,
     migrate_impact_token,
     migrate_runner_variable,
     migrate_swift_runner,
@@ -28,14 +27,16 @@ from project_files import read_project_file
 from project_setup import dependency_command
 from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
 
-MISE_INSTALL_EXEC_LINE = re.compile(
-    r"(?m)^(?P<indent> +)(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
-    r"install (?P<tools>[^&\n]+) &&\n"
+MISE_INSTALL_EXEC_PATTERN = (
+    r'(?m)^(?P<indent> +)(?:\{ \[ "\$MISE_CACHE_HIT" = true \] \|\| )?'
+    r"(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
+    r"install (?P<tools>[^&;\n]+)(?:; \})? &&\n"
     r"(?P=indent)MISE_FETCH_REMOTE_VERSIONS_CACHE=1h (?P=launcher) exec (?P=tools) -- "
 )
-MISE_CHECK_STEP = re.compile(
-    r"(?m)^          (?P<launcher>bun x (?:\S+ )+?mise --no-config) "
-    r"install (?P<tools>[\w@.+ -]+) &&\n"
+MISE_CHECK_STEP_PATTERN = (
+    r'(?m)^          (?:\{ \[ "\$MISE_CACHE_HIT" = true \] \|\| )?'
+    r"(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
+    r"install (?P<tools>[\w@.+ -]+)(?:; \})? &&\n"
     r"          MISE_FETCH_REMOTE_VERSIONS_CACHE=1h (?P=launcher) exec (?P=tools) -- "
     r'uv run --no-project --with pyyaml python \.hooks/hard-eng\.py check --base "\$BASE_SHA"\n'
 )
@@ -305,10 +306,6 @@ def migrate_tool_environment(content: str) -> str:
     return content
 
 
-OLD_PERMISSIONS = (
-    "  checks: read # Verify the upstream release for scaffold-only updates.\n"
-)
-PERMISSIONS = "  pull-requests: read # Find the merged PR whose passed checks cover a base-branch push.\n"
 OLD_LAUNCHER = "pnpm dlx --allow-build=@jdxcode/mise"
 LAUNCHER = "pnpm dlx --config.ignore-scripts=false --allow-build=@jdxcode/mise"
 
@@ -453,7 +450,19 @@ def migrate_workflow_sdks(root: Path, config: GateConfig, content: str) -> str:
             "SDK_TOOLS: ${{ steps.impact.outputs.tools || '" + fallback + "' }}",
             content,
         )
-    match = MISE_INSTALL_EXEC_LINE.search(content)
+    from shards import step_end
+
+    docs = "      - name: Run the secret scan for docs-only changes\n"
+    docs_start = content.find(docs)
+    docs_end = step_end(content, docs_start + len(docs)) if docs_start >= 0 else -1
+    match = next(
+        (
+            found
+            for found in re.finditer(MISE_INSTALL_EXEC_PATTERN, content)
+            if not (docs_start <= found.start() < docs_end)
+        ),
+        None,
+    )
     if match is None:
         names = set(TOOL_NAME_BEFORE_AT.findall(content))
         missing = [tool for tool in required if tool.split("@")[0] not in names]
@@ -502,13 +511,16 @@ def migrate_affected_tools(
         or "env" in jobs["hard-eng"]
     ):
         return content
-    match = MISE_CHECK_STEP.search(content)
     marker = "      - name: Run required checks\n"
-    if match is None or "id: impact" not in content or content.count(marker) != 1:
+    if "id: impact" not in content or content.count(marker) != 1:
+        return content
+    checks_start = content.index(marker)
+    match = re.compile(MISE_CHECK_STEP_PATTERN).search(content, checks_start)
+    if match is None:
         return content
     if "        env:\n" not in content.split(marker, 1)[1].split("\n      - ", 1)[0]:
         return content
-    from shards import without_record
+    from shards import step_end, without_record
 
     template = without_record(template_text(source))
     required = workflow_tools(root, config)
@@ -532,9 +544,10 @@ def migrate_affected_tools(
         template[template.index("    env:\n") : template.index("    steps:\n")],
         extras,
     )
+    run_end = step_end(template, template.index(marker) + len(marker))
+    run = template[template.index("          read -r -a tools") : run_end]
+    content = content[: match.start()] + run + content[match.end() :]
     content = content.replace("    steps:\n", environment + "    steps:\n", 1)
-    run = template[template.index("          read -r -a tools") :]
-    content = content.replace(match.group(0), run, 1)
     before, checks = content.split(marker, 1)
     sdk = (
         "          SDK_TOOLS: ${{ steps.impact.outputs.tools || '"
@@ -552,41 +565,6 @@ def migrate_tool_cache(source: Path, content: str) -> str:
     start = template.index("        run: |\n", template.index("id: impact"))
     end = template.index("      - uses: oven-sh/setup-bun@", start)
     return content.replace(old, template[start:end], 1)
-
-
-def migrate_gate_record(source: Path, content: str) -> str:
-    """Give the first check run of a generated workflow the template's record of passed gates: restored before it and saved after it, also after a failure. This is the only place that adds the two steps; a workflow with one of them, or with the old one-step record that saved only after a pass, gets both again, and a workflow with both keeps them with the kept-store skip."""
-    from ci_jobs import with_store_skip
-    from shards import RECORD_STEP, SAVE_STEP, step_end, without_record
-
-    template = template_text(source)
-    checks = "      - name: Run required checks\n"
-    if RECORD_STEP not in template or checks not in content:
-        return content
-    if RECORD_STEP in content and SAVE_STEP in content:
-        return with_store_skip(content)
-    old = "      - name: Keep the record of passed gates\n"
-    if (found := content.find(old)) >= 0:
-        content = content[:found] + content[step_end(content, found + len(old)) :]
-    content = without_record(content)
-    restore = template[template.index(RECORD_STEP) : template.index(checks)]
-    save = template.index(SAVE_STEP)
-    save_step = template[save : step_end(template, save + len(SAVE_STEP))]
-    start = content.index(checks)
-    end = step_end(content, start + len(checks))
-    return content[:start] + restore + content[start:end] + save_step + content[end:]
-
-
-def drop_tool_cache(content: str) -> str:
-    """Remove the generated tool cache; measured restores were no faster than installs."""
-    start = content.find("      - name: Cache native tool downloads\n")
-    if start < 0:
-        return content
-    end = content.find("\n      - ", start + 1) + 1 or len(content)
-    step = content[start:end]
-    if "uses: actions/cache@" not in step or "hard-eng-tools" not in step:
-        return content
-    return content[:start] + content[end:]
 
 
 def maintenance_workflows_only(workflows: list[Path]) -> bool:
@@ -780,6 +758,13 @@ def configure_ci(
 def adapt_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
+    from ci_mise_cache import (
+        drop_tool_cache,
+        migrate_docs_token,
+        migrate_gate_record,
+        migrate_mise_cache,
+        migrate_permissions,
+    )
     from local_stack_setup import add_local_stack_job
     from shards import add_fallow_report, split_test_shards
 
@@ -802,23 +787,24 @@ def adapt_ci(
         migrated = add_fallow_report(
             template.read_text() if template.is_file() else "", migrated
         )
-        migrated = migrate_gate_record(source, migrated)
+        migrated = migrate_gate_record(template_text(source), migrated)
         migrated = migrate_swift_runner(
             config, migrate_runner_variable(migrate_launcher(source, migrated))
         )
         migrated = migrate_tool_pins(
             migrate_tool_environment(
-                migrate_bun_version(migrate_proven_fast_path(migrated))
+                migrate_bun_version(
+                    migrate_mise_cache(
+                        template_text(source), migrate_proven_fast_path(migrated)
+                    )
+                )
             )
         )
         migrated = split_test_shards(config, migrated)
         migrated = add_local_stack_job(
             root, template_text(source), migrated, config, changes
         )
-        if "\n  pull-requests:" not in migrated:
-            migrated = migrated.replace(
-                OLD_PERMISSIONS, OLD_PERMISSIONS + PERMISSIONS, 1
-            )
+        migrated = migrate_permissions(migrated)
         migrated = migrated.replace(
             "MISE_MINIMUM_RELEASE_AGE: 0s\n",
             f"MISE_MINIMUM_RELEASE_AGE: {RELEASE_AGE_SECONDS // 86400}d\n",

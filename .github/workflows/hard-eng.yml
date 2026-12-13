@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # Carry the merged PR's gate cache onto the base branch.
   checks: read # Verify the upstream release for scaffold-only updates.
   pull-requests: read # Find the merged PR whose passed checks cover a base-branch push.
 
@@ -53,19 +54,54 @@ jobs:
             echo "MISE_PACKAGE=@jdxcode/mise-$(uname -s | tr '[:upper:]' '[:lower:]')-$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')@2026.12.6"
           } >> "$GITHUB_ENV"
           python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard rest >> "$GITHUB_OUTPUT" || echo docs_only=false >> "$GITHUB_OUTPUT"
+      - name: Cache mise tool installs
+        id: mise-cache
+        if: steps.impact.outputs.mise_store != 'kept' && steps.impact.outputs.tools != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_DATA_DIR }}/installs
+          key: hard-eng-mise-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_PACKAGE }}-${{ steps.impact.outputs.docs_only == 'true' && steps.impact.outputs.proven != 'true' && format('docs-{0}', steps.impact.outputs.tools) || (env.EXTRA_SDK_TOOLS != '' && format('{0} {1}', steps.impact.outputs.tools, env.EXTRA_SDK_TOOLS) || steps.impact.outputs.tools) }}
+      - name: Cache native check tools
+        id: native-cache
+        if: steps.impact.outputs.mise_store != 'kept' && steps.impact.outputs.native_tools != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/hard-eng-tools/native/mise/data/installs
+          key: hard-eng-native-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_PACKAGE }}-${{ steps.impact.outputs.native_tools }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: steps.impact.outputs.proven != 'true'
+        if: steps.impact.outputs.proven != 'true' || (steps.impact.outputs.mise_store != 'kept' && ((steps.impact.outputs.tools != '' && steps.mise-cache.outputs.cache-hit != 'true') || (steps.impact.outputs.native_tools != '' && steps.native-cache.outputs.cache-hit != 'true')))
         with:
           bun-version: ${{ steps.impact.outputs.bun || '1.4.5' }}
+      - name: Seed mise tool installs on the base branch
+        if: steps.impact.outputs.proven == 'true' && steps.impact.outputs.mise_store != 'kept' && ((steps.impact.outputs.tools != '' && steps.mise-cache.outputs.cache-hit != 'true') || (steps.impact.outputs.native_tools != '' && steps.native-cache.outputs.cache-hit != 'true'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          MISE_TOOLS: ${{ steps.impact.outputs.tools }}
+          NATIVE_TOOLS: ${{ steps.impact.outputs.native_tools }}
+          MISE_CACHE_HIT: ${{ steps.mise-cache.outputs.cache-hit }}
+          NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit }}
+        run: |
+          if [ "$MISE_CACHE_HIT" != true ] && [ -n "$MISE_TOOLS$EXTRA_SDK_TOOLS" ]; then
+            read -r -a seed <<< "$MISE_TOOLS $EXTRA_SDK_TOOLS"
+            bun x --package="$MISE_PACKAGE" mise --no-config install "${seed[@]}"
+          fi
+          if [ "$NATIVE_CACHE_HIT" != true ] && [ -n "$NATIVE_TOOLS" ]; then
+            native_dir="$RUNNER_TEMP/hard-eng-tools/native/mise/data"
+            read -r -a native <<< "$NATIVE_TOOLS"
+            MISE_NPM_PACKAGE_MANAGER=bun MISE_DATA_DIR="$native_dir" bun x --package="$MISE_PACKAGE" mise --no-config install "${native[@]}"
+          fi
       - name: Run the secret scan for docs-only changes
         if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          MISE_CACHE_HIT: ${{ steps.mise-cache.outputs.cache-hit }}
+          HARD_ENG_NATIVE_DATA_DIR: ${{ steps.impact.outputs.mise_store == 'kept' && env.MISE_DATA_DIR || format('{0}/hard-eng-tools/native/mise/data', runner.temp) }}
         run: |
-          bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.13 &&
-          bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.13 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest
+          { [ "$MISE_CACHE_HIT" = true ] || bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.13; } &&
+          MISE_FETCH_REMOTE_VERSIONS_CACHE=1h bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.13 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest
       - name: Restore the record of passed gates
         if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true' && steps.impact.outputs.gate_store != 'kept'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -80,16 +116,28 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
           SDK_TOOLS: ${{ steps.impact.outputs.tools || 'uv@0.13.13 python@3.12' }}
+          MISE_CACHE_HIT: ${{ steps.mise-cache.outputs.cache-hit }}
+          HARD_ENG_NATIVE_DATA_DIR: ${{ steps.impact.outputs.mise_store == 'kept' && env.MISE_DATA_DIR || format('{0}/hard-eng-tools/native/mise/data', runner.temp) }}
         run: |
           read -r -a tools <<< "$SDK_TOOLS ${EXTRA_SDK_TOOLS:-}"
-          bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}" &&
+          { [ "$MISE_CACHE_HIT" = true ] || bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}"; } &&
           MISE_FETCH_REMOTE_VERSIONS_CACHE=1h bun x --package="$MISE_PACKAGE" mise --no-config exec "${tools[@]}" -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest
       - name: Save the record of passed gates
-        if: always() && steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true' && steps.impact.outputs.gate_store != 'kept'
+        if: ((always() && steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true') || steps.impact.outputs.base_cache == 'true') && steps.impact.outputs.gate_store != 'kept'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .git/hard-eng/gate-cache
           key: hard-eng-gates-${{ runner.os }}-${{ github.sha }}
+      - name: Share the record of passed gates with the base branch
+        if: ((steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true') || steps.impact.outputs.base_cache == 'true') && steps.impact.outputs.gate_store != 'kept'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hard-eng-gates-${{ runner.os }}
+          path: .git/hard-eng/gate-cache
+          include-hidden-files: true
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
       - name: Keep the Fallow report of a failed check
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -134,6 +182,13 @@ jobs:
             echo "MISE_PACKAGE=@jdxcode/mise-$(uname -s | tr '[:upper:]' '[:lower:]')-$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')@2026.12.6"
           } >> "$GITHUB_ENV"
           python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard "$SHARD" >> "$GITHUB_OUTPUT" || echo docs_only=false >> "$GITHUB_OUTPUT"
+      - name: Cache mise tool installs
+        id: mise-cache
+        if: steps.impact.outputs.mise_store != 'kept' && steps.impact.outputs.tools != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_DATA_DIR }}/installs
+          key: hard-eng-mise-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_PACKAGE }}-${{ steps.impact.outputs.docs_only == 'true' && steps.impact.outputs.proven != 'true' && format('docs-{0}', steps.impact.outputs.tools) || (env.EXTRA_SDK_TOOLS != '' && format('{0} {1}', steps.impact.outputs.tools, env.EXTRA_SDK_TOOLS) || steps.impact.outputs.tools) }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.impact.outputs.proven != 'true'
         with:
@@ -144,9 +199,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          MISE_CACHE_HIT: ${{ steps.mise-cache.outputs.cache-hit }}
         run: |
-          bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.13 &&
-          bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.13 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard "$SHARD"
+          { [ "$MISE_CACHE_HIT" = true ] || bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.13; } &&
+          MISE_FETCH_REMOTE_VERSIONS_CACHE=1h bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.13 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard "$SHARD"
       - name: Run required checks
         if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'
         env:
@@ -154,9 +210,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
           SDK_TOOLS: ${{ steps.impact.outputs.tools || 'uv@0.13.13 python@3.12' }}
+          MISE_CACHE_HIT: ${{ steps.mise-cache.outputs.cache-hit }}
         run: |
           read -r -a tools <<< "$SDK_TOOLS ${EXTRA_SDK_TOOLS:-}"
-          bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}" &&
+          { [ "$MISE_CACHE_HIT" = true ] || bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}"; } &&
           MISE_FETCH_REMOTE_VERSIONS_CACHE=1h bun x --package="$MISE_PACKAGE" mise --no-config exec "${tools[@]}" -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA" --shard "$SHARD"
       - name: Keep the Fallow report of a failed check
         if: failure()
