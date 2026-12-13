@@ -10,7 +10,7 @@ from pathlib import Path
 
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
-from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
+from shipping import ShippingError, _pages, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
 from update_runner import (
     REPAIR_SUBJECT,
@@ -117,7 +117,7 @@ def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
 
 
 def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
-    """The update PR and its base when the update PR and the task PR at `task` both target the update base, and every check the update PR fails, a skipped required one too, also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
+    """The update PR and its base when the update PR and the task PR at `task` both target the update base, it skips no required check, and every check it fails also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
     from forge import detect_forge
 
     if detect_forge(root) == "gitlab":
@@ -134,7 +134,9 @@ def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
                 entry.get("name") or entry.get("context"),
                 entry.get("conclusion") or entry.get("state"),
             )
-            if outcome in FAILED or (outcome in SKIPPED and name in required):
+            if outcome in SKIPPED and name in required:
+                return None
+            if outcome in FAILED:
                 failed.add(name)
         if not failed or None in failed:
             return None
@@ -142,16 +144,13 @@ def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
         if not isinstance(viewed, dict) or viewed.get("baseRefName") != base:
             return None
         runs = f"repos/{{owner}}/{{repo}}/commits/{fetch_base(root, base)}/check-runs"
-        pages = json.loads(
-            gh(root, "api", "--paginate", "--slurp", f"{runs}?per_page=100")
-        )
+        paged = gh(root, "api", "--paginate", "--slurp", f"{runs}?per_page=100")
+        listed = _pages(json.loads(paged), "check_runs", "base checks")
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     on_base = {
         run.get("name")
-        for page in (pages if isinstance(pages, list) else [])
-        if isinstance(page, dict) and isinstance(page.get("check_runs"), list)
-        for run in page["check_runs"]
+        for run in listed
         if isinstance(run, dict) and str(run.get("conclusion")).upper() in FAILED
     }
     url = pull.get("url")
