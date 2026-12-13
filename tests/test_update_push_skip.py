@@ -12,10 +12,12 @@ from test_update_pr import (
     BRANCH,
     PULL,
     FakeGh,
-    apply_first_update,
+    opened,
     other_checkout,
     publish,
 )
+
+__all__ = ["opened"]
 
 
 @pytest.fixture
@@ -33,13 +35,11 @@ def spy_on_pushes(monkeypatch: pytest.MonkeyPatch) -> Mock:
 
 
 def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
-    feature: tuple[Path, Path, Path],
+    opened: Path,
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    opened = apply_first_update(feature, monkeypatch)
-    assert publish(opened, monkeypatch) == 0
     head = git(opened, "rev-parse", BRANCH)
     gh.pulls[0]["statusCheckRollup"] = [
         {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"}
@@ -65,21 +65,13 @@ def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
     )
 
 
-def published_clone(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, Path, Path]:
-    opened = apply_first_update(feature, monkeypatch)
-    assert publish(opened, monkeypatch) == 0
-    remote = opened.parent / "origin.git"
-    return opened, remote, other_checkout(opened, remote)
-
-
 def test_a_stale_fetch_never_skips_the_update_push(
+    opened: Path,
     feature: tuple[Path, Path, Path],
-    gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    opened, remote, other = published_clone(feature, monkeypatch)
+    _, _, remote = feature
+    other = other_checkout(opened, remote)
     git(other, "switch", "-q", BRANCH)
     (other / "fix.txt").write_text("fix\n")
     fix = commit(other, "A fix pushed by someone else")
@@ -114,13 +106,10 @@ def point_origin_elsewhere(opened: Path, elsewhere: Path, mode: str) -> None:
 
 @pytest.mark.parametrize("mode", ["pushurl", "two push urls", "second url"])
 def test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote(
-    feature: tuple[Path, Path, Path],
-    gh: FakeGh,
+    opened: Path,
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
 ) -> None:
-    opened = apply_first_update(feature, monkeypatch)
-    assert publish(opened, monkeypatch) == 0
     elsewhere = opened.parent / "push-destination.git"
     git(opened, "init", "--bare", "-q", str(elsewhere))
     point_origin_elsewhere(opened, elsewhere, mode)
@@ -130,11 +119,12 @@ def test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote(
 
 
 def test_publish_skips_listing_stale_update_commits_when_the_base_moved(
+    opened: Path,
     feature: tuple[Path, Path, Path],
-    gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    opened, _, other = published_clone(feature, monkeypatch)
+    _, _, remote = feature
+    other = other_checkout(opened, remote)
     (other / "task.txt").write_text("merged task\n")
     commit(other, "Merged task PR")
     git(other, "push", "-q", "--no-verify", "origin", "main")
