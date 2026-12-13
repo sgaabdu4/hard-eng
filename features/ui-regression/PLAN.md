@@ -144,6 +144,9 @@ Review declined: .hooks/ui_needs.py:240 a base capture of HEAD's own commit join
 Review declined: .hooks/look.py:809 one recovered image sends its clean companions to the reviewer again :: it costs one more read in a rare recovery and changes no result
 Review declined: .hooks/ui_proof.py:523 the base point of the measured check is optional :: an omitted point is the empty point, which finds no old finding; tests that judge capture freshness need no base
 Review declined: .hooks/look_records.py:825 the old and same-byte pages have empty defaults :: they match the existing default of the old pages, and tests call the measured verdict without them
+Review: round 7 (`challenge --local` on `4605d3594`, after the rebase onto develop aa59b5505, 3 findings). Fixed: the look-untouched Outcome now names the changed-screen exception that its Acceptance states.
+Review declined: .hooks/ui_regress.py:171 look prepare and look resolve the same merge base more than once :: each lookup is one git call of about 10 ms in a command that opens pages for seconds; one shared point would carry state through three modules
+Review declined: .hooks/look_skipped.py:38 a changed picture checks its Before records twice :: both passes read the same few records in memory, which costs nothing that a capture or a read can measure
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
 
