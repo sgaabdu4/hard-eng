@@ -463,9 +463,14 @@ def quick_group_checks(
     installed: frozenset[str],
     reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
-    from process_group import install_key
+    from process_group import INSTALL_ROLES, install_key
 
-    uninstalled = {i for i, g in enumerate(groups) if install_key(g) not in installed}
+    uninstalled = {
+        i
+        for i, g in enumerate(groups)
+        if any(c.get("role") in INSTALL_ROLES for c in g["checks"])
+        and install_key(g) not in installed
+    }
     gen_paths = {
         groups[i]["path"]
         for i in uninstalled
@@ -482,7 +487,7 @@ def quick_group_checks(
                 group["checks"],
                 roles
                 | ({"lockfiles"} if i in uninstalled else set())
-                | ({"build"} if group["path"] in tool_deps else set()),
+                | ({"build"} if group.get("path") in tool_deps else set()),
                 i in uninstalled,
             ),
         }
