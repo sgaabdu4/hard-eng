@@ -872,6 +872,6 @@ def test_conditional_prefix_swap_quoted_yaml_and_two_commit_move(
     _git(repo, "commit", "-m", "move 2")
     commits = plan_order.read_history(repo, base, {rel_path})
     assert len(commits) == 2
-    shown = plan_order._screen_change(repo, ["lib/**"])
+    shown = plan_order._screen_change(repo, ["lib/**"], commits)
     assert shown(commits[0]) is None
     assert shown(commits[1]) is None

@@ -555,6 +555,7 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                         held_text(root, reference, old_name)
                         for reference in before_refs
                     ],
+                    root=root,
                 )
             )
     if problems:
@@ -711,6 +712,7 @@ def _ui_form_problems(
     *,
     gitlab: tuple[str, str | None] | None = None,
     read_before: Callable[[str], Sequence[str | None] | str | None] | None = None,
+    root: Path | None = None,
 ) -> list[str]:
     from look import block_problem
     from ship_evidence import (
@@ -766,8 +768,9 @@ def _ui_form_problems(
                 manifest_cache[path] = None
         return manifest_cache[path]
 
+    reader = (root, read_optional) if root is not None else read_optional
     changes = [
-        Change(name, patch, source_texts.get(name), renamed=renamed, read=read_optional)
+        Change(name, patch, source_texts.get(name), renamed=renamed, read=reader)
         for name, patch, renamed in raw_changes
     ]
     visible = visible_files(changes)
@@ -859,6 +862,7 @@ def ui_problems(
         patterns,
         lambda plan: _read_remote(root, owner, name, plan, head_sha),
         read_before=_remote_base_reader(root, owner, name, head_sha, base_sha),
+        root=root,
     )
 
 

@@ -4,7 +4,7 @@ import codecs
 import os
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from fnmatch import fnmatchcase
@@ -294,8 +294,49 @@ def _mocked(lines: list[str]) -> bool:
     )
 
 
-def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | None]:
+def _dart_history_texts(
+    root: Path, commits: Sequence[Commit], name: str
+) -> dict[str, str | None]:
+    from native_ui import _reconstruct_old_lines
+
+    cur = (root / name).read_text(errors="replace") if (root / name).is_file() else None
+    out: dict[str, str | None] = {}
+    touching = [commit for commit in commits if name in commit.files]
+    for commit in reversed(touching):
+        out[commit.sha] = cur
+        if cur is not None:
+            prev = _reconstruct_old_lines(
+                "\n".join(commit.files[name].patch), cur.splitlines()
+            )
+            cur = "\n".join(prev) if prev is not None else None
+    return out
+
+
+def _screen_change(
+    root: Path, patterns: list[str], commits: Sequence[Commit] = ()
+) -> Callable[[Commit], str | None]:
     from ui_proof import Change, is_visible, matches
+
+    dart_cache: dict[str, dict[str, str | None]] = {}
+
+    def text_for(commit: Commit, name: str) -> str | None:
+        if name.endswith(".swift"):
+            return (
+                (root / name).read_text(errors="replace")
+                if (root / name).is_file()
+                else None
+            )
+        if not name.endswith(".dart"):
+            return None
+        if not commits:
+            return (
+                (root / name).read_text(errors="replace")
+                if (root / name).is_file()
+                else None
+            )
+        if name not in dart_cache:
+            dart_cache[name] = _dart_history_texts(root, commits, name)
+        return dart_cache[name].get(commit.sha)
 
     def read_at(sha: str) -> Callable[[str], str | None]:
         cache: dict[str, str | None] = {}
@@ -308,7 +349,7 @@ def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | 
         return load
 
     def shown(commit: Commit) -> str | None:
-        reader = read_at(commit.sha)
+        reader = (root, read_at(commit.sha))
         return next(
             (
                 name
@@ -318,7 +359,7 @@ def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | 
                     Change(
                         name,
                         "\n".join(touch.patch) or None,
-                        reader(name) if name.endswith((".dart", ".swift")) else None,
+                        text_for(commit, name),
                         read=reader,
                     )
                 )
@@ -451,7 +492,11 @@ def mock_first(
             mark, plan = found, name
         if mark < touched:
             break
-    shown = _screen_change(branch.root, patterns) if touched <= mark else None
+    shown = (
+        _screen_change(branch.root, patterns, branch.commits)
+        if touched <= mark
+        else None
+    )
     screen = next(
         (
             (n, name)

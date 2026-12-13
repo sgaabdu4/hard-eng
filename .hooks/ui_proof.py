@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol, cast
 
-from flutter_screens import dart_import_visible, guideline_problem
+from flutter_screens import SourceReader, dart_import_visible, guideline_problem
 from gate_config import JsonValue
 from native_ui import (
     ASSETS,
@@ -69,7 +69,7 @@ class Change:
     patch: str | None
     text: str | None = None
     renamed: bool = False
-    read: Path | Callable[[str], str | None] | None = None
+    read: SourceReader | None = None
 
 
 def sha256(data: bytes) -> str:
