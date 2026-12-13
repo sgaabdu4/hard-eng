@@ -842,7 +842,7 @@ def pass_review(shipment: Shipment) -> None:
 
     number = int(shipment.pr_url.rsplit("/", 1)[1])
     forget_ship(shipment.root, number)
-    verdict = ship_size(shipment.root)
+    verdict = ship_size(shipment.root, shipment.hotfix_target)
     if note := shipping_note(shipment.root, shipment.head_sha, verdict=verdict):
         print(note)
     record_ship(

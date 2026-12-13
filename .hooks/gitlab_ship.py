@@ -631,20 +631,9 @@ def _resolve_gitlab_scope(
     policy: ShippingPolicy,
     infer: bool,
 ) -> tuple[Path | None, str]:
-    from ship_record import route
-    from ship_scope import delivery_scope, target_problem
+    from ship_scope import plan_scope, target_problem
 
-    try:
-        resolved_plan, target = delivery_scope(
-            resolved_root, plan, policy["delivery"], infer
-        )
-    except ShippingError:
-        if plan is not None or route(resolved_root, pull, policy["base"]) not in (
-            "release",
-            "join",
-        ):
-            raise
-        resolved_plan, target = None, "Deploy" if policy["delivery"] else "Merge"
+    resolved_plan, target = plan_scope(resolved_root, plan, policy, lambda: pull, infer)
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
     return resolved_plan, target
@@ -703,6 +692,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
     """Verify a GitLab merge request at stage ready or delivered."""
     from review_bypass import Noted
     from ship_record import base_matches
+    from ship_scope import hotfix_target
 
     if stage not in {"ready", "delivered"}:
         raise ShippingError("shipping stage must be ready or delivered")
@@ -792,6 +782,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         rule_note=rule_note,
         method=method,
         opened_at=pull.created_at,
+        hotfix_target=hotfix_target(resolved_root, pull, policy["base"], method),
     )
 
 
