@@ -11,10 +11,13 @@ const hit = (title, toggle) => {
   return at && (toggle.contains(at) || (title.contains(at) && !at.closest(CONTROLS))) ? at : null;
 };
 const fold = (region) => [region.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }), Math.round(region.getBoundingClientRect().height)].join();
-const start = performance.now(), scrolled = [scrollX, scrollY], found = [];
+const start = performance.now(), scrolled = [scrollX, scrollY], found = [], seen = new Set();
 const toggles = [...document.querySelectorAll("[aria-expanded]")], states = toggles.map((t) => t.getAttribute("aria-expanded"));
-for (const { toggle, title, region } of foldCandidates()) {
-  if (performance.now() - start > 1500) break;
+for (let steps = 0; steps < 12 && performance.now() - start <= 1500; steps++) {
+  const next = foldCandidates().find(({ toggle }) => !seen.has(toggle));
+  if (!next) break;
+  const { toggle, title, region } = next;
+  seen.add(toggle);
   const before = toggle.getAttribute("aria-expanded");
   const page = [location.href, document.body.innerText.length];
   const tap = hit(title, toggle);
@@ -23,13 +26,9 @@ for (const { toggle, title, region } of foldCandidates()) {
   await frame();
   if (location.href !== page[0] || !toggle.isConnected) break;
   if (toggle.getAttribute("aria-expanded") !== before) {
-    tap.click();
+    toggle.click();
     await frame();
     if (location.href !== page[0] || !toggle.isConnected) break;
-    if (toggle.getAttribute("aria-expanded") !== before) {
-      toggle.click();
-      await frame();
-    }
     continue;
   }
   if (document.body.innerText.length !== page[1]) break;
