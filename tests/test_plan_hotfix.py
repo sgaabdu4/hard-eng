@@ -242,3 +242,27 @@ def test_a_follow_up_plan_added_later_does_not_end_the_hotfix(
     commit(repository, "the hotfix grows past the cap")
     with pytest.raises(ValueError, match="Hotfix .* more than 200"):
         hotfix_problem(repository, base)
+
+
+def test_a_stacked_feature_under_a_plan_from_the_base_does_not_count(
+    repository: Path,
+) -> None:
+    write(repository, "features/stacked/PLAN.md", follow_up("Draft"))
+    base = hotfix_branch(repository, lines=50)
+    stack_a_feature(repository)
+    hotfix_problem(repository, base)
+
+
+def test_a_hotfix_file_with_a_non_ascii_name_counts_under_a_stack(
+    repository: Path,
+) -> None:
+    named = "src/café.py"
+    write(repository, named, "x = 0\n")
+    base = commit(repository, "app")
+    write(repository, HOTFIX, hotfix().replace(FIXED, named))
+    write(repository, FOLLOW, follow_up())
+    write(repository, named, "".join(f"x = {n}\n" for n in range(260)))
+    commit(repository, "hotfix")
+    stack_a_feature(repository)
+    with pytest.raises(ValueError, match="Hotfix — the change has 260 changed lines"):
+        hotfix_problem(repository, base)
