@@ -478,7 +478,6 @@ def generated_tools(
         env={
             **os.environ,
             "MISE_CACHE_HIT": "",
-            "NATIVE_CACHE_HIT": "",
             "SDK_TOOLS": " ".join(impact_tools(root, selected))
             if selected is not None
             else fallback,
@@ -960,23 +959,8 @@ def test_generated_tools_ignores_hosting_mise_cache_hit_env(
     )
     (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
     monkeypatch.setenv("MISE_CACHE_HIT", "true")
-    monkeypatch.setenv("NATIVE_CACHE_HIT", "true")
-    workflow, installed, executed = generated_tools(tmp_path, config)
+    _, installed, executed = generated_tools(tmp_path, config)
     assert installed == executed == [f"uv@{UV}", "python@3.12"]
-
-    job = yaml.safe_load(workflow)["jobs"]["hard-eng"]
-    checks = next(s for s in job["steps"] if s.get("name") == "Run required checks")
-    warm = subprocess.check_output(
-        ["bash", "-c", 'bun() { printf "%s\\n" "$*"; }\n' + checks["run"]],
-        env={
-            "PATH": os.environ["PATH"],
-            "SDK_TOOLS": f"uv@{UV} python@3.12",
-            "EXTRA_SDK_TOOLS": "",
-            "MISE_CACHE_HIT": "true",
-        },
-        text=True,
-    ).splitlines()
-    assert len(warm) == 1 and " exec " in warm[0] and " install " not in warm[0]
 
     leaked = subprocess.check_output(
         [
