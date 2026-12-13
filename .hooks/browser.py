@@ -382,15 +382,15 @@ def step_session(steps: list[str]) -> str:
 def limit_sessions(tool: str, folder: Path, session: str) -> None:
     """Refuse a session name that is not open yet when this checkout already holds the most it may, so a job that never closes cannot pile up browsers."""
     from browser_notes import SESSION_NAME, forget_session
+    from process_group import run_in_group
 
-    done = subprocess.run(
+    done = run_in_group(
         [tool, "session", "list", "--json"],
         cwd=folder,
         env=checkout_space(folder, session),
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         errors="replace",
-        check=False,
         timeout=STEP_TIMEOUT,
     )
     try:
@@ -648,10 +648,14 @@ def shoot_page(
 def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) -> Path:
     """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
     from browser_notes import pointer_file
+    from browser_states import take_steps
     from ui_requests import settle_script
 
-    state = ["--state", args.state] if args.state and width == WIDTHS[0] else []
     folder = output_folder(root)
+    if args.steps and width != WIDTHS[0]:
+        run_tool(tool, folder, args.session, "close")
+    fresh = width == WIDTHS[0] or args.steps
+    state = ["--state", args.state] if args.state and fresh else []
     steps = [
         (*state, "set", "viewport", str(width), "900"),
         ("open", args.url),
@@ -659,25 +663,28 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
     ]
     for step in steps:
         require(run_tool(tool, folder, args.session, *step))
-    reply = require(
-        run_tool(tool, folder, args.session, "eval", "--stdin", text=settle_script())
-    )
-    status, blank, landed, limited = json.loads(json.loads(reply))
-    if status >= 400:
-        raise ValueError(
-            f"the page answered HTTP {status} at width {width}, so no image was kept"
+    limited = False
+    rounds: list[list[list[str]]] = [[], *([args.steps] if args.steps else [])]
+    for taken in rounds:
+        take_steps(tool, folder, args.session, taken)
+        reply = require(
+            run_tool(
+                tool, folder, args.session, "eval", "--stdin", text=settle_script()
+            )
         )
-    if blank:
-        raise ValueError(
-            f"the page is blank at width {width}: it shows no text and draws nothing, "
-            "so no image was kept"
-        )
-    if args.state:
-        refuse_sign_in_page(root, args, str(landed), width)
-    if args.steps:
-        from browser_states import take_steps
-
-        take_steps(tool, folder, args.session, args.steps)
+        status, blank, landed, busy = json.loads(json.loads(reply))
+        limited = limited or busy
+        if status >= 400:
+            raise ValueError(
+                f"the page answered HTTP {status} at width {width}, so no image was kept"
+            )
+        if blank:
+            raise ValueError(
+                f"the page is blank at width {width}: it shows no text and draws nothing, "
+                "so no image was kept"
+            )
+        if args.state:
+            refuse_sign_in_page(root, args, str(landed), width)
     if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
@@ -768,11 +775,11 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
 def capture_widths(
     tool: str, root: Path, folder: Path, args: argparse.Namespace
 ) -> list[Path]:
-    """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture only opens and reads a page."""
+    """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture with no steps only opens and reads a page; a click step can send a form, so a page with steps is not taken again."""
     try:
         return capture_all(tool, root, args)
     except ValueError as error:
-        if NO_REPLY not in str(error):
+        if NO_REPLY not in str(error) or args.steps:
             raise
     print(
         f"browser: retried the capture of {args.url}: the tool gave no reply",
@@ -784,7 +791,9 @@ def capture_widths(
 
 def capture(root: Path, argv: list[str]) -> int:
     from browser_states import keep_replay, page_line, pages_of
+    from process_group import exit_when_stopped
 
+    exit_when_stopped()
     parser = argparse.ArgumentParser(prog="hard-eng.py browser capture")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("url", nargs="?")
@@ -793,7 +802,7 @@ def capture(root: Path, argv: list[str]) -> int:
     parser.add_argument("--session", required=True)
     parser.add_argument("--state")
     parser.add_argument("--ring", action="append", default=[])
-    parser.add_argument("--name", default="capture")
+    parser.add_argument("--name")
     args = parser.parse_args(argv)
     pages = pages_of(args)
     if args.state:
@@ -802,8 +811,10 @@ def capture(root: Path, argv: list[str]) -> int:
     limit_sessions(tool, folder, args.session)
     found = False
     try:
-        for page in pages:
+        for index, page in enumerate(pages):
             args.name, args.url, args.steps = page
+            if index:
+                run_tool(tool, folder, args.session, "close")
             try:
                 images = capture_widths(tool, root, folder, args)
             except ValueError:
