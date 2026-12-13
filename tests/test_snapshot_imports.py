@@ -668,10 +668,12 @@ def _assert_linked_extra_cases(
         main.resolve() / "ios/Runner/GoogleService-Info.plist"
     )
     (main / "lib/main_only.dart").write_text("const only = 'main';\n")
+    (main / "lib/local_scratch.dart").write_text("const scratch = 'main';\n")
     hook.write_text(
         "#!/bin/sh\n"
         f"ln -sf '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
         f"ln -sf '{main.resolve() / 'lib/main_only.dart'}' \"$PWD/lib/main_only.dart\"\n"
+        f"ln -sf '{main.resolve() / 'lib/local_scratch.dart'}' \"$PWD/lib/local_scratch.dart\"\n"
     )
     hook.chmod(0o755)
     spy = Mock(wraps=ship_actions.worktrees)
@@ -684,20 +686,27 @@ def _assert_linked_extra_cases(
             assert only.is_file() and not only.is_symlink()
             assert only.read_text() == "const only = 'main';\n"
             assert only.resolve() in gate_runner.production_files(snap.resolve(), group)
+            scratch = snap / "lib/local_scratch.dart"
+            assert not scratch.exists() and not scratch.is_symlink()
             assert not (snap / "ios/Runner/GoogleService-Info.plist").exists()
             assert not (snap / "ios/Runner/GoogleService-Info.plist").is_symlink()
     assert spy.call_count == 1
     (linked / "lib/firebase_options.dart").unlink()
     (linked / "lib/firebase_options.dart").write_text("const key = 'wt';\n")
+    (linked / "ios/Runner/GoogleService-Info.plist").unlink()
+    (linked / "ios/Runner/GoogleService-Info.plist").write_text("<wt/>\n")
     hook.write_text(
         "#!/bin/sh\n"
         f"cp '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
+        'mkdir -p "$PWD/ios/Runner"\n'
+        f"cp '{main.resolve() / 'ios/Runner/GoogleService-Info.plist'}' \"$PWD/ios/Runner/GoogleService-Info.plist\"\n"
     )
     hook.chmod(0o755)
     with ship_actions.snapshot(
         linked, rev, ship_actions.snapshot_environment(linked)
     ) as snap:
         assert (snap / "lib/firebase_options.dart").read_text() == "const key = 'wt';\n"
+        assert (snap / "ios/Runner/GoogleService-Info.plist").read_text() == "<main/>\n"
     hook.write_text(
         "#!/bin/sh\nprintf 'const custom = 1;\\n' > \"$PWD/lib/firebase_options.dart\"\n"
     )
@@ -734,6 +743,7 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
                 "lib/firebase_options.dart\n"
                 "lib/chained.dart\n"
                 "lib/main_only.dart\n"
+                "lib/local_scratch.dart\n"
                 "GoogleService-Info.plist\n"
             ),
             "pubspec.yaml": "name: app\n",
@@ -787,23 +797,21 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
         assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
     _assert_linked_extra_cases(main, linked, outside, rev, hook, group, monkeypatch)
     with monkeypatch.context() as patched:
-        patched.setattr(ship_actions, "worktrees", Mock(return_value=[]))
-        ship_actions._strip_legacy_dart_links(
-            linked, linked, [("lib/firebase_options.dart", True)]
-        )
-        patched.setattr(
-            ship_actions, "worktrees", Mock(side_effect=ShippingError("none"))
-        )
-        ship_actions._strip_legacy_dart_links(
-            linked, linked, [("lib/firebase_options.dart", True)]
-        )
+        for fake in (Mock(return_value=[]), Mock(side_effect=ShippingError("none"))):
+            patched.setattr(ship_actions, "worktrees", fake)
+            with ship_actions.snapshot(
+                linked, rev, ship_actions.snapshot_environment(linked)
+            ) as snap:
+                assert (snap / "lib/firebase_options.dart").is_file()
     hook.unlink()
     (linked / "ios/Runner/GoogleService-Info.plist").unlink()
     (linked / "lib/chained.dart").unlink()
+    (linked / "lib/firebase_options.dart").unlink()
+    git_spy = Mock(wraps=ship_actions.git)
+    monkeypatch.setattr(ship_actions, "git", git_spy)
     monkeypatch.setattr(
         ship_actions, "worktrees", Mock(side_effect=AssertionError("called worktrees"))
     )
-    with ship_actions.snapshot(
-        linked, rev, ship_actions.snapshot_environment(linked)
-    ) as snap:
-        assert (snap / "lib/firebase_options.dart").read_text() == "const key = 'wt';\n"
+    with ship_actions.snapshot(linked, rev, ship_actions.snapshot_environment(linked)):
+        pass
+    assert git_spy.call_count == 2

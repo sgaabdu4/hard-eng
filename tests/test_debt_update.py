@@ -652,13 +652,14 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         "dead-code",
     ]
     ws_groups: list[Group] = [
-        {"path": ".", "language": "dart", "checks": [install]},
+        {"path": "mobile", "language": "dart", "checks": [install, generated]},
         {
-            "path": "packages/app",
+            "path": "mobile/app",
             "language": "dart",
-            "checks": [generated, tests, reader],
+            "depends_on": ["mobile"],
+            "checks": [tests, reader],
         },
-        {"path": "packages/other", "language": "dart", "checks": [generated, tests]},
+        {"path": "mobile/other", "language": "dart", "checks": [generated, tests]},
     ]
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"version": 1, "shared": [], "packages": ws_groups})
@@ -677,10 +678,60 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         for group in ws_run
         for gate in group["checks"]
     ] == [
-        "./lockfile",
-        "packages/app/generate-code",
-        "packages/app/tests",
-        "packages/app/dead-code",
+        "mobile/lockfile",
+        "mobile/generate-code",
+        "mobile/app/tests",
+        "mobile/app/dead-code",
+    ]
+    _assert_workspace_unrun_and_nested_roles(repository, install, tests, reader)
+
+
+def _assert_workspace_unrun_and_nested_roles(
+    repository: Path, install: Gate, tests: Gate, reader: Gate
+) -> None:
+    lock_only: list[Group] = [
+        {"path": "mobile", "language": "dart", "checks": [install]},
+        {"path": "mobile/app", "language": "dart", "checks": [tests, reader]},
+    ]
+    debt.AFTER_RUN.append(True)
+    try:
+        debt.RAN.clear()
+        kept = debt_update.unrun(lock_only)
+        assert [f"{g['path']}/{c['name']}" for g in kept for c in g["checks"]] == [
+            "mobile/lockfile",
+            "mobile/app/tests",
+            "mobile/app/dead-code",
+        ]
+        debt.RAN.update({"mobile/app/tests": False, "mobile/app/dead-code": False})
+        assert debt_update.unrun(lock_only) == []
+    finally:
+        debt.AFTER_RUN.clear()
+        debt.RAN.clear()
+    fmt: Gate = {"name": "format", "role": "format", "command": ["dart", "format", "."]}
+    nested_groups: list[Group] = [
+        {"path": ".", "language": "dart", "checks": [fmt]},
+        {"path": "packages/app", "language": "dart", "checks": [install, tests]},
+    ]
+    (repository / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": nested_groups})
+    )
+    fmt_base = commit(repository, "nested dart format gate")
+    fmt_changed: Gate = {
+        "name": "format",
+        "role": "format",
+        "command": ["dart", "format", "--output=none", "."],
+    }
+    nested_changed: list[Group] = [
+        {"path": ".", "language": "dart", "checks": [fmt_changed]},
+        {"path": "packages/app", "language": "dart", "checks": [install, tests]},
+    ]
+    (repository / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": nested_changed})
+    )
+    commit(repository, "change root format gate")
+    fmt_run = debt_update.update_run(repository, nested_changed, fmt_base)
+    assert [f"{g['path']}/{c['name']}" for g in fmt_run for c in g["checks"]] == [
+        "./format"
     ]
 
 
@@ -724,7 +775,26 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
                     {
                         "name": "shell-analyze",
                         "role": "types",
-                        "command": ["sh", "-c", "dart analyze --fatal-infos lib"],
+                        "command": [
+                            "sh",
+                            "-c",
+                            "cd . && dart analyze --fatal-infos lib",
+                        ],
+                    },
+                    {
+                        "name": "fvm-analyze",
+                        "role": "types",
+                        "command": ["fvm", "dart", "analyze", "."],
+                    },
+                    {
+                        "name": "docs-grep",
+                        "role": "lint",
+                        "command": ["rg", "-q", "dart analyze", "README.md"],
+                    },
+                    {
+                        "name": "shell-grep",
+                        "role": "lint",
+                        "command": ["sh", "-c", "rg -q 'dart analyze' README.md"],
                     },
                     {
                         "name": "asset-lint",
@@ -823,6 +893,7 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
         "./analyze-it",
         "./flutter-analyze",
         "./shell-analyze",
+        "./fvm-analyze",
         "packages/a/analyze/lib",
         "packages/a/custom-lint",
         "packages/a/sub/analyze",
