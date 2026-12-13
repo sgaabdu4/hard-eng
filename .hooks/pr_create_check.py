@@ -101,8 +101,6 @@ def base_problem(
     from forge import release_branch
     from shipping import ShippingError, load_policy
 
-    if head:
-        return None
     try:
         policy = load_policy(root, required=False)
     except ShippingError:
@@ -110,11 +108,12 @@ def base_problem(
     target = base or release_branch(root)
     if policy is None or target in ("", policy["base"]):
         return None
-    own_base = policy["base"]
-    if _lines(cwd, "symbolic-ref", "--short", "-q", "HEAD") == [own_base]:
+    own_base, tip = policy["base"], f"refs/heads/{head}" if head else "HEAD"
+    branch = [head] if head else _lines(cwd, "symbolic-ref", "--short", "-q", "HEAD")
+    if branch == [own_base]:
         return None
     counts = [
-        _lines(cwd, "diff", "--name-only", f"refs/remotes/origin/{name}...HEAD")
+        _lines(cwd, "diff", "--name-only", f"refs/remotes/origin/{name}...{tip}")
         for name in (target, own_base)
     ]
     if counts[0] is None or counts[1] is None:
