@@ -907,9 +907,11 @@ def test_symlink_tool_only_and_unrelated_workflow_boundaries(
     assert ".github/workflows/lint.yml" not in installed
 
     (target / ".github/workflows/publish.yml").write_text(
-        "name: Publish\non: [workflow_dispatch]\njobs:\n  pub:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo b\n"
+        "name: Publish\non: [workflow_dispatch]\njobs:\n  pub:\n    runs-on: ubuntu-latest\n    steps:\n      - run: actionlint ./.github/workflows/hard-eng.yml\n"
     )
-    commit(target, "edit unrelated publish workflow alongside verified update")
+    commit(
+        target, "edit unrelated publish workflow mentioning hard-eng path in run step"
+    )
     kept = update_gates.without_freshness_for_update(target, base, [STALE_GROUP])
     assert [gate["name"] for gate in kept[0]["checks"]] == ["tests"]
 
