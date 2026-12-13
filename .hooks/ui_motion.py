@@ -130,7 +130,7 @@ const hasMotion = (n) => {
 };
 const OWN_STOP = "main,header,nav,aside,footer,section,article,[role=main],[role=toolbar]";
 const OWN_CTRL = "a,button,input,select,textarea,[role=button]";
-const ownWrap = (up, root) => !up.matches(OWN_STOP) && ![...up.children].some((c) => c !== root && !c.contains(root) && drawn(c) && (hasText(c) || c.matches(OWN_CTRL) || c.querySelector(OWN_CTRL)));
+const ownWrap = (up, root) => !up.matches(OWN_STOP) && ![...up.querySelectorAll("*")].some((c) => c !== root && !root.contains(c) && !c.contains(root) && drawn(c) && (hasText(c) || c.matches(OWN_CTRL)));
 const entering = (root) => {
   if ([root, ...root.querySelectorAll("*")].some((n) => drawn(n) && !clipped(n) && hasMotion(n))) return true;
   if (root.matches(":modal,:popover-open")) return false;
