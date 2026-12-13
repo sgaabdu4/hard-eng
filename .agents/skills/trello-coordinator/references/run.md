@@ -50,6 +50,7 @@ Load at the start of every run. Commands = [commands](commands.md).
 - Briefs never skip or narrow a Hard Eng check; a builder reports only after its plan's Complete check passes.
 - Brief every worker (replacement workers included): never ask a person for a secret or call `request_secret`; if a needed key file is missing or empty, stop and report its path to the coordinator.
 - Before starting a worker, read the `Key file:` lines in `check`'s `notChecked`. Do not start a worker whose needed key file is listed there; for a missing or empty key file, ask the owner in chat (never on the board) to place the gitignored file at that path in the main checkout without pasting its contents in chat.
+- The person approves a skip in your session → the brief gives your session ID and the person's exact words, with your question when the answer is short, such as "yes". The worker's plan line quotes them and adds `(session <ID>)`.
 - Before starting a builder, compare the files its plan touches with each open card PR; shared files → start it after that PR merges. After each merge to the base branch, an open card PR that now conflicts is its builder's next job: rebase, rerun its check, push.
 - New or changed save → one real save on a deployed test environment, read back and removed, before the testing move; tests and fakes are not proof.
 - Only a real user event can prove the card → `label <card> add "Waiting for real case"` + its check in `handover.md`.

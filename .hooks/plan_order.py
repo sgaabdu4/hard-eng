@@ -228,7 +228,11 @@ def _test_line(name: str) -> Callable[[Touch], bool]:
     return adds
 
 
-def plan_first(branch: Branch, plans: dict[str, list[tuple[str, str]]]) -> list[str]:
+def plan_first(
+    branch: Branch,
+    plans: dict[str, list[tuple[str, str]]],
+    skip: set[str] | None = None,
+) -> list[str]:
     """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
     added: dict[str, int] = {}
     for path, name in {ref for refs in plans.values() for ref in refs}:
@@ -255,7 +259,10 @@ def plan_first(branch: Branch, plans: dict[str, list[tuple[str, str]]]) -> list[
         for test in added
     }
     problems = []
+    skipped = skip or set()
     for plan, mark in rows.items():
+        if plan in skipped:
+            continue
         late = [
             (code, test)
             for code, test in naming[plan]
@@ -282,7 +289,7 @@ def _mocked(lines: list[str]) -> bool:
     )
 
 
-def _screen_change(patterns: list[str]) -> Callable[[Commit], str | None]:
+def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | None]:
     from ui_proof import Change, is_visible, matches
 
     def shown(commit: Commit) -> str | None:
@@ -291,7 +298,16 @@ def _screen_change(patterns: list[str]) -> Callable[[Commit], str | None]:
                 name
                 for name, touch in sorted(commit.files.items())
                 if matches(name, patterns)
-                and is_visible(Change(name, "\n".join(touch.patch) or None))
+                and is_visible(
+                    Change(
+                        name,
+                        "\n".join(touch.patch) or None,
+                        (root / name).read_text(errors="replace")
+                        if name.endswith((".dart", ".swift"))
+                        and (root / name).is_file()
+                        else None,
+                    )
+                )
             ),
             None,
         )
@@ -403,7 +419,11 @@ def _unchanged(root: Path, plans: list[str]) -> bool:
 
 
 def mock_first(
-    branch: Branch, plans: list[str], patterns: list[str], screens: set[str]
+    branch: Branch,
+    plans: list[str],
+    patterns: list[str],
+    screens: set[str],
+    landed: set[str],
 ) -> str | None:
     """The first commit that touches a screen file bounds the search: a plan whose mock comes before it settles the branch without the visible-change test."""
     touched = next(
@@ -417,7 +437,7 @@ def mock_first(
             mark, plan = found, name
         if mark < touched:
             break
-    shown = _screen_change(patterns) if touched <= mark else None
+    shown = _screen_change(branch.root, patterns) if touched <= mark else None
     screen = next(
         (
             (n, name)
@@ -431,7 +451,7 @@ def mock_first(
     if screen is None:
         if not plan:
             return None
-        judged = [n for n in plans if _redrawn(branch, n)]
+        judged = [n for n in plans if n not in landed and _redrawn(branch, n)]
         return next(
             (
                 problem
@@ -484,15 +504,24 @@ def regressions(sections: dict[str, str]) -> list[Regression] | None:
 
 def _judged(
     root: Path, changed: set[str]
-) -> tuple[dict[str, list[tuple[str, str]]], dict[str, list[Regression]]]:
-    """Each changed plan with a Status, the `path::test` names of its rows, and the Regression rows of each plan that fixes a bug."""
+) -> tuple[
+    dict[str, list[tuple[str, str]]],
+    dict[str, list[Regression]],
+    dict[str, str],
+]:
+    """Each changed plan with a Status, the `path::test` names of its rows, its Regression rows, and any changed Hotfix plan text."""
+    from plan_hotfix import is_hotfix_text
+
     found: dict[str, list[tuple[str, str]]] = {}
     fixes: dict[str, list[Regression]] = {}
+    hotfixes: dict[str, str] = {}
     for path in plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
         if plan_status(text) is None:
             continue
+        if is_hotfix_text(text):
+            hotfixes[name] = text
         try:
             sections = plan_sections(text, allow_placeholders=True)
         except (ValueError, KeyError):
@@ -501,7 +530,7 @@ def _judged(
         found[name] = acceptance_references(sections)
         if (rows := regressions(sections)) is not None:
             fixes[name] = rows
-    return found, fixes
+    return found, fixes, hotfixes
 
 
 def _late_regression(
@@ -593,12 +622,89 @@ def _parents(root: Path, plans: dict[str, list[tuple[str, str]]]) -> set[str]:
     return found
 
 
+def _landed(
+    branch: Branch,
+    hotfixes: dict[str, str],
+) -> tuple[set[str], set[str] | None]:
+    from plan_hotfix import carried, unlanded_commits
+
+    if not hotfixes:
+        return set(), None
+    found_base = unlanded_commits(branch.root, branch.point)
+    if found_base is None:
+        return set(), None
+    merged, unlanded = found_base
+    if all(c.sha in unlanded for c in branch.commits):
+        return set(), None
+    found = {
+        name
+        for name, text in hotfixes.items()
+        if carried(branch.root, branch.point, merged, name, text)
+        and not any(c.sha in unlanded and name in c.files for c in branch.commits)
+    }
+    return found, unlanded
+
+
+def _mock_issues(
+    branch: Branch,
+    mocks: list[str],
+    patterns: list[str],
+    screens: set[str],
+    landed: set[str],
+) -> list[str]:
+    if not screens:
+        return []
+    problem = mock_first(branch, mocks, patterns, screens, landed)
+    return [problem] if problem else []
+
+
+def _judged_fixes(
+    fixes: dict[str, list[Regression]], landed: set[str]
+) -> dict[str, list[Regression]]:
+    return {
+        k: v
+        for k, v in fixes.items()
+        if k not in landed or (v and all(f for _, f in v))
+    }
+
+
+def _order_problems(
+    branch: Branch,
+    plans: dict[str, list[tuple[str, str]]],
+    fixes: dict[str, list[Regression]],
+    hotfixes: dict[str, str],
+    mocks: list[str],
+    patterns: list[str],
+    screens: set[str],
+) -> list[str]:
+    plan_issues = plan_first(branch, plans)
+    fix_issues = regression_first(branch, fixes)
+    mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
+    if not (plan_issues or fix_issues or mock_issues):
+        return []
+    landed, unlanded = _landed(branch, hotfixes)
+    if unlanded is None:
+        return plan_issues + fix_issues + mock_issues
+    extra = Branch(
+        branch.root, branch.point, [c for c in branch.commits if c.sha in unlanded]
+    )
+    if landed and plan_issues:
+        landed_plans = {k: v for k, v in plans.items() if k in landed}
+        plan_issues = plan_first(branch, plans, skip=landed) + plan_first(
+            extra, landed_plans
+        )
+    fix_issues = regression_first(extra, _judged_fixes(fixes, landed))
+    if landed and mock_issues:
+        mock_issues = _mock_issues(branch, mocks, patterns, screens, landed)
+    return plan_issues + fix_issues + mock_issues
+
+
 def order_problem(root: Path, point: str | None) -> None:
     """Raise when the branch's history shows code or screen code before the plan that covers it."""
     if point is None or point == "HEAD":
         return
     changed = changed_files(root, point) or set()
-    plans, fixes = _judged(root, changed)
+    plans, fixes, hotfixes = _judged(root, changed)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -625,9 +731,9 @@ def order_problem(root: Path, point: str | None) -> None:
     }
     paths = mocks | tests | screens | features | fixed
     branch = Branch(root, point, read_history(root, point, paths))
-    problems = plan_first(branch, plans) + regression_first(branch, fixes)
-    if screens and (problem := mock_first(branch, sorted(mocks), patterns, screens)):
-        problems.append(problem)
+    problems = _order_problems(
+        branch, plans, fixes, hotfixes, sorted(mocks), patterns, screens
+    )
     if features:
         problems += unplanned_features(branch, sorted(mocks), features, patterns)
     if problems:

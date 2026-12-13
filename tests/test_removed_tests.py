@@ -70,7 +70,8 @@ SENT = (
     ("removed", "name", "passes"),
     [
         (PAID, "shows label 'Paid'", True),
-        (PAID, "\"shows label 'Paid'\"", True),
+        (PAID, "`shows label 'Paid'`", True),
+        (PAID, "\"shows label 'Paid'\"", False),
         (SENT, 'saving the form clears "sent already"', True),
         (SENT, '`saving the form clears "sent already"`', True),
         (PAID, "shows label 'Paid", False),
@@ -343,7 +344,11 @@ def test_a_line_starts_a_test_only_in_a_test_start_form(
     [
         (
             "- Removed test: `a.py` :: 'checks the row' :: kept",
-            {("a.py", "checks the row")},
+            {("a.py", "'checks the row'")},
+        ),
+        (
+            "- Removed test: `a.py` :: `checks the row` :: kept",
+            {("a.py", "`checks the row`"), ("a.py", "checks the row")},
         ),
         ("Removed test:a.py::b :: c :: d", {("a.py", "b")}),
         ("-Removed test: a.py :: b :: c", set()),

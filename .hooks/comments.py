@@ -761,7 +761,7 @@ def assertion_balance(
     skipped: set[str],
     base: str,
     gone: dict[str, str],
-) -> tuple[list[str], int]:
+) -> tuple[dict[str, str | None], int]:
     tests = [
         name
         for name in scoped_names(added, removed)
@@ -772,18 +772,23 @@ def assertion_balance(
         gained += len(assertion_lines(name, added.get(name, [])))
         dropped += len(assertion_lines(name, removed.get(name, [])))
     if dropped <= gained:
-        return [], gained
+        return {}, gained
     from removed_tests import (
         judged_tests,
         lost_assertions,
         package_removals,
         recorded_removals,
         removed_blocks,
+        removed_files,
         retired_names,
     )
 
+    covered = removed_files(root, added)
     blocks = [
-        (name, b) for name in tests for b in removed_blocks(removed.get(name, []))
+        (name, b)
+        for name in tests
+        if name not in covered
+        for b in removed_blocks(removed.get(name, []))
     ]
     judged = judged_tests(blocks, recorded_removals(added))
     retired: tuple[set[str], set[str]] = (set(), set())
@@ -809,7 +814,9 @@ def is_ancestor(root: Path, older: str, newer: str) -> bool:
     )
 
 
-def whole_branch_balance(root: Path, point: str) -> tuple[str, list[str], int] | None:
+def whole_branch_balance(
+    root: Path, point: str
+) -> tuple[str, dict[str, str | None], int] | None:
     """The assertion balance from the branch point, when it lies before the judged range."""
     whole = default_branch_point(root)
     if not whole or whole == point or not is_ancestor(root, whole, point):
@@ -913,15 +920,20 @@ def validate_suppressions(
     if len(lost) > gained and base and (whole := whole_branch_balance(root, point)):
         point, lost, gained = whole
     if len(lost) > gained:
+        tests = "; ".join(dict.fromkeys(filter(None, lost.values())))
         found.append(
             f"tests lose {len(lost) - gained} assertion lines net "
             f"({len(lost)} removed, {gained} added) since {point[:12]}; "
             f"removed at {', '.join(lost)}. "
-            "To remove a whole test, add `Removed test: <path> :: <test name> :: "
+            + (f"Lost tests (path :: name): {tests}. " if tests else "")
+            + "To remove a whole test, add `Removed test: <path> :: <test name> :: "
             "<what still proves it or why it is unneeded>` to the plan; the test name "
             "is the function name for a Python test or for a helper with assertions, "
-            "and the text between the quotes for it(), test() and testWidgets(). An "
-            "assertion in a test that stays must stay or get an equal check"
+            "and the text between the quotes for it(), test() and testWidgets(). For a "
+            "test file gone at the head, add `Removed test file: <path> :: <what still "
+            "proves it or why it is unneeded>`; it covers every test and helper in "
+            "that file, and a file that still exists gets no cover. An assertion in a "
+            "test that stays must stay or get an equal check"
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []

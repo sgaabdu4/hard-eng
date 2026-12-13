@@ -266,3 +266,117 @@ def test_a_logo_heading_in_the_app_header_is_not_the_page_title(
 ) -> None:
     _, marked, _ = reach_of(tmp_path, site, browser, "app", APP_HEADER)
     assert "Export units" in marked, marked
+
+
+HEAD_BLOCK = (
+    "<!doctype html><html lang=en><title>Head block</title>"
+    f"{STYLE}<body><main>"
+    "<div><div class=bar><h1>Visits</h1><a href='#'>Help</a></div>"
+    "<div class=bar style='width:1200px'><span>12 visits</span>"
+    f"<button style='{BUTTON}'>Add a visit</button></div></div>"
+    "<div class=bar style='width:1200px'><span>Unit 5</span>"
+    f"<button style='{BUTTON}'>Open unit</button></div>"
+    "</main></body>"
+)
+
+
+def test_an_action_on_the_row_under_the_page_title_is_grouped(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, far = reach_of(tmp_path, site, browser, "head", HEAD_BLOCK)
+    assert marked == ["Add a visit", "Help"], marked
+    assert far["Open unit"] is False
+    page = HEAD_BLOCK.replace("</a></div>", "</a></div><p>Every visit this week</p>", 1)
+    _, marked, far = reach_of(tmp_path, site, browser, "subtitle", page)
+    assert marked == ["Help"], marked
+    assert far["Add a visit"] is False
+    action = f"<button style='{BUTTON}'>Add a visit</button>"
+    page = HEAD_BLOCK.replace(
+        action, f"<input type=button aria-label='Add a visit' style='{BUTTON}'>"
+    )
+    _, marked, _ = reach_of(tmp_path, site, browser, "input", page)
+    assert marked == ["Add a visit", "Help"], marked
+    for name, opening, tag in (
+        ("form", "form", "form"),
+        ("card", "article", "article"),
+        ("region", "div role=region aria-label=Visits", "div"),
+    ):
+        page = HEAD_BLOCK.replace(
+            "<div class=bar style='width:1200px'><span>12",
+            f"<{opening} class=bar style='width:1200px'><span>12",
+        ).replace(f"{action}</div>", f"{action}</{tag}>")
+        _, marked, far = reach_of(tmp_path, site, browser, name, page)
+        assert marked == ["Help"], marked
+        assert far["Add a visit"] is False
+
+
+META_ROW = (
+    "<div class=bar style='width:1200px;margin-top:12px'>"
+    "<div><span>12 visits</span> <span>3 today</span></div>"
+    f"<div><button style='{BUTTON}'>Add a visit</button></div></div>"
+)
+LISTED_HEAD = (
+    "<!doctype html><html lang=en><title>Listed head</title>"
+    f"{STYLE}<body><main><div style='padding:32px'>"
+    "<header><div><h1>Visits</h1><p>Every visit this week</p></div></header>"
+    f"{META_ROW}<div><p>Two updates</p></div>"
+    "<ul><li>Unit 4 visit</li><li>Unit 5 visit</li></ul>"
+    "</div></main></body>"
+)
+
+
+def test_an_action_on_the_first_row_after_the_title_block_is_grouped_above_a_list(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    _, marked, _ = reach_of(tmp_path, site, browser, "listed", LISTED_HEAD)
+    assert marked == ["Add a visit"], marked
+    contents = LISTED_HEAD.replace(
+        META_ROW, f"<div style='display:contents'>{META_ROW}</div>"
+    )
+    _, marked, _ = reach_of(tmp_path, site, browser, "contents", contents)
+    assert marked == ["Add a visit"], marked
+    lower = "<div class=bar style='width:1200px'><span>Last visit</span>"
+    lower += f"<button style='{BUTTON}'>Open visit</button></div>"
+    joined = LISTED_HEAD.replace(META_ROW, f"<div>{META_ROW}{lower}</div>")
+    _, marked, far = reach_of(tmp_path, site, browser, "joined", joined)
+    assert marked == ["Add a visit"], marked
+    assert far["Open visit"] is False
+    short = LISTED_HEAD.replace(META_ROW, f"<div><div>3 today</div>{lower}</div>")
+    _, _, far = reach_of(tmp_path, site, browser, "short", short)
+    assert far["Open visit"] is False
+    second = LISTED_HEAD.replace("</header>", "</header><p>Showing this week</p>")
+    in_item = LISTED_HEAD.replace(META_ROW, f"<ul><li>{META_ROW}</li></ul>")
+    card = LISTED_HEAD.replace("margin-top:12px", "border:1px solid #888")
+    ring = LISTED_HEAD.replace("margin-top:12px", "box-shadow:0 0 0 1px #888")
+    pages = (("second", second), ("item", in_item), ("card", card), ("ring", ring))
+    for page, html in pages:
+        _, marked, far = reach_of(tmp_path, site, browser, page, html)
+        assert marked == [], marked
+        assert far["Add a visit"] is False
+
+
+def settings_page(names: tuple[str, ...], *, wrapped: bool) -> str:
+    head = "<h1>Settings</h1>" + "".join(
+        f"<div class=bar style='width:1200px'><span>{name}</span>"
+        f"<button role=switch aria-checked=false aria-label='{name} switch' "
+        f"style='{BUTTON}'>{ICON}</button></div>"
+        for name in names
+    )
+    return (
+        "<!doctype html><html lang=en><title>Settings</title>"
+        f"{STYLE}<body><main>{f'<div>{head}</div>' if wrapped else head}</main></body>"
+    )
+
+
+def test_a_far_switch_on_a_settings_row_under_the_page_title_is_still_far(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    pages = {
+        "settings": settings_page(("Email alerts", "Dark mode"), wrapped=False),
+        "wrapped": settings_page(("Email alerts", "Dark mode"), wrapped=True),
+        "one": settings_page(("Email alerts",), wrapped=True),
+    }
+    for page, html in pages.items():
+        _, marked, far = reach_of(tmp_path, site, browser, page, html)
+        assert marked == [], marked
+        assert far["Email alerts switch"] is False

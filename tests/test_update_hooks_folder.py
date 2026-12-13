@@ -7,12 +7,18 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import change_size
+import ci_setup
+import debt
 import hook_chain
+import hook_launchers
 import pytest
 import update
 import update_runner
 from conftest import add_origin, commit, copy_product_docs, git, init
+from project_files import keeping
+from test_debt_schedule import recorded
 from test_hook_chain import husky_shims
+from test_scaffold_replay import release_now
 from test_update_runner import SRC_PROJECT, add_src_package
 from test_updates import select_release
 
@@ -46,7 +52,7 @@ def installed_project(
         husky_shims(project)
         (project / ".husky/pre-push").write_text("echo owner hook\n")
     else:
-        (project / hooks).mkdir()
+        (project / hooks).mkdir(parents=True)
         (project / hooks / "pre-push").write_text(OWNER_HOOK)
         (project / hooks / "pre-push").chmod(0o755)
         git(project, "config", "core.hooksPath", hooks)
@@ -571,3 +577,91 @@ def test_an_update_that_chains_a_tracked_worktree_hook_stays_update_only(
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
     assert change_size.update_only(project, base, names)
     assert update.check_scaffold_update(project, base)
+
+
+OLD_L, NEW_L = hook_chain.OLD_WORKTREE_LAUNCHER, hook_chain.WORKTREE_LAUNCHER
+PRE_L = hook_launchers.PYTHON_LAUNCHER
+OTHER, FX = "other-hooks/post-checkout", "tests/fixtures/post-checkout"
+FX_PRE = "tests/fixtures/pre-push"
+VALID_CASES = {
+    "githooks-old-launcher": (".githooks", OLD_L),
+    "githooks-chained": (".githooks", OWNER_MARKER),
+    "nested-dir": ("scripts/hooks", OLD_L),
+    "husky": (".husky", HUSKY_MARKER),
+}
+TAMPER_CASES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
+    "untracked-dir": ({"fake/other.txt": "note\n"}, {"fake/post-checkout": NEW_L}),
+    "unrelated-file": ({}, {"fake/other.txt": "extra\n"}),
+    "multiple-dirs": ({LAUNCHER: OLD_L, OTHER: OLD_L}, {OTHER: NEW_L}),
+    "tampered": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L + "# tampered\n"}),
+    "fixture-hook": ({FX: OLD_L, FX_PRE: PRE_L}, {FX: NEW_L}),
+    "crlf": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L.replace("\n", "\r\n")}),
+}
+
+
+def clone_ci_update(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    hooks: str,
+    before: dict[str, str],
+    after: dict[str, str] | None = None,
+) -> tuple[Path, Path, str, set[str]]:
+    project = installed_project(release, monkeypatch, hooks)
+    for rel, text in before.items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        track_owner_hook(project, rel, text, 0o644 if rel == FX_PRE else 0o755)
+    base = git(project, "rev-parse", "HEAD")
+    release_now(release[0], monkeypatch, "a newer release")
+    update.update(project)
+    for rel, text in (after or {}).items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(text)
+    recorded(project, 2, 2, 0)
+    commit(project, "record first debt file")
+    names = set(git(project, "diff", "--name-only", base).splitlines())
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    git(project, "clone", "--quiet", str(project), str(ci := project.parent / "ci"))
+    return project, ci, base, names - {debt.DEBT_FILE}
+
+
+@pytest.mark.parametrize("kind", VALID_CASES)
+def test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    hooks, initial = VALID_CASES[kind]
+    hook = f"{hooks}/post-checkout"
+    one = {hook: initial}
+    project, ci, base, names = clone_ci_update(release, monkeypatch, hooks, one)
+    assert hook in names and debt.sole_update(project, base)
+    debt.require_shrink(project, base, full=False)
+    cfg = ["git", "config", "core.hooksPath"]
+    assert subprocess.run(cfg, cwd=ci, check=False).returncode
+    assert hooks != ".husky" or not (ci / ".husky/_").exists()
+    found = update.update_since(ci, base)
+    assert found is not None
+    sources = update.shared_sources(*found)
+    with keeping("references", "listings"):
+        ci_setup.setup_written(ci, base, {"hard-eng.gates.json"}, sources)
+        assert debt.sole_update(ci, base) and change_size.update_only(ci, base, names)
+        assert update.check_scaffold_update(ci, base)
+        debt.require_shrink(ci, base, full=False)
+        debt.require_shrink(ci, base, full=True)
+    git(ci, "config", "core.hooksPath", str(ci.parent / "runner-hooks"))
+    want = ".husky/_" if hooks == ".husky" else hooks
+    assert debt.sole_update(ci, base)
+    assert hook_chain.tracked_hooks_path(ci, base, names | {"a/pre-push"}) == want
+    if hooks != ".husky":
+        (ci / hook).chmod(0o644)
+        assert not debt.sole_update(ci, base)
+
+
+@pytest.mark.parametrize("kind", TAMPER_CASES)
+def test_a_fresh_clone_without_hooks_path_still_refuses_untracked_multiple_or_tampered_hooks(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    before, after = TAMPER_CASES[kind]
+    _, ci, base, _ = clone_ci_update(release, monkeypatch, ".githooks", before, after)
+    assert not debt.sole_update(ci, base) and not update.check_scaffold_update(ci, base)
+    for full in (False, True):
+        with pytest.raises(ValueError, match="holds the Hard Eng update alone"):
+            debt.require_shrink(ci, base, full=full)
