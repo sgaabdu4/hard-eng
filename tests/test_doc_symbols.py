@@ -159,7 +159,11 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
         ),
         "pkg/__init__.py": "from .client import Client as LegacyClient\nfrom .client import Keep\n",
         "config.py": "default_timeout = 30\nkeep_timeout = 60\nFLAGS = ['--rst-masked']\n",
-        "settings.toml": "db.legacy_timeout = 30\nserver.kept_timeout = 60\n",
+        "settings.toml": (
+            "db.legacy_timeout = 30\n"
+            "server.legacy_timeout = 45\n"
+            "server.kept_timeout = 60\n"
+        ),
         "api.py": (
             "def dropped_api() -> int:\n    return 1\n\n"
             "def kept_api_one() -> int:\n    return 2\n\n"
@@ -172,7 +176,9 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
     (root / "src/index.ts").write_text('export {\n  keptExport,\n} from "./client";\n')
     (root / "pkg/__init__.py").write_text("from .client import Keep\n")
     (root / "config.py").write_text("keep_timeout = 60\nFLAGS = []\n")
-    (root / "settings.toml").write_text("[server]\nkept_timeout = 60\n")
+    (root / "settings.toml").write_text(
+        "[server]\nlegacy_timeout = 45\nkept_timeout = 60\n"
+    )
     (root / "tests").mkdir()
     git(root, "mv", "api.py", "tests/api_fixture.py")
     (root / "tests/api_fixture.py").write_text(
@@ -186,7 +192,7 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
         "`legacyClient` was removed by this branch but a core doc still names it at README.md:2",
         "`LegacyClient` was removed by this branch but a core doc still names it at README.md:2",
         "`default_timeout` was removed by this branch but a core doc still names it at README.md:2",
-        "`legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
+        "`db.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
         "`--rst-masked` was removed by this branch but a core doc still names it at README.md:4",
         "`dropped_api` was removed by this branch but a core doc still names it at README.md:4",
     ):
