@@ -22,7 +22,16 @@ for (const { toggle, title, region } of foldCandidates()) {
   tap.click();
   await frame();
   if (location.href !== page[0] || !toggle.isConnected) break;
-  if (toggle.getAttribute("aria-expanded") !== before) continue;
+  if (toggle.getAttribute("aria-expanded") !== before) {
+    tap.click();
+    await frame();
+    if (location.href !== page[0] || !toggle.isConnected) break;
+    if (toggle.getAttribute("aria-expanded") !== before) {
+      toggle.click();
+      await frame();
+    }
+    continue;
+  }
   if (document.body.innerText.length !== page[1]) break;
   const closed = fold(region);
   toggle.click();
