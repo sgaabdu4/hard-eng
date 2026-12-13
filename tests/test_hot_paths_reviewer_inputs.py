@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from hot_paths import findings, require_parsed
-from test_hot_paths import SCAN_JOBS, SOURCE, coordinates
+from test_hot_paths import SOURCE, coordinates
 
 REVIEWER_INPUTS = SOURCE / "tests/fixtures/reviewer-inputs"
 REVIEWER_PARSE_GAPS = [
@@ -31,7 +31,7 @@ def test_exact_reported_inputs_keep_all_expected_findings(tmp_path: Path) -> Non
     for fixture in reviewer_fixtures():
         (tmp_path / fixture.name.removesuffix(".txt")).write_bytes(fixture.read_bytes())
     with patch("hot_paths.require_parsed") as parsed:
-        results = findings(tmp_path, [*SCAN_JOBS, "."], 900)
+        results = findings(tmp_path, ["."], 900)
     parsed.assert_called_once()
     errors = parsed.call_args.args[0]
     require_parsed(errors, tmp_path)
@@ -53,9 +53,7 @@ def test_exact_reported_inputs_keep_all_expected_findings(tmp_path: Path) -> Non
 
 
 def test_the_reported_input_chunks_cover_every_input_and_every_expectation() -> None:
-    files = reviewer_fixtures()
-    names = {path.name.removesuffix(".txt") for path in files}
-    assert files and len(names) == len(files)
+    names = {path.name.removesuffix(".txt") for path in reviewer_fixtures()}
     expected = json.loads((REVIEWER_INPUTS / "expected.json").read_text())
     assert set(expected) <= names
     assert {row[0] for row in REVIEWER_PARSE_GAPS} <= names

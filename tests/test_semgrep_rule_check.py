@@ -38,11 +38,10 @@ REUSED_TEXT = """rules:
 """
 
 
-def load_log(rules: Path | Sequence[Path], root: Path, *flags: str) -> str:
+def load_log(rules: Sequence[Path], root: Path, *flags: str) -> str:
     """What Semgrep prints when it loads one or more rule files and scans one empty file."""
     (root / "empty.py").write_text("")
-    paths = [rules] if isinstance(rules, Path) else list(rules)
-    configs = [arg for path in paths for arg in ("--config", str(path))]
+    configs = [arg for path in rules for arg in ("--config", str(path))]
     command = managed_command(["semgrep", "scan", *configs, "--metrics=off"])
     result = subprocess.run(
         [*command, *flags, "--json", "--output", "report.json", "empty.py"],
@@ -186,7 +185,7 @@ def test_real_semgrep_in_quiet_mode_fails_the_gate(tmp_path: Path) -> None:
     """Quiet mode hides the line of the weaker check on a rule file that has the fault; the missing summary still fails the gate."""
     rules = tmp_path / "rules.yaml"
     rules.write_text(REUSED_TEXT)
-    log = load_log(rules, tmp_path, "--quiet")
+    log = load_log([rules], tmp_path, "--quiet")
     assert SEMGREP_FELL_BACK not in log
     with pytest.raises(ValueError, match="printed no scan summary"):
         reports.validate_scanner_log("semgrep", io.StringIO(log))
@@ -200,4 +199,6 @@ def test_real_semgrep_still_names_the_weaker_check_the_way_the_gate_reads_it(
     rules = tmp_path / "rules.yaml"
     rules.write_text(REUSED_TEXT)
     with pytest.raises(ValueError, match="weaker check"):
-        reports.validate_scanner_log("semgrep", io.StringIO(load_log(rules, tmp_path)))
+        reports.validate_scanner_log(
+            "semgrep", io.StringIO(load_log([rules], tmp_path))
+        )
