@@ -356,3 +356,30 @@ def test_a_new_long_rule_line_in_a_skill_reference_fails_while_old_long_lines_pa
     )
     installed_ref.write_text(f"# Rules\n\n{new_long}\n")
     validate_rules(root, base, full=True)
+
+
+def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
+    tmp_path: Path,
+) -> None:
+    """HE-LEAN-RULE-FILES: removed fenced lines do not offset newly added prose lines over 600 chars."""
+    old_fenced = "code " * 130
+    new_prose = "rule " * 130
+    root = instruction_repo(
+        tmp_path,
+        "# Rules\n",
+        {
+            ".agents/skills/s/SKILL.md": (
+                "---\nname: s\ndescription: S skill.\n---\n\nSee [guide](references/guide.md).\n"
+            ),
+            ".agents/skills/s/references/guide.md": (
+                f"# Guide\n\n{FENCE}text\n{old_fenced}\n{FENCE}\n"
+            ),
+        },
+    )
+    base = git(root, "rev-parse", "HEAD")
+    guide = root / ".agents/skills/s/references/guide.md"
+    guide.write_text(f"# Guide\n\n{new_prose}\n")
+    with pytest.raises(ValueError) as refused:
+        validate_rules(root, base, full=True)
+    assert ".agents/skills/s/references/guide.md:3:" in str(refused.value)
+    assert "600" in str(refused.value)
