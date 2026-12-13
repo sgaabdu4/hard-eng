@@ -62,7 +62,7 @@ def test_the_refusal_names_the_plan_that_it_judges_and_says_why(
     owner = str(two_plan_ci_problem(tmp_path, monkeypatch, "Owners: src/App.tsx"))
     assert (
         "ux_reference says N/A in features/b/PLAN.md, which is judged on these "
-        "files because its line `Owners: src/App.tsx` names them; write the real reference"
+        "files because it names them on `Owners: src/App.tsx`; write the real reference"
     ) in owner
     only = str(
         plans_reference_problem({"features/a/PLAN.md": NA_PLAN}, ["src/App.tsx"])
