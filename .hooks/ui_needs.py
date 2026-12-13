@@ -241,6 +241,8 @@ def _web_evidence(
         root, active, plan_routes, visible, candidates
     )
     if problem:
+        if (library := library_file(root, visible)) is not None:
+            problem += f"; {library} is in the shared UI library, so the plan's Surface must name 2 or more routes"
         return problem, (), web_routes
     if not web_routes and plan_routes:
         return None, (), web_routes
