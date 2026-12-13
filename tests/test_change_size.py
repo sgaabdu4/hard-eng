@@ -330,9 +330,12 @@ BIG_CHANGES = [
     (new_file, "it adds, deletes or renames the file new.py"),
     (deleted_file, "it adds, deletes or renames the file d.py"),
     (binary_file, "it changes the binary file image.bin"),
-    (
-        partial(edit, name="uv.lock", count=1),
-        "it changes uv.lock, which needs a plan unless only dependency versions change",
+    *(
+        (
+            partial(edit, name=lock, count=1),
+            f"it changes {lock}, which needs a plan unless only dependency versions change",
+        )
+        for lock in ("uv.lock", "Cargo.lock", "go.sum")
     ),
     (
         partial(edit, name=".github/workflows/ci.yml", count=1),
@@ -364,8 +367,10 @@ EXCEPTION = "needs a plan unless only dependency versions change"
     ("name", "reason"),
     [
         ("bun.lock", EXCEPTION),
-        ("deno.lock", EXCEPTION),
+        ("deno.lock", "always needs a plan"),
         ("package.json", EXCEPTION),
+        ("Cargo.toml", EXCEPTION),
+        ("go.mod", "always needs a plan"),
         ("deno.json", "always needs a plan"),
         ("deno.jsonc", "always needs a plan"),
         ("requirements.txt", "always needs a plan"),
