@@ -627,31 +627,25 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
     commit(repository, "bump decimate")
     run = debt_update.update_run(repository, groups, base)
     assert [group["path"] for group in run] == ["app"]
-    assert [gate["name"] for gate in run[0]["checks"]] == [
-        "lockfile",
-        "generate-code",
-        "tests",
-        "dead-code",
-    ]
+    expected = ["lockfile", "generate-code", "tests", "dead-code"]
+    assert [gate["name"] for gate in run[0]["checks"]] == expected
     ordered = gate_schedule.gate_order(
         [(group, gate) for group in run for gate in group["checks"]]
     )
-    assert [gate["name"] for _, gate in ordered] == [
-        "lockfile",
-        "generate-code",
-        "tests",
-        "dead-code",
-    ]
+    assert [gate["name"] for _, gate in ordered] == expected
     groups = write_gates("1.1.0", ["./generate-code", "--strict"])
     commit(repository, "also change generated gate")
     deduped = debt_update.update_run(repository, groups, base)
-    assert [gate["name"] for gate in deduped[0]["checks"]] == [
-        "lockfile",
-        "generate-code",
-        "tests",
-        "dead-code",
-    ]
+    assert [gate["name"] for gate in deduped[0]["checks"]] == expected
+    _assert_workspace_update_run(repository, install, generated, tests, reader)
+    _assert_workspace_unrun_and_nested_roles(repository, install, tests, reader)
+
+
+def _assert_workspace_update_run(
+    repository: Path, install: Gate, generated: Gate, tests: Gate, reader: Gate
+) -> None:
     shared_lint: Gate = {"name": "lint", "role": "lint", "command": ["dart", "analyze"]}
+    build_gen: Gate = {"name": "build-gen", "role": "build", "command": ["./build-gen"]}
     ws_groups: list[Group] = [
         {
             "path": "mobile/app",
@@ -671,7 +665,7 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
             "depends_on": ["mobile"],
             "checks": [shared_lint],
         },
-        {"path": "mobile", "depends_on": [], "checks": [install, generated]},
+        {"path": "mobile", "depends_on": [], "checks": [install, build_gen, generated]},
     ]
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"version": 1, "shared": [], "packages": ws_groups})
@@ -684,15 +678,19 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.2.0'}\n"
     )
     ws_tip = commit(repository, "bump workspace decimate")
+    from unittest import mock
+
+    import dependency_graph
     from ci_jobs import LanguageFilter, language_groups
-    from dependency_graph import reachable
     from gate_config import affected_groups
     from gate_schedule import gate_order
 
-    dart_only, ws_reach = LanguageFilter(("dart",), ()), reachable(ws_groups)
-    ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only)
+    dart_only = LanguageFilter(("dart",), ())
+    ws_reach = dependency_graph.reachable(ws_groups)
+    ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only, ws_reach)
     expected_ws = [
         "mobile/lockfile",
+        "mobile/build-gen",
         "mobile/generate-code",
         "mobile/app/tests",
         "mobile/app/dead-code",
@@ -705,27 +703,40 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         ]
 
     assert names_of(ws_run) == expected_ws
+    with mock.patch.object(
+        dependency_graph, "reachable", side_effect=AssertionError("rebuilt reach")
+    ):
+        assert (
+            debt_update.judge_update(
+                repository,
+                ws_base,
+                (ws_groups, ws_run),
+                (set(), {}),
+                dart_only,
+                ws_reach,
+            )
+            == 0
+        )
     (repository / DEBT_FILE).write_text(
         Record({"mobile/app/dead-code": Counter({"x": 1})}, {}, [(1, 0)]).text()
     )
     full_ws: list[Group] = [*ws_groups, {"path": ".", "checks": []}]
-    first_pass = language_groups(
-        affected_groups(repository, full_ws, ws_tip), dart_only, ws_groups
-    )
-    assert names_of(first_pass) == expected_ws
+
+    def pick() -> list[str]:
+        aff = affected_groups(repository, full_ws, ws_tip, reach=ws_reach)
+        return names_of(language_groups(aff, dart_only, ws_reach))
+
+    assert pick() == expected_ws
     (repository / DEBT_FILE).unlink()
     (repository / "environments").mkdir(exist_ok=True)
     (repository / "environments/production.json").write_text("{}\n")
-    all_ordered = names_of(
-        language_groups(
-            affected_groups(repository, full_ws, ws_tip), dart_only, ws_groups
-        )
-    )
-    assert all_ordered.index("mobile/generate-code") < all_ordered.index(
-        "mobile/app/tests"
+    all_ordered = pick()
+    assert (
+        all_ordered.index("mobile/build-gen")
+        < all_ordered.index("mobile/generate-code")
+        < all_ordered.index("mobile/app/tests")
     )
     (repository / "environments/production.json").unlink()
-    _assert_workspace_unrun_and_nested_roles(repository, install, tests, reader)
 
 
 def _assert_workspace_unrun_and_nested_roles(
@@ -976,14 +987,6 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
     assert debt_update.changed_gate_keys(repository, base3) == set()
     from unittest import mock
 
-    from workflow_shell import logical_shell_lines
-
-    assert [
-        t for _, t, _ in logical_shell_lines("echo ready;# we're ready\nmise install")
-    ] == [
-        "echo ready;# we're ready",
-        "mise install",
-    ]
     with mock.patch.object(
         debt_update, "_dart_analyze", side_effect=AssertionError("parsed shell gate")
     ):

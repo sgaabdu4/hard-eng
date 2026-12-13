@@ -273,8 +273,22 @@ def test_inline_comments_after_shell_operators_do_not_hide_next_command() -> Non
         "ubuntu-latest",
         "      - run: |\n          echo ready &&# comment\n          mise install\n",
     )
-    for bad in (heredoc_comment, subst_comment, cont_comment):
+    subst_heredoc_comment = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          out=$(\n"
+        "            # comment\n"
+        "            cat <<EOF\n"
+        "          hello\n"
+        "          EOF\n"
+        "          )\n"
+        "          mise install\n",
+    )
+    for bad in (heredoc_comment, subst_comment, cont_comment, subst_heredoc_comment):
         assert len(mise_token_hits(".github/workflows/ci.yml", bad)) == 1
+    assert [
+        t for _, t, _ in logical_shell_lines("echo ready;# we're ready\nmise install")
+    ] == ["echo ready;# we're ready", "mise install"]
     assert [
         t for _, t, _ in logical_shell_lines("echo ready &&# comment\nmise install")
     ] == ["echo ready && mise install"]

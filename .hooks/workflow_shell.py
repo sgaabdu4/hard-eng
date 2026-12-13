@@ -182,6 +182,10 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
             nl = line.find("\n", index)
             index, word_open = (len(line) if nl < 0 else nl + 1), False
             continue
+        if char == "$" and line[index : index + 2] == "$(":
+            index, _ = _scan_cmd_subst_end(line, index + 2)
+            word_open = True
+            continue
         if line[index : index + 3] == "<<<":
             index, word_open = index + 3, False
             continue

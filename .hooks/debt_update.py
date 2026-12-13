@@ -214,12 +214,13 @@ def update_run(
     groups: list[Group],
     judged: str | None = None,
     languages: LanguageFilter = NO_LANGUAGES,
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
-    from dependency_graph import reachable
+    from dependency_graph import ancestor_prereqs, reachable
     from gate_schedule import feeds
     from plans import default_branch_point
-    from process_group import INSTALL_ROLES, _package_prereq
+    from process_group import _package_prereq
     from update_gates import without_freshness_for_update
 
     current = None if conflicted(root) else load_record(root)
@@ -233,7 +234,11 @@ def update_run(
     if not changed:
         return []
     groups = without_freshness_for_update(root, base, groups)
-    reach = reachable([group for group in groups if "depends_on" in group])
+    links = (
+        reach
+        if reach is not None
+        else reachable([group for group in groups if "depends_on" in group])
+    )
     every = [(group, gate) for group in groups for gate in group["checks"]]
     waiting = [
         item for item in every if f"{item[0]['path']}/{item[1]['name']}" in changed
@@ -245,10 +250,10 @@ def update_run(
         waiting += [
             item
             for item in every
-            if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, reach)
+            if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, links)
         ]
     selected = [
-        (group, gate, PurePosixPath(group["path"]), reach.get(group["path"], set()))
+        (group, gate, PurePosixPath(group["path"]), links.get(group["path"], set()))
         for group in groups
         for gate in group["checks"]
         if (id(group), id(gate)) in chosen
@@ -257,11 +262,10 @@ def update_run(
     for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
         if checks:
+            lead = ancestor_prereqs(group["checks"], {"lockfiles"}, True)
             lead = [
-                gate
-                for role in INSTALL_ROLES
-                for gate in group["checks"]
-                if gate.get("role") == role
+                *[g for g in lead if g.get("role") == "lockfiles"],
+                *[g for g in lead if g.get("role") != "lockfiles"],
             ]
             lead_ids = {id(gate) for gate in lead}
             kept.append(
@@ -271,23 +275,31 @@ def update_run(
                 }
             )
             continue
-        prereqs = [
-            gate
-            for role in INSTALL_ROLES
+        hit_roles = {
+            gate.get("role")
             for gate in group["checks"]
-            if gate.get("role") == role
+            if gate.get("role") in {"lockfiles", "generated"}
             and any(
                 _package_prereq(gate, group, hit_g, hit_c, home, deps)
                 for hit_g, hit_c, home, deps in selected
             )
-        ]
-        if prereqs:
+        }
+        if hit_roles:
+            prereqs = ancestor_prereqs(
+                group["checks"],
+                {"lockfiles"} if "lockfiles" in hit_roles else set(),
+                "generated" in hit_roles,
+            )
+            prereqs = [
+                *[g for g in prereqs if g.get("role") == "lockfiles"],
+                *[g for g in prereqs if g.get("role") != "lockfiles"],
+            ]
             kept.append({**group, "checks": prereqs})
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
         kept = shard_groups(kept, "rest")
-    return language_groups(kept, languages, reach)
+    return language_groups(kept, languages, links)
 
 
 def unrun(run: list[Group]) -> list[Group]:
@@ -462,6 +474,7 @@ def judge_update(
     run: tuple[list[Group], list[Group]],
     found: tuple[set[str], dict[str, str]],
     languages: LanguageFilter = NO_LANGUAGES,
+    reach: dict[str, set[str]] | None = None,
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, gate_keys
@@ -511,7 +524,7 @@ def judge_update(
             held = Record(gates, start.rules, start.schedules)
         only = bool(languages.only)
         fresh, problems = _derive_for_judge(root, base, run, found, held, not only)
-        mine = gate_keys(language_groups(run[0], languages))
+        mine = gate_keys(language_groups(run[0], languages, reach))
         trusted = changed_gate_keys(root, hop or base) - mine
         kept = {key: lines for key, lines in fresh.gates.items() if key not in trusted}
         fresh.gates = kept | {

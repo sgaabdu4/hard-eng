@@ -311,10 +311,32 @@ def reachable(packages: list[Group]) -> dict[str, set[str]]:
     return _reachable_edges(_package_edges(packages))
 
 
-def generator_reach(groups: list[Group]) -> dict[str, set[str]]:
+def generator_reach(groups: list[Group]) -> dict[str, set[str]] | None:
     if not any(c.get("role") == "generated" for g in groups for c in g["checks"]):
-        return {}
+        return None
     return reachable([g for g in groups if "depends_on" in g])
+
+
+def ancestor_prereqs(checks: list[Gate], roles: set[str], with_gen: bool) -> list[Gate]:
+    """Role-matched prerequisites plus writer gates before a retained ancestor generator."""
+    last_gen = (
+        max(
+            (i for i, g in enumerate(checks) if g.get("role") == "generated"),
+            default=-1,
+        )
+        if with_gen
+        else -1
+    )
+    if last_gen < 0:
+        return [g for g in checks if g.get("role") in roles]
+    from gate_schedule import writes
+
+    return [
+        g
+        for i, g in enumerate(checks)
+        if g.get("role") in roles
+        or (i <= last_gen and (g.get("role") == "build" or writes(g)))
+    ]
 
 
 def reachable_from(packages: list[Group], direct: Sequence[str]) -> set[str]:

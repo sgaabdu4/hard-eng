@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 from dependency_graph import (
+    ancestor_prereqs,
     cycle_members,
     dependency_review_guidance,
     expand_dependents,
@@ -584,7 +585,7 @@ def selected_services(
 ) -> list[Group]:
     """Keep ancestor dependency and generator checks and the lockfiles a Dart analyzer reads."""
     affected: list[Group] = []
-    links = generator_reach(packages) if reach is None else reach
+    links = (generator_reach(packages) if reach is None else reach) or {}
     dart = {
         (root / g["path"]).resolve() for g in packages if g.get("language") == "dart"
     }
@@ -596,9 +597,8 @@ def selected_services(
         roles = (
             {"lockfiles", "vulnerabilities", "freshness"} if holds else {"lockfiles"}
         )
-        if holds and any(group["path"] in links.get(p, ()) for p in selected):
-            roles.add("generated")
-        services = [gate for gate in group["checks"] if gate.get("role") in roles]
+        gen = holds and any(group["path"] in links.get(p, ()) for p in selected)
+        services = ancestor_prereqs(group["checks"], roles, gen)
         if group["path"] in selected:
             affected.append(group)
         elif (holds or nested) and services:
