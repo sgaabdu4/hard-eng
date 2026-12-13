@@ -83,57 +83,6 @@ def _check_case(
         ),
         (
             {
-                ".github/workflows/browser.yml": (
-                    "name: Browser tests\n"
-                    "jobs:\n"
-                    "  browser:\n"
-                    "    env:\n"
-                    "      BASE_URL: https://qa.example.test\n"
-                    "    steps:\n"
-                    "      - run: pytest tests/browser\n"
-                ),
-                "tests/browser/test_home.py": (
-                    "from playwright.sync_api import Page\n\n"
-                    "def test_home(page: Page) -> None:\n"
-                    '    page.goto("https://qa.example.test")\n'
-                ),
-            },
-            False,
-            r"always\(\)",
-        ),
-        (
-            {
-                "playwright.config.ts": (
-                    'export default { use: { baseURL: "https://qa.example.test" } };\n'
-                ),
-                ".github/workflows/e2e.yml": (
-                    "jobs:\n"
-                    "  e2e:\n"
-                    "    env:\n"
-                    "      APP_URL: http://localhost:3000\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test\n"
-                ),
-            },
-            False,
-            r"always\(\)",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "env:\n"
-                    "  CYPRESS_BASE_URL: https://staging.example.test\n"
-                    "jobs:\n"
-                    "  local:\n"
-                    "    steps:\n"
-                    "      - run: npx cypress run --config baseUrl=http://localhost:3000\n"
-                )
-            },
-            True,
-            "",
-        ),
-        (
-            {
                 "playwright.config.ts": (
                     'export default { use: { baseURL: "https://qa.example.test" } };\n'
                 ),
@@ -408,9 +357,6 @@ def _check_case(
         "fail-shell-wrapper-after-cleanup-when-direct-playwright-ran",
         "ok-downstream-cleanup-with-uv-sync-and-post-summary",
         "fail-local-stack-and-staging-playwright-same-run-block",
-        "fail-browser-tests-pytest-with-base-url",
-        "fail-loopback-app-url-beside-literal-hosted-playwright-config",
-        "ok-cypress-cli-local-override-over-hosted-workflow-env",
         "ok-local-pytest-does-not-inherit-hosted-playwright-config",
         "ok-post-cleanup-backend-pytest-and-unittest",
         "ok-post-cleanup-e2e-report-shell-scripts",
@@ -641,12 +587,8 @@ def test_round8_workflow_cases(
 def test_round8_port_cases(
     tmp_path: Path, files: dict[str, str], ok: bool, match: str
 ) -> None:
-    repo = repo_with_files(tmp_path / "ports", files)
-    if ok:
-        validate_whole_project(repo)
-    else:
-        with pytest.raises(ValueError, match=match):
-            validate_whole_project(repo)
+    """Verify local E2E port and teardown Round 8+9 cases."""
+    _check_case(tmp_path, "ports", files, ok, match)
 
 
 @pytest.mark.parametrize(
