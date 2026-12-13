@@ -474,7 +474,7 @@ def new(session: Session, args: argparse.Namespace) -> Obj:
     refuse_foreign_links(session, title, details, comment_body, cards=cards)
     now = state.utc_now()
     candidates = [card for card in cards if board.is_duplicate_candidate(card, now)]
-    ignored_ids = board.resolve_ignored(cards, candidates, raw_ignored)
+    ignored_ids = board.resolve_ignored(cards, raw_ignored)
     if found := board.find_duplicate(candidates, title, details, ignored_ids):
         ref, shown = board.card_ref(found, board.ambiguous_numbers(cards))
         raise TrelloError(

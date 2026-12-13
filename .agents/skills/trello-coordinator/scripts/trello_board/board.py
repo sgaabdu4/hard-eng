@@ -17,8 +17,9 @@ CARD_NUMBER = re.compile(r"^\s*#(\d+)")
 WORD = re.compile(r"[^\W_]+")
 QUESTION_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\S))+\?")
 HEADING_LINE = re.compile(r"^\s*#{1,6}(?:\s|$)")
-MD_LINK = re.compile(r"\[([^\]\n]*)\]\(https?://[^\s)]+\)")
-TRAILING_PUNCT = ".,;:!?)\"'`]*~"
+MD_LINK = re.compile(r"\[([^\]\n]*)\]\(https?://(?:[^\s()]|\([^\s()]*\))+\)")
+TRAILING_PUNCT = ".,;:!?)\"'`]"
+STRIP_TRAILING = TRAILING_PUNCT + "*~_"
 STOP_WORDS = frozenset(
     {
         "a",
@@ -202,9 +203,7 @@ def card_ref(card: Obj, ambiguous: frozenset[str]) -> tuple[str, str]:
 def strip_links(value: str) -> str:
     without_md = MD_LINK.sub(r"\1", value)
     return LINK.sub(
-        lambda found: found.group(0)[
-            len(found.group(0).rstrip(TRAILING_PUNCT + "_")) :
-        ],
+        lambda found: found.group(0)[len(found.group(0).rstrip(STRIP_TRAILING)) :],
         without_md,
     )
 
@@ -274,15 +273,11 @@ def find_card(cards: list[Obj], ref: str) -> Obj | None:
     return found[0] if found else None
 
 
-def resolve_ignored(
-    cards: list[Obj], candidates: list[Obj], refs: list[str]
-) -> frozenset[str]:
-    eligible = {text(card.get("id")) for card in candidates}
+def resolve_ignored(cards: list[Obj], refs: list[str]) -> frozenset[str]:
     ignored: set[str] = set()
     for ref in refs:
-        found = find_card(cards, ref)
-        if found is not None and (card_id := text(found.get("id"))) in eligible:
-            ignored.add(card_id)
+        if (found := find_card(cards, ref)) is not None:
+            ignored.add(text(found.get("id")))
     return frozenset(ignored)
 
 
