@@ -71,6 +71,7 @@ def main() -> int:
             "uv_seen": (tmp / "hard-eng-tools/uv-cache/ok").is_file(),
             "shared_seen": (tmp / "hard-eng-tools/shared/ok").is_file(),
             "legacy_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise/ok").is_file(),
+            "launcher_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise-launcher/1.0.0/ok").is_file(),
             "branch": out_of("rev-parse", "--abbrev-ref", "HEAD"), "head_sha": out_of("rev-parse", "HEAD"),
             "base_arg": base_arg, "origin_base": out_of("rev-parse", "refs/remotes/origin/develop"),
             "origin_head": out_of("symbolic-ref", "refs/remotes/origin/HEAD"),
@@ -783,6 +784,7 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         host_tmp / "hard-eng-packs/p/ok.json",
         host_tmp / "hard-eng-tools/uv-cache/ok",
         host_tmp / "hard-eng-tools/shared/ok",
+        host_tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok",
         host_tmp / "hard-eng-tools/checkouts" / donor_hash / "mise/ok",
     ]
     for sentinel in sentinels:
@@ -804,6 +806,7 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         assert record["virtual_env"] is None and record["git_tpl"] is None
         assert record["pack_seen"] and record["uv_seen"]
         assert record["shared_seen"] and record["legacy_seen"]
+        assert record["launcher_seen"]
         assert record["git_ssh"] == "false"
         assert record["git_proto"] == "file" and record["git_prompt"] == "0"
         assert all(v == project_compare.DEAD_PORT for v in record["proxies"].values())
