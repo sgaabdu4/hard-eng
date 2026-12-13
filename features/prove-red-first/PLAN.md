@@ -1,6 +1,6 @@
 # Prove red-first: Pin rows for refactors and pre-fix red runs for Regression rows
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -44,14 +44,14 @@ Decision: in `Pin:` and `Regression:` rows, if a named test is a class method or
 
 ## Acceptance + steps
 
-- [ ] Regression commit-order checks already on develop stay intact and share their parser with Pin rows → `tests/test_plan_order.py::test_a_regression_test_added_with_the_fix_fails` and `tests/test_plan_order.py::test_a_regression_test_added_before_the_fix_passes`
-- [ ] A Pin row fails when its test lands with or after the first change to any file it names, passes when added earlier, and triggers no pre-fix red run → `tests/test_plan_order.py::test_a_pin_test_added_with_or_after_the_refactor_fails`, `tests/test_plan_order.py::test_a_pin_test_added_before_the_refactor_passes`, and `tests/test_regression_red.py::test_a_pin_row_triggers_no_pre_fix_red_run`
-- [ ] A Pin row without a test reference or refactored file path fails with the required row form → `tests/test_plan_order.py::test_a_pin_row_without_a_test_or_file_fails`
-- [ ] A Regression test that passes on the code before the fix fails in full check and CI with the exact message `` `<test>` passes on the code before the fix at `<commit>`; it does not reproduce the bug. `` → `tests/test_regression_red.py::test_a_regression_test_that_passes_on_the_pre_fix_tree_fails`
-- [ ] A Regression test that fails on the pre-fix tree and passes at HEAD passes and removes its temporary worktree → `tests/test_regression_red.py::test_a_regression_test_that_fails_before_and_passes_after_passes`
-- [ ] The runner builds single-test commands for pytest, Bun, Flutter/Dart, and Swift without altering gate commands → `tests/test_regression_red.py::test_single_test_commands_for_each_stack` and `tests/test_regression_red.py::test_a_bun_regression_test_is_checked_on_the_pre_fix_tree`
-- [ ] Pre-fix red check runs only in full check and CI on packages whose tests gate passed, never in Stop, pre-push, session, guard, or non-first shards → `tests/test_regression_red.py::test_pre_fix_red_check_runs_only_in_full_check_and_ci`
-- [ ] Static, file-length, `known_first_party`, canary, and `hook_work.py` invariants hold with `.hooks/gate_runner.py` untouched → N/A — verified by `check --base origin/develop --plan-stage Complete`, `release_canary.py` `install_new` read, and `hook_work.py --base origin/develop` on an installed project, recorded in Verification
+- [x] Regression commit-order checks already on develop stay intact and share their parser with Pin rows → `tests/test_plan_order.py::test_a_regression_test_added_with_the_fix_fails` and `tests/test_plan_order.py::test_a_regression_test_added_before_the_fix_passes`
+- [x] A Pin row fails when its test lands with or after the first change to any file it names, passes when added earlier, and triggers no pre-fix red run → `tests/test_plan_order.py::test_a_pin_test_added_with_or_after_the_refactor_fails`, `tests/test_plan_order.py::test_a_pin_test_added_before_the_refactor_passes`, and `tests/test_regression_red.py::test_a_pin_row_triggers_no_pre_fix_red_run`
+- [x] A Pin row without a test reference or refactored file path fails with the required row form → `tests/test_plan_order.py::test_a_pin_row_without_a_test_or_file_fails`
+- [x] A Regression test that passes on the code before the fix fails in full check and CI with the exact message `` `<test>` passes on the code before the fix at `<commit>`; it does not reproduce the bug. `` → `tests/test_regression_red.py::test_a_regression_test_that_passes_on_the_pre_fix_tree_fails`
+- [x] A Regression test that fails on the pre-fix tree and passes at HEAD passes and removes its temporary worktree → `tests/test_regression_red.py::test_a_regression_test_that_fails_before_and_passes_after_passes`
+- [x] The runner builds single-test commands for pytest, Bun, Flutter/Dart, and Swift without altering gate commands → `tests/test_regression_red.py::test_single_test_commands_for_each_stack` and `tests/test_regression_red.py::test_a_bun_regression_test_is_checked_on_the_pre_fix_tree`
+- [x] Pre-fix red check runs only in full check and CI on packages whose tests gate passed, never in Stop, pre-push, session, guard, or non-first shards → `tests/test_regression_red.py::test_pre_fix_red_check_runs_only_in_full_check_and_ci`
+- [x] Static, file-length, `known_first_party`, canary, and `hook_work.py` invariants hold with `.hooks/gate_runner.py` untouched → N/A — verified by `check --base origin/develop --plan-stage Complete`, `release_canary.py` `install_new` read, and `hook_work.py --base origin/develop` on an installed project, recorded in Verification
 
 ## Baseline + execution
 
@@ -70,10 +70,11 @@ N/A — no screen or UI changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — filled after implementation, focused pytest, `check --base origin/develop --plan-stage Complete`, `hook_work.py --base origin/develop`, and clean closing `challenge --local`.
+Result: Passed
+Evidence: Each new test suite failed red first in its own commit (`b9e38c668` Pin tests 3 failed; `10ec08218` regression_red tests 6 failed) before its implementation commit. Focused pytest across `tests/test_plan_order.py`, `tests/test_plan_features.py`, `tests/test_regression_red.py`, `tests/test_hotfix_join.py`, `tests/test_process_group.py`, `tests/test_updates.py::test_installed_hooks_pass_react_doctor_command_input_rule`, and `tests/test_agent_hooks.py::test_installed_hooks_spell_out_no_claude_email_address`: 98 passed in 40.13s (including real `pytest` and real `bun test` pre-fix worktree runs). Ruff format, lint, complexity (`C901 <= 10`, `PLR0912 <= 12`, `PLR0915 <= 50`), annotations, `pyrefly` (0 errors), and Semgrep (`performance.yaml`, `python.yaml`, `p/python` with `--timeout 30`: 164 rules on 3 files, 0 findings) all pass. File lengths: `.hooks/plan_order.py` 768, `.hooks/process_group.py` 998, `.hooks/regression_red.py` 431, `tests/test_plan_order.py` 865, `tests/test_regression_red.py` 437; `.hooks/gate_runner.py` untouched. `hook_work.py --base origin/develop` at `2b1843e` vs `80b8a64` on an installed project: `pre-push`, `session`, and `guard` each read `counts head <= base: yes; CPU difference inside the control band: yes`, and `stop`, `pre-push`, `session`, and `guard` hold identical counts to base (0 added imports, opens, processes, git starts, or regex compiles).
 E2E: N/A — check and hook logic verified by pytest fixtures and real `pytest` / `bun test` pre-fix worktree runs.
 Real service: N/A — local git worktrees and local test runners only.
 AI calls: N/A — no AI or paid-media calls.
+Retro: (1) Ruff `SIM102` and `pyrefly` strict checks caught nested `if` in `process_group.py`, untyped lambdas in `test_regression_red.py`, and `Optional` narrowing before commit → None — existing local static checks caught them before commit. (2) No escaped defect or repeated failure in this build.
 Delivery target: Merge
 Delivery: Pending — required remote proof.
