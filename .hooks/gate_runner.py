@@ -923,7 +923,7 @@ def main() -> int:
     } & set(sys.argv[1:]):
         return pre_push()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.set_defaults(apply=False, merge=True, take_update=False)
+    parser.set_defaults(apply=False, merge=True)
     commands = parser.add_subparsers(dest="command", required=True)
     checks = add_shard_option(
         add_language_filters(
