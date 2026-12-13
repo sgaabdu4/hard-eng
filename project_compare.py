@@ -40,13 +40,15 @@ STRIPPED_GIT_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
 STRIPPED_ENV = _parts(
     "GH_TOKEN GITHUB_TOKEN GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_EVENT_PATH "
     "GITLAB_CI GITLAB_TOKEN GL_TOKEN CI_JOB_TOKEN HARD_ENG_GATE_STORE "
+    "HARD_ENG_TOOLS_DIR HARD_ENG_NATIVE_DATA_DIR RUNNER_TEMP "
+    "MISE_DATA_DIR MISE_CACHE_DIR MISE_STATE_DIR BUN_INSTALL_CACHE_DIR UV_CACHE_DIR "
     "UV_PROJECT_ENVIRONMENT VIRTUAL_ENV POETRY_ACTIVE NO_PROXY no_proxy"
 )
 DEAD_PORT = "http://127.0.0.1:9"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
 DEBT_FILE = "hard-eng.debt.json"
 GITLINK_MODE = "160000"
-SKIP_LEGACY_ITEMS = frozenset({"checkout", "lock", "use.lock", "install.lock"})
+PROVISION_ERROR_PREFIX = "tool provisioning failed:"
 SAID_PREFIXES = _parts(
     "Hard Eng|Plan:|Size:|Checking|No package|Scaffold-only update:", "|"
 )
@@ -75,19 +77,19 @@ GATE_ERROR = re.compile(
 GATE_DEBT_PASS = re.compile(r"^DEBT (.+?) @ (.+?): ", re.MULTILINE)
 GATE_DEBT_FAIL = re.compile(r"^FAIL (.+?) @ (.+?): ", re.MULTILINE)
 REVISION_FIELD = re.compile(r'("revision"\s*:\s*)(?:"[^"]*"|null)')
-SCP_HOST = re.compile(r"^[^@\s/:]+@([^:\s/]+):.+$")
+SCP_HOST = re.compile(r"^[^@\s/:]+@([^:\s/]+):(.+)$")
+REMOTE_SEG = re.compile(r"^[A-Za-z0-9_.-]+$")
 GITCONFIG_BODY = (
     "[user]\n\tname = he\n\temail = he@localhost\n\tuseConfigOnly = true\n"
     "[commit]\n\tgpgsign = false\n[gc]\n\tauto = 0\n"
     "[maintenance]\n\tauto = false\n[init]\n\ttemplateDir =\n"
 )
 TREE_GIT_OPTS = [
-    arg
+    a
     for kv in _parts(
-        "user.name=he user.email=he@localhost commit.gpgsign=false "
-        "core.hooksPath=/dev/null init.templateDir= gc.auto=0 maintenance.auto=false"
+        "user.name=he user.email=he@localhost commit.gpgsign=false core.hooksPath=/dev/null init.templateDir= gc.auto=0 maintenance.auto=false"
     )
-    for arg in ("-c", kv)
+    for a in ("-c", kv)
 ]
 INSTALL_SCRIPT = (
     "import sys\nfrom pathlib import Path\n"
@@ -98,7 +100,7 @@ INSTALL_SCRIPT = (
 )
 SITECUSTOMIZE_SCRIPT = """import importlib.abc, importlib.machinery, os, subprocess, sys
 from pathlib import Path
-_MIRROR, _FORGE = os.environ.get("HE_COMPARE_MIRROR", ""), os.environ.get("HE_COMPARE_FORGE", "")
+_MIRROR, _HOST = os.environ.get("HE_COMPARE_MIRROR", ""), os.environ.get("HE_COMPARE_FORGE_HOST", "")
 _STRIP_GIT = set("GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_SUPER_PREFIX GIT_SHALLOW_FILE GIT_NAMESPACE GIT_TEMPLATE_DIR GIT_CONFIG_SYSTEM GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT".split())
 def _git(cwd, env, *args, check=True, timeout=120):
     return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=check, timeout=timeout)
@@ -141,9 +143,9 @@ class _Patch(importlib.abc.MetaPathFinder):
                 module.REPOSITORY = mirror.as_uri()
                 if hasattr(module, "fetch_sources") and (mirror / ".git").exists():
                     module.fetch_sources = _make_fetch(module, mirror)
-            elif name == "forge" and _FORGE and hasattr(module, "detect_forge"):
-                cfg = getattr(module, "configured_forge", lambda _root: None)
-                module.detect_forge = lambda root: cfg(root) or _FORGE
+            elif name == "forge" and _HOST and hasattr(module, "remote_origin_url"):
+                orig_url = module.remote_origin_url
+                module.remote_origin_url = lambda root: orig_url(root) or f"https://{_HOST}/a/b.git"
             elif name == "tool_setup" and hasattr(module, "provision_latest") and hasattr(module, "use_installed_tools"):
                 prev = module.provision_latest
                 module.provision_latest = lambda b, s, e, t: None if module.use_installed_tools(b, s, e, t) else prev(b, s, e, t)
@@ -174,7 +176,7 @@ class ProjectTarget(NamedTuple):
     entry: ProjectEntry
     project_head: str
     previous_rev: str | None
-    forge: str
+    origin_host: str
     error: str
 
 
@@ -198,7 +200,7 @@ ProjectResult = TypedDict(
         "head_tree": str,
         "project_head": str,
         "previous": str | None,
-        "forge": str,
+        "origin_host": str,
         "row": str,
         "sides": dict[str, SideResult],
     },
@@ -210,12 +212,11 @@ def short_hash(value: str, length: int = 16) -> str:
 
 
 def clean_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    skip = STRIPPED_GIT_VARS | {"NO_PROXY", "no_proxy"}
     base = {
         k: v
         for k, v in os.environ.items()
-        if k not in STRIPPED_GIT_VARS
-        and not k.startswith(STRIPPED_GIT_PREFIXES)
-        and k not in {"NO_PROXY", "no_proxy"}
+        if k not in skip and not k.startswith(STRIPPED_GIT_PREFIXES)
     }
     return {
         **base,
@@ -231,13 +232,9 @@ def clean_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 def run_git(
     cwd: Path, *args: str, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(cwd), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=clean_git_env() if env is None else env,
-    )
+    cmd = ["git", "-C", str(cwd), *args]
+    e = clean_git_env() if env is None else env
+    return subprocess.run(cmd, capture_output=True, text=True, check=False, env=e)
 
 
 def git_output(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
@@ -277,8 +274,8 @@ def run_scoped(
         start_new_session=True,
     )
     try:
-        output, _ = proc.communicate(timeout=timeout)
-        return proc.returncode, output or ""
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out or ""
     except BaseException:
         stop_process_group(proc)
         raise
@@ -287,39 +284,30 @@ def run_scoped(
 def checkout_roots(source: Path) -> list[Path]:
     roots = [SOURCE.resolve(), source.resolve()]
     top = run_git(source, "rev-parse", "--show-toplevel")
-    if top.returncode == 0 and top.stdout.strip():
-        roots.append(Path(top.stdout.strip()).resolve())
+    if top.returncode == 0 and (line := top.stdout.strip()):
+        roots.append(Path(line).resolve())
     return list(dict.fromkeys(roots))
 
 
 def require_outside_checkout(path: Path, label: str, roots: list[Path]) -> None:
-    resolved, absolute = path.resolve(), Path(os.path.abspath(path))
-    for root in roots:
-        if resolved.is_relative_to(root) or absolute.is_relative_to(root):
-            raise ValueError(
-                f"{label} is inside the checkout ({path}); keep it outside the repository"
-            )
+    res, ab = path.resolve(), Path(os.path.abspath(path))
+    if any(res.is_relative_to(r) or ab.is_relative_to(r) for r in roots):
+        raise ValueError(f"{label} is inside the checkout ({path}); keep it outside")
 
 
 def load_projects(list_path: Path) -> list[ProjectEntry]:
     if not list_path.is_file():
         raise ValueError(f"project list not found: {list_path}")
     entries: list[ProjectEntry] = []
-    for line_no, raw in enumerate(list_path.read_text().splitlines(), 1):
+    for n, raw in enumerate(list_path.read_text().splitlines(), 1):
         parts = raw.split("\t")
         if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
             raise ValueError(
-                f"{list_path}:{line_no}: expected '<local path>\\t<base branch>'"
+                f"{list_path}:{n}: expected '<local path>\\t<base branch>'"
             )
-        resolved, branch = (
-            Path(parts[0].strip()).expanduser().resolve(),
-            parts[1].strip(),
-        )
-        entries.append(
-            ProjectEntry(
-                f"p{line_no}", short_hash(f"{resolved}\t{branch}", 12), resolved, branch
-            )
-        )
+        repo = Path(parts[0].strip()).expanduser().resolve()
+        br = parts[1].strip()
+        entries.append(ProjectEntry(f"p{n}", short_hash(f"{repo}\t{br}", 12), repo, br))
     if not entries:
         raise ValueError(f"project list is empty: {list_path}")
     return entries
@@ -327,11 +315,8 @@ def load_projects(list_path: Path) -> list[ProjectEntry]:
 
 def resolve_revision(source: Path, ref: str) -> tuple[str, str]:
     found = run_git(source, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    if found.returncode != 0 or not found.stdout.strip():
-        raise MissingRevisionError(
-            f"Hard Eng revision {ref} is missing locally; nothing was fetched"
-        )
-    sha = found.stdout.strip()
+    if found.returncode != 0 or not (sha := found.stdout.strip()):
+        raise MissingRevisionError(f"Hard Eng revision {ref} is missing locally")
     tree = git_output(source, "rev-parse", "--verify", "--quiet", f"{sha}^{{tree}}")
     return sha, tree
 
@@ -350,9 +335,8 @@ def extract_archive(repo: Path, rev: str, dest: Path) -> None:
             archive.extractall(dest, filter="data")
     except tarfile.ReadError:
         pass
-    err_bytes = proc.stderr.read() if proc.stderr is not None else b""
+    err = proc.stderr.read().decode(errors="replace").strip() if proc.stderr else ""
     if proc.wait() != 0:
-        err = err_bytes.decode(errors="replace").strip()
         raise MissingRevisionError(
             f"git archive failed for {rev} in {repo.name}: {err}"
         )
@@ -364,64 +348,55 @@ def unpack_submodules(source: Path, commit_sha: str, dest: Path) -> None:
         mode, _, pin = meta.split(" ")
         if mode != GITLINK_MODE:
             continue
-        sub_repo = source / sub_path
-        verify = (
-            run_git(sub_repo, "rev-parse", "--verify", "--quiet", f"{pin}^{{commit}}")
-            if (sub_repo / ".git").exists()
+        sub = source / sub_path
+        found = (
+            run_git(sub, "rev-parse", "--verify", "--quiet", f"{pin}^{{commit}}")
+            if (sub / ".git").exists()
             else None
         )
-        if verify is None or verify.returncode != 0:
+        if found is None or found.returncode != 0:
             raise MissingRevisionError(
-                f"skill submodule {sub_path} pin {pin} is missing locally; nothing was fetched"
+                f"skill submodule {sub_path} pin {pin} is missing locally"
             )
-        extract_archive(sub_repo, pin, dest / sub_path)
+        extract_archive(sub, pin, dest / sub_path)
 
 
 def build_tree(source: Path, commit_sha: str, tree_hash: str, trees_dir: Path) -> Path:
     trees_dir.mkdir(parents=True, exist_ok=True)
     target = trees_dir / tree_hash
-    temp_dir = Path(
+    tmp = Path(
         tempfile.mkdtemp(prefix=f".tmp-{tree_hash[:12]}-{os.getpid()}-", dir=trees_dir)
     )
     try:
-        extract_archive(source, commit_sha, temp_dir)
-        unpack_submodules(source, commit_sha, temp_dir)
+        extract_archive(source, commit_sha, tmp)
+        unpack_submodules(source, commit_sha, tmp)
         env = clean_git_env({"GIT_CONFIG_GLOBAL": "/dev/null"})
-        git_output(temp_dir, "-c", "init.templateDir=", "init", "-q", env=env)
-        git_output(temp_dir, "add", "-A", env=env)
+        git_output(tmp, "-c", "init.templateDir=", "init", "-q", env=env)
+        git_output(tmp, "add", "-A", env=env)
         git_output(
-            temp_dir, *TREE_GIT_OPTS, "commit", "-q", "-m", f"tree {tree_hash}", env=env
+            tmp, *TREE_GIT_OPTS, "commit", "-q", "-m", f"tree {tree_hash}", env=env
         )
         try:
-            os.rename(temp_dir, target)
+            os.rename(tmp, target)
         except OSError:
             if (target / ".git").exists():
-                remove_tree(temp_dir)
+                remove_tree(tmp)
                 return target
             raise
     except BaseException:
-        remove_tree(temp_dir)
+        remove_tree(tmp)
         raise
     return target
 
 
-def ensure_tree(
-    source: Path,
-    ref: str,
-    trees_dir: Path,
-    roots: list[Path],
-    resolved: tuple[str, str] | None = None,
-) -> TreeRef:
-    sha, tree = resolve_revision(source, ref) if resolved is None else resolved
+def ensure_tree(source: Path, ref: str, trees_dir: Path, roots: list[Path]) -> TreeRef:
+    sha, tree = resolve_revision(source, ref)
     target = trees_dir / tree
     require_outside_checkout(trees_dir, "--out trees", roots)
     require_outside_checkout(target, "cached tree", roots)
-    path = (
-        target
-        if (target / ".git").exists()
-        else build_tree(source, sha, tree, trees_dir)
-    )
-    return TreeRef(sha, tree, path)
+    if not (target / ".git").exists():
+        target = build_tree(source, sha, tree, trees_dir)
+    return TreeRef(sha, tree, target)
 
 
 def remove_tree(folder: Path) -> None:
@@ -438,49 +413,101 @@ def write_sitecustomize(site_dir: Path) -> Path:
     return path
 
 
-def link_children(src_dir: Path, dst_dir: Path, skip: frozenset[str]) -> None:
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    for item in src_dir.iterdir():
-        dest = dst_dir / item.name
-        if item.name not in skip and not dest.exists():
-            dest.symlink_to(item, target_is_directory=item.is_dir())
+def visible_temp_root() -> Path:
+    raw = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    return Path("/tmp") if any(p.startswith(".") for p in raw.resolve().parts) else raw
 
 
-def link_host_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> None:
-    tmp_root = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
-    host_packs = tmp_root / "hard-eng-packs"
-    if host_packs.is_dir() and not (side_tmp / "hard-eng-packs").exists():
-        (side_tmp / "hard-eng-packs").symlink_to(host_packs, target_is_directory=True)
-    hidden = any(p.startswith(".") for p in tmp_root.resolve().parts)
-    host_tools = (
-        Path(os.environ.get("RUNNER_TEMP") or (Path("/tmp") if hidden else tmp_root))
-        / "hard-eng-tools"
-    )
-    if not host_tools.is_dir():
+def env_dir(name: str) -> Path | None:
+    return Path(val) if (val := os.environ.get(name)) else None
+
+
+def first_dir(candidates: list[Path | None]) -> Path | None:
+    return next((p for p in candidates if p is not None and p.is_dir()), None)
+
+
+def clone_dir(src: Path | None, dst: Path) -> None:
+    if src is None or dst.exists() or not (real := src.resolve()).is_dir():
         return
-    side_tools = side_tmp / "hard-eng-tools"
-    link_children(host_tools, side_tools, frozenset({"checkouts"}))
-    alias_dirs = [side_tools]
-    legacy = host_tools / "checkouts" / short_hash(str(donor.resolve()))
-    legacy = legacy if legacy.is_dir() else host_tools / "shared"
-    if legacy.is_dir():
-        copy_store = side_tools / "checkouts" / short_hash(str(copy_dir.resolve()))
-        link_children(legacy, copy_store, SKIP_LEGACY_ITEMS)
-        (copy_store / "checkout").write_text(str(copy_dir.resolve()))
-        alias_dirs.append(copy_store)
-    pinned = host_tools / "shared/pinned-mise-launcher"
-    pinned = pinned if pinned.is_dir() else host_tools / "pinned-mise-launcher"
-    if pinned.is_dir():
-        for folder in alias_dirs:
-            if not (folder / "mise-launcher").exists():
-                (folder / "mise-launcher").symlink_to(pinned, target_is_directory=True)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    cmd = (
+        ["cp", "-cR", str(real), str(dst)]
+        if sys.platform == "darwin"
+        else ["cp", "-R", "--reflink=auto", str(real), str(dst)]
+    )
+    if subprocess.run(cmd, capture_output=True, check=False).returncode != 0:
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(real, dst, symlinks=True)
+    for item in dst.iterdir():
+        if (item.is_file() or item.is_symlink()) and (
+            item.name in {"checkout", ".lock", "lock"} or item.suffix == ".lock"
+        ):
+            item.unlink(missing_ok=True)
+
+
+def mise_sub(host: Path, donor: Path, kind: str, *extras: Path | None) -> Path | None:
+    rel = f"mise/{kind}"
+    return first_dir([*extras, host / "shared" / rel, host / rel, donor / rel])
+
+
+def launcher_pool(host: Path) -> list[Path | None]:
+    pl = "pinned-mise-launcher"
+    ks = ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR")
+    per = [p / "hard-eng" / pl for k in ks if (p := env_dir(k))]
+    ext = [p / pl] if (p := env_dir("HARD_ENG_TOOLS_DIR")) else []
+    return [*ext, *per, host / "shared" / pl, host / pl]
+
+
+def prepare_side_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> Path | None:
+    raw = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    vis = visible_temp_root()
+    packs = first_dir([raw / "hard-eng-packs", vis / "hard-eng-packs"])
+    clone_dir(packs, side_tmp / "hard-eng-packs")
+    host = (env_dir("RUNNER_TEMP") or vis) / "hard-eng-tools"
+    side = side_tmp / "hard-eng-tools"
+    ddir = host / "checkouts" / short_hash(str(donor.resolve()))
+    pinned = launcher_pool(host)
+    d_env = (env_dir("HARD_ENG_NATIVE_DATA_DIR"), env_dir("MISE_DATA_DIR"))
+    ts = copy_dir / ".hooks/tool_setup.py"
+    txt = ts.read_text(errors="replace") if ts.is_file() else ""
+    cid = short_hash(str(copy_dir.resolve()))
+    dl, hl, pl = ddir / "mise-launcher", host / "mise-launcher", "pinned-mise-launcher"
+    plans = (
+        (not txt or pl in txt, side / "shared", pl, [*pinned, dl, hl], d_env),
+        (
+            not txt or pl not in txt,
+            side / "checkouts" / cid,
+            "mise-launcher",
+            [dl, *pinned, hl],
+            (ddir / "mise/data", *d_env),
+        ),
+    )
+    for want, store, ln, lc, de in plans:
+        if not want:
+            continue
+        clone_dir(first_dir(lc), store / ln)
+        clone_dir(mise_sub(host, ddir, "data", *de), store / "mise/data")
+        for kind, ek in (("cache", "MISE_CACHE_DIR"), ("state", "MISE_STATE_DIR")):
+            clone_dir(mise_sub(host, ddir, kind, env_dir(ek)), store / "mise" / kind)
+    bun = first_dir([env_dir("BUN_INSTALL_CACHE_DIR"), host / "bun/cache"])
+    clone_dir(bun, side / "bun/cache")
+    if uv_src := first_dir([env_dir("UV_CACHE_DIR"), host / "uv-cache"]):
+        clone_dir(uv_src, side / "uv-cache")
+        return side / "uv-cache"
+    return None
 
 
 def sealed_env(
-    scratch: Path, source: Path, *, forge: str = "", uv_env: Path | None = None
+    scratch: Path,
+    source: Path,
+    *,
+    origin_host: str = "",
+    uv_env: Path | None = None,
+    uv_cache: Path | None = None,
+    offline_uv: bool = False,
 ) -> dict[str, str]:
     env = {k: v for k, v in clean_git_env().items() if k not in STRIPPED_ENV}
-    env.pop("HE_COMPARE_FORGE", None)
+    env.pop("HE_COMPARE_FORGE_HOST", None)
     site = [str(scratch / "site"), *filter(None, [env.get("PYTHONPATH")])]
     extra = {
         "PATH": f"{scratch / 'stubs'}{os.pathsep}{env.get('PATH', '')}",
@@ -490,41 +517,37 @@ def sealed_env(
         "PYTHONUNBUFFERED": "1",
         "PYTHONPATH": os.pathsep.join(site),
         "HE_COMPARE_MIRROR": str(source.resolve()),
+        "HE_COMPARE_FORGE_HOST": origin_host,
+        "UV_PROJECT_ENVIRONMENT": str(uv_env) if uv_env else "",
+        "UV_CACHE_DIR": str(uv_cache) if uv_cache else "",
+        "UV_OFFLINE": "1" if offline_uv else "",
     }
-    if "RUNNER_TEMP" in env:
-        extra["RUNNER_TEMP"] = str(scratch / "tmp")
-    if forge:
-        extra["HE_COMPARE_FORGE"] = forge
-    if uv_env is not None:
-        extra["UV_PROJECT_ENVIRONMENT"] = str(uv_env)
-    return {**env, **extra}
+    return {**env, **{k: v for k, v in extra.items() if v}}
 
 
-def detect_donor_forge(repo: Path, project_head: str) -> str:
+def donor_origin_host(repo: Path) -> str:
     origin = run_git(repo, "config", "--get", "remote.origin.url")
     raw = origin.stdout.strip() if origin.returncode == 0 else ""
     if not raw:
         return ""
-    scp = SCP_HOST.fullmatch(raw)
-    host = scp[1].lower() if scp else (urlparse(raw).hostname or "").lower()
-    if not host:
-        return ""
-    if (
-        host == "github.com"
-        or host.endswith(".github.com")
-        or host.startswith(("github.", "github-"))
-    ):
-        return "github"
-    if host == "gitlab.com" or host.startswith("gitlab.") or ".gitlab." in host:
-        return "gitlab"
-    gl = (
-        run_git(repo, "cat-file", "-e", f"{project_head}:.gitlab-ci.yml").returncode
-        == 0
+    if scp := SCP_HOST.fullmatch(raw):
+        host, path = scp[1].lower(), scp[2]
+    else:
+        u = urlparse(raw)
+        bad_scheme = u.scheme not in {"https", "ssh", "http", "git"}
+        if bad_scheme or not u.hostname or u.query or u.fragment:
+            return ""
+        host, path = u.hostname.lower(), u.path
+        d_port = 443 if u.scheme == "https" else 80
+        if u.scheme in {"https", "http"} and u.port not in (None, d_port):
+            host = f"{host}:{u.port}"
+    cleaned = path.strip("/").removesuffix(".git")
+    parts = cleaned.split("/") if cleaned else []
+    bad = {"", ".", "..", "-"}
+    ok = len(parts) >= 2 and all(
+        p not in bad and REMOTE_SEG.fullmatch(p) for p in parts
     )
-    wf = run_git(
-        repo, "ls-tree", "--name-only", project_head, ".github/workflows"
-    ).stdout
-    return "gitlab" if gl and not wf.strip() else "github"
+    return host if ok else ""
 
 
 def read_installed_revision(entry: ProjectEntry, head: str) -> tuple[str | None, str]:
@@ -549,34 +572,27 @@ def resolve_project_target(entry: ProjectEntry) -> ProjectTarget:
         found = run_git(entry.path, "rev-parse", "--verify", "--quiet", ref)
         if found.returncode == 0 and (head := found.stdout.strip()):
             rev, err = read_installed_revision(entry, head)
-            forge = detect_donor_forge(entry.path, head)
-            return ProjectTarget(entry, head, rev, forge, err)
+            return ProjectTarget(entry, head, rev, donor_origin_host(entry.path), err)
     raise ValueError(
         f"{entry.tag}: base branch {entry.base_branch} not found in {entry.path}"
     )
 
 
 def donor_submodule_dir(
-    donor: Path | None,
-    donor_git_dir: Path | None,
-    name: str,
-    sub_path: str,
-    env: dict[str, str],
+    donor: Path, base_git: Path | None, name: str, sub: str, env: dict[str, str]
 ) -> Path | None:
-    if donor is not None and (donor / sub_path / ".git").exists():
-        found = run_git(donor / sub_path, "rev-parse", "--absolute-git-dir", env=env)
-        if found.returncode == 0 and found.stdout.strip():
-            return Path(found.stdout.strip())
-    base_git = donor_git_dir
-    if base_git is None and donor is not None and donor.is_dir():
-        common = run_git(
+    if (donor / sub / ".git").exists():
+        found = run_git(donor / sub, "rev-parse", "--absolute-git-dir", env=env)
+        if found.returncode == 0 and (out := found.stdout.strip()):
+            return Path(out)
+    if base_git is None and donor.is_dir():
+        c = run_git(
             donor, "rev-parse", "--path-format=absolute", "--git-common-dir", env=env
         )
-        if common.returncode == 0 and common.stdout.strip():
-            base_git = Path(common.stdout.strip())
-    if base_git is not None and (base_git / "modules" / name / "HEAD").is_file():
-        return base_git / "modules" / name
-    return None
+        if c.returncode == 0 and (line := c.stdout.strip()):
+            base_git = Path(line)
+    mod = base_git / "modules" / name if base_git is not None else None
+    return mod if mod is not None and (mod / "HEAD").is_file() else None
 
 
 def checkout_local_submodule(
@@ -588,18 +604,9 @@ def checkout_local_submodule(
     sub = tree / sub_path
     sub.mkdir(parents=True, exist_ok=True)
     git_output(sub, "init", "-q", env=env)
-    objs = git_dir / "objects"
-    donor_alt = objs / "info/alternates"
-    alts = [str(objs)]
-    if donor_alt.is_file():
-        alts += [
-            str((objs / x).resolve())
-            for r in donor_alt.read_text().splitlines()
-            if (x := r.strip())
-        ]
     alt = sub / ".git/objects/info/alternates"
     alt.parent.mkdir(parents=True, exist_ok=True)
-    alt.write_text("\n".join(alts) + "\n")
+    alt.write_text(f"{git_dir / 'objects'}\n")
     if (git_dir / "shallow").is_file():
         shutil.copy2(git_dir / "shallow", sub / ".git/shallow")
     git_output(sub, "checkout", "-q", "--detach", sha, env=env)
@@ -610,10 +617,7 @@ def checkout_local_submodule(
 
 
 def populate_local_submodules(
-    tree: Path,
-    donor: Path | None,
-    env: dict[str, str],
-    donor_git_dir: Path | None = None,
+    tree: Path, donor: Path, env: dict[str, str], donor_git: Path | None = None
 ) -> None:
     if not (tree / ".gitmodules").is_file():
         return
@@ -626,13 +630,13 @@ def populate_local_submodules(
     for item in filter(None, listed.stdout.split("\0")):
         key, _, sub_path = item.partition("\n")
         name = key.removeprefix("submodule.").removesuffix(".path")
-        git_dir = donor_submodule_dir(donor, donor_git_dir, name, sub_path, env)
-        if git_dir is None:
+        if (
+            git_dir := donor_submodule_dir(donor, donor_git, name, sub_path, env)
+        ) is None:
             continue
         sub_tree = checkout_local_submodule(tree, name, sub_path, git_dir, env)
         if sub_tree is not None and (sub_tree / ".gitmodules").is_file():
-            child_donor = donor / sub_path if donor is not None else None
-            populate_local_submodules(sub_tree, child_donor, env, git_dir)
+            populate_local_submodules(sub_tree, donor / sub_path, env, git_dir)
 
 
 def prepare_sealed_copy(
@@ -645,21 +649,20 @@ def prepare_sealed_copy(
         return git_output(copy_dir, *args, env=env)
 
     go("init", "-q")
-    info_dir = copy_dir / ".git/info"
-    info_dir.mkdir(parents=True, exist_ok=True)
-    with (info_dir / "exclude").open("a", encoding="utf-8") as exclude:
-        exclude.write("__pycache__/\n")
+    excl = copy_dir / ".git/info/exclude"
+    excl.parent.mkdir(parents=True, exist_ok=True)
+    with excl.open("a", encoding="utf-8") as fh:
+        fh.write("__pycache__/\n")
     donor, base = str(target.entry.path), target.entry.base_branch
     go("fetch", "-q", "--no-tags", donor, target.project_head)
     go("branch", "-f", "he-base", "FETCH_HEAD")
     go("checkout", "-q", "-B", "hard-eng/update", "he-base")
     go("update-ref", f"refs/remotes/origin/{base}", "he-base")
-    origin_head = run_git(
+    sym = run_git(
         target.entry.path, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"
     )
     default = base
-    if origin_head.returncode == 0 and (raw := origin_head.stdout.strip()):
-        cand = raw.removeprefix("origin/")
+    if sym.returncode == 0 and (cand := sym.stdout.strip().removeprefix("origin/")):
         spec = f"+refs/remotes/origin/{cand}:refs/remotes/origin/{cand}"
         if (
             cand == base
@@ -690,10 +693,8 @@ def rewrite_source_revision(
         original = marker.read_text()
         data = json.loads(original)
         if not (isinstance(data, dict) and data.get("revision") == full_sha):
-            updated, count = REVISION_FIELD.subn(
-                rf'\g<1>"{full_sha}"', original, count=1
-            )
-            if count == 0 and isinstance(data, dict):
+            updated, n = REVISION_FIELD.subn(rf'\g<1>"{full_sha}"', original, count=1)
+            if n == 0 and isinstance(data, dict):
                 data["revision"] = full_sha
                 updated = json.dumps(data, indent=2) + "\n"
             marker.write_text(updated)
@@ -703,9 +704,10 @@ def rewrite_source_revision(
     if not run_git(copy_dir, "diff", "--cached", "--quiet", env=env).returncode:
         return
     if git_output(copy_dir, "rev-parse", "HEAD", env=env) != base:
-        if not run_git(
+        same = not run_git(
             copy_dir, "diff", "--cached", "--quiet", base, env=env
-        ).returncode:
+        ).returncode
+        if same:
             git_output(copy_dir, "reset", "-q", "--hard", base, env=env)
             return
         git_output(copy_dir, "commit", "-q", "--amend", "--no-edit", env=env)
@@ -722,20 +724,17 @@ def parse_check_output(
         text = text.replace(str(folder.resolve()), token).replace(str(folder), token)
     gates: dict[str, str] = {}
     notes: set[str] = set()
-    for match in GATE_RESULT.finditer(text):
-        gates[f"{match[2]}@{match[3]}"] = match[1]
-    for match in GATE_ERROR.finditer(text):
-        gates[f"{match[1]}@{match[2]}"] = "FAIL"
-        notes.add(SHA.sub("SHA", TIME.sub("T", match[0].rstrip())))
+    for m in GATE_RESULT.finditer(text):
+        gates[f"{m[2]}@{m[3]}"] = m[1]
+    for m in GATE_ERROR.finditer(text):
+        gates[f"{m[1]}@{m[2]}"] = "FAIL"
+        notes.add(SHA.sub("SHA", TIME.sub("T", m[0].rstrip())))
     for pattern, status in ((GATE_DEBT_PASS, "PASS"), (GATE_DEBT_FAIL, "FAIL")):
-        for match in pattern.finditer(text):
-            gates[f"{match[1]}@{match[2]}"] = status
+        for m in pattern.finditer(text):
+            gates[f"{m[1]}@{m[2]}"] = status
     for line in text.splitlines():
-        if (
-            line.startswith(SAID_PREFIXES)
-            or GATE_DEBT_FAIL.match(line)
-            or GATE_DEBT_PASS.match(line)
-        ):
+        is_debt = GATE_DEBT_FAIL.match(line) or GATE_DEBT_PASS.match(line)
+        if line.startswith(SAID_PREFIXES) or is_debt:
             notes.add(SHA.sub("SHA", TIME.sub("T", line.rstrip())))
     return gates, sorted(notes)
 
@@ -744,15 +743,18 @@ def failed_side(error: str) -> SideResult:
     return {"ok": False, "exit_code": None, "gates": {}, "said": [], "error": error}
 
 
+def last_lines(text: str) -> str:
+    return " | ".join(text.strip().splitlines()[-3:])
+
+
 def provisioning_failed(check_rc: int, gates: dict[str, str], raw: str) -> bool:
     if check_rc == 0 or gates:
         return False
-    lower = raw.lower()
-    if any(mark in lower for mark in PROVISION_FAILURE_MARKS):
+    low = raw.lower()
+    if any(m in low for m in PROVISION_FAILURE_MARKS):
         return True
-    return any(s in raw for s in PROVISION_STARTERS) and any(
-        e in lower for e in PROVISION_ERRORS
-    )
+    has_start = any(s in raw for s in PROVISION_STARTERS)
+    return has_start and any(e in low for e in PROVISION_ERRORS)
 
 
 def run_side(
@@ -763,9 +765,8 @@ def run_side(
     prev_tree: TreeRef,
     timeout: float,
 ) -> SideResult:
-    scratch = Path(
-        tempfile.mkdtemp(prefix=f"project-compare-{target.entry.tag}-{side_name}-")
-    ).resolve()
+    prefix = f"project-compare-{target.entry.tag}-{side_name}-"
+    scratch = Path(tempfile.mkdtemp(prefix=prefix, dir=visible_temp_root())).resolve()
     deadline = time.monotonic() + timeout
     try:
         for folder in ("tmp", "ab", "site", "stubs"):
@@ -778,37 +779,33 @@ def run_side(
             )
             stub.chmod(0o755)
         write_sitecustomize(scratch / "site")
-        py = sys.executable
-        env = sealed_env(
-            scratch, source, forge=target.forge, uv_env=scratch / "uv-venv"
-        )
+        py, host = sys.executable, target.origin_host
+        env = sealed_env(scratch, source, origin_host=host, uv_env=scratch / "uv-venv")
         copy_dir = prepare_sealed_copy(target, scratch, env)
-        link_host_caches(scratch / "tmp", target.entry.path, copy_dir)
         paths = [
-            *map(str, (copy_dir, side_tree.path, prev_tree.path)),
+            str(copy_dir),
+            str(side_tree.path),
+            str(prev_tree.path),
             side_tree.commit,
         ]
-        rc, out = run_scoped(
-            [py, "-c", INSTALL_SCRIPT, *paths],
-            copy_dir,
-            env,
-            deadline - time.monotonic(),
-        )
+        cmd = [py, "-c", INSTALL_SCRIPT, *paths]
+        rc, out = run_scoped(cmd, copy_dir, env, deadline - time.monotonic())
         if rc != 0:
-            tail = " | ".join(out.strip().splitlines()[-3:])
-            return failed_side(f"install exited {rc}: {tail}")
+            return failed_side(f"install exited {rc}: {last_lines(out)}")
         rewrite_source_revision(
             copy_dir, target.project_head, side_tree.commit, target.previous_rev, env
         )
-        chk_env = sealed_env(scratch, source, forge=target.forge)
+        uv_cache = prepare_side_caches(scratch / "tmp", target.entry.path, copy_dir)
+        chk_env = sealed_env(
+            scratch, source, origin_host=host, uv_cache=uv_cache, offline_uv=True
+        )
         chk = [py, ".hooks/hard-eng.py", "check", "--base", target.project_head]
         chk_rc, chk_out = run_scoped(
             chk, copy_dir, chk_env, deadline - time.monotonic()
         )
         gates, said = parse_check_output(chk_out, copy_dir, scratch)
         if provisioning_failed(chk_rc, gates, chk_out):
-            tail = " | ".join(chk_out.strip().splitlines()[-3:])
-            return failed_side(f"tool provisioning failed: {tail}")
+            return failed_side(f"{PROVISION_ERROR_PREFIX} {last_lines(chk_out)}")
         return SideResult(ok=True, exit_code=chk_rc, gates=gates, said=said, error="")
     except subprocess.TimeoutExpired:
         return failed_side(f"side {side_name} timed out after {timeout:g}s")
@@ -818,20 +815,20 @@ def run_side(
         remove_tree(scratch)
 
 
-def classify_sides(base_side: SideResult, head_side: SideResult) -> str:
-    if not base_side["ok"] or not head_side["ok"]:
+def classify_sides(b: SideResult, h: SideResult) -> str:
+    if not b["ok"] or not h["ok"]:
         return "not run"
-    bg, hg = base_side["gates"], head_side["gates"]
+    bg, hg = b["gates"], h["gates"]
     keys = set(bg) | set(hg)
-    if (base_side["exit_code"] == 0 and head_side["exit_code"] != 0) or any(
+    if (b["exit_code"] == 0 and h["exit_code"] != 0) or any(
         hg.get(k) == "FAIL" and bg.get(k) != "FAIL" for k in keys
     ):
         return "new failure"
-    if (base_side["exit_code"] != 0 and head_side["exit_code"] == 0) or any(
+    if (b["exit_code"] != 0 and h["exit_code"] == 0) or any(
         bg.get(k) == "FAIL" and hg.get(k) != "FAIL" for k in keys
     ):
         return "new pass"
-    return "text only" if set(base_side["said"]) != set(head_side["said"]) else "same"
+    return "text only" if set(b["said"]) != set(h["said"]) else "same"
 
 
 def compare_project(
@@ -846,31 +843,32 @@ def compare_project(
     try:
         if target.error or target.previous_rev is None:
             raise ValueError(target.error or "missing project metadata")
-        prev_tree = ensure_tree(source, target.previous_rev, trees_dir, roots)
+        prev = ensure_tree(source, target.previous_rev, trees_dir, roots)
     except (MissingRevisionError, OSError, ValueError) as error:
         err = failed_side(str(error))
         sides = {"base": err, "head": err}
     else:
         sides = {
-            "base": run_side(source, target, "base", base_tree, prev_tree, timeout),
-            "head": run_side(source, target, "head", head_tree, prev_tree, timeout),
+            "base": run_side(source, target, "base", base_tree, prev, timeout),
+            "head": run_side(source, target, "head", head_tree, prev, timeout),
         }
+    rec = any(s["error"].startswith(PROVISION_ERROR_PREFIX) for s in sides.values())
     return ProjectResult(
-        complete=True,
+        complete=not rec,
         base=base_tree.commit,
         head=head_tree.commit,
         base_tree=base_tree.tree_hash,
         head_tree=head_tree.tree_hash,
         project_head=target.project_head,
         previous=target.previous_rev,
-        forge=target.forge,
+        origin_host=target.origin_host,
         row=classify_sides(sides["base"], sides["head"]),
         sides=sides,
     )
 
 
 def load_complete_result(
-    path: Path, base_tree: TreeRef, head_tree: TreeRef, target: ProjectTarget
+    path: Path, base: TreeRef, head: TreeRef, target: ProjectTarget
 ) -> dict[str, object] | None:
     try:
         data = json.loads(path.read_text()) if path.is_file() else None
@@ -878,12 +876,12 @@ def load_complete_result(
         return None
     checks = (
         ("complete", True),
-        ("base", base_tree.commit),
-        ("head", head_tree.commit),
-        ("base_tree", base_tree.tree_hash),
-        ("head_tree", head_tree.tree_hash),
+        ("base", base.commit),
+        ("head", head.commit),
+        ("base_tree", base.tree_hash),
+        ("head_tree", head.tree_hash),
         ("project_head", target.project_head),
-        ("forge", target.forge),
+        ("origin_host", target.origin_host),
     )
     ok = (
         isinstance(data, dict)
@@ -898,16 +896,16 @@ def write_json_atomic(path: Path, payload: object, roots: list[Path]) -> None:
     require_outside_checkout(path.parent, "output folder", roots)
     require_outside_checkout(path, "output file", roots)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, raw_tmp = tempfile.mkstemp(
+    fd, raw = tempfile.mkstemp(
         prefix=f".tmp-{path.stem[:12]}-{os.getpid()}-", suffix=".json", dir=path.parent
     )
-    tmp_path = Path(raw_tmp)
+    tmp = Path(raw)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(json.dumps(payload, indent=2) + "\n")
-        os.replace(tmp_path, path)
+        os.replace(tmp, path)
     except BaseException:
-        tmp_path.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise
 
 
@@ -933,24 +931,24 @@ def main(
     try:
         if timeout <= 0:
             raise ValueError("timeout must be positive")
-        roots = checkout_roots(repo)
-        out = args.out.resolve()
+        roots, out = checkout_roots(repo), args.out.resolve()
         trees_dir, done_path = out / "trees", out / "done.json"
-        require_outside_checkout(args.projects, "--projects", roots)
-        require_outside_checkout(args.out, "--out", roots)
-        for sub in ("trees", "results", "done.json"):
-            require_outside_checkout(out / sub, f"--out {sub}", roots)
-        base_pair = resolve_revision(repo, args.base)
-        head_pair = resolve_revision(repo, args.head)
+        checked = (
+            (args.projects, "--projects"),
+            (args.out, "--out"),
+            *((out / s, f"--out {s}") for s in ("trees", "results", "done.json")),
+        )
+        for path, label in checked:
+            require_outside_checkout(path, label, roots)
+        resolve_revision(repo, args.base)
+        resolve_revision(repo, args.head)
         targets = [resolve_project_target(e) for e in load_projects(args.projects)]
-        base_tree = ensure_tree(repo, args.base, trees_dir, roots, resolved=base_pair)
-        head_tree = ensure_tree(repo, args.head, trees_dir, roots, resolved=head_pair)
+        base_tree = ensure_tree(repo, args.base, trees_dir, roots)
+        head_tree = ensure_tree(repo, args.head, trees_dir, roots)
     except (MissingRevisionError, OSError, ValueError) as error:
         print(f"Hard Eng project_compare: {error}", file=sys.stderr)
         return 1
-
-    bh, hh = base_tree.tree_hash, head_tree.tree_hash
-    res_dir = out / "results"
+    bh, hh, res_dir = base_tree.tree_hash, head_tree.tree_hash, out / "results"
     items = [
         (t, p, load_complete_result(p, base_tree, head_tree, t))
         for t in targets
@@ -960,37 +958,25 @@ def main(
         done_path.unlink(missing_ok=True)
     counts = dict.fromkeys(ROWS, 0)
     rows: list[dict[str, str]] = []
-    for target, res_path, cached in items:
-        record: dict[str, object] = cached or dict(
-            compare_project(
-                repo, target, base_tree, head_tree, trees_dir, timeout, roots
-            )
+    for t, res_path, cached in items:
+        rec: dict[str, object] = cached or dict(
+            compare_project(repo, t, base_tree, head_tree, trees_dir, timeout, roots)
         )
         if cached is None:
-            write_json_atomic(res_path, record, roots)
-        row = str(record["row"])
+            write_json_atomic(res_path, rec, roots)
+        row, ph, rel = str(rec["row"]), t.project_head, str(res_path.relative_to(out))
         counts[row] += 1
-        rows.append(
-            {
-                "tag": target.entry.tag,
-                "project_head": target.project_head,
-                "row": row,
-                "result": str(res_path.relative_to(out)),
-            }
-        )
-    write_json_atomic(
-        done_path,
-        {
-            "base": base_tree.commit,
-            "head": head_tree.commit,
-            "base_tree": bh,
-            "head_tree": hh,
-            "projects": len(targets),
-            "counts": counts,
-            "rows": rows,
-        },
-        roots,
-    )
+        rows.append({"tag": t.entry.tag, "project_head": ph, "row": row, "result": rel})
+    done = {
+        "base": base_tree.commit,
+        "head": head_tree.commit,
+        "base_tree": bh,
+        "head_tree": hh,
+        "projects": len(targets),
+        "counts": counts,
+        "rows": rows,
+    }
+    write_json_atomic(done_path, done, roots)
     for row in ROWS:
         print(f"{row}: {counts[row]}")
     return 0
