@@ -11,6 +11,7 @@ from types import ModuleType
 import change_size
 import debt
 import debt_update
+import gate_schedule
 import gate_times
 import pytest
 import update
@@ -573,4 +574,223 @@ def test_an_update_scan_runs_the_tests_gate_of_a_reached_package_for_a_coverage_
         "app/dead-code",
         "core/lockfile",
         "core/tests",
+    }
+
+
+def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
+    repository: Path,
+) -> None:
+    generated: Gate = {
+        "name": "generate-code",
+        "role": "generated",
+        "command": ["./generate-code"],
+    }
+    install: Gate = {
+        "name": "lockfile",
+        "role": "lockfiles",
+        "command": ["flutter", "pub", "get"],
+    }
+    tests: Gate = {"name": "tests", "role": "tests", "command": ["flutter", "test"]}
+    reader: Gate = {
+        "name": "dead-code",
+        "role": "dead-code-duplicates",
+        "command": ["dart-decimate", "check", "."],
+        "report": {"type": "dart-decimate"},
+    }
+
+    def write_gates(decimate: str, gen_cmd: list[str]) -> list[Group]:
+        app_gen: Gate = {**generated, "command": gen_cmd}
+        packages: list[Group] = [
+            {
+                "path": "app",
+                "language": "dart",
+                "checks": [app_gen, install, tests, reader],
+            },
+            {
+                "path": "other",
+                "language": "dart",
+                "checks": [install, generated, tests],
+            },
+        ]
+        (repository / "hard-eng.gates.json").write_text(
+            json.dumps({"version": 1, "shared": [], "packages": packages})
+        )
+        (repository / ".hooks").mkdir(exist_ok=True)
+        (repository / ".hooks/tool_setup.py").write_text(
+            f"TOOL_VERSIONS: dict[str, str] = { ({'dart-decimate': decimate})!r}\n"
+        )
+        return [{"path": ".", "checks": []}, *packages]
+
+    write_gates("1.0.0", ["./generate-code"])
+    base = commit(repository, "gates")
+    groups = write_gates("1.1.0", ["./generate-code"])
+    commit(repository, "bump decimate")
+    run = debt_update.update_run(repository, groups, base)
+    assert [group["path"] for group in run] == ["app"]
+    assert [gate["name"] for gate in run[0]["checks"]] == [
+        "lockfile",
+        "generate-code",
+        "tests",
+        "dead-code",
+    ]
+    ordered = gate_schedule.gate_order(
+        [(group, gate) for group in run for gate in group["checks"]]
+    )
+    assert [gate["name"] for _, gate in ordered] == [
+        "lockfile",
+        "generate-code",
+        "tests",
+        "dead-code",
+    ]
+    groups = write_gates("1.1.0", ["./generate-code", "--strict"])
+    commit(repository, "also change generated gate")
+    deduped = debt_update.update_run(repository, groups, base)
+    assert [gate["name"] for gate in deduped[0]["checks"]] == [
+        "lockfile",
+        "generate-code",
+        "tests",
+        "dead-code",
+    ]
+
+
+def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
+    repository: Path,
+) -> None:
+    config = {
+        "version": 1,
+        "shared": [
+            {
+                "name": "ruff",
+                "role": "lint",
+                "command": ["ruff", "check", "."],
+            }
+        ],
+        "packages": [
+            {
+                "path": ".",
+                "language": "dart",
+                "checks": [
+                    {
+                        "name": "analyze-lib",
+                        "role": "types",
+                        "command": ["dart", "analyze", "--fatal-infos", "lib"],
+                    },
+                    {
+                        "name": "analyze-it",
+                        "role": "types-lint",
+                        "command": [
+                            "dart",
+                            "analyze",
+                            "--fatal-infos",
+                            "integration_test",
+                        ],
+                    },
+                    {
+                        "name": "flutter-analyze",
+                        "role": "lint",
+                        "command": ["flutter", "analyze"],
+                    },
+                    {
+                        "name": "format",
+                        "role": "format",
+                        "command": ["dart", "format", "--output=none", "."],
+                    },
+                    {
+                        "name": "tests",
+                        "role": "tests",
+                        "command": ["flutter", "test"],
+                    },
+                ],
+            },
+            {
+                "path": "packages/a",
+                "language": "dart",
+                "checks": [
+                    {
+                        "name": "analyze",
+                        "role": "types",
+                        "command": ["dart", "analyze", "--fatal-infos", "."],
+                    },
+                    {
+                        "name": "custom-lint",
+                        "role": "lint",
+                        "command": ["dart", "run", "custom_lint"],
+                    },
+                    {
+                        "name": "tests",
+                        "role": "tests",
+                        "command": ["dart", "test"],
+                    },
+                ],
+            },
+            {
+                "path": "packages/a/sub",
+                "language": "dart",
+                "checks": [
+                    {
+                        "name": "analyze",
+                        "role": "types",
+                        "command": ["dart", "analyze", "."],
+                    }
+                ],
+            },
+            {
+                "path": "packages/b",
+                "language": "dart",
+                "checks": [
+                    {
+                        "name": "analyze",
+                        "role": "types",
+                        "command": ["dart", "analyze", "."],
+                    }
+                ],
+            },
+            {
+                "path": "web",
+                "language": "javascript",
+                "checks": [
+                    {
+                        "name": "types",
+                        "role": "types",
+                        "command": ["tsc", "--noEmit"],
+                    }
+                ],
+            },
+        ],
+    }
+    (repository / "hard-eng.gates.json").write_text(json.dumps(config))
+    (repository / ".hooks").mkdir(exist_ok=True)
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    for rel in (
+        "analysis_options.yaml",
+        "packages/a/analysis_options.yaml",
+        "packages/b/analysis_options.yaml",
+    ):
+        path = repository / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("plugins:\n  flutter_skill_lints: ^1.0.0\n")
+    base = commit(repository, "dart gates")
+    (repository / "analysis_options.yaml").write_text(
+        "plugins:\n  flutter_skill_lints: ^2.0.0\n"
+    )
+    base2 = commit(repository, "bump root analysis options")
+    assert debt_update.changed_gate_keys(repository, base) == {
+        "./analyze-lib",
+        "./analyze-it",
+        "./flutter-analyze",
+        "packages/a/analyze",
+        "packages/a/custom-lint",
+        "packages/a/sub/analyze",
+        "packages/b/analyze",
+    }
+    (repository / "packages/a/analysis_options.yaml").write_text(
+        "plugins:\n  flutter_skill_lints: ^2.0.0\n"
+    )
+    commit(repository, "bump package a analysis options")
+    assert debt_update.changed_gate_keys(repository, base2) == {
+        "packages/a/analyze",
+        "packages/a/custom-lint",
+        "packages/a/sub/analyze",
     }
