@@ -534,7 +534,8 @@ def local_body_problems(
     if base_error is not None:
         problems.append(base_error)
     if policy is not None and policy["ui_paths"] and base_error is None and not release:
-        ref = base or default_branch_point(root) or "HEAD"
+        fork = base and (_git_out(root, "merge-base", "HEAD", base) or base)
+        ref = fork or default_branch_point(root) or "HEAD"
         try:
             files = _local_changed_files(root, ref)
         except ValueError as error:
