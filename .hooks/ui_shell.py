@@ -19,7 +19,6 @@ DRAWN = frozenset(
     {
         "img",
         "svg",
-        "canvas",
         "video",
         "picture",
         "input",
