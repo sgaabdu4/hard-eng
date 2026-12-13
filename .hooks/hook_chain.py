@@ -294,6 +294,84 @@ def planned_hook(root: Path, plan: object) -> tuple[str, str]:
     return hook_path, hook_content
 
 
+def _git_out(root: Path, *args: str) -> str | None:
+    out = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    return None if out.returncode else out.stdout
+
+
+def _base_hooks_path(root: Path, base: str, folder: str) -> str | None:
+    wanted = {f"{folder}/{hook}" for hook in ("pre-push", *WORKTREE_HOOKS)}
+    if folder == ".husky":
+        wanted.add(".husky/_/h")
+    specs = [f":(literal){path}" for path in sorted(wanted)]
+    out = _git_out(root, "ls-tree", "-r", "-z", base, "--", *specs) or ""
+    tracked = [
+        path
+        for entry in out.split("\0")
+        if (parts := entry.partition("\t"))[1]
+        and parts[0].partition(" ")[0] in {"100644", "100755"}
+        and (path := parts[2]) in wanted
+    ]
+    if not tracked or folder != ".husky":
+        return folder if tracked else None
+    if ".husky/_/h" in tracked:
+        return ".husky/_"
+    from hook_launchers import HUSKY_CHAINED_LAUNCHER, SHELL_LAUNCHER
+
+    husky = {
+        SHELL_LAUNCHER,
+        HUSKY_CHAINED_LAUNCHER,
+        HUSKY_WORKTREE_LAUNCHER,
+        OLD_HUSKY_WORKTREE_LAUNCHER,
+    }
+    ordered = sorted(tracked, key=lambda name: name != ".husky/pre-push")
+    if any(_git_out(root, "show", f"{base}:{path}") in husky for path in ordered):
+        return ".husky/_"
+    return folder
+
+
+def tracked_hooks_path(root: Path, base: str, names: set[str]) -> str | None:
+    """When hooks point inside `.git/` or outside the repo, infer one tracked hooks folder from `names` and `base`."""
+    folders = {
+        name.rpartition("/")[0]
+        for name in names
+        if (leaf := name.rpartition("/")[2]) == "pre-push"
+        or leaf.removesuffix(".project") in WORKTREE_HOOKS
+    }
+    folder = next(iter(folders)) if len(folders) == 1 else ""
+    if not folder or any(p in {"", ".", "..", ".git"} for p in folder.split("/")):
+        return None
+    rev = ("rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
+    lines = (_git_out(root, *rev, "--git-common-dir") or "").splitlines()
+    if len(lines) == 2:
+        directory, common = Path(lines[0]).parent.resolve(), Path(lines[1]).resolve()
+        roots = [root.resolve(), *([common.parent] if common.name == ".git" else [])]
+        if not directory.is_relative_to(common) and any(
+            directory.is_relative_to(top)
+            and ".git" not in directory.relative_to(top).parts
+            for top in roots
+        ):
+            return None
+    return _base_hooks_path(root, base, folder)
+
+
+def hooks_path_env(hooks_path: str) -> dict[str, str]:
+    env = dict(os.environ)
+    count = int(env.get("GIT_CONFIG_COUNT") or "0")
+    return env | {
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
+        f"GIT_CONFIG_VALUE_{count}": hooks_path,
+    }
+
+
 def own_hooks_env(root: Path) -> dict[str, str] | None:
     """CI never runs the pre-push hook, so a runner's hooks folder outside the checkout must not fail the check."""
     try:
@@ -304,11 +382,5 @@ def own_hooks_env(root: Path) -> dict[str, str] | None:
             cwd=root,
             text=True,
         ).strip()
-        env = dict(os.environ)
-        count = int(env.get("GIT_CONFIG_COUNT", "0"))
-        return env | {
-            "GIT_CONFIG_COUNT": str(count + 1),
-            f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
-            f"GIT_CONFIG_VALUE_{count}": str(Path(common) / "hooks"),
-        }
+        return hooks_path_env(str(Path(common) / "hooks"))
     return None
