@@ -82,6 +82,14 @@ def changed_lines(patch: str) -> list[str]:
     ]
 
 
+def _is_dart_import_only(suffix: str, patch: str, text: str | None) -> bool:
+    if suffix != ".dart" or text is None:
+        return False
+    from dart_imports import is_dart_import_only_patch
+
+    return is_dart_import_only_patch(patch, text)
+
+
 def is_visible(change: Change) -> bool:
     """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
     path = PurePosixPath(change.path)
@@ -91,7 +99,7 @@ def is_visible(change: Change) -> bool:
         return True
     suffix = path.suffix.lower()
     comment_only = is_comment_only_patch(suffix, change.patch, change.text)
-    if comment_only is True:
+    if comment_only is True or _is_dart_import_only(suffix, change.patch, change.text):
         return False
     lines = changed_lines(change.patch)
     if comment_only is None and not any(
