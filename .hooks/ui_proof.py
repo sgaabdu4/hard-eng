@@ -42,7 +42,6 @@ PAGE_WRITE = re.compile(
     r"innerHTML|textContent|createElement|\.style\b|className|classList"
 )
 SURFACE_LINE = re.compile(r"(?m)^Surface: *\w+ — (.*)")
-SURFACE_ITEM = re.compile(r"[,;]\s*(?:and\s+)?|\s+and\s+")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
@@ -675,24 +674,44 @@ def look_problem(
     )
 
 
+def _surface_items(tail: str) -> list[str]:
+    items: list[str] = []
+    start = i = 0
+    while i < len(tail):
+        if tail[i] == "`":
+            i = end + 1 if (end := tail.find("`", i + 1)) >= 0 else len(tail)
+            continue
+        if tail[i] in ",;" or tail[i].isspace():
+            rest = tail[i + 1 :].lstrip()
+            has_and = rest.startswith("and") and rest[3:4].isspace()
+            if tail[i] in ",;" or has_and:
+                items.append(tail[start:i])
+                start = i = len(tail) - len(rest[3:].lstrip()) if has_and else i + 1
+                continue
+        i += 1
+    return [*items, tail[start:]]
+
+
 def _leading_route(item: str) -> str | None:
     text = item.strip()
-    if not text:
-        return None
     if text.startswith("`"):
         head, sep, _ = text[1:].partition("`")
-        text = head.strip() if sep else text.lstrip("`").strip()
-    token = text.split(maxsplit=1)[0].rstrip(".,;:)") if text else ""
+        token = head.strip().split(maxsplit=1)[0] if sep and head.strip() else ""
+    else:
+        token = text.split(maxsplit=1)[0].rstrip(".,;:)") if text else ""
     return token if token.startswith("/") else None
 
 
 def surface_routes(plan_text: str) -> list[str]:
-    """The route at the start of each item of the plan's `Surface: Existing — /a, `/b` panel and /c, rendered by ...` line, or an empty list."""
+    """The route at the start of each item of the plan's `Surface:` line, or an empty list."""
     found = SURFACE_LINE.search(reference_section(plan_text))
-    tail = found[1].partition("rendered by")[0] if found else ""
-    return [
-        route for item in SURFACE_ITEM.split(tail) if (route := _leading_route(item))
-    ]
+    routes: list[str] = []
+    for item in _surface_items(found[1]) if found else ():
+        if item.lstrip().startswith("rendered by"):
+            break
+        if route := _leading_route(item):
+            routes.append(route)
+    return routes
 
 
 def evidence_problem(

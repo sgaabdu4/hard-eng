@@ -257,6 +257,7 @@ def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
     root = web_change_repo(tmp_path / "work")
     clear_ci(monkeypatch)
     gates = json.loads((root / "hard-eng.gates.json").read_text())
+    gates["packages"].append({"path": "ios", "language": "swift", "checks": []})
     gates["shipping"]["ui_paths"] = ["src/**", "ios/**"]
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     (root / "ios").mkdir(exist_ok=True)
