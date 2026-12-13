@@ -7,10 +7,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, cast
 
+import gate_times
 import plan_order
 import process_group
 import project_files
 import pytest
+import regression_commands
 import regression_red
 import suite_filters
 from conftest import commit, git
@@ -239,7 +241,7 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
             "tests/test_calc.py::test_tax",
         ],
         cwd=repository,
-        env={**regression_red._test_env(), "PYTHONPATH": str(repository)},
+        env={**regression_commands.test_env(), "PYTHONPATH": str(repository)},
         capture_output=True,
         text=True,
         check=False,
@@ -348,7 +350,7 @@ def _assert_python_and_js_commands(root: Path, work: Path) -> None:
             "command": ["uv", "run", "--no-sync", "--with", "pytest", "pytest"],
         },
     )
-    py_built = regression_red.single_test_command(
+    py_built = regression_commands.build_run(
         root,
         work,
         py_group,
@@ -358,7 +360,7 @@ def _assert_python_and_js_commands(root: Path, work: Path) -> None:
         "Cls::test_one[1]",
     )
     assert py_built is not None
-    py_cmd, py_env = py_built
+    py_cmd, py_env, _ = py_built
     assert "--with" in py_cmd and "pytest" in py_cmd
     assert "-p" not in py_cmd
     assert py_cmd[-4:] == ["-o", "addopts=", "-q", "tests/test_a.py::Cls::test_one[1]"]
@@ -368,7 +370,7 @@ def _assert_python_and_js_commands(root: Path, work: Path) -> None:
     path_gate = cast(
         Gate, {"name": "tests", "role": "tests", "command": ["/opt/bin/pytest"]}
     )
-    path_built = regression_red.single_test_command(
+    path_built = regression_commands.build_run(
         root, work, py_group, path_gate, "py/tests/test_a.py", "test_one", "test_one"
     )
     assert path_built is not None and path_built[0][0] == "/opt/bin/pytest"
@@ -383,7 +385,7 @@ def _assert_python_and_js_commands(root: Path, work: Path) -> None:
         Gate,
         {"name": "tests", "role": "tests", "command": ["bun", "run", "test:coverage"]},
     )
-    js_built = regression_red.single_test_command(
+    js_built = regression_commands.build_run(
         root, work, js_group, js_gate, "web/tests/a.test.ts", "adds tax", "adds tax"
     )
     assert js_built is not None
@@ -406,7 +408,7 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
             ],
         },
     )
-    vm_built = regression_red.single_test_command(
+    vm_built = regression_commands.build_run(
         root,
         work,
         flutter_group,
@@ -424,7 +426,7 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
         "--name",
         r"^cart\ adds\ tax$",
     ]
-    browser_built = regression_red.single_test_command(
+    browser_built = regression_commands.build_run(
         root,
         work,
         flutter_group,
@@ -447,7 +449,7 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
     spm_gate = cast(
         Gate, {"name": "tests", "role": "tests", "command": ["swift", "test"]}
     )
-    spm_built = regression_red.single_test_command(
+    spm_built = regression_commands.build_run(
         root,
         work,
         spm_group,
@@ -457,7 +459,11 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
         "testTax",
     )
     assert spm_built is not None
-    assert spm_built[0][-3:] == ["test", "--filter", r"CartTaxTests/testTax(\(\))?$"]
+    assert spm_built[0][-3:] == [
+        "test",
+        "--filter",
+        r"(^|\.)CartTaxTests/testTax(\(\))?$",
+    ]
 
     ios_group = cast(Group, {"path": "ios", "language": "swift", "checks": []})
     ios_gate = cast(
@@ -472,7 +478,7 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
             ],
         },
     )
-    ios_built = regression_red.single_test_command(
+    ios_built = regression_commands.build_run(
         root,
         work,
         ios_group,
@@ -500,7 +506,7 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
             ],
         },
     )
-    direct_built = regression_red.single_test_command(
+    direct_built = regression_commands.build_run(
         root,
         work,
         ios_group,
@@ -544,7 +550,7 @@ def test_single_test_commands_for_each_stack(tmp_path: Path) -> None:
     )
     (root / ".dart_tool").mkdir(parents=True)
     (root / ".dart_tool/package_config.json").write_text('{"configVersion": 2}\n')
-    regression_red._prepare_deps(
+    regression_commands.prepare_deps(
         root, work, cast(Group, {"path": "app", "language": "dart", "checks": []})
     )
     assert (work / ".dart_tool/package_config.json").is_file()
@@ -703,6 +709,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             (True, False, None, None, True, none_late, None, False, {"./tests": False}),
             (False, True, None, None, True, none_late, None, False, {"./tests": False}),
             (False, False, "merge", None, True, none_late, None, True, empty_settled),
+            (False, False, "2", None, True, none_late, None, True, {"./tests": False}),
             (
                 False,
                 False,
@@ -765,8 +772,8 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 monkeypatch.setenv("HARD_ENG_PUSH_REF", env_val)
             monkeypatch.delenv("CI", raising=False)
             process_group.clean_start(lock_file, repository, base, "Complete", partial)
-            process_group.SETTLED.clear()
-            process_group.SETTLED.update(settled)
+            gate_times.SETTLED.clear()
+            gate_times.SETTLED.update(settled)
             calls.clear()
             failed = process_group.finish_check(
                 lock_file,
@@ -780,7 +787,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             assert not failed
 
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
-        for shard in (None, "rest", "1", "2"):
+        for shard in (None, "rest", "1"):
             if shard is None:
                 monkeypatch.delenv("CI", raising=False)
             else:
@@ -788,7 +795,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             process_group.clean_start(
                 lock_file, repository, base, "Complete", shard is not None
             )
-            process_group.SETTLED["./tests"] = False
+            gate_times.SETTLED["./tests"] = False
             calls.clear()
             repro_refused.clear()
             failed = process_group.finish_check(
@@ -803,8 +810,8 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             assert failed
             assert repro_refused == [[]]
     finally:
-        process_group.SETTLED.clear()
-        process_group.RED[0] = False
+        gate_times.SETTLED.clear()
+        gate_times.TRACK_SETTLED[0] = False
         lock_file.close()
 
 

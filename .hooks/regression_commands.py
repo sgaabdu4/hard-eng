@@ -14,14 +14,38 @@ from gate_config import Gate, Group
 from gitleaks_scan import ROLE_ENVIRONMENT
 from process_group import GIT_ENV_STRIP, run_in_group
 from project_setup import package_script_invocation
+from shard_discovery import pytest_addopts
 from test_boundaries import DART_GROUPS, JS_GROUPS, extract_test_titles
 from tool_setup import command_uv_env, managed_command
 
 SHELL_SPLIT = re.compile(r"\s*(?:&&|;)\s*")
+ENV_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+SHELL_NAMES = frozenset({"sh", "bash", "zsh"})
+UV_GLOBAL_VALUE = frozenset(
+    {"--directory", "--project", "--config-file", "--cache-dir", "--color"}
+    | {"--python-preference", "--default-index", "--index", "--index-url"}
+    | {"--extra-index-url", "--find-links", "--allow-insecure-host"}
+)
 XCODEBUILD_TEST = re.compile(r"\bxcodebuild\b([^;\n]*?)\btest\b")
 XCODE_RESULT_FLAG = re.compile(r"\s+-resultBundlePath\s+(?:'[^']*'|\"[^\"]*\"|\S+)")
 XCODE_COV_FLAG = re.compile(r"\s+-enableCodeCoverage\s+\S+")
 XCODE_RESULT_BUNDLE = ".hard-eng-red.xcresult"
+PBX_FILE_REF = re.compile(
+    r"([0-9A-Za-z_]{4,})\s*(?:/\*[^*]*\*/\s*)?=\s*\{[^{}]*isa\s*=\s*PBXFileReference;[^{}]*\}"
+)
+PBX_BUILD_FILE = re.compile(
+    r"([0-9A-Za-z_]{4,})\s*(?:/\*[^*]*\*/\s*)?=\s*\{[^{}]*isa\s*=\s*PBXBuildFile;[^{}]*\}"
+)
+PBX_SOURCES = re.compile(
+    r"([0-9A-Za-z_]{4,})\s*(?:/\*[^*]*\*/\s*)?=\s*\{[^{}]*isa\s*=\s*PBXSourcesBuildPhase;[^{}]*\}"
+)
+PBX_TARGET = re.compile(r"\{[^{}]*isa\s*=\s*PBXNativeTarget;[^{}]*\}")
+PBX_PATH = re.compile(r'\bpath\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
+PBX_FILE_REF_ID = re.compile(r"\bfileRef\s*=\s*([0-9A-Za-z_]{4,})")
+PBX_FILES_LIST = re.compile(r"\bfiles\s*=\s*\(([^)]*)\)")
+PBX_PHASES_LIST = re.compile(r"\bbuildPhases\s*=\s*\(([^)]*)\)")
+PBX_NAME = re.compile(r'\bname\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
+PBX_IDS = re.compile(r"\b([0-9A-Za-z_]{4,})\b")
 BUN_FILE_FLAGS = frozenset(
     {"--preload", "-r", "--env-file", "--tsconfig-override", "--config", "-c"}
 )
@@ -69,12 +93,14 @@ def test_env() -> dict[str, str]:
     return {**git_env(), **ROLE_ENVIRONMENT.get("tests", {})}
 
 
+def _is_shell_wrapper(cmd: list[str]) -> bool:
+    return (
+        len(cmd) >= 3 and Path(cmd[0]).name in SHELL_NAMES and cmd[1] in {"-c", "-lc"}
+    )
+
+
 def shell_segments(cmd: list[str]) -> list[list[str]]:
-    if (
-        len(cmd) >= 3
-        and Path(cmd[0]).name in {"sh", "bash", "zsh"}
-        and cmd[1] in {"-c", "-lc"}
-    ):
+    if _is_shell_wrapper(cmd):
         found: list[list[str]] = []
         for part in SHELL_SPLIT.split(cmd[2]):
             try:
@@ -87,8 +113,18 @@ def shell_segments(cmd: list[str]) -> list[list[str]]:
     return [cmd]
 
 
+def _split_env_prefix(tokens: list[str]) -> tuple[dict[str, str], list[str]]:
+    assigned: dict[str, str] = {}
+    i = 0
+    while i < len(tokens) and (match := ENV_ASSIGN.match(tokens[i])):
+        assigned[match.group(1)] = match.group(2)
+        i += 1
+    return assigned, tokens[i:]
+
+
 def pytest_tokens(cmd: list[str]) -> tuple[list[str], int] | None:
-    for tokens in shell_segments(cmd):
+    for raw in shell_segments(cmd):
+        _, tokens = _split_env_prefix(raw)
         indices = [
             i for i, tok in enumerate(tokens) if Path(tok).name in {"pytest", "py.test"}
         ]
@@ -370,14 +406,15 @@ def _resolve_grouped_title(
 
 def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
     for idx, tok in enumerate(prefix):
-        if (
-            Path(tok).name == "uv"
-            and idx + 1 < len(prefix)
-            and prefix[idx + 1] == "run"
-        ):
-            tail = prefix[idx + 2 :]
+        if Path(tok).name != "uv":
+            continue
+        j = idx + 1
+        while j < len(prefix) and prefix[j].startswith("-"):
+            j += 2 if prefix[j] in UV_GLOBAL_VALUE else 1
+        if j < len(prefix) and prefix[j] == "run":
+            tail = prefix[j + 1 :]
             if "--no-sync" not in tail:
-                return [*prefix[: idx + 2], "--no-sync", *tail]
+                return [*prefix[: j + 1], "--no-sync", *tail]
             break
     return prefix
 
@@ -448,43 +485,118 @@ def _workspace_pythonpaths(root: Path, tree: Path, venv: Path | None) -> list[st
     return list(dict.fromkeys(paths))
 
 
+def _python_shell_context(
+    cmd: list[str], work_pkg: Path
+) -> tuple[dict[str, str], Path, list[str], int] | None:
+    shell_env: dict[str, str] = {}
+    exec_cwd = work_pkg
+    work_resolved = work_pkg.resolve()
+    for seg in shell_segments(cmd):
+        prefix_env, tokens = _split_env_prefix(seg)
+        indices = [
+            i for i, tok in enumerate(tokens) if Path(tok).name in {"pytest", "py.test"}
+        ]
+        if indices:
+            shell_env.update(prefix_env)
+            return shell_env, exec_cwd, tokens, indices[-1]
+        if not tokens:
+            shell_env.update(prefix_env)
+        elif tokens[0] == "export":
+            for tok in tokens[1:]:
+                if match := ENV_ASSIGN.match(tok):
+                    shell_env[match.group(1)] = match.group(2)
+        elif tokens[0] == "cd" and len(tokens) == 2:
+            cand = (exec_cwd / tokens[1]).resolve()
+            if cand.is_relative_to(work_resolved):
+                exec_cwd = work_pkg / cand.relative_to(work_resolved)
+    return None
+
+
+def _resolve_python_venv(
+    root: Path,
+    root_pkg: Path,
+    launcher: list[str],
+    env: dict[str, str],
+    poetry_venv_fn: Callable[[Path], Path | None],
+) -> Path | None:
+    if launcher and Path(launcher[0]).name == "poetry":
+        venv = poetry_venv_fn(root_pkg)
+        if venv is not None:
+            env["VIRTUAL_ENV"] = str(venv)
+            env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+        return venv
+    if any(Path(t).name == "uv" for t in launcher):
+        if custom := env.get("UV_PROJECT_ENVIRONMENT"):
+            cand = Path(custom) if Path(custom).is_absolute() else root_pkg / custom
+            if cand.is_dir():
+                return cand
+        for base in (root_pkg, root):
+            if (cand := base / ".venv").is_dir():
+                env.setdefault("UV_PROJECT_ENVIRONMENT", str(cand))
+                return cand
+    if active := env.get("VIRTUAL_ENV"):
+        cand = Path(active)
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def _filtered_addopts(work_cwd: Path, env: dict[str, str]) -> list[str]:
+    cfg_opts = _pytest_setup_args(pytest_addopts(work_cwd)[1])
+    if raw_env := env.get("PYTEST_ADDOPTS"):
+        env_opts: list[str]
+        try:
+            env_opts = _pytest_setup_args(shlex.split(raw_env))
+        except ValueError:
+            env_opts = []
+        if env_opts:
+            env["PYTEST_ADDOPTS"] = shlex.join(env_opts)
+        else:
+            env.pop("PYTEST_ADDOPTS", None)
+    return cfg_opts
+
+
 def _python_command(
     root: Path,
     tree: Path,
     root_pkg: Path,
     work_pkg: Path,
     gate: Gate,
-    target: str,
+    rel: str,
+    node_target: str,
     poetry_venv_fn: Callable[[Path], Path | None],
 ) -> tuple[list[str], dict[str, str], Path] | None:
-    found = pytest_tokens(gate["command"])
-    if found is None:
+    ctx = _python_shell_context(gate["command"], work_pkg)
+    if ctx is None:
         return None
-    tokens, idx = found
+    shell_env, exec_cwd, tokens, idx = ctx
     env = test_env()
-    env.pop("PYTEST_ADDOPTS", None)
+    env.update(shell_env)
     prefix = _ensure_uv_no_sync(managed_command(tokens[: idx + 1], root_pkg))
     setup = _pytest_setup_args(tokens[idx + 1 :])
     env.update(command_uv_env(prefix) or {})
-    venv: Path | None = None
-    if tokens and Path(tokens[0]).name == "poetry":
-        venv = poetry_venv_fn(root_pkg)
-        if venv is not None:
-            env["VIRTUAL_ENV"] = str(venv)
-            env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
-    if venv is None and any(Path(t).name == "uv" for t in tokens[: idx + 1]):
-        for base in (root_pkg, root):
-            if (cand := base / ".venv").is_dir():
-                venv = cand
-                env.setdefault("UV_PROJECT_ENVIRONMENT", str(cand))
-                break
+    venv = _resolve_python_venv(root, root_pkg, tokens[: idx + 1], env, poetry_venv_fn)
+    cfg_opts = _filtered_addopts(exec_cwd, env)
+    target_rel = rel
+    if exec_cwd != work_pkg:
+        sub = exec_cwd.relative_to(work_pkg).as_posix()
+        rel_path = PurePosixPath(rel)
+        if rel_path.is_relative_to(PurePosixPath(sub)):
+            target_rel = rel_path.relative_to(PurePosixPath(sub)).as_posix()
     paths = [str(work_pkg / "src")] if (work_pkg / "src").is_dir() else []
     paths.append(str(work_pkg))
+    if exec_cwd != work_pkg:
+        paths.append(str(exec_cwd))
     paths.extend(_workspace_pythonpaths(root, tree, venv))
     if old := env.get("PYTHONPATH"):
         paths.append(old)
     env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(paths))
-    return [*prefix, *setup, "-o", "addopts=", "-q", target], env, work_pkg
+    addopts_arg = f"addopts={shlex.join(cfg_opts)}"
+    return (
+        [*prefix, *setup, "-o", addopts_arg, "-q", f"{target_rel}::{node_target}"],
+        env,
+        exec_cwd,
+    )
 
 
 def _dart_is_browser(file: Path) -> bool:
@@ -525,61 +637,26 @@ def _dart_command(
     joined = " ".join(gate["command"])
     has_flutter = "flutter" in joined
     has_chrome = "--platform=chrome" in joined or "-p chrome" in joined
-    mixed = has_chrome and (has_flutter or len(segs) > 1)
-    if mixed:
+    mixed = has_chrome and len(segs) > 1
+    if mixed and _dart_is_browser(work_pkg / rel):
         setup = _dart_setup_flags(gate["command"], include_platform=False)
-        if _dart_is_browser(work_pkg / rel):
-            return [
-                *managed_command(["dart"], root_pkg),
-                "test",
-                "--platform=chrome",
-                *setup,
-                "--reporter=json",
-                rel,
-                "--name",
-                pattern,
-            ]
-        if has_flutter:
-            return [
-                *managed_command(["flutter"], root_pkg),
-                "test",
-                "--no-pub",
-                *setup,
-                "--reporter=json",
-                rel,
-                "--name",
-                pattern,
-            ]
         return [
             *managed_command(["dart"], root_pkg),
             "test",
+            "--platform=chrome",
             *setup,
             "--reporter=json",
             rel,
             "--name",
             pattern,
         ]
-    setup = _dart_setup_flags(gate["command"], include_platform=not has_flutter)
-    if has_flutter:
-        return [
-            *managed_command(["flutter"], root_pkg),
-            "test",
-            "--no-pub",
-            *setup,
-            "--reporter=json",
-            rel,
-            "--name",
-            pattern,
-        ]
-    return [
-        *managed_command(["dart"], root_pkg),
-        "test",
-        *setup,
-        "--reporter=json",
-        rel,
-        "--name",
-        pattern,
-    ]
+    setup = _dart_setup_flags(gate["command"], include_platform=not mixed)
+    runner = (
+        [*managed_command(["flutter"], root_pkg), "test", "--no-pub"]
+        if has_flutter
+        else [*managed_command(["dart"], root_pkg), "test"]
+    )
+    return [*runner, *setup, "--reporter=json", rel, "--name", pattern]
 
 
 def _swift_declaring_class(file: Path, test_name: str, fallback: str) -> str:
@@ -612,9 +689,63 @@ def _strip_xcode_coverage(tokens: list[str]) -> list[str]:
     return out
 
 
+def _pbxproj_target(text: str, rel_test: str) -> str | None:
+    wanted = PurePosixPath(rel_test)
+    exact_refs: set[str] = set()
+    base_refs: set[str] = set()
+    for match in PBX_FILE_REF.finditer(text):
+        path_m = PBX_PATH.search(match.group(0))
+        if not path_m:
+            continue
+        raw = path_m.group(1) or path_m.group(2) or ""
+        if raw == rel_test or rel_test.endswith(f"/{raw}"):
+            exact_refs.add(match.group(1))
+        elif PurePosixPath(raw).name == wanted.name:
+            base_refs.add(match.group(1))
+    refs = exact_refs or base_refs
+    if not refs:
+        return None
+    build_ids = {
+        m.group(1)
+        for m in PBX_BUILD_FILE.finditer(text)
+        if (fr := PBX_FILE_REF_ID.search(m.group(0))) and fr.group(1) in refs
+    }
+    phase_ids = {
+        m.group(1)
+        for m in PBX_SOURCES.finditer(text)
+        if (fl := PBX_FILES_LIST.search(m.group(0)))
+        and bool(set(PBX_IDS.findall(fl.group(1))) & build_ids)
+    }
+    fallback: str | None = None
+    for match in PBX_TARGET.finditer(text):
+        block = match.group(0)
+        ph = PBX_PHASES_LIST.search(block)
+        nm = PBX_NAME.search(block)
+        if not ph or not nm or not (set(PBX_IDS.findall(ph.group(1))) & phase_ids):
+            continue
+        name = nm.group(1) or nm.group(2)
+        if "unit-test" in block or "ui-testing" in block:
+            return name
+        fallback = fallback or name
+    return fallback
+
+
+def _xcode_target_for(root_pkg: Path, work_pkg: Path, rel_test: str) -> str:
+    for folder in (work_pkg, root_pkg):
+        if not folder.is_dir():
+            continue
+        for proj in sorted(folder.glob("*.xcodeproj")):
+            pbx = proj / "project.pbxproj"
+            if pbx.is_file():
+                found = _pbxproj_target(pbx.read_text(errors="replace"), rel_test)
+                if found:
+                    return found
+    return PurePosixPath(rel_test).parts[0]
+
+
 def _xcode_command(cmd: list[str], selector: str) -> list[str] | None:
     bundle_args = ["-resultBundlePath", XCODE_RESULT_BUNDLE]
-    if cmd[:2] == ["sh", "-c"] and len(cmd) >= 3:
+    if _is_shell_wrapper(cmd):
         script = cmd[2]
         for cut in ("; xcrun xcresulttool", "; xcrun xccov"):
             script = script.split(cut, 1)[0]
@@ -642,14 +773,14 @@ def _swift_command(
     )
     cls = _swift_declaring_class(src, test_name, PurePosixPath(rel_test).stem)
     if "xcodebuild" in joined:
-        target = PurePosixPath(rel_test).parts[0]
+        target = _xcode_target_for(root_pkg, work_pkg, rel_test)
         return _xcode_command(cmd, f"-only-testing:{target}/{cls}/{test_name}")
     if any(Path(seg[0]).name == "swift" for seg in shell_segments(cmd)):
         return [
             *managed_command(["swift"], root_pkg),
             "test",
             "--filter",
-            rf"{re.escape(cls)}/{re.escape(test_name)}(\(\))?$",
+            rf"(^|\.){re.escape(cls)}/{re.escape(test_name)}(\(\))?$",
         ]
     return None
 
@@ -681,7 +812,8 @@ def build_run(
             root_pkg,
             work_pkg,
             gate,
-            f"{rel}::{node_target}",
+            rel,
+            node_target,
             poetry_venv_fn,
         )
     if lang == "javascript":

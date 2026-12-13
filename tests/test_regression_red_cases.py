@@ -1,13 +1,14 @@
 """Round-2 and round-3 regressions for pre-fix Regression red verification (#1106)."""
 
+import json
 import sys
 from pathlib import Path
 from typing import cast
 
 import gate_times
 import process_group
-import project_files
 import pytest
+import regression_commands
 import regression_red
 from conftest import commit, git
 from gate_config import Gate, Group
@@ -87,7 +88,7 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
                     lock_file, repository, base, "Complete", partial
                 )
                 gate_times.settle_gate_time(repository, "./tests", False, 1.0)
-                assert "./tests" not in process_group.SETTLED
+                assert "./tests" not in gate_times.SETTLED
                 failed = process_group.finish_check(
                     lock_file,
                     repository,
@@ -102,14 +103,14 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
             monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
             monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(repository))
             process_group.clean_start(lock_file, repository, base, "Complete", False)
-            assert process_group.RED[0] is True
+            assert gate_times.TRACK_SETTLED[0] is True
             gate_times.settle_gate_time(repository, "./tests", False, 1.0)
-            assert process_group.SETTLED.get("./tests") is False
+            assert gate_times.SETTLED.get("./tests") is False
         finally:
             if saved_mod is not None:
                 sys.modules["regression_red"] = saved_mod
-            process_group.SETTLED.clear()
-            process_group.RED[0] = False
+            gate_times.SETTLED.clear()
+            gate_times.TRACK_SETTLED[0] = False
     finally:
         lock_file.close()
 
@@ -160,33 +161,35 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
     )
     assert owner is not None and owner[0]["language"] == "javascript"
 
-    with project_files.keeping("references"):
-        project_files.KEPT["references"][("config_groups", str(repository))] = full
-        assert (
-            regression_red.regression_red_problems(
-                repository, sub_base, [root_py], shard="rest", ran={"./tests": False}
-            )
-            == []
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": full, "shared": []}),
+    )
+    assert (
+        regression_red.regression_red_problems(
+            repository, sub_base, [root_py], shard="rest", ran={"./tests": False}
         )
-        shard1 = regression_red.regression_red_problems(
-            repository,
-            sub_base,
-            [sub_py_shard1],
-            shard="1",
-            ran={"sub/tests@shard": False},
-        )
-        shard2 = regression_red.regression_red_problems(
-            repository,
-            sub_base,
-            [sub_py_shard2],
-            shard="2",
-            ran={"sub/tests@shard": False},
-        )
-        assert sorted([len(shard1), len(shard2)]) == [0, 1]
-        found = shard1 or shard2
-        assert found == [
-            f"`sub/tests/test_z.py::test_v` passes on the code before the fix at `{sub_pre[:12]}`; it does not reproduce the bug."
-        ]
+        == []
+    )
+    shard1 = regression_red.regression_red_problems(
+        repository,
+        sub_base,
+        [sub_py_shard1],
+        shard="1",
+        ran={"sub/tests@shard": False},
+    )
+    shard2 = regression_red.regression_red_problems(
+        repository,
+        sub_base,
+        [sub_py_shard2],
+        shard="2",
+        ran={"sub/tests@shard": False},
+    )
+    assert shard2 == []
+    assert shard1 == [
+        f"`sub/tests/test_z.py::test_v` passes on the code before the fix at `{sub_pre[:12]}`; it does not reproduce the bug."
+    ]
 
 
 def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
@@ -227,7 +230,7 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
             ],
         },
     )
-    sh_built = regression_red.single_test_command(
+    sh_built = regression_commands.build_run(
         root, work, py_group, sh_gate, "py/tests/test_a.py", "test_x", "test_x"
     )
     assert sh_built is not None
@@ -242,7 +245,6 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
     def fake_poetry(_root_pkg: Path) -> Path:
         return poetry_venv
 
-    monkeypatch.setattr(regression_red, "_poetry_venv", fake_poetry)
     poetry_gate = cast(
         Gate,
         {
@@ -259,8 +261,15 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
             ],
         },
     )
-    poetry_built = regression_red.single_test_command(
-        root, work, py_group, poetry_gate, "py/tests/test_a.py", "test_x", "test_x"
+    poetry_built = regression_commands.build_run(
+        root,
+        work,
+        py_group,
+        poetry_gate,
+        "py/tests/test_a.py",
+        "test_x",
+        "test_x",
+        poetry_venv_fn=fake_poetry,
     )
     assert poetry_built is not None
     assert poetry_built[1]["VIRTUAL_ENV"] == str(poetry_venv)
@@ -274,7 +283,7 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
             "command": ["bun", "--cwd=web", "run", "test"],
         },
     )
-    run_spec = regression_red._build_run(
+    run_spec = regression_commands.build_run(
         root,
         work,
         js_root,
@@ -287,11 +296,11 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
     cmd, _env, run_cwd = run_spec
     assert run_cwd.resolve() == (work / "web").resolve()
     assert cmd[-3:] == ["tests/a.test.ts", "-t", r"^calls\ >\ saves\ a\ note$"]
-    assert "web/test-support/setup.ts" in regression_red._setup_overlay_paths(
+    assert "web/test-support/setup.ts" in regression_commands.setup_overlay_paths(
         root, js_root, cwd_gate
     )
 
-    regression_red._copy_if_regular(
+    regression_commands.overlay_entry(
         root, root.resolve(), work.resolve(), "tests/link.txt"
     )
     dst_link = work / "tests/link.txt"
@@ -319,7 +328,7 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
     (work / "app/.dart_tool").mkdir(parents=True)
     (work / "app/.dart_tool/package_config.json").symlink_to(outside)
     dart_group = cast(Group, {"path": "app", "language": "dart", "checks": []})
-    regression_red._prepare_deps(root, work, dart_group)
+    regression_commands.prepare_deps(root, work, dart_group)
     assert outside.read_text() == '{"keep": true}\n'
     assert not (work / "app/.dart_tool/package_config.json").is_symlink()
 
@@ -331,7 +340,7 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
             "command": ["dart", "test", "--platform=chrome"],
         },
     )
-    chrome_built = regression_red.single_test_command(
+    chrome_built = regression_commands.build_run(
         root,
         work,
         dart_group,
@@ -350,7 +359,7 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
             "command": ["flutter", "test", "--dart-define=MODE=strict", "--coverage"],
         },
     )
-    define_built = regression_red.single_test_command(
+    define_built = regression_commands.build_run(
         root,
         work,
         dart_group,
@@ -391,7 +400,7 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
             ],
         },
     )
-    ios_built = regression_red.single_test_command(
+    ios_built = regression_commands.build_run(
         root,
         work,
         ios_group,
@@ -451,38 +460,25 @@ def test_round4_inline_class_setup_and_shard_first_only(
     assert "return x\n" in spliced and "return x + 1" not in spliced
 
     write(repository, "app.py", "def v() -> int:\n    return 1\n")
-    write(repository, "tests/test_a.py", "def test_a() -> None:\n    assert True\n")
+    write(
+        repository,
+        "tests/test_a.py",
+        "def test_a() -> None:\n    assert True\n" + "# pad\n" * 40,
+    )
     write(repository, "tests/test_b.py", "def test_b() -> None:\n    assert True\n")
     write(repository, ".hooks/dart_declarations.pubspec.lock", "packages: {}\n")
     base = commit(repository, "shard base")
-    write(
-        repository,
-        PLAN,
-        """# Fix shard
-
-Status: Complete
-
-## Repository context
-
-Same cause: wrong value (`tests/test_b.py::test_v`)
-
-## Acceptance + steps
-
-- [x] Regression: fails before fix; `app.py` → `tests/test_b.py::test_v`
-""",
-    )
+    row = "- [ ] Regression: fails before fix; `app.py` → `tests/test_b.py::test_v`"
+    write(repository, PLAN, _fix_plan(row))
     commit(repository, "plan shard")
     write(
         repository,
         "tests/test_b.py",
-        "import dart_coverage\n\n"
-        "def test_b() -> None:\n    assert bool(dart_coverage)\n\n"
-        "def test_v() -> None:\n    assert True\n",
+        "import pytest\n\n@pytest.mark.dart\ndef test_v() -> None:\n    assert True\n",
     )
     commit(repository, "add reg test b")
     write(repository, "app.py", "def v() -> int:\n    return 2\n")
-    pre = commit(repository, "fix app")
-    del pre
+    commit(repository, "fix app")
     py_gate1 = cast(
         Gate,
         {
@@ -505,7 +501,7 @@ Same cause: wrong value (`tests/test_b.py::test_v`)
     )
     g1 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate1]})
     g2 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate2]})
-    assert shards.shard_needs_dart(repository, g1, py_gate1, [g1]) is True
+    assert shards.shard_needs_dart(repository, g1, py_gate1, [g1], base=base) is True
     assert (
         regression_red.regression_red_problems(
             repository, base, [g2], shard="2", ran={"./tests@shard": False}
