@@ -1,5 +1,6 @@
 """#1286 edge-case regressions: uncounted shrink overlap, multi-schedule overlap, stale-branch foreign marks, debt-free scaffold switch-offs, and pre-push work."""
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -11,7 +12,7 @@ import debt_update
 import pytest
 import ship_record
 import whole_project
-from conftest import commit, git
+from conftest import commit, default_policy, git
 from gate_config import Gate, Group
 from test_debt_hop import pins, rule_blocks, todos
 from test_debt_schedule import NEW, install, project, schedules, updated
@@ -31,9 +32,41 @@ from test_join_debt import (
 
 __all__ = ["project"]
 
-OSV: Gate = {"name": "vulnerabilities", "role": "vulnerabilities", "command": ["osv"]}
+OSV: Gate = {
+    "name": "vulnerabilities",
+    "role": "vulnerabilities",
+    "command": ["osv-scanner"],
+    "report": {"type": "osv", "path": "osv.json"},
+}
 OSV_GROUPS: list[Group] = [{"path": ".", "checks": [OSV]}]
-TWO_OSV = "pkg 1.0.0 GHSA-0001\npkg 1.0.0 GHSA-0002\n"
+OSV_REPORT = json.dumps(
+    {
+        "results": [
+            {
+                "packages": [
+                    {
+                        "package": {"name": "pkg-a", "version": "1.0.0"},
+                        "vulnerabilities": [{"id": "GHSA-0001"}],
+                    },
+                    {
+                        "package": {"name": "pkg-b", "version": "1.0.0"},
+                        "vulnerabilities": [{"id": "GHSA-0002"}],
+                    },
+                ]
+            }
+        ]
+    }
+)
+
+
+def _write_osv_gates(root: Path, base_branch: str) -> None:
+    gates: dict[str, object] = {
+        "version": 1,
+        "shared": [OSV],
+        "packages": [],
+        "shipping": {**default_policy(), "base": base_branch},
+    }
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
 
 
 def _lint_lines(prefix: str, count: int) -> str:
@@ -46,31 +79,38 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     """Uncounted dependency-bump OSV fixes still count the original overlap once in the joined schedule."""
     todos(project, 10)
     (project / ".hooks").mkdir(exist_ok=True)
-    (project / "package.json").write_text('{"dependencies": {"pkg": "1.0.0"}}\n')
+    (project / "package.json").write_text(
+        '{"dependencies": {"pkg-a": "1.0.0", "pkg-b": "1.0.0"}}\n'
+    )
     pins(project, "1.0", "1.0")
-    write_gates(project, "main")
+    _write_osv_gates(project, "main")
     commit(project, "shared fork without debt")
 
     git(project, "switch", "-qc", "develop")
-    write_gates(project, "develop")
+    _write_osv_gates(project, "develop")
     (project / "src/dev_only.py").write_text("dev0 = 0  # TODO dev\n")
     update_origin(project, "develop", commit(project, "develop file before update"))
     install(project, NEW)
     pins(project, "2.0", "1.0")
     commit(project, "develop adopts update")
+    (project / "osv.json").write_text(OSV_REPORT)
     assert (
         debt.record(
             project,
             OSV_GROUPS,
             {"./vulnerabilities"},
-            {"./vulnerabilities": TWO_OSV},
+            {"./vulnerabilities": ""},
             update=True,
         )
         == 0
     )
+    (project / "osv.json").unlink()
+    assert schedules(project) == [(15, 0)]
     update_origin(project, "develop", amend_debt(project))
 
-    (project / "package.json").write_text('{"dependencies": {"pkg": "2.0.0"}}\n')
+    (project / "package.json").write_text(
+        '{"dependencies": {"pkg-a": "2.0.0", "pkg-b": "2.0.0"}}\n'
+    )
     commit(project, "develop dep bump clears two shared OSV findings")
     assert debt.record(project, OSV_GROUPS, set(), {}) == 0
     assert schedules(project) == [(15, 0)]
@@ -83,16 +123,19 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     install(project, NEW)
     pins(project, "2.0", "1.0")
     commit(project, "main adopts update")
+    (project / "osv.json").write_text(OSV_REPORT)
     assert (
         debt.record(
             project,
             OSV_GROUPS,
             {"./vulnerabilities"},
-            {"./vulnerabilities": TWO_OSV},
+            {"./vulnerabilities": ""},
             update=True,
         )
         == 0
     )
+    (project / "osv.json").unlink()
+    assert schedules(project) == [(15, 0)]
     update_origin(project, "main", amend_debt(project))
     git(project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
@@ -264,6 +307,38 @@ def test_stale_feature_branch_merge_cannot_clear_foreign_waiting_mark(
     git(project, "switch", "-q", "main")
     assert debt.record(project, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
     local_main_cleared = commit(project, "local main adopts mark unpushed")
+
+    git(
+        project,
+        "switch",
+        "-qc",
+        "chore/merge-unpushed-with-origin-marked",
+        develop_marked,
+    )
+    merged_unpushed = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-edit", local_main_cleared],
+        cwd=project,
+        capture_output=True,
+        check=False,
+    )
+    (project / "src/many.py").write_text("value0 = 0\n")
+    (project / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
+    git(project, "rm", "-qf", "--", debt.DEBT_FILE)
+    git(project, "checkout", develop_marked, "--", "hard-eng.gates.json")
+    git(
+        project, "add", "src/many.py", "app/blog/[slug]/page2.py", "hard-eng.gates.json"
+    )
+    git(
+        project,
+        "commit",
+        "-q",
+        *([] if merged_unpushed.returncode != 0 else ["--amend"]),
+        "--no-edit",
+    )
+    assert rule_blocks(project, develop_marked) == []
+    with pytest.raises(ValueError, match="waits for a PR into main"):
+        debt.require_shrink(project, develop_marked, full=True)
+
     git(project, "update-ref", "-d", "refs/remotes/origin/main")
     git(project, "switch", "-qc", "chore/merge-unpushed-main", develop_marked)
     merged_local = subprocess.run(
