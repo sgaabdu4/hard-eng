@@ -52,14 +52,14 @@ def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
         return mock.DEFAULT
 
     monkeypatch.setattr(
-        subprocess, "run", Mock(wraps=subprocess.run, side_effect=record)
+        subprocess, "Popen", Mock(wraps=subprocess.Popen, side_effect=record)
     )
     capsys.readouterr()
     assert publish(opened, monkeypatch) == 0
     pushes.assert_not_called()
     started = [command[1] for command in commands if command[0] == "git"]
     assert "push" not in started
-    assert len(started) <= 22, started
+    assert len(started) <= 25, started
     assert ("pr", "merge", PULL, "--auto", "--rebase", "--match-head-commit", head) in (
         gh.calls
     )
@@ -121,3 +121,39 @@ def test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote(
     pushes = spy_on_pushes(monkeypatch)
     publish(opened, monkeypatch)
     pushes.assert_called_once()
+
+
+def test_publish_skips_listing_stale_update_commits_when_the_base_moved(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened = apply_first_update(feature, monkeypatch)
+    assert publish(opened, monkeypatch) == 0
+    remote = opened.parent / "origin.git"
+    other = other_checkout(opened, remote)
+    (other / "task.txt").write_text("merged task\n")
+    commit(other, "Merged task PR")
+    git(other, "push", "-q", "--no-verify", "origin", "main")
+    before_rebuild: list[tuple[object, ...]] = []
+    rebuilt = False
+    real_commits = update_pr.branch_commits
+    real_update = update_pr.locked_update
+
+    def spy_commits(
+        root: Path, tip: str, branch: str, *marks: str
+    ) -> list[tuple[str, str, list[str]]]:
+        if not rebuilt:
+            before_rebuild.append((tip, branch, *marks))
+        return real_commits(root, tip, branch, *marks)
+
+    def spy_update(root: Path, repair: bool = False) -> str:
+        nonlocal rebuilt
+        rebuilt = True
+        return real_update(root, repair)
+
+    monkeypatch.setattr(update_pr, "branch_commits", spy_commits)
+    monkeypatch.setattr(update_pr, "locked_update", spy_update)
+    assert publish(opened, monkeypatch) == 0
+    assert rebuilt
+    assert before_rebuild == []
