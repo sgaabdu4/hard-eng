@@ -618,9 +618,8 @@ def proven_elsewhere(
             return True
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
     if quick or judge is None or not judged_update(ROOT, base):
-        return False if full else proven
-    ok = not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
-    return False if full else ok
+        return proven
+    return not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
 
 
 @keeping("freshness")

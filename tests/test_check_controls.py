@@ -69,13 +69,20 @@ def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(shipping, "passed_branch_point", passed_head)
     monkeypatch.setattr(ci_usage, "reused_check", _always_true)
-    monkeypatch.setattr(update, "check_scaffold_update", _always_true)
     assert runner.check(plan_stage="Complete", full=True) == 0
     out = capsys.readouterr().out
     assert "PASS runs" in out
     assert "ran-pkg" in out
     assert "ready for ship" in out
 
+    (tmp_path / "pkg/source.py").write_text("value = 2\n")
+    assert runner.check(base=head, verify_plan=False, full=False) == 0
+    assert "ran-pkg" not in capsys.readouterr().out
+
+    assert runner.check(base=head, verify_plan=False, full=True) == 0
+    assert "ran-pkg" in capsys.readouterr().out
+
+    monkeypatch.setattr(update, "check_scaffold_update", _always_true)
     monkeypatch.setattr(runner, "judged_update", _always_true)
     audited: list[str | None] = []
 
