@@ -556,6 +556,36 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
     }
 
 
+@pytest.mark.parametrize(
+    ("requests", "last_wait"),
+    [(1, True), (0, False)],
+    ids=["moves-on-the-last-wait", "makes-no-request"],
+)
+def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
+    requests: int, last_wait: bool
+) -> None:
+    from ui_load_frames import PAGE_TEXT, RETRY_WAITS, past_held
+
+    opened, held = (False, "http://x/plots"), "Rows arrive soon"
+    calls = {"text": 0, "wait": 0}
+
+    def step(*arguments: str, text: str = "") -> str:
+        if arguments[:2] == ("eval", "--stdin"):
+            return json.dumps(json.dumps([200, False, opened[1], False]))
+        if arguments[:2] == ("eval", PAGE_TEXT):
+            calls["text"] += 1
+            late = last_wait and calls["text"] > RETRY_WAITS
+            return json.dumps("Plots failed to load" if late else held)
+        if arguments[0] == "eval":
+            return json.dumps(requests)
+        if arguments[:2] == ("wait", "1000"):
+            calls["wait"] += 1
+        return ""
+
+    assert past_held(step, opened, held) == opened
+    assert calls["wait"] == (RETRY_WAITS if last_wait else 0)
+
+
 def test_a_script_file_that_ran_past_the_block_stops_the_capture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
