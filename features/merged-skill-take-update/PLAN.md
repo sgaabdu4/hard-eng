@@ -72,5 +72,5 @@ Real service: N/A — no external network service API calls are added or changed
 AI calls: N/A — no AI or paid-media calls added or changed.
 Retro: (1) Mechanical: moving `configure_ignores` out of `setup.py` broke `tests/test_updates.py::test_project_configuration_update_commits_without_rerunning_application_checks`, and adding `take_update=False` to `gate_runner.py` `parser.set_defaults` added 2 `pre-push` calls caught by `hook_work.py`; both were caught by existing suites/gates and fixed at their owners (`setup.py`, `.hooks/gate_runner.py`). (2) Mechanical: duplicated `subprocess.run` block in `tests/test_local_edits_take_update.py` caught by `jscpd` -> extracted `run_update_cli`. (3) Judgement: `challenge --local` caught CRLF input mismatch, NUL-byte binary fallback, rerun report overwrite, and old-CLI rollout wording -> all covered with deterministic regressions in `tests/test_local_edits_take_update.py`. No new checker or rule edit needed.
 
-Delivery target: PR
-Delivery: Pending — builder holds locally without pushing or opening a PR.
+Delivery target: Merge
+Delivery: Pending — authorized for merge to develop and release to main.
