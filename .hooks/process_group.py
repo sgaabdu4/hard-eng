@@ -31,7 +31,7 @@ STARTING = threading.Lock()
 MAIN_STARTING = threading.Event()
 DEFERRED_STOP = threading.Event()
 INSTALLS: dict[str, bool] = {}
-GIT_ENV_STRIP = (
+GIT_ENV_STRIP = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
     | {"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
     | {"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS"}
@@ -388,19 +388,9 @@ def _transitive_deps(groups: "list[Group]", hit_group: "Group") -> set[str]:
     direct = hit_group.get("depends_on", ())
     if not direct:
         return set()
-    edges: dict[str, set[str]] = {}
-    for group in groups:
-        if "depends_on" in group:
-            edges.setdefault(group["path"], set()).update(group["depends_on"])
-    seen: set[str] = set()
-    pending = list(direct)
-    while pending:
-        dep = pending.pop()
-        if dep in seen:
-            continue
-        seen.add(dep)
-        pending.extend(edges.get(dep, set()) - seen)
-    return seen
+    from dependency_graph import reachable_from
+
+    return reachable_from([g for g in groups if "depends_on" in g], direct)
 
 
 def _shared_owner(
@@ -528,7 +518,7 @@ def finish_check(
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
     failed |= not quick and ci_duties(root, base)
-    if failed and is_ci_env():
+    if failed:
         ci_repro_note(root, base, shard, failed_gates, [*late, *rules])
     ran = sum(len(group["checks"]) for group in groups)
     plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran)
