@@ -14,15 +14,19 @@ ROWS = "".join(
 )
 
 
-def rules(
-    tmp_path: Path, site: str, browser: ModuleType, body: str
-) -> dict[int, Counter[str]]:
+def page(tmp_path: Path, body: str) -> None:
     (tmp_path / "pages/gap.html").write_text(
         "<!doctype html><html lang=en><title>Gap</title>"
         "<style>body{margin:0;font:16px/1.5 sans-serif}main{padding:24px}"
         "ul{list-style:none;margin:0;padding:0}</style>"
         f"<body><main>{body}</main></body>"
     )
+
+
+def rules(
+    tmp_path: Path, site: str, browser: ModuleType, body: str
+) -> dict[int, Counter[str]]:
+    page(tmp_path, body)
     return capture(browser, tmp_path, site, "gap")
 
 
@@ -124,7 +128,16 @@ FOLDS = {
         ),
         NONE,
     ),
+    "a-title-under-a-stretched-header-button": (
+        (
+            f"{HEAD_CSS}<style>.stretch::after{{content:'';position:absolute;inset:0}}</style>"
+            "<section><div class=head style='position:relative'><h2>Needs checking</h2>"
+            f"<button class=stretch aria-expanded=true aria-label=Collapse>v</button></div>{BODY}</section>{TOGGLE}"
+        ),
+        NONE,
+    ),
 }
+FOLD_MESSAGE = "a fold-away header opens only from its small button; make the whole header the button"
 ADDRESS_TITLE = (
     f"{HEAD_CSS}<section><div class=head><h2>Needs checking</h2>{CHEVRON}</div>{BODY}</section>{TOGGLE}"
     "<script>document.querySelector('h2').addEventListener('click', () => { location.hash = 'picked'; });</script>"
@@ -147,6 +160,66 @@ def test_a_title_that_changes_the_address_keeps_the_captured_route(
         json.loads((folder / f"gap-{width}.json").read_text())["route"]
         for width in WIDTHS
     ] == ["/gap.html"] * len(WIDTHS)
+
+
+def test_a_fold_header_finding_says_to_make_the_whole_header_the_button(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, _ = FOLDS["a-header-that-opens-only-from-its-chevron"]
+    counts(tmp_path, site, browser, body, "fold-header")
+    record = json.loads((tmp_path / ".hard-eng/browser/gap-390.json").read_text())
+    [finding] = [item for item in record["findings"] if item["rule"] == "fold-header"]
+    assert (finding["at"], finding["why"]) == ("Needs checking", FOLD_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a-header-that-opens-only-from-its-chevron", "a-header-whose-title-also-toggles"],
+)
+def test_the_probe_leaves_each_toggle_at_its_start_value(
+    tmp_path: Path, site: str, browser: ModuleType, name: str
+) -> None:
+    import ui_fold
+    from ui_capture import shared_session
+
+    page(tmp_path, FOLDS[name][0])
+    with shared_session(browser) as session:
+        tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
+        browser.require(
+            browser.run_tool(tool, folder, session, "open", f"{site}/gap.html")
+        )
+        ui_fold.fold_findings(tool, folder, session)
+        state = browser.require(
+            browser.run_tool(
+                tool,
+                folder,
+                session,
+                "eval",
+                "document.querySelector('button[aria-expanded]').getAttribute('aria-expanded')",
+            )
+        )
+        browser.run_tool(tool, folder, session, "close")
+    assert json.loads(state) == "true"
+
+
+@pytest.mark.parametrize(
+    "name", ["a-whole-header-button", "a-top-bar-menu-toggle", "a-tree-row-expander"]
+)
+def test_a_page_with_no_fold_candidate_runs_no_probe(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    import ui_fold
+
+    probed: list[str] = []
+    monkeypatch.setattr(
+        ui_fold, "fold_findings", lambda *args: probed.append("probe") or []
+    )
+    rules(tmp_path, site, browser, FOLDS[name][0])
+    assert probed == []
 
 
 EVERY = [1, 1, 1]
