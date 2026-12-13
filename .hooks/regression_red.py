@@ -481,10 +481,9 @@ def prepare_deps(
             )
     elif lang == "dart":
         _copy_dart_package_config(root, tree, root_pkg)
-    elif lang == "swift":
-        if "xcodebuild" in " ".join(gate["command"]):
-            _prepare_cocoapods(root_pkg, work_pkg)
-            _prepare_flutter_ios(root, tree, root_pkg, work_pkg, timeout)
+    elif lang == "swift" and "xcodebuild" in " ".join(gate["command"]):
+        _prepare_cocoapods(root_pkg, work_pkg)
+        _prepare_flutter_ios(root, tree, root_pkg, work_pkg, timeout)
 
 
 def _apply_diff_entry(
