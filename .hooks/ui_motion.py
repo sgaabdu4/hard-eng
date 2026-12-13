@@ -70,8 +70,9 @@ const guarded = (rules) => [...rules].some((r) => (r.media && /prefers-reduced-m
 const guard = [...document.styleSheets].some((sheet) => { try { return guarded(sheet.cssRules); } catch (e) { return false; } });
 if (moves && !guard) report({ rule: "motion-guard" });
 const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
+const wrapped = (n, root) => { for (let up = n.parentElement; up && up !== root; up = up.parentElement) if (cutOut(getComputedStyle(up))) return true; return false; };
 const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => {
-  if (!drawn(n)) return false;
+  if (!drawn(n) || wrapped(n, root)) return false;
   const s = getComputedStyle(n);
   const spans = s.animationDuration.split(",").map((d) => seconds(d.trim()));
   if (s.animationName.split(",").some((name, i) => name.trim() !== "none" && spans[i % spans.length] > 0 && [...(frameProps.get(name.trim()) || (unreadSheets ? ["opacity"] : []))].some((p) => ENTRY.test(p)))) return true;
