@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import platform
 import socket
 import stat
 import subprocess
@@ -101,15 +102,15 @@ def test_old_browser_copies_go_unless_pinned_or_in_use(
         browsers / "chrome-headless-shell-158.0.8127.91",
     ]
     used = browsers / "chrome-158.0.8127.107"
-    versions = tmp_path / "mise/installs/npm-agent-browser"
+    markers = tmp_path / "shared"
+    markers.mkdir()
+    versions = markers / "mise/data/installs/npm-agent-browser"
     kept_tool = versions / TOOL_VERSIONS["agent-browser"] / "bin/agent-browser"
     old_tool, used_tool = versions / "0.44.0", versions / "0.43.0"
     for folder in [pinned, *old, used, kept_tool.parent, old_tool, used_tool]:
         folder.mkdir(parents=True)
     (versions / "latest").symlink_to(versions / TOOL_VERSIONS["agent-browser"])
     (versions / "0.44").symlink_to(old_tool)
-    markers = tmp_path / "shared"
-    markers.mkdir()
     (markers / "browser-chrome-0123456789ab").touch()
     (markers / "browser-refreshed").touch()
     commands = [
@@ -127,7 +128,8 @@ def test_old_browser_copies_go_unless_pinned_or_in_use(
     assert sorted(p.name for p in versions.iterdir()) == sorted(
         [TOOL_VERSIONS["agent-browser"], "0.43.0", "latest"]
     )
-    assert [p.name for p in markers.iterdir()] == ["browser-refreshed"]
+    assert (markers / "browser-refreshed").is_file()
+    assert not list(markers.glob("browser-chrome-*"))
 
 
 @pytest.mark.parametrize(
@@ -456,6 +458,18 @@ def _fake_agent_browser_install(
         ),
     ],
 )
+def _set_host(
+    monkeypatch: pytest.MonkeyPatch,
+    os_name: str,
+    machine: str,
+    libc: str | None = None,
+) -> None:
+    monkeypatch.setattr(sys, "platform", os_name)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    if libc is not None:
+        monkeypatch.setattr(browser_engine, "host_libc", lambda _arch: libc)
+
+
 def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -464,10 +478,13 @@ def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
     libc: str | None,
     expected: tuple[str, str, tuple[str, ...]],
 ) -> None:
-    target = browser_engine.native_target(os_name, machine, libc)
-    assert target == browser_engine.NativeTarget(*expected)
-    assert browser_engine.native_target("freebsd", "x86_64", None) is None
-    assert browser_engine.native_target("linux", "riscv64", "glibc") is None
+    _set_host(monkeypatch, "freebsd", "x86_64")
+    assert browser_engine.native_target() is None
+    _set_host(monkeypatch, "linux", "riscv64", "glibc")
+    assert browser_engine.native_target() is None
+
+    _set_host(monkeypatch, os_name, machine, libc)
+    assert browser_engine.native_target() == browser_engine.NativeTarget(*expected)
 
     pkg_name, file_name, candidates = expected
     fresh_entry, _ = _fake_agent_browser_install(
@@ -478,9 +495,7 @@ def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
     packaged = tmp_path / "fresh/node_modules" / pkg_name / "bin" / file_name
     if os_name != "win32":
         packaged.chmod(0o644)
-    assert browser_engine.resolve_native_browser(
-        str(fresh_entry), os_name=os_name, machine=machine, libc=libc
-    ) == str(packaged)
+    assert browser_engine.resolve_native_browser(str(fresh_entry)) == str(packaged)
     if os_name != "win32":
         assert os.access(packaged, os.X_OK)
 
@@ -490,9 +505,9 @@ def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
         bin_candidates={candidates[0]: b"materialized"},
         pkg_binary=(pkg_name, file_name, b"packaged"),
     )
-    assert browser_engine.resolve_native_browser(
-        str(mat_entry), os_name=os_name, machine=machine, libc=libc
-    ) == str(mat_pkg / "bin" / candidates[0])
+    assert browser_engine.resolve_native_browser(str(mat_entry)) == str(
+        mat_pkg / "bin" / candidates[0]
+    )
 
     empty_entry, _ = _fake_agent_browser_install(
         tmp_path / "empty",
@@ -500,9 +515,9 @@ def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
         bin_candidates={candidates[0]: b""},
         pkg_binary=(pkg_name, file_name, b"packaged"),
     )
-    assert browser_engine.resolve_native_browser(
-        str(empty_entry), os_name=os_name, machine=machine, libc=libc
-    ) == str(tmp_path / "empty/node_modules" / pkg_name / "bin" / file_name)
+    assert browser_engine.resolve_native_browser(str(empty_entry)) == str(
+        tmp_path / "empty/node_modules" / pkg_name / "bin" / file_name
+    )
 
     both_empty, _ = _fake_agent_browser_install(
         tmp_path / "both-empty",
@@ -510,9 +525,7 @@ def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
         bin_candidates={candidates[0]: b""},
         pkg_binary=(pkg_name, file_name, b""),
     )
-    assert browser_engine.resolve_native_browser(
-        str(both_empty), os_name=os_name, machine=machine, libc=libc
-    ) == str(both_empty)
+    assert browser_engine.resolve_native_browser(str(both_empty)) == str(both_empty)
 
     fake = tmp_path / "standalone/agent-browser"
     fake.parent.mkdir()
@@ -548,23 +561,28 @@ def test_browser_engine_imports_without_fcntl_and_resolves_windows_shim(
     )
     hooks_dir = str(Path(browser_engine.__file__).parent)
     code = (
-        "import json, sys\n"
+        "import json, platform, sys\n"
         "sys.modules['fcntl'] = None\n"
+        "sys.platform = 'win32'\n"
+        "platform.machine = lambda: 'AMD64'\n"
         f"sys.path.insert(0, {hooks_dir!r})\n"
-        "import browser_engine\n"
-        "out = [\n"
-        "    browser_engine.resolve_native_browser(p, os_name='win32', machine='AMD64')\n"
-        "    for p in sys.argv[1:]\n"
-        "]\n"
-        "print(json.dumps(out))\n"
+        "import browser_engine, tool_setup\n"
+        "from pathlib import Path\n"
+        "out = [browser_engine.resolve_native_browser(p) for p in sys.argv[1:]]\n"
+        "missing = tool_setup.broken_tools(['npm:agent-browser@0.45.0'], Path(sys.argv[1]).parent, 5, all_tools=True)\n"
+        "print(json.dumps({'out': out, 'missing': sorted(missing)}))\n"
     )
     done = subprocess.run(
         [sys.executable, "-c", code, str(cmd_shim), str(ps1_shim), str(local_shim)],
+        env={"PATH": ""},
         capture_output=True,
         text=True,
         check=True,
     )
-    assert json.loads(done.stdout) == [expected, expected, expected]
+    assert json.loads(done.stdout) == {
+        "out": [expected, expected, expected],
+        "missing": ["npm:agent-browser@0.45.0"],
+    }
 
 
 def test_broken_tools_probes_agent_browser_native_binary_directly(
@@ -589,6 +607,23 @@ def test_broken_tools_probes_agent_browser_native_binary_directly(
             [f"npm:agent-browser@{version}"], data_dir, 10, all_tools=True
         )
         == {}
+    )
+
+    outer = tmp_path / "workspace"
+    outer_bin = outer / "node_modules" / target.package_name / "bin" / target.file
+    outer_bin.parent.mkdir(parents=True)
+    outer_bin.write_bytes(b"#!/bin/sh\necho 0.45.0\n")
+    outer_bin.chmod(0o755)
+    broken_data = outer / "mise-data"
+    broken_install = broken_data / "installs/npm-agent-browser" / version
+    broken_entry, broken_pkg = _fake_agent_browser_install(broken_install)
+    (broken_pkg / "bin/agent-browser.js").write_text(
+        "#!/bin/sh\necho broken-managed >&2\nexit 1\n"
+    )
+    (broken_pkg / "bin/agent-browser.js").chmod(0o755)
+    monkeypatch.setenv("PATH", str(broken_entry.parent))
+    assert f"npm:agent-browser@{version}" in tool_setup.broken_tools(
+        [f"npm:agent-browser@{version}"], broken_data, 10, all_tools=True
     )
 
 
@@ -618,16 +653,19 @@ def test_remove_old_browsers_finds_version_folder_from_native_binary_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    versions = tmp_path / "mise/installs/npm-agent-browser"
+    markers = tmp_path / "shared"
+    versions = markers / "mise/data/installs/npm-agent-browser"
     kept_tool = versions / TOOL_VERSIONS["agent-browser"] / relative
-    old_tool, used_tool = versions / "0.44.0", versions / "0.43.0"
-    for folder in (kept_tool.parent, old_tool, used_tool):
+    old_tool, used_tool, newer_tool = (
+        versions / "0.44.0",
+        versions / "0.43.0",
+        versions / "99.0.0",
+    )
+    for folder in (kept_tool.parent, old_tool, used_tool, newer_tool):
         folder.mkdir(parents=True)
     kept_tool.write_bytes(b"native")
     (versions / "latest").symlink_to(versions / TOOL_VERSIONS["agent-browser"])
     (versions / "0.44").symlink_to(old_tool)
-    markers = tmp_path / "shared"
-    markers.mkdir()
     commands = [
         f"{used_tool}/node_modules/@agent-browser/cli-darwin-arm64/bin/agent-browser"
     ]
@@ -635,16 +673,17 @@ def test_remove_old_browsers_finds_version_folder_from_native_binary_path(
     gone = browser_engine.remove_old_browsers(str(kept_tool), markers, commands)
     assert gone == [old_tool]
     assert sorted(p.name for p in versions.iterdir()) == sorted(
-        [TOOL_VERSIONS["agent-browser"], "0.43.0", "latest"]
+        [TOOL_VERSIONS["agent-browser"], "0.43.0", "99.0.0", "latest"]
     )
 
-    non_managed = tmp_path / "builds" / TOOL_VERSIONS["agent-browser"] / relative
-    sibling = tmp_path / "builds/keep-sibling"
-    non_managed.parent.mkdir(parents=True)
-    sibling.mkdir()
-    non_managed.write_bytes(b"native")
-    assert browser_engine.remove_old_browsers(str(non_managed), markers, []) == []
-    assert sibling.is_dir()
+    outside_versions = tmp_path / "outside/installs/npm-agent-browser"
+    outside_tool = outside_versions / TOOL_VERSIONS["agent-browser"] / relative
+    outside_sibling = outside_versions / "0.44.0"
+    outside_tool.parent.mkdir(parents=True)
+    outside_sibling.mkdir()
+    outside_tool.write_bytes(b"native")
+    assert browser_engine.remove_old_browsers(str(outside_tool), markers, []) == []
+    assert outside_sibling.is_dir()
 
 
 def _age_dir(folder: Path, stamp: float) -> None:
@@ -668,27 +707,26 @@ def test_namespace_roots_and_live_unix_socket_guard(
     default_ns = home / ".agent-browser/namespaces"
     xdg_ns = xdg / "agent-browser/namespaces"
     seal_ns = seal / "namespaces"
-    assert browser_engine.namespace_roots(
-        home=home, env={"AGENT_BROWSER_SOCKET_DIR": str(seal)}
-    ) == [seal_ns]
-    assert browser_engine.namespace_roots(
-        home=home, env={"XDG_RUNTIME_DIR": str(xdg)}
-    ) == [xdg_ns, default_ns]
-    assert browser_engine.namespace_roots(home=home, env={}) == [default_ns]
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", str(seal))
+    assert browser_engine.namespace_roots() == [seal_ns]
+    monkeypatch.delenv("AGENT_BROWSER_SOCKET_DIR", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg))
+    assert browser_engine.namespace_roots() == [xdg_ns, default_ns]
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    assert browser_engine.namespace_roots() == [default_ns]
 
     stale_in_home = _make_ns(default_ns, "he-00000000ab", stamp=OLD)
     xdg_ns.parent.mkdir(parents=True)
     xdg_ns.symlink_to(default_ns)
-    monkeypatch.delenv("AGENT_BROWSER_SOCKET_DIR", raising=False)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg))
-    assert browser_engine.remove_stale_namespaces(home=home, commands=[]) == [
-        stale_in_home
-    ]
+    assert browser_engine.remove_stale_namespaces([], commands=[]) == [stale_in_home]
     assert not stale_in_home.exists()
 
     dead_wt = tmp_path / "removed-sock-wt"
     # Socket paths on macOS must stay <= 104 bytes; create live socket in /tmp.
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="he-sock-") as short_root:
+        monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", short_root)
         short_ns = Path(short_root) / "namespaces"
         live_sock = _make_ns(
             short_ns, browser_engine.checkout_namespace(dead_wt / ".hard-eng/browser")
@@ -699,7 +737,7 @@ def test_namespace_roots_and_live_unix_socket_guard(
         try:
             assert (
                 browser_engine.remove_stale_namespaces(
-                    roots=[short_ns], dead_checkouts=[dead_wt], commands=[]
+                    [], dead_checkouts=[dead_wt], commands=[]
                 )
                 == []
             )
@@ -707,7 +745,7 @@ def test_namespace_roots_and_live_unix_socket_guard(
         finally:
             server.close()
         assert browser_engine.remove_stale_namespaces(
-            roots=[short_ns], dead_checkouts=[dead_wt], commands=[]
+            [], dead_checkouts=[dead_wt], commands=[]
         ) == [live_sock]
         assert not live_sock.exists()
 
@@ -717,14 +755,31 @@ def test_remove_stale_namespaces_sweeps_dead_and_stale_and_keeps_live_or_existin
 ) -> None:
     import fcntl
 
-    default_ns = tmp_path / "home/.agent-browser/namespaces"
-    xdg_ns = tmp_path / "xdg/agent-browser/namespaces"
+    home, xdg = tmp_path / "home", tmp_path / "xdg"
+    default_ns = home / ".agent-browser/namespaces"
+    xdg_ns = xdg / "agent-browser/namespaces"
+    monkeypatch.delenv("AGENT_BROWSER_SOCKET_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg))
     existing_wt = tmp_path / "existing-wt"
     existing_wt.mkdir()
     dead_wt = tmp_path / "removed-wt"
     live_pid_wt, live_cmd_wt, live_lock_wt = (
         tmp_path / name for name in ("live-pid-wt", "live-cmd-wt", "live-lock-wt")
     )
+
+    kept_wt = _make_ns(
+        default_ns,
+        browser_engine.checkout_namespace(existing_wt / ".hard-eng/browser"),
+        stamp=OLD,
+    )
+    fresh_legacy = _make_ns(default_ns, "he-0000000008")
+    ps_calls: list[int] = []
+    monkeypatch.setattr(
+        browser_engine, "running_commands", lambda: ps_calls.append(1) or []
+    )
+    assert browser_engine.remove_stale_namespaces([existing_wt]) == []
+    assert ps_calls == []
 
     dead_by_arg = _make_ns(
         default_ns, browser_engine.checkout_namespace(dead_wt / ".hard-eng/browser")
@@ -733,14 +788,8 @@ def test_remove_stale_namespaces_sweeps_dead_and_stale_and_keeps_live_or_existin
     stale_legacy = _make_ns(default_ns, "he-0000000002", stamp=OLD)
     (stale_legacy / "run/dead.pid").write_text("999999\n")
     _age_dir(stale_legacy, OLD)
-    stale_he_test = _make_ns(xdg_ns, "he-test", stamp=OLD)
-
+    bare_he_test = _make_ns(xdg_ns, "he-test", stamp=OLD)
     bare_hash = _make_ns(default_ns, browser_engine.checkout_namespace(dead_wt))
-    kept_wt = _make_ns(
-        default_ns,
-        browser_engine.checkout_namespace(existing_wt / ".hard-eng/browser"),
-        stamp=OLD,
-    )
     live_pid = _make_ns(
         default_ns, browser_engine.checkout_namespace(live_pid_wt / ".hard-eng/browser")
     )
@@ -753,7 +802,6 @@ def test_remove_stale_namespaces_sweeps_dead_and_stale_and_keeps_live_or_existin
         browser_engine.checkout_namespace(live_lock_wt / ".hard-eng/browser"),
     )
     live_test = _make_ns(default_ns, f"he-test-{os.getpid()}")
-    fresh_legacy = _make_ns(default_ns, "he-0000000008")
     user_ns = _make_ns(default_ns, "custom-user", stamp=OLD)
     link_target = tmp_path / "outside-target"
     link_target.mkdir()
@@ -763,24 +811,20 @@ def test_remove_stale_namespaces_sweeps_dead_and_stale_and_keeps_live_or_existin
     dead_list = [dead_wt, live_pid_wt, live_cmd_wt, live_lock_wt]
     monkeypatch.setattr(browser_engine, "running_commands", lambda: None)
     assert (
-        browser_engine.remove_stale_namespaces(
-            roots=[default_ns, xdg_ns],
-            keep_checkouts=[existing_wt],
-            dead_checkouts=dead_list,
-        )
+        browser_engine.remove_stale_namespaces([existing_wt], dead_checkouts=dead_list)
         == []
     )
     with (live_lock / "run/s1.lock").open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         gone = browser_engine.remove_stale_namespaces(
-            roots=[default_ns, xdg_ns],
-            keep_checkouts=[existing_wt],
+            [existing_wt],
             dead_checkouts=dead_list,
             commands=[f"agent-browser {live_cmd}/run/s1.sock"],
         )
 
-    assert sorted(gone) == sorted([dead_by_arg, dead_test, stale_legacy, stale_he_test])
+    assert sorted(gone) == sorted([dead_by_arg, dead_test, stale_legacy])
     kept = (
+        bare_he_test,
         bare_hash,
         kept_wt,
         live_pid,
@@ -796,7 +840,7 @@ def test_remove_stale_namespaces_sweeps_dead_and_stale_and_keeps_live_or_existin
 
 
 def test_sweep_keeps_a_real_live_agent_browser_session_and_removes_dead_sibling(
-    tmp_path: Path, browser: ModuleType
+    tmp_path: Path, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from test_browser import session
 
@@ -805,6 +849,7 @@ def test_sweep_keeps_a_real_live_agent_browser_session_and_removes_dead_sibling(
     dead_root = tmp_path / "gone"
     sess = session()
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="he-sweep-") as sock_dir:
+        monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", sock_dir)
         live_env = {
             **browser.checkout_space(live_root, sess),
             "AGENT_BROWSER_SOCKET_DIR": sock_dir,
@@ -826,8 +871,7 @@ def test_sweep_keeps_a_real_live_agent_browser_session_and_removes_dead_sibling(
                 check=True,
             )
             gone = browser_engine.remove_stale_namespaces(
-                roots=[Path(sock_dir) / "namespaces"],
-                dead_checkouts=[dead_root, tmp_path / "live"],
+                [], dead_checkouts=[dead_root, tmp_path / "live"]
             )
             assert gone == [dead_ns]
             assert live_ns.is_dir()
