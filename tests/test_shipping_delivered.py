@@ -173,16 +173,21 @@ def test_delivered_without_a_plan_names_the_rewritten_plan_when_the_pr_head_is_a
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture = _fixture(tmp_path, target="Merge")
-    base_sha = fixture.head
+    fork_sha = fixture.head
     old_plan = fixture.plan.read_text()
     archive = "features/archive/PLAN.md"
     rewritten = old_plan.replace("Verify fixture", "Verify the next task")
     _native(fixture.root, "switch", "-q", "main")
+    fixture.plan.write_text(
+        old_plan.replace("no product release.", "no product release yet.")
+    )
+    _native(fixture.root, "commit", "-qam", "later base edit to PLAN.md")
+    target_tip = _native(fixture.root, "rev-parse", "HEAD")
     (fixture.root / archive).parent.mkdir(parents=True)
     (fixture.root / archive).write_text(old_plan)
     fixture.plan.write_text(rewritten)
     _native(fixture.root, "add", "--all")
-    _native(fixture.root, "commit", "-qm", "rebased merge commit")
+    _native(fixture.root, "commit", "-qm", "squash merge commit")
     merged_sha = _native(fixture.root, "rev-parse", "HEAD")
     _native(fixture.root, "update-ref", "refs/remotes/origin/main", merged_sha)
     missing_head = "c" * 40
@@ -199,7 +204,7 @@ def test_delivered_without_a_plan_names_the_rewritten_plan_when_the_pr_head_is_a
         },
         base={
             "ref": "main",
-            "sha": base_sha,
+            "sha": target_tip,
             "repo": {"full_name": "acme/widget", "default_branch": "main"},
         },
     )
@@ -212,6 +217,7 @@ def test_delivered_without_a_plan_names_the_rewritten_plan_when_the_pr_head_is_a
         [{**_run_of(_PUSH_SUITE, 1, "success"), "head_sha": merged_sha}],
         files,
     )
+    fake.comparison = {"behind_by": 1, "merge_base_commit": {"sha": fork_sha}}
     fake.ref_files[(archive, missing_head)] = old_plan
     fake.ref_files[("PLAN.md", missing_head)] = rewritten
     fake.push_runs = [
