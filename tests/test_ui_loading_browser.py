@@ -563,14 +563,14 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
             return json.dumps(sign_in if moved[0] else plots)
         return ""
 
-    def measure() -> list[dict[str, object]]:
+    def measure() -> tuple[list[dict[str, object]], bool]:
         moved[0] = True
         if stops:
             raise ValueError("eval failed: the page navigated during the script")
-        return [{"rule": "text-size", "at": "Use your garden account"}]
+        return [{"rule": "text-size", "at": "Use your garden account"}], False
 
     places = {390: (Path("plots-390.json"), plots, "Rows arrive soon")}
-    assert state_pages(step, measure, plots, places) == {
+    assert state_pages(step, measure, plots, places, list) == {
         390: {"error": None, "empty": None}
     }
 

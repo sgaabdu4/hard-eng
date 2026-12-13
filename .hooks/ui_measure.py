@@ -841,7 +841,7 @@ GEOMETRY_JS
 TELLS_JSFN
 VIEW_JS
 const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
-return JSON.stringify({ found, measured });
+return JSON.stringify({ found, measured, folds: (() => { FOLDS_JS return foldCandidates().length > 0; })() });
 })()"""
 
 
@@ -856,13 +856,13 @@ def measure_script(
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
-    from browser import HIDE_JS
+    from browser import CANDIDATES_JS, HIDE_JS
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
     from ui_rows import row_script
     from ui_tells import TELLS_JS
     from ui_view import view_script
 
-    script = script.replace("HIDE_JSFN", HIDE_JS)
+    script = script.replace("HIDE_JSFN", HIDE_JS).replace("FOLDS_JS", CANDIDATES_JS)
     script = script.replace("TELLS_JSFN", TELLS_JS).replace("VIEW_JS", view_script())
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
     script = script.replace("ROW_JS", row_script())

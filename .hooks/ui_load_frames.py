@@ -139,16 +139,16 @@ def settled_after_moves(step: Callable[..., str]) -> tuple[int, bool, str, bool]
 
 def measured_in_place(
     step: Callable[..., str],
-    measure: Callable[[], list[Finding]],
+    measure: Callable[[], tuple[list[Finding], bool]],
     landed: str,
-    probe: Callable[[], list[Finding]] | None = None,
+    probe: Callable[[], list[Finding]],
 ) -> list[Finding] | None:
     """The open page's findings, or None when it leaves `landed` during or right after the measure, as an app does after a failed session request."""
     try:
-        found = measure()
+        found, has_folds = measure()
         if json.loads(step("eval", PLACE_JS)) != landed:
             return None
-        return found + (probe() if probe is not None else [])
+        return found + (probe() if has_folds else [])
     except ValueError as error:
         if "navigated" not in str(error):
             raise
@@ -176,7 +176,6 @@ def held_page(
     url: str,
     width: int,
     session: str,
-    probe: Callable[[], list[Finding]] | None = None,
 ) -> tuple[bool, Frame, list[Finding], str]:
     """Open the page with its data requests held; its blank flag, frame parts, findings and text."""
     held = state_open(step, url, ("eval", HOLD_ON), "hold")
@@ -185,9 +184,8 @@ def held_page(
             f"the capture could not hold the page's data requests at width {width}; "
             f"close session {session} and capture again"
         )
-    loading, text = page_frame(step), json.loads(step("eval", PAGE_TEXT))
-    found = measure() + (probe() if probe is not None else [])
-    return held[0], loading, found, text
+    loading, found = page_frame(step), measure()
+    return held[0], loading, found, json.loads(step("eval", PAGE_TEXT))
 
 
 def loaded_open(step: Callable[..., str], url: str, width: int) -> tuple[str, bool]:
@@ -231,10 +229,10 @@ def still_held(
 
 def state_pages(
     step: Callable[..., str],
-    measure: Callable[[], list[Finding]],
+    measure: Callable[[], tuple[list[Finding], bool]],
     url: str,
     places: dict[int, tuple[Path, str, str]],
-    probe: Callable[[], list[Finding]] | None = None,
+    probe: Callable[[], list[Finding]],
 ) -> dict[int, dict[str, StatePage | None]]:
     """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never moves past the held page or leaves while it is measured is None."""
     pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in places}

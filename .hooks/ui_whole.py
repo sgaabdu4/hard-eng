@@ -435,13 +435,99 @@ def compared_token_file(name: str, text: str, ui_paths: list[str]) -> bool:
     )
 
 
+def _tag_end(text: str, pos: int) -> int:
+    quote = ""
+    while pos < len(text):
+        char = text[pos]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char == ">":
+            return pos
+        pos += 1
+    return -1
+
+
+def _attr_value(tag: str, pos: int) -> tuple[str, int]:
+    while pos < len(tag) and tag[pos] in " \t\r\n":
+        pos += 1
+    if pos < len(tag) and tag[pos] in ("'", '"'):
+        end = tag.find(tag[pos], pos + 1)
+        return (
+            (tag[pos + 1 :], len(tag)) if end == -1 else (tag[pos + 1 : end], end + 1)
+        )
+    start = pos
+    while pos < len(tag) and tag[pos] not in " \t\r\n/>":
+        pos += 1
+    return tag[start:pos], pos
+
+
+def _is_loader_tag(tag: str) -> bool:
+    pos, size = 0, len(tag)
+    while pos < size:
+        while pos < size and tag[pos] in " \t\r\n/":
+            pos += 1
+        start = pos
+        while pos < size and tag[pos] not in " \t\r\n=/":
+            pos += 1
+        name = tag[start:pos]
+        while pos < size and tag[pos] in " \t\r\n":
+            pos += 1
+        value = ""
+        if pos < size and tag[pos] == "=":
+            value, pos = _attr_value(tag, pos + 1)
+        if name == "type" and value == "module":
+            return True
+        if name == "src" and value.partition("?")[0].rsplit("/", 1)[-1] in (
+            "flutter.js",
+            "flutter_bootstrap.js",
+        ):
+            return True
+    return False
+
+
+def _has_app_script(text: str) -> bool:
+    low, pos = text.lower(), 0
+    while (start := low.find("<", pos)) != -1:
+        if low.startswith("<!--", start):
+            end = low.find("-->", start + 4)
+            if end == -1:
+                return False
+            pos = end + 3
+        elif low.startswith("<script", start) and (
+            start + 7 == len(low) or low[start + 7] in " \t\r\n/>"
+        ):
+            end = _tag_end(low, start + 7)
+            if end == -1:
+                return False
+            if _is_loader_tag(low[start + 7 : end]):
+                return True
+            close = low.find("</script", end + 1)
+            if close == -1:
+                return False
+            pos = close + 8
+        elif low.startswith("<style", start) and (
+            start + 6 == len(low) or low[start + 6] in " \t\r\n/>"
+        ):
+            close = low.find("</style", start + 6)
+            if close == -1:
+                return False
+            pos = close + 7
+        else:
+            pos = start + 1
+    return False
+
+
 def html_entry(name: str, text: str) -> bool:
-    """An HTML file that can be a client-rendered app entry: not in a copied folder, and holding a script tag that mentions a module or Flutter loader."""
+    """An HTML file that can be a client-rendered app entry: not in a copied folder, and holding an active module or Flutter loader script tag."""
     path = PurePosixPath(name)
-    if path.suffix != ".html" or COPIED_FOLDERS & set(path.parts[:-1]):
-        return False
-    low = text.lower()
-    return "<script" in low and ("module" in low or "flutter" in low)
+    return (
+        path.suffix == ".html"
+        and not COPIED_FOLDERS & set(path.parts[:-1])
+        and _has_app_script(text)
+    )
 
 
 def shell_entry_findings(owned: dict[str, str]) -> list[str]:
