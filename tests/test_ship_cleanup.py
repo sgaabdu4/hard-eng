@@ -443,7 +443,19 @@ def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
     assert "alt/GoogleService-Info.plist" in worktree_cleanup.checkout_work(task)
     (task / "alt/GoogleService-Info.plist").unlink()
     (task / ".gitignore").write_text(
-        "lib/firebase_options.dart\ngoogle-services.json\n.env.local\n"
+        "lib/firebase_options.dart\nandroid/app/\nGoogleService-Info.plist\n.env.local\n"
     )
-    commit(task, "stop ignoring plist")
+    git(task, "add", ".gitignore")
+    git(task, "commit", "-q", "-m", "ignore android app directory")
     assert worktree_cleanup.checkout_work(task) == []
+    (task / "android/app/google-services.json").unlink()
+    (task / "android/app/google-services.json").symlink_to("../../cfg/dev.json")
+    assert "android/app/" in worktree_cleanup.checkout_work(task)
+    (task / "android/app/google-services.json").unlink()
+    (task / "android/app/google-services.json").write_text('{"env":"dev"}')
+    (task / ".gitignore").write_text("lib/firebase_options.dart\nandroid/app/\n")
+    git(task, "add", ".gitignore")
+    git(task, "commit", "-q", "-m", "stop ignoring plist and env")
+    untracked = worktree_cleanup.checkout_work(task)
+    assert "ios/Runner/GoogleService-Info.plist" in untracked
+    assert ".env.local" in untracked

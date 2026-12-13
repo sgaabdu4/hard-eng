@@ -581,19 +581,24 @@ def test_prepare_checkout_initializes_submodule_before_copying_native_config(
     init(sub_origin)
     (sub_origin / "README.md").write_text("sub\n")
     commit(sub_origin, "sub init")
+    opt_origin = tmp_path / "optional-origin"
+    init(opt_origin)
+    (opt_origin / "README.md").write_text("opt\n")
+    commit(opt_origin, "opt init")
     root = tmp_path / "project"
     init(root)
     _write_tree(
         root,
         {
-            ".gitignore": "GoogleService-Info.plist\n",
+            ".gitignore": "GoogleService-Info.plist\n.env\n",
             "mobile/ios/Runner/app.txt": "tracked\n",
+            "optional/ios/Runner/app.txt": "tracked\n",
         },
     )
     base_rev = commit(root, "start")
     task = tmp_path / "task"
     git(root, "worktree", "add", "-b", "feature/sub-move", str(task), base_rev)
-    git(task, "rm", "-rfq", "mobile")
+    git(task, "rm", "-rfq", "mobile", "optional")
     git(
         task,
         "-c",
@@ -603,19 +608,45 @@ def test_prepare_checkout_initializes_submodule_before_copying_native_config(
         str(sub_origin),
         "mobile",
     )
-    rev = commit(task, "move mobile into submodule")
-    _write_tree(root, {"mobile/ios/Runner/GoogleService-Info.plist": "<main/>"})
-    prep = tmp_path / "prep"
-    git(root, "worktree", "add", "--detach", str(prep), rev)
-    ship_actions.prepare_checkout(
+    git(
+        task,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(opt_origin),
+        "optional",
+    )
+    git(task, "config", "-f", ".gitmodules", "submodule.optional.update", "none")
+    rev = commit(task, "move mobile and optional into submodules")
+    _write_tree(
         root,
-        prep,
         {
-            **ship_actions.snapshot_environment(root),
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "protocol.file.allow",
-            "GIT_CONFIG_VALUE_0": "always",
+            "mobile/ios/Runner/GoogleService-Info.plist": "<main/>",
+            "optional/ios/Runner/GoogleService-Info.plist": "<opt/>",
+            "optional/.env": "OPT=1\n",
         },
     )
+    prep = tmp_path / "prep"
+    git(root, "worktree", "add", "--detach", str(prep), rev)
+    env = {
+        **ship_actions.snapshot_environment(root),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "protocol.file.allow",
+        "GIT_CONFIG_VALUE_0": "always",
+    }
+    ship_actions.prepare_checkout(root, prep, env)
     assert (prep / "mobile/README.md").read_text() == "sub\n"
     assert not (prep / "mobile/ios/Runner/GoogleService-Info.plist").exists()
+    assert list((prep / "optional").iterdir()) == []
+    git(
+        prep,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "update",
+        "--init",
+        "--checkout",
+        "optional",
+    )
+    assert (prep / "optional/README.md").read_text() == "opt\n"
