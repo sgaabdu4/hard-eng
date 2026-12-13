@@ -152,6 +152,20 @@ def _leading_word(raw: str) -> str:
     return raw[:end]
 
 
+def _dart_declared(line: str) -> list[str]:
+    if "=" in line:
+        head = line.partition("=")[0].split()
+        word = _leading_word(head[-1]) if head else ""
+        if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
+            return [word]
+    if "(" in line:
+        head = line.partition("(")[0].split()
+        word = _leading_word(head[-1]) if head else ""
+        if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
+            return [word]
+    return []
+
+
 def _declared_name(suffix: str, line: str) -> list[str]:
     parts = line.split(None, 5)
     index = 0
@@ -161,6 +175,12 @@ def _declared_name(suffix: str, line: str) -> list[str]:
             index += 1
             continue
         break
+    if (
+        suffix == ".dart"
+        and (index >= len(parts) or parts[index] in {"const", "var"} or "(" in line)
+        and (found := _dart_declared(line))
+    ):
+        return found
     if index + 1 < len(parts) and parts[index] in DECL_KEYWORDS:
         word = _leading_word(parts[index + 1])
         if (
@@ -169,11 +189,6 @@ def _declared_name(suffix: str, line: str) -> list[str]:
             and word[0].isalpha()
             and (suffix != ".go" or word[0].isupper())
         ):
-            return [word]
-    if suffix == ".dart" and "(" in line:
-        head = line.partition("(")[0].split()
-        word = _leading_word(head[-1]) if head else ""
-        if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
             return [word]
     return []
 
@@ -246,11 +261,23 @@ def _exported_names(suffix: str, line: str, is_init: bool) -> list[str]:
     return []
 
 
+def _json_string_end(line: str, start: int) -> int:
+    pos = start + 1
+    while pos < len(line):
+        if line[pos] == "\\":
+            pos += 2
+            continue
+        if line[pos] == '"':
+            return pos
+        pos += 1
+    return -1
+
+
 def _json_keys(line: str) -> list[str]:
     found: list[str] = []
     pos = 0
     while (start := line.find('"', pos)) != -1:
-        end = line.find('"', start + 1)
+        end = _json_string_end(line, start)
         if end == -1:
             break
         key = line[start + 1 : end]
@@ -265,6 +292,20 @@ def _toml_parts(raw: str) -> list[str]:
     return parts if parts and all(_is_toml_segment(part) for part in parts) else []
 
 
+def _toml_inline_keys(line: str) -> list[str] | None:
+    present = _toml_present_keys(line)
+    if present is None:
+        return None
+    found: list[str] = []
+    for key in sorted(present):
+        leaf = key.rsplit(".", 1)[-1]
+        if _is_ident(leaf):
+            found.append(key)
+            if "." in key:
+                found.append(leaf)
+    return found
+
+
 def _toml_keys(line: str) -> list[str]:
     stripped = line.lstrip()
     if stripped.startswith("["):
@@ -272,6 +313,12 @@ def _toml_keys(line: str) -> list[str]:
         parts = _toml_parts(inner) if close else []
     elif "=" in stripped:
         left, _, right = stripped.partition("=")
+        if (
+            not right.startswith("=")
+            and "{" in right
+            and (inline := _toml_inline_keys(stripped))
+        ):
+            return inline
         parts = _toml_parts(left.strip()) if not right.startswith("=") else []
     else:
         return []
