@@ -744,3 +744,261 @@ def test_hosted_e2e_workflow_round5_cases(
     else:
         with pytest.raises(ValueError, match=match):
             validate_whole_project(root)
+
+
+@pytest.mark.parametrize(
+    ("files", "should_pass", "match"),
+    [
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup |& tee cleanup.log\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    "        shell: bash\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup 2>&1 | tee cleanup.log\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    "        continue-on-error: ${{ inputs.allow_failure }}\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "  cleanup:\n"
+                    "    needs: e2e\n"
+                    "    if: always()\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - uses: actions/checkout@v4\n"
+                    "      - uses: actions/cache@v4\n"
+                    "        with:\n          fail-on-cache-miss: true\n"
+                    "      - run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    "        run: |\n"
+                    "          mkdir -p reports && cd apps/staff\n"
+                    "          python3 .hooks/hard-eng.py e2e-cleanup\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - env:\n          HARD_ENG_E2E_RUN_ID: staff-42\n"
+                    "        run: HARD_ENG_E2E_RUN_ID=staging-42 npx playwright test\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup --run-id staff-42\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "      HARD_ENG_E2E_RUN_ID: staff-42\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    '        run: python3 .hooks/hard-eng.py e2e-cleanup --run-id "$HARD_ENG_E2E_RUN_ID"\n'
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    "      - run: bash scripts/run-browser-tests.sh\n"
+                ),
+                "scripts/run-browser-tests.sh": "#!/usr/bin/env bash\nnpx playwright test\n",
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    "      - run: pytest tests/unit\n"
+                    "      - run: make e2e-report\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - run: scripts/local-stack.sh e2e\n"
+                    "      - run: npx playwright test\n"
+                    "        env:\n          E2E_BASE_URL: https://staging.example.test\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "  cleanup:\n"
+                    "    needs: e2e\n"
+                    "    if: always()\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - uses: actions/checkout@v4\n"
+                    "      - run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    "      - run: echo done >> $GITHUB_STEP_SUMMARY\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/browser.yml": (
+                    "name: Browser tests\non: push\njobs:\n  browser:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: pytest tests/browser\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - run: env E2E_BASE_URL=https://qa.example.test npx playwright test\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - run: npx cypress run --config-file cypress.qa.config.ts\n"
+                ),
+                "cypress.qa.config.ts": 'export default { e2e: { baseUrl: "https://qa.example.test" } };\n',
+            },
+            False,
+            r"if: always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    "      - run: npm exec -- playwright test\n"
+                )
+            },
+            False,
+            r"if: always\(\)",
+        ),
+    ],
+    ids=[
+        "fail-cleanup-pipe-ampersand-tee",
+        "ok-cleanup-piped-to-tee-under-shell-bash",
+        "fail-cleanup-step-continue-on-error-expr",
+        "fail-downstream-cache-before-unguarded-cleanup",
+        "fail-chained-cd-before-cleanup",
+        "fail-step-env-overridden-by-inline-run-id",
+        "ok-cleanup-run-id-shell-var-expansion",
+        "fail-cleanup-before-custom-shell-wrapper",
+        "ok-post-cleanup-unit-pytest-and-make-report",
+        "fail-local-stack-step-beside-hosted-playwright",
+        "ok-downstream-cleanup-with-summary-run-step-after",
+        "fail-browser-tests-pytest-with-e2e-base-url",
+        "fail-env-prefix-hosted-url",
+        "fail-cypress-config-file-hosted",
+        "fail-npm-exec-double-dash-after-cleanup",
+    ],
+)
+def test_hosted_e2e_workflow_round7_cases(
+    tmp_path: Path, files: dict[str, str], should_pass: bool, match: str
+) -> None:
+    root = repo_with_files(tmp_path / "wf-r7", files)
+    if should_pass:
+        validate_whole_project(root)
+    else:
+        with pytest.raises(ValueError, match=match):
+            validate_whole_project(root)

@@ -708,3 +708,239 @@ def test_hosted_e2e_account_round6_cases(
     else:
         with pytest.raises(ValueError, match=match):
             validate_whole_project(root)
+
+
+@pytest.mark.parametrize(
+    ("files", "should_pass", "match"),
+    [
+        (
+            {
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'import { updatePassword, restorePassword } from "./auth";\n'
+                    'test("covered import", async ({ page }) => {\n'
+                    '  await page.goto("https://staging.example.test");\n'
+                    "  try {\n"
+                    '    await updatePassword("staff", "temp");\n'
+                    "  } finally {\n"
+                    "    await restorePassword();\n"
+                    "  }\n"
+                    "});\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "cypress/e2e/password.cy.ts": (
+                    'it("patches password", () => {\n'
+                    '  cy.visit("https://staging.example.test");\n'
+                    '  cy.request({ method: "PATCH", url: "/api/users/1/password", body: { password: "x" } });\n'
+                    "});\n"
+                )
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                "e2e/sessions.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("bare signout", async ({ page }) => {\n'
+                    '  await page.goto("https://staging.example.test");\n'
+                    "  await supabase.auth.signOut();\n"
+                    "});\n"
+                )
+            },
+            False,
+            "session",
+        ),
+        (
+            {
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test.afterEach("restore the staff password", restorePassword);\n'
+                    'test("changes password", async ({ page }) => {\n'
+                    '  await page.goto("https://staging.example.test");\n'
+                    '  await auth.updatePassword("staff", "temp");\n'
+                    "});\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("restoreState too generic", async ({ page }) => {\n'
+                    '  await page.goto("https://staging.example.test");\n'
+                    "  try {\n"
+                    '    await auth.updatePassword("staff", "temp");\n'
+                    "  } finally {\n"
+                    "    await restoreState();\n"
+                    "  }\n"
+                    "});\n"
+                )
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    'const origin = "https://qa.example.test";\n'
+                    "export default { use: { baseURL: origin } };\n"
+                ),
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("const origin", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    "  projects: [\n"
+                    '    { name: "local", testDir: "e2e", use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` } },\n'
+                    '    { name: "staging", testDir: "e2e", use: { baseURL: "https://staging.example.test" } },\n'
+                    "  ],\n"
+                    "};\n"
+                ),
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("shared dir", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                    "    env:\n      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: pytest e2e/\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                ),
+                "e2e/conftest.py": (
+                    "import pytest\n\n"
+                    "@pytest.fixture(autouse=True)\n"
+                    "def bad_guard():\n"
+                    "    yield\n"
+                    '    auth.update_password("staff", "temporary")\n'
+                ),
+                "e2e/test_ok.py": (
+                    "from playwright.sync_api import Page\n\n"
+                    "def test_ok(page: Page) -> None:\n"
+                    "    try:\n"
+                    '        auth.update_password("staff", "temp")\n'
+                    "    finally:\n"
+                    "        restore_password()\n"
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                "e2e/test_staff.py": (
+                    "import pytest\n"
+                    "from playwright.sync_api import Page\n\n"
+                    "@pytest.fixture\n"
+                    "def guard(browser_name: str):\n"
+                    '    if browser_name == "chromium":\n'
+                    "        yield\n"
+                    "        return\n"
+                    "    yield\n"
+                    "    restore_password()\n\n"
+                    "def test_pw(page: Page, guard) -> None:\n"
+                    '    page.goto("https://staging.example.test")\n'
+                    '    auth.update_password("staff", "temp")\n'
+                )
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                "e2e/test_async.py": (
+                    "import unittest\n"
+                    "from playwright.async_api import Page\n\n"
+                    "class TestStaff(unittest.IsolatedAsyncioTestCase):\n"
+                    "    async def asyncTearDown(self) -> None:\n"
+                    "        await restore_password()\n\n"
+                    "    async def test_pw(self, page: Page) -> None:\n"
+                    '        await page.goto("https://staging.example.test")\n'
+                    '        await auth.update_password("staff", "temp")\n'
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "e2e/test_staff.py": (
+                    "import pytest\n"
+                    "from playwright.sync_api import Page\n\n"
+                    "def teardown_function() -> None:\n"
+                    "    restore_role()\n\n"
+                    '@pytest.fixture(scope="module")\n'
+                    "def mod_guard(page: Page):\n"
+                    '    page.goto("https://staging.example.test")\n'
+                    '    update_role("staff", "admin")\n'
+                    "    assert True\n"
+                )
+            },
+            False,
+            "role",
+        ),
+        (
+            {
+                "e2e/test_staff.py": (
+                    "import pytest\n"
+                    "from playwright.sync_api import Page\n\n"
+                    "@pytest.fixture\n"
+                    "def staff():\n"
+                    "    yield\n"
+                    "    restore_password()\n\n"
+                    '@pytest.mark.parametrize("staff", ["a", "b"])\n'
+                    "def test_pw(page: Page, staff: str) -> None:\n"
+                    '    page.goto("https://staging.example.test")\n'
+                    '    auth.update_password(staff, "temp")\n'
+                )
+            },
+            False,
+            "password",
+        ),
+    ],
+    ids=[
+        "ok-import-update-password-and-covered-try",
+        "fail-cypress-options-object-password-request",
+        "fail-supabase-bare-signout-global-default",
+        "ok-two-arg-aftereach-title-and-callback",
+        "fail-restore-state-too-generic-for-password",
+        "fail-config-const-origin-hosted-baseurl",
+        "fail-shared-testdir-local-and-hosted-projects",
+        "fail-conftest-bad-guard-beside-self-restoring-test",
+        "fail-conditional-yield-return-fixture",
+        "ok-isolated-asyncio-testcase-async-teardown",
+        "fail-teardown-function-does-not-cover-module-fixture",
+        "fail-parametrize-shadows-fixture-name",
+    ],
+)
+def test_hosted_e2e_account_round7_cases(
+    tmp_path: Path, files: dict[str, str], should_pass: bool, match: str
+) -> None:
+    root = repo_with_files(tmp_path / "acct-r7", files)
+    if should_pass:
+        validate_whole_project(root)
+    else:
+        with pytest.raises(ValueError, match=match):
+            validate_whole_project(root)
