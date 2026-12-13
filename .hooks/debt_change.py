@@ -369,11 +369,11 @@ def _deleted_debt(root: Path, target: str) -> bool:
     return changed is None or DEBT_FILE in changed
 
 
-def _has_origin(root: Path) -> bool:
+def _has_remote(root: Path) -> bool:
     from plans import _git_output
 
     try:
-        return bool(_git_output(root, "for-each-ref", "refs/remotes/origin/").strip())
+        return bool(_git_output(root, "remote").strip())
     except subprocess.CalledProcessError:
         return False
 
@@ -393,10 +393,11 @@ def _foreign_mark_cleared(
     if found is None:
         return False
     owner = _remote_tip(root, mark_branch)
-    if owner is not None:
-        if not ancestor(root, found[0], owner):
+    if owner is None:
+        if _has_remote(root):
             return False
-    elif _has_origin(root):
+        owner = f"refs/heads/{mark_branch}"
+    if not ancestor(root, found[0], owner):
         return False
     meet = _merge_base(root, target, found[0])
     return meet is not None and foreign(root, target, base_record(root, meet))

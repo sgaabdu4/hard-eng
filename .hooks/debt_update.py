@@ -272,12 +272,10 @@ def _derive_for_judge(
 ) -> tuple[Record, list[str]]:
     """Derive a record for CI update/join rescanning with a single whole-project rule scan and all unrecordable problems."""
     from debt import derived
-    from debt_rules import collecting_unrecordable
 
-    with collecting_unrecordable() as (rule_counts, notes):
-        fresh, refused, left_out = derived(
-            root, base, run, found, held, None, with_rules
-        )
+    fresh, refused, left_out, rule_counts, notes = derived(
+        root, base, run, found, held, None, with_rules
+    )
     counts = Counter(left_out) + rule_counts
     problems = (
         [
@@ -420,18 +418,7 @@ def judge_update(
     return 0
 
 
-def _retained_debt(
-    root: Path, point: str, commit: str, start: Record, current: Record
-) -> bool:
-    """Whether `commit` kept `start`'s schedules without ever deleting and recreating the debt file since `point`."""
-    n = len(start.schedules)
-    if len(current.schedules) < n or any(
-        total != old_total or prs < old_prs
-        for (total, prs), (old_total, old_prs) in zip(
-            current.schedules[:n], start.schedules, strict=True
-        )
-    ):
-        return False
+def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:
     from plans import _git_output
 
     deleted = _git_output(
@@ -446,6 +433,48 @@ def _retained_debt(
         DEBT_FILE,
     ).strip()
     return not deleted
+
+
+def _retained_schedules(
+    root: Path,
+    point: str,
+    commit: str,
+    start: Record,
+    current: Record,
+    kept_lines: bool,
+) -> bool:
+    """Whether `commit` kept `start`'s schedules as its prefix without deleting the debt file or inheriting them beside an earlier independent debt file."""
+    n = len(start.schedules)
+    if (
+        not kept_lines
+        or len(current.schedules) < n
+        or any(
+            total != old_total or prs < old_prs
+            for (total, prs), (old_total, old_prs) in zip(
+                current.schedules[:n], start.schedules, strict=True
+            )
+        )
+    ):
+        return False
+    from debt_change import _merge_base, ancestor
+    from plans import _git_output
+
+    merges = _git_output(
+        root,
+        "rev-list",
+        "--first-parent",
+        "--merges",
+        "--parents",
+        f"{point}..{commit}",
+    ).splitlines()
+    for line in merges:
+        parts = line.split()
+        if len(parts) > 2 and not ancestor(root, point, parts[1]):
+            if base_record(root, parts[1]) is None:
+                return True
+            prev = _merge_base(root, parts[1], point)
+            return prev is not None and base_record(root, prev) is not None
+    return True
 
 
 def _independent_lines(
@@ -562,24 +591,40 @@ def _consume_overlap(
 def _pair_extra_schedules(
     ours: list[ExtraSchedule], theirs: list[ExtraSchedule]
 ) -> list[tuple[int, int]]:
-    """Preserve each default-branch schedule's identity at max(ours, theirs) PR count for overlapping updates, trimming the overlap from `ours`."""
+    """Deduplicate overlapping independent updates without double-counting or aging unrelated findings on either branch."""
     o_totals = [total for total, _, _, _ in ours]
+    t_totals = [total for total, _, _, _ in theirs]
     t_prs = [prs for _, prs, _, _ in theirs]
-    for t_idx, (_, _, t_gates, t_rules) in enumerate(theirs):
+    for t_idx, (t_orig, _, t_gates, t_rules) in enumerate(theirs):
         for o_idx, (_, o_prs, o_gates, o_rules) in enumerate(ours):
             overlap = _consume_overlap(o_gates, t_gates) + _consume_overlap(
                 o_rules, t_rules
             )
-            if overlap:
-                t_prs[t_idx] = max(t_prs[t_idx], o_prs)
+            if not overlap:
+                continue
+            if t_prs[t_idx] >= o_prs:
                 o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
-    return [
-        (total, prs) for (total, _, _, _), prs in zip(theirs, t_prs, strict=True)
-    ] + [
+            elif overlap == t_orig:
+                t_prs[t_idx] = o_prs
+                o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
+            else:
+                t_totals[t_idx] = max(0, t_totals[t_idx] - overlap)
+    kept_theirs = [
+        (total, prs)
+        for total, (orig, _, _, _), prs in zip(t_totals, theirs, t_prs, strict=True)
+        if total == orig and total
+    ]
+    trimmed_theirs = [
+        (total, prs)
+        for total, (orig, _, _, _), prs in zip(t_totals, theirs, t_prs, strict=True)
+        if 0 < total < orig
+    ]
+    kept_ours = [
         (total, prs)
         for total, (_, prs, _, _) in zip(o_totals, ours, strict=True)
         if total
     ]
+    return kept_theirs + kept_ours + trimmed_theirs
 
 
 def _shared_only_join(
@@ -607,33 +652,40 @@ def combine_join_records(
 
     point = _merge_base(root, target, tip)
     start = None if point is None else base_record(root, point)
-    left_keeps, right_keeps = (
-        (
-            _retained_debt(root, point, target, start, before),
-            _retained_debt(root, point, tip, start, received),
+    if point is not None and start is not None:
+        left_lines = _debt_not_deleted(root, point, target)
+        right_lines = _debt_not_deleted(root, point, tip)
+        left_sched = _retained_schedules(root, point, target, start, before, left_lines)
+        right_sched = _retained_schedules(
+            root, point, tip, start, received, right_lines
         )
-        if point is not None and start is not None
-        else (False, False)
-    )
+    else:
+        left_lines = right_lines = left_sched = right_sched = False
     n = 0 if start is None else len(start.schedules)
-    shared = n if left_keeps and right_keeps else 0
+    shared = n if left_sched and right_sched else 0
     shared_schedules = [
         (total, max(ours, theirs))
         for (total, ours), (_, theirs) in zip(
             before.schedules[:shared], received.schedules[:shared], strict=True
         )
     ]
-    ours_extra = before.schedules[n:] if left_keeps else before.schedules
-    theirs_extra = received.schedules[n:] if right_keeps else received.schedules
-    if left_keeps and right_keeps and not (ours_extra and theirs_extra):
+    ours_extra = before.schedules[n:] if shared else before.schedules
+    theirs_extra = received.schedules[n:] if shared else received.schedules
+    if shared and not (ours_extra and theirs_extra):
         return _shared_only_join(
             before, received, start, shared_schedules, (ours_extra, theirs_extra)
         )
-    ours_entries = _extra_schedules(root, (point, target), before, start, left_keeps)
-    theirs_entries = _extra_schedules(root, (point, tip), received, start, right_keeps)
+    full_realign = left_lines and right_lines and not shared
+    origin = None if full_realign else point
+    ours_entries = _extra_schedules(
+        root, (origin, target), before, start, False if full_realign else left_sched
+    )
+    theirs_entries = _extra_schedules(
+        root, (origin, tip), received, start, False if full_realign else right_sched
+    )
     start_gates = {} if start is None else start.gates
     start_rules = {} if start is None else start.rules
-    kept = (left_keeps, right_keeps)
+    kept = (left_lines, right_lines)
     return Record(
         _independent_lines(before.gates, received.gates, start_gates, kept),
         _independent_lines(before.rules, received.rules, start_rules, kept),

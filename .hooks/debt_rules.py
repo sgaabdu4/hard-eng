@@ -3,8 +3,6 @@
 import os
 import subprocess
 from collections import Counter
-from collections.abc import Generator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -176,27 +174,9 @@ def scan_rules(
     return lines, refused, notes
 
 
-_UNRECORDABLE: list[tuple[Counter[str], list[str]]] = []
-
-
-@contextmanager
-def collecting_unrecordable() -> Generator[tuple[Counter[str], list[str]]]:
-    """Capture unrecordable named rule counts and setup notes from the single `rule_lines` scan inside this block."""
-    box: tuple[Counter[str], list[str]] = (Counter(), [])
-    _UNRECORDABLE.append(box)
-    try:
-        yield box
-    finally:
-        _UNRECORDABLE.pop()
-
-
 def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
     """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
-    lines, refused, notes = scan_rules(root, base)
-    if _UNRECORDABLE:
-        _UNRECORDABLE[-1][0].update(refused)
-        _UNRECORDABLE[-1][1].extend(notes)
-    return lines
+    return scan_rules(root, base)[0]
 
 
 def _rule_places(
@@ -285,9 +265,9 @@ def fixed_lines(
 
 def known_rule_lines(
     root: Path, base: str | None, limit: Record | None, left_out: Counter[str]
-) -> dict[str, Counter[str]]:
-    """The rule lines to record: all at an install or update; else only those the record, or for a waiting mark the base tree, already holds."""
-    rules = rule_lines(root, base)
+) -> tuple[dict[str, Counter[str]], Counter[str], list[str]]:
+    """The rule lines to record plus unrecordable rule counts and setup notes: all at an install or update; else only those the record, or for a waiting mark the base tree, already holds."""
+    rules, refused, notes = scan_rules(root, base)
     known = None if limit is None or limit.pending else limit.rules
     if limit is not None and limit.pending and base is not None:
         from debt_change import join_target
@@ -298,7 +278,7 @@ def known_rule_lines(
             kept = still_found(known.get(key, Counter()), found)
             left_out[f"rule {key}"] = (found - kept).total()
             rules[key] = kept
-    return {key: found for key, found in rules.items() if found}
+    return {key: found for key, found in rules.items() if found}, refused, notes
 
 
 def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:

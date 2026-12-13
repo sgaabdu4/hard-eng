@@ -332,7 +332,10 @@ def test_stale_feature_branch_merge_cannot_clear_foreign_waiting_mark(
     local_main_cleared = commit(project, "local main adopts mark unpushed")
 
     _merge_dropping_debt(
-        project, "chore/merge-unpushed-with-origin-marked", develop_marked, local_main_cleared
+        project,
+        "chore/merge-unpushed-with-origin-marked",
+        develop_marked,
+        local_main_cleared,
     )
     assert rule_blocks(project, develop_marked) == []
     with pytest.raises(ValueError, match="waits for a PR into main"):
@@ -566,6 +569,18 @@ def test_commits_on_default_branch_never_match_join_or_bypass_debt_rules(
     assert ship_record.join_tip(project, "HEAD", dev) == m2
 
 
+def _adopt_and_land_develop(
+    project: Path, expected: list[tuple[int, int]], *, conflicted: bool = False
+) -> None:
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == expected
+    head = finish_join_merge(project, conflicted) if conflicted else amend_debt(project)
+    debt.require_shrink(project, "origin/develop", full=True)
+    git(project, "switch", "-q", "develop")
+    git(project, "merge", "-q", "--ff-only", head)
+    update_origin(project, "develop")
+
+
 def test_independent_overlap_does_not_age_unrelated_main_findings(
     project: Path,
 ) -> None:
@@ -587,13 +602,7 @@ def test_independent_overlap_does_not_age_unrelated_main_findings(
         git(project, "switch", "-qc", f"dev-pr-{expected_prs}", "origin/develop")
         todos(project, remaining)
         commit(project, f"develop fix {expected_prs}")
-        assert debt.record(project, [], set(), {}) == 0
-        assert schedules(project) == [(10, expected_prs)]
-        debt.require_shrink(project, "origin/develop", full=True)
-        dev_head = amend_debt(project)
-        git(project, "switch", "-q", "develop")
-        git(project, "merge", "-q", "--ff-only", dev_head)
-        update_origin(project, "develop")
+        _adopt_and_land_develop(project, [(10, expected_prs)])
 
     git(project, "switch", "-q", "main")
     (project / "src/main_extra.py").write_text(
@@ -614,13 +623,7 @@ def test_independent_overlap_does_not_age_unrelated_main_findings(
         check=False,
     )
     assert merged.returncode != 0
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(10, 2), (20, 0)]
-    finish_join_merge(project, "origin/develop")
-    debt.require_shrink(project, "origin/develop", full=True)
-    git(project, "switch", "-q", "develop")
-    git(project, "merge", "-q", "--ff-only", "sync/first")
-    update_origin(project, "develop")
+    _adopt_and_land_develop(project, [(10, 2), (20, 0)], conflicted=True)
 
     git(project, "switch", "-qc", "feature/after-sync", "origin/develop")
     todos(project, 7)
@@ -628,13 +631,7 @@ def test_independent_overlap_does_not_age_unrelated_main_findings(
         "".join(f"extra{i} = {i}  # TODO main\n" for i in range(18))
     )
     commit(project, "fix 3 findings keeping 25")
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(10, 3), (20, 1)]
-    amend_debt(project)
-    debt.require_shrink(project, "origin/develop", full=True)
-    git(project, "switch", "-q", "develop")
-    git(project, "merge", "-q", "--ff-only", "feature/after-sync")
-    update_origin(project, "develop")
+    _adopt_and_land_develop(project, [(10, 3), (20, 1)])
 
     git(project, "switch", "-q", "main")
     (project / "main_note.py").write_text("note = 1\n")
@@ -642,10 +639,7 @@ def test_independent_overlap_does_not_age_unrelated_main_findings(
 
     git(project, "switch", "-qc", "sync/second", "origin/develop")
     git(project, "merge", "-q", "--no-ff", "--no-edit", main_v2)
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(10, 3), (20, 1)]
-    amend_debt(project)
-    debt.require_shrink(project, "origin/develop", full=True)
+    _adopt_and_land_develop(project, [(10, 3), (20, 1)])
 
 
 def test_landed_direct_join_passes_when_develop_was_ancestor_of_main(

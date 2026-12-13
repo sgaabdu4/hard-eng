@@ -467,7 +467,7 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         "main-later-update": [(14, 1), (1, 0)],
         "independent-diff": [(16, 0), (1, 0)],
         "independent-same": [(15, 0), (1, 0)],
-        "independent-shrunk": [(15, 1), (1, 1)],
+        "independent-shrunk": [(15, 1), (1, 0)],
         "main-reset-then-update": [(1, 0), (1, 0)],
         "main-reset-equal-total": [(1, 0)],
     }[scenario]

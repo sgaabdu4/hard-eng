@@ -32,7 +32,7 @@ def is_release(pull: Pull, base: str) -> bool:
     return pull.head_ref == base and pull.base_ref != base
 
 
-def _contains(root: Path, ancestor: str, commit: str) -> bool:
+def _is_ancestor(root: Path, ancestor: str, commit: str) -> bool:
     return (
         subprocess.run(
             ["git", "merge-base", "--is-ancestor", ancestor, commit],
@@ -97,27 +97,26 @@ def is_join(root: Path, pull: Pull, default: str, before: str | None = None) -> 
 
 def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
     return (
-        _contains(root, tip, head)
-        and not _contains(root, tip, base_tip)
+        _is_ancestor(root, tip, head)
+        and not _is_ancestor(root, tip, base_tip)
         and not _carries_own_work(root, head, tip, base_tip)
     )
 
 
-def _ci_targets_default(default: str) -> bool:
+def _ci_target_branch() -> str:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         event = os.environ.get("GITHUB_EVENT_NAME", "")
         if event == "pull_request":
-            return os.environ.get("GITHUB_BASE_REF") == default
+            return os.environ.get("GITHUB_BASE_REF", "")
         if event == "push":
-            ref = os.environ.get("GITHUB_REF_NAME") or os.environ.get(
+            return os.environ.get("GITHUB_REF_NAME") or os.environ.get(
                 "GITHUB_REF", ""
             ).removeprefix("refs/heads/")
-            return ref == default
     if os.environ.get("CI_MERGE_REQUEST_IID"):
-        return os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME") == default
+        return os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "")
     if os.environ.get("GITLAB_CI") == "true":
-        return os.environ.get("CI_COMMIT_BRANCH") == default
-    return False
+        return os.environ.get("CI_COMMIT_BRANCH", "")
+    return ""
 
 
 def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) -> bool:
@@ -125,7 +124,8 @@ def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) 
     from debt_change import committed_base
     from project_files import keep
 
-    if _ci_targets_default(default):
+    ci_target = _ci_target_branch()
+    if ci_target == default:
         return False
     named = keep(
         "references",
@@ -134,6 +134,8 @@ def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) 
     )
     if named == default:
         return False
+    if ci_target and named and ci_target == named:
+        return True
     if head == "HEAD":
         branch = subprocess.run(
             ["git", "branch", "--show-current"],
@@ -144,9 +146,9 @@ def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) 
         ).stdout.strip()
         if branch == default:
             return False
-    if named and _contains(root, base, tip):
+    if named and _is_ancestor(root, base, tip):
         target_tip = _remote_tip(root, named)
-        if target_tip is not None and not _contains(root, base, target_tip):
+        if target_tip is not None and not _is_ancestor(root, base, target_tip):
             return False
     return True
 
@@ -157,13 +159,13 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
 
     default = release_branch(root)
     tip = _remote_tip(root, default) if default else None
-    if tip is None or _contains(root, tip, base):
+    if tip is None or _is_ancestor(root, tip, base):
         return None
     matched = (
-        _contains(root, tip, head) and not _carries_own_work(root, head, tip, base)
+        _is_ancestor(root, tip, head) and not _carries_own_work(root, head, tip, base)
     ) or (
         bool(merging)
-        and _contains(root, tip, merging)
+        and _is_ancestor(root, tip, merging)
         and not _carries_own_work(root, head, tip, base)
         and not _carries_own_work(root, merging, tip, base)
     )
