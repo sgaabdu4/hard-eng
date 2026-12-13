@@ -57,8 +57,10 @@ Before: ![Before](https://github.com/user-attachments/assets/actual-before-id)
 After: ![After](https://github.com/user-attachments/assets/actual-after-id)
 ```
 
-When the installed `gh pr create` or `gh pr edit` supports `--attach`, upload
-images or videos directly; a browser upload is not a prerequisite. Put each
+`look` judges every `After:` image; put an extra picture under `Evidence:`, which no pair counts.
+
+When `gh pr create` or `gh pr edit` supports `--attach`, upload images or
+videos directly; no browser upload is needed. Put each
 label on its own line, then the local Markdown reference as the only content in
 its paragraph in the body file. Use `.png` or `.mp4` paths alike:
 
