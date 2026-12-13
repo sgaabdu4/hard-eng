@@ -28,6 +28,8 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  await page.locator("section:nth-of-type(3) button").click();\n'
         "  await page.locator(`tr:nth-child(${idx})`).click();\n"
         """  await page.locator(`tr[data-payload='{"state":"ready"}']:nth-child(2)`).click();\n"""
+        '  document.querySelector<HTMLElement>("li:nth-child(2)");\n'
+        '  await page.locator("tr", { hasText: "li:nth-child(2)" }).click();\n'
         '  const css = "<style>tr:nth-child(2) { color: red; }</style>";\n'
         "  const tpl = `<style>tr:nth-child(${row}) { display: none }</style>`;\n"
         '  await page.getByLabel("CSS selector").fill("li:nth-child(2)");\n'
@@ -42,6 +44,7 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "tests/e2e/orders.spec.ts:4",
         "tests/e2e/orders.spec.ts:5",
         "tests/e2e/orders.spec.ts:6",
+        "tests/e2e/orders.spec.ts:7",
     ]
     assert "nth-child" in found[0]
     assert "use a role and accessible name, a label or a data attribute" in found[0]
@@ -51,6 +54,7 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "def test_fixture_page(page, row: int) -> None:\n"
         '    page.locator(f"tr:nth-child({row})").click()\n'
         '    page.locator(r".Button_root__a1b2c").click()\n'
+        '    page.locator("tr", has_text="li:nth-child(2)").click()\n'
     )
     py_found = _hits("tests/test_checkout.py", fixture_py)
     assert [hit.split(" ")[0] for hit in py_found] == [
@@ -81,7 +85,7 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         '    page.locator("xpath=ancestor::section[1]").click()\n'
         '    page.locator("//table//tr[2]/td").click()\n'
         '    page.locator("(//button)[1]").click()\n'
-        '    page.locator(\n'
+        "    page.locator(\n"
         '        """xpath=//tr\n'
         '        [2]"""\n'
         "    ).click()\n"
