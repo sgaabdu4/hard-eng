@@ -764,10 +764,17 @@ def test_tidy_run_sweeps_namespaces_once_without_extra_worktree_listings(
     monkeypatch.setattr(browser_engine, "running_commands", list)
     monkeypatch.setattr(tidy_guards, "open_paths", set)
 
+    real_tidy_run = tidy_guards.tidy_run
+
     def fake_tidy_run(
-        _cwd: Path, _limit: float, *command: str
+        cwd: Path,
+        limit: float,
+        *command: str,
+        env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(command, 1, "", "")
+        if command[:1] == ("uv",):
+            return subprocess.CompletedProcess(command, 1, "", "")
+        return real_tidy_run(cwd, limit, *command, env=env)
 
     monkeypatch.setattr(tidy_guards, "tidy_run", fake_tidy_run)
     sweep_calls: list[tuple[list[Path], list[Path]]] = []
@@ -803,10 +810,17 @@ def test_tidy_run_sweeps_namespaces_once_without_extra_worktree_listings(
 
     stale_updates.Tidy.open(primary, Counter()).run()
     assert len(sweep_calls) == 1
-    assert len(wt_calls) == 2
+    assert len(wt_calls) == 3
 
     sweep_calls.clear()
     wt_calls.clear()
     stale_updates.Tidy.open(primary, Counter()).run()
     assert sweep_calls == []
-    assert len(wt_calls) == 1
+    assert len(wt_calls) == 2
+
+    (shared / tidy_guards.CACHE_PRUNE_STAMP).unlink()
+    wt_calls.clear()
+    stale_updates.Tidy.open(primary, Counter()).run()
+    assert len(sweep_calls) == 1
+    assert sweep_calls[0][0] == [primary]
+    assert len(wt_calls) == 2
