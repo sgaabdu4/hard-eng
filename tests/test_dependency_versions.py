@@ -236,9 +236,9 @@ def test_ship_takes_a_version_only_bump_with_no_plan_or_review(
     head = commit(root, "bump").strip()
     if not takes:
         with pytest.raises(ShippingError, match="a big change needs a plan"):
-            ship_scope.delivery_scope(root, None, [])
+            ship_scope.delivery_scope(root, None, [], True)
         return
-    assert ship_scope.delivery_scope(root, None, []) == (None, "Merge")
+    assert ship_scope.delivery_scope(root, None, [], True) == (None, "Merge")
     ship_actions.pass_review(
         Shipment(
             root=root,
