@@ -852,3 +852,19 @@ def split_test_shards(config: GateConfig, content: str) -> str:
         print(SHARD_NOTE, file=sys.stderr)
         return content
     return split
+
+
+def shard_command(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    command: list[str],
+    coverage: Path | None,
+    timeout: float,
+) -> tuple[list[str], Path | None]:
+    """A shard gate runs its own files and skips the coverage minimum; an unsplit sharded gate checks its settings."""
+    if gate.get("part"):
+        return part_command(root, group, gate, command, coverage, timeout)
+    require_default_settings(root, group, gate, command, variables=False)
+    require_no_path(root, group, gate, command)
+    return command, coverage
