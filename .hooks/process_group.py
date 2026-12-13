@@ -31,11 +31,13 @@ STARTING = threading.Lock()
 MAIN_STARTING = threading.Event()
 DEFERRED_STOP = threading.Event()
 INSTALLS: dict[str, bool] = {}
-GIT_ENV_STRIP = frozenset(
-    "GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY "
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS "
-    "GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS GIT_IMPLICIT_WORK_TREE GIT_PREFIX "
-    "GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS".split()
+GIT_ENV_STRIP = (
+    {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
+    | {"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+    | {"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS"}
+    | {"GIT_ICASE_PATHSPECS", "GIT_IMPLICIT_WORK_TREE", "GIT_PREFIX"}
+    | {"GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE"}
+    | {"GIT_NO_REPLACE_OBJECTS"}
 )
 INSTALLED_FILE = "hard-eng-installed"
 PASSED_FILE = "hard-eng-passed"
@@ -352,10 +354,10 @@ def _is_shared(group: "Group") -> bool:
 
 PROJECT_FLAGS = {"--project", "--directory", "--cwd", "-C"}
 LAUNCHER_SUBCOMMANDS = {"run", "x", "exec"}
-LAUNCHER_VALUE_FLAGS = frozenset(
-    "--with --with-editable --with-requirements --python -p --group --only-group "
-    "--extra --package --upgrade-package --refresh-package --from --env-file "
-    "--config-file".split()
+LAUNCHER_VALUE_FLAGS = (
+    {"--with", "--with-editable", "--with-requirements", "--python", "-p"}
+    | {"--group", "--only-group", "--extra", "--package", "--upgrade-package"}
+    | {"--refresh-package", "--from", "--env-file", "--config-file"}
 )
 NESTED_DART_ROLES = {"types", "dead-code-duplicates", "dead-code", "build", "generated"}
 
@@ -397,7 +399,7 @@ def _transitive_deps(groups: "list[Group]", hit_group: "Group") -> set[str]:
         if dep in seen:
             continue
         seen.add(dep)
-        pending.extend(edges.get(dep, ()) - seen)
+        pending.extend(edges.get(dep, set()) - seen)
     return seen
 
 
@@ -417,7 +419,7 @@ def _shared_owner(
             for c in g["checks"]
         )
     ]
-    return max(found, key=lambda p: len(p.parts), default=None)
+    return max(found, key=lambda p: len(p.parts)) if found else None
 
 
 def _package_prereq(
@@ -574,8 +576,11 @@ def rerun_note(
     import shlex
 
     ref = KEPT.get("references", {}).get(("freshness base",))
-    ok = isinstance(ref, tuple) and len(ref) == 2 and isinstance(ref[1], str)
-    resolved = base or (ref[1] if ok else "")
+    resolved = base or (
+        ref[1]
+        if isinstance(ref, tuple) and len(ref) == 2 and isinstance(ref[1], str)
+        else ""
+    )
     suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
     target = shlex.quote(gate_selector(group, gate, groups))
     part = gate.get("part")
@@ -591,6 +596,8 @@ def ci_repro_note(
     refused: Sequence[str],
 ) -> None:
     """In CI, print one line with the resolved base SHA, rule set, and exact local repro command on failure."""
+    if not is_ci_env():
+        return
     if not (ref := base):
         from plans import default_branch_point
 
@@ -598,7 +605,9 @@ def ci_repro_note(
     resolved = ref or "none"
     if ref:
         cmd = ["git", "rev-parse", "--verify", "-q", ref + "^{commit}"]
-        done = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+        done = subprocess.run(
+            cmd, cwd=root, capture_output=True, text=True, check=False
+        )
         if done.returncode == 0 and done.stdout.strip():
             resolved = done.stdout.strip()
     base_arg = f" --base {resolved}" if resolved != "none" else ""

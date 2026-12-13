@@ -783,8 +783,7 @@ def check(
                 mark_shard(ROOT, shard, False)
             return int(failed)
     except Exception as error:
-        if is_ci_env():
-            process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
+        process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
         raise
 
 
