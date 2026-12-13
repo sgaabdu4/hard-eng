@@ -807,11 +807,12 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
     (linked / "ios/Runner/GoogleService-Info.plist").unlink()
     (linked / "lib/chained.dart").unlink()
     (linked / "lib/firebase_options.dart").unlink()
+    env = ship_actions.snapshot_environment(linked)
     git_spy = Mock(wraps=ship_actions.git)
     monkeypatch.setattr(ship_actions, "git", git_spy)
     monkeypatch.setattr(
         ship_actions, "worktrees", Mock(side_effect=AssertionError("called worktrees"))
     )
-    with ship_actions.snapshot(linked, rev, ship_actions.snapshot_environment(linked)):
+    with ship_actions.snapshot(linked, rev, env):
         pass
     assert git_spy.call_count == 2

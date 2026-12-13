@@ -381,12 +381,16 @@ def test_the_update_proof_reads_no_commit_history_when_the_release_moved(
     assert update.update_since(project, base) == (NEW, OLD)
 
 
-def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
+def _setup_deploy_predebt(project: Path) -> None:
     (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
     (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
     (project / "hard-eng.gates.json").write_text(
         json.dumps({"version": 1, "shared": [LINT["checks"][0]], "packages": []})
     )
+
+
+def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
+    _setup_deploy_predebt(project)
     (project / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {}\n"
     )
@@ -529,13 +533,10 @@ def _assert_non_env_companion_refused(
 def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
-    (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
-    (project / "hard-eng.gates.json").write_text(
-        json.dumps({"version": 1, "shared": [LINT["checks"][0]], "packages": []})
-    )
+    _setup_deploy_predebt(project)
     commit(project, "deploy config before debt")
     add_origin(project)
+    git(project, "fetch", "-q", "origin")
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     stale: dict[str, object] = {
@@ -606,7 +607,7 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
 
     def count_diff(root: Path, *args: str) -> str:
         nonlocal diff_calls
-        if args[:2] == ("diff", "--name-only"):
+        if args[:3] == ("diff", "--name-only", "--no-renames"):
             diff_calls += 1
         return real_git(root, *args)
 

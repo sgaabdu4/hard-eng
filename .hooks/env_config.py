@@ -627,15 +627,13 @@ def sentry_notice(root: Path, ci_texts: dict[str, str]) -> str | None:
     return None
 
 
-def env_config_findings(
+def _scan_env_config(
     root: Path,
-    names: list[str] | None = None,
-    texts: dict[str, str] | None = None,
-    *,
-    stack: bool = True,
-    tracked: set[str] | None = None,
+    names: list[str] | None,
+    texts: dict[str, str] | None,
+    stack: bool,
+    tracked: set[str] | None,
 ) -> list[str]:
-    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files."""
     from env_config_dotenv import dotenv_findings, tracked_git_paths
     from env_config_scan import scan_source_findings
     from whole_project import listed_names, text_files
@@ -647,7 +645,9 @@ def env_config_findings(
         return early
     if stack and tracked is None:
         tracked = tracked_git_paths(root)
-    deployed = deploy_environments(all_texts, tracked=tracked) if stack else {}
+    deployed: dict[str, str] = (
+        deploy_environments(all_texts, tracked=tracked) if stack else {}
+    )
     if not active and not deployed:
         return []
     required, staging = required_environments(root, declared)
@@ -676,6 +676,26 @@ def env_config_findings(
 
         findings.extend(local_stack_findings(all_names, all_texts))
     return findings
+
+
+def env_config_findings(
+    root: Path,
+    names: list[str] | None = None,
+    texts: dict[str, str] | None = None,
+    *,
+    stack: bool = True,
+    tracked: set[str] | None = None,
+) -> list[str]:
+    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files."""
+    if not stack:
+        return _scan_env_config(root, names, texts, False, tracked)
+    from project_files import keep
+
+    return keep(
+        "references",
+        ("env_config_findings", str(root)),
+        lambda: _scan_env_config(root, names, texts, True, tracked),
+    )
 
 
 def _is_config_path(name: str) -> bool:

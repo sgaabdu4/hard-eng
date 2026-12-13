@@ -12,7 +12,6 @@ from debt import (
     Record,
     base_record,
     git_file,
-    load_record,
     parse,
     update_change,
 )
@@ -655,13 +654,29 @@ def refuse_mark(
         raise ValueError(UPDATE_ALONE)
 
 
-def _first_record_kind(root: Path, base: str) -> str:
-    """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
-    from env_config import env_json_files
-    from plans import _git_output, is_plan_path
+def committed_names(root: Path, base: str) -> set[str]:
+    from plans import _git_output
+    from project_files import keep
 
-    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
-    names = set(diff.splitlines()) - {DEBT_FILE}
+    return keep(
+        "references",
+        ("committed_names", str(root), base),
+        lambda: (
+            set(
+                _git_output(
+                    root, "diff", "--name-only", "--no-renames", base, "HEAD", "--"
+                ).splitlines()
+            )
+            - {DEBT_FILE}
+        ),
+    )
+
+
+def _classify_first_record(root: Path, base: str) -> str:
+    from env_config import env_json_files
+    from plans import is_plan_path
+
+    names = committed_names(root, base)
     if not names or update_alone(root, base, names):
         return "sole"
     if not update_change(root, base) or git_file(root, base, SOURCE_FILE) is None:
@@ -673,10 +688,19 @@ def _first_record_kind(root: Path, base: str) -> str:
     return "env" if rest and update_alone(root, base, rest) else "other"
 
 
-def _clean_env_fix(
-    root: Path, record: Record | None, *, check_disk: bool = True
-) -> bool:
-    if record is not None and "HE-ENV-CONFIG" in record.rules:
+def first_record_kind(root: Path, base: str) -> str:
+    """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
+    from project_files import keep
+
+    return keep(
+        "references",
+        ("first_record_kind", str(root), base),
+        lambda: _classify_first_record(root, base),
+    )
+
+
+def _clean_env_fix(root: Path, record: Record, *, check_disk: bool = True) -> bool:
+    if "HE-ENV-CONFIG" in record.rules:
         return False
     if not check_disk:
         return True
@@ -687,8 +711,45 @@ def _clean_env_fix(
 
 def first_record_update(root: Path, base: str) -> bool:
     """True for a sole Hard Eng update, or a first-record update carrying only `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
-    kind = _first_record_kind(root, base)
+    kind = first_record_kind(root, base)
     return kind == "sole" or (kind == "env" and own_record(root, base) is None)
+
+
+def _committed_records(root: Path, commits: list[str]) -> list[Record]:
+    records: list[Record] = []
+    for sha in commits:
+        if raw := git_file(root, sha, DEBT_FILE):
+            try:
+                rec = parse(json.loads(raw))
+            except (ValueError, KeyError, TypeError):
+                continue
+            if not rec.pending:
+                records.append(rec)
+    return records
+
+
+def _counted_history(root: Path, base: str, current: Record) -> bool:
+    """True when `base..HEAD` holds an earlier uncounted first record whose initial schedule matches `current`'s counted schedule(s)."""
+    from plans import _git_output
+
+    if not current.schedules or any(not total for total, _ in current.schedules):
+        return False
+    try:
+        commits = _git_output(
+            root, "rev-list", "--reverse", f"{base}..HEAD", "--", DEBT_FILE
+        ).splitlines()
+    except subprocess.CalledProcessError:
+        return False
+    records = _committed_records(root, commits)
+    if not records or records[0].schedules != [(records[0].lines(), 0)]:
+        return False
+    first = records[0]
+    if len(commits) < 2 and current.text() == first.text():
+        return False
+    if current.schedules[0][0] != first.lines() or current.schedules[0][1] < 1:
+        return False
+    starts = {total for rec in records for total, prs in rec.schedules if prs == 0}
+    return all(total in starts for total, _ in current.schedules)
 
 
 def beside_other_work(
@@ -703,31 +764,37 @@ def beside_other_work(
         and git_file(root, base, SOURCE_FILE)
     ):
         return False
-    kind = _first_record_kind(root, base)
+    kind = first_record_kind(root, base)
     if kind == "sole":
         return False
     return not (kind == "env" and _clean_env_fix(root, new))
 
 
 def new_file_problems(
-    root: Path, base: str | None, current: Record, full: bool = True
+    root: Path, base: str | None, current: Record, full: bool
 ) -> list[str]:
-    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or with clean `environments/<name>.json` fixes and their plan), or in the first install; a release PR that carries the update and counted PRs only keeps its share."""
+    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or a recorded first record with clean `environments/<name>.json` fixes and their plan), or in the first install; a release PR that carries the update and counted PRs only keeps its share."""
     if base is None:
         return []
-    kind = _first_record_kind(root, base)
+    kind = first_record_kind(root, base)
     if current.pending or current.schedules == [(current.lines(), 0)]:
         if git_file(root, base, SOURCE_FILE) is None or kind == "sole":
             return []
-        if kind == "env" and _clean_env_fix(root, current, check_disk=full):
+        if (
+            kind == "env"
+            and not current.pending
+            and _clean_env_fix(root, current, check_disk=full)
+        ):
             return []
         return [UPDATE_ALONE]
-    if kind == "other":
+    if kind == "other" and _counted_history(root, base, current):
         if (count := current.lines()) <= (allowed := current.allowed()):
             return []
         return [
             f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
         ]
+    if kind == "other":
+        return [UPDATE_ALONE]
     return [
         f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
     ]
@@ -758,11 +825,9 @@ def unchanged_growth(
 
 def release_written(root: Path, base: str) -> set[str]:
     """The committed names of this change that its verified update wrote, as CI's update judge reads them; none when no update is proven, so the project's own edits never count as the release's."""
-    from plans import _git_output
     from update import update_since, update_wrote
 
-    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
-    names = set(diff.splitlines()) - {DEBT_FILE}
+    names = committed_names(root, base)
     if (found := update_since(root, base)) is None:
         return set()
     return update_wrote(root, base, names, found)

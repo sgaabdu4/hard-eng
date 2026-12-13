@@ -791,11 +791,9 @@ def git_file(root: Path, base: str, name: str) -> str | None:
 
 def sole_update(root: Path, base: str) -> bool:
     """The committed change holds only what the verified update wrote, besides the debt file, so it counts no PR; a file a gate rewrote in the tree is no part of it."""
-    from debt_change import update_alone
-    from plans import _git_output
+    from debt_change import committed_names, update_alone
 
-    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
-    names = set(diff.splitlines()) - {DEBT_FILE}
+    names = committed_names(root, base)
     return not names or update_alone(root, base, names)
 
 

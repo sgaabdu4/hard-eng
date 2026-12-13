@@ -61,19 +61,72 @@ DART_ANALYZERS = (
     ("dart", "run", "custom_lint"),
     ("flutter", "pub", "run", "custom_lint"),
 )
+SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
+WRAPPERS = frozenset({"env", "exec", "command", "fvm", "time"})
+SHELL_BREAKS = frozenset({"&&", "||", ";", "|", "&", "\n", "(", ")"})
+
+
+def _matches_analyzer(words: list[str]) -> bool:
+    at = 0
+    while at < len(words):
+        word = words[at]
+        if "=" in word and not word.startswith("-"):
+            at += 1
+            continue
+        if tool_name(word) in WRAPPERS:
+            at += 1
+            while at < len(words) and words[at].startswith("-"):
+                at += 1
+            continue
+        break
+    if at >= len(words):
+        return False
+    exe = tool_name(words[at])
+    if exe not in {"dart", "flutter"}:
+        return False
+    sub = [exe, *(w for w in words[at + 1 :] if not w.startswith("-"))]
+    return any(tuple(sub[: len(pair)]) == pair for pair in DART_ANALYZERS)
+
+
+def _shell_script(words: list[str]) -> str | None:
+    at = 0
+    while at < len(words) and (
+        ("=" in words[at] and not words[at].startswith("-"))
+        or tool_name(words[at]) in WRAPPERS
+    ):
+        at += 1
+    if at >= len(words) or tool_name(words[at]) not in SHELLS:
+        return None
+    for idx in range(at + 1, len(words) - 1):
+        flag = words[idx]
+        if flag == "--":
+            return None
+        if flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:]:
+            return words[idx + 1]
+    return None
 
 
 def _dart_analyze(gate: Gate) -> bool:
-    words = [
-        PurePosixPath(word).name.split("@", 1)[0]
-        for part in " ".join(gate["command"]).split()
-        if (word := part.strip("'\"();")) and not word.startswith("-")
-    ]
-    return any(
-        tuple(words[at : at + len(pair)]) == pair
-        for pair in DART_ANALYZERS
-        for at in range(len(words))
-    )
+    words = gate["command"]
+    if _matches_analyzer(words):
+        return True
+    if (script := _shell_script(words)) is None:
+        return False
+    import shlex
+
+    try:
+        tokens = list(shlex.shlex(script, posix=True, punctuation_chars=True))
+    except ValueError:
+        return False
+    part: list[str] = []
+    for tok in [*tokens, ";"]:
+        if tok in SHELL_BREAKS:
+            if part and _matches_analyzer(part):
+                return True
+            part = []
+        else:
+            part.append(tok)
+    return False
 
 
 def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") -> bool:
@@ -171,7 +224,7 @@ def update_run(
     from dependency_graph import reachable
     from gate_schedule import feeds
     from plans import default_branch_point
-    from process_group import INSTALL_ROLES
+    from process_group import INSTALL_ROLES, _package_prereq, _transitive_deps
     from update_gates import without_freshness_for_update
 
     current = None if conflicted(root) else load_record(root)
@@ -199,17 +252,12 @@ def update_run(
             for item in every
             if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, reach)
         ]
-    selected_paths = {
-        PurePosixPath(group["path"])
+    selected = [
+        (group, gate, PurePosixPath(group["path"]), _transitive_deps(groups, group))
         for group in groups
-        if any((id(group), id(gate)) in chosen for gate in group["checks"])
-    }
-    selected_dart = {
-        PurePosixPath(group["path"])
-        for group in groups
-        if group.get("language") == "dart"
-        and any((id(group), id(gate)) in chosen for gate in group["checks"])
-    }
+        for gate in group["checks"]
+        if (id(group), id(gate)) in chosen
+    ]
     kept: list[Group] = []
     for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
@@ -228,17 +276,18 @@ def update_run(
                 }
             )
             continue
-        here = PurePosixPath(group["path"])
-        ancestor = any(here in path.parents for path in selected_paths)
-        nested_dart = group.get("language") == "dart" and any(
-            path in here.parents for path in selected_dart
-        )
-        if ancestor or nested_dart:
-            installs = [
-                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
-            ]
-            if installs:
-                kept.append({**group, "checks": installs})
+        prereqs = [
+            gate
+            for role in INSTALL_ROLES
+            for gate in group["checks"]
+            if gate.get("role") == role
+            and any(
+                _package_prereq(gate, group, hit_g, hit_c, home, deps)
+                for hit_g, hit_c, home, deps in selected
+            )
+        ]
+        if prereqs:
+            kept.append({**group, "checks": prereqs})
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
@@ -249,15 +298,31 @@ def update_run(
 def unrun(run: list[Group]) -> list[Group]:
     """The gates a deferred judge still runs: the check's own run already ran the others."""
     from debt import RAN
+    from process_group import _package_prereq, _transitive_deps
 
     if not AFTER_RUN:
         return run
+    pending = [
+        (
+            group,
+            [g for g in group["checks"] if f"{group['path']}/{g['name']}" not in RAN],
+        )
+        for group in run
+    ]
+    active = [
+        (group, gate, PurePosixPath(group["path"]), _transitive_deps(run, group))
+        for group, checks in pending
+        for gate in checks
+        if gate.get("role") != "lockfiles"
+    ]
     left: list[Group] = []
-    for group in run:
-        checks = [
-            g for g in group["checks"] if f"{group['path']}/{g['name']}" not in RAN
-        ]
-        if any(gate.get("role") != "lockfiles" for gate in checks):
+    for group, checks in pending:
+        if any(gate.get("role") != "lockfiles" for gate in checks) or any(
+            _package_prereq(gate, group, hit_g, hit_c, home, deps)
+            for gate in checks
+            for hit_g, hit_c, home, deps in active
+            if id(group) != id(hit_g)
+        ):
             left.append({**group, "checks": checks})
     return left
 
@@ -432,6 +497,7 @@ def judge_update(
                 f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
             )
         else:
+            from debt_change import first_record_kind
             from project_files import is_ci_env
 
             if is_ci_env() and (changed := sorted(changed_gate_keys(root, base))):
@@ -439,6 +505,10 @@ def judge_update(
 
                 problems.append(
                     f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; set any edits aside with `git stash`, run `git fetch origin +{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`, so the update commit's own Hard Eng runs; it rebuilds the update when the base moved, records them into the update commit and replaces the branch"
+                )
+            elif is_ci_env() and first_record_kind(root, base) == "env":
+                problems.append(
+                    f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} beside `environments/*.json` fixes must record its findings before CI; run {UPDATE_ADOPT}"
                 )
     else:
         hop = marked_update(root, base)
@@ -472,6 +542,44 @@ def judge_update(
     if problems:
         raise ValueError("\n".join(problems))
     return 0
+
+
+def stale_env_record(
+    root: Path, branch: str, text: str | None = None, base: str | None = None
+) -> bool:
+    """True when a pre-debt update branch holds a stale recorded `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
+    import json
+
+    from debt import parse
+
+    raw = git_file(root, branch, DEBT_FILE) if text is None else text
+    if not raw or '"HE-ENV-CONFIG"' not in raw:
+        return False
+    try:
+        record = parse(json.loads(raw))
+    except (ValueError, KeyError, TypeError):
+        return False
+    if "HE-ENV-CONFIG" not in record.rules:
+        return False
+    from env_config import env_json_files
+    from plans import _git_output
+    from update_runner import update_base
+
+    target = base or update_base(root)
+    if git_file(root, f"origin/{target}", DEBT_FILE) is not None:
+        return False
+    try:
+        diff = _git_output(
+            root,
+            "diff",
+            "--name-only",
+            "--no-renames",
+            f"origin/{target}..{branch}",
+            "--",
+        )
+    except subprocess.CalledProcessError:
+        return False
+    return bool(env_json_files(diff.splitlines()))
 
 
 def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:
