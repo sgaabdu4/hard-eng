@@ -27,7 +27,7 @@ for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets ||
 """
 MEDIA_STATE = r"""(() => {
 const state = [matchMedia("(prefers-color-scheme: dark)").matches, matchMedia("(prefers-reduced-motion: reduce)").matches];
-if (!state[1]) { const veil = document.createElement("style"); veil.id = "hard-eng-veil"; veil.textContent = "html{opacity:0!important}*,*::before,*::after{transition:none!important}"; document.head.append(veil); }
+if (!state[1]) { const veil = document.createElement("style"); veil.id = "hard-eng-veil"; veil.textContent = "html{clip-path:inset(50%)!important}*,*::before,*::after{transition:none!important}"; document.head.append(veil); }
 return JSON.stringify(state);
 })()"""
 UNVEIL = 'document.getElementById("hard-eng-veil").remove()'
