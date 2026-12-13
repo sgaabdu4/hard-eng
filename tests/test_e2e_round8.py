@@ -9,6 +9,15 @@ from e2e_cleanup_cases import repo_with_files
 from whole_project import validate_whole_project
 
 
+def _check_case(tmp_path: Path, files: dict[str, str], ok: bool, match: str) -> None:
+    repo = repo_with_files(tmp_path / "repo", files)
+    if ok:
+        validate_whole_project(repo)
+    else:
+        with pytest.raises(ValueError, match=match):
+            validate_whole_project(repo)
+
+
 @pytest.mark.parametrize(
     ("files", "ok", "match"),
     [
@@ -247,6 +256,133 @@ from whole_project import validate_whole_project
             True,
             "",
         ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "jobs:\n"
+                    "  e2e:\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    "      - run: bash scripts/run-smoke.sh\n"
+                )
+            },
+            False,
+            r"always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/browser.yml": (
+                    "name: Browser\n"
+                    "jobs:\n"
+                    "  browser:\n"
+                    "    env:\n"
+                    "      BASE_URL: https://qa.example.test\n"
+                    "    steps:\n"
+                    "      - run: pytest tests/browser\n"
+                ),
+                "tests/browser/test_home.py": (
+                    "from playwright.sync_api import Page\n\n"
+                    "def test_home(page: Page) -> None:\n"
+                    '    page.goto("https://qa.example.test")\n'
+                ),
+            },
+            False,
+            r"always\(\)",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { command: "npm run dev", url: process.env.APP_URL },\n'
+                    '  use: { baseURL: "https://qa.example.test" },\n'
+                    "};\n"
+                ),
+                ".github/workflows/e2e.yml": (
+                    "jobs:\n"
+                    "  e2e:\n"
+                    "    env:\n"
+                    "      APP_URL: http://localhost:3000\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                ),
+            },
+            False,
+            r"always\(\)",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "env:\n"
+                    "  CYPRESS_BASE_URL: https://staging.example.test\n"
+                    "jobs:\n"
+                    "  local:\n"
+                    "    steps:\n"
+                    "      - run: |\n"
+                    "          npm ci\n"
+                    "          npx cypress run --config baseUrl=http://localhost:3000\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    'export default { use: { baseURL: "https://qa.example.test" } };\n'
+                ),
+                "scripts/run-browser-tests.sh": "pytest tests/browser\n",
+                ".github/workflows/py-browser.yml": (
+                    "jobs:\n"
+                    "  py-browser:\n"
+                    "    steps:\n"
+                    "      - run: bash scripts/run-browser-tests.sh\n"
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "jobs:\n"
+                    "  e2e:\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    "      - working-directory: backend\n"
+                    "        run: pytest\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "package.json": (
+                    '{"scripts":{"browser:qa":"HARD_ENG_E2E_RUN_ID=qa-42 playwright test"}}\n'
+                ),
+                ".github/workflows/e2e.yml": (
+                    "jobs:\n"
+                    "  e2e:\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "      HARD_ENG_E2E_RUN_ID: staff-42\n"
+                    "    steps:\n"
+                    "      - run: HARD_ENG_E2E_RUN_ID=staff-42 npm run browser:qa\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                ),
+            },
+            False,
+            r"always\(\)",
+        ),
     ],
     ids=[
         "fail-shell-wrapper-after-cleanup-when-direct-playwright-ran",
@@ -262,17 +398,19 @@ from whole_project import validate_whole_project
         "fail-set-plus-e-before-cleanup-followed-by-echo",
         "fail-package-script-inline-run-id-overrides-job-env",
         "ok-post-test-export-run-id-does-not-change-test-id",
+        "fail-run-smoke-script-after-cleanup-when-direct-playwright-ran",
+        "fail-workflow-named-browser-pytest-with-base-url",
+        "fail-app-url-in-webserver-beside-hosted-baseurl",
+        "ok-setup-then-cypress-cli-local-override",
+        "ok-wrapper-running-pytest-does-not-load-hosted-playwright-config",
+        "ok-post-cleanup-bare-pytest-in-backend-working-dir",
+        "fail-prefixed-npm-run-overridden-by-pkg-script-run-id",
     ],
 )
 def test_round8_workflow_cases(
     tmp_path: Path, files: dict[str, str], ok: bool, match: str
 ) -> None:
-    repo = repo_with_files(tmp_path / "repo", files)
-    if ok:
-        validate_whole_project(repo)
-    else:
-        with pytest.raises(ValueError, match=match):
-            validate_whole_project(repo)
+    _check_case(tmp_path, files, ok, match)
 
 
 @pytest.mark.parametrize(
@@ -401,6 +539,68 @@ def test_round8_workflow_cases(
             False,
             "E2E-PORTS",
         ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    "  webServer: {\n"
+                    '    command: "npm run preview -- --port ${E2E_PORT:-4173}",\n'
+                    "    port: process.env.CI && process.env.E2E_PORT ? Number(process.env.E2E_PORT) : 4173,\n"
+                    "  },\n"
+                    "};\n"
+                )
+            },
+            False,
+            "E2E-PORTS",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    "  webServer: {\n"
+                    "    command: `bash scripts/start-preview.sh ${process.env.MODE ?? 'preview'}`,\n"
+                    "    url: process.env.E2E_BASE_URL,\n"
+                    "  },\n"
+                    "};\n"
+                ),
+                "scripts/start-preview.sh": "vite preview --port 4173\n",
+            },
+            False,
+            "E2E-PORTS",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    'export default { testDir: ".", testMatch: "**/browser/*.spec.ts" };\n'
+                ),
+                "browser/smoke.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test.afterAll(() => execSync("pkill -f vite"));\n'
+                ),
+            },
+            False,
+            "E2E-PORTS",
+        ),
+        (
+            {
+                "package.json": '{"devDependencies":{"@playwright/test":"^1.50.0"}}\n',
+                ".github/workflows/browser.yml": (
+                    "name: Browser tests\n"
+                    "jobs:\n"
+                    "  browser:\n"
+                    "    defaults:\n"
+                    "      run:\n"
+                    "        working-directory: apps/web\n"
+                    "    steps:\n"
+                    "      - run: bash scripts/run-browser-tests.sh\n"
+                ),
+                "apps/web/scripts/run-browser-tests.sh": (
+                    "vite --port 4173 &\nnpx playwright test\n"
+                ),
+            },
+            False,
+            "E2E-PORTS",
+        ),
     ],
     ids=[
         "fail-ternary-ci-env-branch-else-fixed-localhost",
@@ -411,17 +611,16 @@ def test_round8_workflow_cases(
         "fail-template-literal-webserver-command-script",
         "fail-root-testdir-e2e-named-spec-teardown-pkill",
         "fail-workflow-launched-browser-script-fixed-port",
+        "fail-ci-and-env-port-ternary-fallback-fixed",
+        "fail-template-literal-with-quoted-default-script",
+        "fail-root-testdir-testmatch-spec-teardown-pkill",
+        "fail-workflow-job-defaults-working-dir-script",
     ],
 )
 def test_round8_port_cases(
     tmp_path: Path, files: dict[str, str], ok: bool, match: str
 ) -> None:
-    repo = repo_with_files(tmp_path / "repo", files)
-    if ok:
-        validate_whole_project(repo)
-    else:
-        with pytest.raises(ValueError, match=match):
-            validate_whole_project(repo)
+    _check_case(tmp_path, files, ok, match)
 
 
 @pytest.mark.parametrize(
@@ -619,6 +818,44 @@ def test_round8_port_cases(
             True,
             "",
         ),
+        (
+            {
+                "e2e/test_sync_async_td.py": (
+                    "import unittest\n\n"
+                    "class TestStaff(unittest.TestCase):\n"
+                    "    async def asyncTearDown(self) -> None:\n"
+                    '        await restore_password("staff")\n\n'
+                    "    def test_pw(self) -> None:\n"
+                    '        self.page.goto("https://staging.example.test")\n'
+                    '        auth.update_password("staff", "temp")\n'
+                )
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                "e2e/conftest.py": (
+                    "import pytest\n\n"
+                    "@pytest.fixture\n"
+                    "def staff_pw():\n"
+                    "    yield\n"
+                    '    auth.update_password("staff", "orig")\n\n'
+                    "@pytest.fixture(autouse=True)\n"
+                    "def rogue_reset():\n"
+                    "    yield\n"
+                    '    auth.reset_password("staff", "temporary")\n'
+                ),
+                "e2e/test_pw.py": (
+                    "from playwright.sync_api import Page\n\n"
+                    "def test_pw(page: Page, staff_pw) -> None:\n"
+                    '    page.goto("https://staging.example.test")\n'
+                    '    auth.update_password("staff", "temp")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
     ],
     ids=[
         "fail-py-update-user-by-id-quoted-password-key",
@@ -634,14 +871,11 @@ def test_round8_port_cases(
         "ok-py-parametrize-indirect-true-uses-fixture",
         "fail-conftest-unrelated-autouse-post-yield-beside-used-fixture",
         "ok-conftest-addfinalizer-lambda-update-password",
+        "fail-sync-testcase-leftover-async-teardown",
+        "fail-conftest-uncredited-autouse-reset-password",
     ],
 )
 def test_round8_account_cases(
     tmp_path: Path, files: dict[str, str], ok: bool, match: str
 ) -> None:
-    repo = repo_with_files(tmp_path / "repo", files)
-    if ok:
-        validate_whole_project(repo)
-    else:
-        with pytest.raises(ValueError, match=match):
-            validate_whole_project(repo)
+    _check_case(tmp_path, files, ok, match)
