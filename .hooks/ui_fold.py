@@ -8,12 +8,12 @@ const hit = (title, toggle) => {
   title.scrollIntoView({ block: "center" });
   const r = title.getBoundingClientRect();
   const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-  return at && (title.contains(at) || toggle.contains(at)) ? at : null;
+  return at && (toggle.contains(at) || (title.contains(at) && !at.closest(CONTROLS))) ? at : null;
 };
 const fold = (region) => [region.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }), Math.round(region.getBoundingClientRect().height)].join();
 const start = performance.now(), scrolled = [scrollX, scrollY], found = [];
-const candidates = foldCandidates(), states = candidates.map(({ toggle }) => toggle.getAttribute("aria-expanded"));
-for (const { toggle, title, region } of candidates) {
+const toggles = [...document.querySelectorAll("[aria-expanded]")], states = toggles.map((t) => t.getAttribute("aria-expanded"));
+for (const { toggle, title, region } of foldCandidates()) {
   if (performance.now() - start > 1500) break;
   const before = toggle.getAttribute("aria-expanded");
   const page = [location.href, document.body.innerText.length];
@@ -32,7 +32,7 @@ for (const { toggle, title, region } of candidates) {
   await frame();
   if (folds) found.push({ rule: "fold-header", at: hide(title.textContent.trim()).slice(0, 40), toggle: hide((toggle.getAttribute("aria-label") || toggle.textContent || "").trim()).slice(0, 40), why: "a fold-away header opens only from its small button; make the whole header the button" });
 }
-for (const [n, { toggle }] of candidates.entries()) if (toggle.isConnected && toggle.getAttribute("aria-expanded") !== states[n]) { toggle.click(); await frame(); }
+for (const [n, toggle] of toggles.entries()) if (toggle.isConnected && toggle.getAttribute("aria-expanded") !== states[n]) { toggle.click(); await frame(); }
 scrollTo(scrolled[0], scrolled[1]);
 return JSON.stringify(found);
 })()"""

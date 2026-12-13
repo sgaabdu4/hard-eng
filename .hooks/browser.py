@@ -59,8 +59,8 @@ const hide = (text) => text
   .replace(/EMAIL/g, "[hidden]")
   .replace(phone, (found) => (found.replace(/\D/g, "").length >= 9 ? "[hidden]" : found));
 """.replace("EMAIL", EMAIL)
-CANDIDATES_JS = r"""const foldCandidates = () => {
-const CONTROLS = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[tabindex]:not([tabindex='-1'])";
+CANDIDATES_JS = r"""const CONTROLS = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[tabindex]:not([tabindex='-1'])";
+const foldCandidates = () => {
 const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && e.getBoundingClientRect().width > 0;
 const ownText = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
 const out = [];
@@ -610,9 +610,9 @@ def shoot_page(
         route, viewport_height, loaded_at = json.loads(
             json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
         )
-        from ui_fold import fold_findings
-
         if tap and page_result.get("folds"):
+            from ui_fold import fold_findings
+
             findings += fold_findings(tool, folder, session)
         steps = [
             verb
