@@ -55,6 +55,7 @@ STEP_ENV = {
     "CHECKS",
     "TESTS",
     "EXTRA_SDK_TOOLS",
+    "HARD_ENG_NATIVE_DATA_DIR",
 }
 BASE_VALUES = {
     "${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}",
@@ -62,6 +63,8 @@ BASE_VALUES = {
 }
 SPACES = re.compile(r"\s+")
 SAFE_FALSE = {False, "false", "${{ false }}"}
+CACHE_HIT_GUARD = '{ [ "$MISE_CACHE_HIT" = true ] || '
+CACHE_HIT_VALUE = "${{ steps.mise-cache.outputs.cache-hit }}"
 TRIGGERS = {"pull_request", "workflow_call"}
 FIX = "the Hard Eng job and its check steps must be blocking and must be the steps that setup generates; restore the generated step or run setup again"
 
@@ -89,8 +92,20 @@ def step_hits(step: dict[str, object]) -> list[str]:
     if "if" in step and not STEP_IF.fullmatch(str(step["if"]).strip()):
         hits.append(f"the check step runs only when {step['if']!r}")
     hits += env_hits(step)
+    env = step.get("env")
+    has_cache_hit = (
+        isinstance(env, dict)
+        and str(env.get("MISE_CACHE_HIT", "")).strip() == CACHE_HIT_VALUE
+    )
     for line in str(step.get("run", "")).splitlines():
         text = SPACES.sub(" ", line.strip())
+        if (
+            has_cache_hit
+            and text.startswith(CACHE_HIT_GUARD)
+            and text.endswith("; } &&")
+            and " --no-config install " in text
+        ):
+            text = text.removeprefix(CACHE_HIT_GUARD).removesuffix("; } &&") + " &&"
         if text and not any(form.fullmatch(text) for form in GENERATED_LINES):
             hits.append(f"the check step holds {text!r}")
     return hits
@@ -104,6 +119,8 @@ def env_hits(step: dict[str, object]) -> list[str]:
             hits.append(f"the check step sets the variable {key}")
         elif key == "BASE_SHA" and str(value).strip() not in BASE_VALUES:
             hits.append(f"the check step sets BASE_SHA to {value!r}")
+        elif key == "MISE_CACHE_HIT" and str(value).strip() != CACHE_HIT_VALUE:
+            hits.append(f"the check step sets MISE_CACHE_HIT to {value!r}")
     for name in sorted(launcher_names(step)):
         if name == "CI" or name.startswith(("GITHUB_", "RUNNER_")):
             hits.append(
@@ -141,7 +158,7 @@ def job_hits(
             if isinstance(run, dict) and key in run:
                 hits.append(f"the {scope} defaults set {key}")
         env = holder.get("env")
-        for key in ("BASE_SHA", "PATH", *sorted(names)):
+        for key in ("BASE_SHA", "PATH", "MISE_CACHE_HIT", *sorted(names)):
             if isinstance(env, dict) and key in env:
                 hits.append(f"the {scope} sets the variable {key}")
     return hits
