@@ -241,6 +241,15 @@ def setup_independent_updates(root: Path, same_total: bool) -> str:
     return develop
 
 
+def clear_main_debt_and_stage_update(root: Path, message: str) -> None:
+    commit(root, message)
+    assert debt.record(root, GROUPS, set(), {}) == 0
+    assert not (root / debt.DEBT_FILE).exists()
+    update_origin(root, "main", commit(root, "main clears debt"))
+    install(root, "c" * 40)
+    pins(root, "3.0", "1.0")
+
+
 def setup_main_reset_then_update(root: Path) -> str:
     """Both branches start with shared debt; main pays off all debt and starts a fresh update while develop keeps the old schedule and also adopts the update."""
     setup_join_repo(root, develop_todos=10)
@@ -262,12 +271,7 @@ def setup_main_reset_then_update(root: Path) -> str:
     git(root, "switch", "-q", "main")
     (root / "src/many.py").write_text("value0 = 0\n")
     (root / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
-    commit(root, "main fixes all old findings")
-    assert debt.record(root, GROUPS, set(), {}) == 0
-    assert not (root / debt.DEBT_FILE).exists()
-    update_origin(root, "main", commit(root, "main clears debt"))
-    install(root, "c" * 40)
-    pins(root, "3.0", "1.0")
+    clear_main_debt_and_stage_update(root, "main fixes all old findings")
     (root / debt.DEBT_FILE).write_text(
         debt.Record({"./lint": Counter({"m.py:N:N: FN fresh": 1})}, {}, [(1, 0)]).text()
     )
@@ -302,12 +306,7 @@ def setup_main_reset_equal_total(root: Path) -> str:
 
     git(root, "switch", "-q", "main")
     (root / "fixed.py").write_text("fixed = 1\n")
-    commit(root, "main fixes its only finding")
-    assert debt.record(root, GROUPS, set(), {}) == 0
-    assert not (root / debt.DEBT_FILE).exists()
-    update_origin(root, "main", commit(root, "main clears debt"))
-    install(root, "c" * 40)
-    pins(root, "3.0", "1.0")
+    clear_main_debt_and_stage_update(root, "main fixes its only finding")
     commit(root, "main fresh update with equal total")
     assert debt.record(root, GROUPS, {"./lint"}, {"./lint": NEW_LINT}, update=True) == 0
     assert schedules(root) == [(1, 0)]
