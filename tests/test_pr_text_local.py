@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pr_text import pr_text_command
 from test_pr_text import _GOOD, _VALID, _project
-from test_shipping import _SUMMARY
+from test_shipping import _SUMMARY, _native
 
 
 def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
@@ -117,3 +117,18 @@ def test_a_local_picture_path_counts_in_a_body_file_not_sent_yet(
     monkeypatch.setattr(sys, "stdin", io.StringIO(_VALID + pair))
     assert pr_text_command(root, body_file="-", base="HEAD") == 1
     assert "UI changes require distinct Before and After" in capsys.readouterr().err
+
+
+def test_a_local_body_check_ignores_screen_changes_made_on_the_base_after_the_fork(
+    tmp_path: Path,
+) -> None:
+    from pr_text import local_body_problems
+
+    root = _project(tmp_path, ui_paths=["src/**"])
+    _native(root, "switch", "-q", "main")
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    _native(root, "add", "--all")
+    _native(root, "commit", "-qm", "screen on the base")
+    _native(root, "switch", "-q", "feature/shipping")
+    assert local_body_problems(root, _VALID, "main", None) == []
