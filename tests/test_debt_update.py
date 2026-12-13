@@ -652,13 +652,13 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         "dead-code",
     ]
     ws_groups: list[Group] = [
-        {"path": "mobile", "language": "dart", "checks": [install, generated]},
         {
             "path": "mobile/app",
             "language": "dart",
             "depends_on": ["mobile"],
             "checks": [tests, reader],
         },
+        {"path": "mobile", "language": "dart", "checks": [install, generated]},
         {"path": "mobile/other", "language": "dart", "checks": [generated, tests]},
     ]
     (repository / "hard-eng.gates.json").write_text(
@@ -673,11 +673,14 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
     )
     commit(repository, "bump workspace decimate")
     ws_run = debt_update.update_run(repository, ws_groups, ws_base)
-    assert [
-        f"{group['path']}/{gate['name']}"
-        for group in ws_run
-        for gate in group["checks"]
-    ] == [
+    from dependency_graph import reachable
+    from gate_schedule import gate_order
+
+    ordered = gate_order(
+        [(group, gate) for group in ws_run for gate in group["checks"]],
+        reachable([group for group in ws_run if "depends_on" in group]),
+    )
+    assert [f"{group['path']}/{gate['name']}" for group, gate in ordered] == [
         "mobile/lockfile",
         "mobile/generate-code",
         "mobile/app/tests",
@@ -779,6 +782,15 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
                             "sh",
                             "-c",
                             "cd . && dart analyze --fatal-infos lib",
+                        ],
+                    },
+                    {
+                        "name": "multiline-analyze",
+                        "role": "types",
+                        "command": [
+                            "sh",
+                            "-c",
+                            "set -e\ndart analyze --fatal-infos lib",
                         ],
                     },
                     {
@@ -893,6 +905,7 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
         "./analyze-it",
         "./flutter-analyze",
         "./shell-analyze",
+        "./multiline-analyze",
         "./fvm-analyze",
         "packages/a/analyze/lib",
         "packages/a/custom-lint",

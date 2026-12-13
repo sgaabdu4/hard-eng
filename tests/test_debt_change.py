@@ -385,7 +385,19 @@ def _setup_deploy_predebt(project: Path) -> None:
     (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
     (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
     (project / "hard-eng.gates.json").write_text(
-        json.dumps({"version": 1, "shared": [LINT["checks"][0]], "packages": []})
+        json.dumps(
+            {
+                "version": 1,
+                "shipping": {
+                    "base": "main",
+                    "checks": ["hard-eng"],
+                    "ui_paths": [],
+                    "delivery": [],
+                },
+                "shared": [LINT["checks"][0]],
+                "packages": [],
+            }
+        )
     )
 
 
@@ -469,11 +481,8 @@ def _assert_first_record_refusals(
     with monkeypatch.context() as patched:
         patched.setenv("GITHUB_ACTIONS", "true")
         (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], "main").text())
-        with pytest.raises(ValueError, match="waiting|alone|adopt"):
-            debt.require_shrink(project, main)
-        patched.setattr(debt_update, "changed_gate_keys", mock.Mock(return_value=set()))
-        with pytest.raises(ValueError, match="waiting|adopt"):
-            debt_update.judge_update(project, main, ([], []), (set(), {}))
+        _, refused = debt.checked_rules(project, main, False, False, None)
+        assert any(ALONE in msg for msg in refused)
         patched.setattr(
             debt_update, "changed_gate_keys", mock.Mock(return_value={"./lint"})
         )
@@ -511,6 +520,14 @@ def _assert_non_env_companion_refused(
     assert ALONE in capsys.readouterr().out
     git(project, "reset", "--hard", "-q", env_tip)
     (project / "environments/env.schema.json").write_text('{"type": "object"}\n')
+    forged_start: dict[str, object] = {
+        "version": 1,
+        "schedules": [{"total": 100, "prs": 0}],
+        "gates": {},
+        "rules": {MARKER: {f"fake{i}.py:N holds a TODO marker": 1 for i in range(100)}},
+    }
+    (project / debt.DEBT_FILE).write_text(json.dumps(forged_start))
+    commit(project, "env + schema + forged 100-line start")
     forged_schema: dict[str, object] = {
         "version": 1,
         "schedules": [{"total": 100, "prs": 1}],
@@ -518,7 +535,7 @@ def _assert_non_env_companion_refused(
         "rules": {MARKER: {f"fake{i}.py:N holds a TODO marker": 1 for i in range(4)}},
     }
     (project / debt.DEBT_FILE).write_text(json.dumps(forged_schema))
-    commit(project, "env + schema + forged padded first record")
+    commit(project, "env + schema + forged counted record")
     with pytest.raises(ValueError, match=ALONE):
         debt.require_shrink(project, main)
     git(project, "reset", "--hard", "-q", f"{env_tip}~1")
@@ -577,6 +594,8 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
         (tree / debt.DEBT_FILE).write_text(json.dumps(refreshed))
         return True
 
+    stale_spy = mock.Mock(wraps=debt_update.stale_env_record)
+    monkeypatch.setattr(debt_update, "stale_env_record", stale_spy)
     monkeypatch.setattr(update_pr, "scan_update", fake_scan)
     monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=(None, False)))
     monkeypatch.setattr(
@@ -584,6 +603,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     )
     assert update_pr.push_lease(project, "main", True) == ("", False)
     assert len(seen) == 1
+    assert stale_spy.call_count == 1
     assert (
         "HE-ENV-CONFIG"
         not in json.loads(
@@ -592,6 +612,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     )
     assert update_pr.push_lease(project, "main", True) == ("", False)
     assert len(seen) == 1
+    assert stale_spy.call_count == 2
 
 
 def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
@@ -612,15 +633,21 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
         return real_git(root, *args)
 
     env_spy = mock.Mock(wraps=env_config.validate_env_files)
+    list_spy = mock.Mock(wraps=whole_project.listed_names)
+    text_spy = mock.Mock(wraps=whole_project.text_files)
     monkeypatch.setattr(plans, "_git_output", count_diff)
     monkeypatch.setattr(env_config, "validate_env_files", env_spy)
+    monkeypatch.setattr(whole_project, "listed_names", list_spy)
+    monkeypatch.setattr(whole_project, "text_files", text_spy)
     with keeping("references"):
         assert debt.judged_update(project, main) is True
-        debt.require_shrink(project, main, full=True)
+        _, refused = debt.checked_rules(project, main, False, False, None)
+        assert refused == []
         assert debt.sole_update(project, main) is False
-        whole_project.whole_kinds(project)
     assert diff_calls == 1
     assert env_spy.call_count == 1
+    assert list_spy.call_count == 1
+    assert text_spy.call_count == 1
 
 
 def test_first_record_update_allows_only_clean_env_json_fixes(
