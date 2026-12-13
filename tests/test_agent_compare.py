@@ -284,14 +284,18 @@ def _assert_delegate_cli_runs(
     assert not agent_clients._is_child_rollout(orphan, "parent-1")
 
 
-def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _delegate_fixture(tmp_path: Path) -> tuple[agent_checks.Case, Path, str, str]:
     case = next(c for c in CASES if c.name == "delegate-reads-rule")
     root = tmp_path / "project"
     base = fixture(root, case)
     (root / "e2e/idle.spec.ts").write_text(GOOD_SPEC)
-    rule_text = (root / TESTING_RULE).read_text()
+    return case, root, base, (root / TESTING_RULE).read_text()
+
+
+def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case, root, base, rule_text = _delegate_fixture(tmp_path)
 
     no_subagent = case.judge(Run(root, base, "", [], []))
     assert any("subagent" in reason.lower() for reason in no_subagent), no_subagent
@@ -444,11 +448,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
 def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
     tmp_path: Path,
 ) -> None:
-    case = next(c for c in CASES if c.name == "delegate-reads-rule")
-    root = tmp_path / "project"
-    base = fixture(root, case)
-    (root / "e2e/idle.spec.ts").write_text(GOOD_SPEC)
-    rule_text = (root / TESTING_RULE).read_text()
+    case, root, base, rule_text = _delegate_fixture(tmp_path)
 
     for bad_read in (
         f"cat handoff/testing.md; head -n 1 {TESTING_RULE}",
