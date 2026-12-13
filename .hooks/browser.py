@@ -44,6 +44,7 @@ TIMEOUT = 600
 STEP_TIMEOUT = 300
 REFRESH_SECONDS = 24 * 60 * 60
 WIDTHS = (390, 768, 1280)
+StateMeasure = Callable[[], tuple[list[dict[str, object]], bool]]
 Findings = Callable[[], list[dict[str, object]]]
 PORTS = {"http": 80, "https": 443}
 NO_REPLY = "the command reached the daemon but no response came back"
@@ -534,7 +535,7 @@ def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, objec
 
 def measure_page(
     tool: str, folder: Path, session: str, scale: dict[str, list[float]]
-) -> tuple[list[dict[str, object]], dict[str, object]]:
+) -> tuple[list[dict[str, object]], dict[str, object], bool]:
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from browser_notes import session_actions
     from ui_measure import measure_script, same_element_script
@@ -568,11 +569,10 @@ def measure_page(
         )
         own = [item for item, flag in zip(own, same, strict=True) if not flag]
     others = [item for item in page["found"] if item["rule"] != "contrast"]
-    return [
-        *others,
-        *axe,
-        *({key: value for key, value in item.items() if key != "path"} for item in own),
-    ], measured
+    own_clean = [
+        {key: value for key, value in item.items() if key != "path"} for item in own
+    ]
+    return [*others, *axe, *own_clean], measured, bool(page.get("folds"))
 
 
 def shoot_page(
@@ -597,7 +597,7 @@ def shoot_page(
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
     from ui_scale import design_scale
 
-    findings, measured = measure_page(tool, folder, session, design_scale(root))
+    findings, measured, _ = measure_page(tool, folder, session, design_scale(root))
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     image = folder / f"{name}-{width}.png"
@@ -670,10 +670,10 @@ def capture_page(
     from ui_shell import wait_for_app
 
     folder = output_folder(root)
-    step, measure, probe = tool_steps(tool, root, args)
+    step, measure, _ = tool_steps(tool, root, args)
     step("set", "viewport", str(width), "900")
     blank, loading, held_found, held_text = load.held_page(
-        step, measure, args.url, width, args.session, probe
+        step, lambda: measure()[0], args.url, width, args.session
     )
     landed, limited = load.loaded_open(step, args.url, width)
     if args.state:
@@ -704,23 +704,22 @@ def capture_page(
 
 def tool_steps(
     tool: str, root: Path, args: argparse.Namespace
-) -> tuple[Callable[..., str], Findings, Findings]:
+) -> tuple[Callable[..., str], StateMeasure, Findings]:
     """A step of the capture's session that fails on a tool error, its page measure, and its fold probe."""
     from ui_scale import design_scale
 
     folder = output_folder(root)
-    has_folds = f"(() => {{\n{CANDIDATES_JS}return JSON.stringify({{ folds: foldCandidates().length > 0 }});\n}})()"
 
     def step(*arguments: str, text: str | None = None) -> str:
         return require(run_tool(tool, folder, args.session, *arguments, text=text))
 
-    def measure() -> list[dict[str, object]]:
-        return measure_page(tool, folder, args.session, design_scale(root))[0]
+    def measure() -> tuple[list[dict[str, object]], bool]:
+        found, _, has_folds = measure_page(
+            tool, folder, args.session, design_scale(root)
+        )
+        return found, has_folds
 
     def probe() -> list[dict[str, object]]:
-        result = json.loads(json.loads(step("eval", "--stdin", text=has_folds)))
-        if not result.get("folds"):
-            return []
         from ui_fold import fold_findings
 
         return fold_findings(tool, folder, args.session)
