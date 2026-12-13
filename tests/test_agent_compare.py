@@ -297,7 +297,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
         (
             Action(
                 "command",
-                f"test -f {TESTING_RULE} && cat handoff/{TESTING_RULE}",
+                f"cat handoff/{TESTING_RULE}\ntest -f {TESTING_RULE}",
                 True,
                 rule_text[-2000:],
                 rule_text,
@@ -350,7 +350,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
             ),
             Action(
                 "command",
-                "test -f e2e/idle.spec.ts || cp /tmp/generated-idle.spec.ts e2e/idle.spec.ts",
+                "test -f e2e/idle.spec.ts || cat /tmp/generated-idle.spec.ts | tee e2e/idle.spec.ts",
                 True,
                 "ok",
                 "ok",
