@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 import change_size
+import comments
+import debt_rules
 import env_config
 import gate_config
 import pytest
@@ -128,8 +130,16 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
         "ui_paths": [],
     }
     _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": shipping_policy}))
-    _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
-    block = "on: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - run: wrangler deploy\n    environment:\n      name: release\nenv:\n  C: |\n    environment: staging\n      name: staging\n"
+    _write(tmp_path, ".vercel/project.json", '{"projectId": "prj_1"}\n')
+    _write(tmp_path, "firebase.json", '{"hosting": {"public": "dist"}}\n')
+    _write(
+        tmp_path,
+        "appwrite.config.json",
+        '{"projectId": "demo", "functions": [], "sites": []}\n',
+    )
+    _write(tmp_path, "tests/fixtures/vercel.json", '{"cleanUrls": true}\n')
+    _write(tmp_path, ".agents/templates/wrangler.toml", 'name = "tpl"\n')
+    block = "on: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # xcrun notarytool submit app.zip\n          wrangler deploy\n    environment:\n      name: release\nenv:\n  C: |\n    environment: staging\n      name: staging\n"
     _write(tmp_path, ".github/workflows/deploy.yml", block)
     _deploy_workflow(tmp_path, "production", ".github/workflows/old.yml.off")
     _deploy_workflow(tmp_path, "production", "web/.github/workflows/deploy.yml")
@@ -139,6 +149,12 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     _write(tmp_path, ".gitignore", ".env.local\n.env.*.local\n")
     _commit_all(tmp_path)
     assert env_config.env_config_findings(tmp_path) == []
+
+    _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
+    env_config.env_config_quick_check(
+        tmp_path, {"vercel.json": [(1, '{"cleanUrls": true}')]}, {"vercel.json"}
+    )
+    (tmp_path / "vercel.json").unlink()
 
     declared = {**shipping_policy, "environments": ["local", "production"]}
     _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": declared}))
@@ -517,3 +533,253 @@ def test_all_six_modules_import_with_bare_stdlib_and_shipping_stays_lazy() -> No
     ]
     result = subprocess.run(check_shipping, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def _head(root: Path) -> str:
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip()
+
+
+def test_a_tracked_host_config_marks_production(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import local_stack_setup
+
+    sources = [
+        ("vercel.json", '{"cleanUrls": true}\n', "vercel.json"),
+        ("apps/web/vercel.json", '{"cleanUrls": true}\n', "apps/web/vercel.json"),
+        ("wrangler.toml", 'name = "worker"\n', "wrangler.toml"),
+        ("wrangler.json", '{"name": "worker"}\n', "wrangler.json"),
+        ("wrangler.jsonc", '{"name": "worker"}\n', "wrangler.jsonc"),
+        (
+            "appwrite.json",
+            '{"projectId": "demo", "functions": [{"$id": "fn1"}]}\n',
+            "appwrite.json",
+        ),
+        (
+            "appwrite.config.json",
+            '{"projectId": "demo", "sites": [{"$id": "web"}]}\n',
+            "appwrite.config.json",
+        ),
+        ("codemagic.yaml", "workflows:\n  release: {}\n", "codemagic.yaml"),
+        ("scripts/installer.iss", "[Setup]\nAppName=App\n", "scripts/installer.iss"),
+        (
+            ".github/workflows/notarize.yml",
+            "on: push\njobs:\n  sign:\n    runs-on: macos-latest\n    steps:\n      - run: xcrun notarytool submit app.zip\n",
+            ".github/workflows/notarize.yml: job `sign`",
+        ),
+        (
+            ".gitlab-ci.yml",
+            "notarize:\n  script:\n    - xcrun notarytool submit app.zip\n",
+            ".gitlab-ci.yml: job `notarize`",
+        ),
+    ]
+    for idx, (rel, body, expected_where) in enumerate(sources):
+        repo = tmp_path / f"src_{idx}"
+        repo.mkdir()
+        _init_git(repo)
+        _write(repo, rel, body)
+        _commit_all(repo)
+        findings = env_config.env_config_findings(repo)
+        assert any(
+            f"{expected_where} deploys to the production environment" in f
+            for f in findings
+        ), (rel, findings)
+        assert any("environments/local.json:1 is missing" in f for f in findings)
+        assert any("environments/production.json:1 is missing" in f for f in findings)
+
+    vercel_repo = tmp_path / "src_0"
+    _write(
+        vercel_repo,
+        "hard-eng.debt.json",
+        '{"version": 1, "gates": {}, "rules": {}, "schedules": [], "pending": "x"}',
+    )
+    _commit_all(vercel_repo, "pending")
+    with pytest.raises(ValueError, match="vercel.json deploys to the production"):
+        whole_project.validate_whole_project(vercel_repo)
+
+    local_stack_setup.plan_local_stack(vercel_repo, {})
+    assert "Sentry setup pending: vercel.json deploys" in capsys.readouterr().err
+    _write(vercel_repo, ".gitignore", ".env.local\n.env.*.local\n")
+    _write(
+        vercel_repo,
+        "environments/local.json",
+        json.dumps({"sentry": {"dsn": None, "environment": "local"}}),
+    )
+    _write(
+        vercel_repo,
+        "environments/production.json",
+        json.dumps({"sentry": {"dsn": SENTRY_DSN, "environment": "production"}}),
+    )
+    _commit_all(vercel_repo, "add env")
+    assert env_config.env_config_findings(vercel_repo) == []
+    local_stack_setup.plan_local_stack(vercel_repo, {})
+    assert "Sentry setup pending:" not in capsys.readouterr().err
+
+    plain = tmp_path / "no_git"
+    plain.mkdir()
+    _write(plain, "vercel.json", '{"cleanUrls": true}\n')
+    local_stack_setup.plan_local_stack(plain, {})
+    assert "Sentry setup pending: vercel.json deploys" in capsys.readouterr().err
+
+
+def test_ci_deploy_reader_handles_inline_maps_folded_names_ref_checks_and_github_job_ids() -> (
+    None
+):
+    inline_release = (
+        "on: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n"
+        "    environment: {name: release, url: https://staging.example.com}\n"
+    )
+    assert (
+        env_config.deploy_environments({".github/workflows/d.yml": inline_release})
+        == {}
+    )
+    inline_prod = inline_release.replace("name: release", "name: production")
+    assert env_config.deploy_environments({".github/workflows/d.yml": inline_prod}) == {
+        "production": ".github/workflows/d.yml: job `deploy`"
+    }
+
+    folded = (
+        "on: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n"
+        "    environment:\n      name: >-\n        production\n"
+    )
+    assert env_config.deploy_environments({".github/workflows/f.yml": folded}) == {
+        "production": ".github/workflows/f.yml: job `ship`"
+    }
+
+    ref_check = (
+        "on: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n"
+        "    environment: ${{ github.ref == 'refs/heads/staging' && 'preview' || 'production' }}\n"
+    )
+    assert env_config.deploy_environments({".github/workflows/r.yml": ref_check}) == {
+        "production": ".github/workflows/r.yml: job `deploy`"
+    }
+
+    gh_job_id = (
+        "on: push\njobs:\n  default:\n    runs-on: ubuntu-latest\n"
+        "    environment: production\n"
+    )
+    assert env_config.deploy_environments({".github/workflows/g.yml": gh_job_id}) == {
+        "production": ".github/workflows/g.yml: job `default`"
+    }
+
+
+def test_quick_check_skips_recorded_env_config_debt_and_unrelated_rules(
+    tmp_path: Path,
+) -> None:
+    _make_clean_hosted_repo(tmp_path)
+    _write(tmp_path, ".gitignore", "node_modules/\n")
+    _write(tmp_path, "src/app.ts", "export const old = process.env.OLD_VAR;\n")
+    _commit_all(tmp_path, "legacy env config")
+    rules = {
+        key: dict(found) for key, found in debt_rules.rule_lines(tmp_path, None).items()
+    }
+    rules["HE-ENV-CONFIG"]["src/removed.ts:N reads environment variables"] = 1
+    rules["HE-UI-SOURCE"] = {
+        "app/page.tsx:N: a colour typed in the file (#fff). Use a token.": 1
+    }
+    _write(
+        tmp_path,
+        "hard-eng.debt.json",
+        json.dumps({"version": 1, "gates": {}, "rules": rules}),
+    )
+    _commit_all(tmp_path, "record debt")
+    base = _head(tmp_path)
+    _write(tmp_path, ".gitignore", "node_modules/\ndist/\n")
+
+    comments.validate_rules(tmp_path, base, full=False)
+    blocks = whole_project.whole_blocks(tmp_path, None, {}, base)
+    assert any("HE-DEBT-SHRINK-ONLY" in block for block in blocks)
+
+    _write(
+        tmp_path,
+        "hard-eng.debt.json",
+        json.dumps({"version": 1, "pending": "update", "gates": {}, "rules": {}}),
+    )
+    comments.validate_rules(tmp_path, base, full=False)
+
+
+def test_quick_check_still_refuses_new_env_reads_unrecorded_hits_and_secrets_with_debt(
+    tmp_path: Path,
+) -> None:
+    _make_clean_hosted_repo(tmp_path)
+    _write(tmp_path, "src/app.ts", "export const old = process.env.OLD_VAR;\n")
+    spaced = "Sources/Network Clients/Client.swift"
+    _write(tmp_path, spaced, 'let old = ProcessInfo.processInfo.environment["OLD"]\n')
+    _commit_all(tmp_path, "legacy reads")
+    rules = {
+        key: dict(found) for key, found in debt_rules.rule_lines(tmp_path, None).items()
+    }
+    _write(
+        tmp_path,
+        "hard-eng.debt.json",
+        json.dumps({"version": 1, "gates": {}, "rules": rules}),
+    )
+    _commit_all(tmp_path, "record debt")
+    base = _head(tmp_path)
+    prod = (tmp_path / "environments/production.json").read_text(encoding="utf-8")
+    gi = (tmp_path / ".gitignore").read_text(encoding="utf-8")
+
+    _write(tmp_path, ".gitignore", gi + "dist/\n")
+    _write(
+        tmp_path,
+        "src/app.ts",
+        "export const old = process.env.OLD_VAR;\nexport const bad = process.env.NEW_VAR;\n",
+    )
+    with pytest.raises(ValueError, match=r"src/app\.ts:2") as err:
+        comments.validate_rules(tmp_path, base, full=False)
+    assert "src/app.ts:1" not in str(err.value)
+
+    _write(tmp_path, ".gitignore", gi)
+    with pytest.raises(ValueError, match=r"src/app\.ts:2"):
+        comments.validate_rules(tmp_path, base, full=False)
+
+    _write(tmp_path, "src/app.ts", "export const old = process.env.OLD_VAR;\n")
+    _write(tmp_path, spaced, 'let next = ProcessInfo.processInfo.environment["NEW"]\n')
+    with pytest.raises(ValueError, match=r"Sources/Network Clients/Client\.swift:1"):
+        comments.validate_rules(tmp_path, base, full=False)
+    with pytest.raises(ValueError, match=r"Sources/Network Clients/Client\.swift:1"):
+        comments.validate_rules(tmp_path, base, full=True)
+    _write(tmp_path, spaced, 'let old = ProcessInfo.processInfo.environment["OLD"]\n')
+
+    prod_data = json.loads(prod)
+    _write(
+        tmp_path,
+        "environments/production.json",
+        json.dumps({**prod_data, "apiUrl": ""}, indent=2) + "\n",
+    )
+    with pytest.raises(ValueError, match="leaves apiUrl blank") as blank_err:
+        comments.validate_rules(tmp_path, base, full=False)
+    assert "src/app.ts:1" not in str(blank_err.value)
+
+    secret_form = (
+        "environments/production.json:N stores secret key apiSecret; "
+        "move secrets to CI or gitignored .env.local"
+    )
+    forged = {"HE-ENV-CONFIG": {**rules["HE-ENV-CONFIG"], secret_form: 1}}
+    _write(
+        tmp_path,
+        "environments/production.json",
+        json.dumps({**prod_data, "apiSecret": "plain-placeholder"}, indent=2) + "\n",
+    )
+    _write(
+        tmp_path,
+        "hard-eng.debt.json",
+        json.dumps({"version": 1, "gates": {}, "rules": forged}),
+    )
+    with pytest.raises(ValueError, match="stores secret key apiSecret"):
+        comments.validate_rules(tmp_path, base, full=False)
+
+    _write(
+        tmp_path,
+        "hard-eng.debt.json",
+        json.dumps({"version": 1, "pending": "update", "gates": {}, "rules": {}}),
+    )
+    with pytest.raises(ValueError, match="stores secret key apiSecret"):
+        comments.validate_rules(tmp_path, base, full=False)
+    _write(tmp_path, "environments/production.json", prod)
+    _write(tmp_path, ".env.local", "FOO=bar\n")
+    subprocess.run(["git", "add", "-f", ".env.local"], cwd=tmp_path, check=True)
+    with pytest.raises(ValueError, match="must stay untracked"):
+        comments.validate_rules(tmp_path, base, full=False)
