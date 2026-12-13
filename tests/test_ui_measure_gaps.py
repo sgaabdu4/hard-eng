@@ -222,7 +222,9 @@ def test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window(
 
 
 EMPTY_PANEL = (
-    "<style>main{min-height:800px}button{min-height:48px;padding:0 16px;font:inherit}"
+    "<style>main{min-height:800px}h2{font-size:20px;font-weight:600;margin:0}"
+    "button{min-height:48px;padding:0 16px;font:inherit;font-weight:600;color:#fff;"
+    "background:#1d4ed8;border:0;border-radius:8px}"
     "button:active{opacity:.8}.hint{font-size:15px;color:#374151;margin:8px 0 16px}</style>"
     "<section><h2>Invoices</h2><p class=hint>No invoices yet. Create one to bill a client.</p>"
     "<button>Create invoice</button></section>"
