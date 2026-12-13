@@ -141,6 +141,7 @@ def _scan_subst_step(
     token: list[str],
     pending: deque[tuple[str, bool]],
     cmd_start: bool,
+    arith: bool = False,
 ) -> tuple[int, int, bool, bool]:
     char = line[index]
     if char in {"'", '"'}:
@@ -149,7 +150,7 @@ def _scan_subst_step(
     if char == "\\" and index + 1 < len(line):
         token.append(line[index + 1])
         return index + 2, depth, cmd_start, True
-    if char == "#" and not token:
+    if char == "#" and not token and not arith:
         nl = line.find("\n", index)
         nxt = len(line) if nl < 0 else _skip_pending_heredocs(line, nl + 1, pending)
         return nxt, depth, True, True
@@ -158,6 +159,8 @@ def _scan_subst_step(
         end, closed = _scan_cmd_subst_end(line, index + 2)
         return end, depth, False, closed
     if line[index : index + 2] == "<<":
+        if arith:
+            return index + 2, depth, cmd_start, True
         cmd_start = _finish_case_word(token, cases, cmd_start)
         hd, end = _parse_heredoc_op(line, index)
         if hd is not None:
@@ -177,13 +180,16 @@ def _scan_subst_step(
 
 
 def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
-    depth, cmd_start = 1, True
+    arith = index < len(line) and line[index] == "("
+    depth, cmd_start = (2 if arith else 1), True
+    if arith:
+        index += 1
     cases: list[str] = []
     token: list[str] = []
     pending: deque[tuple[str, bool]] = deque()
     while index < len(line) and depth > 0:
         index, depth, cmd_start, ok = _scan_subst_step(
-            line, index, depth, cases, token, pending, cmd_start
+            line, index, depth, cases, token, pending, cmd_start, arith
         )
         if not ok:
             return index, False

@@ -257,10 +257,6 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
         a.get("role") == "generated"
         and PurePosixPath(fp) in PurePosixPath(second["path"]).parents
         and fp in reach.get(second["path"], ())
-    ) or (
-        b.get("role") == "generated"
-        and a.get("role") in {"build", "generated"}
-        and fp in reach.get(second["path"], ())
     ):
         return True
     parallel = parallel_gate(a), parallel_gate(b)

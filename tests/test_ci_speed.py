@@ -910,9 +910,9 @@ def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
     )
     assert [f"{g['path']}/{c['name']}" for g, c in ordered] == [
         "mobile/build-gen",
+        "packages/ui/build-gen",
         "mobile/generate",
         "mobile/app//tests",
-        "packages/ui/build-gen",
         "packages/ui/tests",
     ]
     lock_only = gate_schedule.gate_order([(app, lock), (mobile, gen)], reach)
@@ -927,7 +927,9 @@ def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
         "packages/a/generate",
     ]
     assert gate_schedule.waits((mobile, gen), (app, tests), reach)
-    assert not gate_schedule.waits((ui, build), (mobile, gen), reach)
+    assert not gate_schedule.waits(
+        (ui, {**build, "parallel": True}), (mobile, gen), reach
+    )
     assert not gate_schedule.waits((mobile, gen), (mobile, lint), reach)
     assert not gate_schedule.waits((pkg_a, gen), (pkg_b, tests), reach)
     no_get = mock.Mock(get=mock.Mock(side_effect=AssertionError("eager")))

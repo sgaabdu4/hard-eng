@@ -742,7 +742,7 @@ def check(
             )
             lg = language_groups(every, languages, reach)
             groups = process_group.select_gate(
-                quick_groups(ROOT, lg, quick, installed, static, ci_owned, reach),
+                quick_groups(ROOT, lg, quick, installed, static, ci_owned),
                 gate,
                 shard,
             )
