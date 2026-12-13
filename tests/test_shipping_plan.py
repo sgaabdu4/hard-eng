@@ -250,9 +250,20 @@ def test_non_shipping_complete_plan_reuses_kept_gates_config_without_reopening(
             }
         )
     )
+    import ship_scope
+
+    missing_calls = 0
+    real_missing = ship_scope.missing_target_problem
+
+    def count_missing(repo_root: Path) -> str | None:
+        nonlocal missing_calls
+        missing_calls += 1
+        return real_missing(repo_root)
+
+    monkeypatch.setattr(ship_scope, "missing_target_problem", count_missing)
     with project_files.keeping("references", "listings", "records"):
         gate_config.load_groups(root)
-        reads = parses = 0
+        reads = parses = missing_calls = 0
         with pytest.raises(ValueError, match="one Delivery target"):
             plan_stage(root, root / "PLAN.md", {"PLAN.md"}, "0" * 40)
-    assert reads == 0 and parses == 0
+    assert reads == 0 and parses == 0 and missing_calls == 1

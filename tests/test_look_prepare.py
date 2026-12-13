@@ -303,8 +303,19 @@ def _write_surface_plan(root: Path, rel: str, base_plan: str, surface: str) -> N
             {"ios/App.xcodeproj/project.pbxproj": "// !$*UTF8*$!\n{}\n"},
             "Settings toolbar in ios/Toolbar.swift and ios/App.xcodeproj/project.pbxproj",
         ),
+        (
+            "ios/SettingsModel.swift",
+            'struct SettingsModel { let label = "New" }\n',
+            {"ios/App.xcodeproj/project.pbxproj": "// !$*UTF8*$!\n{}\n"},
+            "Settings model in ios/SettingsModel.swift and ios/App.xcodeproj/project.pbxproj",
+        ),
     ],
-    ids=["visible-swift", "candidate-only-swift", "visible-swift-plus-pbxproj"],
+    ids=[
+        "visible-swift",
+        "candidate-only-swift",
+        "visible-swift-plus-pbxproj",
+        "candidate-swift-plus-pbxproj",
+    ],
 )
 def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
     tmp_path: Path,
@@ -365,6 +376,35 @@ def test_malformed_surface_with_candidate_only_swift_file_is_refused(
     assert opened == []
 
 
+def test_look_prepare_refuses_mixed_plan_naming_swift_view_and_web_ts_candidate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
+    (root / "src/settingsLabels.ts").write_text('export const TITLE = "Settings";\n')
+    _write_surface_plan(
+        root,
+        "features/dashboard/PLAN.md",
+        base_plan,
+        "/dashboard, rendered by src/App.tsx",
+    )
+    _write_surface_plan(
+        root,
+        "features/settings/PLAN.md",
+        base_plan,
+        "Settings toolbar in ios/Toolbar.swift and src/settingsLabels.ts",
+    )
+    commit(root, "mixed plan naming swift view and non-visible ts file")
+    opened = fake_browser(tmp_path, monkeypatch)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert "features/settings/PLAN.md" in problem
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    assert "features/settings/PLAN.md" in capsys.readouterr().out
+    assert opened == []
+
+
 def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -374,6 +414,9 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
     import ui_needs
 
     root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
+    (root / "ios/Package.swift").write_text(
+        '// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: "App")\n'
+    )
     (root / "ios/Other.swift").write_text(
         'struct Other: View { var body: some View { Text("Other") } }\n'
     )
@@ -390,18 +433,20 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
     commit(root, "mixed branch with two route-free native plans")
     context = local_ui_proof.local_visible_context(root, "origin/main")
     assert context is not None
-    gates = root / "hard-eng.gates.json"
-    reads = 0
+    package_file = root / "ios/Package.swift"
+    package_reads = 0
     parses = 0
+    ls_files_calls = 0
     real_read_text = Path.read_text
     real_parse = native_ui._parse_gate_ui_context
+    real_listed = native_ui.listed_names
 
-    def count_gates_read(
+    def count_package_read(
         self: Path, encoding: str | None = None, errors: str | None = None
     ) -> str:
-        nonlocal reads
-        if self == gates:
-            reads += 1
+        nonlocal package_reads
+        if self == package_file:
+            package_reads += 1
         return real_read_text(self, encoding=encoding, errors=errors)
 
     def count_parse(
@@ -411,21 +456,18 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
         parses += 1
         return real_parse(text)
 
-    monkeypatch.setattr(Path, "read_text", count_gates_read)
+    def count_listed(repo_root: Path) -> list[str]:
+        nonlocal ls_files_calls
+        ls_files_calls += 1
+        return real_listed(repo_root)
+
+    monkeypatch.setattr(Path, "read_text", count_package_read)
     monkeypatch.setattr(native_ui, "_parse_gate_ui_context", count_parse)
-    ui_needs.ui_evidence(root, "origin/main", context)
-    assert parses == 1
-    active = local_ui_proof._active_plan_texts(root, "origin/main", context[3])
-    plan_routes, problem = ui_needs._plan_routes(active, context[4])
-    assert problem is None
-    reads = parses = 0
-    web_routes, route_problem = ui_needs._web_plan_routes(
-        root, active, plan_routes, context[4], context[5]
-    )
-    assert route_problem is None and web_routes == {
-        "features/web/PLAN.md": ("/settings",)
-    }
-    assert reads == 1 and parses == 1
+    monkeypatch.setattr(native_ui, "listed_names", count_listed)
+    result = ui_needs.ui_evidence(root, "origin/main", context)
+    assert isinstance(result, ui_needs.UiEvidence)
+    assert [group.routes for group in result.groups] == [("/settings",)]
+    assert parses == 1 and package_reads == 1 and ls_files_calls == 1
 
 
 def test_routed_multi_plan_web_branch_skips_per_file_native_checks(
