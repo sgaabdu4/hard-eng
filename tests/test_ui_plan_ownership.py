@@ -62,7 +62,7 @@ def test_the_refusal_names_the_plan_that_it_judges_and_says_why(
     owner = str(two_plan_ci_problem(tmp_path, monkeypatch, "Owners: src/App.tsx"))
     assert (
         "ux_reference says N/A in features/b/PLAN.md, which is judged on these "
-        "files because its text names them; write the real reference"
+        "files because its line `Owners: src/App.tsx` names them; write the real reference"
     ) in owner
     only = str(
         plans_reference_problem({"features/a/PLAN.md": NA_PLAN}, ["src/App.tsx"])
@@ -85,3 +85,30 @@ def test_the_refusal_names_the_plan_that_it_judges_and_says_why(
     alone = str(plans_reference_problem(plans, ["src/App.tsx"], "", True))
     assert "`UI appearance: unchanged` on a visible change" in alone
     assert alone.endswith(f"in features/b/PLAN.md, {ONE_PLAN}")
+
+
+def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
+    from ui_plan_owner import plan_owns_visible
+
+    backend = (
+        "## Outcome + scope\n\nThe export job runs nightly. "
+        "Non-goals: leave src/components/ unchanged.\n\n"
+        f"## ux_reference\n{NO_UX}\n"
+    )
+    assert plan_owns_visible(backend, ["src/components/Button.tsx"]) == []
+    owner = f"{backend}\n## Repository context\n\nOwners: src/components/\n"
+    assert plan_owns_visible(owner, ["src/components/Button.tsx"]) == [
+        "src/components/Button.tsx"
+    ]
+
+
+def test_the_refusal_names_the_plan_line_that_owns_the_files() -> None:
+    from ui_plan_owner import plans_reference_problem
+
+    plans = {
+        "features/a/PLAN.md": f"## ux_reference\n{REAL_UX}\n",
+        "features/b/PLAN.md": f"{NA_PLAN}\nOwners: src/components/\n",
+    }
+    problem = str(plans_reference_problem(plans, ["src/components/Button.tsx"]))
+    assert "features/b/PLAN.md" in problem
+    assert "because its line `Owners: src/components/` names them" in problem
