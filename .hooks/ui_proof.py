@@ -992,8 +992,6 @@ def ui_evidence(
         )
     elif not problem and not merged:
         digests = {sha256(data) for data in downloaded.values()}
-        keep_captures(
-            root, pull, digests, files, patterns, plan_text, visible=classified[2]
-        )
+        keep_captures(root, pull, digests, classified[2], plan_text)
     if problem:
         raise ValueError(f"UI evidence: {problem}")

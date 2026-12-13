@@ -43,25 +43,91 @@ def _in_directive_context(new_lines: list[str], idx: int) -> bool:
             return False
         if code in {"import", "export"} or code.startswith(_DART_STARTS):
             return True
-        tail = (
-            code.partition(")")[2].lstrip() if code.startswith(("if ", "if(")) else code
-        )
-        if not tail.startswith(_DART_QUOTES):
+        if code.startswith(("if ", "if(")):
+            tail = code.partition(")")[2].lstrip()
+            if ")" not in code or (tail and not tail.startswith(_DART_QUOTES)):
+                return False
+        elif not code.startswith(_DART_QUOTES):
             return False
     return False
+
+
+def _skip_quoted(line: str, pos: int) -> int:
+    quote, raw_str, n = line[pos], pos > 0 and line[pos - 1] == "r", len(line)
+    pos += 1
+    while pos < n and line[pos] != quote:
+        pos += 2 if not raw_str and line[pos] == "\\" else 1
+    return pos + 1
+
+
+def _advance_triple(
+    line: str, pos: int, triple: str, raw_triple: bool
+) -> tuple[int, str | None, bool]:
+    n = len(line)
+    while pos < n:
+        if not raw_triple and line[pos] == "\\":
+            pos += 2
+        elif line.startswith(triple, pos):
+            return pos + 3, None, False
+        else:
+            pos += 1
+    return n, triple, raw_triple
+
+
+def _scan_header_line(
+    line: str, in_block: bool, triple: str | None, raw_triple: bool, parens: int
+) -> tuple[bool, bool, str | None, bool, int]:
+    pos, n = 0, len(line)
+    while pos < n:
+        if in_block:
+            end = line.find("*/", pos)
+            if end < 0:
+                break
+            in_block, pos = False, end + 2
+        elif triple is not None:
+            pos, triple, raw_triple = _advance_triple(line, pos, triple, raw_triple)
+        elif line.startswith("//", pos):
+            break
+        elif line.startswith("/*", pos):
+            in_block, pos = True, pos + 2
+        elif line.startswith(("'''", '"""'), pos):
+            triple = line[pos : pos + 3]
+            raw_triple, pos = pos > 0 and line[pos - 1] == "r", pos + 3
+        elif line[pos] in {"'", '"'}:
+            pos = _skip_quoted(line, pos)
+        elif line[pos] == "{" and parens == 0:
+            return False, in_block, triple, raw_triple, parens
+        else:
+            parens += (line[pos] == "(") - (line[pos] == ")" and parens > 0)
+            pos += 1
+    return True, in_block, triple, raw_triple, parens
+
+
+def _in_dart_header(new_lines: list[str], idx: int) -> bool:
+    in_block = raw_triple = False
+    triple: str | None = None
+    parens = 0
+    for line in new_lines[:idx]:
+        ok, in_block, triple, raw_triple, parens = _scan_header_line(
+            line, in_block, triple, raw_triple, parens
+        )
+        if not ok:
+            return False
+    return not in_block and triple is None
 
 
 def _plus_is_directive(
     body: str, text: str, lines_box: list[list[str] | None], new_idx: int | None
 ) -> bool:
-    if body.startswith(_DART_STARTS):
-        return True
-    if new_idx is None or not _is_dart_cont_uri(body):
+    is_start = body.startswith(_DART_STARTS)
+    if new_idx is None or (not is_start and not _is_dart_cont_uri(body)):
         return False
     if lines_box[0] is None:
         lines_box[0] = text.splitlines()
     new_lines = lines_box[0]
-    return 0 <= new_idx < len(new_lines) and _in_directive_context(new_lines, new_idx)
+    if not (0 <= new_idx < len(new_lines)) or not _in_dart_header(new_lines, new_idx):
+        return False
+    return is_start or _in_directive_context(new_lines, new_idx)
 
 
 def dart_import_visible(

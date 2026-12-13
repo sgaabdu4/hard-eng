@@ -4,13 +4,27 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path, PurePosixPath
 
-_TOKEN_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|==|\S")
-_BODY_TOKEN_RE = re.compile(
-    r"[A-Za-z0-9_$]+|>>>=|<<=|>>=|~/=|\.\.\.\?|\.\.\.|\?\?=|\?\?|\?\.|==|!=|<=|>=|&&|\|\||\+\+|--|=>|~/|[+\-*/%&|^]=|<<|>>|>>>|\S"
-)
-_PKG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+@cache
+def _token_re() -> re.Pattern[str]:
+    return re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|==|\S")
+
+
+@cache
+def _body_token_re() -> re.Pattern[str]:
+    return re.compile(
+        r"[A-Za-z0-9_$]+|>>>=|<<=|>>=|~/=|\.\.\.\?|\.\.\.|\?\?=|\?\?|\?\.|==|!=|<=|>=|&&|\|\||\+\+|--|=>|~/|[+\-*/%&|^]=|<<|>>|>>>|\S"
+    )
+
+
+@cache
+def _pkg_name_re() -> re.Pattern[str]:
+    return re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 _BRACKETS = {"(": ")", "<": ">"}
 _DIFF_HEADERS = (
     "diff ",
@@ -83,7 +97,7 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
         return None
     if uri.startswith("package:"):
         parts = uri.removeprefix("package:").split("/")
-        if len(parts) < 2 or not _PKG_NAME.match(parts[0]):
+        if len(parts) < 2 or not _pkg_name_re().match(parts[0]):
             return None
         sub = parts[1:]
         if any(seg in {"", ".", ".."} for seg in sub):
@@ -101,21 +115,38 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
     return None, name
 
 
-def _pubspec_name(text: str) -> str | None:
+def _pubspec_name_plain(text: str) -> str | None:
     lines = text.lstrip("\ufeff").splitlines()
     for idx, line in enumerate(lines):
-        if not line.startswith("name"):
-            continue
-        rest = line[4:].lstrip(" \t")
-        if not rest.startswith(":"):
-            continue
-        raw = rest[1:].split("#", 1)[0].strip()
-        if not raw and idx + 1 < len(lines) and lines[idx + 1][:1] in {" ", "\t"}:
-            raw = lines[idx + 1].split("#", 1)[0].strip()
-        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
-            raw = raw[1:-1]
-        return raw if _PKG_NAME.match(raw) else None
+        for key in ("name", '"name"', "'name'"):
+            if not line.startswith(key):
+                continue
+            rest = line[len(key) :].lstrip(" \t")
+            if not rest.startswith(":"):
+                continue
+            raw = rest[1:].split("#", 1)[0].strip()
+            if not raw and idx + 1 < len(lines) and lines[idx + 1][:1] in {" ", "\t"}:
+                raw = lines[idx + 1].split("#", 1)[0].strip()
+            if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
+                raw = raw[1:-1]
+            return raw if _pkg_name_re().match(raw) else None
     return None
+
+
+def _pubspec_name(text: str, source: _SourceReader) -> str | None:
+    from dart_pubspec import _safe_import_yaml
+
+    root = source if isinstance(source, Path) else Path.cwd()
+    if _safe_import_yaml(root) is not None:
+        import yaml
+
+        try:
+            data = yaml.load(text, Loader=yaml.BaseLoader)
+        except yaml.YAMLError:
+            return None
+        raw = data.get("name") if isinstance(data, dict) else None
+        return raw if isinstance(raw, str) and _pkg_name_re().match(raw) else None
+    return _pubspec_name_plain(text)
 
 
 def _read_source(source: _SourceReader, rel: str) -> str | None:
@@ -125,12 +156,10 @@ def _read_source(source: _SourceReader, rel: str) -> str | None:
     return source(rel)
 
 
-def _lib_base_dirs(file_path: str) -> tuple[str, ...] | None:
+def _lib_base_dirs(file_path: str) -> tuple[str, ...]:
     parts = PurePosixPath(file_path).parts
-    for idx in range(len(parts) - 2, -1, -1):
-        if parts[idx] == "lib":
-            return parts[idx + 1 : -1]
-    return None
+    lib_idx = max(idx for idx in range(len(parts) - 1) if parts[idx] == "lib")
+    return parts[lib_idx + 1 : -1]
 
 
 def _owning_package(file_path: str, source: _SourceReader | None) -> _Owner | None:
@@ -143,7 +172,7 @@ def _owning_package(file_path: str, source: _SourceReader | None) -> _Owner | No
         pubspec = "/".join((*parts[:idx], "pubspec.yaml"))
         raw = _read_source(source, pubspec)
         if raw is not None:
-            pkg = _pubspec_name(raw)
+            pkg = _pubspec_name(raw, source)
             return (pkg, parts[idx + 1 : -1]) if pkg is not None else None
     return None
 
@@ -162,21 +191,20 @@ def _resolve_relative_in_lib(uri: str, base_dirs: tuple[str, ...]) -> str | None
     return "/".join(stack)
 
 
-def _canonical_uri(
-    uri: str, base_dirs: tuple[str, ...] | None, owner: _Owner | None
-) -> str:
+def _canonical_uri(uri: str, base_dirs: tuple[str, ...], owner: _Owner | None) -> str:
     parts = _uri_parts(uri)
     if parts is None:
         return f"raw:{uri}"
     pkg, _ = parts
     if pkg is not None:
         return uri
-    if base_dirs is not None:
-        resolved = _resolve_relative_in_lib(uri, base_dirs)
-        if resolved is not None:
-            if owner is not None:
-                return f"package:{owner[0]}/{resolved}"
-            return f"rel_in:{resolved}"
+    resolved = _resolve_relative_in_lib(uri, base_dirs)
+    if resolved is not None:
+        return (
+            f"package:{owner[0]}/{resolved}"
+            if owner is not None
+            else f"rel_in:{resolved}"
+        )
     return f"rel_out:{uri}"
 
 
@@ -253,7 +281,7 @@ def _reconstruct_strict_old_lines(patch: str, new_lines: list[str]) -> list[str]
 
 
 def _iter_code_tokens(text: str, offset: int) -> Iterator[_Token]:
-    for hit in _TOKEN_RE.finditer(text):
+    for hit in _token_re().finditer(text):
         word = hit.group(0)
         kind = "ID" if (word[0].isalpha() or word[0] in "_$") else "OP"
         yield (kind, word, offset + hit.end())
@@ -496,18 +524,19 @@ def _body_tokens(
 ) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     pos = body_start
+    body_re = _body_token_re()
     for is_comment, start, end in spans:
         if end <= pos:
             continue
         if start > pos:
             out.extend(
-                ("CODE", m.group(0)) for m in _BODY_TOKEN_RE.finditer(source[pos:start])
+                ("CODE", m.group(0)) for m in body_re.finditer(source[pos:start])
             )
         if not is_comment:
             out.append(("STR", source[start:end]))
         pos = end
     if pos < len(source):
-        out.extend(("CODE", m.group(0)) for m in _BODY_TOKEN_RE.finditer(source[pos:]))
+        out.extend(("CODE", m.group(0)) for m in body_re.finditer(source[pos:]))
     return out
 
 
@@ -536,25 +565,61 @@ def _parse_dart_file(
     return library_prefix, directives, _body_tokens(source, spans, body_start)
 
 
+def _active_uris(
+    raw_removed: list[_Directive], raw_added: list[_Directive]
+) -> set[str]:
+    removed_slots = Counter(
+        (
+            idx,
+            uri,
+            item.kind,
+            item.metadata,
+            item.deferred,
+            item.prefix,
+            item.combinators,
+            item.conds,
+        )
+        for item in raw_removed
+        for idx, uri in enumerate(item.uris)
+    )
+    added_slots = Counter(
+        (
+            idx,
+            uri,
+            item.kind,
+            item.metadata,
+            item.deferred,
+            item.prefix,
+            item.combinators,
+            item.conds,
+        )
+        for item in raw_added
+        for idx, uri in enumerate(item.uris)
+    )
+    return {slot[1] for slot in (removed_slots - added_slots)} | {
+        slot[1] for slot in (added_slots - removed_slots)
+    }
+
+
 def _resolve_owner(
-    changed: list[_Directive], file_path: str, source: _SourceReader | None
-) -> tuple[tuple[str, ...] | None, _Owner | None]:
+    raw_removed: list[_Directive],
+    raw_added: list[_Directive],
+    file_path: str,
+    source: _SourceReader | None,
+) -> tuple[tuple[str, ...], _Owner | None]:
     base_dirs = _lib_base_dirs(file_path)
+    multi_lib = PurePosixPath(file_path).parts[:-1].count("lib") > 1
     has_rel = has_pkg = escapes = False
-    for item in changed:
-        for uri in item.uris:
-            parts = _uri_parts(uri)
-            if parts is None:
-                continue
-            if parts[0] is None:
-                has_rel = True
-                if (
-                    base_dirs is not None
-                    and _resolve_relative_in_lib(uri, base_dirs) is None
-                ):
-                    escapes = True
-            else:
-                has_pkg = True
+    for uri in _active_uris(raw_removed, raw_added):
+        parts = _uri_parts(uri)
+        if parts is None:
+            continue
+        if parts[0] is None:
+            has_rel = True
+            if multi_lib and _resolve_relative_in_lib(uri, base_dirs) is None:
+                escapes = True
+        else:
+            has_pkg = True
     owner = (
         _owning_package(file_path, source) if has_rel and (has_pkg or escapes) else None
     )
@@ -562,7 +627,7 @@ def _resolve_owner(
 
 
 def _canon_directive(
-    item: _Directive, dirs: tuple[str, ...] | None, owner: _Owner | None
+    item: _Directive, dirs: tuple[str, ...], owner: _Owner | None
 ) -> _Directive:
     return _Directive(
         item.kind,
@@ -589,14 +654,22 @@ def _directives_uri_only_rewrite(
     raw_added = list((new_counts - old_counts).elements())
     if not raw_removed:
         return False
-    dirs, owner = _resolve_owner([*raw_removed, *raw_added], file_path, source)
+    dirs, owner = _resolve_owner(raw_removed, raw_added, file_path, source)
     canon_old = Counter(_canon_directive(item, dirs, owner) for item in raw_removed)
     canon_new = Counter(_canon_directive(item, dirs, owner) for item in raw_added)
     removed = list((canon_old - canon_new).elements())
     added = list((canon_new - canon_old).elements())
     if not removed:
         return True
-    if {item.uris for item in removed} & {item.uris for item in added}:
+    removed_slots = Counter(
+        (uri, idx, item.key()) for item in removed for idx, uri in enumerate(item.uris)
+    )
+    added_slots = Counter(
+        (uri, idx, item.key()) for item in added for idx, uri in enumerate(item.uris)
+    )
+    if {slot[0] for slot in (removed_slots - added_slots)} & {
+        slot[0] for slot in (added_slots - removed_slots)
+    }:
         return False
     return Counter(item.key() for item in removed) == Counter(
         item.key() for item in added
