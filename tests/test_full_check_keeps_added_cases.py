@@ -139,6 +139,8 @@ def test_full_check_matches_location_and_pattern_of_switch_offs_retries_and_xcod
     (root / "README.md").write_text("fixture\n")
     (root / "touched.py").write_text(old_block)
     commit(root, "baseline")
+    (root / ".hooks").mkdir()
+    (root / ".hooks/hard-eng.py").write_text("")
     (root / "touched.py").write_text(old_block + "y = 2\n# new a\n# new b\nz = 3\n")
 
     placed = ["touched.py"]
