@@ -25,7 +25,7 @@ INSTALLED = re.compile(
     rb"<!-- hard-eng:start -->\r?\n.*?\r?\n<!-- hard-eng:end -->(?:\r?\n|\Z)", re.DOTALL
 )
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
-FENCE_OPEN = re.compile(r" *(`{3,}|~{3,})(.*)")
+FENCE_OPEN = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)")
 LINK_START = re.compile(r"\[(?:[^\[\]\n]|\[[^\]\n]*\])*\]\(\s*")
 LINK_END = re.compile(r"""\s*(?:"[^"]*"|'[^']*'|\([^)]*\))?\s*\)""")
 DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:\s*")
