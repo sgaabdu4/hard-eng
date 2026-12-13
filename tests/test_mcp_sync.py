@@ -564,21 +564,35 @@ def test_r3_multiline_table_and_inline_debt(
             "mcpServers": {
                 "api": {"command": "node", "args": ["script.js", "base"]},
                 "beta": {"command": "node", "args": ["script.js", "base"]},
+                "mlstr": {
+                    "command": "node",
+                    "args": ["[\n  1\n]", "--profile", "base"],
+                },
             }
         },
     )
     (tbl / ".codex").mkdir()
     beta_ml = (
         "beta = {\n"
-        '  command = "node", args = [\n'
+        '  command = "node",\n'
+        '  env.LOG_LEVEL = "info", args = [\n'
         '    "script.js",\n'
         '    "alpha",\n'
         "  ],\n"
-        '  env = { LOG_LEVEL = "info" }\n'
+        '  env.MODE = "prod"\n'
         "}\n"
     )
+    mlstr_ml = (
+        'mlstr = { command = "node", args = [\n'
+        '  """[\n'
+        "  1\n"
+        ']""",\n'
+        '  "--profile",\n'
+        '  "alpha",\n'
+        "] }\n"
+    )
     try:
-        tomllib.loads(f"[mcp_servers]\n{beta_ml}")
+        tomllib.loads(f"[mcp_servers]\n{beta_ml}{mlstr_ml}")
         supports_toml11 = True
     except tomllib.TOMLDecodeError:
         supports_toml11 = False
@@ -587,9 +601,10 @@ def test_r3_multiline_table_and_inline_debt(
         'api.command = "node"\n'
         'api . args = [\n  "script.js",\n  "alpha",\n]\n'
         + (
-            beta_ml
+            beta_ml + mlstr_ml
             if supports_toml11
             else 'beta = { command = "node", args = ["script.js", "alpha"] }\n'
+            'mlstr = { command = "node", args = ["[\\n  1\\n]", "--profile", "alpha"] }\n'
         )
     )
     (tbl / ".codex/config.toml").write_text(toml_base, encoding="utf-8")
@@ -598,7 +613,7 @@ def test_r3_multiline_table_and_inline_debt(
     commit(tbl, "record multiline table debt")
     if supports_toml11:
         (tbl / ".codex/config.toml").write_text(
-            toml_base.replace('"info"', '"debug"'), encoding="utf-8"
+            toml_base.replace('"prod"', '"stage"'), encoding="utf-8"
         )
         added_env = debt_rules.added_places(tbl, base)
         remaining_env = debt_rules.recorded_rules(
@@ -622,6 +637,7 @@ def test_r3_multiline_table_and_inline_debt(
     )
     assert any("api" in hit for _, hits in remaining for hit in hits)
     assert any("beta" in hit for _, hits in remaining for hit in hits)
+    assert any("mlstr" in hit for _, hits in remaining for hit in hits)
 
     if supports_toml11:
         cmt = tmp_path / "inline-comment-debt"
@@ -789,7 +805,44 @@ def test_r6_proxy_header_bundle_and_single_pass_sync(
     target = mcp_sync.canonical_target(
         {
             "command": "npx",
-            "args": ["mcp-remote", "Proxy-Authorization: Basic secret123"],
+            "args": ["mcp-remote", "Proxy-Authorization: opaque-proxy-val"],
         }
     )
-    assert target is not None and "secret123" not in target[1]
+    assert target is not None and "opaque-proxy-val" not in target[1]
+
+    lit_proxy = tmp_path / "literal-proxy-bundle"
+    init(lit_proxy)
+    write_json(
+        lit_proxy / ".mcp.json",
+        {
+            "mcpServers": {
+                "prox": {
+                    "type": "http",
+                    "url": "https://prox.example.test/mcp",
+                    "headers": {"Proxy-Authorization": "Basic dXNlcjpwYXNz"},
+                }
+            }
+        },
+    )
+    write_json(
+        lit_proxy / ".agents/plugins/prox/plugin.json",
+        {"name": "prox", "version": "1.0.0"},
+    )
+    lit_changes: dict[str, str] = {}
+    installer.configure_mcp(lit_proxy, lit_changes)
+    assert ".agents/plugins/prox/mcp_config.json" not in lit_changes
+    write_json(
+        lit_proxy / ".agents/plugins/prox/mcp_config.json",
+        {
+            "mcpServers": {
+                "prox": {
+                    "url": "https://prox.example.test/mcp",
+                    "headers": {"Proxy-Authorization": "Basic dXNlcjpwYXNz"},
+                }
+            }
+        },
+    )
+    with pytest.raises(ValueError, match="Proxy-Authorization"):
+        validate_whole_project(lit_proxy)
+    with pytest.raises(ValueError, match="Proxy-Authorization"):
+        installer.configure_mcp(lit_proxy, {})
