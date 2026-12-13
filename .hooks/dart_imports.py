@@ -4,25 +4,13 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path, PurePosixPath
 
-
-@cache
-def _token_re() -> re.Pattern[str]:
-    return re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|==|\S")
-
-
-@cache
-def _body_token_re() -> re.Pattern[str]:
-    return re.compile(
-        r"[A-Za-z0-9_$]+|>>>=|<<=|>>=|~/=|\.\.\.\?|\.\.\.|\?\?=|\?\?|\?\.|==|!=|<=|>=|&&|\|\||\+\+|--|=>|~/|[+\-*/%&|^]=|<<|>>|>>>|\S"
-    )
-
-
-@cache
-def _pkg_name_re() -> re.Pattern[str]:
-    return re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_TOKEN_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|==|\S")
+_BODY_TOKEN_RE = re.compile(
+    r"[A-Za-z0-9_$]+|>>>=|<<=|>>=|~/=|\.\.\.\?|\.\.\.|\?\?=|\?\?|\?\.|==|!=|<=|>=|&&|\|\||\+\+|--|=>|~/|[+\-*/%&|^]=|<<|>>|>>>|\S"
+)
+_PKG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 _BRACKETS = {"(": ")", "<": ">"}
@@ -97,7 +85,7 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
         return None
     if uri.startswith("package:"):
         parts = uri.removeprefix("package:").split("/")
-        if len(parts) < 2 or not _pkg_name_re().match(parts[0]):
+        if len(parts) < 2 or not _PKG_NAME.match(parts[0]):
             return None
         sub = parts[1:]
         if any(seg in {"", ".", ".."} for seg in sub):
@@ -129,7 +117,7 @@ def _pubspec_name_plain(text: str) -> str | None:
                 raw = lines[idx + 1].split("#", 1)[0].strip()
             if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
                 raw = raw[1:-1]
-            return raw if _pkg_name_re().match(raw) else None
+            return raw if _PKG_NAME.match(raw) else None
     return None
 
 
@@ -145,7 +133,7 @@ def _pubspec_name(text: str, source: _SourceReader) -> str | None:
         except yaml.YAMLError:
             return None
         raw = data.get("name") if isinstance(data, dict) else None
-        return raw if isinstance(raw, str) and _pkg_name_re().match(raw) else None
+        return raw if isinstance(raw, str) and _PKG_NAME.match(raw) else None
     return _pubspec_name_plain(text)
 
 
@@ -281,7 +269,7 @@ def _reconstruct_strict_old_lines(patch: str, new_lines: list[str]) -> list[str]
 
 
 def _iter_code_tokens(text: str, offset: int) -> Iterator[_Token]:
-    for hit in _token_re().finditer(text):
+    for hit in _TOKEN_RE.finditer(text):
         word = hit.group(0)
         kind = "ID" if (word[0].isalpha() or word[0] in "_$") else "OP"
         yield (kind, word, offset + hit.end())
@@ -524,19 +512,18 @@ def _body_tokens(
 ) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     pos = body_start
-    body_re = _body_token_re()
     for is_comment, start, end in spans:
         if end <= pos:
             continue
         if start > pos:
             out.extend(
-                ("CODE", m.group(0)) for m in body_re.finditer(source[pos:start])
+                ("CODE", m.group(0)) for m in _BODY_TOKEN_RE.finditer(source[pos:start])
             )
         if not is_comment:
             out.append(("STR", source[start:end]))
         pos = end
     if pos < len(source):
-        out.extend(("CODE", m.group(0)) for m in body_re.finditer(source[pos:]))
+        out.extend(("CODE", m.group(0)) for m in _BODY_TOKEN_RE.finditer(source[pos:]))
     return out
 
 
