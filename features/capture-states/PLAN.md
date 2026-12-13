@@ -62,6 +62,7 @@ Decision: capture exits 1 when any page has findings; an error still raises and 
 Review declined: tests/test_look_prepare.py:129 the findings fake writes clean records, so the test does not reach the evidence check after real findings :: the test proves the one change, that the loop goes on past a findings code; the evidence check and `look` judge findings in their own tests, which this change does not touch.
 Review declined: .hooks/browser.py:794 keep `measure`'s old per-width findings line :: one function now writes the findings line for capture and `measure`; reading one small record after a `measure` run costs nothing a person waits for.
 Review declined: .hooks/browser_states.py:108 each record is read and written again for `replay` and read again for the page line :: three small JSON files for each page, only on an explicit capture; `ui_measure.py` holds 1,000 of its 1,000 lines, so `write_record` takes no new argument.
+Review declined: .hooks/ui_regress.py:234 recovery instructions switch to a base before `--states` existed :: projects receive `--states` via a dedicated `hard-eng/update` PR on their base branch before screen PRs use it (and `_base_steps` already instructs rebasing when the base's Hard Eng is older); Hard Eng itself has no app screens, and falling back to verb-only matching against `browser measure` would reintroduce the cross-dialog false match that round 3 fixed.
 
 ## Acceptance + steps
 
