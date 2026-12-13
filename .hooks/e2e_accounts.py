@@ -32,7 +32,7 @@ HOSTED_TARGET_WORD = re.compile(
     re.IGNORECASE,
 )
 HOSTED_CONFIG_ENV = re.compile(
-    r"\b(?:STAGING|PREVIEW|PROD|DEPLOYED|HOSTED)_(?:BASE_?|APP_|SITE_|TARGET_)?URL\b",
+    r"""(?:['"]?(?:baseURL|baseUrl)['"]?\s*[:=]|\b(?:E2E|PLAYWRIGHT|CYPRESS)_BASE_?URL\b\s*[:=])\s*[^;,}]{0,160}?\b(?:STAGING|PREVIEW|PROD|DEPLOYED|HOSTED)_(?:BASE_?|APP_|SITE_|TARGET_)?URL\b""",
     re.IGNORECASE,
 )
 CONFIG_TARGET_URL = re.compile(
@@ -61,6 +61,7 @@ CONFIG_TEST_DIR = re.compile(r"""\btestDir\s*:\s*(['"])(?:\./)?([^'"\\]+)\1""")
 CONFIG_SPEC_DIR = re.compile(
     r"""\bspecPattern\s*:\s*(['"])(?:\./)?([A-Za-z0-9_./-]+?)/\*"""
 )
+PROJECT_NAME_RE = re.compile(r"""\bname\s*:\s*(['"])([^'"\\]+)\1""")
 TRY_OPEN = re.compile(r"\btry\s*\{")
 CATCH_OPEN = re.compile(r"\s*catch\b")
 FINALLY_OPEN = re.compile(r"\s*finally\s*\{")
@@ -69,45 +70,58 @@ DESCRIBE_CALL = re.compile(
     r"\b(?:[A-Za-z_$]\w*\s*\.\s*)?(?:describe|context)(?:\s*\.\s*(?:only|skip|serial|parallel|configure))*\s*\("
 )
 AFTER_HOOK = re.compile(
-    r"(?:(?<!\.)\b(?:afterEach|afterAll|after)|\b[A-Za-z_$]\w*\s*\.\s*(?:afterEach|afterAll))\s*\("
+    r"(?:(?<!\.)\b(?:afterEach|afterAll|after)|\b([A-Za-z_$]\w*)\s*\.\s*(?:afterEach|afterAll))\s*\("
+)
+BARE_HOOK_CB = re.compile(
+    r"^\s*(?:[A-Za-z_$]\w*\s*\.\s*)*(?:afterEach|afterAll|after)\s*\(\s*([A-Za-z_$]\w*(?:\.[A-Za-z_$]\w*)*)\s*\)\s*$"
 )
 E2E_SPEC_EXT = re.compile(r"\.(?:e2e|cy)\.[^/]+$", re.IGNORECASE)
 UI_ACTION = re.compile(
     r"\.(?:fill|type|click|dblclick|tap|press|selectOption|select_option|"
     r"check|uncheck|submit|setValue|set_value|clear|send_keys)\s*\("
 )
+UI_SELECT_ACTION = re.compile(r"\.(?:selectOption|select_option)\s*\(")
+UI_ROLE_SELECT_LABEL = re.compile(
+    r"['\"](?:[^'\"\n]*[\s_-])?roles?['\"]", re.IGNORECASE
+)
 UI_SUBMIT_ACTION = re.compile(r"\.(?:click|dblclick|tap|press|submit)\s*\(")
+UI_CANCEL_LABEL = re.compile(
+    r"['\"][^'\"\n]*(?:cancel|close|dismiss|back|abort|discard|clear)[^'\"\n]*['\"]",
+    re.IGNORECASE,
+)
 UI_PASSWORD_INPUT = re.compile(
     r"['\"][^'\"\n]*(?:new[\s_-]+password|confirm[\s_-]+password)[^'\"\n]*['\"]",
     re.IGNORECASE,
 )
 NEXT_TEST_START = re.compile(
-    r"(?:^|\n)\s*(?:(?:[A-Za-z_$]\w*\s*\.\s*)?(?:test|it)\s*\(|(?:async\s+)?def\s+test_)"
+    r"(?:^|\n)\s*(?:(?:[A-Za-z_$]\w*\s*\.\s*)?(?:test|it)|[A-Za-z_$]\w*Test)\s*(?:\.\s*(?:only|skip|fixme|slow|fail)\s*)*\(|(?:^|\n)\s*(?:async\s+)?def\s+test_"
 )
+TEST_PARAM_NAMES = re.compile(r"\{\s*([^}\n]{1,120})\}")
 SQL_START = re.compile(r"^(?:UPDATE|DELETE)\s", re.IGNORECASE)
 VAR_UI_ACTION = re.compile(r"\b([A-Za-z_$]\w*)\s*" + UI_ACTION.pattern)
 LOCATOR_ASSIGN = re.compile(
-    r"(?:\b(?:const|let|var)\s+|^\s*)([A-Za-z_$]\w*)\s*=", re.MULTILINE
+    r"(?:\b(?:const|let|var)\s+|^\s*)([A-Za-z_$]\w*)(?:\s*:\s*[^=\n]+)?\s*=",
+    re.MULTILINE,
 )
 BLOCK_BEFORE_BRACE = re.compile(r"(?:=>|\)|\b(?:try|catch|finally|else|do))\s*\{\s*$")
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
         r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\b"
-        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\bpassword\s*[:=]"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\bpassword(?:\s*[:=]|\s*[,}])"
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\bpassword\s*[:=]"
         r"|\b(?:post|put|patch)\s*\(\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
-        r"|\.update\s*\(\s*\{[^}]{0,200}\bpassword(?:_hash)?\s*:"
+        r"|\.update\s*\(\s*\{[^}]{0,200}\bpassword(?:_hash)?(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\bpassword\b",
         re.IGNORECASE,
     ),
     "role": re.compile(
         r"\b(?:update|change|set|assign|revoke|grant|promote|demote)(?:_?(?:user|staff|member))?_?(?:roles?|permissions?|labels|membership)\b"
-        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\broles?\s*[:=]"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\broles?(?:\s*[:=]|\s*[,}])"
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\broles?\s*[:=]"
         r"|\b(?:post|put|patch|delete)\s*\(\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]\s*,\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
-        r"|\.update\s*\(\s*\{[^}]{0,200}\broles?\s*:"
+        r"|\.update\s*\(\s*\{[^}]{0,200}\broles?(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\broles?\s*=",
         re.IGNORECASE,
     ),
@@ -138,19 +152,20 @@ UI_MUTATION_LABELS: dict[str, re.Pattern[str]] = {
     ),
 }
 GENERIC_ACCOUNT_RESTORE = re.compile(
-    r"\b(?:restore|reset|revert)(?:_?(?:account|user|staff|member|auth|credentials?|state))\b",
+    r"\b(?:restore|reset|revert)(?:_?(?:account|user|staff|member|auth|credentials?|state))\s*\(",
     re.IGNORECASE,
 )
 ACCOUNT_RESTORES: dict[str, re.Pattern[str]] = {
     "password": re.compile(
-        r"\b(?:restore|reset|revert)(?:_?(?:user|staff))?_?password\b", re.IGNORECASE
+        r"\b(?:restore|reset|revert)(?:_?(?:user|staff))?_?password\s*\(",
+        re.IGNORECASE,
     ),
     "role": re.compile(
-        r"\b(?:restore|reset|revert)(?:_?(?:user|staff))?_?(?:roles?|permissions?|labels|membership)\b",
+        r"\b(?:restore|reset|revert)(?:_?(?:user|staff))?_?(?:roles?|permissions?|labels|membership)\s*\(",
         re.IGNORECASE,
     ),
     "session": re.compile(
-        r"\b(?:restore|reset|recreate|create|refresh)_?sessions?\b"
+        r"\b(?:restore|reset|recreate|create|refresh)_?sessions?\s*\("
         r"|\b(?:sign_?in|log_?in|authenticate|reauthenticate)\w*\s*\(",
         re.IGNORECASE,
     ),
@@ -170,20 +185,51 @@ def _dirs_in_snippet(base: str, code: str) -> set[str]:
     return dirs
 
 
-def config_test_dirs(name: str, text: str) -> set[str]:
+def config_test_dirs(
+    name: str, text: str, project_names: set[str] | None = None
+) -> set[str]:
+    code = strip_comments(name, text)
     base = PurePosixPath(name).parent.as_posix()
-    dirs = _dirs_in_snippet(base, strip_comments(name, text))
-    if dirs:
-        return dirs
-    return {base} if base and base != "." else set()
+    fallback = {base} if base and base != "." else set()
+    if project_names:
+        root_code, projects = _split_projects(name, text, code)
+        root_dirs = _dirs_in_snippet(base, root_code)
+        selected_dirs: set[str] = set()
+        for proj in projects:
+            pmatch = PROJECT_NAME_RE.search(proj)
+            if pmatch and pmatch[2] in project_names:
+                selected_dirs |= _dirs_in_snippet(base, proj) or root_dirs or fallback
+        if selected_dirs:
+            return selected_dirs
+    dirs = _dirs_in_snippet(base, code)
+    return dirs or fallback
 
 
-def config_is_hosted(name: str, code: str) -> bool:
-    return bool(
-        (name and HOSTED_TARGET_WORD.search(name))
-        or CONFIG_TARGET_URL.search(code)
-        or HOSTED_CONFIG_ENV.search(code)
-    )
+def config_is_hosted(
+    name: str, code: str, project_names: set[str] | None = None
+) -> bool:
+    if project_names and name:
+        root_code, projects = _split_projects(name, code, code)
+        if projects:
+            root_hosted = bool(
+                CONFIG_TARGET_URL.search(root_code)
+                or HOSTED_CONFIG_ENV.search(root_code)
+            )
+            matched_any = False
+            for proj in projects:
+                pmatch = PROJECT_NAME_RE.search(proj)
+                if not pmatch or pmatch[2] not in project_names:
+                    continue
+                matched_any = True
+                proj_hosted = bool(
+                    CONFIG_TARGET_URL.search(proj) or HOSTED_CONFIG_ENV.search(proj)
+                )
+                proj_local = bool(CONFIG_LOCAL_URL.search(proj)) and not proj_hosted
+                if proj_hosted or (root_hosted and not proj_local):
+                    return True
+            if matched_any:
+                return False
+    return bool(CONFIG_TARGET_URL.search(code) or HOSTED_CONFIG_ENV.search(code))
 
 
 def _next_project_object(
@@ -228,21 +274,30 @@ def _split_projects(name: str, text: str, code: str) -> tuple[str, list[str]]:
     return root_code, projects
 
 
-def _config_scope_entry(name: str, text: str) -> tuple[bool, set[str], set[str]]:
+def _config_scope_entry(
+    name: str, text: str
+) -> tuple[bool, set[str], set[str], set[str]]:
     code = strip_comments(name, text)
     base = PurePosixPath(name).parent.as_posix()
     fallback = {base} if base and base != "." else set()
     root_code, projects = _split_projects(name, text, code)
-    root_hosted = config_is_hosted(name, root_code)
+    root_hosted = config_is_hosted("", root_code)
     root_dirs = _dirs_in_snippet(base, root_code)
     if not projects:
         dirs = root_dirs or fallback
-        return (root_hosted and not dirs), (dirs if root_hosted else set()), dirs
+        return (
+            root_hosted and not dirs,
+            dirs if root_hosted else set(),
+            set(),
+            dirs,
+        )
     configured = set(root_dirs)
-    hosted = set(root_dirs) if root_hosted else set()
+    hosted: set[str] = set()
+    local_overrides: set[str] = set()
     hosted_all = False
     for proj in projects:
-        eff = _dirs_in_snippet(base, proj) or root_dirs or fallback
+        proj_dirs = _dirs_in_snippet(base, proj)
+        eff = proj_dirs or root_dirs or fallback
         configured |= eff
         proj_has_hosted = config_is_hosted("", proj)
         proj_local_override = (
@@ -251,20 +306,26 @@ def _config_scope_entry(name: str, text: str) -> tuple[bool, set[str], set[str]]
         if proj_has_hosted or (root_hosted and not proj_local_override):
             hosted |= eff
             hosted_all = hosted_all or not eff
-    return hosted_all, hosted, configured
+        elif proj_local_override and proj_dirs:
+            local_overrides |= proj_dirs
+    return hosted_all, hosted, local_overrides, configured
 
 
-def hosted_config_scope(texts: dict[str, str]) -> tuple[bool, set[str], set[str]]:
+def hosted_config_scope(
+    texts: dict[str, str],
+) -> tuple[bool, set[str], set[str], set[str]]:
     hosted_all = False
     hosted_dirs: set[str] = set()
+    local_overrides: set[str] = set()
     configured_dirs: set[str] = set()
     for name, text in texts.items():
         if not name.startswith(UNOWNED) and is_e2e_config(PurePosixPath(name)):
-            flag, h_dirs, c_dirs = _config_scope_entry(name, text)
+            flag, h_dirs, l_dirs, c_dirs = _config_scope_entry(name, text)
             hosted_all = hosted_all or flag
             hosted_dirs |= h_dirs
+            local_overrides |= l_dirs
             configured_dirs |= c_dirs
-    return hosted_all, hosted_dirs, configured_dirs
+    return hosted_all, hosted_dirs, local_overrides, configured_dirs
 
 
 def _path_in_dirs(name: str, dirs: set[str]) -> bool:
@@ -358,15 +419,32 @@ def _try_finally_at(flat: str, try_brace: int) -> tuple[Span, Span] | None:
     return (try_brace, fin.start()), (fin_brace, fin_end + 1)
 
 
+def _hook_restore_text(raw: str) -> str:
+    if bare := BARE_HOOK_CB.match(raw):
+        return f"{bare[1]}()"
+    return raw
+
+
+def _receiver_test_spans(flat: str, receiver: str, scope: Span) -> list[Span]:
+    pat = re.compile(
+        rf"\b{re.escape(receiver)}(?:\s*\.\s*(?:only|skip|fixme|slow|fail))*\s*\("
+    )
+    spans: list[Span] = []
+    for match in pat.finditer(flat, scope[0], scope[1]):
+        if (end := _closing_delim(flat, match.end() - 1, "(", ")")) is not None:
+            spans.append((match.start(), end + 1))
+    return spans
+
+
 def _after_hook_pair(
     flat: str, match: re.Match[str], describes: list[Span], length: int
-) -> tuple[Span, Span] | None:
+) -> tuple[Span, Span, str | None] | None:
     end = _closing_delim(flat, match.end() - 1, "(", ")")
     if end is None:
         return None
     enclosing = [d for d in describes if d[0] < match.start() < d[1]]
     scope = max(enclosing, key=lambda d: d[0]) if enclosing else (0, length)
-    return scope, (match.start(), end + 1)
+    return scope, (match.start(), end + 1), match[1]
 
 
 def _js_always_pairs(name: str, text: str, code: str) -> list[AlwaysPair]:
@@ -386,9 +464,15 @@ def _js_always_pairs(name: str, text: str, code: str) -> list[AlwaysPair]:
             scope, restore = found
             pairs.append(AlwaysPair(scope, (restore,), code[restore[0] : restore[1]]))
     for match in AFTER_HOOK.finditer(flat):
-        if (found := _after_hook_pair(flat, match, describes, len(text))) is not None:
-            scope, restore = found
-            pairs.append(AlwaysPair(scope, (restore,), code[restore[0] : restore[1]]))
+        if (found := _after_hook_pair(flat, match, describes, len(text))) is None:
+            continue
+        scope, restore, receiver = found
+        rtext = _hook_restore_text(code[restore[0] : restore[1]])
+        if receiver and receiver != "test":
+            for test_span in _receiver_test_spans(flat, receiver, scope):
+                pairs.append(AlwaysPair(test_span, (restore,), rtext))
+            continue
+        pairs.append(AlwaysPair(scope, (restore,), rtext))
     return pairs
 
 
@@ -491,7 +575,11 @@ def _blank_string_literals(code: str, suffix: str) -> str:
 def _has_submit_in_test_tail(code: str, pos: int) -> bool:
     nxt = NEXT_TEST_START.search(code, pos)
     end = min(len(code), pos + 600, nxt.start() if nxt else len(code))
-    return bool(UI_SUBMIT_ACTION.search(code[pos:end]))
+    for match in UI_SUBMIT_ACTION.finditer(code, pos, end):
+        stmt = _statement_around(code, match.start(), match.end())
+        if not UI_CANCEL_LABEL.search(stmt):
+            return True
+    return False
 
 
 def _password_input_only_without_submit(
@@ -499,9 +587,23 @@ def _password_input_only_without_submit(
 ) -> bool:
     if kind != "password" or not UI_PASSWORD_INPUT.fullmatch(label_text):
         return False
-    if UI_SUBMIT_ACTION.search(stmt):
+    if UI_SUBMIT_ACTION.search(stmt) and not UI_CANCEL_LABEL.search(stmt):
         return False
     return not _has_submit_in_test_tail(code, action_pos)
+
+
+def _test_boundaries(code: str) -> list[tuple[int, frozenset[str]]]:
+    bounds: list[tuple[int, frozenset[str]]] = []
+    for match in NEXT_TEST_START.finditer(code):
+        header = code[match.start() : min(len(code), match.end() + 180)]
+        names: set[str] = set()
+        if pmatch := TEST_PARAM_NAMES.search(header):
+            for part in pmatch[1].split(","):
+                tok = part.split(":")[-1].split("=")[0].strip()
+                if tok.isidentifier():
+                    names.add(tok)
+        bounds.append((match.start(), frozenset(names)))
+    return bounds
 
 
 def _locator_var_bindings(
@@ -511,6 +613,8 @@ def _locator_var_bindings(
     for match in LOCATOR_ASSIGN.finditer(code):
         stmt = code[match.start() : _stmt_right(code, match.end())]
         label = UI_MUTATION_LABELS[kind].search(stmt)
+        if label is None and kind == "role":
+            label = UI_ROLE_SELECT_LABEL.search(stmt)
         bindings.setdefault(match[1], []).append(
             (match.start(), label[0] if label else None)
         )
@@ -518,14 +622,43 @@ def _locator_var_bindings(
 
 
 def _nearest_locator_label(
-    decls: list[tuple[int, str | None]], action_pos: int
+    var_name: str,
+    decls: list[tuple[int, str | None]],
+    action_pos: int,
+    test_bounds: list[tuple[int, frozenset[str]]],
 ) -> str | None:
+    first_test = test_bounds[0][0] if test_bounds else 0
+    cur_start = 0
+    cur_params: frozenset[str] = frozenset()
+    for t_start, t_params in test_bounds:
+        if t_start > action_pos:
+            break
+        cur_start = t_start
+        cur_params = t_params
     label: str | None = None
     for decl_pos, decl_label in decls:
         if decl_pos >= action_pos:
             break
+        if test_bounds and first_test <= decl_pos < cur_start:
+            continue
+        if decl_pos < cur_start and var_name in cur_params:
+            continue
         label = decl_label
     return label
+
+
+def _add_ui_label_positions(code: str, kind: str, positions: set[int]) -> None:
+    for match in UI_MUTATION_LABELS[kind].finditer(code):
+        stmt = _statement_around(code, match.start(), match.end())
+        if UI_ACTION.search(stmt) and not _password_input_only_without_submit(
+            code, kind, match[0], stmt, match.end()
+        ):
+            positions.add(match.start())
+    if kind == "role":
+        for match in UI_ROLE_SELECT_LABEL.finditer(code):
+            stmt = _statement_around(code, match.start(), match.end())
+            if UI_SELECT_ACTION.search(stmt):
+                positions.add(match.start())
 
 
 def _kind_mutation_positions(
@@ -540,22 +673,28 @@ def _kind_mutation_positions(
         ):
             continue
         positions.add(match.start())
-    labels = list(UI_MUTATION_LABELS[kind].finditer(code))
-    if not labels:
+    has_label = bool(UI_MUTATION_LABELS[kind].search(code)) or (
+        kind == "role" and bool(UI_ROLE_SELECT_LABEL.search(code))
+    )
+    if not has_label:
         return sorted(positions)
-    for match in labels:
-        stmt = _statement_around(code, match.start(), match.end())
-        if UI_ACTION.search(stmt) and not _password_input_only_without_submit(
-            code, kind, match[0], stmt, match.end()
-        ):
-            positions.add(match.start())
+    _add_ui_label_positions(code, kind, positions)
     bindings = _locator_var_bindings(code, kind)
+    test_bounds = _test_boundaries(code)
     for act in VAR_UI_ACTION.finditer(code):
         decls = bindings.get(act[1])
         if not decls:
             continue
-        label_text = _nearest_locator_label(decls, act.start())
-        if label_text and not _password_input_only_without_submit(
+        label_text = _nearest_locator_label(act[1], decls, act.start(), test_bounds)
+        if not label_text:
+            continue
+        if (
+            kind == "role"
+            and not UI_MUTATION_LABELS["role"].fullmatch(label_text)
+            and not UI_SELECT_ACTION.search(act[0])
+        ):
+            continue
+        if not _password_input_only_without_submit(
             code, kind, label_text, act[0], act.end()
         ):
             positions.add(act.start())
@@ -672,6 +811,74 @@ def _maybe_spec_path(name: str) -> bool:
     return bool(E2E_SPEC_EXT.search(path.name) or SPEC_NAME.search(path.name))
 
 
+def _conftest_covers_spec(conftest_path: str, spec_path: str) -> bool:
+    parent = PurePosixPath(conftest_path).parent.as_posix()
+    return parent == "." or spec_path.startswith(f"{parent}/")
+
+
+def _hosted_py_spec_mutations(
+    texts: dict[str, str],
+    *,
+    hosted_all: bool,
+    hosted_dirs: set[str],
+    local_overrides: set[str],
+    configured_dirs: set[str],
+) -> tuple[set[str], dict[str, set[str]]]:
+    hosted_py_files: set[str] = set()
+    mutated: dict[str, set[str]] = {}
+    for name, text in texts.items():
+        path = PurePosixPath(name)
+        if path.suffix.lower() != ".py" or path.name.lower() == "conftest.py":
+            continue
+        if not _maybe_spec_path(name):
+            continue
+        code = strip_comments(name, text)
+        if not _is_e2e_spec(name, text, code, configured_dirs):
+            continue
+        if _path_in_dirs(name, local_overrides) and not _spec_has_hosted_target(code):
+            continue
+        is_hosted = (
+            hosted_all
+            or _path_in_dirs(name, hosted_dirs)
+            or _spec_has_hosted_target(code)
+        )
+        if not is_hosted:
+            continue
+        hosted_py_files.add(name)
+        string_spans = _string_literal_spans(code, ".py")
+        kinds: set[str] = set()
+        for kind in ACCOUNT_MUTATIONS:
+            if _kind_mutation_positions(code, kind, string_spans):
+                kinds.add(kind)
+        if kinds:
+            mutated[name] = kinds
+    return hosted_py_files, mutated
+
+
+def _conftest_exempt_for_kind(
+    name: str,
+    code: str,
+    kind: str,
+    raw_spans: tuple[Span, ...],
+    py_mutated: dict[str, set[str]],
+) -> tuple[Span, ...]:
+    if not raw_spans:
+        return ()
+    if any(
+        kind in kinds and _conftest_covers_spec(name, spec)
+        for spec, kinds in py_mutated.items()
+    ):
+        return raw_spans
+    allowed: list[Span] = []
+    for span in raw_spans:
+        chunk = _blank_string_literals(code[span[0] : span[1]], ".py")
+        if GENERIC_ACCOUNT_RESTORE.search(chunk) or ACCOUNT_RESTORES[kind].search(
+            chunk
+        ):
+            allowed.append(span)
+    return tuple(allowed)
+
+
 def _spec_hits(
     name: str,
     text: str,
@@ -679,19 +886,32 @@ def _spec_hits(
     *,
     hosted_all: bool,
     hosted_dirs: set[str],
+    local_overrides: set[str],
     configured_dirs: set[str],
+    hosted_py_files: set[str],
+    py_mutated: dict[str, set[str]],
 ) -> list[str]:
     if not _maybe_spec_path(name):
         return []
+    path = PurePosixPath(name)
+    is_conftest = path.name.lower() == "conftest.py"
     code = strip_comments(name, text)
-    if not _is_e2e_spec(name, text, code, configured_dirs):
-        return []
-    is_hosted = (
-        hosted_all or _path_in_dirs(name, hosted_dirs) or _spec_has_hosted_target(code)
-    )
+    if is_conftest:
+        if not any(_conftest_covers_spec(name, spec) for spec in hosted_py_files):
+            return []
+        is_hosted = True
+    else:
+        if not _is_e2e_spec(name, text, code, configured_dirs):
+            return []
+        if _path_in_dirs(name, local_overrides) and not _spec_has_hosted_target(code):
+            return []
+        is_hosted = (
+            hosted_all
+            or _path_in_dirs(name, hosted_dirs)
+            or _spec_has_hosted_target(code)
+        )
     if not is_hosted:
         return []
-    path = PurePosixPath(name)
     suffix = path.suffix.lower()
     string_spans = _string_literal_spans(code, suffix)
     if not any(
@@ -703,9 +923,14 @@ def _spec_hits(
         if suffix == ".py"
         else _js_always_pairs(name, text, code)
     )
-    exempt = py_yield_teardown_spans(text) if path.name.lower() == "conftest.py" else ()
+    raw_exempt = py_yield_teardown_spans(text) if is_conftest else ()
     hits: list[str] = []
     for kind in ACCOUNT_MUTATIONS:
+        exempt = (
+            _conftest_exempt_for_kind(name, code, kind, raw_exempt, py_mutated)
+            if is_conftest
+            else ()
+        )
         hits.extend(
             _uncovered_kind_hits(name, code, kind, suffix, string_spans, pairs, exempt)
         )
@@ -719,9 +944,19 @@ def hosted_spec_hits(
     hosted_dirs: set[str],
 ) -> list[str]:
     """Fail when a hosted E2E spec mutates a password, role or session without an always-run restore."""
-    cfg_all, cfg_hosted_dirs, configured_dirs = hosted_config_scope(texts)
+    cfg_all, cfg_hosted_dirs, cfg_local_overrides, configured_dirs = (
+        hosted_config_scope(texts)
+    )
     all_hosted = hosted_all or cfg_all
     dirs = hosted_dirs | cfg_hosted_dirs
+    local_overrides = cfg_local_overrides - hosted_dirs
+    hosted_py_files, py_mutated = _hosted_py_spec_mutations(
+        texts,
+        hosted_all=all_hosted,
+        hosted_dirs=dirs,
+        local_overrides=local_overrides,
+        configured_dirs=configured_dirs,
+    )
     hits: list[str] = []
     for name, text in sorted(texts.items()):
         hits.extend(
@@ -731,7 +966,10 @@ def hosted_spec_hits(
                 texts,
                 hosted_all=all_hosted,
                 hosted_dirs=dirs,
+                local_overrides=local_overrides,
                 configured_dirs=configured_dirs,
+                hosted_py_files=hosted_py_files,
+                py_mutated=py_mutated,
             )
         )
     return hits
