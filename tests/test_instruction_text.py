@@ -442,3 +442,46 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
         )
         == []
     )
+
+
+def test_long_reference_ratchet_catches_symlinked_skill_md_and_parses_install_record_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LEAN-RULE-FILES: a project skill whose SKILL.md is a symlink is still checked and whole_kinds parses the install record at most once."""
+    import doc_checks
+
+    new_prose = "rule " * 130
+    root = instruction_repo(
+        tmp_path,
+        "# Rules\n",
+        {
+            ".hooks/hard-eng-source.json": '{"skills": ["installed"]}\n',
+            ".agents/skills/shared/SKILL.md": (
+                "---\nname: shared\ndescription: Shared skill.\n---\n\nSee [guide](references/guide.md).\n"
+            ),
+            ".agents/skills/shared/references/guide.md": "# Guide\n\nShort.\n",
+            ".claude/skills/shared/references/guide.md": "# Guide\n\nShort.\n",
+        },
+    )
+    (root / ".claude/skills/shared/SKILL.md").symlink_to(
+        "../../../.agents/skills/shared/SKILL.md"
+    )
+    commit(root, "symlinked skill")
+    base = git(root, "rev-parse", "HEAD")
+
+    (root / ".claude/skills/shared/references/guide.md").write_text(
+        f"# Guide\n\n{new_prose}\n"
+    )
+    parses = 0
+    real_installed = doc_checks.installed_skills
+
+    def count_installed(texts: dict[str, str]) -> set[str]:
+        nonlocal parses
+        parses += 1
+        return real_installed(texts)
+
+    monkeypatch.setattr(doc_checks, "installed_skills", count_installed)
+    with pytest.raises(ValueError) as refused:
+        validate_rules(root, base, full=True)
+    assert ".claude/skills/shared/references/guide.md:3:" in str(refused.value)
+    assert parses == 1, parses
