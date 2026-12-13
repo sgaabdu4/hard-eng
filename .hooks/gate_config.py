@@ -22,6 +22,7 @@ from project_files import (
     GIT_LISTING,
     KEPT,
     NIGHTLY_CONFIGS,
+    NIGHTLY_UNCONFIGURED,
     SOURCE_FILE,
     biome_formatters,
     group_locks,
@@ -942,9 +943,12 @@ def load_groups(
         load_checked_policy(root, config, workflow_checked)
     elif (records := KEPT.get("records")) is not None:
         records[("policy", str(root))] = None
-    NIGHTLY_CONFIGS[root] = None
     if "nightly_e2e" in config:
         register_nightly(root, cast(dict[str, object], config)["nightly_e2e"])
+    else:
+        NIGHTLY_UNCONFIGURED[0] = root
+        if NIGHTLY_CONFIGS:
+            NIGHTLY_CONFIGS[root] = None
     raw = project_names(root, listed_names(root))
     listed, names = regular_files(root, unofficial_names(root, raw))
     LISTED[root] = frozenset(raw), generated_sources(root, names)

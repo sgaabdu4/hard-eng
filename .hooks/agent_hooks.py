@@ -19,7 +19,6 @@ from project_files import (
     NIGHTLY_CONFIGS,
     PROBLEMS_HEADER,
     keeping,
-    nightly_config_for,
     problem_note,
 )
 
@@ -462,12 +461,10 @@ def dirty_files(
 
 
 def _nightly_status(root: Path) -> str:
+    from project_files import nightly_config_for
+
     try:
-        cfg = (
-            NIGHTLY_CONFIGS[root]
-            if root in NIGHTLY_CONFIGS
-            else nightly_config_for(root)
-        )
+        cfg = nightly_config_for(root)
     except (OSError, ValueError, TypeError) as error:
         return f"\nNightly E2E: invalid config ({error})."
     if cfg is None:
@@ -485,7 +482,7 @@ def gate_status(root: Path) -> str:
     try:
         load_groups(root, starting=True)
         status = "Gates: ok."
-        if root in NIGHTLY_CONFIGS and NIGHTLY_CONFIGS[root] is not None:
+        if NIGHTLY_CONFIGS:
             status += _nightly_status(root)
     except ModuleNotFoundError as error:
         if error.name != "yaml":

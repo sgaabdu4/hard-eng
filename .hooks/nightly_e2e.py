@@ -294,9 +294,16 @@ def validate_nightly_config(raw: object) -> NightlyConfig | None:
 
 def sync_nightly(root: Path, raw: object | None) -> NightlyConfig | None:
     """Validate and sync `root` in `project_files.NIGHTLY_CONFIGS`."""
-    from project_files import NIGHTLY_CONFIGS
+    from project_files import NIGHTLY_CONFIGS, NIGHTLY_UNCONFIGURED
 
     cfg = None if raw is None else validate_nightly_config(raw)
+    if cfg is None:
+        NIGHTLY_UNCONFIGURED[0] = root
+        if NIGHTLY_CONFIGS:
+            NIGHTLY_CONFIGS[root] = None
+        return None
+    if NIGHTLY_UNCONFIGURED[0] == root:
+        NIGHTLY_UNCONFIGURED[0] = None
     NIGHTLY_CONFIGS[root] = cfg
     return cfg
 
@@ -334,8 +341,12 @@ def scrub_url(url: str) -> str:
     u = urlparse.urlsplit(s)
     if not u.scheme or not u.hostname:
         return _scrub_plain(urlparse.unquote(s))
-    host = u.hostname.lower()
-    netloc = f"{host}:{u.port}" if u.port is not None else host
+    host = f"[{u.hostname.lower()}]" if ":" in u.hostname else u.hostname.lower()
+    try:
+        port = u.port
+    except ValueError:
+        return _scrub_plain(urlparse.unquote(s))
+    netloc = f"{host}:{port}" if port is not None else host
     pairs: list[tuple[str, str]] = []
     for k, v in urlparse.parse_qsl(u.query, keep_blank_values=True):
         hide = (
@@ -371,7 +382,7 @@ def normalize_route(route: str) -> str:
 
 def normalize_kind(kind: str) -> str:
     return (
-        KIND_SEP_RE.sub("-", _scrub_plain(kind.strip().lower())).strip("-") or "unknown"
+        KIND_SEP_RE.sub("-", _scrub_plain(kind.strip()).lower()).strip("-") or "unknown"
     )
 
 
@@ -897,18 +908,11 @@ def _require_config(root: Path) -> NightlyConfig:
     return cfg
 
 
-def _run_live_cors_probes(
-    base_url: str, specs: Sequence[CorsProbeSpec]
-) -> ConfirmResult:
-    pairs = [
-        (s, h)
-        for s in specs
-        if (h := probe_cors_error_endpoint(base_url, s)) is not None
-    ]
-    spec_by_id = {id(h): s for s, h in pairs}
+def _run_live_cors_probes(base: str, specs: Sequence[CorsProbeSpec]) -> ConfirmResult:
+    pairs = [(s, h) for s in specs if (h := probe_cors_error_endpoint(base, s))]
+    by_id = {id(h): s for s, h in pairs}
     return confirm_findings(
-        [h for _, h in pairs],
-        lambda item: probe_cors_error_endpoint(base_url, spec_by_id[id(item)]),
+        [h for _, h in pairs], lambda it: probe_cors_error_endpoint(base, by_id[id(it)])
     )
 
 
@@ -931,14 +935,11 @@ def _cmd_cors_check(root: Path, args: Namespace) -> int:
     if args.out is not None:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
+        to_d = _finding_to_dict
         report = {
-            "findings": [_finding_to_dict(f, confirmed=True) for f in res.confirmed],
-            "infra_failures": [
-                _finding_to_dict(f, confirmed=True) for f in res.infra_failures
-            ],
-            "transient_blips": [
-                _finding_to_dict(f, confirmed=False) for f in res.transient_blips
-            ],
+            "findings": [to_d(f, confirmed=True) for f in res.confirmed],
+            "infra_failures": [to_d(f, confirmed=True) for f in res.infra_failures],
+            "transient_blips": [to_d(f, confirmed=False) for f in res.transient_blips],
         }
         out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     failures = [*res.confirmed, *res.infra_failures]
