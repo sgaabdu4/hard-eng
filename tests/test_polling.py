@@ -101,6 +101,23 @@ def test_the_subagent_rule_asks_for_a_background_run_and_its_notice() -> None:
         assert "no notice" in clauses[n], clauses[n]
 
 
+def test_subagent_rule_forbids_asking_for_secrets() -> None:
+    """#1135 item 18: subagents/workers never ask for secrets directly and report missing key files to the coordinator in one short bullet."""
+    text = (SOURCE / ".claude/rules/subagents.md").read_text()
+    bullets = [line for line in text.splitlines() if line.startswith("- ")]
+    found = [
+        line
+        for line in bullets
+        if "secret" in line.lower() and "coordinator" in line.lower()
+    ]
+    assert len(found) == 1
+    lowered = found[0].lower()
+    assert "never ask" in lowered
+    assert "key file" in lowered
+    assert len(bullets) <= 5
+    assert len(text.encode()) <= 960
+
+
 @pytest.mark.parametrize(
     "command",
     [
