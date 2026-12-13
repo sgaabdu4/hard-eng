@@ -1,5 +1,6 @@
 """`project_compare.py` compares two Hard Eng revisions on sealed copies with tree-hash caching and resume."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -14,7 +15,8 @@ from conftest import SOURCE, commit, git, init
 
 import project_compare
 
-FAKE_UPDATE = """import json
+FAKE_UPDATE = """import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -68,7 +70,8 @@ def install_revision(root: Path, source: Path, old: Path, revision: str) -> str:
     return f"Updated Hard Eng to {{revision}}"
 """
 
-FAKE_CHECK = """import json
+FAKE_CHECK = """import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -119,6 +122,7 @@ def main() -> int:
             "cwd": str(root),
             "tmpdir": os.environ.get("TMPDIR", ""),
             "tools_dir": os.environ.get("HARD_ENG_TOOLS_DIR", ""),
+            "mise_data": os.environ.get("MISE_DATA_DIR", ""),
             "uv_env": os.environ.get("UV_PROJECT_ENVIRONMENT"),
             "git_ssh": os.environ.get("GIT_SSH_COMMAND"),
             "git_proto": os.environ.get("GIT_ALLOW_PROTOCOL"),
@@ -255,11 +259,15 @@ def cli_args(base: str, head: str, projects: Path, out: Path) -> list[str]:
     ]
 
 
-def single_setup(tmp_path: Path) -> tuple[Path, str, str, Path, Path, str]:
+def single_setup(tmp_path: Path) -> tuple[Path, Path, str, str, Path, Path, str]:
     source, prev, base, head = make_he_repo(tmp_path)
     proj, sha = make_project(tmp_path, "proj-a", prev)
     projects = write_list(tmp_path / "projects.tsv", [(proj, "develop")])
-    return source, base, head, projects, tmp_path / "out", sha
+    return source, proj, base, head, projects, tmp_path / "out", sha
+
+
+def project_key(repo: Path, branch: str = "develop") -> str:
+    return hashlib.sha256(f"{repo.resolve()}\t{branch}".encode()).hexdigest()[:12]
 
 
 def tree_of(repo: Path, ref: str) -> str:
@@ -267,9 +275,19 @@ def tree_of(repo: Path, ref: str) -> str:
 
 
 def result_path(
-    out: Path, tag: str, base_tree: str, head_tree: str, project_head: str
+    out: Path,
+    repo: Path,
+    base_tree: str,
+    head_tree: str,
+    project_head: str,
+    branch: str = "develop",
 ) -> Path:
-    return out / "results" / tag / f"{base_tree}-{head_tree}-{project_head}.json"
+    return (
+        out
+        / "results"
+        / project_key(repo, branch)
+        / f"{base_tree}-{head_tree}-{project_head}.json"
+    )
 
 
 def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
@@ -296,6 +314,7 @@ def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
     )
     base_a = commit(proj_a, "add project submodule")
     git(proj_a, "update-ref", "refs/remotes/origin/develop", base_a)
+    git(proj_a, "submodule", "deinit", "-f", "libs/mod")
     git(proj_a, "switch", "-q", "feature/wip")
     proj_b, base_b = make_project(tmp_path, "proj-b", prev, with_origin_ref=False)
     proj_clone = tmp_path / "proj-b-fork"
@@ -311,10 +330,20 @@ def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
     out = tmp_path / "out"
     assert project_compare.main(cli_args(base, head, projects, out), source=source) == 0
     bt, ht = tree_of(source, base), tree_of(source, head)
-    res_a = result_path(out, "p1", bt, ht, base_a)
-    res_b = result_path(out, "p2", bt, ht, base_b)
-    res_c = result_path(out, "p3", bt, ht, base_b)
+    res_a = result_path(out, proj_a, bt, ht, base_a)
+    res_b = result_path(out, proj_b, bt, ht, base_b)
+    res_c = result_path(out, proj_clone, bt, ht, base_b)
     assert res_a.is_file() and res_b.is_file() and res_c.is_file()
+    reordered = write_list(
+        tmp_path / "reordered.tsv",
+        [(proj_clone, "develop"), (proj_b, "develop"), ("proj-a", "develop")],
+    )
+    assert (
+        project_compare.main(cli_args(base, head, reordered, out), source=source) == 0
+    )
+    done_reordered = json.loads((out / "done.json").read_text())
+    assert done_reordered["rows"][0]["result"] == str(res_c.relative_to(out))
+    assert done_reordered["rows"][1]["result"] == str(res_b.relative_to(out))
     data_a = json.loads(res_a.read_text())
     assert data_a["project_head"] == base_a
     assert data_a["base_tree"] == bt and data_a["head_tree"] == ht
@@ -381,7 +410,7 @@ def test_a_tree_is_built_once_per_tree_hash(
         == 0
     )
     assert spy.call_count == 3
-    saved = json.loads(result_path(out, "p1", bt, ht, sha_a).read_text())
+    saved = json.loads(result_path(out, proj_a, bt, ht, sha_a).read_text())
     assert saved["head"] == head_same_tree
     assert head1 != head_with_sub
 
@@ -457,8 +486,10 @@ def test_missing_revisions_stop_on_cli_refs_and_mark_project_not_run(
         == 0
     )
     bt, ht = tree_of(source, base), tree_of(source, head)
-    miss_res = json.loads(result_path(out_proj, "p1", bt, ht, sha_missing).read_text())
-    ok_res = json.loads(result_path(out_proj, "p2", bt, ht, sha_ok).read_text())
+    miss_res = json.loads(
+        result_path(out_proj, proj_missing, bt, ht, sha_missing).read_text()
+    )
+    ok_res = json.loads(result_path(out_proj, proj_ok, bt, ht, sha_ok).read_text())
     assert miss_res["row"] == "not run"
     assert missing_installed in miss_res["sides"]["base"]["error"]
     assert ok_res["row"] == "same"
@@ -633,7 +664,7 @@ def test_each_project_lands_in_one_row_of_the_fixed_table(
     )
     saved = json.loads(
         result_path(
-            out, "p1", tree_of(repo, base), tree_of(repo, head), sha
+            out, proj, tree_of(repo, base), tree_of(repo, head), sha
         ).read_text()
     )
     assert saved["row"] == expected_row
@@ -657,8 +688,8 @@ def test_a_second_run_starts_at_the_first_missing_result(
     assert project_compare.main(args, source=source) == 0
     assert len(check_log.read_text().splitlines()) == 6
     check_log.write_text("")
-    result_path(out, "p2", bt, ht, sha2).write_text('{"complete": false')
-    result_path(out, "p3", bt, ht, sha3).unlink()
+    result_path(out, p2, bt, ht, sha2).write_text('{"complete": false')
+    result_path(out, p3, bt, ht, sha3).unlink()
     assert project_compare.main(args, source=source) == 0
     resumed = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert [entry["base_arg"] for entry in resumed] == [sha2, sha2, sha3, sha3]
@@ -669,7 +700,7 @@ def test_a_second_run_starts_at_the_first_missing_result(
     assert project_compare.main(args, source=source) == 0
     moved = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert [entry["base_arg"] for entry in moved] == [new_sha1, new_sha1]
-    assert result_path(out, "p1", bt, ht, new_sha1).is_file()
+    assert result_path(out, p1, bt, ht, new_sha1).is_file()
     assert sha1 != new_sha1
 
 
@@ -728,11 +759,12 @@ def test_the_done_record_is_written_last_with_each_row_count(
 def test_temp_writes_rename_into_place_with_no_lock_or_queue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source, base, head, projects, out, sha = single_setup(tmp_path)
+    source, proj, base, head, projects, out, sha = single_setup(tmp_path)
     bt, ht = tree_of(source, base), tree_of(source, head)
+    res_dir = out / "results" / project_key(proj)
     (out / "trees" / f".tmp-{bt[:8]}-dead").mkdir(parents=True)
-    (out / "results" / "p1").mkdir(parents=True)
-    (out / "results" / "p1" / f".tmp-{bt[:8]}-dead.json").write_text("partial")
+    res_dir.mkdir(parents=True)
+    (res_dir / f".tmp-{bt[:8]}-dead.json").write_text("partial")
     replaced: list[tuple[Path, Path]] = []
     real_replace = os.replace
 
@@ -744,7 +776,7 @@ def test_temp_writes_rename_into_place_with_no_lock_or_queue(
 
     monkeypatch.setattr(os, "replace", record_replace)
     assert project_compare.main(cli_args(base, head, projects, out), source=source) == 0
-    res = result_path(out, "p1", bt, ht, sha)
+    res = result_path(out, proj, bt, ht, sha)
     assert (out / "trees" / bt / ".git").exists()
     assert res.is_file() and (out / "done.json").is_file()
     assert any(src.name.startswith(".tmp-") and dst == res for src, dst in replaced)
@@ -802,15 +834,19 @@ def test_a_list_or_output_inside_the_checkout_is_refused(
 def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source, base, head, projects, out, _ = single_setup(tmp_path)
+    source, _, base, head, projects, out, _ = single_setup(tmp_path)
     check_log = tmp_path / "sealed.jsonl"
     monkeypatch.setenv("FAKE_CHECK_LOG", str(check_log))
     monkeypatch.setenv("GH_TOKEN", "sealed-test-token")
     monkeypatch.setenv("GITHUB_TOKEN", "sealed-test-token")
     monkeypatch.setenv("NO_PROXY", "github.com")
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / "caller-venv"))
-    warmed_tools = str(tmp_path / "warmed-tools")
-    monkeypatch.setenv("HARD_ENG_TOOLS_DIR", warmed_tools)
+    monkeypatch.delenv("HARD_ENG_TOOLS_DIR", raising=False)
+    monkeypatch.delenv("MISE_DATA_DIR", raising=False)
+    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    host_tmp = tmp_path / "host-tmp"
+    host_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(host_tmp))
     assert project_compare.main(cli_args(base, head, projects, out), source=source) == 0
     records = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert len(records) == 2
@@ -818,11 +854,13 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     assert head_rec["prev_removed"] is True
     assert base_rec["cwd"] != head_rec["cwd"]
     assert base_rec["tmpdir"] != head_rec["tmpdir"]
+    expected_shared = str(host_tmp / "hard-eng-tools" / "shared")
     for record in records:
         assert record["remotes"] == ""
         assert record["gh_token"] is None and record["github_token"] is None
         assert record["no_proxy"] is None and record["uv_env"] is None
-        assert record["tools_dir"] == warmed_tools
+        assert record["tools_dir"] == expected_shared
+        assert record["mise_data"] == str(Path(expected_shared) / "mise/data")
         assert record["git_ssh"] == "false"
         assert record["git_proto"] == "file" and record["git_prompt"] == "0"
         assert all(
