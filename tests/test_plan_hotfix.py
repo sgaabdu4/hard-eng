@@ -264,5 +264,7 @@ def test_a_hotfix_file_with_a_non_ascii_name_counts_under_a_stack(
     write(repository, named, "".join(f"x = {n}\n" for n in range(260)))
     commit(repository, "hotfix")
     stack_a_feature(repository)
-    with pytest.raises(ValueError, match="Hotfix — the change has 260 changed lines"):
+    with pytest.raises(
+        ValueError, match="Hotfix — the change has 259 changed lines in 1 files"
+    ):
         hotfix_problem(repository, base)
