@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, keep
+from project_files import GIT_LISTING, json_record, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -569,27 +569,37 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
     )
 
 
+def _has_shipping_policy(root: Path) -> bool:
+    def read() -> bool:
+        record = json_record(root / "hard-eng.gates.json")
+        return isinstance(record.get("shipping"), dict) if record else False
+
+    return keep("records", ("has_shipping", str(root)), read)
+
+
 def _validate_shipping(
     root: Path, path: Path, status: str, *, edited: bool = True
 ) -> None:
     if status not in {"Ready", "Complete"}:
         return
     content = path.read_text()
-    has_field = bool(DELIVERY_TARGET_FIELD.search(content))
-    if not has_field:
-        config = root / "hard-eng.gates.json"
+    if not DELIVERY_TARGET_FIELD.search(content):
         if (
             status != "Complete"
             or not edited
-            or not config.is_file()
-            or '"shipping"' not in config.read_text()
+            or not _has_shipping_policy(root)
             or not touched_since_update(path)
         ):
             return
+        from ship_scope import missing_target_problem
+
+        if problem := missing_target_problem(root):
+            raise ValueError(problem)
+        return
     from ship_scope import plan_target_problem
 
     verification = plan_sections(content)["Verification"]
-    if problem := plan_target_problem(root, verification, required=has_field):
+    if problem := plan_target_problem(root, verification):
         raise ValueError(problem)
 
 

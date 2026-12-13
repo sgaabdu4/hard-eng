@@ -200,20 +200,17 @@ def target_problem(target: str, delivery: list[Delivery]) -> str | None:
     return None
 
 
-def plan_target_problem(
-    root: Path, verification: str, *, required: bool = True
-) -> str | None:
+def missing_target_problem(root: Path) -> str | None:
+    """A Complete plan in a repo with a valid shipping policy needs a Delivery target line."""
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return None
+    return None if policy is None else ONE_TARGET
+
+
+def plan_target_problem(root: Path, verification: str) -> str | None:
     """Why the delivery target in a plan's Verification does not fit the shipping policy."""
-    if not required:
-        try:
-            policy = load_policy(root, required=False)
-        except ShippingError:
-            return None
-        if policy is None:
-            return None
-        if (target := _verification_target(verification)) is None:
-            return ONE_TARGET
-        return target_problem(target, policy["delivery"])
     if (target := _verification_target(verification)) is None:
         return ONE_TARGET
     policy = load_policy(root)

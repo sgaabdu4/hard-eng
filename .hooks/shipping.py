@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from agent_hooks import reject_attribution
 from gate_config import JsonValue
-from project_files import parse_project_text, read_project_file
+from project_files import kept_text, parse_project_text
 
 REPOSITORY_NAME_PART = re.compile(r"[A-Za-z0-9_.-]+")
 Delivery = TypedDict("Delivery", {"name": str, "command": list[str]})
@@ -379,7 +379,7 @@ def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
             raise ShippingError("hard-eng.gates.json is required for shipping")
         return None
     try:
-        payload = read_project_file(path, root)
+        payload = parse_project_text(kept_text(path), "hard-eng.gates.json")
     except (OSError, ValueError) as error:
         raise ShippingError(str(error)) from error
     return _policy_block(payload, required)
