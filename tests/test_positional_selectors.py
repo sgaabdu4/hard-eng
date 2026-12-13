@@ -87,6 +87,10 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '    driver.find_element(By.CLASS_NAME, "Button_root__a1b2c")\n'
         '    driver.find_element(By.CLASS_NAME, "_card_9f8e7_14")\n'
         "    page.locator(r\"[data-selector='Bob\\'s li:nth-child(2)']\").click()\n"
+        "    page.locator(\n"
+        '        "tr:nth-child("\n'
+        '        "2)"\n'
+        "    ).click()\n"
         '    page.locator("tr", has_text="li:nth-child(2)").click()\n'
     )
     py_found = _hits("tests/test_checkout.py", fixture_py)
@@ -97,6 +101,8 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "tests/test_checkout.py:5",
         "tests/test_checkout.py:6",
         "tests/test_checkout.py:7",
+        "tests/test_checkout.py:10",
+        "tests/test_checkout.py:11",
     ]
 
     dart_web = (
@@ -122,6 +128,17 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     assert [
         hit.split(" ")[0] for hit in _hits("test/specs/orders.spec.ts", wdio_spec)
     ] == ["test/specs/orders.spec.ts:3", "test/specs/orders.spec.ts:4"]
+
+    cypress_global = (
+        'describe("orders", () => {\n'
+        '  it("finds row", () => {\n'
+        '    cy.get("table").contains("tr:nth-child(2)", "Paid");\n'
+        "  });\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0] for hit in _hits("tests/orders.cy.ts", cypress_global)
+    ] == ["tests/orders.cy.ts:3"]
 
     cheerio_unit = (
         'import { load } from "cheerio";\n'
@@ -168,6 +185,10 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         "    page.locator(\"xpath=//section[@data-testid='orders']\").click()\n"
         '    driver.find_element(By.XPATH, "//tr[2]")\n'
         '    table.find_element(By.XPATH, ".//tr[2]")\n'
+        "    page.locator(\n"
+        '        "xpath=//tr["\n'
+        '        "2]"\n'
+        "    ).click()\n"
         '    driver.find_element(By.LINK_TEXT, "li:nth-child(2)")\n'
         '    # page.locator("//div[1]")\n'
     )
@@ -181,6 +202,8 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         "tests/e2e/test_orders.py:10",
         "tests/e2e/test_orders.py:16",
         "tests/e2e/test_orders.py:17",
+        "tests/e2e/test_orders.py:19",
+        "tests/e2e/test_orders.py:20",
     ]
     assert all("indexed XPath" in hit for hit in found)
 
