@@ -564,6 +564,8 @@ def test_an_untracked_kept_copy_of_the_owner_stops_the_update_that_would_replace
 def test_an_update_that_chains_a_tracked_worktree_hook_stays_update_only(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from test_scaffold_replay import release_now
+
     project = tracked_hooks_project(release, monkeypatch)
     owner_post_checkout(project)
     base = git(project, "rev-parse", "HEAD")
@@ -577,6 +579,7 @@ def test_an_update_that_chains_a_tracked_worktree_hook_stays_update_only(
 
 
 OLD_L, NEW_L = hook_chain.OLD_WORKTREE_LAUNCHER, hook_chain.WORKTREE_LAUNCHER
+OTHER, FIXTURE = "other-hooks/post-checkout", "tests/fixtures/post-checkout"
 VALID_CASES = {
     "githooks-old-launcher": (".githooks", OLD_L),
     "githooks-chained": (".githooks", OWNER_MARKER),
@@ -586,15 +589,9 @@ VALID_CASES = {
 TAMPER_CASES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "untracked-dir": ({"fake/other.txt": "note\n"}, {"fake/post-checkout": NEW_L}),
     "unrelated-file": ({}, {"fake/other.txt": "extra\n"}),
-    "multiple-dirs": (
-        {LAUNCHER: OLD_L, "other-hooks/post-checkout": OLD_L},
-        {"other-hooks/post-checkout": NEW_L},
-    ),
+    "multiple-dirs": ({LAUNCHER: OLD_L, OTHER: OLD_L}, {OTHER: NEW_L}),
     "tampered": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L + "# tampered\n"}),
-    "fixture-hook": (
-        {"tests/fixtures/post-checkout": OLD_L},
-        {"tests/fixtures/post-checkout": NEW_L},
-    ),
+    "fixture-hook": ({FIXTURE: OLD_L}, {FIXTURE: NEW_L}),
     "crlf": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L.replace("\n", "\r\n")}),
 }
 
@@ -630,14 +627,12 @@ def test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_upd
 ) -> None:
     hooks, initial = VALID_CASES[kind]
     hook = f"{hooks}/post-checkout"
-    project, ci, base, names = clone_ci_update(
-        release, monkeypatch, hooks, {hook: initial}
-    )
+    one = {hook: initial}
+    project, ci, base, names = clone_ci_update(release, monkeypatch, hooks, one)
     assert hook in names and debt.sole_update(project, base)
     debt.require_shrink(project, base, full=False)
-    assert subprocess.run(
-        ["git", "config", "core.hooksPath"], cwd=ci, check=False
-    ).returncode
+    cfg = ["git", "config", "core.hooksPath"]
+    assert subprocess.run(cfg, cwd=ci, check=False).returncode
     assert hooks != ".husky" or not (ci / ".husky/_").exists()
     found = update.update_since(ci, base)
     assert found is not None
@@ -649,10 +644,9 @@ def test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_upd
         debt.require_shrink(ci, base, full=False)
         debt.require_shrink(ci, base, full=True)
     git(ci, "config", "core.hooksPath", str(ci.parent / "runner-hooks"))
+    want = ".husky/_" if hooks == ".husky" else hooks
     assert debt.sole_update(ci, base)
-    assert hook_chain.tracked_hooks_path(ci, base, names | {"other/pre-push"}) == (
-        ".husky/_" if hooks == ".husky" else hooks
-    )
+    assert hook_chain.tracked_hooks_path(ci, base, names | {"a/pre-push"}) == want
     if hooks != ".husky":
         (ci / hook).chmod(0o644)
         assert not debt.sole_update(ci, base)

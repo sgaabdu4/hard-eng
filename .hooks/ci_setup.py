@@ -708,7 +708,7 @@ def setup_written(
     root: Path, base: str, names: set[str], sources: tuple[Path, Path]
 ) -> set[str]:
     """The changed paths the release's setup writes exactly when it updates the base tree."""
-    from hook_chain import tracked_hooks_path
+    from hook_chain import matches_planned, tracked_hooks_path
     from project_files import keep
 
     hooks = tracked_hooks_path(root, base, names)
@@ -717,12 +717,7 @@ def setup_written(
     return {
         name
         for name in names
-        if name in planned
-        and (
-            not (root / name).exists()
-            if planned[name] is None
-            else (root / name).is_file() and planned[name] == (root / name).read_text()
-        )
+        if name in planned and matches_planned(root / name, planned[name])
     }
 
 
