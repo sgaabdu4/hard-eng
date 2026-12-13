@@ -14,7 +14,9 @@ BLANK_ENTRY = (
 )
 SERVER_OUTLET = re.compile(r"\s*(?:ssr-outlet|app-html)\s*")
 FLUTTER_LOADER = re.compile(r"(?:^|/)flutter(?:_bootstrap)?\.js(?:$|\?)")
-UNSHOWN = frozenset({"head", "title", "script", "style", "template", "noscript"})
+UNSHOWN = frozenset(
+    {"head", "title", "script", "style", "template", "noscript", "canvas"}
+)
 DRAWN = frozenset(
     {
         "img",
