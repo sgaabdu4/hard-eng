@@ -423,6 +423,7 @@ def gitlab_checks(
     runs = [_pipeline_state(pipeline) for pipeline in pipelines] if push_only else []
     waiting: PendingCheck | None = None
     failed: FailedCheck | None = None
+    running: PendingCheck | None = None
     for name, candidates in by_name.items():
         job: dict[str, JsonValue] = newest_run(candidates) if candidates else {}
         stopped = push_only and job.get("status") == "canceled"
@@ -436,8 +437,9 @@ def gitlab_checks(
         except FailedCheck as error:
             failed = failed or error
             continue
+        running = running or pending
         waiting = waiting or pending
-    raise_first(failed, waiting)
+    raise_first(failed, waiting, running)
 
 
 def _stage_gitlab_checks(
