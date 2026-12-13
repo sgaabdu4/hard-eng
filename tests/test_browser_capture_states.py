@@ -1,0 +1,105 @@
+"""`browser capture --states` takes each listed state after its steps, `--again` retakes one from its record, and capture exits 1 on findings."""
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from test_browser import page, session
+
+OPENS_LATE_TEXT = (
+    "<button id=show style='width:60px;height:44px;font-size:16px' "
+    "onclick=\"document.body.insertAdjacentHTML('beforeend',"
+    "'<p id=late style=font-size:10px>Opened</p>')\">Show</button>"
+)
+STEPS = [["click", "#show"], ["wait", "#late"]]
+
+
+def capture(browser: ModuleType, root: Path, *arguments: str) -> int:
+    return int(
+        browser.browser_command(
+            root, ["capture", *arguments, "--session", session(), "--ring", "#late"]
+        )
+    )
+
+
+def test_a_states_file_captures_a_dialog_after_its_click_and_again_retakes_it(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    page(tmp_path, "state.html", OPENS_LATE_TEXT)
+    states = tmp_path / "states.json"
+    url = f"{site}/state.html"
+    states.write_text(json.dumps([{"name": "opened", "url": url, "steps": STEPS}]))
+    folder = tmp_path / ".hard-eng/browser"
+
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    record = json.loads((folder / "opened-390.json").read_text())
+    assert "text-size" in [item["rule"] for item in record["findings"]]
+    assert record["replay"] == {"url": url, "steps": STEPS}
+    assert record["steps"] == ["click"]
+    summary = [
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if line.startswith("browser: opened ")
+    ]
+    assert len(summary) == 1
+    assert "text-size" in summary[0]
+
+    for image in folder.glob("opened-*.png"):
+        image.unlink()
+    assert capture(browser, tmp_path, "--again", str(folder / "opened-768.json")) == 1
+    assert sorted(image.name for image in folder.glob("opened-*.png")) == [
+        "opened-1280.png",
+        "opened-390.png",
+        "opened-768.png",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("entry", "reason"),
+    [
+        ({"name": "form", "steps": [["fill", "#q", "typed"]]}, "click or wait"),
+        ({"name": "../up", "steps": []}, "name"),
+        ({"name": "long", "steps": [["wait", "100"]] * 9}, "at most 8 steps"),
+    ],
+)
+def test_a_states_file_takes_only_click_and_wait_steps(
+    tmp_path: Path,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    entry: dict[str, object],
+    reason: str,
+) -> None:
+    states = tmp_path / "states.json"
+    states.write_text(json.dumps([{"url": "http://127.0.0.1:9/", **entry}]))
+
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    assert reason in capsys.readouterr().err
+
+
+def test_again_refuses_a_record_with_no_replay(
+    tmp_path: Path, browser: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = tmp_path / "measured-390.json"
+    record.write_text(json.dumps({"image": "measured-390.png", "steps": ["click"]}))
+
+    assert capture(browser, tmp_path, "--again", str(record)) == 1
+    assert "no replay" in capsys.readouterr().err
+
+
+def test_each_tool_step_runs_in_its_own_process_group(
+    tmp_path: Path, browser: ModuleType
+) -> None:
+    seen = tmp_path / "group.txt"
+    tool = tmp_path / "agent-browser"
+    tool.write_text(f'#!/bin/sh\necho "$$ $(ps -o pgid= -p $$)" > {seen}\n')
+    tool.chmod(0o755)
+    folder = browser.output_folder(tmp_path)
+    browser.limit_sessions(str(tool), folder, "s")
+
+    browser.require(browser.run_tool(str(tool), folder, "s", "open", "x"))
+    process, group = seen.read_text().split()
+    assert process == group
