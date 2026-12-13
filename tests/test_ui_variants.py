@@ -262,16 +262,11 @@ BEHIND = (
     "</section></main>"
 )
 ENTRY = (
-    "<style>dialog,[role=dialog]{{animation:fade .2s ease-out}}@keyframes fade{{from{{opacity:0}}}}"
-    "@media (prefers-reduced-motion: reduce){{dialog,[role=dialog]{{animation:none}}}}</style>"
+    "<style>dialog,[role=dialog]{animation:fade .2s ease-out}@keyframes fade{from{opacity:0}}"
+    "@media (prefers-reduced-motion: reduce){dialog,[role=dialog]{animation:none}}</style>"
 )
-SHEET = (
-    ENTRY + f"<div role=dialog aria-modal=true style='{SHEET_STYLE}'>{{inner}}</div>"
-)
-MODAL = (
-    ENTRY
-    + "<dialog id=d>{inner}</dialog><script>document.getElementById('d').showModal()</script>"
-)
+SHEET = f"<div role=dialog aria-modal=true style='{SHEET_STYLE}'>{{inner}}</div>"
+MODAL = "<dialog id=d>{inner}</dialog><script>document.getElementById('d').showModal()</script>"
 BOXLESS = (
     "<div role=dialog aria-modal=true style='position:relative'>"
     f"<div style='{SHEET_STYLE}'>{{inner}}</div></div>"
@@ -307,7 +302,7 @@ def test_an_open_details_and_a_control_only_screen_readers_reach_are_still_measu
 def test_only_the_open_modal_is_measured(
     tmp_path: Path, site: str, browser: ModuleType, modal: str
 ) -> None:
-    limit_page(tmp_path, BEHIND + modal.format(inner=SHORT_BUTTON))
+    limit_page(tmp_path, ENTRY + BEHIND + modal.format(inner=SHORT_BUTTON))
     found = capture(browser, tmp_path, site, "limit")
     for width in WIDTHS:
         assert found[width] == Counter({"tap-size": 1}), (width, found[width])
@@ -318,7 +313,10 @@ def test_with_two_modals_only_the_last_one_in_the_page_is_measured(
 ) -> None:
     limit_page(
         tmp_path,
-        BEHIND + SHEET.format(inner=SHORT_BUTTON) + SHEET.format(inner=GOOD_BUTTON),
+        ENTRY
+        + BEHIND
+        + SHEET.format(inner=SHORT_BUTTON)
+        + SHEET.format(inner=GOOD_BUTTON),
     )
     found = capture(browser, tmp_path, site, "limit")
     for width in WIDTHS:
@@ -332,7 +330,8 @@ def test_faint_text_and_an_unlabelled_field_behind_a_modal_give_no_finding(
     field = "<input style='height:44px;width:200px;font-size:16px'>"
     limit_page(
         tmp_path,
-        f"<main><h1>Page</h1>{faint}{field}</main>" + SHEET.format(inner=GOOD_BUTTON),
+        f"{ENTRY}<main><h1>Page</h1>{faint}{field}</main>"
+        + SHEET.format(inner=GOOD_BUTTON),
     )
     found = capture(browser, tmp_path, site, "limit")
     for width in WIDTHS:
