@@ -311,7 +311,9 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
 
 def _safe_parents(checkout: Path, target: Path) -> bool:
     return not any(
-        (a := checkout / p).is_symlink() or (a.exists() and not a.is_dir())
+        (a := checkout / p).is_symlink()
+        or (a.exists() and not a.is_dir())
+        or (a / ".git").exists()
         for p in target.relative_to(checkout).parents
         if p != Path(".")
     )
@@ -386,8 +388,8 @@ def prepare_checkout(
     environment: dict[str, str],
     replace_legacy: bool = False,
 ) -> None:
-    link_local_files(root, checkout, replace_legacy=replace_legacy)
     update_submodules(checkout, root, environment)
+    link_local_files(root, checkout, replace_legacy=replace_legacy)
 
 
 def post_checkout(checkout: Path) -> int:
