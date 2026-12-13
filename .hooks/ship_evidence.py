@@ -131,6 +131,7 @@ def attachment_urls(
             "The body needs a `Before:` line and an `After:` line, each followed by its image or video "
             "(a local path in the body file before `--attach`, or an uploaded asset). "
             "An `--attach` with no labelled local reference appends unlabelled images that do not count. "
+            "`look` judges every `After:` image; put an extra picture under an `Evidence:` line, which no pair counts. "
             + upload_hint
             + "(he-ship checks: UI evidence in the PR)"
         )
