@@ -221,16 +221,13 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
     import shards
 
     group = pytest_group(".", [shard_gate(2)])
-    child = pytest_group("tests/child", [shard_gate(None)])
-    every = [group, child]
-    (shard_project / "web/integration").mkdir(parents=True)
-    (shard_project / "web/integration/test_api.py").write_text(
-        "def test_api():\n    assert True\n"
-    )
-    (shard_project / ".ci/tests").mkdir(parents=True)
-    (shard_project / ".ci/tests/test_ci.py").write_text(
-        "def test_ci():\n    assert True\n"
-    )
+    every = [group, pytest_group("tests/child", [shard_gate(None)])]
+    for rel, body in (
+        ("web/integration/test_api.py", "def test_api():\n    assert True\n"),
+        (".ci/tests/test_ci.py", "def test_ci():\n    assert True\n"),
+    ):
+        (shard_project / rel).parent.mkdir(parents=True)
+        (shard_project / rel).write_text(body)
     orig_pyproject = (shard_project / "pyproject.toml").read_text()
     (shard_project / "pyproject.toml").write_text(
         orig_pyproject.replace(
@@ -248,8 +245,7 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
     old_base, old_sizes = shards.collected(
         shard_project, group, group["checks"][0], base_cmd, 300
     )
-    assert "web/integration/test_api.py" in old_sizes
-    assert ".ci/tests/test_ci.py" in old_sizes
+    assert {"web/integration/test_api.py", ".ci/tests/test_ci.py"} <= set(old_sizes)
     assert log_lines(shard_project) == ["collect"]
     old_split = shards.split(
         shards.shard_weights(shard_project, group, old_base, old_sizes), 2
@@ -278,8 +274,17 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
 
     (shard_project / "pyproject.toml").write_text(orig_pyproject)
     chosen_1 = shards.shard_groups(every, "1")[0]
+    assert (
+        shard_discovery.discovered_files(
+            shard_project, group, [*base_cmd, "-p", "no:cacheprovider"]
+        )
+        is not None
+    )
+
+    (shard_project / "yaml_plugin.py").write_text("")
     fallback_cases: list[tuple[list[str], str, str]] = [
         ([*base_cmd, "--doctest-modules"], orig_pyproject, ""),
+        ([*base_cmd, "-p", "yaml_plugin"], orig_pyproject, ""),
         (base_cmd, orig_pyproject + 'norecursedirs = ["extra"]\n', ""),
         (
             base_cmd,
@@ -292,6 +297,7 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
             orig_pyproject,
             "def pytest_collect_file(file_path, parent): return None\n",
         ),
+        (base_cmd, orig_pyproject, 'pytest_plugins = ["yaml_plugin"]\n'),
         ([*base_cmd, "-o", "python_files=test_*.py"], orig_pyproject, ""),
     ]
     orig_conftest = (shard_project / "conftest.py").read_text()
@@ -305,9 +311,9 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
     (shard_project / "pyproject.toml").write_text(orig_pyproject)
     (shard_project / "conftest.py").write_text(orig_conftest)
 
-    nested = shard_project / "packages/api"
-    (nested / "tests").mkdir(parents=True)
-    (nested / "tests/test_nested.py").write_text("def test_nested():\n    assert 1\n")
+    nested_tests = shard_project / "packages/api/tests"
+    nested_tests.mkdir(parents=True)
+    (nested_tests / "test_nested.py").write_text("def test_nested():\n    assert 1\n")
     assert (
         shard_discovery.discovered_files(
             shard_project, pytest_group("packages/api", [shard_gate(2)]), base_cmd

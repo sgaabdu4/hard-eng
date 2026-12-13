@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from types import ModuleType
 
+import debt
 import gate_config
 import process_group
 import pytest
@@ -21,13 +22,21 @@ def _no_requirements(*_arguments: object) -> None:
     return None
 
 
+def _always_true(*_args: object, **_kwargs: object) -> bool:
+    return True
+
+
+def _semgrep_scanner(*_args: object) -> str:
+    return "semgrep"
+
+
 def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#1135 item 1: check --full ignores both passed_branch_point and proven_elsewhere."""
+    """#1135 item 1: check --full ignores passed_branch_point and remote shortcuts while keeping update debt audits."""
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg/source.py").write_text("value = 1\n")
     (tmp_path / "hard-eng.gates.json").write_text(
@@ -49,19 +58,33 @@ def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
     git(tmp_path, "config", "user.email", "fixture@example.invalid")
     head = commit(tmp_path, "clean base")
 
+    import ci_usage
+    import update
+
     def passed_head(_root: Path) -> str:
         return head
 
-    def already_proven(*_args: object, **_kwargs: object) -> bool:
-        return True
-
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(shipping, "passed_branch_point", passed_head)
-    monkeypatch.setattr(runner, "proven_elsewhere", already_proven)
+    monkeypatch.setattr(ci_usage, "reused_check", _always_true)
+    monkeypatch.setattr(update, "check_scaffold_update", _always_true)
     assert runner.check(plan_stage="Complete", full=True) == 0
     out = capsys.readouterr().out
     assert "PASS runs" in out
     assert "ran-pkg" in out
     assert "ready for ship" in out
+
+    monkeypatch.setattr(runner, "judged_update", _always_true)
+    audited: list[str | None] = []
+
+    def fake_adopt(*, judged: str | None = None, **_kwargs: object) -> int:
+        audited.append(judged)
+        raise ValueError("stale recorded finding")
+
+    monkeypatch.setattr(runner, "adopt", fake_adopt)
+    with pytest.raises(ValueError, match="stale recorded finding"):
+        runner.check(base=head, verify_plan=False, full=True)
+    assert audited == [head]
 
 
 def test_zero_gates_prints_zero_gates_ran_and_records_no_pass(
@@ -108,9 +131,12 @@ def test_zero_gates_prints_zero_gates_ran_and_records_no_pass(
 
 
 def test_stopped_note_explains_signal_exit_codes_without_hiding_scanner_judgement(
+    runner: ModuleType,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#1135 item 16 signal part: decode signal exit codes (e.g. 144) without skipping scanner checks when unstopped."""
+    """#1135 item 16 signal part: decode signal exit codes (e.g. 144) and keep both log error and signal note."""
     process_group.STOPPED.clear()
     process_group.STOP_SIGNAL.clear()
 
@@ -138,6 +164,24 @@ def test_stopped_note_explains_signal_exit_codes_without_hiding_scanner_judgemen
     process_group.judge_scanner_log("semgrep", io.StringIO(""), -signal.SIGKILL)
     assert judged == ["semgrep", "semgrep"]
 
+    def missing_summary(_scanner: str | None, _log: object) -> None:
+        raise ValueError("Semgrep printed no scan summary")
+
+    monkeypatch.setattr(reports, "validate_scanner_log", missing_summary)
+    monkeypatch.setattr(runner, "gate_scanner", _semgrep_scanner)
+    scan_gate = gate(
+        "security",
+        "raise SystemExit(144)",
+        role="security",
+        report={"type": "semgrep", "path": "coverage/semgrep.json"},
+    )
+    group = {"path": ".", "checks": [scan_gate]}
+    assert runner.run_gate(group, scan_gate, 30, threading.Lock(), [group]) is True
+    out = capsys.readouterr().out
+    assert "printed no scan summary" in out
+    assert sig16 in out and "signal 16" in out
+    assert "Rerun: python3 .hooks/hard-eng.py check --gate ./security" in out
+
 
 def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     runner: ModuleType,
@@ -145,7 +189,7 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#1135 item 17: check --gate runs only the named gate + prerequisite lockfiles and refuses unknown names."""
+    """#1135 item 17: check --gate selects one gate from validated config, keeps needed lockfiles, never saves incomplete installs, and refuses unknown or ambiguous names."""
     hooks = tmp_path / ".hooks"
     hooks.mkdir()
     for source in hook_files():
@@ -158,6 +202,7 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
         "packages": [],
         "shared": [
             gate("install", "print('ran-install')", role="lockfiles"),
+            gate("gen", "print('ran-gen')", role="generated"),
             gate("lint", "print('ran-lint')", role="lint"),
             gate("types", "print('ran-types')", role="types"),
         ],
@@ -186,50 +231,72 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     assert "ran-install" in cli.stdout
     assert "ran-types" in cli.stdout
     assert "ran-lint" not in cli.stdout
+    assert "ran-gen" not in cli.stdout
     assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
+    assert not process_group.state_path(tmp_path, process_group.INSTALLED_FILE).exists()
 
     config: dict[str, object] = {
         "packages": [
             {
                 "path": ".",
                 "checks": [
-                    gate("install", "print('ran-install')", role="lockfiles"),
-                    gate("lint", "print('ran-lint')", role="lint"),
-                    gate("types", "print('ran-types')", role="types"),
+                    gate("install", "print('ran-root-install')", role="lockfiles"),
+                    gate("lint", "print('ran-root-lint')", role="lint"),
+                    gate("types", "print('ran-root-types')", role="types"),
                 ],
                 "depends_on": [],
             },
             {
                 "path": "pkg",
                 "checks": [
+                    {
+                        "name": "pkg-install",
+                        "role": "lockfiles",
+                        "command": [sys.executable, "-c", "print('ran-pkg-install')"],
+                    },
                     gate("types", "print('ran-pkg-types')", role="types"),
                     gate("lint", "print('ran-pkg-lint')", role="lint"),
                 ],
                 "depends_on": [],
             },
         ],
-        "shared": [],
+        "shared": [
+            {
+                "name": "docs",
+                "command": [sys.executable, "-c", "print('ran-docs')"],
+            }
+        ],
     }
     (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
     monkeypatch.setattr(gate_config, "validate_required_checks", _no_requirements)
 
-    assert runner.check(gates=("pkg/types",), verify_plan=False) == 0
+    assert runner.check(base="HEAD", gate="pkg/types", verify_plan=False) == 0
     out = capsys.readouterr().out
-    assert "ran-install" in out
+    assert "ran-root-install" in out
+    assert "ran-pkg-install" in out
     assert "ran-pkg-types" in out
     assert "ran-pkg-lint" not in out
-    assert "ran-types" not in out
+    assert "ran-root-types" not in out
+
+    assert runner.check(base="HEAD", gate="docs", verify_plan=False) == 0
+    out = capsys.readouterr().out
+    assert "ran-pkg-install" in out
+    assert "ran-docs" in out
+
+    with pytest.raises(ValueError, match="matches multiple gates"):
+        runner.check(base="HEAD", gate="types", verify_plan=False)
 
     with pytest.raises(ValueError, match="Unknown gate: missing-gate"):
-        runner.check(gates=("missing-gate",))
+        runner.check(base="HEAD", gate="missing-gate", verify_plan=False)
 
 
 def test_failed_gate_prints_exact_rerun_command(
     runner: ModuleType,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#1135 item 17: failing gates print the exact check --gate rerun command on both exit and exception."""
+    """#1135 item 17: failing gates print quoted rerun commands on exit, exception, debt failure, and shard/merge scope."""
     failing = gate("types", "raise SystemExit(1)", role="types")
     configure(tmp_path, [failing])
     assert runner.check(base="HEAD") == 1
@@ -238,11 +305,28 @@ def test_failed_gate_prints_exact_rerun_command(
     assert "python3 .hooks/hard-eng.py check --gate ./types --base HEAD" in out
 
     bad = {"name": "broken", "command": ["/nonexistent-hard-eng-tool-xyz"]}
-    group = {"path": "pkg", "checks": [bad]}
-    assert runner.run_gate(group, bad, 30, threading.Lock(), [group]) is True
+    spaced = {"path": "apps/Admin Console", "checks": [bad]}
+    assert runner.run_gate(spaced, bad, 30, threading.Lock(), [spaced]) is True
     out = capsys.readouterr().out
     assert "FAIL broken" in out
-    assert "python3 .hooks/hard-eng.py check --gate pkg/broken" in out
+    assert "python3 .hooks/hard-eng.py check --gate 'apps/Admin Console/broken'" in out
+
+    passing = gate("debt-check", "pass")
+    debt_group = {"path": ".", "checks": [passing]}
+    monkeypatch.setattr(debt, "judge", _always_true)
+    assert (
+        runner.run_gate(debt_group, passing, 30, threading.Lock(), [debt_group]) is True
+    )
+    out = capsys.readouterr().out
+    assert "Rerun: python3 .hooks/hard-eng.py check --gate ./debt-check" in out
+
+    merge_note = process_group.rerun_note(
+        {"path": ".", "checks": []},
+        {"name": "tests", "command": ["pytest"], "part": "merge"},
+        "abc123",
+    )
+    assert "--shard merge --base abc123" in merge_note
+    assert "coverage/shards/" in merge_note
 
 
 def test_ci_failure_prints_repro_command_base_sha_and_rules_matching_local_full(
@@ -251,7 +335,7 @@ def test_ci_failure_prints_repro_command_base_sha_and_rules_matching_local_full(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """#1135 item 22: CI failure prints resolved base SHA, rule set, and exact local --full command that reproduces it."""
+    """#1135 item 22: CI failure prints resolved base SHA, rule set, and exact local --full command on both deferred and raised failures."""
     (tmp_path / "app.py").write_text("x = 1\n")
     configure(tmp_path, [gate("ok", "print('ok')")])
     git(tmp_path, "config", "user.name", "Fixture")
@@ -268,7 +352,20 @@ def test_ci_failure_prints_repro_command_base_sha_and_rules_matching_local_full(
     assert "HE-COMMENT-LINES" in ci_captured.out
     assert f"python3 .hooks/hard-eng.py check --base {base} --full" in ci_captured.out
 
-    monkeypatch.delenv("GITHUB_ACTIONS")
+    def fail_settings(*_args: object) -> None:
+        raise ValueError("HE-NO-SWITCH-OFF: stale .gitleaksignore entry")
+
+    monkeypatch.setattr(runner, "judge_settings", fail_settings)
+    with pytest.raises(ValueError, match="stale .gitleaksignore"):
+        runner.check(base=base, verify_plan=False)
+    raised_out = capsys.readouterr().out
+    assert (
+        f"Hard Eng CI repro: base={base}; rules=full (HE-NO-SWITCH-OFF);" in raised_out
+    )
+    assert f"python3 .hooks/hard-eng.py check --base {base} --full" in raised_out
+
+    monkeypatch.undo()
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     assert runner.check(base=base, full=True, verify_plan=False) == 1
     local_captured = capsys.readouterr()
     assert "Hard Eng CI repro:" not in local_captured.out

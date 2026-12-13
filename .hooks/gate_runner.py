@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Generator, Sequence
+from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
@@ -37,7 +37,7 @@ from dart_boundaries import (
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
-from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
+from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
 from python_setup import (
@@ -62,7 +62,6 @@ FAILED_GATES: list[str] = []
 CONFIGURED: list[Group] = []
 CHANGED_DART: dict[str, list[str]] = {}
 RECORDING = threading.Event()
-TEST_REPORTS = {"python-tests", "lcov-tests", "dart-tests", "xcode-tests"}
 
 
 def validate_typing(
@@ -218,53 +217,6 @@ def prepare_command(
     return command
 
 
-def prepare_reports(
-    group: Group,
-    report: Report,
-    kind: str | None,
-    tests: bool,
-    scanner: str | None,
-    command: list[str],
-    groups: list[Group] | None = None,
-) -> tuple[Path, Path | None, Path, set[Path], list[str]]:
-    coverage_path = None
-    expected_sources = set()
-    supported = TEST_REPORTS if tests else {scanner}
-    names = ("tests", "coverage") if tests else ("path",)
-    if kind not in supported or any(
-        not isinstance(report.get(name), str) or not report[name] for name in names
-    ):
-        raise ValueError("Check must declare complete supported reports")
-    directory = (ROOT / group["path"]).resolve()
-    paths = [(directory / report[name]).resolve() for name in names]
-    if len(set(paths)) != len(paths) or any(
-        not path.is_relative_to(directory) or path == directory for path in paths
-    ):
-        raise ValueError("Reports must be separate package files")
-    report_path = paths[0]
-    if tests:
-        from suite_filters import reject_test_filters
-
-        coverage_path = paths[1]
-        expected_sources = production_files(directory, group, groups=groups)
-        reject_test_filters(command, directory, group["language"])
-    elif scanner == "import-linter" and any(
-        argument.split("=", 1)[0] == "--contract" for argument in command
-    ):
-        raise ValueError("Import Linter must run all configured contracts")
-    if scanner in {"performance-junit", "performance-dart", "performance-xcode"}:
-        from performance_reports import prepare_performance_gate
-        from suite_filters import reject_test_filters
-
-        command = prepare_performance_gate(
-            scanner, command, directory, group.get("language"), reject_test_filters
-        )
-    for path in paths:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.unlink(missing_ok=True)
-    return report_path, coverage_path, directory, expected_sources, command
-
-
 def run_gate(
     group: Group,
     gate: Gate,
@@ -276,7 +228,7 @@ def run_gate(
     """Run a gate under its own limit and record how long a pass took."""
     import gate_memory
     from gate_schedule import STATIC_RUN, gate_memory_bytes
-    from process_group import install_key, note_install
+    from process_group import install_key, note_install, rerun_note
 
     if STATIC_RUN.previewing():
         return run_limited_gate(group, gate, timeout, output_lock, groups, related_base)
@@ -318,8 +270,10 @@ def run_gate(
     note_install(install_key(group), gate.get("role"), failed)
     if failed:
         FAILED_GATES.append(key)
-        if note := lost_scanner_note(OUTPUTS.get(name, "")):
-            with output_lock:
+        note = lost_scanner_note(OUTPUTS.get(name, ""))
+        with output_lock:
+            print(rerun_note(group, gate).lstrip("\n"), flush=True)
+            if note:
                 print(note, flush=True)
     return failed
 
@@ -464,6 +418,7 @@ def run_limited_gate(
     related_base: str | None = None,
 ) -> bool:
     started = time.monotonic()
+    result = None
     print(f"CHECK {group['path']}/{gate['name']}", flush=True)
     try:
         report_path = coverage_path = None
@@ -483,6 +438,7 @@ def run_limited_gate(
         from process_group import (
             gate_status_line,
             judge_scanner_log,
+            prepare_reports,
             remembered_output,
         )
         from reports import (
@@ -499,7 +455,16 @@ def run_limited_gate(
         scanner = gate_scanner(group, gate, kind if kind in SCANNERS else None)
         if tests or scanner:
             report_path, coverage_path, directory, expected_sources, command = (
-                prepare_reports(group, report, kind, tests, scanner, command, groups)
+                prepare_reports(
+                    ROOT,
+                    group,
+                    report,
+                    kind,
+                    tests,
+                    scanner,
+                    command,
+                    partial(production_files, groups=groups),
+                )
             )
         command = leave_out_copies(
             ROOT,
@@ -532,7 +497,6 @@ def run_limited_gate(
         capture = (tests and kind == "dart-tests" and report.get("stdout", True)) or (
             scanner and report.get("stdout") is True
         )
-        result = None
         with tempfile.TemporaryFile(
             mode="w+", encoding="utf-8", errors="replace"
         ) as log:
@@ -608,7 +572,13 @@ def run_limited_gate(
         )
         print(
             gate_error_line(
-                group, gate, text, time.monotonic() - started, timeout, note
+                group,
+                gate,
+                text,
+                time.monotonic() - started,
+                timeout,
+                note,
+                result.returncode if result else None,
             )
         )
         return True
@@ -627,22 +597,26 @@ def check_lock(root: Path) -> Generator[IO[str]]:
 
 
 def proven_elsewhere(
-    base: str | None, quick: bool = False, judge: LanguageFilter | None = NO_LANGUAGES
+    base: str | None,
+    quick: bool = False,
+    judge: LanguageFilter | None = NO_LANGUAGES,
+    full: bool = False,
 ) -> bool:
     """A merged PR or verified upstream release already proved this change; with `judge` None, CI's impact step leaves an update's debt record to a later judge; else the judge takes the gates of those languages."""
     from update import check_scaffold_update
 
     if base is None:
         return False
-    if is_ci_env():
+    if not full and is_ci_env():
         from ci_usage import reused_check
 
         if reused_check(ROOT, base):
             return True
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
     if quick or judge is None or not judged_update(ROOT, base):
-        return proven
-    return not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
+        return False if full else proven
+    ok = not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
+    return False if full else ok
 
 
 @keeping("freshness")
@@ -659,6 +633,13 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     CONFIGURED[:] = config["packages"]
     peaks, observed = gate_memory.scheduling(ROOT, related)
     twin = None if RECORDING.is_set() else partial(same_compiler, ROOT)
+    from process_group import rerun_note
+
+    def note_reused_failure(group: Group, gate: Gate) -> None:
+        FAILED_GATES.append(gate_times.gate_key(group, gate, related))
+        with output_lock:
+            print(rerun_note(group, gate).lstrip("\n"), flush=True)
+
     result = run_checks(
         [(group, gate) for group in groups for gate in group["checks"]],
         lambda group, gate: run_gate(
@@ -668,9 +649,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
         peaks,
         observed,
         twin,
-        lambda group, gate: FAILED_GATES.append(
-            gate_times.gate_key(group, gate, related)
-        ),
+        note_reused_failure,
     )
     gate_memory.report_peaks(ROOT, related)
     return result
@@ -697,7 +676,7 @@ def check(
     shard: str | None = None,
     static: bool = False,
     full: bool = False,
-    gates: Sequence[str] | str = (),
+    gate: str | None = None,
 ) -> int:
     import change_size
     import plans
@@ -711,83 +690,89 @@ def check(
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
-    if shard == "merge":
-        from shards import proven_shard
+    try:
+        if shard == "merge":
+            from shards import proven_shard
 
-        if proven_shard(ROOT):
+            if proven_shard(ROOT):
+                return 0
+        elif not gate and proven_elsewhere(
+            base, quick, languages if judging_job(shard) else None, full
+        ):
+            _mark_shard(shard, True)
             return 0
-    elif (
-        not full
-        and not gates
-        and proven_elsewhere(base, quick, languages if judging_job(shard) else None)
-    ):
-        _mark_shard(shard, True)
-        return 0
-    with check_lock(ROOT) as lock:
-        installed = process_group.read_installed(lock, ROOT)
-        narrowed = (
-            (
-                ci_owned := process_group.leaves_full_check_to_ci(
-                    ROOT, quick, full, shard, gates
+        with check_lock(ROOT) as lock:
+            installed = process_group.read_installed(lock, ROOT)
+            narrowed = (
+                (
+                    ci_owned := process_group.leaves_full_check_to_ci(
+                        ROOT, quick, full, shard, gate
+                    )
+                )
+                or quick
+                or languages != NO_LANGUAGES
+                or not dependents
+                or related_tests
+                or shard is not None
+                or gate is not None
+            )
+            start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
+            every = load_groups(
+                ROOT,
+                None if gate else plans.plan_base(ROOT, base, plan_stage, full),
+                dependents=dependents,
+                workflow_checked=merging_in_workflow(shard),
+            )
+            groups = process_group.select_gate(
+                quick_groups(
+                    ROOT,
+                    language_groups(every, languages),
+                    quick,
+                    installed,
+                    static,
+                    ci_owned,
+                ),
+                gate,
+                shard,
+            )
+            timeout = timeout or gate_budget(ROOT)
+            plan_stage, late = change_size.deferred_stage(
+                ROOT, base, plan_stage, quick, verify_plan
+            )
+            part = shard_scope(shard) == "part"
+            rules: tuple[set[str], list[str]] = (set(), [])
+            if not part:
+                rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
+                changed_file_rules(rules[0], quick, verify_plan)
+            plans.validate_records(ROOT, base)
+            before_gates(groups, quick, base)
+            stop_keeping("listings", "records")
+            if shard != "merge":
+                provision_tools(ROOT, groups, timeout)
+                if not quick and not part:
+                    judge_settings(groups, timeout, config)
+            related = base if related_tests else None
+            started = time.time()
+            failed = (
+                (run_gates(groups, timeout, related) is not False)
+                | refused_at_end([*late, *rules[1]])
+                | judged_late(
+                    partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
                 )
             )
-            or quick
-            or languages != NO_LANGUAGES
-            or not dependents
-            or related_tests
-            or shard is not None
-            or bool(gates)
-        )
-        start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
-        every = load_groups(
-            ROOT,
-            plans.plan_base(ROOT, base, plan_stage, full),
-            dependents=dependents,
-            workflow_checked=merging_in_workflow(shard),
-        )
-        groups = quick_groups(
-            ROOT, language_groups(every, languages), quick, installed, static, ci_owned
-        )
-        groups = process_group.select_gates(groups, gates)
-        if shard:
-            from shards import shard_groups
-
-            groups = shard_groups(groups, shard)
-        timeout = timeout or gate_budget(ROOT)
-        plan_stage, late = change_size.deferred_stage(
-            ROOT, base, plan_stage, quick, verify_plan
-        )
-        part = shard_scope(shard) == "part"
-        rules: tuple[set[str], list[str]] = (set(), [])
-        if not part:
-            rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
-            changed_file_rules(rules[0], quick, verify_plan)
-        plans.validate_records(ROOT, base)
-        before_gates(groups, quick, base)
-        stop_keeping("listings", "records")
-        if shard != "merge":
-            provision_tools(ROOT, groups, timeout)
-            if not quick and not part:
-                judge_settings(groups, timeout, config)
-        related = base if related_tests else None
-        started, failed = time.time(), run_gates(groups, timeout, related) is not False
-        failed |= refused_at_end([*late, *rules[1]]) | judged_late(
-            partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
-        )
-        process_group.save_installed(lock, installed, ROOT)
-        if verify_plan and not late:
-            failed |= change_size.plan_skips(ROOT, base, groups, int(started))
-        failed |= not quick and process_group.ci_duties(ROOT, base)
-        process_group.finish_check(
-            lock,
-            ROOT,
-            base,
-            start,
-            (failed, plan_stage, FAILED_GATES, [*late, *rules[1]]),
-            (quick, static, groups),
-        )
-        _mark_shard(shard, False)
-        return int(failed)
+            failed = process_group.finish_check(
+                lock,
+                ROOT,
+                base,
+                (start, installed, started, verify_plan),
+                (failed, plan_stage, FAILED_GATES, late, rules[1]),
+                (quick, static, shard, gate, groups),
+            )
+            _mark_shard(shard, False)
+            return int(failed)
+    except Exception as error:
+        process_group.ci_repro_note(ROOT, base, True, shard, FAILED_GATES, [str(error)])
+        raise
 
 
 def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
@@ -907,7 +892,7 @@ def check_command(args: "Namespace") -> int:
         shard=args.shard,
         static=args.static,
         full=args.full,
-        gates=tuple(getattr(args, "gate", ())),
+        gate=getattr(args, "gate", None),
     )
 
 

@@ -16,7 +16,7 @@ from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 from project_files import KEPT, clean_tree, is_ci_env
 
 if TYPE_CHECKING:
-    from gate_config import Gate, Group
+    from gate_config import Gate, Group, Report
     from shipping import ShippingPolicy
 
 BROKER = re.compile(
@@ -211,12 +211,20 @@ def _active_base() -> str:
 
 
 def rerun_note(group: "Group", gate: "Gate", base: str = "") -> str:
-    """The exact single-gate rerun command for a failed gate."""
+    """The exact rerun command for a failed gate, preserving shard scope and quoting arguments."""
     import shlex
 
-    target = f"{group['path']}/{gate['name']}"
     resolved = base or _active_base()
     suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
+    part = gate.get("part")
+    if part == "merge":
+        return (
+            f"\nRerun: python3 .hooks/hard-eng.py check --shard merge{suffix}"
+            " (requires downloaded shard artifacts under coverage/shards/)"
+        )
+    if isinstance(part, str) and part.isdecimal():
+        return f"\nRerun: python3 .hooks/hard-eng.py check --shard {part}{suffix}"
+    target = shlex.quote(f"{group['path']}/{gate['name']}")
     return f"\nRerun: python3 .hooks/hard-eng.py check --gate {target}{suffix}"
 
 
@@ -226,7 +234,7 @@ def gate_status_line(
     timing: tuple[float, float],
     run_info: tuple[bool, list[str], Path | None],
 ) -> str:
-    """Format the PASS/FAIL summary line of one completed gate, including signal, parallel, and rerun notes."""
+    """Format the PASS/FAIL summary line of one completed gate, including signal and parallel notes."""
     group, gate = owner
     code, unfixed = outcome
     elapsed, timeout = timing
@@ -234,11 +242,10 @@ def gate_status_line(
     failed = code != 0 and not unfixed
     stop = stopped_note(code)
     hint = stop or parallel_hint(code, tests, command, report_path)
-    rerun = rerun_note(group, gate) if failed else ""
     return (
         f"{'FAIL' if failed else 'PASS'} {gate['name']} "
         f"(exit {code}; elapsed {elapsed:.3f}s; limit {timeout:g}s per command)"
-        f" @ {group['path']}{hint}{rerun}"
+        f" @ {group['path']}{hint}"
     )
 
 
@@ -258,6 +265,57 @@ def remembered_output(
     return text if text.endswith("\n") or not text else f"{text}\n"
 
 
+TEST_REPORTS = {"python-tests", "lcov-tests", "dart-tests", "xcode-tests"}
+
+
+def prepare_reports(
+    root: Path,
+    group: "Group",
+    report: "Report",
+    kind: str | None,
+    tests: bool,
+    scanner: str | None,
+    command: list[str],
+    production: Callable[[Path, "Group"], set[Path]],
+) -> tuple[Path, Path | None, Path, set[Path], list[str]]:
+    coverage_path = None
+    expected_sources: set[Path] = set()
+    supported = TEST_REPORTS if tests else {scanner}
+    names = ("tests", "coverage") if tests else ("path",)
+    if kind not in supported or any(
+        not isinstance(report.get(name), str) or not report[name] for name in names
+    ):
+        raise ValueError("Check must declare complete supported reports")
+    directory = (root / group["path"]).resolve()
+    paths = [(directory / report[name]).resolve() for name in names]
+    if len(set(paths)) != len(paths) or any(
+        not path.is_relative_to(directory) or path == directory for path in paths
+    ):
+        raise ValueError("Reports must be separate package files")
+    report_path = paths[0]
+    if tests:
+        from suite_filters import reject_test_filters
+
+        coverage_path = paths[1]
+        expected_sources = production(directory, group)
+        reject_test_filters(command, directory, group["language"])
+    elif scanner == "import-linter" and any(
+        argument.split("=", 1)[0] == "--contract" for argument in command
+    ):
+        raise ValueError("Import Linter must run all configured contracts")
+    if scanner in {"performance-junit", "performance-dart", "performance-xcode"}:
+        from performance_reports import prepare_performance_gate
+        from suite_filters import reject_test_filters
+
+        command = prepare_performance_gate(
+            scanner, command, directory, group.get("language"), reject_test_filters
+        )
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+    return report_path, coverage_path, directory, expected_sources, command
+
+
 def gate_error_line(
     group: "Group",
     gate: "Gate",
@@ -265,54 +323,83 @@ def gate_error_line(
     elapsed: float,
     timeout: float,
     note: str | None,
+    code: int | None = None,
 ) -> str:
-    """Format the FAIL summary line of a gate that raised an error or timed out, with its rerun command."""
+    """Format the FAIL summary line of a gate that raised an error or timed out, including any signal note."""
     extra = f"\n{note}" if note else ""
+    sig = stopped_note(code) if code is not None else ""
     return (
         f"FAIL {gate['name']}: {text}; "
         f"elapsed {elapsed:.3f}s; limit {timeout:g}s per command @ {group['path']}"
-        f"{extra}{rerun_note(group, gate)}"
+        f"{extra}{sig}"
     )
 
 
-def select_gates(
-    groups: "list[Group]", names: Sequence[str] | str | None
+def select_gate(
+    groups: "list[Group]", name: str | None, shard: str | None = None
 ) -> "list[Group]":
-    """Filter groups to the named gate(s) (`<name>` or `<path>/<name>`) plus prerequisite installs."""
-    requested = (names,) if isinstance(names, str) else tuple(names or ())
-    if not requested:
-        return groups
-    matched_targets: set[str] = set()
-    picked: list[tuple[Group, list[Gate]]] = []
-    for group in groups:
-        hits: list[Gate] = []
-        for gate in group["checks"]:
-            full_name = f"{group['path']}/{gate['name']}"
-            if gate["name"] in requested or full_name in requested:
-                hits.append(gate)
-                matched_targets.update({gate["name"], full_name})
-        picked.append((group, hits))
-    if missing := [name for name in requested if name not in matched_targets]:
+    """Filter groups to one named gate (`<name>` or `<path>/<name>`) plus prerequisite lockfiles, then apply any shard filter."""
+    selected = _pick_named_gate(groups, name) if name else groups
+    if shard:
+        from shards import shard_groups
+
+        return shard_groups(selected, shard)
+    return selected
+
+
+def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
+    matches: list[tuple[int, Group, Gate]] = [
+        (index, group, gate)
+        for index, group in enumerate(groups)
+        for gate in group["checks"]
+        if gate["name"] == name or f"{group['path']}/{gate['name']}" == name
+    ]
+    if not matches:
         available = ", ".join(
             f"{g['path']}/{c['name']}" for g in groups for c in g["checks"]
         )
         raise ValueError(
-            f"Unknown gate: {', '.join(missing)}. Available gates: {available or 'none'}"
+            f"Unknown gate: {name}. Available gates: {available or 'none'}"
         )
-    homes = [PurePosixPath(group["path"]) for group, hits in picked if hits]
+    if len(matches) > 1:
+        names = ", ".join(f"{g['path']}/{c['name']}" for _, g, c in matches)
+        raise ValueError(
+            f"Gate {name} matches multiple gates: {names}; pass `<path>/<name>`."
+        )
+    hit_index, hit_group, hit_gate = matches[0]
+    home = PurePosixPath(hit_group["path"])
+    shared_tool = (
+        Path(hit_gate["command"][0]).name
+        if hit_group.get("language") is None and hit_gate["command"]
+        else ""
+    )
+    if shared_tool in {"sh", "bash"}:
+        shared_tool = ""
     result: list[Group] = []
-    for group, hits in picked:
-        if hits:
+    for index, group in enumerate(groups):
+        if index == hit_index:
             kept = [
                 gate
                 for gate in group["checks"]
-                if gate in hits or gate.get("role") in INSTALL_ROLES
+                if gate is hit_gate or gate.get("role") == "lockfiles"
             ]
             result.append({**group, "checks": kept})
             continue
-        above = any(PurePosixPath(group["path"]) in (h, *h.parents) for h in homes)
-        installs = [g for g in group["checks"] if g.get("role") == "lockfiles"]
-        if above and installs:
+        above = PurePosixPath(group["path"]) in (home, *home.parents)
+        installs = [
+            gate
+            for gate in group["checks"]
+            if gate.get("role") == "lockfiles"
+            and (
+                above
+                or (
+                    shared_tool
+                    and gate["command"]
+                    and Path(gate["command"][0]).name == shared_tool
+                )
+            )
+        ]
+        if installs:
             result.append({**group, "checks": installs})
     return result
 
@@ -321,8 +408,7 @@ def ci_repro_note(
     root: Path,
     base: str | None,
     failed: bool,
-    quick: bool,
-    static: bool,
+    shard: str | None,
     failed_gates: Sequence[str],
     refused: Sequence[str],
 ) -> None:
@@ -337,7 +423,7 @@ def ci_repro_note(
     resolved = ref or "none"
     if ref:
         done = subprocess.run(
-            ["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"],
+            ["git", "rev-parse", "--verify", "-q", ref + "^{commit}"],
             cwd=root,
             capture_output=True,
             text=True,
@@ -345,8 +431,6 @@ def ci_repro_note(
         )
         if done.returncode == 0 and done.stdout.strip():
             resolved = done.stdout.strip()
-    mode = "static" if static else ("quick" if quick else "full")
-    flag = " --static" if static else (" --quick" if quick else " --full")
     base_arg = f" --base {resolved}" if resolved != "none" else ""
     keys = sorted(
         {
@@ -356,10 +440,18 @@ def ci_repro_note(
             if (token := word.strip("()[]{}.,:;"))[:3] == "HE-" and len(token) > 3
         }
     ) + sorted(set(failed_gates))
-    rules = f"{mode} ({', '.join(keys)})" if keys else mode
+    rules = f"full ({', '.join(keys)})" if keys else "full"
+    if shard == "merge":
+        command = (
+            f"python3 .hooks/hard-eng.py check --shard merge{base_arg}"
+            " (requires downloaded shard artifacts under coverage/shards/)"
+        )
+    elif shard and shard.isdecimal():
+        command = f"python3 .hooks/hard-eng.py check --shard {shard}{base_arg}"
+    else:
+        command = f"python3 .hooks/hard-eng.py check{base_arg} --full"
     print(
-        f"Hard Eng CI repro: base={resolved}; rules={rules}; "
-        f"local: python3 .hooks/hard-eng.py check{base_arg}{flag}",
+        f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {command}",
         flush=True,
     )
 
@@ -368,19 +460,27 @@ def finish_check(
     lock: IO[str],
     root: Path,
     base: str | None,
-    start: tuple[str, str, float] | None,
-    outcome: tuple[bool, str | None, list[str], Sequence[str]],
-    scope: tuple[bool, bool, "list[Group]"],
-) -> None:
-    """Emit CI repro details, stage status, and pass record at the end of `check`."""
+    state: tuple[tuple[str, str, float] | None, frozenset[str], float, bool],
+    outcome: tuple[bool, str | None, list[str], Sequence[str], Sequence[str]],
+    scope: tuple[bool, bool, str | None, str | None, "list[Group]"],
+) -> bool:
+    """Finish post-gate bookkeeping, emit CI repro details and stage status, and write any pass record."""
+    import change_size
     import plans
 
-    failed, plan_stage, failed_gates, refused = outcome
-    quick, static, groups = scope
-    ci_repro_note(root, base, failed, quick, static, failed_gates, refused)
+    start, installed, started, verify_plan = state
+    failed, plan_stage, failed_gates, late, rules = outcome
+    quick, static, shard, gate, groups = scope
+    if not gate:
+        save_installed(lock, installed, root)
+    if verify_plan and not late:
+        failed |= change_size.plan_skips(root, base, groups, int(started))
+    failed |= not quick and ci_duties(root, base)
+    ci_repro_note(root, base, failed, shard, failed_gates, [*late, *rules])
     ran = sum(len(group["checks"]) for group in groups)
     plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran)
     record_pass(lock, root, start, failed, groups)
+    return failed
 
 
 def complete_log(log: TextIO) -> bool:
@@ -728,12 +828,12 @@ def leaves_full_check_to_ci(
     quick: bool,
     full: bool,
     shard: str | None,
-    gates: Sequence[str] = (),
+    gate: str | None = None,
 ) -> bool:
     """True for a local whole check when the remote base tip says CI runs the full check; the lookup runs last."""
     from project_files import is_ci_env
 
-    if quick or full or shard or gates or is_ci_env() or os.environ.get("CI"):
+    if quick or full or shard or gate or is_ci_env() or os.environ.get("CI"):
         return False
     from ship_actions import base_leaves_checks_to_ci
     from shipping import ShippingError, load_policy

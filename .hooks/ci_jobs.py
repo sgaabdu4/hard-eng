@@ -147,9 +147,7 @@ def add_scope_options(checks: ArgumentParser) -> None:
     )
     checks.add_argument(
         "--gate",
-        action="append",
-        default=[],
-        help="Run only the named gate (`<name>` or `<path>/<name>`) and its prerequisite installs",
+        help="Run only the named gate (`<name>` or `<path>/<name>`) and its prerequisite lockfiles",
     )
     checks.add_argument(
         "--commit-secrets",

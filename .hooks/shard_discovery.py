@@ -40,6 +40,7 @@ CONFTEST_COLLECT_HOOKS = (
     "pytest_collect_file",
     "pytest_collect_directory",
     "pytest_pycollect_makemodule",
+    "pytest_plugins",
 )
 
 
@@ -174,11 +175,12 @@ def _scan_start(
     *,
     skip_fixtures: bool,
     sizes: dict[str, int],
-    conftests: set[Path],
+    conftests: set[Path] | None,
 ) -> bool:
     if any(start.is_relative_to(child) for child in children):
         return False
-    _record_ancestors(base, start.parent if start.is_file() else start, conftests)
+    if conftests is not None:
+        _record_ancestors(base, start.parent if start.is_file() else start, conftests)
     if start.is_file():
         return _scan_file(
             base, start, patterns, skip_fixtures=skip_fixtures, sizes=sizes
@@ -193,7 +195,7 @@ def _scan_start(
                 dirname, current / dirname, children, skip_fixtures=skip_fixtures
             )
         ]
-        if "conftest.py" in filenames:
+        if conftests is not None and "conftest.py" in filenames:
             conftests.add(current / "conftest.py")
         in_fixtures = "fixtures" in current.relative_to(base).parts
         for filename in sorted(filenames):
@@ -213,14 +215,14 @@ def _scan_start(
 def _scan_testpaths(
     base: Path,
     table: dict[str, object],
+    patterns: list[str],
     children: list[Path],
     *,
     skip_fixtures: bool,
-) -> tuple[dict[str, int], bool, set[Path]]:
+    conftests: set[Path] | None = None,
+) -> tuple[dict[str, int], bool]:
     testpaths = _string_list(table.get("testpaths"), ["."])
-    patterns = _string_list(table.get("python_files"), ["test_*.py", "*_test.py"])
     sizes: dict[str, int] = {}
-    conftests: set[Path] = set()
     ambiguous = False
     for entry in testpaths:
         for start in _testpath_starts(base, entry):
@@ -234,7 +236,7 @@ def _scan_testpaths(
                 conftests=conftests,
             ):
                 ambiguous = True
-    return sizes, ambiguous, conftests
+    return sizes, ambiguous
 
 
 def discover_files(
@@ -242,14 +244,27 @@ def discover_files(
 ) -> tuple[Path, dict[str, int], bool]:
     directory = (root / group["path"]).resolve()
     base, _, table = pytest_config(directory)
+    patterns = _string_list(table.get("python_files"), ["test_*.py", "*_test.py"])
     children = [
         (root / child["path"]).resolve()
         for child in (every or [])
         if (root / child["path"]).resolve() != directory
         and (root / child["path"]).resolve().is_relative_to(directory)
     ]
-    sizes, ambiguous, _ = _scan_testpaths(base, table, children, skip_fixtures=True)
+    sizes, ambiguous = _scan_testpaths(
+        base, table, patterns, children, skip_fixtures=True
+    )
     return base, sizes, ambiguous
+
+
+def _loads_plugin(arguments: list[str], index: int) -> bool:
+    arg = arguments[index]
+    if arg == "-p":
+        value = arguments[index + 1] if index + 1 < len(arguments) else ""
+        return not value.startswith("no:")
+    if arg.startswith("-p") and not arg.startswith("--"):
+        return not arg[2:].startswith("no:")
+    return False
 
 
 def _collection_ignores(directory: Path, arguments: list[str]) -> list[Path] | None:
@@ -258,9 +273,13 @@ def _collection_ignores(directory: Path, arguments: list[str]) -> list[Path] | N
     for index, arg in enumerate(arguments):
         if arg.startswith("--ignore="):
             ignores.append((directory / arg.partition("=")[2]).resolve())
-        elif arg.partition("=")[0] in COLLECTION_FLAGS or (
-            (ov := override_given(arguments, index)) is not None
-            and ov[1].partition("=")[0] in COLLECTION_INI
+        elif (
+            arg.partition("=")[0] in COLLECTION_FLAGS
+            or _loads_plugin(arguments, index)
+            or (
+                (ov := override_given(arguments, index)) is not None
+                and ov[1].partition("=")[0] in COLLECTION_INI
+            )
         ):
             return None
     return ignores
@@ -292,8 +311,9 @@ def discovered_files(
     )
     if ignores is None:
         return None
-    sizes, ambiguous, conftests = _scan_testpaths(
-        base, table, ignores, skip_fixtures=False
+    conftests: set[Path] = set()
+    sizes, ambiguous = _scan_testpaths(
+        base, table, patterns, ignores, skip_fixtures=False, conftests=conftests
     )
     if ambiguous or not sizes or _has_conftest_hook(conftests):
         return None
