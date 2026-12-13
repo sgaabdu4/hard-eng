@@ -572,3 +572,50 @@ def test_snapshot_replaces_legacy_dart_symlink_and_preserves_project_hooks(
     with ship_actions.snapshot(clean, clean_rev, env):
         pass
     assert git_spy.call_count == 2
+
+
+def test_prepare_checkout_initializes_submodule_before_copying_native_config(
+    tmp_path: Path,
+) -> None:
+    sub_origin = tmp_path / "mobile-origin"
+    init(sub_origin)
+    (sub_origin / "README.md").write_text("sub\n")
+    commit(sub_origin, "sub init")
+    root = tmp_path / "project"
+    init(root)
+    _write_tree(
+        root,
+        {
+            ".gitignore": "GoogleService-Info.plist\n",
+            "mobile/ios/Runner/app.txt": "tracked\n",
+        },
+    )
+    base_rev = commit(root, "start")
+    task = tmp_path / "task"
+    git(root, "worktree", "add", "-b", "feature/sub-move", str(task), base_rev)
+    git(task, "rm", "-rfq", "mobile")
+    git(
+        task,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(sub_origin),
+        "mobile",
+    )
+    rev = commit(task, "move mobile into submodule")
+    _write_tree(root, {"mobile/ios/Runner/GoogleService-Info.plist": "<main/>"})
+    prep = tmp_path / "prep"
+    git(root, "worktree", "add", "--detach", str(prep), rev)
+    ship_actions.prepare_checkout(
+        root,
+        prep,
+        {
+            **ship_actions.snapshot_environment(root),
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "protocol.file.allow",
+            "GIT_CONFIG_VALUE_0": "always",
+        },
+    )
+    assert (prep / "mobile/README.md").read_text() == "sub\n"
+    assert not (prep / "mobile/ios/Runner/GoogleService-Info.plist").exists()

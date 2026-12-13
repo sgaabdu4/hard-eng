@@ -2,6 +2,7 @@ import dataclasses
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import ship_actions
@@ -378,7 +379,7 @@ def test_cleanup_forces_the_removal_only_for_a_worktree_with_submodules(
 
 
 def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import worktree_cleanup
 
@@ -389,27 +390,37 @@ def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
     root = tmp_path / "project"
     init(root)
     (root / ".gitignore").write_text(
-        "lib/firebase_options.dart\nGoogleService-Info.plist\n.env.local\n"
+        "lib/firebase_options.dart\nGoogleService-Info.plist\ngoogle-services.json\n.env.local\n"
     )
     (root / "pubspec.yaml").write_text("name: app\n")
     (root / "lib").mkdir()
     (root / "lib/main.dart").write_text("import 'package:app/firebase_options.dart';\n")
+    (root / "cfg").mkdir()
+    (root / "cfg/dev.json").write_text('{"env":"dev"}')
     rev = commit(root, "start")
     (root / "lib/firebase_options.dart").write_text("const key = 'orig';\n")
     (root / "ios/Runner").mkdir(parents=True)
     (root / "ios/Runner/GoogleService-Info.plist").write_text("<plist>orig</plist>")
+    (root / "android/app").mkdir(parents=True)
+    (root / "android/app/google-services.json").symlink_to("../../cfg/dev.json")
     (root / "alt").mkdir()
     (root / "alt/GoogleService-Info.plist").symlink_to(outside / "secret.plist")
     (root / ".env.local").symlink_to(outside / "managed.env")
     task = tmp_path / "task"
     git(root, "worktree", "add", "-b", "feature/copy-cleanup", str(task), rev)
     ship_actions.prepare_checkout(root, task, {})
-    assert (task / "lib/firebase_options.dart").is_file()
-    assert not (task / "lib/firebase_options.dart").is_symlink()
+    assert (task / "lib/firebase_options.dart").is_file() and not (
+        task / "lib/firebase_options.dart"
+    ).is_symlink()
     assert (task / "ios/Runner/GoogleService-Info.plist").is_file()
+    assert (task / "android/app/google-services.json").is_file() and not (
+        task / "android/app/google-services.json"
+    ).is_symlink()
     assert not (task / "alt/GoogleService-Info.plist").exists()
     assert (task / ".env.local").is_symlink()
     assert worktree_cleanup.checkout_work(task) == []
+    same_spy = Mock(wraps=worktree_cleanup.same_copy)
+    monkeypatch.setattr(worktree_cleanup, "same_copy", same_spy)
     for rel, original, edited in (
         ("lib/firebase_options.dart", "const key = 'orig';\n", "const key = 'edit';\n"),
         (
@@ -421,15 +432,18 @@ def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
         (task / rel).write_text(edited)
         assert rel in worktree_cleanup.checkout_work(task)
         (task / rel).write_text(original)
-    (task / "ios/Runner/GoogleService-Info.plist").unlink()
-    (task / "ios/Runner/GoogleService-Info.plist").symlink_to(
-        root / "ios/Runner/GoogleService-Info.plist"
-    )
-    assert "ios/Runner/GoogleService-Info.plist" in worktree_cleanup.checkout_work(task)
-    (task / "ios/Runner/GoogleService-Info.plist").unlink()
-    (task / "ios/Runner/GoogleService-Info.plist").write_text("<plist>orig</plist>")
+    assert same_spy.call_count == 0
+    (task / "android/app/google-services.json").unlink()
+    (task / "android/app/google-services.json").symlink_to("../../cfg/dev.json")
+    assert "android/app/google-services.json" in worktree_cleanup.checkout_work(task)
+    (task / "android/app/google-services.json").unlink()
+    (task / "android/app/google-services.json").write_text('{"env":"dev"}')
     (task / "alt").mkdir()
     (task / "alt/GoogleService-Info.plist").write_text("<ext/>")
     assert "alt/GoogleService-Info.plist" in worktree_cleanup.checkout_work(task)
     (task / "alt/GoogleService-Info.plist").unlink()
+    (task / ".gitignore").write_text(
+        "lib/firebase_options.dart\ngoogle-services.json\n.env.local\n"
+    )
+    commit(task, "stop ignoring plist")
     assert worktree_cleanup.checkout_work(task) == []

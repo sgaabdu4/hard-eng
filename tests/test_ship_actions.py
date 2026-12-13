@@ -940,8 +940,3 @@ def test_snapshot_copies_imported_dart_files_for_production_sources(
         assert target.resolve() in gate_runner.production_files(s.resolve(), group)
         assert target.is_file() and not target.is_symlink()
         assert target.read_text() == "const key = 'secret';\n"
-    checkout = root.parent / "wt"
-    git(root, "worktree", "add", "--detach", str(checkout), rev)
-    ship_actions.prepare_checkout(root, checkout, {})
-    wt = checkout / "lib/firebase_options.dart"
-    assert wt.is_file() and not wt.is_symlink()
