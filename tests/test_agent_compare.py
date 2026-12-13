@@ -193,7 +193,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     )
     assert len(agent_actions.claude_subagent_actions(claude_sidechain)) == 1
 
-    codex_stream_child = [
+    codex_stream_child: list[dict[str, object]] = [
         {
             "type": "item.completed",
             "item": {
@@ -481,7 +481,7 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
 
     prior_dir = source / "coverage/agent-checks/prior-fallback"
     prior_dir.mkdir(parents=True)
-    prior_key = {
+    prior_key: dict[str, object] = {
         "tested_commit": head,
         "uncommitted_changes": False,
         "source": "checkout",
@@ -534,7 +534,7 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
 
     other_dir = source / "coverage/agent-checks/prior-claude"
     other_dir.mkdir(parents=True)
-    other_key = {
+    other_key: dict[str, object] = {
         **prior_key,
         "client": {
             "name": "claude",

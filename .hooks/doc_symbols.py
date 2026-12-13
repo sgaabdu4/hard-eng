@@ -111,9 +111,7 @@ def _filter_still_present(
     return remaining_flags, remaining_names
 
 
-def _doc_matches(
-    line: str, flags: set[str], names: set[str]
-) -> list[str]:
+def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
     found: set[str] = set()
     if flags and "--" in line:
         found.update(flags.intersection(CLI_FLAG.findall(line)))

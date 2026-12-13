@@ -282,9 +282,7 @@ def _clauses(line: str) -> list[str]:
     return out
 
 
-def _is_pointer_clause(
-    clause: str, start: int, end: int, all_ids: set[str]
-) -> bool:
+def _is_pointer_clause(clause: str, start: int, end: int, all_ids: set[str]) -> bool:
     before = [word for word in _clause_words(clause[:start]) if word not in all_ids]
     after = [
         word

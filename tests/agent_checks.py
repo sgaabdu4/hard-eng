@@ -48,6 +48,12 @@ from agent_actions import (
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
+from agent_compare import (
+    cross_client_grader,
+    parse_options,
+    reused_runs,
+    run_compare,
+)
 from agent_doc_cases import prepare_doc_audit, prepare_established_app, prepare_swift_ui
 from agent_doc_text import (
     AUDIT_CHANGES,
@@ -101,12 +107,6 @@ from agent_fixtures import (
     prepare_source_material,
     real_run_failures,
     sources_judge,
-)
-from agent_compare import (
-    cross_client_grader,
-    parse_options,
-    reused_runs,
-    run_compare,
 )
 from agent_results import quota_blocker, report, run_key
 from agent_rule_cases import RULE_CASES
