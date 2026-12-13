@@ -772,10 +772,10 @@ def check_runner_and_hidden_caches(
     th = Path(rh["tmpdir"]) / "hard-eng-tools"
     assert all(s.is_file() for s in r_sentinels)
     assert rb["runner_temp"] is None and rb["mise_data"] is None
+    assert rb["native_data"] is None and rb["uv_from_mise"]
     assert rb["launcher_seen"] and not rb["shared_launcher_seen"]
     assert rh["runner_temp"] is None and rh["mise_state"] is None
-    assert rh["mise_data"] == str(tools / "mise/data") and rh["uv_from_mise"]
-    assert rh["native_data"] == str(th / "shared/mise/data")
+    assert rh["mise_data"] is None and rh["native_data"] is None and rh["uv_from_mise"]
     assert rh["shared_launcher_seen"] and rh["shared_native_seen"]
     assert not rh["launcher_seen"]
     assert rh["bun_seen"] and rh["bun_cache"] == str(th / "bun/cache")
@@ -864,6 +864,7 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         assert r["no_proxy"] is None and r["uv_env"] is None
         assert r["virtual_env"] is None and r["git_tpl"] is None
         assert r["uv_offline"] is None and r["uv_cache"] == str(dep_uv)
+        assert not r["uv_from_mise"] and r["mise_data"] is None
         assert r["scanner_uv"] == str(t / "uv-cache")
         assert r["bun_cache"] == str(t / "bun/cache")
         assert r["pack_seen"] and r["uv_seen"] and r["bun_seen"]
