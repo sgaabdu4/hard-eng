@@ -303,18 +303,34 @@ def test_inline_comments_after_shell_operators_do_not_hide_next_command() -> Non
         "          ))\n"
         "          mise install\n",
     )
+    arith_cmd = workflow(
+        "ubuntu-latest",
+        "      - run: |\n          (( mask = 1 << 4 ))\n          mise install\n",
+    )
+    arith_nested = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          mask=$(( (1 << 4) +\n"
+        "            $(mise exec -- printf 1)\n"
+        "          ))\n",
+    )
     for bad in (
         heredoc_comment,
         subst_comment,
         cont_comment,
         subst_heredoc_comment,
         arith_shift,
+        arith_cmd,
+        arith_nested,
     ):
         assert len(mise_token_hits(".github/workflows/ci.yml", bad)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", subst_heredoc_paren_safe) == []
     assert [
         t for _, t, _ in logical_shell_lines("mask=$((1 << 4\n))\ndart analyze")
     ] == ["mask=$((1 << 4\n))", "dart analyze"]
+    assert [
+        t for _, t, _ in logical_shell_lines("(( mask = 1 << 4 ))\ndart analyze")
+    ] == ["(( mask = 1 << 4 ))", "dart analyze"]
     assert [
         t for _, t, _ in logical_shell_lines("echo ready;# we're ready\nmise install")
     ] == ["echo ready;# we're ready", "mise install"]

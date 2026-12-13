@@ -718,9 +718,11 @@ def _assert_linked_regular_copies(
     (linked / "lib/firebase_options.dart").write_text("const key = 'wt';\n")
     (linked / "ios/Runner/GoogleService-Info.plist").unlink()
     (linked / "ios/Runner/GoogleService-Info.plist").write_text("<wt/>\n")
+    (linked / "lib/.env.g.dart").write_text("const envGen = 'main';\n")
     hook.write_text(
         "#!/bin/sh\n"
         f"cp '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
+        f"cp '{main.resolve() / 'lib/local_scratch.dart'}' \"$PWD/lib/local_scratch.dart\"\n"
         f"cp '{main.resolve() / 'lib/.env.local.dart'}' \"$PWD/lib/.env.local.dart\"\n"
         f"cp '{main.resolve() / 'lib/.env.imported.dart'}' \"$PWD/lib/.env.imported.dart\"\n"
         f"cp '{main.resolve() / 'lib/.env.g.dart'}' \"$PWD/lib/.env.g.dart\"\n"
@@ -733,11 +735,13 @@ def _assert_linked_regular_copies(
     ) as snap:
         assert (snap / "lib/firebase_options.dart").read_text() == "const key = 'wt';\n"
         assert (snap / "ios/Runner/GoogleService-Info.plist").read_text() == "<main/>\n"
+        assert not (snap / "lib/local_scratch.dart").exists()
         assert not (snap / "lib/.env.local.dart").exists()
         assert not (snap / "lib/.env.g.dart").exists()
         assert (
             snap / "lib/.env.imported.dart"
         ).read_text() == "const envImported = 'main';\n"
+    (linked / "lib/.env.g.dart").unlink()
     fresh = main.parent / "post-checkout-fresh"
     git(
         main,
@@ -881,11 +885,15 @@ def _assert_clean_linked_snapshot_work(
     (linked / "lib/chained.dart").unlink()
     (linked / "lib/firebase_options.dart").unlink()
     (linked / "lib/rel_alias.dart").symlink_to("main.dart")
-    rel_rev = commit(linked, "tracked relative dart symlink")
+    (linked / "test/fixtures/.env.other.dart").write_text("const other = 1;\n")
+    other_rev = commit(linked, "tracked relative dart symlink and extra env fixture")
+    git(linked, "reset", "--hard", rev)
     (linked / ".dart_tool").mkdir()
     (linked / ".dart_tool/package_config.json").write_text("{}\n")
     (linked / ".custom-hooks").mkdir()
     (linked / ".custom-hooks/shim").write_text("#!/bin/sh\n")
+    (linked / ".custom-hooks/post-checkout").write_text("#!/bin/sh\nexit 0\n")
+    (linked / ".custom-hooks/post-checkout").chmod(0o755)
     inc = tmp_path / "worktree-hooks.gitconfig"
     inc.write_text("[core]\n\thooksPath = .custom-hooks\n")
     git(linked, "config", "extensions.worktreeConfig", "true")
@@ -896,8 +904,11 @@ def _assert_clean_linked_snapshot_work(
     monkeypatch.setattr(
         ship_actions, "worktrees", Mock(side_effect=AssertionError("called worktrees"))
     )
-    with ship_actions.snapshot(linked, rel_rev, env) as snap:
+    with ship_actions.snapshot(linked, other_rev, env) as snap:
         assert (snap / "test/fixtures/.env.dart").read_text() == "const fixture = 1;\n"
+        assert (
+            snap / "test/fixtures/.env.other.dart"
+        ).read_text() == "const other = 1;\n"
         assert (snap / "lib/rel_alias.dart").is_symlink()
         assert (snap / ".custom-hooks/shim").is_file()
     assert git_spy.call_count == 2
