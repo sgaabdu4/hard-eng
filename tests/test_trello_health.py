@@ -407,3 +407,75 @@ def test_board_writes_refuse_a_linked_worktree(
         assert project.run(*allowed).code == 0, allowed
     monkeypatch.chdir(project.main)
     assert project.run("comment", "1", "note.md").code == 0
+
+
+def test_check_reports_missing_or_empty_key_files_before_workers_start(
+    project: Project,
+) -> None:
+    gates = {
+        "browser": {
+            "roles": {
+                "staff": {
+                    "url": "https://app.example/login",
+                    "username_env": "STAFF_USER",
+                    "password_env": "STAFF_PASS",
+                    "env_file": ".env.staff.local",
+                },
+                "guest": {
+                    "url": "https://app.example/login",
+                    "username_env": "GUEST_USER",
+                    "password_env": "GUEST_PASS",
+                },
+                "escaped": {
+                    "url": "https://app.example/login",
+                    "username_env": "BAD_USER",
+                    "password_env": "BAD_PASS",
+                    "env_file": "../outside.env",
+                },
+            }
+        }
+    }
+    (project.main / "hard-eng.gates.json").write_text(json.dumps(gates))
+    project.configure(keyFiles=[".env.app.local", ".env.staff.local"])
+    (project.main / ".env.app.local").write_text("   \n")
+
+    first = project.run("check")
+    assert first.code == 0, first.text
+    assert first.payload["healthy"] is False
+    not_checked = first.payload["notChecked"]
+    assert isinstance(not_checked, list)
+    key_lines = [
+        line for line in not_checked if isinstance(line, str) and "Key file" in line
+    ]
+    assert any(".env.staff.local" in line for line in key_lines), key_lines
+    assert sum(".env.staff.local" in line for line in key_lines) == 1, key_lines
+    assert any(".env.app.local" in line for line in key_lines), key_lines
+    assert any("../outside.env" in line for line in key_lines), key_lines
+    assert not any("guest" in line.lower() for line in key_lines), key_lines
+
+    del gates["browser"]["roles"]["escaped"]
+    (project.main / "hard-eng.gates.json").write_text(json.dumps(gates))
+    (project.main / ".env.staff.local").write_text("STAFF_USER=a\nSTAFF_PASS=b\n")
+    (project.main / ".env.app.local").write_text("API_KEY=1\n")
+    project.finish()
+    clean = project.run("check")
+    assert clean.code == 0, clean.text
+    assert clean.payload["healthy"] is True
+    clean_not_checked = clean.payload["notChecked"]
+    assert isinstance(clean_not_checked, list)
+    assert not any(
+        isinstance(line, str) and "Key file" in line for line in clean_not_checked
+    )
+    project.finish()
+
+    for bad in ("not-a-list", [""], ["/etc/passwd"], ["../escape.env"]):
+        project.configure(keyFiles=bad)
+        refused = project.run("check")
+        assert refused.code == 1, bad
+        assert "keyFiles" in str(refused.payload["error"]), bad
+
+    health_section = sections((SKILL / "references/commands.md").read_text())[
+        "`check` health"
+    ]
+    assert "keyFiles" in health_section
+    assert "browser.roles" in health_section

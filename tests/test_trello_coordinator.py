@@ -954,3 +954,23 @@ def test_archive_links_the_original_and_closes_the_copy(project: Project) -> Non
     planned = project.run("archive", "sl2", "--into", "sl1", "--dry-run")
     assert isinstance(planned.payload["dryRun"], list)
     assert len(project.fake.writes) == 3
+
+
+def test_run_rules_forbid_worker_secret_requests_and_check_key_files() -> None:
+    workers = sections((SKILL / "references/run.md").read_text())["Workers"].lower()
+    assert "never ask" in workers and "secret" in workers
+    assert "missing key file" in workers and "report" in workers
+    assert "key-file" in workers or "key file" in workers
+    assert "check" in workers and "chat" in workers
+
+
+def test_client_questions_belong_on_the_board_and_chat_links_them() -> None:
+    skill = (SKILL / "SKILL.md").read_text().lower()
+    report = sections((SKILL / "references/run.md").read_text())["Report"].lower()
+    for text in (skill, report):
+        assert "client question" in text
+        assert "board" in text
+        assert "chat" in text
+        assert "secret" in text and "sign-in" in text
+        assert "owner decision" in text
+        assert "link" in text and "board comment" in text
