@@ -10,24 +10,28 @@ from ui_css_imports import (
     package_dir,
 )
 
-LAYERED_UTILITIES = re.compile(r"""@import\s+(?:url\(\s*)?["']tailwindcss["']""")
-CLASS_ATTR = re.compile(r"""\b(?:className|class)\s*=\s*\{?\s*(["'`])([^"'`]+)\1""")
+LAYERED_UTILITIES = re.compile(
+    r"""@import\s+(?:url\(\s*)?["']tailwindcss["'](?![^;]*\bimportant\b)"""
+)
+CLASS_ATTR = re.compile(
+    r"""(?<![\w-])(?:className|class)\s*=\s*\{?\s*(["'`])([^"'`]+)\1"""
+)
 LAYER_IMPORT = re.compile(r"""@import\s+(?:url\(\s*)?["'][^"']+["']\s*\)?\s*layer\b""")
 SPACING_UTILITY = re.compile(
     r"-?(p|m)([xytrblse]?)-(?:\d+(?:\.\d+)?|px|auto|\[[^\]]+\]|\([^)]+\))"
 )
 FAMILIES = {"p": "padding", "m": "margin"}
-EVERY_SIDE = frozenset(("top", "right", "bottom", "left"))
+EVERY_SIDE = frozenset(("top", "right", "bottom", "left", "inline-start", "inline-end"))
 SIDES = {
     "": EVERY_SIDE,
-    "x": frozenset(("left", "right")),
+    "x": frozenset(("left", "right", "inline-start", "inline-end")),
     "y": frozenset(("top", "bottom")),
     "t": frozenset(("top",)),
     "r": frozenset(("right",)),
     "b": frozenset(("bottom",)),
     "l": frozenset(("left",)),
-    "s": frozenset(("left",)),
-    "e": frozenset(("right",)),
+    "s": frozenset(("inline-start",)),
+    "e": frozenset(("inline-end",)),
 }
 SPACING_PROPERTY = re.compile(
     r"(padding|margin)(?:-(top|right|bottom|left|inline|block)(?:-(start|end))?)?"
@@ -47,7 +51,7 @@ LOST_STEP = "Put the value in that rule, or move the rule into `@layer component
 
 
 def unlayered_rules(text: str) -> list[tuple[str, str]]:
-    """Each rule outside any `@layer` block, as (selector list, declarations)."""
+    """Each top-level rule, as (selector list, declarations); a rule inside `@layer`, `@media` or another rule has a scope that a class list cannot show."""
     found: list[tuple[str, str]] = []
     stack: list[tuple[str, int]] = []
     last = 0
@@ -56,9 +60,7 @@ def unlayered_rules(text: str) -> list[tuple[str, str]]:
             stack.append((text[last : mark.start()].strip(), mark.end()))
         elif mark[0] == "}" and stack:
             prelude, start = stack.pop()
-            if not prelude.startswith("@") and not any(
-                outer.startswith("@layer") for outer, _ in stack
-            ):
+            if not stack and not prelude.startswith("@"):
                 found.append((prelude, text[start : mark.start()]))
         last = mark.end()
     return found
@@ -158,24 +160,43 @@ def lost_utility_whole(
         for number, text in enumerate(texts[name].splitlines(), 1)
         if (hits := lost_utilities(text))
     }
+    entries = [name for name in texts if name.endswith(".css")]
     rules: dict[Path, dict[str, list[tuple[str, set[tuple[str, str]]]]]] = {}
     found: list[str] = []
     for (name, number), hits in marked.items():
         package = package_dir(root, name)
         if package not in rules:
-            files = _css_files(root, package)
+            files = _css_files(root, package, entries)
             css = {
-                path: CSS_COMMENT.sub("", path.read_text(errors="replace"))
+                path: CSS_COMMENT.sub("", texts[path.relative_to(root).as_posix()])
                 for path in files
             }
             rules[package] = class_properties(root, files, css)
         found.extend(
-            f"{name}:{number}: `{utility}` sets {family}, but the unlayered `.{other}` rule "
-            f"in {sheet} sets it too and wins over every Tailwind utility, so `{utility}` "
-            f"does nothing. {LOST_STEP}"
+            lost_text(f"{name}:{number}", utility, family, sides, other, sheet, props)
             for utility, family, sides, others in hits
             for other in others
             for sheet, props in rules[package].get(other, [])
             if any((family, side) in props for side in sides)
         )
     return found
+
+
+def lost_text(
+    place: str,
+    utility: str,
+    family: str,
+    sides: frozenset[str],
+    other: str,
+    sheet: str,
+    props: set[tuple[str, str]],
+) -> str:
+    """The refusal for one utility; a rule that sets only some of its sides names them."""
+    lost = sorted(side for side in sides if (family, side) in props)
+    names = ", ".join(f"{family}-{side}" for side in lost)
+    whole = len(lost) == len(sides)
+    return (
+        f"{place}: `{utility}` sets {family}, but the unlayered `.{other}` rule in {sheet} "
+        f"sets {'it' if whole else names} too and wins over every Tailwind utility, so "
+        f"`{utility}` {'does nothing' if whole else 'does not set ' + names}. {LOST_STEP}"
+    )
