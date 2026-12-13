@@ -1,9 +1,23 @@
 """Test-source inspection shared by plan_order and regression_red: grouped JS/Dart titles, inline Rust/Python test boundaries, full pytest identities, and Python test splicing."""
 
+from __future__ import annotations
+
 import ast
 import re
+from collections.abc import Callable
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from requirement_registry import RUST_TEST_ATTR
+
+if TYPE_CHECKING:
+    from plan_order import Branch, OrderedRows
+
+PIN_ROW = "- [ ] Pin:"
+PIN_FORM = (
+    f"that starts `{PIN_ROW}` and names, each in backticks, the test as "
+    "`<test path>::<test>` and each file that the refactor changes"
+)
 
 RUST_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 RUST_NOISE = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
@@ -302,3 +316,96 @@ def splice_python_tests(
                 insert_at = idx + 1
         pre_lines[insert_at:insert_at] = imports
     return "".join(pre_lines) + "".join(appends)
+
+
+def _test_leaf(name: str) -> str:
+    return name.replace(" › ", " > ").rsplit(" > ", 1)[-1]
+
+
+def _first_blob_match(
+    branch: Branch,
+    path: str,
+    token: str,
+    matches: Callable[[str], bool],
+) -> int | None:
+    import plan_order
+
+    added_tok = plan_order._test_line(token)
+    for index, commit in enumerate(branch.commits):
+        touch = commit.files.get(path)
+        if touch is None or not added_tok(touch):
+            continue
+        after = plan_order._held(branch.root, commit.sha, path) or ""
+        if not matches(after):
+            continue
+        before = plan_order._held(branch.root, f"{commit.sha}^", path) or ""
+        if not matches(before):
+            return index
+    return None
+
+
+def first_test_commit(
+    branch: Branch, path: str, name: str, raw_node: str = ""
+) -> int | None:
+    """First branch commit introducing `path::name` (handling full pytest node IDs and grouped JS/Dart titles)."""
+    import plan_order
+
+    if path.endswith(".py") and ("::" in raw_node or "[" in raw_node):
+        token = (
+            raw_node.split("[", 1)[1].rstrip("]")
+            if "[" in raw_node
+            else raw_node.rsplit("::", 1)[-1]
+        )
+        return _first_blob_match(
+            branch, path, token, lambda s: has_py_test(s, raw_node)
+        )
+    if (
+        exact := plan_order.first(branch.commits, path, plan_order._test_line(name))
+    ) is not None:
+        return exact
+    if " > " not in name and " › " not in name:
+        return None
+    return _first_blob_match(
+        branch, path, _test_leaf(name), lambda s: has_grouped_title(s, name)
+    )
+
+
+def test_only_commit(root: Path, sha: str, path: str, names: set[str]) -> bool:
+    """True when `sha` changes only inline test code in `path` (Rust `#[cfg(test)]`/`#[test]` or Python named tests)."""
+    if not names:
+        return False
+    import plan_order
+
+    before = plan_order._held(root, f"{sha}^", path) or ""
+    after = plan_order._held(root, sha, path) or ""
+    return same_non_test_code(path, before, after, names)
+
+
+def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
+    if not raw or raw.startswith("/") or ".." in PurePosixPath(raw).parts:
+        return None
+    norm = PurePosixPath(raw).as_posix()
+    return norm if (norm in changed or (root / norm).is_file()) else None
+
+
+def pins(sections: dict[str, str], root: Path, changed: set[str]) -> OrderedRows | None:
+    """Each `Pin:` row's test and refactored repository files; None when the plan has no `Pin:` row."""
+    import plan_order
+
+    rows, bad = plan_order.ordered_rows(
+        sections, "Pin:", keep_file=lambda raw: _is_repo_file(root, changed, raw)
+    )
+    return (rows, bad) if rows or bad else None
+
+
+def pin_first(branch: Branch, pin_rows: dict[str, OrderedRows]) -> list[str]:
+    """A Pin row names a pin test that lands before the first commit changing any file the row names."""
+    import plan_order
+
+    problems: list[str] = []
+    for plan, (rows, bad) in pin_rows.items():
+        if bad:
+            problems.append(f"{plan}: a Pin row needs an acceptance row {PIN_FORM}")
+            continue
+        problems += plan_order.row_order_problems(branch, plan, rows, "pin")[0]
+    return problems

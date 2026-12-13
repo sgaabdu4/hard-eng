@@ -10,9 +10,16 @@ from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
 from dart_test_report import dart_event_lines
-from gate_config import TEST_FOLDERS, Gate, Group
+from gate_config import TEST_FOLDERS, Gate, Group, changed_files
 from gate_times import gate_budget, gate_key
-from plan_order import regression_candidates
+from plan_order import (
+    Branch,
+    RegressionCandidate,
+    judged,
+    ordered_paths,
+    read_history,
+    regression_first,
+)
 from process_group import SETTLED, run_in_group
 from project_files import KEPT
 from regression_commands import (
@@ -48,6 +55,22 @@ class Target:
     pre_fix: str
     group: Group
     gate: Gate
+
+
+def regression_candidates(root: Path, point: str) -> list[RegressionCandidate]:
+    """Return eligible Regression candidates, reusing the history read from `order_problem` when cached."""
+    cache = KEPT.get("references", {})
+    cached = cache.get(("regression_targets", str(root), point))
+    if isinstance(cached, list):
+        return [item for item in cached if isinstance(item, RegressionCandidate)]
+    changed = changed_files(root, point) or set()
+    fixes = judged(root, changed, read_pins=False).fixes
+    valid = {plan: entry for plan, entry in fixes.items() if entry[0] and not entry[1]}
+    if not valid:
+        return []
+    branch = Branch(root, point, read_history(root, point, ordered_paths(valid)))
+    _, candidates = regression_first(branch, valid)
+    return candidates
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
