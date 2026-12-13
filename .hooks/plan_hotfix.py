@@ -85,9 +85,10 @@ def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
 
 def stacked_start(root: Path, point: str, own: set[str]) -> str | None:
     """#1135: after the hotfix plan's first commit, a commit that adds a plan other than the hotfix's and its follow-up starts work stacked on the hotfix."""
+    commits = f"{point}..HEAD"
     log = subprocess.run(
         ["git", "log", "--reverse", "--no-renames", "--format=%x00%H", "--name-status"]
-        + [f"{point}..HEAD"],
+        + [commits],
         cwd=root,
         capture_output=True,
         text=True,
