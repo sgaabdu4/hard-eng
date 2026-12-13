@@ -14,7 +14,7 @@ Reviewer: one second reader read only the three sources and this plan and gave 2
 Deliverables: None
 
 - #1024 problem 1, a keyframe animation of width, height, top or margin passes: In scope — A keyframe animation of a layout property is found, and a disclosed height and a progress bar pass
-- #1024 problem 2 and suggestion 4, a page whose reduced-motion rule changes nothing passes, and the time of that pass: Later — coordinator — Authority: "When the smallest correct fix would need one of those, or the intended outcome does not need the part that holds the fault, remove the part that holds the fault or ask the user." (hard-eng challenge)
+- #1024 problem 2 and suggestion 4, a page whose reduced-motion rule changes nothing passes, and the time of that pass: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - #1024 problem 3, a dialog, popover, menu or toast that appears with no motion passes: In scope — An overlay that appears with no motion is found, and a fading overlay, an alert and reduced motion pass
 - #1023 problem 3, a pressed header that jumps passes CLS: In scope — A pressed control that moves more than 4 px in the shift after the press is found, and a pressed accordion that pushes content below it passes
 - #1023 problem 4, `content-visibility: auto` with no size: In scope — An element with content-visibility auto and no intrinsic size is found, and a sized one passes
