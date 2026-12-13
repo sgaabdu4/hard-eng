@@ -169,6 +169,77 @@ def test_delivered_without_a_plan_says_the_plan_is_missing_when_the_pr_changed_a
     assert "UI appearance" not in str(refused.value)
 
 
+def test_delivered_without_a_plan_names_the_rewritten_plan_when_the_pr_head_is_absent_locally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = _fixture(tmp_path, target="Merge")
+    base_sha = fixture.head
+    old_plan = fixture.plan.read_text()
+    archive = "features/archive/PLAN.md"
+    rewritten = old_plan.replace("Verify fixture", "Verify the next task")
+    _native(fixture.root, "switch", "-q", "main")
+    (fixture.root / archive).parent.mkdir(parents=True)
+    (fixture.root / archive).write_text(old_plan)
+    fixture.plan.write_text(rewritten)
+    _native(fixture.root, "add", "--all")
+    _native(fixture.root, "commit", "-qm", "rebased merge commit")
+    merged_sha = _native(fixture.root, "rev-parse", "HEAD")
+    _native(fixture.root, "update-ref", "refs/remotes/origin/main", merged_sha)
+    missing_head = "c" * 40
+    pull = _pull(
+        fixture,
+        state="closed",
+        merged=True,
+        merged_at="2026-09-10T11:00:00Z",
+        merge_commit_sha=merged_sha,
+        head={
+            "ref": "feature/task",
+            "sha": missing_head,
+            "repo": {"full_name": "acme/widget"},
+        },
+        base={
+            "ref": "main",
+            "sha": base_sha,
+            "repo": {"full_name": "acme/widget", "default_branch": "main"},
+        },
+    )
+    files: list[dict[str, object]] = [
+        {"filename": archive, "status": "added"},
+        {"filename": "PLAN.md", "status": "modified"},
+    ]
+    fake = FakeGitHub(
+        pull,
+        [{**_run_of(_PUSH_SUITE, 1, "success"), "head_sha": merged_sha}],
+        files,
+    )
+    fake.ref_files[(archive, missing_head)] = old_plan
+    fake.ref_files[("PLAN.md", missing_head)] = rewritten
+    fake.push_runs = [
+        {
+            "total_count": 1,
+            "workflow_runs": [
+                {
+                    "id": _PUSH_SUITE,
+                    "check_suite_id": _PUSH_SUITE,
+                    "head_branch": "main",
+                }
+            ],
+        }
+    ]
+    _patch_gh(monkeypatch, fake)
+    patch_remote_tip(monkeypatch, merged_sha)
+    with pytest.raises(shipping.ShippingError) as refused:
+        shipping.verify(fixture.root, None, _PR_URL, "delivered")
+    assert "--plan is missing" in str(refused.value)
+    assert "pass --plan PLAN.md" in str(refused.value)
+    assert archive not in str(refused.value)
+    remote_reads = [call[-1] for call in fake.calls if "/contents/" in call[-1]]
+    assert remote_reads == [
+        f"repos/acme/widget/contents/{archive}?ref={missing_head}",
+        f"repos/acme/widget/contents/PLAN.md?ref={missing_head}",
+    ]
+
+
 def test_delivered_without_a_plan_still_passes_for_a_pr_that_changed_no_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

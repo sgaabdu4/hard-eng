@@ -885,3 +885,61 @@ def test_gitlab_delivered_refuses_while_the_base_branch_plan_puts_the_real_run_o
             verify()
     else:
         verify()
+
+
+def test_gitlab_delivered_without_a_plan_names_the_rewritten_plan_when_the_mr_head_is_absent_locally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _, _, _ = gitlab_merge_world(tmp_path, monkeypatch)
+    old_plan = plan_document()
+    archive = "features/archive/PLAN.md"
+    rewritten = old_plan.replace("Verify fixture", "Verify the next task")
+    (repo / "PLAN.md").write_text(old_plan)
+    _git(repo, "add", "PLAN.md")
+    _git(repo, "commit", "-qm", "base plan")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+    pull, _ = gitlab_ship.fetch_gitlab_pull(
+        repo, "git.corp.example", "org/sub/repo", 19
+    )
+    missing_head = "d" * 40
+    pull = dataclasses.replace(
+        pull,
+        state="closed",
+        merged=True,
+        merged_at="2026-11-28T12:00:00Z",
+        head_sha=missing_head,
+        base_sha=base_sha,
+        merge_commit_sha=base_sha,
+    )
+    enc = "org%2Fsub%2Frepo"
+    calls: list[tuple[str, ...]] = []
+    router = _api_router(
+        {
+            f"projects/{enc}/repository/files/features%2Farchive%2FPLAN.md/raw?ref={missing_head}": old_plan,
+            f"projects/{enc}/repository/files/PLAN.md/raw?ref={missing_head}": rewritten,
+        },
+        calls,
+    )
+    monkeypatch.setattr(forge, "glab", router)
+    policy = shipping.load_policy(repo, required=True)
+    assert policy is not None
+    with pytest.raises(shipping.ShippingError) as refused:
+        gitlab_ship._verify_gitlab_files(
+            repo,
+            pull,
+            policy,
+            None,
+            "delivered",
+            "git.corp.example",
+            "org/sub/repo",
+            19,
+            [
+                {"filename": archive, "status": "added"},
+                {"filename": "PLAN.md", "status": "modified"},
+            ],
+            base_sha,
+        )
+    assert "--plan is missing" in str(refused.value)
+    assert "pass --plan PLAN.md" in str(refused.value)
+    assert archive not in str(refused.value)
+    assert len(calls) == 2
