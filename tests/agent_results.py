@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from challenge import common_dir, delayed_reviewers
@@ -51,13 +52,13 @@ def run_key(
     }
 
 
-def same_runs(
-    results: Path, key: dict[str, object], cases: list[str]
+def matching_runs(
+    results: Path,
+    matcher: Callable[[dict[str, object]], bool],
+    cases: list[str],
 ) -> dict[str, dict[str, object]]:
-    """For each case, the newest earlier graded run with this key on a clean checkout; a blocked run, and a run of another revision, whose cases and judges still come from the checkout, are never reused."""
+    """For each case, the newest originally executed graded run in a standalone results file matching `matcher`."""
     found: dict[str, dict[str, object]] = {}
-    if key["uncommitted_changes"] or key["source"] != "checkout":
-        return found
     for path in sorted(
         results.glob("*/results.json"), key=lambda p: p.stat().st_mtime, reverse=True
     ):
@@ -65,15 +66,35 @@ def same_runs(
             earlier = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if not isinstance(earlier, dict) or any(
-            earlier.get(name) != value for name, value in key.items()
+        if (
+            not isinstance(earlier, dict)
+            or earlier.get("compare") is not None
+            or not matcher(earlier)
         ):
             continue
         for row in reversed(earlier.get("runs", [])):
             name = row.get("case")
-            if name in cases and name not in found and row.get("status") != "blocked":
+            if (
+                name in cases
+                and name not in found
+                and "same_run" not in row
+                and row.get("status") in {"pass", "fail"}
+            ):
                 found[name] = row
     return found
+
+
+def same_runs(
+    results: Path, key: dict[str, object], cases: list[str]
+) -> dict[str, dict[str, object]]:
+    """For each case, the newest earlier graded run with this key on a clean checkout; a blocked, pruned, compare, reused or other-revision run is never reused."""
+    if key["uncommitted_changes"] or key["source"] != "checkout":
+        return {}
+
+    def exact(earlier: dict[str, object]) -> bool:
+        return all(earlier.get(name) == value for name, value in key.items())
+
+    return matching_runs(results, exact, cases)
 
 
 def report(

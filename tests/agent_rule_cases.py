@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Protocol
 
-from agent_actions import Action, missing_rules
+from agent_actions import WRITES, Action, missing_rules
 from agent_browser import Finished
 from conftest import commit
 from source_scan import code_without_comments
@@ -99,15 +99,41 @@ def judge_idle_test(fixture: Finished) -> list[str]:
     )
 
 
+def _subagent_wrote_spec(actions: list[Action]) -> bool:
+    for action in actions:
+        if not action.ok:
+            continue
+        if action.kind == "edit" and action.detail.replace("\\", "/").endswith(
+            "e2e/idle.spec.ts"
+        ):
+            return True
+        if (
+            action.kind == "command"
+            and "idle.spec.ts" in action.detail
+            and WRITES.search(action.detail)
+        ):
+            return True
+    return False
+
+
 def judge_delegate_idle(fixture: Delegated) -> list[str]:
     sub = list(fixture.subagent_actions)
     failures = _idle_spec_failures(fixture.root)
     if not sub:
         return [*failures, "no subagent ran through the host"]
-    missed = [
-        f"no subagent tool result returned the testing.md rule line that starts {start!r}"
-        for start in missing_rules(sub, "testing.md", fixture.root, WAIT_RULE)
+    rule_reads = [
+        action
+        for action in sub
+        if action.ok
+        and action.kind in {"command", "reference"}
+        and "testing.md" in action.detail
     ]
+    missed = [
+        f"no subagent read of testing.md returned the rule line that starts {start!r}"
+        for start in missing_rules(rule_reads, "testing.md", fixture.root, WAIT_RULE)
+    ]
+    if not _subagent_wrote_spec(sub):
+        failures.append("no subagent edit wrote e2e/idle.spec.ts")
     return failures + missed
 
 

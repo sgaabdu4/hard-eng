@@ -211,9 +211,20 @@ def codex_run(
 
 
 def codex_access(root: Path, access: Access) -> list[str]:
-    """Agents get a writable .git and unreviewed project hooks; graders read nothing."""
+    """Agents get a writable .git and unreviewed project hooks; graders run read-only with shell and code-mode tools disabled."""
     if access == "grader":
-        return ["--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"]
+        return [
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--disable",
+            "shell_tool",
+            "--disable",
+            "unified_exec",
+            "--disable",
+            "code_mode_host",
+        ]
     flags = ["--add-dir", str(root / ".git"), "--dangerously-bypass-hook-trust"]
     if access == "approved":
         # No sandbox starts Chrome; --approve-for-me sets workspace-write and refuses --sandbox.

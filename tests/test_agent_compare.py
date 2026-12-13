@@ -77,7 +77,10 @@ def _write_fake_claude_delegate(
     stream_events: list[dict[str, object]] = [
         {"type": "system", "subtype": "init", "model": "claude-m"},
         *_claude_read_events(
-            rule_path, rule_text, parent_tool_use_id="toolu_agent_1", edit_path=spec_path
+            rule_path,
+            rule_text,
+            parent_tool_use_id="toolu_agent_1",
+            edit_path=spec_path,
         ),
         {"type": "result", "is_error": False, "result": "Done"},
     ]
@@ -214,7 +217,9 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     assert any("testing.md" in reason for reason in sub_handoff), sub_handoff
 
     read_without_edit = (
-        Action("reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text),
+        Action(
+            "reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text
+        ),
     )
     sub_no_edit = case.judge(
         Run(root, base, "", [], [], subagent_actions=read_without_edit)
@@ -611,7 +616,9 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     assert "same run as" in capsys.readouterr().out
 
     monkeypatch.setattr(
-        sys, "argv", ["agent_checks.py", "--case", "review-only", "--model", "primary-m"]
+        sys,
+        "argv",
+        ["agent_checks.py", "--case", "review-only", "--model", "primary-m"],
     )
     assert main() == 0
     assert executed == ["review-only"]
