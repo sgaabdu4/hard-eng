@@ -1,6 +1,6 @@
 # Measure: keyframe properties, overlay enter motion, pressed-control shifts and content-visibility size
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -44,13 +44,13 @@ Decision: interaction timing and long frames are not built, and #1023 stays open
 
 ## Acceptance + steps
 
-- [ ] Logic: A keyframe animation of a layout property is found, and a disclosed height and a progress bar pass → `tests/test_ui_motion_browser.py::test_a_keyframe_animation_of_a_layout_property_is_found`
-- [ ] Logic: An overlay that appears with no motion is found, and a fading overlay, an alert and reduced motion pass → `tests/test_ui_motion_browser.py::test_an_overlay_that_appears_with_no_motion_is_found`
-- [ ] Logic: A pressed control that moves more than 4 px in the shift after the press is found, and a pressed accordion that pushes content below it passes → `tests/test_ui_shifts_browser.py::test_a_pressed_control_that_moves_in_the_shift_after_the_press_is_found`
-- [ ] Logic: An element with content-visibility auto and no intrinsic size is found, and a sized one passes → `tests/test_ui_shifts_browser.py::test_content_visibility_auto_with_no_intrinsic_size_is_found`
-- [ ] Logic: Each new test fails on develop before its rule → N/A — a red log on the test commit, before the rule commit
-- [ ] Logic: The measure time with and without the new rules is written in Evidence → N/A — measured, not tested: `browser measure` on one page, five runs each side
-- [ ] Logic: No change to the loading-state files → N/A — `git diff origin/develop --stat` names none of `ui_requests.py`, `ui_flash.py`, `ui_measure.py`, and `browser.py` has no change
+- [x] Logic: A keyframe animation of a layout property is found, and a disclosed height and a progress bar pass → `tests/test_ui_motion_browser.py::test_a_keyframe_animation_of_a_layout_property_is_found`
+- [x] Logic: An overlay that appears with no motion is found, and a fading overlay, an alert and reduced motion pass → `tests/test_ui_motion_browser.py::test_an_overlay_that_appears_with_no_motion_is_found`
+- [x] Logic: A pressed control that moves more than 4 px in the shift after the press is found, and a pressed accordion that pushes content below it passes → `tests/test_ui_shifts_browser.py::test_a_pressed_control_that_moves_in_the_shift_after_the_press_is_found`
+- [x] Logic: An element with content-visibility auto and no intrinsic size is found, and a sized one passes → `tests/test_ui_shifts_browser.py::test_content_visibility_auto_with_no_intrinsic_size_is_found`
+- [x] Logic: Each new test fails on develop before its rule → N/A — a red log on the test commit, before the rule commit
+- [x] Logic: The measure time with and without the new rules is written in Evidence → N/A — measured, not tested: `browser measure` on one page, five runs each side
+- [x] Logic: No change to the loading-state files → N/A — `git diff origin/develop --stat` names none of `ui_requests.py`, `ui_flash.py`, `ui_measure.py`, and `browser.py` has no change
 
 ## Baseline + execution
 
@@ -79,12 +79,12 @@ N/A — no screen changes; measure findings only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On develop code the 5 new tests fail on their new findings (`red2.log` in the scratch log folder); each review case failed before its fix (`red3.log`, `red5.log`, `red6.log`, `red7.log`), and the false layout shift of the dropped pass measured a CLS of 0.503 (`red4.log`). At `9d1f5705c`: the motion, shift, frame, variant, craft, skill-link and browser tests, 148 passed (`green14.log`); ruff, ruff format and pyrefly on the changed files and Semgrep `performance.yaml` on `.hooks/ui_motion.py` give 0 findings. Rebased onto develop `9dc2d11b1` with every commit unchanged (range-diff). Hook work at `4ba4da858`: pre-push, session and guard each read "counts head <= base: yes"; stop gave no verdict (nothing to check in that case). Session and guard CPU sit inside the control band; pre-push CPU does not in one of two runs (+118.3 ms, then +0.4 ms) while every pre-push count is equal (568,318 calls on both sides, noise 0). `browser measure` on one page, five runs each side, twice: median 1.15 s on develop and 1.30 s here, then 1.03 s and 1.09 s.
 E2E: N/A — no user journey; each rule runs on a real page in the pinned Chrome.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) Procedure, the reduced-motion pass changed the live page's media setting, and four review rounds each found a new side effect (a false layout shift, a blank main area, a blocked style, cancelled transitions) → step: a measure check reads the page and never changes it; a check that needs another page state opens its own page. (2) No escaped bug: these are new checks, not a fault of an existing one.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
