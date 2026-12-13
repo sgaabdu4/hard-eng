@@ -41,13 +41,16 @@ def rule_form(hit: str) -> str:
 
 
 def on_added(hit: str, places: dict[str, set[int]]) -> bool:
-    place = hit.split(maxsplit=1)[0] if hit[:1].strip() else ""
-    at = place.find(":", 1)
+    if not hit[:1].strip():
+        return False
+    at = hit.find(":", 1)
     while at > 0:
-        rest = place[at + 1 :]
-        if digits := rest[: len(rest) - len(rest.lstrip(DIGITS))]:
-            return int(digits) in places.get(place[:at], ())
-        at = place.find(":", at + 1)
+        rest = hit[at + 1 :]
+        if (digits := rest[: len(rest) - len(rest.lstrip(DIGITS))]) and int(
+            digits
+        ) in places.get(hit[:at], ()):
+            return True
+        at = hit.find(":", at + 1)
     return False
 
 
@@ -167,6 +170,8 @@ def recorded_rules(
     added: dict[str, list[tuple[int, str]]],
     base: str | None,
     changed: set[str] | None,
+    *,
+    check_fixed: bool = True,
 ) -> list[tuple[str, list[str]]]:
     """The rule findings beyond the record: a hit on an added line is new even when its form is recorded. While an update's record waits for `adopt`, every other old hit passes."""
     record = load_record(root)
@@ -190,7 +195,7 @@ def recorded_rules(
                 if taken < need:
                     new.append(hit)
         left.append((header, new))
-    if record.pending:
+    if record.pending or not check_fixed:
         return left
     gone = fixed_lines(root, available, changed)
     if gone and not (base is not None and update_change(root, base)):

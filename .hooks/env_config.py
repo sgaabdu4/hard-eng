@@ -469,6 +469,7 @@ def env_config_quick_check(
     root: Path,
     added: dict[str, list[tuple[int, str]]],
     changed: set[str],
+    base: str | None = None,
 ) -> None:
     """Fast quick-mode gate: full check on config edits, changed-line scan on source edits."""
     env_dir = root / ENV_DIR
@@ -487,6 +488,21 @@ def env_config_quick_check(
             if changed_sources
             else []
         )
+    if found and (root / "hard-eng.debt.json").is_file():
+        from debt_rules import recorded_rules
+
+        found = [
+            hit
+            for _, hits in recorded_rules(
+                root,
+                [(ENV_CONFIG_HEADER, found)],
+                added,
+                base,
+                changed,
+                check_fixed=False,
+            )
+            for hit in hits
+        ]
     if found:
         raise ValueError(
             "\n".join([ENV_CONFIG_HEADER, *(f"  {item}" for item in found)])

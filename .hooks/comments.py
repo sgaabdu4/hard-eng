@@ -953,7 +953,7 @@ def validate_suppressions(
     if not full:
         from env_config import env_config_quick_check
 
-        env_config_quick_check(root, added, changed)
+        env_config_quick_check(root, added, changed, base=point)
     late_checks(
         changed,
         full,
