@@ -15,7 +15,7 @@ HOLD_ON = f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'hold')"
 EMPTY_ON = ("eval", f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'empty')")
 MODE = "window.__heMode || ''"
 PAGE_TEXT = "document.body ? document.body.innerText : ''"
-REQUESTS = "(window.__heRequests || []).length"
+TEXT_AND_REQUESTS = f"[{PAGE_TEXT}, (window.__heRequests || []).filter((entry) => !entry.prefetch).length]"
 RETRY_WAITS = 8
 FRAME_PARTS = (
     "header,nav,h1,[role=banner],[role=navigation],"
@@ -217,12 +217,10 @@ def past_held(
 def still_held(
     step: Callable[..., str], opened: tuple[bool, str] | None, held: str
 ) -> bool:
-    return (
-        opened is not None
-        and bool(held)
-        and json.loads(step("eval", PAGE_TEXT)) == held
-        and bool(json.loads(step("eval", REQUESTS)))
-    )
+    if opened is None or not held:
+        return False
+    text, requests = json.loads(step("eval", TEXT_AND_REQUESTS))
+    return text == held and requests > 0
 
 
 def state_pages(
