@@ -811,7 +811,7 @@ def validate_plans(
                 continue
             effective_stage = min(effective_stage, status, key=STAGES.index)
         final_stage = stage if explicit_stage or not applicable else effective_stage
-    if (changed or explicit_stage) and NIGHTLY_UNCONFIGURED[0] is not root:
+    if applicable and NIGHTLY_UNCONFIGURED[0] is not root:
         from project_files import check_nightly_plan
 
         check_nightly_plan(root, applicable, base or "HEAD", final_stage)

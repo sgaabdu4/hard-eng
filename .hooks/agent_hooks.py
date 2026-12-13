@@ -17,6 +17,7 @@ from hook_launchers import project_hook
 from project_files import (
     GIT_LISTING,
     NIGHTLY_CONFIGS,
+    NIGHTLY_UNCONFIGURED,
     PROBLEMS_HEADER,
     keeping,
     problem_note,
@@ -488,7 +489,8 @@ def gate_status(root: Path) -> str:
         if error.name != "yaml":
             raise
         status = "Gates: not checked at session start — this python3 has no PyYAML; `check` installs it and runs them."
-        status += _nightly_status(root)
+        if NIGHTLY_UNCONFIGURED[0] is not root:
+            status += _nightly_status(root)
     except (
         OSError,
         ValueError,

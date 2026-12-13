@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import urllib.error
 import urllib.request
 from argparse import Namespace
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from typing import cast
 
@@ -42,16 +45,25 @@ def test_workflow_contract_drift_timeouts_cron_scrub_and_opt_out(
     job = jobs["nightly-e2e"]
     steps = cast(list[dict[str, object]], job["steps"])
     suite_step = next(s for s in steps if s.get("id") == "suite")
-    assert isinstance(suite_step.get("timeout-minutes"), int)
-    assert cast(int, suite_step["timeout-minutes"]) < cast(int, job["timeout-minutes"])
+    suite_to, job_to = suite_step.get("timeout-minutes"), job.get("timeout-minutes")
+    assert isinstance(suite_to, int) and isinstance(job_to, int) and suite_to < job_to
     assert validate_nightly_workflow(root, cfg, wf_text) == []
 
-    stale_url = wf_text.replace("https://staging.example.test", "https://old.example.test")
-    assert any("E2E_BASE_URL" in m for m in validate_nightly_workflow(root, cfg, stale_url))
+    stale_url = wf_text.replace(
+        "https://staging.example.test", "https://old.example.test"
+    )
+    assert any(
+        "E2E_BASE_URL" in m for m in validate_nightly_workflow(root, cfg, stale_url)
+    )
     stale_cron = wf_text.replace("0 3 * * MON-FRI", "0 4 * * *")
-    assert any("schedule" in m.lower() for m in validate_nightly_workflow(root, cfg, stale_cron))
+    assert any(
+        "schedule" in m.lower()
+        for m in validate_nightly_workflow(root, cfg, stale_cron)
+    )
 
-    empty_producer = cast(NightlyConfig, {**cfg, "command": [], "cors_error_endpoints": []})
+    empty_producer = cast(
+        NightlyConfig, {**cfg, "command": [], "cors_error_endpoints": []}
+    )
     with pytest.raises(ValueError, match="command|cors_error_endpoints"):
         render_nightly_workflow(empty_producer)
 
@@ -72,14 +84,21 @@ def test_workflow_contract_drift_timeouts_cron_scrub_and_opt_out(
     assert any("e2e-cleanup" in p for p in problems)
 
     renamed_job = wf_text.replace("  nightly-e2e:", "  other-job:")
-    assert any("nightly-e2e" in p for p in validate_nightly_workflow(root, cfg, renamed_job))
+    assert any(
+        "nightly-e2e" in p for p in validate_nightly_workflow(root, cfg, renamed_job)
+    )
 
     wf_path = root / ".github/workflows/nightly-e2e.yml"
     wf_path.parent.mkdir(parents=True, exist_ok=True)
     wf_path.write_text(wf_text)
     called_runtime: list[bool] = []
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", lambda: called_runtime.append(True))
-    assert nightly_e2e_command(root, Namespace(action="validate-workflow", write=False)) == 0
+    monkeypatch.setattr(
+        tool_setup, "ensure_python_runtime", lambda: called_runtime.append(True)
+    )
+    assert (
+        nightly_e2e_command(root, Namespace(action="validate-workflow", write=False))
+        == 0
+    )
     assert called_runtime == [True]
 
     gates = json.loads((root / "hard-eng.gates.json").read_text())
@@ -104,12 +123,19 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
 
     secret = "sk_" + "live_" + "1234567890abcdefghij"
     with pytest.raises(ValueError, match="secret"):
-        validate_nightly_config({"url": f"https://staging.example.test/gateway/{secret}/v1"})
+        validate_nightly_config(
+            {"url": f"https://staging.example.test/gateway/{secret}/v1"}
+        )
     with pytest.raises(ValueError, match="production|environment"):
-        validate_nightly_config({"url": "https://staging.example.test", "environment": "production"})
+        validate_nightly_config(
+            {"url": "https://staging.example.test", "environment": "production"}
+        )
     with pytest.raises(ValueError, match="origin"):
         validate_nightly_config(
-            {"url": "https://staging.example.test", "cors_error_endpoints": [{"path": "/api/a"}]}
+            {
+                "url": "https://staging.example.test",
+                "cors_error_endpoints": [{"path": "/api/a"}],
+            }
         )
     with pytest.raises(ValueError, match="origin|cross-origin"):
         validate_nightly_config(
@@ -125,7 +151,10 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
             {
                 "url": "https://staging.example.test",
                 "cors_error_endpoints": [
-                    {"path": "//evil.example.test/p", "origin": "https://app.example.test"}
+                    {
+                        "path": "//evil.example.test/p",
+                        "origin": "https://app.example.test",
+                    }
                 ],
             }
         )
@@ -139,21 +168,38 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
     )
     assert empty_dup is not None and empty_dup.kind == "cors-invalid-on-error"
 
-    def spa_200(_req: urllib.request.Request, _t: float) -> tuple[int, list[tuple[str, str]]]:
+    def spa_200(
+        _req: urllib.request.Request, _t: float
+    ) -> tuple[int, list[tuple[str, str]]]:
         return 200, [("Content-Type", "text/html")]
 
     spa_hit = probe_cors_error_endpoint(
-        "https://api.example.test", {"path": "/api/missing", "origin": origin}, opener=spa_200
+        "https://api.example.test",
+        {"path": "/api/missing", "origin": origin},
+        opener=spa_200,
     )
     assert spa_hit is not None and spa_hit.kind == "cors-probe-unexpected-status"
-    assert not any(
-        isinstance(h, urllib.request.HTTPRedirectHandler)
-        for h in nightly_e2e._no_redirect_https_opener().handlers
-    )
+    opener = nightly_e2e._no_redirect_https_opener()
+    redir_hdrs = Message()
+    redir_hdrs["Location"] = "https://idp.example.test/login"
+    with pytest.raises(urllib.error.HTTPError) as redir_err:
+        opener.error(
+            "http",
+            urllib.request.Request("https://api.example.test/private"),
+            BytesIO(b""),
+            302,
+            "Found",
+            redir_hdrs,
+        )
+    assert redir_err.value.code == 302
 
-    assert evaluate_recorded_responses(
-        [{"url": "https://api.example.test/same", "status": 404, "headers": {}}], origin
-    ) == []
+    assert (
+        evaluate_recorded_responses(
+            [{"url": "https://api.example.test/same", "status": 404, "headers": {}}],
+            origin,
+        )
+        == []
+    )
     assert (
         len(
             evaluate_recorded_responses(
@@ -171,8 +217,20 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
         == 1
     )
 
-    timeout_f = Finding("/api/a", "infra-error", "https://api.example.test/api/a", "Timeout", category="infra")
-    cors_f = Finding("/api/a", "cors-missing-on-error", "https://api.example.test/api/a", "Missing", 404)
+    timeout_f = Finding(
+        "/api/a",
+        "infra-error",
+        "https://api.example.test/api/a",
+        "Timeout",
+        category="infra",
+    )
+    cors_f = Finding(
+        "/api/a",
+        "cors-missing-on-error",
+        "https://api.example.test/api/a",
+        "Missing",
+        404,
+    )
     res = confirm_findings([timeout_f], lambda _item: cors_f)
     assert res.confirmed == [] and len(res.transient_blips) == 1
 
@@ -206,12 +264,23 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
     )
     code = nightly_e2e.nightly_e2e_command(
         root,
-        Namespace(action="cors-check", responses=resp_file, url=None, origin=None, out=out_file),
+        Namespace(
+            action="cors-check",
+            responses=resp_file,
+            url=None,
+            origin=None,
+            out=out_file,
+        ),
     )
-    assert code == 1 and json.loads(out_file.read_text())["findings"][0]["confirmed"] is False
+    assert (
+        code == 1
+        and json.loads(out_file.read_text())["findings"][0]["confirmed"] is False
+    )
 
 
-def test_scrubbing_evidence_send_limit_label_and_strict_findings(tmp_path: Path) -> None:
+def test_scrubbing_evidence_send_limit_label_and_strict_findings(
+    tmp_path: Path,
+) -> None:
     from nightly_e2e import (
         Finding,
         file_nightly_issues,
@@ -228,11 +297,21 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(tmp_path: Path)
         "https://app.example.test/login?next=https%3A%2F%2Fapp.example.test%2Fcb%3Ftoken%3DnestedSecret88"
     )
     assert "nestedSecret88" not in nested
-    webhook = "https://hooks.slack.com/services/" + "T00000000/B00000000/" + "XXXXXXXXXXXXXXXXXXXXXXXX"
+    webhook = (
+        "https://hooks.slack.com/services/"
+        + "T00000000/B00000000/"
+        + "XXXXXXXXXXXXXXXXXXXXXXXX"
+    )
     assert "XXXXXXXXXXXXXXXXXXXXXXXX" not in scrub_url(webhook)
     assert "kindSecret77" not in normalize_kind("err-/reset?token=kindSecret77")
 
-    no_hdrs = Finding("/api/a", "console-error", "https://staging.example.test/api/a", "Boom", status=500)
+    no_hdrs = Finding(
+        "/api/a",
+        "console-error",
+        "https://staging.example.test/api/a",
+        "Boom",
+        status=500,
+    )
     assert "Access-Control-Allow-Origin missing" not in format_issue_body(no_hdrs)
 
     root = _setup_repo(
@@ -242,7 +321,9 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(tmp_path: Path)
             "nightly_e2e": {
                 "url": "https://staging.example.test",
                 "max_issues_per_run": 1,
-                "cors_error_endpoints": [{"path": "/api/a", "origin": "https://app.example.test"}],
+                "cors_error_endpoints": [
+                    {"path": "/api/a", "origin": "https://app.example.test"}
+                ],
             }
         },
     )
@@ -290,7 +371,9 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(tmp_path: Path)
             }
         )
     )
-    res = _run_cli(root, "nightly-e2e", "file-issues", "--findings", str(findings_f), env=env)
+    res = _run_cli(
+        root, "nightly-e2e", "file-issues", "--findings", str(findings_f), env=env
+    )
     assert res.returncode == 0
     calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
     assert not any(c[:2] == ["issue", "create"] for c in calls)
@@ -298,7 +381,9 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(tmp_path: Path)
     fresh_bin = tmp_path / "fresh-bin"
     fresh_log = _write_stub_forge(fresh_bin, "gh", [])
     fresh_env = {**os.environ, "PATH": f"{fresh_bin}{os.pathsep}{orig_path}"}
-    res2 = _run_cli(root, "nightly-e2e", "file-issues", "--findings", str(findings_f), env=fresh_env)
+    res2 = _run_cli(
+        root, "nightly-e2e", "file-issues", "--findings", str(findings_f), env=fresh_env
+    )
     assert res2.returncode == 0
     fresh_calls = [json.loads(line) for line in fresh_log.read_text().splitlines()]
     assert any(c[:2] == ["issue", "create"] for c in fresh_calls)
@@ -309,17 +394,21 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(tmp_path: Path)
         json.dumps({"findings": [{"route": "/a", "rule": "legacy", "confirmed": True}]})
     )
     assert (
-        _run_cli(root, "nightly-e2e", "file-issues", "--findings", str(missing_kind), env=fresh_env).returncode
+        _run_cli(
+            root,
+            "nightly-e2e",
+            "file-issues",
+            "--findings",
+            str(missing_kind),
+            env=fresh_env,
+        ).returncode
         != 0
     )
 
 
-def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _assert_config_cache_reuse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import agent_hooks
     import gate_config
-    import plans
     import shipping
     from nightly_e2e import sync_nightly
     from project_files import NIGHTLY_CONFIGS, NIGHTLY_UNCONFIGURED
@@ -327,13 +416,20 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
     with pytest.raises(TypeError):
         sync_nightly(tmp_path, None)
 
+    ship_cfg: dict[str, object] = {
+        "base": "develop",
+        "checks": ["hard-eng"],
+        "ui_paths": [],
+        "ci_seconds": 600,
+        "pre_push_seconds": 1800,
+        "pre_push_checks": "ci",
+        "pre_push_mutation_seconds": 0,
+        "delivery": [],
+    }
     dis_root = _setup_repo(
         tmp_path,
         "disabled-ship",
-        extra_gates={
-            "shipping": {"base": "develop", "checks": ["hard-eng"]},
-            "nightly_e2e": {"enabled": False},
-        },
+        extra_gates={"shipping": ship_cfg, "nightly_e2e": {"enabled": False}},
     )
     NIGHTLY_CONFIGS.clear()
     NIGHTLY_UNCONFIGURED[0] = None
@@ -341,9 +437,7 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
     assert NIGHTLY_UNCONFIGURED[0] is dis_root
 
     plain_root = _setup_repo(
-        tmp_path,
-        "plain-noyaml",
-        extra_gates={"shipping": {"base": "develop", "checks": ["hard-eng"]}},
+        tmp_path, "plain-noyaml", extra_gates={"shipping": ship_cfg}
     )
     NIGHTLY_CONFIGS.clear()
     NIGHTLY_UNCONFIGURED[0] = None
@@ -353,9 +447,23 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
         raise ModuleNotFoundError("No module named 'yaml'", name="yaml")
 
     reopened: list[Path] = []
-    monkeypatch.setattr(gate_config, "load_groups", yaml_missing_after_policy)
-    monkeypatch.setattr("project_files.nightly_config_for", lambda r: reopened.append(r))
-    assert "no PyYAML" in agent_hooks.gate_status(plain_root) and reopened == []
+
+    def record_reopen(r: Path) -> None:
+        reopened.append(r)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(gate_config, "load_groups", yaml_missing_after_policy)
+        mp.setattr("project_files.nightly_config_for", record_reopen)
+        assert "no PyYAML" in agent_hooks.gate_status(plain_root) and reopened == []
+
+
+def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plans
+    from project_files import NIGHTLY_CONFIGS
+
+    _assert_config_cache_reuse(tmp_path, monkeypatch)
 
     root = _setup_repo(
         tmp_path,

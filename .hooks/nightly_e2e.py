@@ -7,12 +7,12 @@ import ipaddress
 import json
 import re
 import subprocess
-import sys
 import urllib.error
 import urllib.parse as urlparse
+import urllib.request
 from argparse import Namespace
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, NotRequired, TypedDict, cast
@@ -26,6 +26,7 @@ DEFAULT_MAX_ISSUES_PER_RUN = 5
 DEFAULT_WORKFLOW = ".github/workflows/nightly-e2e.yml"
 
 ALLOWED_METHODS = frozenset({"GET", "HEAD"})
+PROD_ENV_NAMES = frozenset({"prod", "production", "live"})
 INFRA_KINDS = frozenset(
     {"timeout", "infra-error", "network-timeout", "dns-error", "runner-error"}
 )
@@ -52,12 +53,7 @@ JWT_CANDIDATE_RE = re.compile(
 )
 HOME_PATH_RE = re.compile(r"(?:/Users/|/home/|C:\\Users\\)[^\s'\"`,;)]+")
 URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>)\]]+")
-CLOSES_ISSUE_RE = re.compile(
-    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9][0-9]*)\b"
-)
-PLAN_CLOSES_RE = re.compile(
-    r"(?im)^(?:\s*[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9][0-9]*)\b"
-)
+REL_URL_QUERY_RE = re.compile(r"(?<![A-Za-z0-9:/])/[A-Za-z0-9._~/%-]+\?[^\s'\"<>)\]]+")
 ISSUE_REF_RE = re.compile(r"#([1-9][0-9]*)\b")
 NIGHTLY_DEFER_RE = re.compile(
     r"(?im)^Nightly E2E:\s*N/A — user, this session:\s*(\S.*)$"
@@ -81,10 +77,9 @@ CorsProbeSpec = TypedDict(
     "CorsProbeSpec",
     {
         "path": str,
+        "origin": str,
         "method": NotRequired[str],
-        "origin": NotRequired[str],
         "expected_statuses": NotRequired[list[int]],
-        "serves_cors": NotRequired[bool],
     },
 )
 NightlyConfig = TypedDict(
@@ -110,10 +105,9 @@ class Finding:
     url: str
     detail: str
     status: int | None = None
-    cors_headers: dict[str, str] = field(default_factory=dict)
-    console_errors: list[str] = field(default_factory=list)
+    cors_headers: dict[str, str] | None = None
+    console_errors: tuple[str, ...] = ()
     network_summary: str = ""
-    screenshot: str | None = None
     category: str = "product"
 
 
@@ -165,8 +159,14 @@ def _flag(raw: Mapping[object, object], key: str, default: bool) -> bool:
 
 def _route_path(raw: object, name: str) -> str:
     path = _text(raw, name)
-    if not path.startswith("/") or any(c.isspace() for c in path):
-        raise ValueError(f"nightly_e2e.{name}: must start with '/' ({path!r})")
+    if (
+        not path.startswith("/")
+        or path.startswith("//")
+        or any(c.isspace() for c in path)
+    ):
+        raise ValueError(
+            f"nightly_e2e.{name}: single-host path starting with '/' required ({path!r})"
+        )
     return path
 
 
@@ -177,9 +177,24 @@ def _is_non_public_ip(host: str) -> bool:
         return False
 
 
+def _has_embedded_secret(url: str) -> bool:
+    decoded = urlparse.unquote(url)
+    if secret_text.is_secret_value(url) or secret_text.is_secret_value(decoded):
+        return True
+    if any(p.search(decoded) for p in SECRET_PATS):
+        return True
+    if any(secret_text.is_jwt_token(m[0]) for m in JWT_CANDIDATE_RE.finditer(decoded)):
+        return True
+    return any(
+        secret_text.is_secret_value(seg)
+        for seg in urlparse.urlsplit(decoded).path.split("/")
+        if seg
+    )
+
+
 def _hosted_url(raw: object, name: str) -> str:
     url = _text(raw, name)
-    if secret_text.is_secret_value(url):
+    if _has_embedded_secret(url):
         raise ValueError(f"nightly_e2e.{name}: must not contain secrets")
     u = urlparse.urlsplit(url)
     scheme, host, _, user, pwd, bad = secret_text.parse_url_safe(url)
@@ -209,15 +224,23 @@ def _bounded_int(raw: object, name: str, low: int, high: int) -> int:
     return n
 
 
-def _cors_spec(item: object) -> CorsProbeSpec:
-    if isinstance(item, str):
-        return {"path": _route_path(item, "cors_error_endpoints[]")}
+def _cors_spec(item: object, base_origin: str) -> CorsProbeSpec:
     if not isinstance(item, dict):
-        raise TypeError("nightly_e2e.cors_error_endpoints: strings or objects only")
+        raise TypeError(
+            "nightly_e2e.cors_error_endpoints: objects with path and origin required"
+        )
     if bad := sorted(set(item) - set(CorsProbeSpec.__annotations__)):
         raise ValueError(f"nightly_e2e.cors_error_endpoints: unknown key {bad[0]!r}")
+    origin = _origin_of(
+        _hosted_url(item.get("origin"), "cors_error_endpoints[].origin")
+    )
+    if origin == base_origin:
+        raise ValueError(
+            "nightly_e2e.cors_error_endpoints[].origin: must be a cross-origin client origin, not nightly_e2e.url"
+        )
     spec: CorsProbeSpec = {
-        "path": _route_path(item.get("path"), "cors_error_endpoints[].path")
+        "path": _route_path(item.get("path"), "cors_error_endpoints[].path"),
+        "origin": origin,
     }
     if "method" in item:
         method = _text(item["method"], "cors_error_endpoints[].method").upper()
@@ -226,10 +249,6 @@ def _cors_spec(item: object) -> CorsProbeSpec:
                 f"nightly_e2e.cors_error_endpoints[].method: GET/HEAD only, got {method!r}"
             )
         spec["method"] = method
-    if "origin" in item:
-        spec["origin"] = _origin_of(
-            _hosted_url(item["origin"], "cors_error_endpoints[].origin")
-        )
     if "expected_statuses" in item:
         codes = item["expected_statuses"]
         if not isinstance(codes, list) or not all(
@@ -239,13 +258,11 @@ def _cors_spec(item: object) -> CorsProbeSpec:
                 "nightly_e2e.expected_statuses: 400..599 integers required"
             )
         spec["expected_statuses"] = [cast(int, c) for c in codes]
-    if "serves_cors" in item:
-        spec["serves_cors"] = _flag(item, "serves_cors", True)
     return spec
 
 
 def _config_lists(
-    raw: Mapping[object, object],
+    raw: Mapping[object, object], base_origin: str
 ) -> tuple[list[str], list[CorsProbeSpec]]:
     cmd, cors = raw.get("command", []), raw.get("cors_error_endpoints", [])
     if not isinstance(cmd, list) or not all(
@@ -254,7 +271,7 @@ def _config_lists(
         raise ValueError("nightly_e2e.command: list of nonempty strings required")
     if not isinstance(cors, list):
         raise TypeError("nightly_e2e.cors_error_endpoints must be a list")
-    return list(cmd), [_cors_spec(x) for x in cors]
+    return list(cmd), [_cors_spec(x, base_origin) for x in cors]
 
 
 def validate_nightly_config(raw: object) -> NightlyConfig | None:
@@ -277,26 +294,32 @@ def validate_nightly_config(raw: object) -> NightlyConfig | None:
         raise ValueError(
             "nightly_e2e.workflow: must be directly under .github/workflows/*.yml"
         )
-    cmd, cors = _config_lists(raw)
+    env = _text(raw.get("environment", ""), "environment", empty=True)
+    if env.lower() in PROD_ENV_NAMES:
+        raise ValueError(
+            "nightly_e2e.environment: production targets forbidden; use staging or sandbox"
+        )
+    url = _hosted_url(raw.get("url"), "url")
+    cmd, cors = _config_lists(raw, _origin_of(url))
     cap_raw = raw.get("max_issues_per_run", DEFAULT_MAX_ISSUES_PER_RUN)
     return {
         "enabled": True,
-        "url": _hosted_url(raw.get("url"), "url"),
+        "url": url,
         "schedule": " ".join(fields),
         "label": label,
         "max_issues_per_run": _bounded_int(cap_raw, "max_issues_per_run", 1, 20),
         "command": cmd,
         "cors_error_endpoints": cors,
         "workflow": wf,
-        "environment": _text(raw.get("environment", ""), "environment", empty=True),
+        "environment": env,
     }
 
 
-def sync_nightly(root: Path, raw: object | None) -> NightlyConfig | None:
+def sync_nightly(root: Path, raw: object) -> NightlyConfig | None:
     """Validate and sync `root` in `project_files.NIGHTLY_CONFIGS`."""
     from project_files import NIGHTLY_CONFIGS, NIGHTLY_UNCONFIGURED
 
-    cfg = None if raw is None else validate_nightly_config(raw)
+    cfg = validate_nightly_config(raw)
     if cfg is None:
         NIGHTLY_UNCONFIGURED[0] = root
         if NIGHTLY_CONFIGS:
@@ -334,12 +357,43 @@ def _scrub_plain(text: str) -> str:
     return HOME_PATH_RE.sub("[redacted-path]", text)
 
 
-def scrub_url(url: str) -> str:
-    """Strip userinfo, sensitive query values, and decoded path secrets/PII from a URL."""
+def _scrub_query(query: str, depth: int) -> str:
+    pairs: list[tuple[str, str]] = []
+    for k, v in urlparse.parse_qsl(query, keep_blank_values=True):
+        uv = urlparse.unquote(v)
+        hide = (
+            k.lower() in EXTRA_QUERY_KEYS
+            or secret_text.is_secret_key((k,))
+            or secret_text.is_secret_value(v, (k,))
+            or secret_text.is_secret_value(uv, (k,))
+            or bool(EMAIL_RE.search(uv))
+        )
+        if hide:
+            cleaned = "[redacted]"
+        elif depth < 2 and ("://" in uv or ("?" in uv and "=" in uv)):
+            cleaned = (
+                scrub_url(uv, _depth=depth + 1)
+                if uv.startswith(("http://", "https://", "/"))
+                else scrub_text(uv)
+            )
+        else:
+            cleaned = _scrub_plain(uv)
+        pairs.append((k, cleaned))
+    return urlparse.urlencode(pairs)
+
+
+def scrub_url(url: str, *, _depth: int = 0) -> str:
+    """Strip userinfo, webhooks, sensitive query values, nested URLs, and decoded path secrets/PII."""
     if not (s := url.strip()):
         return ""
+    if secret_text.SECRET_WEBHOOK_URL_RE.search(s):
+        return "[redacted-secret]"
     u = urlparse.urlsplit(s)
+    clean_path = _scrub_plain(urlparse.unquote(u.path))
+    clean_query = _scrub_query(u.query, _depth) if u.query else ""
     if not u.scheme or not u.hostname:
+        if u.query:
+            return urlparse.urlunsplit(("", "", clean_path, clean_query, ""))
         return _scrub_plain(urlparse.unquote(s))
     host = f"[{u.hostname.lower()}]" if ":" in u.hostname else u.hostname.lower()
     try:
@@ -347,24 +401,14 @@ def scrub_url(url: str) -> str:
     except ValueError:
         return _scrub_plain(urlparse.unquote(s))
     netloc = f"{host}:{port}" if port is not None else host
-    pairs: list[tuple[str, str]] = []
-    for k, v in urlparse.parse_qsl(u.query, keep_blank_values=True):
-        hide = (
-            k.lower() in EXTRA_QUERY_KEYS
-            or secret_text.is_secret_key((k,))
-            or secret_text.is_secret_value(v, (k,))
-            or bool(EMAIL_RE.search(v))
-        )
-        pairs.append((k, "[redacted]" if hide else _scrub_plain(urlparse.unquote(v))))
-    clean_path = _scrub_plain(urlparse.unquote(u.path))
-    return urlparse.urlunsplit(
-        (u.scheme.lower(), netloc, clean_path, urlparse.urlencode(pairs), "")
-    )
+    return urlparse.urlunsplit((u.scheme.lower(), netloc, clean_path, clean_query, ""))
 
 
 def scrub_text(text: str) -> str:
-    """Remove secrets, URL credentials, auth headers, webhook URLs, emails, phones, and home paths."""
-    return _scrub_plain(URL_IN_TEXT_RE.sub(lambda m: scrub_url(m[0]), text))
+    """Remove secrets, URL credentials, relative query tokens, webhooks, emails, phones, and home paths."""
+    out = URL_IN_TEXT_RE.sub(lambda m: scrub_url(m[0]), text)
+    out = REL_URL_QUERY_RE.sub(lambda m: scrub_url(m[0]), out)
+    return _scrub_plain(out)
 
 
 def normalize_route(route: str) -> str:
@@ -382,7 +426,7 @@ def normalize_route(route: str) -> str:
 
 def normalize_kind(kind: str) -> str:
     return (
-        KIND_SEP_RE.sub("-", _scrub_plain(kind.strip()).lower()).strip("-") or "unknown"
+        KIND_SEP_RE.sub("-", scrub_text(kind.strip()).lower()).strip("-") or "unknown"
     )
 
 
@@ -403,27 +447,23 @@ def _is_infra(f: Finding) -> bool:
 def confirm_findings(
     initial: Sequence[Finding], rerun: Callable[[Finding], Finding | None]
 ) -> ConfirmResult:
-    """Confirm failures with one retry pass; separate blips and infra faults from product bugs."""
+    """Confirm failures with one retry pass; require the retry to reproduce the same product finding."""
     confirmed: list[Finding] = []
     blips: list[Finding] = []
     infra: list[Finding] = []
     for item in initial:
         latest = rerun(item)
-        (blips if latest is None else infra if _is_infra(latest) else confirmed).append(
-            item if latest is None else latest
-        )
+        if latest is None:
+            blips.append(item)
+        elif _is_infra(latest):
+            infra.append(latest)
+        elif _is_infra(item) or failure_fingerprint(
+            item.route, item.kind
+        ) != failure_fingerprint(latest.route, latest.kind):
+            blips.append(item)
+        else:
+            confirmed.append(latest)
     return ConfirmResult(confirmed, blips, infra)
-
-
-def _safe_screenshot_url(raw: str | None) -> str | None:
-    if not raw or not (s := raw.strip()):
-        return None
-    scheme, host, _, user, pwd, bad = secret_text.parse_url_safe(s)
-    return (
-        scrub_url(s)
-        if not bad and scheme == "https" and host and not user and not pwd
-        else None
-    )
 
 
 def format_issue_title(f: Finding) -> str:
@@ -449,7 +489,7 @@ def format_issue_body(f: Finding) -> str:
     ]
     if f.status is not None:
         lines.append(f"HTTP status: {f.status}")
-    if f.status is not None or f.cors_headers:
+    if f.cors_headers is not None:
         lines.append(f"CORS headers: {_format_cors_headers(f.status, f.cors_headers)}")
     lines.append(f"Detail: {scrub_text(f.detail)}")
     if f.network_summary.strip():
@@ -458,8 +498,6 @@ def format_issue_body(f: Finding) -> str:
         lines.extend(
             ["Console errors:", *(f"- {scrub_text(e)}" for e in f.console_errors[:10])]
         )
-    if shot := _safe_screenshot_url(f.screenshot):
-        lines.append(f"Screenshot: {shot}")
     return "\n".join(lines) + "\n"
 
 
@@ -489,7 +527,7 @@ def plan_issue_filings(
 
 
 def _flatten_gh_items(raw_json: str) -> list[dict[object, object]]:
-    parsed = json.loads(raw_json) if raw_json.strip() else []
+    parsed: object = json.loads(raw_json) if raw_json.strip() else []
     if not isinstance(parsed, list):
         raise TypeError("Forge issue listing must return a JSON list")
     items = (
@@ -501,15 +539,16 @@ def _flatten_gh_items(raw_json: str) -> list[dict[object, object]]:
 
 
 def _forge_issue_items(
-    root: Path, label: str, *, include_closed: bool, since: str = ""
+    root: Path, label: str | None, *, include_closed: bool, since: str = ""
 ) -> tuple[list[dict[object, object]], bool]:
     from forge import detect_forge, glab
     from shipping import gh
 
     if detect_forge(root) != "gitlab":
         state = "all" if include_closed else "open"
+        lbl = f"&labels={urlparse.quote(label, safe='')}" if label else ""
         extra = f"&since={since}" if since else ""
-        ep = f"repos/{{owner}}/{{repo}}/issues?state={state}&labels={urlparse.quote(label, safe='')}{extra}&per_page=100"
+        ep = f"repos/{{owner}}/{{repo}}/issues?state={state}{lbl}{extra}&per_page=100"
         return _flatten_gh_items(gh(root, "api", "--paginate", "--slurp", ep)), False
     out: list[dict[object, object]] = []
     base = (
@@ -520,13 +559,12 @@ def _forge_issue_items(
         *(("--all",) if include_closed else ()),
         "--per-page",
         "100",
-        "--label",
-        label,
+        *(("--label", label) if label else ()),
     )
     page = 1
     while True:
         raw = glab(root, *base, "--page", str(page), timeout=15.0)
-        parsed = json.loads(raw) if raw.strip() else []
+        parsed: object = json.loads(raw) if raw.strip() else []
         if not isinstance(parsed, list):
             raise TypeError("GitLab issue listing must return a JSON list")
         rows = [row for row in parsed if isinstance(row, dict)]
@@ -550,12 +588,21 @@ def list_open_nightly_issues(root: Path, label: str = DEFAULT_LABEL) -> list[Ope
     ]
 
 
-def _count_sent_today(root: Path, label: str) -> int:
+def _count_sent_today(root: Path) -> int:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
-    items, _ = _forge_issue_items(
-        root, label, include_closed=True, since=f"{today}T00:00:00Z"
+    items, is_gl = _forge_issue_items(
+        root, None, include_closed=True, since=f"{today}T00:00:00Z"
     )
-    return sum(1 for row in items if str(row.get("created_at") or "").startswith(today))
+    bk = "description" if is_gl else "body"
+    return sum(
+        1
+        for row in items
+        if str(row.get("created_at") or "").startswith(today)
+        and (
+            FINGERPRINT_RE.search(str(row.get(bk) or ""))
+            or str(row.get("title") or "").startswith("[nightly-e2e] ")
+        )
+    )
 
 
 def create_nightly_issue(root: Path, label: str, title: str, body: str) -> str:
@@ -571,16 +618,28 @@ def create_nightly_issue(root: Path, label: str, title: str, body: str) -> str:
     ).strip()
 
 
+def _ensure_gh_label(root: Path, label: str) -> None:
+    from shipping import ShippingError, gh
+
+    desc = "Automated nightly staging E2E failure"
+    try:
+        gh(root, "label", "create", label, "--description", desc, "--color", "d93f0b")
+    except ShippingError as err:
+        if "already exists" not in str(err).lower():
+            raise
+
+
 def file_nightly_issues(
     root: Path, config: NightlyConfig, confirmed: Sequence[Finding]
 ) -> FilingResult:
-    """List open issues, deduplicate by fingerprint, enforce persistent daily HE-SEND-LIMIT cap, and file."""
+    """Deduplicate by fingerprint, enforce label-independent daily HE-SEND-LIMIT cap, and file."""
+    if not confirmed:
+        return FilingResult([], [], [])
     from forge import detect_forge
-    from shipping import gh
 
     label = config["label"]
     open_issues = list_open_nightly_issues(root, label)
-    sent_today = _count_sent_today(root, label)
+    sent_today = _count_sent_today(root)
     plan = plan_issue_filings(
         confirmed,
         open_issues,
@@ -588,18 +647,7 @@ def file_nightly_issues(
         already_sent=sent_today,
     )
     if plan.to_file and detect_forge(root) != "gitlab":
-        desc = "Automated nightly staging E2E failure"
-        gh(
-            root,
-            "label",
-            "create",
-            label,
-            "--force",
-            "--description",
-            desc,
-            "--color",
-            "d93f0b",
-        )
+        _ensure_gh_label(root, label)
     filed = [
         (
             fp,
@@ -637,14 +685,14 @@ def evaluate_cors_response(
     if not serves_cors or not (400 <= status <= 599):
         return None
     pairs = _header_pairs(headers)
-    acaos = [v.strip() for k, v in pairs if k.lower() == ACAO and v.strip()]
+    acaos = [v.strip() for k, v in pairs if k.lower() == ACAO]
     acacs = [
         v.strip().lower()
         for k, v in pairs
         if k.lower() == "access-control-allow-credentials" and v.strip()
     ]
     expected = origin.rstrip("/")
-    if not acaos:
+    if not acaos or (len(acaos) == 1 and not acaos[0]):
         kind = "cors-missing-on-error"
         msg = f"HTTP {status} lacks Access-Control-Allow-Origin for {origin}; browsers turn this into an opaque network TypeError"
     elif len(acaos) > 1 or "," in acaos[0]:
@@ -666,6 +714,24 @@ def evaluate_cors_response(
     )
 
 
+def _no_redirect_https_opener() -> urllib.request.OpenerDirector:
+    opener = urllib.request.OpenerDirector()
+    secure = {
+        scheme: proxy
+        for scheme, proxy in urllib.request.getproxies().items()
+        if scheme == "https"
+    }
+    opener.add_handler(urllib.request.ProxyHandler(secure))
+    for handler in (
+        urllib.request.HTTPSHandler,
+        urllib.request.HTTPDefaultErrorHandler,
+        urllib.request.HTTPErrorProcessor,
+        urllib.request.UnknownHandler,
+    ):
+        opener.add_handler(handler())
+    return opener
+
+
 def _send_probe(
     req: Request, opener: HttpOpener | None, timeout: float
 ) -> tuple[int, list[tuple[str, str]]]:
@@ -673,9 +739,9 @@ def _send_probe(
         if opener is not None:
             status, hdrs = opener(req, timeout)
             return status, _header_pairs(hdrs)
-        from https_open import open_https
-
-        with open_https(req, timeout=timeout) as resp:
+        if not req.full_url.startswith("https://"):
+            raise ValueError(f"Only https URLs open here, not {req.full_url}")
+        with _no_redirect_https_opener().open(req, timeout=timeout) as resp:
             return resp.status, list(resp.headers.items())
     except urllib.error.HTTPError as err:
         return err.code, (list(err.headers.items()) if err.headers else [])
@@ -688,11 +754,15 @@ def probe_cors_error_endpoint(
     opener: HttpOpener | None = None,
     timeout: float = 15.0,
 ) -> Finding | None:
-    """Probe one configured read-only endpoint for CORS headers on 4xx/429/5xx error responses."""
-    path, method = spec["path"], spec.get("method", "GET")
-    origin = spec.get("origin") or _origin_of(base_url)
-    url = urlparse.urljoin(base_url.rstrip("/") + "/", path.lstrip("/"))
-    serves = spec.get("serves_cors", True)
+    """Probe one configured read-only endpoint at the staging host boundary for CORS on error responses."""
+    path, method = (
+        _route_path(spec["path"], "cors_error_endpoints[].path"),
+        spec.get("method", "GET"),
+    )
+    origin = spec["origin"].rstrip("/")
+    url = base_url.rstrip("/") + path
+    if _origin_of(url) != _origin_of(base_url):
+        raise ValueError(f"CORS probe URL left configured staging host: {url!r}")
     try:
         status, resp_hdrs = _send_probe(
             Request(url, method=method, headers={"Origin": origin}), opener, timeout
@@ -702,12 +772,12 @@ def probe_cors_error_endpoint(
         return Finding(
             normalize_route(path), "infra-error", scrub_url(url), msg, category="infra"
         )
-    if hit := evaluate_cors_response(
-        url, origin, status, resp_hdrs, serves_cors=serves, route=path
-    ):
+    if hit := evaluate_cors_response(url, origin, status, resp_hdrs, route=path):
         return hit
-    if (exp := spec.get("expected_statuses")) and status not in exp:
-        msg = f"Expected error status in {exp}, got HTTP {status}"
+    exp = spec.get("expected_statuses")
+    if (exp and status not in exp) or (not exp and not (400 <= status <= 599)):
+        want = str(exp) if exp else "4xx/5xx"
+        msg = f"Expected error status {want}, got HTTP {status}"
         return Finding(
             normalize_route(path),
             "cors-probe-unexpected-status",
@@ -729,11 +799,10 @@ def _parse_recorded_headers(raw_h: object) -> list[tuple[str, str]]:
     raise TypeError("Recorded response headers must be an object or [name, value] list")
 
 
-def evaluate_recorded_responses(
+def _evaluate_recorded(
     entries: Sequence[object], default_origin: str | None
-) -> list[Finding]:
-    """Evaluate recorded HTTP responses JSON for CORS-on-error faults."""
-    findings: list[Finding] = []
+) -> list[tuple[Finding, bool]]:
+    hits: list[tuple[Finding, bool]] = []
     for e in entries:
         if not isinstance(e, dict):
             raise TypeError("Recorded response entry must be a JSON object")
@@ -745,13 +814,21 @@ def evaluate_recorded_responses(
             raise ValueError(
                 "Recorded response requires an entry 'origin' or --origin flag"
             )
-        serves = e.get("serves_cors", True) is not False
+        if e.get("serves_cors") is not True or _origin_of(url) == _origin_of(orig):
+            continue
         route = r if isinstance(r := e.get("route"), str) else None
         if hit := evaluate_cors_response(
-            url, orig, cast(int, status), hdrs, serves_cors=serves, route=route
+            url, orig, cast(int, status), hdrs, route=route
         ):
-            findings.append(hit)
-    return findings
+            hits.append((hit, e.get("confirmed") is True))
+    return hits
+
+
+def evaluate_recorded_responses(
+    entries: Sequence[object], default_origin: str | None
+) -> list[Finding]:
+    """Evaluate recorded HTTP responses JSON marked `serves_cors: true` for cross-origin CORS faults."""
+    return [hit for hit, _ in _evaluate_recorded(entries, default_origin)]
 
 
 def _first_err_line(err: BaseException) -> str:
@@ -772,28 +849,6 @@ def session_nightly_notice(root: Path, config: NightlyConfig) -> str:
     return f'Nightly E2E: {len(open_issues)} open `{label}` issue(s): {preview}{more}. Fix one first (`Closes #<n>`) or get explicit user deferral in the plan (`Nightly E2E: N/A — user, this session: <reason> (#<n>), "<user words>"`) before starting new feature work.'
 
 
-def _branch_closing_issues(root: Path, base: str, texts: Sequence[str]) -> set[int]:
-    closed: set[int] = set()
-    if base and base != "HEAD":
-        cmd = ["git", "log", "--reverse", "--format=%x1e%B", f"{base}..HEAD"]
-        done = subprocess.run(
-            cmd, cwd=root, capture_output=True, text=True, errors="replace", check=False
-        )
-        if done.returncode == 0:
-            for chunk in done.stdout.split("\x1e"):
-                if not (msg := chunk.strip()):
-                    continue
-                nums = {int(n) for n in CLOSES_ISSUE_RE.findall(msg)}
-                (
-                    closed.difference_update
-                    if msg.splitlines()[0].lstrip().lower().startswith("revert ")
-                    else closed.update
-                )(nums)
-    for text in texts:
-        closed.update(int(n) for n in PLAN_CLOSES_RE.findall(text))
-    return closed
-
-
 def repair_first_problem(
     root: Path,
     config: NightlyConfig,
@@ -802,17 +857,18 @@ def repair_first_problem(
     stage: str = "Ready",
 ) -> str | None:
     """Refuse starting new feature work while open nightly-E2E issues remain unaddressed."""
+    from nightly_e2e_workflow import branch_closing_issues, strip_code_fences
     from plan_runs import PERSON_QUOTE
 
     if stage == "Draft":
         return None
     texts = [
-        p.read_text(encoding="utf-8", errors="replace")
+        strip_code_fences(p.read_text(encoding="utf-8", errors="replace"))
         for p in plan_paths
         if p.is_file()
     ]
     defers = [m.group(1) for t in texts for m in NIGHTLY_DEFER_RE.finditer(t)]
-    quoted = [d for d in defers if PERSON_QUOTE.search(d)]
+    quoted = [(d, m) for d in defers if (m := PERSON_QUOTE.search(d))]
     label = config["label"]
     try:
         open_issues = list_open_nightly_issues(root, label)
@@ -825,9 +881,11 @@ def repair_first_problem(
     if not open_issues:
         return None
     open_ids = {i.number for i in open_issues}
-    if open_ids & _branch_closing_issues(root, base, texts):
+    if open_ids & branch_closing_issues(root, base, texts):
         return None
-    deferred_ids = {int(n) for d in quoted for n in ISSUE_REF_RE.findall(d)}
+    deferred_ids = {
+        int(n) for d, m in quoted for n in ISSUE_REF_RE.findall(d[: m.start()])
+    }
     uncovered = sorted(open_ids - deferred_ids)
     if quoted and not uncovered:
         return None
@@ -852,142 +910,8 @@ def check_nightly_repair(
         raise ValueError(problem)
 
 
-def _load_json_list(path: Path, key: str, flag: str) -> list[object]:
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or not isinstance(raw.get(key), list):
-        raise TypeError(f"{flag} JSON must be an object {{{key!r}: [...]}}")
-    return cast(list[object], raw[key])
-
-
-def _finding_from_json(raw: object) -> tuple[Finding, bool]:
-    if not isinstance(raw, dict):
-        raise TypeError("Each finding entry must be a JSON object")
-    route = str(raw.get("route") or raw.get("url") or "/")
-    kind = str(raw.get("kind") or raw.get("rule") or "unknown")
-    st, hdrs, errs, shot = (
-        raw.get("status"),
-        raw.get("cors_headers"),
-        raw.get("console_errors"),
-        raw.get("screenshot"),
-    )
-    f = Finding(
-        route,
-        kind,
-        str(raw.get("url") or route),
-        str(raw.get("detail") or f"{kind} on {route}"),
-        cast(int, st) if _is_int(st) else None,
-        {str(k): str(v) for k, v in hdrs.items()} if isinstance(hdrs, dict) else {},
-        [str(e) for e in errs] if isinstance(errs, list) else [],
-        str(raw.get("network_summary") or ""),
-        shot if isinstance(shot, str) else None,
-        "infra" if raw.get("category") == "infra" else "product",
-    )
-    return f, (raw.get("confirmed") is not True or raw.get("retry_passed") is True)
-
-
-def _finding_to_dict(f: Finding, *, confirmed: bool) -> dict[str, object]:
-    return {
-        "fingerprint": failure_fingerprint(f.route, f.kind),
-        "route": normalize_route(f.route),
-        "kind": normalize_kind(f.kind),
-        "url": scrub_url(f.url),
-        "status": f.status,
-        "cors_headers": {k: scrub_text(v) for k, v in f.cors_headers.items()},
-        "console_errors": [scrub_text(e) for e in f.console_errors],
-        "network_summary": scrub_text(f.network_summary),
-        "screenshot": _safe_screenshot_url(f.screenshot),
-        "detail": scrub_text(f.detail),
-        "category": f.category,
-        "confirmed": confirmed,
-    }
-
-
-def _require_config(root: Path) -> NightlyConfig:
-    if (cfg := load_nightly_config(root)) is None:
-        raise ValueError("nightly_e2e is not enabled in hard-eng.gates.json")
-    return cfg
-
-
-def _run_live_cors_probes(base: str, specs: Sequence[CorsProbeSpec]) -> ConfirmResult:
-    pairs = [(s, h) for s in specs if (h := probe_cors_error_endpoint(base, s))]
-    by_id = {id(h): s for s, h in pairs}
-    return confirm_findings(
-        [h for _, h in pairs], lambda it: probe_cors_error_endpoint(base, by_id[id(it)])
-    )
-
-
-def _cmd_cors_check(root: Path, args: Namespace) -> int:
-    if args.responses is not None:
-        raw = _load_json_list(Path(args.responses), "responses", "--responses")
-        res = ConfirmResult(evaluate_recorded_responses(raw, args.origin), [], [])
-    elif args.url:
-        u = urlparse.urlsplit(args.url)
-        if u.scheme != "https" or not u.netloc:
-            raise ValueError("--url must be an https:// URL")
-        base = f"{u.scheme}://{u.netloc}"
-        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
-        res = _run_live_cors_probes(
-            base, [{"path": path, "origin": args.origin or base}]
-        )
-    else:
-        cfg = _require_config(root)
-        res = _run_live_cors_probes(cfg["url"], cfg["cors_error_endpoints"])
-    if args.out is not None:
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        to_d = _finding_to_dict
-        report = {
-            "findings": [to_d(f, confirmed=True) for f in res.confirmed],
-            "infra_failures": [to_d(f, confirmed=True) for f in res.infra_failures],
-            "transient_blips": [to_d(f, confirmed=False) for f in res.transient_blips],
-        }
-        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    failures = [*res.confirmed, *res.infra_failures]
-    for it in failures:
-        print(
-            f"FAIL {normalize_route(it.route)} {normalize_kind(it.kind)}: {scrub_text(it.detail)}",
-            file=sys.stderr,
-        )
-    if not failures:
-        print("Nightly E2E CORS error check passed (0 confirmed findings).")
-    return 1 if failures else 0
-
-
-def _cmd_file_issues(root: Path, args: Namespace) -> int:
-    raw_paths = args.findings
-    paths = (
-        [Path(raw_paths)]
-        if isinstance(raw_paths, (str, Path))
-        else [Path(p) for p in (raw_paths or ())]
-    )
-    if not paths:
-        raise ValueError("nightly-e2e file-issues requires --findings <path>")
-    cfg = _require_config(root)
-    entries = [e for p in paths for e in _load_json_list(p, "findings", "--findings")]
-    confirmed = [
-        f
-        for f, skip in (_finding_from_json(x) for x in entries)
-        if not skip and not _is_infra(f)
-    ]
-    res = file_nightly_issues(root, cfg, confirmed)
-    print(
-        f"Nightly E2E issues: {len(res.filed)} filed, {len(res.skipped_duplicates)} duplicate(s) skipped, "
-        f"{len(res.deferred_by_cap)} deferred by HE-SEND-LIMIT cap (max {cfg['max_issues_per_run']})."
-    )
-    for fp, url in res.filed:
-        print(f"  {fp} -> {url}")
-    return 0
-
-
 def nightly_e2e_command(root: Path, args: Namespace) -> int:
     """CLI entry for `python3 .hooks/hard-eng.py nightly-e2e <action>`."""
-    action = str(args.action)
-    if action in ("render-workflow", "validate-workflow"):
-        from nightly_e2e_workflow import workflow_command
+    from nightly_e2e_workflow import run_nightly_command
 
-        return workflow_command(root, _require_config(root), action, bool(args.write))
-    return (
-        _cmd_cors_check(root, args)
-        if action == "cors-check"
-        else _cmd_file_issues(root, args)
-    )
+    return run_nightly_command(root, args)
