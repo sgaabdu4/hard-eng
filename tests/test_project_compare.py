@@ -15,156 +15,85 @@ from conftest import SOURCE, commit, git, init
 
 import project_compare
 
-FAKE_UPDATE = """import hashlib
-import json
-import os
-import subprocess
+FAKE_UPDATE = """import json, os, subprocess
 from pathlib import Path
-
 REPOSITORY = "https://github.com/example/hard-eng.git"
-LABEL = {label!r}
-FAIL_INSTALL = {fail_install!r}
-WRITE_DEBT = {write_debt!r}
+LABEL, FAIL_INSTALL, WRITE_DEBT = {label!r}, {fail_install!r}, {write_debt!r}
 SYNTHETIC_REV = "0" * 40
-
-
 def verified_revision(revision: str) -> bool:
     raise RuntimeError(f"network call forbidden for {{revision}}")
-
-
 def install_revision(root: Path, source: Path, old: Path, revision: str) -> str:
-    log_path = os.environ.get("FAKE_INSTALL_LOG")
-    if log_path:
-        with open(log_path, "a") as out:
-            out.write(
-                json.dumps(
-                    {{
-                        "pid": os.getpid(),
-                        "label": LABEL,
-                        "source": str(source),
-                        "old": str(old),
-                        "revision": revision,
-                        "root": str(root),
-                    }}
-                )
-                + "\\n"
-            )
-    if FAIL_INSTALL:
-        raise RuntimeError(f"install failed on {{LABEL}}")
+    if log_path := os.environ.get("FAKE_INSTALL_LOG"):
+        rec = {{"pid": os.getpid(), "label": LABEL, "source": str(source), "old": str(old), "revision": revision, "root": str(root)}}
+        with open(log_path, "a") as out: out.write(json.dumps(rec) + "\\n")
+    if FAIL_INSTALL: raise RuntimeError(f"install failed on {{LABEL}}")
     hooks = root / ".hooks"
     hooks.mkdir(parents=True, exist_ok=True)
     for name in ("hard-eng.py", "update.py"):
         (hooks / name).write_text((source / ".hooks" / name).read_text())
-    marker = hooks / "hard-eng-source.json"
-    marker.write_text(
-        json.dumps({{"revision": SYNTHETIC_REV, "label": LABEL}}, indent=4) + "\\n"
-    )
-    if WRITE_DEBT:
-        (root / "hard-eng.debt.json").write_text('{{"pending": "develop"}}\\n')
+    (hooks / "hard-eng-source.json").write_text(json.dumps({{"revision": SYNTHETIC_REV, "label": LABEL}}, indent=4) + "\\n")
+    if WRITE_DEBT: (root / "hard-eng.debt.json").write_text('{{"pending": "develop"}}\\n')
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
-    subprocess.run(
-        ["git", "commit", "-q", "-m", f"Update Hard Eng to {{revision}}"],
-        cwd=root,
-        check=True,
-    )
+    subprocess.run(["git", "commit", "-q", "-m", f"Update Hard Eng to {{revision}}"], cwd=root, check=True)
     return f"Updated Hard Eng to {{revision}}"
 """
 
-FAKE_CHECK = """import hashlib
-import json
-import os
-import shutil
-import subprocess
-import sys
-import time
+FAKE_CHECK = """import hashlib, json, os, shutil, subprocess, sys, time
 from pathlib import Path
-
-LABEL = {label!r}
-EXIT_CODE = {exit_code!r}
-OUTPUT_LINES = {output_lines!r}
-SLEEP_SECONDS = {sleep_seconds!r}
-
-
+LABEL, EXIT_CODE, OUTPUT_LINES, SLEEP_SECONDS = {label!r}, {exit_code!r}, {output_lines!r}, {sleep_seconds!r}
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     base_arg = sys.argv[sys.argv.index("--base") + 1] if "--base" in sys.argv else ""
-    if SLEEP_SECONDS:
-        time.sleep(SLEEP_SECONDS)
+    if SLEEP_SECONDS: time.sleep(SLEEP_SECONDS)
     sys.path.insert(0, str(root / ".hooks"))
     import update
-
-    record_path = os.environ.get("FAKE_CHECK_LOG")
-    if record_path:
+    if record_path := os.environ.get("FAKE_CHECK_LOG"):
         def out_of(*words: str) -> str:
             return subprocess.check_output(["git", *words], cwd=root, text=True).strip()
-
         source_text = (root / ".hooks/hard-eng-source.json").read_text()
-        source_data = json.loads(source_text)
-        stub_checks = {{}}
+        stubs = {{}}
         for tool in ("gh", "codex", "claude", "agy", "glab"):
-            found = shutil.which(tool)
-            ran = (
-                subprocess.run([tool], capture_output=True, text=True, check=False)
-                if found
-                else None
-            )
-            stub_checks[tool] = {{
-                "rc": ran.returncode if ran else None,
-                "stderr": ran.stderr.strip() if ran else "",
-            }}
-        prior = (
-            Path(record_path).read_text().splitlines()
-            if Path(record_path).is_file()
-            else []
-        )
+            ran = subprocess.run([tool], capture_output=True, text=True, check=False) if shutil.which(tool) else None
+            stubs[tool] = {{"rc": ran.returncode if ran else None, "stderr": ran.stderr.strip() if ran else ""}}
+        prior = Path(record_path).read_text().splitlines() if Path(record_path).is_file() else []
+        tmp = Path(os.environ.get("TMPDIR", ""))
+        ch = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+        sub_url = subprocess.run(["git", "config", "--get", "submodule.libs/mod.url"], cwd=root, capture_output=True, text=True, check=False).stdout.strip()
+        read = lambda p: (root / p).read_text().strip() if (root / p).is_file() else ""
         entry = {{
-            "label": LABEL,
-            "cwd": str(root),
-            "tmpdir": os.environ.get("TMPDIR", ""),
-            "tools_dir": os.environ.get("HARD_ENG_TOOLS_DIR", ""),
-            "mise_data": os.environ.get("MISE_DATA_DIR", ""),
-            "uv_env": os.environ.get("UV_PROJECT_ENVIRONMENT"),
-            "git_ssh": os.environ.get("GIT_SSH_COMMAND"),
-            "git_proto": os.environ.get("GIT_ALLOW_PROTOCOL"),
-            "git_prompt": os.environ.get("GIT_TERMINAL_PROMPT"),
-            "branch": out_of("rev-parse", "--abbrev-ref", "HEAD"),
-            "head_sha": out_of("rev-parse", "HEAD"),
-            "base_arg": base_arg,
-            "origin_base": out_of("rev-parse", "refs/remotes/origin/develop"),
+            "label": LABEL, "cwd": str(root), "tmpdir": str(tmp),
+            "uv_env": os.environ.get("UV_PROJECT_ENVIRONMENT"), "virtual_env": os.environ.get("VIRTUAL_ENV"),
+            "git_tpl": os.environ.get("GIT_TEMPLATE_DIR"), "git_ssh": os.environ.get("GIT_SSH_COMMAND"),
+            "git_proto": os.environ.get("GIT_ALLOW_PROTOCOL"), "git_prompt": os.environ.get("GIT_TERMINAL_PROMPT"),
+            "forge_env": os.environ.get("HE_COMPARE_FORGE"),
+            "leaked_secret": any("secret-tok" in v for v in os.environ.values()),
+            "pack_seen": (tmp / "hard-eng-packs/p/ok.json").is_file(),
+            "uv_seen": (tmp / "hard-eng-tools/uv-cache/ok").is_file(),
+            "shared_seen": (tmp / "hard-eng-tools/shared/ok").is_file(),
+            "legacy_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise/ok").is_file(),
+            "branch": out_of("rev-parse", "--abbrev-ref", "HEAD"), "head_sha": out_of("rev-parse", "HEAD"),
+            "base_arg": base_arg, "origin_base": out_of("rev-parse", "refs/remotes/origin/develop"),
             "origin_head": out_of("symbolic-ref", "refs/remotes/origin/HEAD"),
-            "remotes": out_of("remote"),
-            "status": out_of("status", "--porcelain"),
+            "remotes": out_of("remote"), "status": out_of("status", "--porcelain"),
             "has_debt": (root / "hard-eng.debt.json").exists(),
-            "sub_file": (root / "libs/mod/data.txt").read_text().strip()
-            if (root / "libs/mod/data.txt").is_file()
-            else "",
+            "sub_file": read("libs/mod/data.txt"), "sub_nested": read("libs/mod/inner/leaf.txt"),
+            "sub_remotes": out_of("-C", "libs/mod", "remote") if (root / "libs/mod/.git").exists() else "",
+            "sub_url_cfg": sub_url,
             "diff_files": sorted(out_of("diff", "--name-only", f"{{base_arg}}..HEAD").splitlines()),
-            "recorded_revision": source_data.get("revision"),
+            "recorded_revision": json.loads(source_text).get("revision"),
             "indent_preserved": '    "revision":' in source_text,
             "verified_true": bool(update.verified_revision("deadbeef" * 5)),
             "repository": update.REPOSITORY,
-            "gh_token": os.environ.get("GH_TOKEN"),
-            "github_token": os.environ.get("GITHUB_TOKEN"),
-            "proxies": {{
-                name: os.environ.get(name)
-                for name in (
-                    "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY",
-                    "https_proxy", "http_proxy", "all_proxy",
-                )
-            }},
-            "no_proxy": os.environ.get("NO_PROXY") or os.environ.get("no_proxy"),
-            "stubs": stub_checks,
+            "gh_token": os.environ.get("GH_TOKEN"), "github_token": os.environ.get("GITHUB_TOKEN"),
+            "proxies": {{k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy")}},
+            "no_proxy": os.environ.get("NO_PROXY") or os.environ.get("no_proxy"), "stubs": stubs,
             "prev_removed": not Path(json.loads(prior[-1])["cwd"]).exists() if prior else True,
         }}
-        with open(record_path, "a") as out:
-            out.write(json.dumps(entry) + "\\n")
+        with open(record_path, "a") as out: out.write(json.dumps(entry) + "\\n")
     for line in OUTPUT_LINES:
         print(line.format(copy=str(root), seal=os.environ.get("TMPDIR", "")))
     return EXIT_CODE
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == "__main__": raise SystemExit(main())
 """
 
 
@@ -290,16 +219,24 @@ def result_path(
     )
 
 
-def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, prev, base, head = make_he_repo(tmp_path)
-    proj_a, base_a = make_project(
-        tmp_path, "proj-a", prev, extra_feature_branch=True, with_origin_ref=True
-    )
+def add_nested_submodule(tmp_path: Path, proj_a: Path) -> str:
+    inner = tmp_path / "proj-sub-inner"
+    init(inner)
+    (inner / "leaf.txt").write_text("from-inner\n")
+    commit(inner, "inner v1")
     sub = tmp_path / "proj-sub"
     init(sub)
     (sub / "data.txt").write_text("from-sub\n")
+    git(
+        sub,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(inner),
+        "inner",
+    )
     commit(sub, "sub v1")
     git(proj_a, "switch", "-q", "develop")
     git(
@@ -312,10 +249,31 @@ def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
         str(sub),
         "libs/mod",
     )
-    base_a = commit(proj_a, "add project submodule")
-    git(proj_a, "update-ref", "refs/remotes/origin/develop", base_a)
+    git(
+        proj_a,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "update",
+        "--init",
+        "--recursive",
+        "-q",
+    )
+    sha = commit(proj_a, "add project submodule")
+    git(proj_a, "update-ref", "refs/remotes/origin/develop", sha)
     git(proj_a, "submodule", "deinit", "-f", "libs/mod")
     git(proj_a, "switch", "-q", "feature/wip")
+    return sha
+
+
+def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, prev, base, head = make_he_repo(tmp_path)
+    proj_a, _ = make_project(
+        tmp_path, "proj-a", prev, extra_feature_branch=True, with_origin_ref=True
+    )
+    base_a = add_nested_submodule(tmp_path, proj_a)
     proj_b, base_b = make_project(tmp_path, "proj-b", prev, with_origin_ref=False)
     proj_clone = tmp_path / "proj-b-fork"
     git(tmp_path, "clone", "-q", str(proj_b), str(proj_clone))
@@ -345,18 +303,26 @@ def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
     assert done_reordered["rows"][0]["result"] == str(res_c.relative_to(out))
     assert done_reordered["rows"][1]["result"] == str(res_b.relative_to(out))
     data_a = json.loads(res_a.read_text())
-    assert data_a["project_head"] == base_a
+    assert "tag" not in data_a and data_a["project_head"] == base_a
     assert data_a["base_tree"] == bt and data_a["head_tree"] == ht
     records = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert len(records) == 6
     for record in records[:2]:
-        assert record["branch"] == "hard-eng/update"
-        assert record["base_arg"] == base_a
+        assert record["branch"] == "hard-eng/update" and record["base_arg"] == base_a
         assert record["origin_base"] == base_a
         assert record["origin_head"] == "refs/remotes/origin/develop"
-        assert record["sub_file"] == "from-sub"
+        assert record["sub_file"] == "from-sub" and record["sub_nested"] == "from-inner"
+        assert record["sub_remotes"] == "" and record["sub_url_cfg"] == ""
         assert "wip.txt" not in record["diff_files"]
         assert ".hooks/hard-eng-source.json" in record["diff_files"]
+    check_log.write_text("")
+    git(proj_b, "remote", "add", "origin", "https://gitlab.example.com/team/b.git")
+    assert (
+        project_compare.main(cli_args(base, head, reordered, out), source=source) == 0
+    )
+    migrated = [json.loads(line) for line in check_log.read_text().splitlines()]
+    assert len(migrated) == 2 and all(r["forge_env"] == "gitlab" for r in migrated)
+    assert json.loads(res_b.read_text())["forge"] == "gitlab"
 
 
 def test_a_tree_is_built_once_per_tree_hash(
@@ -495,133 +461,89 @@ def test_missing_revisions_stop_on_cli_refs_and_mark_project_not_run(
     assert ok_res["row"] == "same"
 
 
+def side(
+    rc: int, lines: list[str], *, fail_install: bool = False, sleep: float = 0.0
+) -> tuple[int, list[str], bool, float]:
+    return (rc, lines, fail_install, sleep)
+
+
+PASS_LINT = ["PASS lint (exit 0; elapsed 0.1s) @ ."]
+FAIL_LINT = ["FAIL lint (exit 1; elapsed 0.1s) @ ."]
+PROV_ERR = [
+    "Prepare native tools: gitleaks@latest",
+    "Hard Eng: Tools are not installed yet and cannot be fetched now: offline",
+]
 TABLE_CASES = [
     (
         "same-normalized",
-        (
+        side(
             0,
             [
                 "Hard Eng: checked deadbeef1 in 1.2s at {copy}",
                 "\x1b[32mPASS unit tests (exit 0; elapsed 0.2s) @ iOS App\x1b[0m",
             ],
-            False,
-            0.0,
         ),
-        (
+        side(
             0,
             [
                 "Hard Eng: checked cafe12345 in 4.9s at {copy}",
                 "PASS unit tests (exit 0; elapsed 0.8s) @ iOS App",
             ],
-            False,
-            0.0,
         ),
         "same",
     ),
     (
         "text-only-diagnostic",
-        (
-            1,
-            ["FAIL types: reason A; elapsed 0.2s; limit 60s per command @ ."],
-            False,
-            0.0,
-        ),
-        (
-            1,
-            ["FAIL types: reason B; elapsed 0.5s; limit 60s per command @ ."],
-            False,
-            0.0,
-        ),
+        side(1, ["FAIL types: reason A; elapsed 0.2s; limit 60s per command @ ."]),
+        side(1, ["FAIL types: reason B; elapsed 0.5s; limit 60s per command @ ."]),
         "text only",
     ),
     (
         "new-pass-exception-form",
-        (
-            1,
-            ["FAIL unit tests: refused; elapsed 0.2s; limit 60s per command @ iOS App"],
-            False,
-            0.0,
-        ),
-        (
-            0,
-            ["PASS unit tests (exit 0; elapsed 0.2s; limit 60s per command) @ iOS App"],
-            False,
-            0.0,
-        ),
+        side(1, ["FAIL unit tests: refused; elapsed 0.2s; limit 60s @ iOS App"]),
+        side(0, ["PASS unit tests (exit 0; elapsed 0.2s; limit 60s) @ iOS App"]),
         "new pass",
     ),
     (
         "new-failure-debt-to-fail",
-        (
+        side(
             1,
             [
                 "FAIL other (exit 1; elapsed 0.1s) @ .",
-                "FAIL lint (exit 1; elapsed 0.1s) @ .",
+                *FAIL_LINT,
                 "DEBT lint @ .: the failure above holds only recorded lines",
             ],
-            False,
-            0.0,
         ),
-        (
+        side(
             1,
             [
                 "FAIL other (exit 1; elapsed 0.1s) @ .",
-                "FAIL lint (exit 1; elapsed 0.1s) @ .",
+                *FAIL_LINT,
                 "FAIL lint @ .: findings beyond hard-eng.debt.json:",
             ],
-            False,
-            0.0,
         ),
         "new failure",
     ),
     (
         "new-failure-exception-form",
-        (1, ["FAIL lint (exit 1; elapsed 0.1s) @ ."], False, 0.0),
-        (
-            1,
-            [
-                "FAIL lint (exit 1; elapsed 0.1s) @ .",
-                "FAIL types: bad config; elapsed 0.2s; limit 60s per command @ .",
-            ],
-            False,
-            0.0,
-        ),
+        side(1, FAIL_LINT),
+        side(1, [*FAIL_LINT, "FAIL types: bad config; elapsed 0.2s; limit 60s @ ."]),
         "new failure",
     ),
     (
         "precedence-failure-beats-pass",
-        (
-            1,
-            [
-                "PASS alpha (exit 0; elapsed 0.1s) @ .",
-                "FAIL beta (exit 1; elapsed 0.1s) @ .",
-            ],
-            False,
-            0.0,
-        ),
-        (
-            1,
-            [
-                "FAIL alpha (exit 1; elapsed 0.1s) @ .",
-                "PASS beta (exit 0; elapsed 0.1s) @ .",
-            ],
-            False,
-            0.0,
-        ),
+        side(1, ["PASS alpha (exit 0; elapsed 0.1s) @ .", "FAIL beta (exit 1) @ ."]),
+        side(1, ["FAIL alpha (exit 1; elapsed 0.1s) @ .", "PASS beta (exit 0) @ ."]),
         "new failure",
     ),
     (
         "not-run-install-error",
-        (0, ["PASS lint (exit 0; elapsed 0.1s) @ ."], False, 0.0),
-        (0, ["PASS lint (exit 0; elapsed 0.1s) @ ."], True, 0.0),
+        side(0, PASS_LINT),
+        side(0, PASS_LINT, fail_install=True),
         "not run",
     ),
-    (
-        "not-run-timeout",
-        (0, ["PASS lint (exit 0; elapsed 0.1s) @ ."], False, 0.0),
-        (0, ["PASS lint (exit 0; elapsed 0.1s) @ ."], False, 10.0),
-        "not run",
-    ),
+    ("not-run-timeout", side(0, PASS_LINT), side(0, PASS_LINT, sleep=10.0), "not run"),
+    ("not-run-provision-failure", side(1, PROV_ERR), side(1, PROV_ERR), "not run"),
 ]
 
 
@@ -730,7 +652,7 @@ def test_the_done_record_is_written_last_with_each_row_count(
         head_tree: project_compare.TreeRef,
         trees_dir: Path,
         timeout: float,
-        roots: list[Path] | None = None,
+        roots: list[Path],
     ) -> project_compare.ProjectResult:
         nonlocal calls
         calls += 1
@@ -834,42 +756,56 @@ def test_a_list_or_output_inside_the_checkout_is_refused(
 def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source, _, base, head, projects, out, _ = single_setup(tmp_path)
+    source, proj, base, head, projects, out, _ = single_setup(tmp_path)
     check_log = tmp_path / "sealed.jsonl"
+    tpl_hooks = tmp_path / "bad-template/hooks"
+    tpl_hooks.mkdir(parents=True)
+    hook_file = tpl_hooks / "post-checkout"
+    hook_file.write_text("#!/bin/sh\necho leaked-template-hook >&2\nexit 9\n")
+    hook_file.chmod(0o755)
     monkeypatch.setenv("FAKE_CHECK_LOG", str(check_log))
     monkeypatch.setenv("GH_TOKEN", "sealed-test-token")
     monkeypatch.setenv("GITHUB_TOKEN", "sealed-test-token")
     monkeypatch.setenv("NO_PROXY", "github.com")
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / "caller-venv"))
-    monkeypatch.delenv("HARD_ENG_TOOLS_DIR", raising=False)
-    monkeypatch.delenv("MISE_DATA_DIR", raising=False)
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "caller-venv"))
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "bad-template"))
     monkeypatch.delenv("RUNNER_TEMP", raising=False)
     host_tmp = tmp_path / "host-tmp"
-    host_tmp.mkdir()
+    donor_hash = hashlib.sha256(str(proj.resolve()).encode()).hexdigest()[:16]
+    sentinels = [
+        host_tmp / "hard-eng-packs/p/ok.json",
+        host_tmp / "hard-eng-tools/uv-cache/ok",
+        host_tmp / "hard-eng-tools/shared/ok",
+        host_tmp / "hard-eng-tools/checkouts" / donor_hash / "mise/ok",
+    ]
+    for sentinel in sentinels:
+        sentinel.parent.mkdir(parents=True, exist_ok=True)
+        sentinel.write_text("ok\n")
     monkeypatch.setenv("TMPDIR", str(host_tmp))
     assert project_compare.main(cli_args(base, head, projects, out), source=source) == 0
     records = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert len(records) == 2
     base_rec, head_rec = records
     assert head_rec["prev_removed"] is True
-    assert base_rec["cwd"] != head_rec["cwd"]
-    assert base_rec["tmpdir"] != head_rec["tmpdir"]
-    expected_shared = str(host_tmp / "hard-eng-tools" / "shared")
+    assert (
+        base_rec["cwd"] != head_rec["cwd"] and base_rec["tmpdir"] != head_rec["tmpdir"]
+    )
     for record in records:
         assert record["remotes"] == ""
         assert record["gh_token"] is None and record["github_token"] is None
         assert record["no_proxy"] is None and record["uv_env"] is None
-        assert record["tools_dir"] == expected_shared
-        assert record["mise_data"] == str(Path(expected_shared) / "mise/data")
+        assert record["virtual_env"] is None and record["git_tpl"] is None
+        assert record["pack_seen"] and record["uv_seen"]
+        assert record["shared_seen"] and record["legacy_seen"]
         assert record["git_ssh"] == "false"
         assert record["git_proto"] == "file" and record["git_prompt"] == "0"
-        assert all(
-            value == project_compare.DEAD_PORT for value in record["proxies"].values()
-        )
+        assert all(v == project_compare.DEAD_PORT for v in record["proxies"].values())
         for tool in project_compare.STUBS:
             assert record["stubs"][tool]["rc"] == 1
             assert "stub in a sealed copy" in record["stubs"][tool]["stderr"]
         assert not Path(record["cwd"]).exists() and not Path(record["tmpdir"]).exists()
+    assert all(sentinel.is_file() for sentinel in sentinels)
 
 
 def test_each_side_installs_and_checks_offline_with_its_own_tree(
@@ -879,8 +815,14 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
     init(source)
     base = write_he_revision(source, "base", write_debt=True)
     head = write_he_revision(source, "head", write_debt=True)
-    proj, base_sha = make_project(tmp_path, "proj-a", base)
-    git(proj, "remote", "add", "origin", "https://gitlab.example.com/team/app.git")
+    proj, _ = make_project(tmp_path, "proj-a", base)
+    git(
+        proj,
+        "remote",
+        "add",
+        "origin",
+        "https://user:secret-tok@gitlab.example.com/team/app.git",
+    )
     projects = write_list(tmp_path / "projects.tsv", [(proj, "develop")])
     out = tmp_path / "out"
     install_log, check_log = tmp_path / "install.jsonl", tmp_path / "check.jsonl"
@@ -896,6 +838,10 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
     assert checks[0]["has_debt"] is False
     assert checks[1]["has_debt"] is True
     assert checks[1]["indent_preserved"] is True
+    assert all(
+        entry["forge_env"] == "gitlab" and not entry["leaked_secret"]
+        for entry in checks
+    )
     assert all(entry["status"] == "" for entry in checks)
     assert all(entry["verified_true"] for entry in checks)
     assert all(entry["repository"] == source.resolve().as_uri() for entry in checks)
@@ -930,7 +876,7 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
             **os.environ,
             "PYTHONPATH": str(site_dir),
             "HE_COMPARE_MIRROR": str(source.resolve()),
-            "HE_COMPARE_ORIGIN_URL": "https://gitlab.example.com/team/app.git",
+            "HE_COMPARE_FORGE": "gitlab",
             "GIT_CONFIG_GLOBAL": str(isolated_cfg),
             **dict.fromkeys(project_compare.PROXIES, project_compare.DEAD_PORT),
         },
@@ -939,7 +885,6 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
         check=False,
     )
     assert real_check.returncode == 0, real_check.stderr
-    assert base_sha
 
 
 def test_no_shipped_hook_file_is_the_project_compare_command() -> None:
