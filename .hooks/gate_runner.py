@@ -335,26 +335,6 @@ def run_projects(
     return next((result for result in results if result.returncode), results[-1])
 
 
-def shard_command(
-    group: Group,
-    gate: Gate,
-    command: list[str],
-    coverage: Path | None,
-    timeout: float,
-) -> tuple[list[str], Path | None]:
-    """A shard gate runs its own files and skips the coverage minimum; others pass through."""
-    if not gate.get("part"):
-        if gate.get("shards"):
-            from shards import require_default_settings, require_no_path
-
-            require_default_settings(ROOT, group, gate, command, variables=False)
-            require_no_path(ROOT, group, gate, command)
-        return command, coverage
-    from shards import part_command
-
-    return part_command(ROOT, group, gate, command, coverage, timeout)
-
-
 def after_run(
     group: Group, gate: Gate, command: list[str], timeout: float, rerun: bool
 ) -> None:
@@ -494,9 +474,12 @@ def run_limited_gate(
         command, coverage_path = related_command(
             command, coverage_path, gate, groups or [group], directory, related_base
         )
-        command, coverage_path = shard_command(
-            group, gate, command, coverage_path, timeout
-        )
+        if gate.get("part") or gate.get("shards"):
+            from shards import shard_command
+
+            command, coverage_path = shard_command(
+                ROOT, group, gate, command, coverage_path, timeout
+            )
         uncut = command
         if gate_config.cached_role(gate):
             from gate_cache import cached_command
@@ -567,13 +550,15 @@ def run_limited_gate(
             timeout,
             tests and not (result.returncode or related_base),
         )
-        line = gate_status_line(
-            (group, gate),
-            (result.returncode, unfixed),
-            (time.monotonic() - started, timeout),
-            (tests, command, report_path),
+        print(
+            gate_status_line(
+                (group, gate),
+                (result.returncode, unfixed),
+                (time.monotonic() - started, timeout),
+                (tests, command, report_path),
+            ),
+            flush=True,
         )
-        print(line, flush=True)
         return result.returncode != 0 and not unfixed
     except (
         ImportError,
