@@ -13,7 +13,6 @@ from dependency_graph import (
     expand_dependents,
     impact_inputs,
     is_workflow,
-    order_generated,
     reachable,
     readers_above,
     shared_for,
@@ -602,7 +601,7 @@ def selected_services(
             affected.append(group)
         elif (holds or nested) and services:
             affected.append({**group, "checks": services})
-    return order_generated(affected, reach) if has_gen else affected
+    return affected
 
 
 def validate_performance(group: Group) -> None:

@@ -672,6 +672,7 @@ def _assert_linked_extra_cases(
     (main / "lib/.env.local.dart").write_text("const envLocal = 'main';\n")
     (main / "lib/.env.imported.dart").write_text("const envImported = 'main';\n")
     (main / "lib/.env.g.dart").write_text("const envGen = 'main';\n")
+    (main / "lib/.env_routes.gr.dart").write_text("const envRoute = 'main';\n")
     hook.write_text(
         "#!/bin/sh\n"
         f"ln -sf '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
@@ -680,6 +681,7 @@ def _assert_linked_extra_cases(
         f"ln -sf '{main.resolve() / 'lib/.env.local.dart'}' \"$PWD/lib/.env.local.dart\"\n"
         f"ln -sf '{main.resolve() / 'lib/.env.imported.dart'}' \"$PWD/lib/.env.imported.dart\"\n"
         f"ln -sf '{main.resolve() / 'lib/.env.g.dart'}' \"$PWD/lib/.env.g.dart\"\n"
+        f"ln -sf '{main.resolve() / 'lib/.env_routes.gr.dart'}' \"$PWD/lib/.env_routes.gr.dart\"\n"
     )
     hook.chmod(0o755)
     spy = Mock(wraps=ship_actions.worktrees)
@@ -695,8 +697,9 @@ def _assert_linked_extra_cases(
             imported_env = snap / "lib/.env.imported.dart"
             assert imported_env.is_file() and not imported_env.is_symlink()
             assert imported_env.read_text() == "const envImported = 'main';\n"
-            assert not (snap / "lib/.env.g.dart").exists()
-            assert not (snap / "lib/.env.g.dart").is_symlink()
+            for gen_name in ("lib/.env.g.dart", "lib/.env_routes.gr.dart"):
+                assert not (snap / gen_name).exists()
+                assert not (snap / gen_name).is_symlink()
             scratch = snap / "lib/local_scratch.dart"
             assert not scratch.exists() and not scratch.is_symlink()
             env_dart = snap / "lib/.env.local.dart"
@@ -772,15 +775,18 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
                 "lib/.env.local.dart\n"
                 "lib/.env.imported.dart\n"
                 "lib/.env.g.dart\n"
+                "lib/.env_routes.gr.dart\n"
                 "GoogleService-Info.plist\n"
             ),
             "pubspec.yaml": "name: app\n",
+            "test/fixtures/.env.dart": "const fixture = 1;\n",
             "lib/main.dart": (
                 "import 'package:app/firebase_options.dart';\n"
                 "import 'package:app/chained.dart';\n"
                 "import 'package:app/main_only.dart';\n"
                 "import 'package:app/.env.imported.dart';\n"
                 "import 'package:app/.env.g.dart';\n"
+                "import 'package:app/.env_routes.gr.dart';\n"
                 "void main() {}\n"
             ),
         },
@@ -854,8 +860,8 @@ def _assert_clean_linked_snapshot_work(
     monkeypatch.setattr(
         ship_actions, "worktrees", Mock(side_effect=AssertionError("called worktrees"))
     )
-    with ship_actions.snapshot(linked, rev, env):
-        pass
+    with ship_actions.snapshot(linked, rev, env) as snap:
+        assert (snap / "test/fixtures/.env.dart").read_text() == "const fixture = 1;\n"
     assert git_spy.call_count == 2
     sub = tmp_path / "sub"
     init(sub)

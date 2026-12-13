@@ -137,11 +137,14 @@ def test_a_release_pr_that_brings_the_first_record_to_main_passes(
     git(project, "switch", "-qc", "integration")
     install(project, NEW)
     worked(project, 10, [(10, 0)], "update")
+    git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     worked(project, 9, [(10, 1)], "pr1")
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
     git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     debt.require_shrink(project, main)
-    for bad in ([(10, 1), (10, 0)], [(10, 0)], [(20, 1)]):
-        worked(project, 9, bad, f"bad-{bad[0][0]}-{len(bad)}")
+    for bad in ([(10, 2)], [(10, 1), (10, 0)], [(10, 0)], [(20, 1)]):
+        worked(project, 9, bad, f"bad-{bad[0][0]}-{bad[0][1]}-{len(bad)}")
         with pytest.raises(ValueError, match=ALONE):
             debt.require_shrink(project, main)
     git(project, "reset", "--hard", "-q", "refs/remotes/origin/integration")

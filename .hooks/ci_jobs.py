@@ -164,7 +164,7 @@ def language_filter(args: Namespace) -> LanguageFilter:
 
 
 def language_groups(groups: list[Group], languages: LanguageFilter) -> list[Group]:
-    """Groups of the chosen languages; a group kept by `only` keeps the lockfiles gate of every folder above it."""
+    """Groups of the chosen languages; a group kept by `only` keeps the lockfiles and depended-on generated gates of folders above it."""
     only, skip = languages
     if not only and not skip:
         return groups
@@ -173,17 +173,25 @@ def language_groups(groups: list[Group], languages: LanguageFilter) -> list[Grou
         language = group.get("language")
         return language not in skip and (not only or language in only)
 
-    paths = [PurePosixPath(group["path"]) for group in groups if chosen(group)]
+    kept = [group for group in groups if chosen(group)]
+    paths = [PurePosixPath(group["path"]) for group in kept]
+    has_gen = any(c.get("role") == "generated" for g in groups for c in g["checks"])
+    reach: dict[str, set[str]] = {}
+    if only and has_gen:
+        from dependency_graph import reachable
+
+        reach = reachable([g for g in groups if "depends_on" in g])
     result: list[Group] = []
     for group in groups:
         if chosen(group):
             result.append(group)
-        elif only:
-            installs = [g for g in group["checks"] if g.get("role") == "lockfiles"]
-            if installs and any(
-                PurePosixPath(group["path"]) in p.parents for p in paths
-            ):
-                result.append({**group, "checks": installs})
+        elif only and any(PurePosixPath(group["path"]) in p.parents for p in paths):
+            roles = {"lockfiles"}
+            if any(group["path"] in reach.get(k["path"], ()) for k in kept):
+                roles.add("generated")
+            prereqs = [g for g in group["checks"] if g.get("role") in roles]
+            if prereqs:
+                result.append({**group, "checks": prereqs})
     names = ", ".join(group["path"] for group in result) or "none"
     print(f"Language filter: checking {names}")
     return result

@@ -311,31 +311,6 @@ def reachable(packages: list[Group]) -> dict[str, set[str]]:
     return _reachable_edges(_package_edges(packages))
 
 
-def order_generated(groups: list[Group], reach: dict[str, set[str]]) -> list[Group]:
-    """Place any group running a `generated` gate ahead of groups that depend on it."""
-    ordered: list[Group] = []
-    for group in groups:
-        if (
-            any(g.get("role") == "generated" for g in group["checks"])
-            and (
-                pos := next(
-                    (
-                        i
-                        for i, other in enumerate(ordered)
-                        if other["path"] != group["path"]
-                        and group["path"] in reach.get(other["path"], ())
-                    ),
-                    None,
-                )
-            )
-            is not None
-        ):
-            ordered.insert(pos, group)
-        else:
-            ordered.append(group)
-    return ordered
-
-
 def reachable_from(packages: list[Group], direct: Sequence[str]) -> set[str]:
     return _walk_edges(_package_edges(packages), direct) if direct else set()
 

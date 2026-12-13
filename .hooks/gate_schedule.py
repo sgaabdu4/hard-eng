@@ -143,9 +143,17 @@ def inside(group: Group, folder: Group) -> bool:
     return path == parent or parent in path.parents
 
 
-def stays_after(item: Check, earlier: Check) -> bool:
-    """A writer may read the results of readers inside its folder."""
-    (group, _gate), (other, before) = item, earlier
+def stays_after(
+    item: Check, earlier: Check, reach: dict[str, set[str]] | None = None
+) -> bool:
+    """A writer may read the results of readers inside its folder; a `generated` gate runs ahead of packages depending on it."""
+    (group, gate), (other, before) = item, earlier
+    if (
+        gate.get("role") == "generated"
+        and group["path"] != other["path"]
+        and group["path"] in (reach or {}).get(other["path"], ())
+    ):
+        return False
     return writes(before) or inside(other, group)
 
 
@@ -170,37 +178,28 @@ def gate_order(
     """Setup first; writers as early as what they read allows; scans once disturbing
     writers and overlapping report cleaners finish; other readers; performance last."""
     links = reach or {}
-    setup = [item for item in checks if item[1].get("role") == "lockfiles"]
-    perf = [
-        item for item in checks if timed(item[1]) and item[1].get("role") != "lockfiles"
-    ]
-    scans = [item for item in checks if early_scan(item[1])]
+    setup = [c for c in checks if c[1].get("role") == "lockfiles"]
+    perf = [c for c in checks if timed(c[1]) and c[1].get("role") != "lockfiles"]
+    scans = [c for c in checks if early_scan(c[1])]
     order: list[Check] = []
     for item in checks:
         if item[1].get("role") == "lockfiles" or timed(item[1]) or early_scan(item[1]):
             continue
         if writes(item[1]):
-            after = [i + 1 for i, other in enumerate(order) if stays_after(item, other)]
+            after = [i + 1 for i, o in enumerate(order) if stays_after(item, o, links)]
             order.insert(max(after, default=0), item)
         else:
             order.append(item)
     buckets: dict[int, list[Check]] = {}
     for item in scans:
-        pos = max(
-            (
-                i + 1
-                for i, other in enumerate(order)
-                if _disturbs_scan(other, item, links) or _cleared_by(item, other)
-            ),
-            default=0,
+        hit = (
+            i + 1
+            for i, o in enumerate(order)
+            if _disturbs_scan(o, item, links) or _cleared_by(item, o)
         )
-        buckets.setdefault(pos, []).append(item)
-    merged: list[Check] = []
-    for i, item in enumerate(order):
-        merged.extend(buckets.get(i, ()))
-        merged.append(item)
-    merged.extend(buckets.get(len(order), ()))
-    return setup + merged + perf
+        buckets.setdefault(max(hit, default=0), []).append(item)
+    merged = [x for i, item in enumerate(order) for x in (*buckets.get(i, ()), item)]
+    return setup + merged + buckets.get(len(order), []) + perf
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:

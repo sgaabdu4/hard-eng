@@ -130,15 +130,15 @@ def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") ->
 
     if {tool_name(word) for word in gate["command"]} & moved:
         return True
+    pkg = PurePosixPath(package)
+    options = {
+        (folder / "analysis_options.yaml").as_posix() for folder in (pkg, *pkg.parents)
+    }
+    if options & files and _dart_analyze(gate):
+        return True
     named = {part for word in gate["command"] for part in word.split("=")}
     if gate.get("role") == "security":
         named.add(SEMGREP_FOLDER)
-    if _dart_analyze(gate):
-        pkg = PurePosixPath(package)
-        named.update(
-            (folder / "analysis_options.yaml").as_posix()
-            for folder in (pkg, *pkg.parents)
-        )
     return any(
         name in named
         or any(f"{name}/".startswith(f"{word}/") for word in named - {"."})
@@ -216,7 +216,7 @@ def update_run(
     languages: LanguageFilter = NO_LANGUAGES,
 ) -> list[Group]:
     """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
-    from dependency_graph import order_generated, reachable
+    from dependency_graph import reachable
     from gate_schedule import feeds
     from plans import default_branch_point
     from process_group import INSTALL_ROLES, _package_prereq
@@ -283,7 +283,6 @@ def update_run(
         ]
         if prereqs:
             kept.append({**group, "checks": prereqs})
-    kept = order_generated(kept, reach)
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
