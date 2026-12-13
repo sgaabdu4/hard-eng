@@ -406,8 +406,19 @@ def test_renamed_caller_outside_lib_theme_and_motion_exemption(tmp_path: Path) -
     )
     assert swift_motion is not None and "drag, swipe or animation" in swift_motion
 
+
+def test_ui_evidence_parses_swiper_import_rewrite_once(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
+    import dart_imports
+    from test_ui_quality import NO_UX
+
+    old_swiper = "import 'package:app/src/widgets/swiper.dart';\n" + WIDGET_BODY
+    new_swiper = "import 'package:app/core/widgets/swiper.dart';\n" + WIDGET_BODY
+    swiper_patch = _patch(old_swiper, new_swiper)
+    swiper_root = tmp_path / "swiper_evidence"
+    (swiper_root / "lib").mkdir(parents=True)
+    (swiper_root / "lib/home.dart").write_text(new_swiper)
     subprocess.run(
         ["git", "init", "-b", "main"], cwd=swiper_root, check=True, capture_output=True
     )
@@ -415,6 +426,13 @@ def test_renamed_caller_outside_lib_theme_and_motion_exemption(tmp_path: Path) -
     plan_file = swiper_root / "features/x/PLAN.md"
     plan_file.write_text(f"## ux_reference\n{NO_UX}\n")
     swiper_calls = 0
+    orig_strict = dart_imports._reconstruct_strict_old_lines
+
+    def count_swiper(patch: str, new_lines: list[str]) -> list[str] | None:
+        nonlocal swiper_calls
+        swiper_calls += 1
+        return orig_strict(patch, new_lines)
+
     dart_imports._reconstruct_strict_old_lines = count_swiper
     try:
         ui_proof.ui_evidence(
@@ -554,6 +572,10 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
     )
     assert calls == 1
 
+
+def test_wrapped_copy_theme_defer_and_relative_no_pubspec_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delitem(sys.modules, "dart_imports", raising=False)
     old_wrapped = (
         "import 'package:flutter/widgets.dart';\n"
@@ -606,7 +628,6 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
 
 
 def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) -> None:
-    import plan_order
     import pr_text
     from test_ui_quality import NO_UX
 
@@ -696,6 +717,13 @@ def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) ->
     assert pr_problems == []
     assert manifest_fetches == 1
 
+
+def test_plan_order_resolves_package_at_commit_and_keeps_hunks(tmp_path: Path) -> None:
+    import plan_order
+
+    rel_path = "lib/features/settings/settings_screen.dart"
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
     repo = tmp_path / "repo"
     (repo / "lib/features/settings").mkdir(parents=True)
     (repo / "pubspec.yaml").write_text(

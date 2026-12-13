@@ -12,13 +12,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol, cast
 
-from flutter_screens import guideline_problem
+from flutter_screens import dart_import_visible, guideline_problem
 from gate_config import JsonValue
 from native_ui import (
     ASSETS,
     backing_record_is_web,
     change_is_visible,
-    dart_import_visible,
     is_comment_only_patch,
     is_dart_visible,
     is_native,
@@ -99,11 +98,7 @@ def _classify_visible(change: Change) -> tuple[bool, bool]:
         and "lib" in path.parts
     ):
         dart = dart_import_visible(
-            change.patch,
-            change.text,
-            change.path,
-            change.read,
-            is_theme_path(change.path),
+            change.patch, change.text, change.path, change.read, is_theme_path
         )
         if dart is not None:
             return dart
@@ -725,9 +720,9 @@ def evidence_problem(
     return None
 
 
-def _build_changes(
+def _classify_changes(
     root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
-) -> tuple[list[Change], list[str], list[Change]]:
+) -> tuple[list[Change], list[tuple[bool, bool]], list[str]]:
     from gate_config import generated_sources
 
     changes = [
@@ -747,16 +742,15 @@ def _build_changes(
     ]
     flags = [_classify_visible(change) for change in changes]
     visible = [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
-    motion = [c for c, (_, uri) in zip(changes, flags, strict=True) if not uri]
     generated = generated_sources(root, visible)
-    return changes, [name for name in visible if name not in generated], motion
+    return changes, flags, [name for name in visible if name not in generated]
 
 
 def visible_changes(
     root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
 ) -> tuple[list[Change], list[str]]:
     """The PR's changed UI files, and the names of those that can change what a screen shows, generated sources left out."""
-    changes, visible, _ = _build_changes(root, files, patterns)
+    changes, _, visible = _classify_changes(root, files, patterns)
     return changes, visible
 
 
@@ -775,12 +769,14 @@ def ship_problem(
     plan_digest: str = "",
     count_reads: bool = False,
     downloaded: dict[str, bytes] | None = None,
+    classified: tuple[list[Change], list[tuple[bool, bool]], list[str]] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `count_reads` also needs a clean look read of every After image on this branch, after it left the base."""
     from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
-    changes, visible, motion_changes = _build_changes(root, files, patterns)
-    if problem := motion_problem(root, motion_changes, videos):
+    changes, flags, visible = classified or _classify_changes(root, files, patterns)
+    motion = [c for c, (_, uri) in zip(changes, flags, strict=True) if not uri]
+    if problem := motion_problem(root, motion, videos):
         return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
@@ -958,6 +954,7 @@ def ui_evidence(
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
     downloaded = {url: fetched[url] for url in after} if fetch is not None else {}
     kept = kept_captures(root, pull.head_sha) if merged else None
+    classified = _classify_changes(root, files, patterns)
 
     def judged_at(commit: str, saved: Path | None = None) -> str | None:
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
@@ -981,6 +978,7 @@ def ui_evidence(
                     plan_digest=plan_digest,
                     count_reads=merged is None,
                     downloaded=downloaded,
+                    classified=classified,
                 )
             except ValueError as error:
                 if merged is None:
@@ -994,6 +992,8 @@ def ui_evidence(
         )
     elif not problem and not merged:
         digests = {sha256(data) for data in downloaded.values()}
-        keep_captures(root, pull, digests, files, patterns, plan_text)
+        keep_captures(
+            root, pull, digests, files, patterns, plan_text, visible=classified[2]
+        )
     if problem:
         raise ValueError(f"UI evidence: {problem}")

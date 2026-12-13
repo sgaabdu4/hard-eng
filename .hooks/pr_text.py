@@ -756,11 +756,15 @@ def _ui_form_problems(
         [(name, patch) for name, patch, _ in raw_changes], read_plan
     )
 
+    manifest_cache: dict[str, str | None] = {}
+
     def read_optional(path: str) -> str | None:
-        try:
-            return read_plan(path)
-        except (KeyError, OSError, ValueError):
-            return None
+        if path not in manifest_cache:
+            try:
+                manifest_cache[path] = read_plan(path)
+            except (KeyError, OSError, ValueError):
+                manifest_cache[path] = None
+        return manifest_cache[path]
 
     changes = [
         Change(name, patch, source_texts.get(name), renamed=renamed, read=read_optional)
