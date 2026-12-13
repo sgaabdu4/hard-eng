@@ -50,7 +50,7 @@ def test_a_hung_gate_stops_at_three_times_its_last_passing_time(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pass_one_check(runner, tmp_path, monkeypatch)
-    times = json.loads((tmp_path / ".git/hard-eng-gate-times.json").read_text())
+    times = json.loads(gate_times.gate_times(tmp_path).read_text())
     assert set(times) == {"./suite"}
     hang_one_check(tmp_path)
     started = time.monotonic()

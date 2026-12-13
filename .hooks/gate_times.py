@@ -15,6 +15,8 @@ from project_files import keep
 
 MIB = 1024**2
 PEAKS_FILE = "hard-eng.gate-peaks.json"
+STORE_VARIABLE = "HARD_ENG_GATE_STORE"
+TIMES_FILE = "hard-eng-gate-times.json"
 GATE_FLOOR_SECONDS = 600
 RECENT_PASSES = 5
 LOCK_WAIT_SECONDS = 5.0
@@ -24,11 +26,35 @@ MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
 
 
-def times_file(root: Path) -> Path:
+def gate_store(root: Path) -> Path:
+    """The repository's folder in the kept folder that the runner names in HARD_ENG_GATE_STORE, so a new pull request reads what earlier ones passed; else a folder in the repository's own Git folder. The origin address names the repository, without a scheme or sign-in part."""
+    if kept := os.environ.get(STORE_VARIABLE):
+        origin = subprocess.run(
+            ["git", "config", "--get", "remote.origin.url"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if origin:
+            import hashlib
+
+            name = (origin.partition("://")[2] or origin).rpartition("@")[2]
+            name = name.removesuffix("/").removesuffix(".git")
+            key = hashlib.sha256(
+                json.dumps([name], sort_keys=True).encode()
+            ).hexdigest()
+            return Path(kept) / key[:16] / "gate-cache"
     common = subprocess.check_output(
-        ["git", "rev-parse", "--git-common-dir"], cwd=root, text=True
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=root,
+        text=True,
     ).strip()
-    return root / common / "hard-eng-gate-times.json"
+    return Path(common) / "hard-eng" / "gate-cache"
+
+
+def times_file(root: Path) -> Path:
+    return gate_store(root) / TIMES_FILE
 
 
 def gate_key(group: Group, gate: Gate, related_base: str | None) -> str:
@@ -159,7 +185,13 @@ def gate_limit(root: Path, key: str, budget: float) -> float:
 
 @contextmanager
 def lock_gate_times(root: Path) -> Generator[bool]:
-    with gate_times(root).with_suffix(".lock").open("w") as lock:
+    lock_path = gate_times(root).with_suffix(".lock")
+    try:
+        handle = lock_path.open("w")
+    except FileNotFoundError:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = lock_path.open("w")
+    with handle as lock:
         deadline = time.monotonic() + LOCK_WAIT_SECONDS
         while True:
             try:

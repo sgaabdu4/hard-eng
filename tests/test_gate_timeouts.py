@@ -58,7 +58,7 @@ def test_a_cleanup_fault_after_a_time_out_does_not_hide_the_time_out(
     assert "suite stopped at its limit" in shown
     assert shown.index("timed out after") < shown.index("Directory not empty")
     assert "; a second error followed it: [Errno" in shown
-    times = json.loads((tmp_path / ".git/hard-eng-gate-times.json").read_text())
+    times = json.loads(gate_times.gate_times(tmp_path).read_text())
     assert times["./suite"]["timed_out"] is True
 
 
