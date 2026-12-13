@@ -535,6 +535,7 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
         + "<td>Plain</td></tr></table>"
         + '<section style="display:flex;flex-direction:column;height:180px">'
         + '<div style="width:200px;height:20px;background:#eee">First</div>'
+        + '<div style="width:200px;margin-top:8px;height:20px;background:#eee">Second</div>'
         + '<div style="width:200px;margin-top:auto;height:20px;background:#eee">Pushed one</div>'
         + '<div style="width:200px;margin-top:auto;height:20px;background:#eee">Pushed two</div>'
         + "</section>"

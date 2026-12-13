@@ -255,24 +255,28 @@ for (const table of tables) {
     const lines = [];
     cells.forEach((cell, i) => {
       const t = firstTextOf(cell);
-      if (!t) return;
+      if (!t) { noteSkip(cell, "table-cell: no text"); return; }
       const align = cutAlign(t.s) ? (/center/.test(t.s.textAlign) ? "center" : "end") : "start";
       if (align !== "center") {
         if (!columns.has(i + 1)) columns.set(i + 1, []);
         columns.get(i + 1).push({ cell, t, align, v: align === "end" ? t.right : t.left });
-      }
+      } else noteSkip(cell, "column-edge: centred text");
       if (t.el.closest(CONTROLISH)) { if (cells.length > 1) noteSkip(cell, "cell-baseline: cell starts with a control"); return; }
       const cb = info.get(cell).b;
       let line = lines.find((l) => overlapY(l, cb) > 0);
-      if (!line) lines.push((line = { top: cb.top, bottom: cb.bottom, baselines: [] }));
-      line.baselines.push({ cell, base: t.top + fontOf(t.s).ascent });
+      if (!line) lines.push((line = { top: cb.top, bottom: cb.bottom, baselines: [], cells: [] }));
+      line.baselines.push(t.top + fontOf(t.s).ascent);
+      line.cells.push(cell);
     });
-    for (const { baselines } of lines) {
+    for (const { baselines, cells: lineCells } of lines) {
       if (baselines.length < 2) continue;
-      let lo = baselines[0], hi = baselines[0];
-      for (const item of baselines) { if (item.base < lo.base) lo = item; if (item.base > hi.base) hi = item; }
-      const off = hi.base - lo.base;
-      if (off > AL.baseline_px) report({ rule: "cell-baseline", at: gist(hi.cell), selector: selectorOf(hi.cell), with: gist(lo.cell), with_selector: selectorOf(lo.cell), baselines: [px1(lo.base), px1(hi.base)], off: px1(off), limit: AL.baseline_px });
+      let lo = 0, hi = 0;
+      for (let k = 1; k < baselines.length; k++) { if (baselines[k] < baselines[lo]) lo = k; if (baselines[k] > baselines[hi]) hi = k; }
+      const off = baselines[hi] - baselines[lo];
+      if (off > AL.baseline_px) {
+        const at = gist(row), [loB, hiB] = pairPx(baselines[lo], baselines[hi], AL.baseline_px, 10);
+        report({ rule: "cell-baseline", at, elements: [gist(lineCells[lo]), gist(lineCells[hi])], selectors: pairSelectors(lineCells[lo], lineCells[hi]), baselines: [loB, hiB], off: Number((hiB - loB).toFixed(2)), limit: AL.baseline_px }, { rule: "cell-baseline", at, off: Math.round(off * 10) / 10 });
+      }
     }
   }
   const offColumn = (entries) => new Set(entries.map((e) => e.align)).size > 1 || Math.max(...entries.map((e) => e.v)) - Math.min(...entries.map((e) => e.v)) > AL.column_px;
@@ -286,9 +290,11 @@ for (const table of tables) {
     if (!entries.length || !offColumn(entries)) continue;
     let lo = entries[0], hi = entries[0];
     for (const e of entries) { if (e.v < lo.v) lo = e; if (e.v > hi.v) hi = e; }
-    if (hi.v - lo.v <= AL.column_px) hi = entries.find((e) => e.align !== lo.align) || hi;
+    if (hi.v - lo.v <= AL.column_px) hi = entries.find((e) => e.align !== lo.align);
     const edges = [...new Set(entries.map((e) => round(e.v)))].sort((a, z) => a - z);
-    report({ rule: "column-edge", at: gist(hi.cell), selector: selectorOf(hi.cell), with: gist(lo.cell), with_selector: selectorOf(lo.cell), column, edges, values: [round(lo.v), round(hi.v)], limit: AL.column_px });
+    const values = hi.v - lo.v > AL.column_px ? pairPx(lo.v, hi.v, AL.column_px) : [round(lo.v), round(hi.v)];
+    const at = gist(entries[0].cell);
+    report({ rule: "column-edge", at, elements: [gist(lo.cell), gist(hi.cell)], selectors: pairSelectors(lo.cell, hi.cell), column, edges, values, ...(lo.align !== hi.align ? { aligns: [lo.align, hi.align] } : {}), limit: AL.column_px }, { rule: "column-edge", at, column, edges });
   }
 }
 
@@ -334,7 +340,10 @@ for (const group of repeated) {
     const head = end ? t.right : t.left;
     if (Math.abs(head - (end ? text.right : text.left)) <= LIMITS.scale_px) continue;
     const row = end ? text.right : textCentredIn(match, text) ? info.get(match).b.left : text.left;
-    if (Math.abs(head - row) > LIMITS.scale_px) report({ rule: "list-header-edge", at: gist(c), selector: selectorOf(c), with: gist(match), with_selector: selectorOf(match), header: round(head), row: round(row), limit: LIMITS.scale_px });
+    if (Math.abs(head - row) > LIMITS.scale_px) {
+      const at = gist(c), [hVal, rVal] = pairPx(head, row, LIMITS.scale_px), [sel, withSel] = pairSelectors(c, match);
+      report({ rule: "list-header-edge", at, selector: sel, with: gist(match), with_selector: withSel, header: hVal, row: rVal, limit: LIMITS.scale_px }, { rule: "list-header-edge", at, header: round(head), row: round(row) });
+    }
   }
 }
 
@@ -359,7 +368,10 @@ for (const [parent, own] of kids) {
     || Math.abs(centre - (lineTop + lh / 2)) <= AL.lead_px
     || Math.abs(centre - (bb.top + bb.bottom) / 2) <= AL.lead_px
     || Math.abs(lb.bottom - (t.top + font.ascent)) <= AL.lead_px;
-  if (!meets) report({ rule: "leading-align", at: gist(block), selector: selectorOf(block), lead: gist(lead), lead_selector: selectorOf(lead), top: round(lb.top - lineTop), values: [round(lb.top), round(lineTop)], limit: AL.lead_px });
+  if (!meets) {
+    const at = gist(block), leadAt = gist(lead), [leadTop, lineT] = pairPx(lb.top, lineTop, AL.lead_px), [sel, leadSel] = pairSelectors(block, lead);
+    report({ rule: "leading-align", at, selector: sel, lead: leadAt, lead_selector: leadSel, top: Number((leadTop - lineT).toFixed(2)), values: [leadTop, lineT], limit: AL.lead_px }, { rule: "leading-align", at, lead: leadAt, top: round(lb.top - lineTop) });
+  }
 }
 
 if (innerWidth >= AL.desktop_px) {
@@ -411,7 +423,7 @@ for (const [el, e] of box) {
 const besideIn = new Map();
 for (const cards of cardsIn.values()) {
   if (cards.length < 2) continue;
-  if (cards.length > 200) { noteSkip(cards[0].el, "stacked-card-edges: over 200 cards in container"); continue; }
+  if (cards.length > 200) { for (const card of cards) noteSkip(card.el, "stacked-card-edges: over 200 cards in container"); continue; }
   const besideSibling = (a) => {
     const p = a.el.parentElement;
     if (!besideIn.has(p)) {
@@ -427,7 +439,12 @@ for (const cards of cardsIn.values()) {
     if (a.bar || z.bar || overlapX(a, z) <= LIMITS.scale_px) continue;
     const left = Math.abs(a.left - z.left), right = Math.abs(a.right - z.right);
     const centred = a.placed && z.placed && Math.abs(left - right) <= AL.edge_seen && (a.left - z.left) * (a.right - z.right) < 0;
-    if ((left > LIMITS.scale_px || right > LIMITS.scale_px) && !centred && stackedTogether(a, z)) report({ rule: "stacked-card-edges", at: gist(z.el), selector: selectorOf(z.el), above: gist(a.el), above_selector: selectorOf(a.el), left: round(left), right: round(right), left_edges: [round(a.left), round(z.left)], right_edges: [round(a.right), round(z.right)], limit: LIMITS.scale_px });
+    if ((left > LIMITS.scale_px || right > LIMITS.scale_px) && !centred && stackedTogether(a, z)) {
+      const at = gist(z.el), above = gist(a.el), [sel, aboveSel] = pairSelectors(z.el, a.el);
+      const leftEdges = left > LIMITS.scale_px ? pairPx(a.left, z.left, LIMITS.scale_px) : [round(a.left), round(z.left)];
+      const rightEdges = right > LIMITS.scale_px ? pairPx(a.right, z.right, LIMITS.scale_px) : [round(a.right), round(z.right)];
+      report({ rule: "stacked-card-edges", at, selector: sel, above, above_selector: aboveSel, left: Number(Math.abs(leftEdges[0] - leftEdges[1]).toFixed(2)), right: Number(Math.abs(rightEdges[0] - rightEdges[1]).toFixed(2)), left_edges: leftEdges, right_edges: rightEdges, limit: LIMITS.scale_px }, { rule: "stacked-card-edges", at, above, left: round(left), right: round(right) });
+    }
   }
 }
 

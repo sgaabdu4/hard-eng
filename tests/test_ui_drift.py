@@ -672,6 +672,7 @@ def part(
     return {
         "key": ["main", "li", "ul", 0, lines, 0, "SPAN", True, 16],
         "at": at,
+        "selector": "li",
         "padding": [pad, pad, pad, pad],
         "gap": gap,
         "radius": 0,
