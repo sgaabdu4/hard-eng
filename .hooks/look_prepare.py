@@ -92,6 +92,8 @@ def prepare(root: Path, argv: list[str]) -> int:
             "look prepare: give a real page for "
             + ", ".join(f"--route '{route}=<page>'" for route in unset)
         )
+    if reason := browser.sandbox_refusal([]):
+        raise ValueError(reason)
     for group, page in pages:
         url = page_url(args.url, page) if page else args.url
         argv = [
@@ -103,8 +105,7 @@ def prepare(root: Path, argv: list[str]) -> int:
             group.name,
             *(["--state", args.state] if args.state else []),
         ]
-        if code := browser.browser_command(root, argv):
-            return code
+        browser.dispatch(root, argv)
     with keeping("records"):
         found = _evidence(root)
         if missing := [group for group in found.groups if group.problem]:

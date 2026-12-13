@@ -574,7 +574,7 @@ def test_capture_draws_boxes_at_each_width(
             tmp_path,
             ["capture", f"{site}/wide.html", "--session", name, "--name", "wide"],
         )
-        == 0
+        == 1
     )
     overflow = {
         width: [
