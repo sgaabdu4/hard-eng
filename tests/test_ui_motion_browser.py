@@ -333,3 +333,30 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         steps=[("set", "media", "reduced-motion")],
     )
     assert found(reduced, "enter-motion") == []
+
+
+def test_a_layout_that_changes_under_reduced_motion_adds_no_shift(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = ".hero{height:400px;background:#eee}.below{height:600px;background:#ddd}@media (prefers-reduced-motion: reduce){.hero{height:40px}}"
+    (tmp_path / "pages" / "h.html").write_text(
+        f"<!doctype html><html lang=en><title>T</title><style>{BASE}{css}</style><body><main><div class=hero>Hero</div><div class=below>Text below the hero</div></main></body>"
+    )
+    tab = session()
+    plain_step(tmp_path, tab, "set", "viewport", "1280", "900")
+    plain_step(tmp_path, tab, "open", f"{site}/h.html")
+    try:
+        for name in ("h", "h2"):
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", tab, "--name", name]
+                )
+                == 0
+            )
+    finally:
+        plain_step(tmp_path, tab, "close")
+    for name in ("h", "h2"):
+        record = json.loads(
+            (tmp_path / f".hard-eng/browser/{name}-1280.json").read_text()
+        )
+        assert found(record, "layout-shift") == []
