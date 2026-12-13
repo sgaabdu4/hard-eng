@@ -710,13 +710,16 @@ def broken_tools(
     probes = {}
     broken: dict[str, tuple[str, str]] = {}
     for tool in batch:
-        name = names.get(tool_name(tool))
-        if not name:
+        if not (name := names.get(tool_name(tool))):
             continue
         executable = shutil.which(name)
         if executable and Path(executable).resolve().is_relative_to(resolved_data):
             # The executable sits in <installs>/<tool>/<version link>/bin.
             version = Path(executable).parents[1].resolve().name
+            if name == "agent-browser":
+                from browser_engine import resolve_native_browser
+
+                executable = resolve_native_browser(executable)
             try:
                 probes[tool] = (
                     name,
@@ -730,10 +733,7 @@ def broken_tools(
                     ),
                 )
             except OSError as error:
-                broken[tool] = (
-                    version,
-                    f"tool install broken: {name} {version} {error}",
-                )
+                broken[tool] = version, f"tool install broken: {name} {version} {error}"
         elif all_tools:
             broken[tool] = (tool.rpartition("@")[2], f"tool install missing: {name}")
     for tool, (name, version, probe) in probes.items():
