@@ -497,12 +497,6 @@ def retired_settings(settings: Path) -> str | None:
     )
 
 
-def codex_table(server: str, settings: JsonObject) -> str:
-    from mcp_sync import codex_table_entry
-
-    return codex_table_entry(server, settings)
-
-
 def retire_codex_servers(config: str, removed: set[str]) -> str:
     expected = tomllib.loads(config)
     for name in removed:
