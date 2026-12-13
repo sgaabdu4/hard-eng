@@ -719,12 +719,12 @@ def test_a_deploy_check_refuses_a_side_branch_commit_that_holds_the_merge(
         _verify(fixture)
 
 
-def _lint_first(monkeypatch: pytest.MonkeyPatch, check: str) -> None:
+def _lint_first(monkeypatch: pytest.MonkeyPatch, check: str, *first: str) -> None:
     inner = shipping.load_policy
 
     def two_checks(root: Path, required: bool = True) -> shipping.ShippingPolicy:
         policy = cast(shipping.ShippingPolicy, inner(root, required))
-        return {**policy, "checks": ["lint", check]}
+        return {**policy, "checks": [*first, "lint", check]}
 
     monkeypatch.setattr(shipping, "load_policy", two_checks)
     monkeypatch.setattr(gitlab_ship, "load_policy", two_checks)
@@ -881,6 +881,7 @@ BEHIND_A_FAILURE = [
 ]
 
 
+@pytest.mark.parametrize("first", [(), ("docs",)], ids=["alone", "behind a missing"])
 @pytest.mark.parametrize(
     ("state", "_job", "refusal", "words", "slept"),
     BEHIND_A_FAILURE,
@@ -895,9 +896,10 @@ def test_delivered_refuses_a_skipped_check_after_a_failed_one_on_the_merge_commi
     refusal: type[shipping.ShippingError],
     words: str,
     slept: int,
+    first: tuple[str, ...],
 ) -> None:
     fixture, fake, (later,) = _world(tmp_path, monkeypatch, {})
-    _lint_first(monkeypatch, "build")
+    _lint_first(monkeypatch, "build", *first)
     fake.runs[fixture.head] = [_base_run(7, 11, conclusion="failure")]
     fake.checks[fixture.head] = [
         _build(fixture.head, 11, name="lint", conclusion="failure"),
@@ -905,7 +907,10 @@ def test_delivered_refuses_a_skipped_check_after_a_failed_one_on_the_merge_commi
     ]
     head = _pr_head(fixture, fake, "success")
     for sha, suite in ((head, 5), (later, 12)):
-        fake.checks[sha] = [_build(sha, suite, name="lint"), _build(sha, suite)]
+        fake.checks[sha] = [
+            *(_build(sha, suite, name=name) for name in (*first, "lint")),
+            _build(sha, suite),
+        ]
     with pytest.raises(refusal, match=f"required check {words}"):
         _verify(fixture)
     assert sum(clock.slept) == slept
