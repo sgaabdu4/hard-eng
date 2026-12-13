@@ -464,7 +464,7 @@ JUDGE = (
     "from change_size import judged_stage\n"
     "branch_cache.passed = lambda key: False\n"
     "branch_cache.remember = lambda key: None\n"
-    "plans._references = lambda root: (f'origin/{sys.argv[3]}', sys.argv[3])\n"
+    "plans._references = lambda root: (f'origin/{sys.argv[3]}',)\n"
     "try:\n"
     "    judged_stage(Path.cwd(), sys.argv[2], None, quick=False)\n"
     "except ValueError as error:\n"
@@ -489,20 +489,21 @@ def _merged(root: Path, ours: str, theirs: str) -> list[str]:
 
 
 def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
-    """#1221: the base branch's own plan check, with no stored pass and the default branch as the release point, judges the hotfix's checkout from its branch point; a file that the hotfix conflicts with in a trial join is only named, since the join ports it."""
+    """#1221: the base branch's own plan check, isolated from the checkout's modules, with no stored pass and the default branch as the release point, judges the hotfix's checkout from its branch point; a file of the hotfix that conflicts in the join is only named, since the join ports it."""
     from ship_actions import snapshot
-    from shipping import _fetch_remote_base, git
+    from shipping import FETCH_TIMEOUT, git
 
-    develop = _fetch_remote_base(root, base, remote)
-    main = _fetch_remote_base(root, default, remote)
-    tree = _merged(root, develop, main)[0]
-    landed = git(root, "commit-tree", tree, "-p", develop, "-p", main, "-m", "trial")
-    if conflicts := list(dict.fromkeys(_merged(root, landed.strip(), "HEAD")[1:])):
+    develop, main = (f"refs/remotes/origin/{name}" for name in (base, default))
+    specs = (f"refs/heads/{base}:{develop}", f"refs/heads/{default}:{main}")
+    git(root, "fetch", "--no-tags", remote, *specs, timeout=FETCH_TIMEOUT)
+    point = git(root, "merge-base", "HEAD", main).strip()
+    own = set(git(root, "diff", "--name-only", point, "HEAD").splitlines())
+    joined = dict.fromkeys(_merged(root, develop, "HEAD")[1:])
+    if conflicts := [name for name in joined if name in own]:
         print(
             f"Hard Eng: this hotfix conflicts with {base} in {', '.join(conflicts)}; "
             "port the change there in the join."
         )
-    point = git(root, "merge-base", "HEAD", main).strip()
     with snapshot(root, develop, dict(os.environ), prepare=False) as checkout:
         hooks = checkout / ".hooks"
         if not (hooks / "change_size.py").is_file():
@@ -510,7 +511,7 @@ def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
                 f"{base} holds no Hard Eng plan check, so this hotfix cannot meet its plan rules"
             )
         judged = subprocess.run(
-            [sys.executable, "-c", JUDGE, str(hooks), point, default],
+            [sys.executable, "-I", "-c", JUDGE, str(hooks), point, default],
             cwd=root,
             capture_output=True,
             text=True,
