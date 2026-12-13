@@ -248,6 +248,35 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
     validate_rules(root, base, True, True)
 
 
+def test_importing_and_running_doc_symbols_on_ordinary_edit_compiles_no_regex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HE-LIVING-DOCS: loading doc_symbols for an ordinary source edit with a README compiles zero regexes."""
+    import importlib
+    import re
+
+    import doc_symbols
+
+    compiled: list[str | bytes] = []
+    real_compile = re.compile
+
+    def spy_compile(
+        pattern: str | bytes, flags: int = 0
+    ) -> re.Pattern[str] | re.Pattern[bytes]:
+        compiled.append(pattern)
+        return real_compile(pattern, flags)
+
+    monkeypatch.setattr(re, "compile", spy_compile)
+    importlib.reload(doc_symbols)
+    hits = doc_symbols.removed_symbol_hits(
+        {"README.md": "# App\n", "app.py": "def keep() -> int:\n    return 2\n"},
+        ["README.md"],
+        {"app.py": [(2, "    return 1")]},
+    )
+    assert hits == []
+    assert compiled == [], compiled
+
+
 def test_a_name_still_present_elsewhere_in_the_project_passes(tmp_path: Path) -> None:
     """HE-LIVING-DOCS: a moved symbol, flag or key, a CSS custom property, an HTML comment, or plain prose passes."""
     files = {
