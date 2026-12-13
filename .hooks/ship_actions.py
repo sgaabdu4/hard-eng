@@ -375,7 +375,7 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
     }
     imported = imported_files(checkout, missing) if missing else set()
     resolved: Path | None = None
-    submodules: set[Path] | None = None
+    submodules = _submodule_paths(checkout) if wanted else set()
     for name, copied in wanted:
         if name in dart and name not in imported:
             continue
@@ -384,18 +384,15 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
             continue
         if copied and not source.is_dir():
             resolved = resolved or root.resolve()
-            if submodules is None:
-                submodules = _submodule_paths(checkout)
             if within_root(source, resolved) and _safe_parents(
                 checkout, target, submodules
             ):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
-        elif target.parent.is_dir():
-            if submodules is None:
-                submodules = _submodule_paths(checkout)
-            if any(p in submodules for p in target.relative_to(checkout).parents):
-                continue
+        elif target.parent.is_dir() and not (
+            submodules
+            and any(p in submodules for p in target.relative_to(checkout).parents)
+        ):
             if copied:
                 shutil.copytree(source, target, symlinks=True)
             else:
