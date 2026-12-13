@@ -10,7 +10,7 @@ from pathlib import Path
 
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
-from shipping import ShippingError, _pages, _pr_url, gh, load_policy, merge_settings
+from shipping import ShippingError, _api_items, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
 from update_runner import (
     REPAIR_SUBJECT,
@@ -144,14 +144,13 @@ def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
         if not isinstance(viewed, dict) or viewed.get("baseRefName") != base:
             return None
         runs = f"repos/{{owner}}/{{repo}}/commits/{fetch_base(root, base)}/check-runs"
-        paged = gh(root, "api", "--paginate", "--slurp", f"{runs}?per_page=100")
-        listed = _pages(json.loads(paged), "check_runs", "base checks")
+        listed = _api_items(root, f"{runs}?per_page=100", "check_runs", "base checks")
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     on_base = {
         run.get("name")
         for run in listed
-        if isinstance(run, dict) and str(run.get("conclusion")).upper() in FAILED
+        if str(run.get("conclusion")).upper() in FAILED
     }
     url = pull.get("url")
     return (url, base) if isinstance(url, str) and failed <= on_base else None
