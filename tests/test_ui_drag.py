@@ -6,9 +6,8 @@ from pathlib import Path
 import pytest
 from comments import ui_source_check
 from conftest import git
-from motion_lines import motion_files
 from test_quick_dart_analysis import write_parts as write
-from ui_drag import drag_findings
+from ui_drag import drag_findings, motion_files
 
 HAND_DRAG = """export function PhotoList() {
   const [dragging, setDragging] = useState(null);
@@ -446,8 +445,7 @@ def patch(*added_lines: str) -> str:
         ("src/app.css", ".toast { -webkit-animation: fade-in 200ms ease-out; }"),
         ("src/app.css", ".toast { -webkit-animation-duration: var(--motion-fast); }"),
         ("src/Card.tsx", "const faded = { animationDuration: 'var(--motion-fast)' };"),
-        ("src/Card.tsx", "  animation: ${fadeIn} var(--motion-fast) ease-out;"),
-        ("src/Card.tsx", "  animation: ${fadeIn} 200ms ease-out;"),
+        ("src/app.css", "@keyframes spinner-exit {"),
         ("src/app.css", ".news { animation: 20s linear infinite marquee; }"),
         ("src/app.css", ".slides { animation: 4s ease-in-out infinite ping-pong; }"),
         ("src/app.css", ".cta { animation: 2s ease-in-out infinite attention-pulse; }"),
@@ -477,6 +475,10 @@ def test_a_motion_line_needs_a_recording(name: str, line: str) -> None:
         ("src/app.css", "@keyframes loader-spin {"),
         ("src/theme.css", "  --toast-animation: var(--motion-fast);"),
         ("src/theme.css", "  --toast-animation-duration: var(--motion-fast);"),
+        (
+            "src/Card.tsx",
+            "<p style={{ animationDuration: '0s', color: 'var(--muted-fg)' }}>",
+        ),
         (
             "src/app.css",
             "@media (prefers-reduced-motion: reduce) { * { animation-duration: 0.0s; } }",
