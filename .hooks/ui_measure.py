@@ -83,7 +83,7 @@ FINDING_RULES = {
         ("No clutter", "duplicate-buttons extra-text field-control"),
         ("Alignment", "shared-edge chosen-row"),
         ("Design system", "press-style"),
-        ("Least effort", "row-cue"),
+        ("Least effort", "row-cue fold-header"),
         ("States", "blank-main frame-remount page-loading layout-shift"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
         (

@@ -1,6 +1,7 @@
 """Field text under 16 px on a phone, a fold-away header that opens only from its small button, and scroll ranges that cannot come into view, each with a failing page and a near miss, at every captured width."""
 
 import json
+from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
@@ -13,16 +14,22 @@ ROWS = "".join(
 )
 
 
-def counts(
-    tmp_path: Path, site: str, browser: ModuleType, body: str, rule: str
-) -> list[int]:
+def rules(
+    tmp_path: Path, site: str, browser: ModuleType, body: str
+) -> dict[int, Counter[str]]:
     (tmp_path / "pages/gap.html").write_text(
         "<!doctype html><html lang=en><title>Gap</title>"
         "<style>body{margin:0;font:16px/1.5 sans-serif}main{padding:24px}"
         "ul{list-style:none;margin:0;padding:0}</style>"
         f"<body><main>{body}</main></body>"
     )
-    found = capture(browser, tmp_path, site, "gap")
+    return capture(browser, tmp_path, site, "gap")
+
+
+def counts(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, rule: str
+) -> list[int]:
+    found = rules(tmp_path, site, browser, body)
     return [found[width][rule] for width in WIDTHS]
 
 
@@ -90,7 +97,15 @@ FOLDS = {
         f"{HEAD_CSS}<section><div class=head><a href='#more'><h2>Needs checking</h2></a>{CHEVRON}</div>{BODY}</section>{TOGGLE}",
         NONE,
     ),
+    "a-tree-row-expander": (
+        f"{HEAD_CSS}<ul role=tree><li role=treeitem aria-expanded=true><div class=head><span>Reports</span>{CHEVRON}</div></li></ul>",
+        NONE,
+    ),
 }
+ADDRESS_TITLE = (
+    f"{HEAD_CSS}<section><div class=head><h2>Needs checking</h2>{CHEVRON}</div>{BODY}</section>{TOGGLE}"
+    "<script>document.querySelector('h2').addEventListener('click', () => { location.hash = 'picked'; });</script>"
+)
 
 
 @pytest.mark.parametrize(("body", "expected"), FOLDS.values(), ids=FOLDS)
@@ -98,6 +113,17 @@ def test_a_fold_away_header_must_open_from_its_title(
     tmp_path: Path, site: str, browser: ModuleType, body: str, expected: list[int]
 ) -> None:
     assert counts(tmp_path, site, browser, body, "fold-header") == expected
+
+
+def test_a_title_that_changes_the_address_keeps_the_captured_route(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert counts(tmp_path, site, browser, ADDRESS_TITLE, "fold-header") == NONE
+    folder = tmp_path / ".hard-eng/browser"
+    assert [
+        json.loads((folder / f"gap-{width}.json").read_text())["route"]
+        for width in WIDTHS
+    ] == ["/gap.html"] * len(WIDTHS)
 
 
 EVERY = [1, 1, 1]

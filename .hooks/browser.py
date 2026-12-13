@@ -184,7 +184,7 @@ for (const selector of RINGS) {
     document.documentElement.appendChild(ring);
   }
 }
-return JSON.stringify({ missing, boxes });
+return JSON.stringify({ missing, boxes, folds: document.querySelector("[aria-expanded]") !== null });
 })()""".replace("READABLE", json.dumps(sorted(READABLE_KINDS)))
 )
 
@@ -584,6 +584,10 @@ def shoot_page(
         route, viewport_height, loaded_at = json.loads(
             json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
         )
+        from ui_fold import fold_findings
+
+        if page_result.get("folds"):
+            findings += fold_findings(tool, folder, session)
         steps = [
             verb
             for stamp, verb in session_actions(folder, session)
