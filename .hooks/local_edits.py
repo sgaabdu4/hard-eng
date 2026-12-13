@@ -68,7 +68,7 @@ def refusal_reason(stderr: str) -> str:
 
 def _run_merge_file(
     target: Path, old: Path, new: Path, *, theirs: bool = False
-) -> subprocess.CompletedProcess[str]:
+) -> "subprocess.CompletedProcess[str]":
     head = ["git"] if theirs else ["git", "-c", "merge.conflictStyle=merge"]
     flags = (
         ["--theirs"]
