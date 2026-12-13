@@ -202,7 +202,9 @@ def _script_cleanup_calls(
             nxt_op = segs[idx + 1].op if idx + 1 < len(segs) else ""
             if nxt_op == "||" or (nxt_op in PIPE_OPS and not pipefail):
                 continue
-            has_later = idx + 1 < len(segs) or line_idx + 1 < len(lines)
+            has_later = any(
+                s.op not in PIPE_OPS for s in segs[idx + 1 :]
+            ) or line_idx + 1 < len(lines)
             if not errexit and has_later:
                 continue
             if (extra := segment_cleanup_args(seg.tokens, cur_wd)) is not None:
@@ -271,7 +273,9 @@ def _step_cleanup_run_ids(
     return resolved
 
 
-def _cmd_test_run_ids(cmd: str, wd: str, pkgs: PkgInfo) -> list[str]:
+def _cmd_test_run_ids(
+    cmd: str, wd: str, pkgs: PkgInfo, *, inherited_exported: bool = False
+) -> list[str]:
     from workflow_shell import split_shell_segments
 
     assigned: str | None = None
@@ -283,6 +287,8 @@ def _cmd_test_run_ids(cmd: str, wd: str, pkgs: PkgInfo) -> list[str]:
         for seg in split_shell_segments(logical):
             seg_val = _run_id_value_in_tokens(seg.tokens)
             assigned, exported = _update_run_id_state(seg.tokens, assigned, exported)
+            if inherited_exported and seg_val and len(seg.tokens) == 1:
+                exported = seg_val
             if seg_val:
                 any_ids.append(seg_val)
             if segment_is_test_cmd(seg.tokens, wd, pkgs):
@@ -293,25 +299,33 @@ def _cmd_test_run_ids(cmd: str, wd: str, pkgs: PkgInfo) -> list[str]:
 
 
 def _step_assigned_run_ids(
-    step: dict[object, object], job_wd: str, pkgs: PkgInfo
+    step: dict[object, object],
+    job_wd: str,
+    pkgs: PkgInfo,
+    *,
+    inherited_exported: bool = False,
 ) -> list[str]:
+    step_val = str_env(step.get("env")).get("HARD_ENG_E2E_RUN_ID", "").strip()
+    is_exported = inherited_exported or bool(step_val)
     run = step.get("run")
     if isinstance(run, str):
         step_wd = step_working_dir(step, job_wd)
         cmds = direct_pkg_cmds(run, step_wd, pkgs[0])
         pkg_found: list[str] = []
         for cmd, cmd_wd in cmds[1:]:
-            if "HARD_ENG_E2E_RUN_ID=" in cmd:
-                pkg_found.extend(_cmd_test_run_ids(cmd, cmd_wd, pkgs))
+            if "HARD_ENG_E2E_RUN_ID=" in cmd and run_has_tests(cmd, cmd_wd, pkgs):
+                pkg_found.extend(
+                    _cmd_test_run_ids(cmd, cmd_wd, pkgs, inherited_exported=is_exported)
+                )
         if pkg_found:
             return pkg_found
         if "HARD_ENG_E2E_RUN_ID=" in cmds[0][0] and (
-            outer := _cmd_test_run_ids(cmds[0][0], cmds[0][1], pkgs)
+            outer := _cmd_test_run_ids(
+                cmds[0][0], cmds[0][1], pkgs, inherited_exported=is_exported
+            )
         ):
             return outer
-    if val := str_env(step.get("env")).get("HARD_ENG_E2E_RUN_ID", "").strip():
-        return [val]
-    return []
+    return [step_val] if step_val else []
 
 
 def _job_run_id_requirement(
@@ -337,7 +351,9 @@ def _job_run_id_requirement(
     ]
     values: list[str] = []
     for step in target_steps:
-        step_ids = _step_assigned_run_ids(step, job_wd, pkgs)
+        step_ids = _step_assigned_run_ids(
+            step, job_wd, pkgs, inherited_exported=bool(inherited)
+        )
         if step_ids:
             values.extend(step_ids)
         elif inherited and isinstance(step.get("run"), str):

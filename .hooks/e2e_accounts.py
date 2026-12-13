@@ -89,6 +89,7 @@ LOCATOR_ASSIGN = re.compile(
     re.MULTILINE,
 )
 BLOCK_BEFORE_BRACE = re.compile(r"(?:=>|\)|\b(?:try|catch|finally|else|do))\s*\{\s*$")
+_CY_OPT = r"(?:[^{}]|\{[^{}]{0,120}\}){0,200}"
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
         r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\s*\("
@@ -96,9 +97,9 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\bpassword\s*[:=]"
         r"|\b(?:post|put|patch)\s*\(\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`][^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"]"
-        r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]password(?:_hash)?['\"]|\bpassword(?:_hash)?)(?:\s*:|\s*[,}])"
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`]{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"]"
+        + r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]password(?:_hash)?['\"]|\bpassword(?:_hash)?)(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\bpassword\b",
         re.IGNORECASE,
     ),
@@ -108,9 +109,9 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\broles?\s*[:=]"
         r"|\b(?:post|put|patch|delete)\s*\(\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]\s*,\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]"
-        r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]roles?['\"]|\broles?)(?:\s*:|\s*[,}])"
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]"
+        + r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]roles?['\"]|\broles?)(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\broles?\s*=",
         re.IGNORECASE,
     ),
@@ -123,11 +124,11 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
         r"|\bpost\s*\(\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:DELETE|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
         r"|\bcy\.request\s*\(\s*['\"]POST['\"]\s*,\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)[^}]{0,200}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"]"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"]POST['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
-        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b[^}]{0,200}\bmethod\s*:\s*['\"]POST['\"]"
-        r"|\.from\s*\(\s*['\"]\w*sessions?\w*['\"]\s*\)\s*\.\s*(?:delete|update)\s*\("
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b){_CY_OPT}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"]"
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"]POST['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
+        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b{_CY_OPT}\bmethod\s*:\s*['\"]POST['\"]"
+        + r"|\.from\s*\(\s*['\"]\w*sessions?\w*['\"]\s*\)\s*\.\s*(?:delete|update)\s*\("
         r"|\b(?:DELETE\s+FROM|UPDATE)\s+\w*sessions?\w*\b",
         re.IGNORECASE,
     ),
@@ -135,8 +136,9 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
 
 
 def _ui_label_re(core: str) -> re.Pattern[str]:
+    regex_core = core.replace(r"[\s_-]+", r"(?:[\s_-]|\\s[+*?]?)+")
     return re.compile(
-        rf"['\"][^'\"\n]*(?:{core})[^'\"\n]*['\"]|/[^/\n]*(?:{core})[^/\n]*/[gimsuy]*",
+        rf"['\"][^'\"\n]*(?:{core})[^'\"\n]*['\"]|/[^/\n]*(?:{regex_core})[^/\n]*/[gimsuy]*",
         re.IGNORECASE,
     )
 
@@ -678,6 +680,7 @@ def _pair_covers_mutation(
     kind: str,
     suffix: str,
     all_positions: list[int],
+    exempt_spans: tuple[Span, ...] = (),
 ) -> bool:
     pos_sig = _call_signature_at(code, pos)
     if _in_spans(pos, pair.restore_spans):
@@ -686,6 +689,7 @@ def _pair_covers_mutation(
         return any(
             pair.scope[0] <= other < pair.scope[1]
             and not _in_spans(other, pair.restore_spans)
+            and not _in_spans(other, exempt_spans)
             and _call_signature_at(code, other) != pos_sig
             for other in all_positions
         )
@@ -711,7 +715,9 @@ def _uncovered_kind_hits(
         if exempt_spans and _in_spans(pos, exempt_spans):
             continue
         if not any(
-            _pair_covers_mutation(code, pair, pos, kind, suffix, positions)
+            _pair_covers_mutation(
+                code, pair, pos, kind, suffix, positions, exempt_spans
+            )
             for pair in pairs
         ):
             uncovered.add(line_of(code, pos))

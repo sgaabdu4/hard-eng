@@ -37,7 +37,7 @@ LOCAL_VAR_URL = re.compile(
     re.IGNORECASE,
 )
 PORT_PROP = re.compile(
-    r"""(?<![\w$])(['"]?)(?:port|(?:E2E_|APP_|SERVER_|WEB_|DEV_)?PORT)\1\s*:\s*([^,\n};]+)"""
+    r"""(?<![\w$])(['"]?)(?:port|(?:E2E_|APP_|SERVER_|WEB_|DEV_)?PORT)\1\s*:\s*([^,\n};]+(?:\n[ \t]*[?:][^,\n};]+)*)"""
 )
 SHORTHAND_PORT_PROP = re.compile(r"(?<=[{,\s])port(?=\s*[,}])")
 POS_PORT_LITERAL = re.compile(r"^['\"]?([1-9]\d{1,4})['\"]?$")
@@ -152,7 +152,11 @@ QUOTED_GLOB_RE = re.compile(r"""(['"])([^'"\n]+)\1""")
 WEBSERVER_KEY_RE = re.compile(r"\bwebServer\s*:\s*([\[{])")
 E2E_SPEC_FILENAME = re.compile(r"\.e2e\.[^/]+$", re.IGNORECASE)
 E2E_WF_PORT_HINT = re.compile(
-    r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser[-_\s]+tests?)(?:[^a-z]|$)",
+    r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser|acceptance)(?:[^a-z]|$)",
+    re.IGNORECASE,
+)
+NON_E2E_SCRIPT_STEM = re.compile(
+    r"(?:^|[-_.])(?:deploy|release|report|publish|migrate)(?:$|[-_.])",
     re.IGNORECASE,
 )
 CONFIG_DIR_RE = re.compile(
@@ -221,31 +225,43 @@ def _is_e2e_script(path: PurePosixPath) -> bool:
     )
 
 
+def _matches_test_glob(path: PurePosixPath, test_matches: set[tuple[str, str]]) -> bool:
+    posix = path.as_posix()
+    for base, pat in test_matches:
+        if base in {"", "."}:
+            rel = path
+        elif posix.startswith(f"{base}/"):
+            rel = PurePosixPath(posix[len(base) + 1 :])
+        else:
+            continue
+        if rel.match(pat.removeprefix("**/")):
+            return True
+    return False
+
+
 def _is_e2e_teardown_file(
     path: PurePosixPath,
     configured_dirs: set[str] | None = None,
-    test_matches: set[str] | None = None,
+    test_matches: set[tuple[str, str]] | None = None,
 ) -> bool:
     if is_e2e_config(path) or _is_e2e_script(path):
         return True
     if path.suffix.lower() not in SCRIPT_SUFFIXES:
         return False
-    if _has_dir(path, E2E_FOLDERS):
+    if _has_dir(path, E2E_FOLDERS) or (
+        test_matches and _matches_test_glob(path, test_matches)
+    ):
         return True
     if _has_dir(path, UNIT_TEST_DIRS):
         return False
     if E2E_SPEC_FILENAME.search(path.name):
         return True
-    if test_matches and any(
-        path.match(pat.removeprefix("**/")) for pat in test_matches
-    ):
-        return True
-    if configured_dirs:
-        posix = path.as_posix()
-        return any(
-            d == "." or posix == d or posix.startswith(f"{d}/") for d in configured_dirs
-        )
-    return False
+    if not configured_dirs:
+        return False
+    posix = path.as_posix()
+    return any(
+        d == "." or posix == d or posix.startswith(f"{d}/") for d in configured_dirs
+    )
 
 
 def line_of(text: str, pos: int) -> int:
@@ -258,7 +274,7 @@ def _is_assign_eq(text: str, index: int) -> bool:
     return prev not in ("=", "!", "<", ">", ":") and nxt not in ("=", ">")
 
 
-def _is_stmt_boundary(text: str, index: int) -> bool:
+def _is_stmt_boundary(text: str, index: int, pos: int) -> bool:
     ch = text[index]
     if ch in (";", "}"):
         return True
@@ -269,23 +285,23 @@ def _is_stmt_boundary(text: str, index: int) -> bool:
     if ch == "{":
         return text[index - 1 : index] != "$"
     if ch == "&":
-        return text[index - 1 : index] == "&"
+        return text[index - 1 : index] == "&" and not TERNARY_Q.search(text[index:pos])
     return ch == "=" and _is_assign_eq(text, index)
 
 
-def _step_prefix(text: str, index: int, paren: int) -> tuple[int, bool]:
+def _step_prefix(text: str, index: int, paren: int, pos: int) -> tuple[int, bool]:
     ch = text[index]
     if ch == ")":
         return paren + 1, False
     if ch == "(" and paren > 0:
         return paren - 1, False
-    return paren, paren == 0 and _is_stmt_boundary(text, index)
+    return paren, paren == 0 and _is_stmt_boundary(text, index, pos)
 
 
 def _prefix_start(text: str, pos: int) -> int:
     paren = 0
     for index in range(pos - 1, -1, -1):
-        paren, stop = _step_prefix(text, index, paren)
+        paren, stop = _step_prefix(text, index, paren, pos)
         if stop:
             return index + 1
     return 0
@@ -420,12 +436,8 @@ def _js_port_prop_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
     for match in PORT_PROP.finditer(code):
         if port := _port_prop_literal(code, match, consts):
             line = line_of(code, match.start())
-            _add_line_hit(
-                hits,
-                seen_lines,
-                line,
-                f"{name}:{line} hard-codes server port {port}; {_PORT_HINT}",
-            )
+            msg = f"{name}:{line} hard-codes server port {port}; {_PORT_HINT}"
+            _add_line_hit(hits, seen_lines, line, msg)
     if "port" in consts:
         for match in SHORTHAND_PORT_PROP.finditer(code):
             if not _inside_free_port_call(code, match.start()) and not _has_env_guard(
@@ -523,14 +535,10 @@ def _stmt_tainted_kind(body: str, tainted: dict[str, str]) -> str | None:
 def _tainted_kill_kind(line: str, tainted: dict[str, str]) -> str | None:
     if not tainted:
         return None
-    return next(
-        (
-            kind
-            for stmt in KILL_STMT.finditer(line)
-            if (kind := _stmt_tainted_kind(stmt[0], tainted))
-        ),
-        None,
-    )
+    for stmt in KILL_STMT.finditer(line):
+        if kind := _stmt_tainted_kind(stmt[0], tainted):
+            return kind
+    return None
 
 
 RESERVED_TAINT_NAMES = frozenset({"kill", "taskkill", "process", "os"})
@@ -579,20 +587,15 @@ def _update_tainted_vars(
 ) -> None:
     if extra := multiline_taints.get(line_no):
         tainted.update(extra)
-    if (port_var := PORT_LOOKUP_ASSIGN.search(line)) and port_var[
-        1
-    ] not in RESERVED_TAINT_NAMES:
-        tainted[port_var[1]] = "port"
-        if _is_local_shell_decl(line, port_var.start()):
-            local_tainted.add(port_var[1])
-        return
-    if (name_var := NAME_LOOKUP_ASSIGN.search(line)) and name_var[
-        1
-    ] not in RESERVED_TAINT_NAMES:
-        tainted[name_var[1]] = "process name"
-        if _is_local_shell_decl(line, name_var.start()):
-            local_tainted.add(name_var[1])
-        return
+    for pattern, kind in (
+        (PORT_LOOKUP_ASSIGN, "port"),
+        (NAME_LOOKUP_ASSIGN, "process name"),
+    ):
+        if (hit := pattern.search(line)) and hit[1] not in RESERVED_TAINT_NAMES:
+            tainted[hit[1]] = kind
+            if _is_local_shell_decl(line, hit.start()):
+                local_tainted.add(hit[1])
+            return
     if plain := PLAIN_VAR_ASSIGN.match(line):
         tainted.pop(plain[1], None)
         local_tainted.discard(plain[1])
@@ -619,10 +622,9 @@ def _teardown_kill_hits(name: str, code: str) -> list[str]:
     seen_lines: set[int] = set()
     hits = _direct_kill_hits(name, code, seen_lines)
     tainted = _file_lookup_taints(code)
-    has_any_lookup = bool(tainted) or bool(
-        PORT_LOOKUP_ASSIGN.search(code) or NAME_LOOKUP_ASSIGN.search(code)
-    )
-    if not has_any_lookup:
+    if not (
+        tainted or PORT_LOOKUP_ASSIGN.search(code) or NAME_LOOKUP_ASSIGN.search(code)
+    ):
         return hits
     local_tainted: set[str] = set()
     multiline_taints = _multiline_taint_map(code)
@@ -644,18 +646,18 @@ def _package_script_hits(name: str, lines: list[str], key: str, cmd: str) -> lis
     hits: list[str] = []
     if _teardown_kill_hits(name, cmd):
         hits.append(
-            f"{name}:{line_no} script `{key}` kills servers by port or name; stop only the process started by this run"
+            f"{name}:{line_no} script `{key}` kills servers by port or name; {_KILL_HINT}"
         )
     if port := _fixed_command_port(cmd):
         hits.append(
-            f"{name}:{line_no} script `{key}` hard-codes server port {port}; read the port from an env var or a free-port helper"
+            f"{name}:{line_no} script `{key}` hard-codes server port {port}; {_PORT_HINT}"
         )
     elif url := next(
         (u for u in LOCAL_PORT_URL.finditer(cmd) if not _has_env_guard(cmd, u.start())),
         None,
     ):
         hits.append(
-            f"{name}:{line_no} script `{key}` hard-codes localhost port {url[1]}; read the port from an env var or a free-port helper"
+            f"{name}:{line_no} script `{key}` hard-codes localhost port {url[1]}; {_PORT_HINT}"
         )
     return hits
 
@@ -681,11 +683,11 @@ def manifest_scripts(text: str) -> dict[str, str]:
     scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
     if not isinstance(scripts, dict):
         return {}
-    str_scripts: dict[str, str] = {}
-    for key, cmd in scripts.items():
-        if isinstance(key, str) and isinstance(cmd, str):
-            str_scripts[key] = cmd
-    return str_scripts
+    return {
+        key: cmd
+        for key, cmd in scripts.items()
+        if isinstance(key, str) and isinstance(cmd, str)
+    }
 
 
 def _package_e2e_scripts(
@@ -782,24 +784,22 @@ def _balanced_end(text: str, start: int, open_ch: str, close_ch: str) -> int:
 
 
 def _webserver_blocks(code: str) -> list[str]:
-    hit = WEBSERVER_KEY_RE.search(code)
-    if hit is None:
-        return []
-    open_pos = hit.end() - 1
-    if hit[1] == "{":
-        end = _balanced_end(code, open_pos, "{", "}")
-        return [code[open_pos : end + 1]] if end > open_pos else []
-    arr_end = _balanced_end(code, open_pos, "[", "]")
-    if arr_end <= open_pos:
-        return []
     blocks: list[str] = []
-    pos = open_pos + 1
-    while (obj_start := code.find("{", pos, arr_end)) >= 0:
-        obj_end = _balanced_end(code, obj_start, "{", "}")
-        if obj_end < 0 or obj_end >= arr_end:
-            break
-        blocks.append(code[obj_start : obj_end + 1])
-        pos = obj_end + 1
+    for hit in WEBSERVER_KEY_RE.finditer(code):
+        open_pos = hit.end() - 1
+        if hit[1] == "{":
+            end = _balanced_end(code, open_pos, "{", "}")
+            if end > open_pos:
+                blocks.append(code[open_pos : end + 1])
+            continue
+        arr_end = _balanced_end(code, open_pos, "[", "]")
+        pos = open_pos + 1
+        while arr_end > open_pos and (obj_start := code.find("{", pos, arr_end)) >= 0:
+            obj_end = _balanced_end(code, obj_start, "{", "}")
+            if obj_end < 0 or obj_end >= arr_end:
+                break
+            blocks.append(code[obj_start : obj_end + 1])
+            pos = obj_end + 1
     return blocks
 
 
@@ -809,7 +809,7 @@ def _collect_one_config_meta(
     seeds: dict[str, set[str]],
     calls: dict[str, list[tuple[str, str]]],
     test_dirs: set[str],
-    test_matches: set[str],
+    test_matches: set[tuple[str, str]],
 ) -> None:
     base = PurePosixPath(name).parent.as_posix()
     code = strip_comments(name, text)
@@ -826,7 +826,7 @@ def _collect_one_config_meta(
         )
         for glob in globs:
             if glob and not glob.startswith("*/*") and "*" in glob:
-                test_matches.add(glob)
+                test_matches.add((base, glob))
     for block in _webserver_blocks(code) or [code]:
         cwd_m = CONFIG_CWD_RE.search(block)
         target_dir = _norm_config_dir(base, cwd_m[2]) if cwd_m else base
@@ -837,7 +837,10 @@ def _collect_one_config_meta(
 
 
 _ConfigMeta = tuple[
-    dict[str, set[str]], dict[str, list[tuple[str, str]]], set[str], set[str]
+    dict[str, set[str]],
+    dict[str, list[tuple[str, str]]],
+    set[str],
+    set[tuple[str, str]],
 ]
 
 
@@ -845,7 +848,7 @@ def _config_script_metadata(texts: dict[str, str]) -> _ConfigMeta:
     seeds: dict[str, set[str]] = {}
     calls: dict[str, list[tuple[str, str]]] = {}
     test_dirs: set[str] = set()
-    test_matches: set[str] = set()
+    test_matches: set[tuple[str, str]] = set()
     for name, text in texts.items():
         if not name.startswith(UNOWNED) and is_e2e_config(PurePosixPath(name)):
             _collect_one_config_meta(name, text, seeds, calls, test_dirs, test_matches)
@@ -886,17 +889,12 @@ def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> s
     return found
 
 
-def _defaults_wd(mapping: dict[object, object]) -> str:
-    defaults = mapping.get("defaults")
-    run_cfg = defaults.get("run") if isinstance(defaults, dict) else None
-    wd = run_cfg.get("working-directory") if isinstance(run_cfg, dict) else None
-    return wd.strip() if isinstance(wd, str) and wd.strip() else ""
-
-
 def _workflow_script_targets(text: str, texts: dict[str, str]) -> set[str]:
     if not E2E_WF_PORT_HINT.search(text):
         return set()
     import yaml
+
+    from e2e_workflow_scope import defaults_working_dir
 
     try:
         wf = yaml.safe_load(text)
@@ -905,22 +903,26 @@ def _workflow_script_targets(text: str, texts: dict[str, str]) -> set[str]:
     jobs = wf.get("jobs") if isinstance(wf, dict) else None
     if not isinstance(jobs, dict):
         return set()
-    wf_wd = _defaults_wd(wf)
+    wf_wd = defaults_working_dir(wf)
     found: set[str] = set()
     for job_name, job in jobs.items():
         if not isinstance(job, dict) or not isinstance(steps := job.get("steps"), list):
             continue
-        if not E2E_WF_PORT_HINT.search(f"{job_name} {json.dumps(job, default=str)}"):
+        job_body = {k: v for k, v in job.items() if k != "needs"}
+        if not E2E_WF_PORT_HINT.search(
+            f"{job_name} {json.dumps(job_body, default=str)}"
+        ):
             continue
-        job_wd = _defaults_wd(job) or wf_wd or "."
+        job_wd = defaults_working_dir(job) or wf_wd or "."
         for step in steps:
             if isinstance(step, dict) and isinstance(run := step.get("run"), str):
                 wd = step.get("working-directory")
-                found |= _cmd_script_targets(
-                    run,
-                    wd.strip() if isinstance(wd, str) and wd.strip() else job_wd,
-                    texts,
-                )
+                base = wd.strip() if isinstance(wd, str) and wd.strip() else job_wd
+                found |= {
+                    target
+                    for target in _cmd_script_targets(run, base, texts)
+                    if not NON_E2E_SCRIPT_STEM.search(PurePosixPath(target).stem)
+                }
     return found
 
 
@@ -932,12 +934,14 @@ def _file_targets(
     path = PurePosixPath(name)
     base = path.parent.as_posix()
     if path.name == "package.json":
-        found: set[str] = set()
-        for _, cmd in _package_e2e_scripts(
+        entries = _package_e2e_scripts(
             text, meta[0].get(base, set()), meta[1].get(base, [])
-        ):
-            found |= _cmd_script_targets(cmd, base, texts)
-        return found
+        )
+        return (
+            set().union(*(_cmd_script_targets(cmd, base, texts) for _, cmd in entries))
+            if entries
+            else set()
+        )
     if is_e2e_config(path):
         return _config_targets(name, base, text, texts)
     if name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml")):
@@ -956,11 +960,10 @@ def _file_port_and_teardown_hits(
         entries = _package_e2e_scripts(
             text, meta[0].get(base, set()), meta[1].get(base, [])
         )
-        lines = text.splitlines() if entries else []
-        pkg_hits: list[str] = []
-        for key, cmd in entries:
-            pkg_hits.extend(_package_script_hits(name, lines, key, cmd))
-        return pkg_hits
+        if not entries:
+            return []
+        lines = text.splitlines()
+        return [h for k, c in entries for h in _package_script_hits(name, lines, k, c)]
     is_ref = name in referenced
     check_ports = is_ref or is_e2e_config(path) or _is_e2e_script(path)
     check_teardown = is_ref or _is_e2e_teardown_file(path, meta[2], meta[3])
@@ -978,10 +981,15 @@ def _file_port_and_teardown_hits(
 def e2e_port_hits(texts: dict[str, str]) -> list[str]:
     """Fail when an E2E config or script hard-codes a localhost port or kills servers by port or name."""
     meta = _config_script_metadata(texts)
-    referenced: set[str] = set()
-    for name, text in texts.items():
-        referenced |= _file_targets(name, text, texts, meta)
-    hits: list[str] = []
-    for name, text in sorted(texts.items()):
-        hits.extend(_file_port_and_teardown_hits(name, text, referenced, meta))
-    return hits
+    referenced: set[str] = (
+        set().union(
+            *(_file_targets(name, text, texts, meta) for name, text in texts.items())
+        )
+        if texts
+        else set()
+    )
+    return [
+        hit
+        for name, text in sorted(texts.items())
+        for hit in _file_port_and_teardown_hits(name, text, referenced, meta)
+    ]
