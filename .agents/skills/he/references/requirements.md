@@ -1,6 +1,8 @@
 # Requirements
 
-Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID, a `Proof: check` rule without an enforcing source and a test that name it, a `Proof: guidance` rule without a skill or `AGENTS.md` link, and a definition sentence copied into other Markdown. In Hard Eng itself (a checkout with no source record), it also fails an `HE-` `Proof: check` rule with no row in `RULE_PROOFS` (`.hooks/requirement_registry.py`). Each row names its check and a fixture that the check fails. It fails an `HE-` `Proof: guidance` rule with no `No check because:` line.
+Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID, a `Proof: check` rule without an enforcing source and a test that name it, a `Proof: guidance` rule without a skill or `AGENTS.md` link, a definition sentence copied into other Markdown, and a rule-file line that restates a `Proof: check` rule beyond a pointer.
+
+In Hard Eng itself (a checkout with no source record), `check` also fails an `HE-` `Proof: check` rule with no row in `RULE_PROOFS` (`.hooks/requirement_registry.py`), where each row names its check and a fixture whose refusal names the fix. It fails an `HE-` `Proof: guidance` rule with no `No check because:` or `Example:` line.
 
 A project may add its own rules as `REQ-` IDs in `docs/requirements.md`, in the same format. An ID is a prefix and parts joined by hyphens; each part holds only capital letters and digits. An `HE-` ID has one or more parts, and a `REQ-` ID has two or more. A test names an ID in its name string (JavaScript, Dart) or the first line of its docstring (Python). Never reuse an ID; a retired entry keeps its heading and holds only `Status: Retired — use <ID>`.
 
@@ -105,6 +107,8 @@ Agent replies, reports, PR texts and other text for people use plain, simplified
 
 No check because: whether a word is plain depends on the reader; a list of banned words also flags names that the text needs.
 
+Example: a PR summary says "refactored the polymorphic abstraction layer to facilitate extensibility" instead of naming what changed and how it was tested.
+
 Proof: guidance
 
 ## HE-NO-FOREGROUND-POLL
@@ -130,6 +134,8 @@ Proof: check
 Add a file, dependency, abstraction, configuration or stored state only for a current agreed requirement that existing code or a direct command cannot meet. Content that operators own and will change or repeat (message text, dates, send windows, prices, audiences) is a current requirement for stored data, not code; when unclear, ask whether the task is one-time.
 
 No check because: whether a need is current and agreed lives in the request, not in the code.
+
+Example: adding a plugin registry and schema for one hardcoded adapter that no current request asked to vary.
 
 Proof: guidance
 
@@ -197,6 +203,8 @@ An agent that sends messages itself, not through unattended code, also stays und
 
 No check because: whether code runs unattended and which call reaches a person depend on the deploy and the provider.
 
+Example: a retry worker emails an alert on every failed tick with no per-period cap or deduplication key.
+
 Proof: guidance
 
 ## HE-SLOWNESS-BUG
@@ -204,6 +212,8 @@ Proof: guidance
 Slowness is a bug. Stop a dragging build, test, check or script instead of waiting it out. Inspect logs and timings, isolate the bottleneck and fix it before rerunning. Record reusable findings in the existing plan, ADR or rule owner, never a new notes file.
 
 No check because: a normal run time differs by project and machine, so no fixed limit tells slow from normal.
+
+Example: waiting 20 minutes for a 30-second test run instead of stopping it and finding the stuck process.
 
 Proof: guidance
 

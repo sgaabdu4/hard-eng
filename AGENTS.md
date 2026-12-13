@@ -13,7 +13,7 @@
 - HE-* IDs = rules in [requirements](.agents/skills/he/references/requirements.md); read the entry, cite the ID, never restate it. Project rules → `docs/requirements.md` `REQ-` IDs.
 - Before recording tracked content or publishing → apply [publication privacy](.agents/skills/he-ship/references/checks.md#publication-privacy).
 - HE-YAGNI = ultra unless changed. Understand real flow; reuse files/code/stdlib/native commands + installed deps first. Explain additions in updates; no justification files.
-- HE-COMMENT-LINES: none by default; a why-line only for a constraint names/types/tests can't carry.
+- Comments → HE-COMMENT-LINES.
 - Tests: each proves a named outcome or catches a specific failure; reuse first; no mirrors/padding. Bug fix → failing repro test first; base-branch bug → also HE Learn escaped-bug step. Journeys → real E2E. Deleting one → state what it protects + replacement proof; E2E overlap alone ≠ enough. [testing](.agents/skills/he/references/testing.md)
 - Verification: run applicable gates + prove affected behavior; never hide findings, weaken checks or claim unrun passes. Repair every code finding (unrelated too) in its own commit first; never baseline/tolerate/suppress; old findings only per HE-DEBT-SHRINK-ONLY. Gates stay required even if Hard Eng/updater fails.
 - Long job (suite, build, review) → HE-NO-FOREGROUND-POLL; slowness → HE-SLOWNESS-BUG.

@@ -46,6 +46,7 @@ CALL_TEST_SUFFIXES = frozenset(
     {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".dart"}
 )
 NO_CHECK = "No check because:"
+EXAMPLE = "Example:"
 RULE_PROOFS = {
     "HE-REQUIREMENT-REGISTRY": (
         ".hooks/requirement_registry.py::validate_requirements",
@@ -140,8 +141,10 @@ DELIM_DELTA = {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}
 Reference = tuple[str, int, str]
 
 
-def registry_entries(root: Path) -> tuple[dict[str, tuple[str, str]], list[str]]:
-    """Requirement ID to its proof kind ('retired' when retired) and definition."""
+def registry_entries(
+    root: Path, bodies: dict[str, str] | None = None
+) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """Requirement ID to its proof kind ('retired' when retired) and definition; `bodies`, when given, receives each entry's raw text."""
     entries: dict[str, tuple[str, str]] = {}
     errors = []
     for name in REQUIREMENT_FILES:
@@ -175,6 +178,8 @@ def registry_entries(root: Path) -> tuple[dict[str, tuple[str, str]], list[str]]
                     "'Proof: guidance' line"
                 )
             entries[requirement] = (proof[1] if proof else "", definition)
+            if bodies is not None:
+                bodies[requirement] = body
     return entries, errors
 
 
@@ -351,7 +356,10 @@ def requirement_tests(
 
 
 def unproven_requirements(
-    root: Path, entries: dict[str, tuple[str, str]], references: list[Reference]
+    root: Path,
+    entries: dict[str, tuple[str, str]],
+    references: list[Reference],
+    bodies: dict[str, str] | None = None,
 ) -> list[str]:
     installed = (root / SOURCE_FILE).is_file() or not (root / "setup.py").is_file()
     tests = requirement_tests(root, references)
@@ -380,11 +388,20 @@ def unproven_requirements(
             errors.append(
                 f"{requirement} has no skill or AGENTS.md link; link it from a skill or AGENTS.md"
             )
-    return errors + ([] if installed else proof_rows(entries))
+    return errors + ([] if installed else proof_rows(entries, bodies))
 
 
-def proof_rows(entries: dict[str, tuple[str, str]]) -> list[str]:
-    """Hard Eng's own rules: each checked rule has a `RULE_PROOFS` row, whose fixture its check fails in `tests/test_rule_proofs.py`, and each guidance rule says why no check holds it."""
+def _has_labeled_line(body: str, label: str) -> bool:
+    return any(
+        line.strip().startswith(label) and bool(line.strip()[len(label) :].strip())
+        for line in body.splitlines()
+    )
+
+
+def proof_rows(
+    entries: dict[str, tuple[str, str]], bodies: dict[str, str] | None = None
+) -> list[str]:
+    """Hard Eng's own rules: each checked rule has a `RULE_PROOFS` row, whose fixture its check fails in `tests/test_rule_proofs.py`, and each guidance rule says why no check holds it and gives an example."""
     errors = []
     for requirement, (proof, definition) in entries.items():
         if not requirement.startswith("HE-"):
@@ -400,10 +417,16 @@ def proof_rows(entries: dict[str, tuple[str, str]]) -> list[str]:
             errors.append(
                 f"{requirement} is not a checked rule; remove its RULE_PROOFS row"
             )
-        if proof == "guidance" and not definition.partition(NO_CHECK)[2].strip():
-            errors.append(
-                f"{requirement} needs a `{NO_CHECK} <what a check cannot see>` line"
-            )
+        if proof == "guidance":
+            body = bodies.get(requirement, definition) if bodies is not None else definition
+            if not _has_labeled_line(body, NO_CHECK):
+                errors.append(
+                    f"{requirement} needs a `{NO_CHECK} <what a check cannot see>` line"
+                )
+            if not _has_labeled_line(body, EXAMPLE):
+                errors.append(
+                    f"{requirement} needs an `{EXAMPLE} <failure>` line"
+                )
     return errors
 
 
@@ -453,7 +476,8 @@ def copied_requirements(root: Path, entries: dict[str, tuple[str, str]]) -> list
 
 
 def validate_requirements(root: Path) -> None:
-    entries, errors = registry_entries(root)
+    bodies: dict[str, str] = {}
+    entries, errors = registry_entries(root, bodies)
     if not entries and not errors:
         return
     references = requirement_references(root)
@@ -463,7 +487,7 @@ def validate_requirements(root: Path) -> None:
             # A one-part token such as a codec name is an ID only when the registry holds it.
             if proof == "retired" or proof == "unknown" and requirement.count("-") > 1:
                 errors.append(f"{path}:{line} names {proof} {requirement}")
-    errors += unproven_requirements(root, entries, references)
+    errors += unproven_requirements(root, entries, references, bodies)
     errors += copied_requirements(root, entries)
     if errors:
         raise ValueError(
