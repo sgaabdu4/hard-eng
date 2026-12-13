@@ -471,10 +471,8 @@ def test_new_review_edge_cases_for_duplicates_and_description_questions(
 def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
     project: Project, tmp_path: Path
 ) -> None:
-    project.fake.members.append({"id": "m-pat", "username": "pat"})
     project.fake.labels.append({"id": "lb-pat", "name": "Needs Pat"})
-    config = CONFIG | {"needsLabels": {"sam": "Needs Sam", "pat": "Needs Pat"}}
-    (project.main / "trello.json").write_text(json.dumps(config))
+    project.configure(needsLabels={"sam": "Needs Sam", "pat": "Needs Pat"})
     project.fake.cards = [
         make_card(
             12,
@@ -482,7 +480,7 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
             "l-doing",
             id="c12-open",
             shortLink="sl12open",
-            desc="Ref https://docs.example/#contact",
+            desc="Ref https://docs.example/#contact and https://search.example/?q=receipt*",
         ),
         make_card(
             12,
@@ -527,7 +525,9 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
     )
     assert ok_override.code == 0, ok_override.text
 
-    desc.write_text("Contact section https://docs.example/#contact")
+    desc.write_text(
+        "Contact section https://docs.example/#contact and https://search.example/?q=receipt"
+    )
     assert (
         project.run(
             "new",
@@ -569,22 +569,24 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
     )
 
     desc.write_text("Can Sam confirm the receipt?")
-    note.write_text(
-        "@sam Receipt ready. [View Pat's clip](https://www.youtube.com/@pat?feature=shared)"
-    )
-    assert (
-        project.run(
-            "new",
-            "todo",
-            "Link supplies only question mark",
-            "--description-file",
-            str(desc),
-            "--comment",
-            str(note),
-            *run,
-        ).code
-        == 1
-    )
+    for bad_note in (
+        "@sam Receipt ready. [View Pat's clip](https://www.youtube.com/@pat?feature=shared)",
+        "@sam Receipt ready. [Order guide](https://en.wikipedia.org/wiki/Order_(business)?utm_source=trello)",
+    ):
+        note.write_text(bad_note)
+        assert (
+            project.run(
+                "new",
+                "todo",
+                "Link supplies only question mark",
+                "--description-file",
+                str(desc),
+                "--comment",
+                str(note),
+                *run,
+            ).code
+            == 1
+        ), bad_note
 
     note.write_text(
         "@sam Can you confirm? [View Pat's clip](https://www.youtube.com/@pat?feature=shared)"
@@ -603,9 +605,5 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
     assert linked.payload["addedLabels"] == ["Needs Sam"]
     assert linked.payload["addedMembers"] == ["sam"]
     project.finish()
-    checked = project.run("check")
-    assert checked.code == 0, checked.text
-    labels = checked.payload["labels"]
-    assert isinstance(labels, list)
-    assert [row["author"] for row in labels if isinstance(row, dict)] == ["sam"]
-    assert checked.payload["badTags"] == []
+    labels = project.report()["labels"]
+    assert [row["author"] for row in labels] == ["sam"]
