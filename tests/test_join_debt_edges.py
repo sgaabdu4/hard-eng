@@ -15,7 +15,7 @@ import whole_project
 from conftest import commit, default_policy, git
 from gate_config import Gate, Group
 from test_debt_hop import pins, rule_blocks, todos
-from test_debt_schedule import NEW, install, project, schedules, updated
+from test_debt_schedule import NEW, install, project, recorded, schedules, updated
 from test_join_debt import (
     GROUPS,
     TWO_LINT,
@@ -521,3 +521,45 @@ def test_unresolvable_base_and_non_git_dir_do_not_crash_debt_checks(
         monkeypatch.delenv("GITHUB_EVENT_NAME")
         monkeypatch.setenv("CI_MERGE_REQUEST_EVENT_TYPE", "merged_result")
         assert debt.shrink_problems(folder, "HEAD", full=True) == []
+
+
+def test_commits_on_default_branch_never_match_join_or_bypass_debt_rules(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Single-branch repos and commits/CI runs targeting `main` itself never match `join_tip` or waive HE-DEBT-SHRINK-ONLY."""
+    init_clean_fork(project, "main")
+    install(project)
+    base = update_origin(project, "main")
+    git(project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    updated(project)
+    (project / "extra.py").write_text("extra = 1\n")
+    recorded(project, 2, 2, 0)
+    update_origin(project, "main", commit(project, "tampered update on main"))
+    assert ship_record.join_tip(project, "HEAD", base) is None
+    with pytest.raises(ValueError, match="holds the Hard Eng update alone"):
+        debt.require_shrink(project, base, full=True)
+
+    write_gates(project, "develop")
+    dev = update_origin(project, "develop", commit(project, "switch to two-branch"))
+    git(project, "branch", "-f", "develop", dev)
+    (project / "m1.py").write_text("m1 = 1\n")
+    m1 = update_origin(project, "main", commit(project, "main commit 1"))
+    (project / "m2.py").write_text("m2 = 2\n")
+    m2 = update_origin(project, "main", commit(project, "main commit 2"))
+    assert ship_record.join_tip(project, "HEAD", m1) is None
+
+    git(project, "checkout", "-q", "--detach", m2)
+    assert ship_record.join_tip(project, "HEAD", m1) is None
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF_NAME", "main")
+    assert ship_record.join_tip(project, "HEAD", dev) is None
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    assert ship_record.join_tip(project, m2, dev) is None
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    monkeypatch.delenv("GITHUB_EVENT_NAME")
+    monkeypatch.delenv("GITHUB_REF_NAME")
+    monkeypatch.delenv("GITHUB_BASE_REF")
+    git(project, "switch", "-qc", "sync/main", m2)
+    assert ship_record.join_tip(project, "HEAD", dev) == m2
