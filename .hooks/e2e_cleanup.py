@@ -479,7 +479,12 @@ def _job_hosted_scope(
         for d in config_test_dirs(resolved, cfg)
     }
     cli_dirs = {d for run, wd in runs for d in _run_cli_dirs(run, wd, texts)}
-    dirs = cfg_dirs | cli_dirs
+    wd_dirs = (
+        {posixpath.normpath(wd).strip("/") for _, wd in runs if wd}
+        if runs and all(wd for _, wd in runs)
+        else set()
+    )
+    dirs = cfg_dirs | cli_dirs or wd_dirs
     return (not dirs), dirs
 
 
