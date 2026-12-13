@@ -639,6 +639,31 @@ def test_remote_check_accepts_a_ui_change_with_pictures_or_an_unchanged_note(
     assert problem is None
 
 
+_EXTRA = (
+    "\nEvidence: ![menu open](https://github.com/user-attachments/assets/menu-image)\n"
+)
+
+
+def test_an_evidence_picture_needs_no_look_line_and_an_extra_after_picture_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    changed = [{"filename": "src/App.ts"}]
+    block = "\n" + _look_block() + "\n"
+    for name in ("kept", "relabelled"):
+        (tmp_path / name).mkdir()
+    kept, _ = _ui_problem(
+        tmp_path / "kept", monkeypatch, _VALID + _UI_BODY + _EXTRA + block, changed
+    )
+    relabelled, _ = _ui_problem(
+        tmp_path / "relabelled",
+        monkeypatch,
+        _VALID + _UI_BODY + _EXTRA.replace("Evidence:", "After:") + block,
+        changed,
+    )
+    assert kept is None
+    assert relabelled is not None and "under an `Evidence:` line" in relabelled
+
+
 @pytest.mark.parametrize(
     ("changed", "refused"),
     [
