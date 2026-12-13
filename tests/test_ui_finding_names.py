@@ -289,3 +289,48 @@ def test_clean_aligned_and_spaced_pages_compute_no_selector(
     )
     css = TABLE_CSS + LIST_CSS + LEAD_CSS + CARD_CSS
     assert name_reads(tmp_path, site, browser, monkeypatch, body, css) == 0
+
+
+SPACING_CASES = {
+    "uneven-gap": (
+        (
+            "<section>"
+            '<div name="row-a" style="height:20px;background:#eee">Alpha</div>'
+            '<div name="row-b" style="margin-top:8px;height:20px;background:#eee">Beta</div>'
+            '<div name="row-c" style="margin-top:8px;height:20px;background:#eee">Gamma</div>'
+            '<div name="row-d" style="margin-top:16px;height:20px;background:#eee">Delta</div>'
+            "</section>"
+        ),
+        "",
+    ),
+    "part-drift": (
+        (
+            '<ul style="list-style:none;margin:0;padding:0">'
+            '<li name="item-1" class=row><span>One</span></li>'
+            '<li name="item-2" class=row><span>Two</span></li>'
+            '<li name="item-3" class=row><span>Three</span></li>'
+            "</ul>"
+        ),
+        (
+            ".row{display:flex;align-items:center;gap:8px;border-bottom:1px solid #ddd;padding:12px}"
+            ".row:nth-child(3){padding:12px 18px}"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", SPACING_CASES)
+def test_paired_spacing_findings_name_both_elements_selectors_values_and_limit(
+    tmp_path: Path, site: str, browser: ModuleType, rule: str
+) -> None:
+    body, css = SPACING_CASES[rule]
+    [item] = found(measure_html(tmp_path, site, browser, body, css), rule)
+    assert item["limit"] == 1
+    if rule == "uneven-gap":
+        assert (item["at"], item["selector"]) == ("Delta", 'div[name="row-d"]')
+        assert (item["with"], item["with_selector"]) == ("Beta", 'div[name="row-b"]')
+        assert item["gaps"] == [8, 8, 16] and item["values"] == [8, 16]
+    else:
+        assert (item["at"], item["selector"]) == ("Three", 'li[name="item-3"]')
+        assert (item["with"], item["with_selector"]) == ("One", 'li[name="item-1"]')
+        assert item["values"] == [12, 12, 18] and item["pair"] == [12, 18]
