@@ -278,6 +278,8 @@ def test_a_rule_file_line_that_restates_a_checked_rule_fails(tmp_path: Path) -> 
         f"- {COVERAGE_ID}: restated inside managed block.\n"
         "<!-- hard-eng:end -->\n\n"
         f"- Coverage → {COVERAGE_ID}.\n"
+        f"- Coverage → [{COVERAGE_ID}][coverage].\n\n"
+        "[coverage]: .agents/skills/he/references/requirements.md#he-coverage-min\n"
     )
     (root / "AGENTS.md").write_text(managed)
     assert rule_file_hits(root, listed_names(root)) == []

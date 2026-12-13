@@ -383,3 +383,33 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
         validate_rules(root, base, full=True)
     assert ".agents/skills/s/references/guide.md:3:" in str(refused.value)
     assert "600" in str(refused.value)
+
+    guide.write_text(f"# Guide\n\n{old_fenced}\n")
+    with pytest.raises(ValueError) as unfenced:
+        validate_rules(root, base, full=True)
+    assert ".agents/skills/s/references/guide.md:3:" in str(unfenced.value)
+
+    (root / ".gitattributes").write_text(
+        ".agents/skills/s/references/guide.md linguist-generated\n"
+    )
+    with pytest.raises(ValueError) as marked:
+        validate_rules(root, base, full=True)
+    assert ".agents/skills/s/references/guide.md:3:" in str(marked.value)
+    (root / ".gitattributes").unlink()
+
+    guide.write_text(f"# Guide\n\n{new_prose}\n")
+    commit(root, "prose baseline")
+    prose_base = git(root, "rev-parse", "HEAD")
+    guide.write_text(
+        f"# Guide\n\n{FENCE}text\n{new_prose}\n{FENCE}\n{old_fenced}\n"
+    )
+    validate_rules(root, prose_base, full=True)
+
+    guide.write_text(f"# Guide\n\n{new_prose}\n")
+    renamed = root / ".agents/skills/s/references/moved.md"
+    git(root, "mv", str(guide.relative_to(root)), str(renamed.relative_to(root)))
+    (root / ".agents/skills/s/SKILL.md").write_text(
+        "---\nname: s\ndescription: S skill.\n---\n\nSee [moved](references/moved.md).\n"
+    )
+    renamed.write_text(f"# Guide\n\n{old_fenced}\n")
+    validate_rules(root, prose_base, full=True)
