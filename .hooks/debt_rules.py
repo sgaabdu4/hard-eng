@@ -15,7 +15,6 @@ from debt import (
     load_record,
     neutral,
     still_found,
-    update_change,
 )
 from gate_config import DEBT_FILE
 from project_files import KEPT
@@ -124,9 +123,9 @@ def counts(
         return found
     from comments import diff_lines
     from debt import base_record
-    from debt_change import received_record
+    from debt_change import merged_record
 
-    if (merged := received_record(root, base)) is None:
+    if (merged := merged_record(root, base)) is None:
         return found
     theirs = places_of(diff_lines(root, merged[0])[0])
     held = {name: lines & theirs.get(name, set()) for name, lines in places.items()}
@@ -198,7 +197,7 @@ def recorded_rules(
     if record.pending or not check_fixed:
         return left
     gone = fixed_lines(root, available, changed)
-    if gone and not (base is not None and update_change(root, base)):
+    if gone and not _allows_fixed(root, base):
         left.append(
             (
                 f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
@@ -206,6 +205,12 @@ def recorded_rules(
             )
         )
     return left
+
+
+def _allows_fixed(root: Path, base: str | None) -> bool:
+    from debt_change import keeps_fixed_rules
+
+    return keeps_fixed_rules(root, base)
 
 
 def place(form: str) -> str:

@@ -138,7 +138,7 @@ def test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_l
     merge_commit(project, "chore/join-main")
     lint_out = {"none": TWO_LINT, "some": ONE_LINT, "all": ""}[fixed]
     failed = {"./lint"} if lint_out else set()
-    outputs = {"./lint": lint_out} if lint_out else {}
+    outputs: dict[str, str] = {"./lint": lint_out} if lint_out else {}
 
     if fixed == "none":
         debt.require_shrink(project, "origin/develop", full=True)
