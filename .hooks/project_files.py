@@ -136,11 +136,14 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
+NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
 
 
 def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
     if isinstance(raw, dict) and raw.get("enabled") is False:
-        NIGHTLY_CONFIGS[root] = None
+        NIGHTLY_UNCONFIGURED[0] = root
+        if NIGHTLY_CONFIGS:
+            NIGHTLY_CONFIGS[root] = None
         return None
     from nightly_e2e import sync_nightly
 
@@ -152,15 +155,15 @@ def nightly_config_for(root: Path) -> "NightlyConfig | None":
         return NIGHTLY_CONFIGS[root]
     path = root / "hard-eng.gates.json"
     if not path.is_file():
-        NIGHTLY_CONFIGS[root] = None
+        NIGHTLY_UNCONFIGURED[0] = root
         return None
     raw_text = path.read_text(encoding="utf-8")
     if '"nightly_e2e"' not in raw_text:
-        NIGHTLY_CONFIGS[root] = None
+        NIGHTLY_UNCONFIGURED[0] = root
         return None
     data = json.loads(raw_text)
     if not isinstance(data, dict) or "nightly_e2e" not in data:
-        NIGHTLY_CONFIGS[root] = None
+        NIGHTLY_UNCONFIGURED[0] = root
         return None
     return register_nightly(root, data["nightly_e2e"])
 

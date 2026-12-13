@@ -119,16 +119,18 @@ def _step_matches(step: object, pattern: re.Pattern[str]) -> bool:
     )
 
 
-def _job_contract_issues(wf: str, job: dict[object, object]) -> list[str]:
-    issues: list[str] = []
-    perms = job.get("permissions")
-    perms_ok = (
+def _job_permissions_ok(perms: object) -> bool:
+    return (
         isinstance(perms, dict)
         and set(perms) <= {"contents", "issues"}
         and perms.get("contents") in (None, "read")
         and perms.get("issues") in (None, "read", "write")
     )
-    if not perms_ok:
+
+
+def _job_contract_issues(wf: str, job: dict[object, object]) -> list[str]:
+    issues: list[str] = []
+    if not _job_permissions_ok(job.get("permissions")):
         issues.append(
             f"{wf}: nightly job must restrict permissions to contents: read and issues: write"
         )
@@ -188,6 +190,14 @@ def validate_nightly_workflow(
             issues.append(f"{wf}: workflow has no valid job mapping")
         else:
             issues.extend(_job_contract_issues(wf, target))
+            for name, job in jobs.items():
+                if job is not target and (
+                    not isinstance(job, dict)
+                    or not _job_permissions_ok(job.get("permissions"))
+                ):
+                    issues.append(
+                        f"{wf}: job `{name}` must restrict permissions to contents: read and issues: write"
+                    )
     return issues
 
 
@@ -219,6 +229,7 @@ def valid_workflow_path(wf: str) -> bool:
     return (
         len(parts) == 3
         and parts[:2] == (".github", "workflows")
+        and parts[2] not in (".yml", ".yaml")
         and wf.endswith((".yml", ".yaml"))
         and ".." not in parts
         and "\\" not in wf
