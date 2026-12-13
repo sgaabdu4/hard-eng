@@ -97,6 +97,7 @@ SELECTOR_CALL_HINTS = (
     "findElement",
     "By.css",
     "By.xpath",
+    "By.className",
     "cy",
     "contains",
     "closest",
@@ -104,7 +105,7 @@ SELECTOR_CALL_HINTS = (
     ".find",
     ".click",
     ".hover",
-    "evaluate",
+    "document.evaluate",
     "$",
 )
 PLAYWRIGHT_TAIL = (
@@ -624,7 +625,9 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
         "[" in text
         and (
             any(mark in text for mark in XPATH_OPEN_MARKS)
-            or ("evaluate" in text and "//" in text)
+            or "By.XPATH" in text
+            or "By.xpath" in text
+            or ("document.evaluate" in text and "//" in text)
         )
     )
     has_selector = has_value and any(hint in text for hint in SELECTOR_CALL_HINTS)
