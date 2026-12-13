@@ -24,11 +24,16 @@ PIN_FORM = (
 RUST_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 RUST_OUTER_ATTR = re.compile(r"^\s*#\s*\[")
 RUST_NOISE = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
+INTERP_PART = re.compile(r"\$\{[^}\n]*\}")
 JS_GROUPS = ("describe",)
 DART_GROUPS = ("group",)
 ALL_GROUPS = ("describe", "group")
 TEMPLATE_SUFFIXES = frozenset(
     {".dart", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+)
+PY_CLASS_SETUP_NAMES = frozenset(
+    {"setup_method", "teardown_method", "setup_class", "teardown_class"}
+    | {"setUp", "tearDown", "setUpClass", "tearDownClass"}
 )
 REGEX_PREV_CHARS = frozenset("([=,;:!?&|+-*~%^<>{}\n")
 REGEX_PREV_WORDS = frozenset(
@@ -135,19 +140,19 @@ def _mask_js_regex(text: str) -> str:
     return "".join(out)
 
 
-def extract_test_titles(
+def _extract_declarations(
     text: str, group_calls: tuple[str, ...] = ALL_GROUPS
-) -> list[tuple[tuple[str, ...], str]]:
-    """Return `(enclosing_groups, literal_title)` for each JS/Dart test declaration, ignoring comments, strings, and regex braces."""
+) -> list[tuple[tuple[str, ...], str, bool]]:
     scanned = text if group_calls == DART_GROUPS else _mask_js_regex(text)
     stack: list[tuple[int, str]] = []
-    found: list[tuple[tuple[str, ...], str]] = []
+    found: list[tuple[tuple[str, ...], str, bool]] = []
     depth = 0
     for match in TITLE_TOKENS[group_calls].finditer(scanned):
         brace, call = match.group(1), match.group(2)
         if not brace and not call:
             continue
         title = match.group(3) or match.group(4) or match.group(5) or ""
+        is_backtick = match.group(5) is not None
         if brace == "{":
             depth += 1
         elif brace == "}":
@@ -157,17 +162,74 @@ def extract_test_titles(
         elif call in group_calls:
             stack.append((depth, title))
         else:
-            found.append((tuple(t for _, t in stack), title))
+            found.append((tuple(t for _, t in stack), title, is_backtick))
     return found
+
+
+def extract_test_titles(
+    text: str, group_calls: tuple[str, ...] = ALL_GROUPS
+) -> list[tuple[tuple[str, ...], str]]:
+    """Return `(enclosing_groups, literal_title)` for each JS/Dart test declaration, ignoring comments, strings, and regex braces."""
+    return [
+        (groups, title) for groups, title, _ in _extract_declarations(text, group_calls)
+    ]
+
+
+def _parts_match(parts: list[str], target: str) -> bool:
+    if not target.startswith(parts[0]) or not target.endswith(parts[-1]):
+        return False
+    pos = len(parts[0])
+    limit = len(target) - len(parts[-1])
+    if pos > limit:
+        return False
+    for middle in parts[1:-1]:
+        found = target.find(middle, pos, limit)
+        if found < 0:
+            return False
+        pos = found + len(middle)
+    return True
+
+
+def _title_matches(raw_title: str, wanted: str, *, allow_template: bool) -> bool:
+    if raw_title == wanted:
+        return True
+    if not allow_template or "${" not in raw_title:
+        return False
+    parts = INTERP_PART.split(raw_title)
+    return (
+        len(parts) > 1 and bool("".join(parts).strip()) and _parts_match(parts, wanted)
+    )
+
+
+def match_test_title(text: str, name: str, *, is_dart: bool) -> str | None:
+    """Resolve `name` (exact literal, grouped `a > b`, or interpolated template) to the full runner title declared in `text`."""
+    decls = _extract_declarations(text, DART_GROUPS if is_dart else JS_GROUPS)
+    for groups, title, _ in decls:
+        if title == name:
+            return " ".join([*groups, name])
+    if " > " in name or " › " in name:
+        parts = tuple(p.strip() for p in name.replace(" › ", " > ").split(" > "))
+        need_groups, leaf = parts[:-1], parts[-1]
+        for groups, title, is_bt in decls:
+            if (
+                len(groups) >= len(need_groups)
+                and groups[-len(need_groups) :] == need_groups
+                and _title_matches(title, leaf, allow_template=is_dart or is_bt)
+            ):
+                return " ".join([*groups, leaf])
+        return None
+    for groups, title, is_bt in decls:
+        if _title_matches(title, name, allow_template=is_dart or is_bt):
+            return " ".join([*groups, name])
+    return None
 
 
 def has_grouped_title(text: str, name: str) -> bool:
     """True when `text` declares `name` literally or under its enclosing `group > title` chain."""
-    titles = extract_test_titles(text)
-    if any(title == name for _, title in titles):
-        return True
-    parts = tuple(p.strip() for p in name.replace(" › ", " > ").split(" > "))
-    return any((*groups, title)[-len(parts) :] == parts for groups, title in titles)
+    return (
+        match_test_title(text, name, is_dart=False) is not None
+        or match_test_title(text, name, is_dart=True) is not None
+    )
 
 
 def _find_py_func(
@@ -258,7 +320,41 @@ def _entry_param_id(
     return f"{argnames[0]}{idx}"
 
 
-def _parametrize_ids(dec: ast.expr) -> tuple[list[str] | None, bool]:
+def _module_bindings(tree: ast.Module) -> dict[str, ast.expr]:
+    bindings: dict[str, ast.expr] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    bindings[target.id] = stmt.value
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.value is not None
+        ):
+            bindings[stmt.target.id] = stmt.value
+    return bindings
+
+
+def _resolve_ast_seq(
+    node: ast.expr,
+    bindings: dict[str, ast.expr],
+    seen: frozenset[str] = frozenset(),
+) -> list[ast.expr] | None:
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return list(node.elts)
+    if isinstance(node, ast.Name) and node.id in bindings and node.id not in seen:
+        return _resolve_ast_seq(bindings[node.id], bindings, seen | {node.id})
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _resolve_ast_seq(node.left, bindings, seen)
+        right = _resolve_ast_seq(node.right, bindings, seen)
+        return [*left, *right] if left is not None and right is not None else None
+    return None
+
+
+def _parametrize_ids(
+    dec: ast.expr, bindings: dict[str, ast.expr]
+) -> tuple[list[str] | None, bool]:
     call = _is_call_named(dec, "parametrize")
     if call is None:
         return None, False
@@ -267,11 +363,16 @@ def _parametrize_ids(dec: ast.expr) -> tuple[list[str] | None, bool]:
     vals_node = call.args[1] if len(call.args) >= 2 else kw.get("argvalues")
     if names_node is None or vals_node is None:
         return None, True
+    if isinstance(names_node, ast.Name) and names_node.id in bindings:
+        names_node = bindings[names_node.id]
     argnames = _parse_argnames(names_node)
-    if not argnames or not isinstance(vals_node, (ast.List, ast.Tuple)):
+    elts = _resolve_ast_seq(vals_node, bindings)
+    if not argnames or elts is None:
         return None, True
     explicit: list[str | None] | None = None
     if (ids_node := kw.get("ids")) is not None:
+        if isinstance(ids_node, ast.Name) and ids_node.id in bindings:
+            ids_node = bindings[ids_node.id]
         try:
             raw_ids = ast.literal_eval(ids_node)
         except (ValueError, TypeError):
@@ -287,7 +388,7 @@ def _parametrize_ids(dec: ast.expr) -> tuple[list[str] | None, bool]:
             i,
             explicit[i] if explicit is not None and i < len(explicit) else None,
         )
-        for i, elt in enumerate(vals_node.elts)
+        for i, elt in enumerate(elts)
     ], True
 
 
@@ -307,12 +408,13 @@ def has_py_test(source: str, raw_node: str) -> bool:
         return False
     if not param_id:
         return True
+    bindings = _module_bindings(tree)
     cls_decs, func_decs = found
     ordered = [*reversed(func_decs), *reversed(cls_decs)]
     static_lists: list[list[str]] = []
     has_dynamic = False
     for dec in ordered:
-        ids, is_param = _parametrize_ids(dec)
+        ids, is_param = _parametrize_ids(dec, bindings)
         if not is_param:
             continue
         if ids is None:
@@ -419,10 +521,10 @@ def _py_non_test_dump(source: str, names: set[str]) -> str | None:
 
 def same_non_test_code(path: str, before: str, after: str, names: set[str]) -> bool:
     """True when `before` and `after` hold identical non-test code in an inline-test file."""
-    if not names:
-        return False
     if path.endswith(".rs"):
         return _strip_rust_tests(before) == _strip_rust_tests(after)
+    if not names:
+        return False
     if path.endswith(".py"):
         left = _py_non_test_dump(before, names)
         return left is not None and left == _py_non_test_dump(after, names)
@@ -515,13 +617,40 @@ def _class_dec_lines(
     return start, end, lines[start:end]
 
 
+def _is_fixture_method(item: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    if item.name in PY_CLASS_SETUP_NAMES:
+        return True
+    return any(
+        _is_call_named(dec, "fixture") is not None
+        or (isinstance(dec, ast.Name) and dec.id == "fixture")
+        or (isinstance(dec, ast.Attribute) and dec.attr == "fixture")
+        for dec in item.decorator_list
+    )
+
+
+def _class_setup_methods(
+    cls_node: ast.ClassDef,
+) -> dict[str, tuple[int, int, ast.AST]]:
+    found: dict[str, tuple[int, int, ast.AST]] = {}
+    for item in cls_node.body:
+        if (
+            isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and item.end_lineno is not None
+            and _is_fixture_method(item)
+        ):
+            start = min([item.lineno, *(d.lineno for d in item.decorator_list)])
+            found[item.name] = (start, item.end_lineno, item)
+    return found
+
+
 def _append_new_classes(
     head_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
     pre_classes: dict[str, ast.ClassDef],
     head_classes: dict[str, ast.ClassDef],
     head_lines: list[str],
-) -> list[str]:
+) -> tuple[list[str], list[ast.AST]]:
     by_cls: dict[str, list[str]] = {}
+    extra_nodes: list[ast.AST] = []
     for (cls_name, _), (h_start, h_end, _) in head_nodes.items():
         if cls_name is not None and cls_name not in pre_classes:
             by_cls.setdefault(cls_name, []).append(
@@ -531,9 +660,14 @@ def _append_new_classes(
     for cls_name, methods in by_cls.items():
         cls_node = head_classes[cls_name]
         _, _, decs = _class_dec_lines(cls_node, head_lines)
+        setups = _class_setup_methods(cls_node)
+        setup_text = "".join(
+            "".join(head_lines[s - 1 : e]) for s, e, _ in setups.values()
+        )
+        extra_nodes.extend(node for _, _, node in setups.values())
         header = "".join(decs) + head_lines[cls_node.lineno - 1]
-        chunks.append("\n" + header + "".join(methods))
-    return chunks
+        chunks.append("\n" + header + setup_text + "".join(methods))
+    return chunks, extra_nodes
 
 
 def _class_decorator_edits(
@@ -550,19 +684,32 @@ def _class_decorator_edits(
             continue
         head_cls = head_classes[cls_name]
         extra_nodes.extend(head_cls.decorator_list)
-        if cls_name in pre_classes:
-            p_start, p_end, _ = _class_dec_lines(pre_classes[cls_name], pre_lines)
-            _, _, h_decs = _class_dec_lines(head_cls, head_lines)
-            edits.append((p_start, p_end, h_decs))
+        if cls_name not in pre_classes:
+            continue
+        pre_cls = pre_classes[cls_name]
+        p_start, p_end, _ = _class_dec_lines(pre_cls, pre_lines)
+        _, _, h_decs = _class_dec_lines(head_cls, head_lines)
+        edits.append((p_start, p_end, h_decs))
+        pre_setup = _class_setup_methods(pre_cls)
+        inserts: list[str] = []
+        for name, (h_s, h_e, node) in _class_setup_methods(head_cls).items():
+            extra_nodes.append(node)
+            snippet = head_lines[h_s - 1 : h_e]
+            if name in pre_setup:
+                ps, pe, _ = pre_setup[name]
+                edits.append((ps - 1, pe, snippet))
+            else:
+                inserts.extend(snippet)
+        if inserts:
+            edits.append((pre_cls.lineno, pre_cls.lineno, inserts))
     return edits, extra_nodes
 
 
 def splice_python_tests(
     pre_fix_source: str, head_source: str, nodes: set[str]
 ) -> str | None:
-    """Replace named tests in `pre_fix_source` with `head_source` bodies, class decorators, and missing imports."""
+    """Replace named tests in `pre_fix_source` with `head_source` bodies, class decorators/setup, and missing imports."""
     wanted = {n.split("[", 1)[0] for n in nodes}
-    wanted |= {w.rsplit("::", 1)[-1] for w in wanted}
     try:
         pre_tree, head_tree = ast.parse(pre_fix_source), ast.parse(head_source)
     except SyntaxError:
@@ -583,17 +730,20 @@ def splice_python_tests(
             replacements.append((p_start - 1, p_end, snippet))
         elif key[0] is None:
             appends.append("\n" + "".join(snippet))
-    cls_edits, cls_decs = _class_decorator_edits(
+    cls_edits, cls_extra = _class_decorator_edits(
         head_nodes, pre_classes, head_classes, pre_lines, head_lines
     )
     replacements.extend(cls_edits)
-    appends.extend(
-        _append_new_classes(head_nodes, pre_classes, head_classes, head_lines)
+    new_chunks, new_extra = _append_new_classes(
+        head_nodes, pre_classes, head_classes, head_lines
     )
+    appends.extend(new_chunks)
     for start, end, snippet in sorted(replacements, reverse=True):
         pre_lines[start:end] = snippet
     imports = _missing_test_imports(
-        pre_tree, head_tree, [*(e[2] for e in head_nodes.values()), *cls_decs]
+        pre_tree,
+        head_tree,
+        [*(e[2] for e in head_nodes.values()), *cls_extra, *new_extra],
     )
     if imports:
         insert_at = max(
@@ -606,17 +756,6 @@ def splice_python_tests(
         )
         pre_lines[insert_at:insert_at] = imports
     return "".join(pre_lines) + "".join(appends)
-
-
-def _has_title_or_template(text: str, name: str, path: str) -> bool:
-    if has_grouped_title(text, name):
-        return True
-    if "${" not in text:
-        return False
-    from plan_tests import _group_path_found, _template_fits
-
-    file = Path(path)
-    return _group_path_found(text, name, file) or _template_fits(text, name, 0, file)
 
 
 def _first_blob_match(
@@ -649,7 +788,7 @@ def _first_blob_match(
 def first_test_commit(
     branch: Branch, path: str, name: str, raw_node: str = ""
 ) -> int | None:
-    """First branch commit introducing `path::name` (full pytest nodes, grouped titles, and interpolated templates)."""
+    """First branch commit introducing `path::name` (full pytest nodes, exact JS/Dart titles, grouped chains, and templates)."""
     import plan_order
 
     if path.endswith(".py") and ("::" in raw_node or "[" in raw_node):
@@ -657,24 +796,21 @@ def first_test_commit(
         return _first_blob_match(
             branch, path, token, lambda s: has_py_test(s, raw_node)
         )
-    if (
-        exact := plan_order.first(branch.commits, path, plan_order._test_line(name))
-    ) is not None:
-        return exact
-    if (
-        " > " not in name
-        and " › " not in name
-        and PurePosixPath(path).suffix.lower() not in TEMPLATE_SUFFIXES
-    ):
-        return None
-    return _first_blob_match(
-        branch, path, None, lambda s: _has_title_or_template(s, name, path)
-    )
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix in TEMPLATE_SUFFIXES:
+        is_dart = suffix == ".dart"
+        return _first_blob_match(
+            branch,
+            path,
+            None,
+            lambda s: match_test_title(s, name, is_dart=is_dart) is not None,
+        )
+    return plan_order.first(branch.commits, path, plan_order._test_line(name))
 
 
 def test_only_commit(root: Path, sha: str, path: str, names: set[str]) -> bool:
     """True when `sha` changes only inline test code in `path` (Rust `#[cfg(test)]`/`#[test]` or Python named tests)."""
-    if not names:
+    if not names and not path.endswith(".rs"):
         return False
     import plan_order
 
