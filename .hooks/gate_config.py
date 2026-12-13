@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 from dependency_graph import (
-    add_generator_tools,
     ancestor_prereqs,
     cycle_members,
     dependency_review_guidance,
@@ -590,8 +589,8 @@ def selected_services(
         (root / g["path"]).resolve() for g in packages if g.get("language") == "dart"
     }
     chosen = {(root / path).resolve() for path in selected}
-    kept: dict[int, list[Gate]] = {}
-    for i, group in enumerate(packages):
+    affected: list[Group] = []
+    for group in packages:
         here = (root / group["path"]).resolve()
         holds = any(path.is_relative_to(here) for path in chosen)
         nested = here in dart and any(here.is_relative_to(p) for p in chosen & dart)
@@ -600,12 +599,12 @@ def selected_services(
         )
         gen = holds and any(group["path"] in links.get(p, ()) for p in selected)
         if group["path"] in selected:
-            kept[i] = group["checks"]
+            affected.append(group)
         elif (holds or nested) and (
             services := ancestor_prereqs(group["checks"], roles, gen)
         ):
-            kept[i] = services
-    return add_generator_tools(packages, kept, links)
+            affected.append({**group, "checks": services})
+    return affected
 
 
 def validate_performance(group: Group) -> None:

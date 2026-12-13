@@ -316,21 +316,25 @@ def _main_roots(root: Path, cache: list[set[Path]]) -> set[Path]:
     return cache[0]
 
 
-def _dart_symlinks(checkout: Path) -> set[str]:
-    links: set[str] = set()
+def _snap_dart_entries(checkout: Path) -> tuple[set[str], set[str]]:
+    links, env_files = set(), set()
     prefix, stack = f"{checkout}{os.sep}", [str(checkout)]
     while stack:
         with os.scandir(stack.pop()) as entries:
             for e in entries:
                 if e.name == ".git":
                     continue
-                if e.is_symlink() and e.name.endswith(".dart"):
-                    links.add(e.path.removeprefix(prefix).replace("\\", "/"))
+                if e.name.endswith(".dart"):
+                    rel = e.path.removeprefix(prefix).replace("\\", "/")
+                    if e.is_symlink():
+                        links.add(rel)
+                    elif e.name.startswith(".env") and e.is_file(follow_symlinks=False):
+                        env_files.add(rel)
                 elif e.is_dir(follow_symlinks=False) and not os.path.exists(
                     f"{e.path}/.git"
                 ):
                     stack.append(e.path)
-    return links
+    return links, env_files
 
 
 def _main_match(main: set[Path], name: str, raw: bytes) -> Path | None:
@@ -365,20 +369,28 @@ def _strip_legacy_dart_links(
     cache: list[set[Path]],
 ) -> dict[str, Path]:
     linked = os.path.isfile(f"{root}/.git")
-    snap_links = _dart_symlinks(checkout) if linked else set()
+    snap_links, snap_env = _snap_dart_entries(checkout) if linked else (set(), set())
     dart = {n for n, c in wanted if c and n.endswith(".dart")}
-    links = {n for n in dart if (checkout / n).is_symlink()} | snap_links
+    links = [
+        n
+        for n in ({n for n in dart if (checkout / n).is_symlink()} | snap_links)
+        if (t := (checkout / n).readlink()).is_absolute()
+        and t.as_posix().endswith(f"/{n}")
+    ]
     pre = [
         n
         for n in dart
         if linked and not (checkout / n).is_symlink() and (checkout / n).is_file()
     ]
-    if not (links or pre):
+    main_env = [
+        n for n in snap_env if n not in dart and not os.path.lexists(f"{root}/{n}")
+    ]
+    if not (links or pre or main_env):
         return {}
     main = _main_roots(root, cache)
     roots = {root, root.resolve()} | main
     legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
-    if not (candidates := [*legacy, *pre]):
+    if not (candidates := [*legacy, *pre, *main_env]):
         return {}
     out = git(checkout, "ls-files", "-z", "--others", "--", *candidates)
     untracked = set(out.split("\0")) - {""}
@@ -402,6 +414,11 @@ def _strip_legacy_dart_links(
             continue
         if _main_match(main, name, raw):
             dest.unlink()
+    for name in (n for n in main_env if n in untracked):
+        dest = checkout / name
+        if (src := _main_match(main, name, dest.read_bytes())) is not None:
+            dest.unlink()
+            extra[name] = src
     return extra
 
 
@@ -421,9 +438,15 @@ def link_local_files(
     wanted.extend((name, True) for name in sorted(extra))
     if not wanted:
         return
-    dart = {n for n, _ in wanted if n.endswith(".dart")}
-    dart -= {
-        n for n in dart if n not in extra and n.rsplit("/", 1)[-1].startswith(".env")
+    dart = {
+        n
+        for n, _ in wanted
+        if n.endswith(".dart")
+        and (
+            n in extra
+            or not n.rsplit("/", 1)[-1].startswith(".env")
+            or n.endswith(GENERATOR_SUFFIXES)
+        )
     }
     mains: dict[Path, LocalizationOutput] = {}
     missing = {

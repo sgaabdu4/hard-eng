@@ -217,7 +217,7 @@ def update_run(
     reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
-    from dependency_graph import add_generator_tools, ancestor_prereqs, reachable
+    from dependency_graph import ancestor_prereqs, reachable
     from gate_schedule import feeds
     from plans import default_branch_point
     from process_group import _package_prereq
@@ -258,8 +258,8 @@ def update_run(
         for gate in group["checks"]
         if (id(group), id(gate)) in chosen
     ]
-    kept_map: dict[int, list[Gate]] = {}
-    for i, group in enumerate(groups):
+    kept: list[Group] = []
+    for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
         if checks:
             lead = ancestor_prereqs(group["checks"], {"lockfiles"}, True)
@@ -268,7 +268,12 @@ def update_run(
                 *[g for g in lead if g.get("role") != "lockfiles"],
             ]
             lead_ids = {id(gate) for gate in lead}
-            kept_map[i] = [*lead, *[g for g in checks if id(g) not in lead_ids]]
+            kept.append(
+                {
+                    **group,
+                    "checks": [*lead, *[g for g in checks if id(g) not in lead_ids]],
+                }
+            )
             continue
         hit_roles = {
             gate.get("role")
@@ -285,11 +290,15 @@ def update_run(
                 {"lockfiles"} if "lockfiles" in hit_roles else set(),
                 "generated" in hit_roles,
             )
-            kept_map[i] = [
-                *[g for g in prereqs if g.get("role") == "lockfiles"],
-                *[g for g in prereqs if g.get("role") != "lockfiles"],
-            ]
-    kept = add_generator_tools(groups, kept_map, links, lockfiles_first=True)
+            kept.append(
+                {
+                    **group,
+                    "checks": [
+                        *[g for g in prereqs if g.get("role") == "lockfiles"],
+                        *[g for g in prereqs if g.get("role") != "lockfiles"],
+                    ],
+                }
+            )
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 

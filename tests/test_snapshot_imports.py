@@ -751,7 +751,7 @@ def _assert_linked_regular_copies(
     )
     try:
         ship_actions.link_local_files(main, fresh)
-        assert not (fresh / "lib/.env.local.dart").exists()
+        assert (fresh / "lib/.env.local.dart").is_file()
         assert not (fresh / "lib/.env.g.dart").exists()
         assert (
             fresh / "lib/.env.imported.dart"
