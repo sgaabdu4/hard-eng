@@ -1,7 +1,6 @@
 """#1135: two agent sessions in one checkout: the later one is warned at start, and the earlier one's Stop names the later one's new files without checking them."""
 
 import os
-import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -13,6 +12,7 @@ from gate_config import JsonObject
 WARNING = "Another agent session used this checkout"
 EARLIER: JsonObject = {"session_id": "coordinator"}
 LATER: JsonObject = {"session_id": "builder"}
+OLD = 1_000_000_000
 
 
 @pytest.fixture
@@ -31,8 +31,7 @@ def test_a_session_that_starts_beside_a_live_session_is_warned(checkout: Path) -
 
 def test_a_session_file_left_from_an_old_session_does_not_warn(checkout: Path) -> None:
     agent_hooks.session_context(checkout, EARLIER)
-    old = time.time() - 3 * 3600
-    os.utime(checkout / ".hard-eng/sessions/coordinator.json", (old, old))
+    os.utime(checkout / ".hard-eng/sessions/coordinator.json", (OLD, OLD))
     assert WARNING not in agent_hooks.session_context(checkout, LATER)
 
 
