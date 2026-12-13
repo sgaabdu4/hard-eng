@@ -166,15 +166,6 @@ def _extract_declarations(
     return found
 
 
-def extract_test_titles(
-    text: str, group_calls: tuple[str, ...] = ALL_GROUPS
-) -> list[tuple[tuple[str, ...], str]]:
-    """Return `(enclosing_groups, literal_title)` for each JS/Dart test declaration, ignoring comments, strings, and regex braces."""
-    return [
-        (groups, title) for groups, title, _ in _extract_declarations(text, group_calls)
-    ]
-
-
 def _parts_match(parts: list[str], target: str) -> bool:
     if not target.startswith(parts[0]) or not target.endswith(parts[-1]):
         return False
@@ -201,7 +192,9 @@ def _title_matches(raw_title: str, wanted: str, *, allow_template: bool) -> bool
     )
 
 
-def match_test_title(text: str, name: str, *, is_dart: bool) -> str | None:
+def match_test_title(
+    text: str, name: str, *, is_dart: bool, allow_template: bool = True
+) -> str | None:
     """Resolve `name` (exact literal, grouped `a > b`, or interpolated template) to the full runner title declared in `text`."""
     decls = _extract_declarations(text, DART_GROUPS if is_dart else JS_GROUPS)
     for groups, title, _ in decls:
@@ -214,9 +207,13 @@ def match_test_title(text: str, name: str, *, is_dart: bool) -> str | None:
             if (
                 len(groups) >= len(need_groups)
                 and groups[-len(need_groups) :] == need_groups
-                and _title_matches(title, leaf, allow_template=is_dart or is_bt)
+                and _title_matches(
+                    title, leaf, allow_template=allow_template and (is_dart or is_bt)
+                )
             ):
                 return " ".join([*groups, leaf])
+        return None
+    if not allow_template:
         return None
     for groups, title, is_bt in decls:
         if _title_matches(title, name, allow_template=is_dart or is_bt):
@@ -224,24 +221,16 @@ def match_test_title(text: str, name: str, *, is_dart: bool) -> str | None:
     return None
 
 
-def has_grouped_title(text: str, name: str) -> bool:
-    """True when `text` declares `name` literally or under its enclosing `group > title` chain."""
-    return (
-        match_test_title(text, name, is_dart=False) is not None
-        or match_test_title(text, name, is_dart=True) is not None
-    )
-
-
 def _find_py_func(
     tree: ast.Module, cls_name: str | None, func_name: str
-) -> tuple[list[ast.expr], list[ast.expr]] | None:
+) -> tuple[list[ast.expr], list[ast.expr], list[ast.stmt]] | None:
     for node in tree.body:
         if (
             cls_name is None
             and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name == func_name
         ):
-            return [], list(node.decorator_list)
+            return [], list(node.decorator_list), []
         if (
             cls_name is not None
             and isinstance(node, ast.ClassDef)
@@ -252,7 +241,11 @@ def _find_py_func(
                     isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
                     and item.name == func_name
                 ):
-                    return list(node.decorator_list), list(item.decorator_list)
+                    return (
+                        list(node.decorator_list),
+                        list(item.decorator_list),
+                        node.body,
+                    )
     return None
 
 
@@ -320,9 +313,9 @@ def _entry_param_id(
     return f"{argnames[0]}{idx}"
 
 
-def _module_bindings(tree: ast.Module) -> dict[str, ast.expr]:
+def _stmts_bindings(stmts: list[ast.stmt]) -> dict[str, ast.expr]:
     bindings: dict[str, ast.expr] = {}
-    for stmt in tree.body:
+    for stmt in stmts:
         if isinstance(stmt, ast.Assign):
             for target in stmt.targets:
                 if isinstance(target, ast.Name):
@@ -408,8 +401,8 @@ def has_py_test(source: str, raw_node: str) -> bool:
         return False
     if not param_id:
         return True
-    bindings = _module_bindings(tree)
-    cls_decs, func_decs = found
+    cls_decs, func_decs, cls_body = found
+    bindings = {**_stmts_bindings(tree.body), **_stmts_bindings(cls_body)}
     ordered = [*reversed(func_decs), *reversed(cls_decs)]
     static_lists: list[list[str]] = []
     has_dynamic = False
@@ -643,6 +636,14 @@ def _class_setup_methods(
     return found
 
 
+def _class_body_insert_line(cls_node: ast.ClassDef) -> int:
+    if not cls_node.body:
+        return cls_node.lineno
+    first = cls_node.body[0]
+    decs = getattr(first, "decorator_list", [])
+    return min([first.lineno, *(d.lineno for d in decs)]) - 1
+
+
 def _append_new_classes(
     head_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
     pre_classes: dict[str, ast.ClassDef],
@@ -665,7 +666,8 @@ def _append_new_classes(
             "".join(head_lines[s - 1 : e]) for s, e, _ in setups.values()
         )
         extra_nodes.extend(node for _, _, node in setups.values())
-        header = "".join(decs) + head_lines[cls_node.lineno - 1]
+        hdr_end = _class_body_insert_line(cls_node)
+        header = "".join(decs) + "".join(head_lines[cls_node.lineno - 1 : hdr_end])
         chunks.append("\n" + header + setup_text + "".join(methods))
     return chunks, extra_nodes
 
@@ -701,7 +703,8 @@ def _class_decorator_edits(
             else:
                 inserts.extend(snippet)
         if inserts:
-            edits.append((pre_cls.lineno, pre_cls.lineno, inserts))
+            at = _class_body_insert_line(pre_cls)
+            edits.append((at, at, inserts))
     return edits, extra_nodes
 
 
@@ -738,7 +741,9 @@ def splice_python_tests(
         head_nodes, pre_classes, head_classes, head_lines
     )
     appends.extend(new_chunks)
-    for start, end, snippet in sorted(replacements, reverse=True):
+    for start, end, snippet in sorted(
+        replacements, key=lambda x: (x[0], x[1]), reverse=True
+    ):
         pre_lines[start:end] = snippet
     imports = _missing_test_imports(
         pre_tree,
@@ -799,11 +804,20 @@ def first_test_commit(
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in TEMPLATE_SUFFIXES:
         is_dart = suffix == ".dart"
+        head_file = branch.root / path
+        head_text = head_file.read_text(errors="replace") if head_file.is_file() else ""
+        use_template = (
+            match_test_title(head_text, name, is_dart=is_dart, allow_template=False)
+            is None
+        )
         return _first_blob_match(
             branch,
             path,
             None,
-            lambda s: match_test_title(s, name, is_dart=is_dart) is not None,
+            lambda s: (
+                match_test_title(s, name, is_dart=is_dart, allow_template=use_template)
+                is not None
+            ),
         )
     return plan_order.first(branch.commits, path, plan_order._test_line(name))
 

@@ -932,8 +932,9 @@ def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
 
     monkeypatch.setattr(regression_red, "run_in_group", fake_run)
     regression_red.prepare_deps(root, work, swift_group, spm_gate, 60.0)
-    assert not (work / "ios/Pods").is_symlink()
-    assert pod_calls and "pod" in " ".join(pod_calls[0])
+    assert pod_calls == []
+    assert (work / "ios/Pods").is_symlink()
+    assert (work / "ios/Podfile.lock").read_text() == "PODS:\n  - A (2.0)\n"
 
 
 def test_round5_junit_verdict_pbxproj_sync_untracked_and_isolation(

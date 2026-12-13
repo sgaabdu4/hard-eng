@@ -523,7 +523,8 @@ def finish_check(
     failed, plan_stage, failed_gates, late, rules = outcome
     quick, static, shard, gate, groups = scope
     save_installed(lock, installed, root, allow_new=not gate)
-    skip = PARTIAL.pop(id(lock), False) or quick or static or gate
+    part = PARTIAL.pop(id(lock), False) if PARTIAL else False
+    skip = part or quick or static or gate
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
         if not (skip or STOPPED.is_set() or os.getenv("HARD_ENG_PUSH_REF")):
@@ -776,7 +777,7 @@ def clean_start(
 ) -> tuple[str, str, float] | None:
     """Remove the old pass record; give the start of a full check that may write a new one; a partial check or one in CI does no record work."""
     if partial or os.environ.get("CI") or plan_stage not in (None, "Complete"):
-        if partial and not os.environ.get("CI"):
+        if partial and not (os.environ.get("CI") or os.getenv("HARD_ENG_PUSH_REF")):
             PARTIAL[id(lock)] = True
         return None
     if base is None:
