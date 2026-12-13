@@ -23,10 +23,11 @@ def test_a_removed_flag_exported_name_or_config_key_still_named_in_a_core_doc_fa
             "Rust exposes `old_rust_api`, Go exposes `OldGoHandler`.\n"
             "Configure `legacy_timeout` in `config.json` and `old_toml_flag` in `settings.toml`.\n"
             "YAML accepts `old_yaml_opt`.\n"
+            "```sh\ntool --fenced-flag\n```\n"
         ),
         "cli.py": (
             "def legacy_export() -> int:\n    return 1\n\n"
-            "FLAGS = ['--legacy-mode', '--keep-mode']\n"
+            "FLAGS = ['--legacy-mode', '--fenced-flag', '--keep-mode']\n"
         ),
         "src/ui.ts": "export function renderLegacy(): number { return 1; }\nexport const kept = 2;\n",
         "src/lib.rs": "pub fn old_rust_api() -> u8 { 1 }\npub fn kept_api() -> u8 { 2 }\n",
@@ -76,6 +77,10 @@ def test_a_removed_flag_exported_name_or_config_key_still_named_in_a_core_doc_fa
     )
     assert (
         "`old_yaml_opt` was removed by this branch but a core doc still names it at README.md:6"
+        in message
+    )
+    assert (
+        "`--fenced-flag` was removed by this branch but a core doc still names it at README.md:8"
         in message
     )
 
