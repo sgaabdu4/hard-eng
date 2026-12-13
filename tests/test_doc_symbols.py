@@ -204,16 +204,20 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
         "README.md": (
             "# Tool\n"
             "Standalone example uses `privateAlias`, `test_db.legacy_timeout` and `server.legacy_timeout`.\n"
-            "Old table `server.pool` and old key `db.legacy_timeout`.\n"
+            "Old table `server.pool`, old key `db.legacy_timeout`, Dart `requestTimeout`, "
+            "compact `escaped_legacy` and inline `inline_srv.old_opt`.\n"
         ),
         "src/app.ts": (
             'import {\n  helper as privateAlias,\n  keptImport,\n} from "./internal";\n'
             "export const ok = keptImport;\n"
         ),
+        "lib/config.dart": "const Duration requestTimeout = Duration(seconds: 30);\n",
+        "compact.json": '{"quote":"\\"", "escaped_legacy":30, "keep_json":1}\n',
         "settings.toml": (
             "db.legacy_timeout = 30\n"
             "test_db.legacy_timeout = 60\n"
-            "server.legacy_timeout = 30\n\n"
+            "server.legacy_timeout = 30\n"
+            "inline_srv = { old_opt = 30, keep_alive = true }\n\n"
             "[server.pool]\nsize = 4\n\n"
             "[worker.pool]\nsize = 4\n"
         ),
@@ -223,20 +227,23 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
     (root / "src/app.ts").write_text(
         'import {\n  keptImport,\n} from "./internal";\nexport const ok = keptImport;\n'
     )
+    (root / "lib/config.dart").write_text("const Duration keepTimeout = Duration(seconds: 60);\n")
+    (root / "compact.json").write_text('{"quote":"\\"", "keep_json":1}\n')
     (root / "settings.toml").write_text(
         "test_db.legacy_timeout = 60\n"
-        "server = { legacy_timeout = 30 }\n\n"
+        "server = { legacy_timeout = 30 }\n"
+        "inline_srv = { keep_alive = true }\n\n"
         "[worker.pool]\nsize = 4\n"
     )
     message = branch_refusal(root, base)
-    assert (
-        "`server.pool` was removed by this branch but a core doc still names it at README.md:3"
-        in message
-    ), message
-    assert (
-        "`db.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3"
-        in message
-    ), message
+    for expected in (
+        "`server.pool` was removed by this branch but a core doc still names it at README.md:3",
+        "`db.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
+        "`requestTimeout` was removed by this branch but a core doc still names it at README.md:3",
+        "`escaped_legacy` was removed by this branch but a core doc still names it at README.md:3",
+        "`inline_srv.old_opt` was removed by this branch but a core doc still names it at README.md:3",
+    ):
+        assert expected in message, message
     assert "`privateAlias`" not in message, message
     assert "`server.legacy_timeout`" not in message, message
     assert "README.md:2" not in message, message
