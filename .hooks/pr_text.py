@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from gate_config import JsonObject, JsonValue
 from project_files import GIT_LISTING
+from source_scan import split_outside
 
 if TYPE_CHECKING:
     from shipping import _PullRequest
@@ -122,25 +123,6 @@ def _diagrams(body: str) -> list[str]:
     ]
 
 
-def _split_statements(line: str) -> list[str]:
-    """Split a line at semicolons that are outside quotes and brackets."""
-    parts: list[str] = []
-    depth = 0
-    quoted = False
-    start = 0
-    for index, char in enumerate(line):
-        if char == '"':
-            quoted = not quoted
-        elif not quoted and char in "([{":
-            depth += 1
-        elif not quoted and char in ")]}":
-            depth = max(depth - 1, 0)
-        elif char == ";" and not quoted and depth == 0:
-            parts.append(line[start:index])
-            start = index + 1
-    return [*parts, line[start:]]
-
-
 def _flow_statements(block: str) -> list[str]:
     lines = [line.strip() for line in block.split("\n")]
     if lines and lines[0] == "---" and "---" in lines[1:]:
@@ -164,7 +146,7 @@ def _flow_statements(block: str) -> list[str]:
                 return []
             header = True
             line = line[head.end() :]
-        statements.extend(_split_statements(ENTITY_CODE.sub("\x00", line)))
+        statements.extend(split_outside(ENTITY_CODE.sub("\x00", line)))
     return [
         statement.strip()
         for statement in statements
@@ -235,6 +217,12 @@ def _label_problems(body: str) -> list[str]:
 def body_problems(body: str) -> list[str]:
     """List every failing PR body rule in one pass; empty when it passes."""
     problems: list[str] = []
+    opening = next((line for line in body.splitlines() if line.strip()), "")
+    if opening.rstrip() != "## Summary":
+        problems.append(
+            "PR body must open with a `## Summary` heading and bullets on what "
+            "changes for the user"
+        )
     if not UNDO_LINE.search(body):
         problems.append(
             "PR body needs a line that starts `Undo:` and lists the undo steps"

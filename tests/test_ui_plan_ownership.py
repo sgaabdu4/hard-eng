@@ -62,7 +62,7 @@ def test_the_refusal_names_the_plan_that_it_judges_and_says_why(
     owner = str(two_plan_ci_problem(tmp_path, monkeypatch, "Owners: src/App.tsx"))
     assert (
         "ux_reference says N/A in features/b/PLAN.md, which is judged on these "
-        "files because its text names them; write the real reference"
+        "files because it names them on `Owners: src/App.tsx`; write the real reference"
     ) in owner
     only = str(
         plans_reference_problem({"features/a/PLAN.md": NA_PLAN}, ["src/App.tsx"])
@@ -85,3 +85,74 @@ def test_the_refusal_names_the_plan_that_it_judges_and_says_why(
     alone = str(plans_reference_problem(plans, ["src/App.tsx"], "", True))
     assert "`UI appearance: unchanged` on a visible change" in alone
     assert alone.endswith(f"in features/b/PLAN.md, {ONE_PLAN}")
+
+
+BUTTON = "src/components/Button.tsx"
+BACKEND = (
+    "## Outcome + scope\n\nThe export job runs nightly. "
+    "Non-goals: leave src/components/ unchanged.\n\n"
+    f"## ux_reference\n{NO_UX}\n"
+)
+
+
+def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
+    from ui_plan_owner import owner_lines
+
+    assert list(owner_lines(BACKEND, [BUTTON])) == []
+    owner = f"{BACKEND}\n## Repository context\n\nOwners: src/components/\n"
+    assert list(owner_lines(owner, [BUTTON])) == [BUTTON]
+
+
+@pytest.mark.parametrize(
+    ("scope", "owns"),
+    [
+        (
+            "## Acceptance + steps\n1. [ ] src/components/Button.tsx keeps its label",
+            True,
+        ),
+        (
+            "## Acceptance + steps\n  - [x] src/components/Button.tsx keeps its label",
+            True,
+        ),
+        ("1. [ ] Leave src/components/Button.tsx unchanged", False),
+        ("```note``` inline\nOwners: src/components/", True),
+        (
+            "## Acceptance + steps\n- [ ] Keep layout\n\t```\n\t- [ ] src/components/Button.tsx\n\t```",
+            False,
+        ),
+        ("```\nOwners: src/components/\n```", False),
+        ("~~~\nOwners: src/components/\n~~~", False),
+        ("~~~~markdown\n~~~text\nOwners: src/components/\n~~~\n~~~~", False),
+    ],
+    ids=[
+        "a-numbered-row",
+        "an-indented-row",
+        "a-checkbox-outside-acceptance",
+        "an-inline-triple-backtick-span-before-owners",
+        "a-tab-indented-fenced-example-in-acceptance",
+        "a-fenced-example",
+        "a-tilde-fenced-example",
+        "a-fence-inside-a-longer-fence",
+    ],
+)
+def test_acceptance_rows_own_files_and_fenced_examples_do_not(
+    scope: str, owns: bool
+) -> None:
+    from ui_plan_owner import owner_lines
+
+    assert bool(owner_lines(f"{BACKEND}\n{scope}\n", [BUTTON])) is owns
+
+
+def test_the_refusal_names_the_plan_line_that_owns_the_files() -> None:
+    from ui_plan_owner import plans_reference_problem
+
+    plans = {
+        "features/a/PLAN.md": f"## ux_reference\n{REAL_UX}\n",
+        "features/b/PLAN.md": f"{NA_PLAN}\nOwners: src/components/\n",
+    }
+    problem = str(plans_reference_problem(plans, [BUTTON]))
+    assert "features/b/PLAN.md" in problem
+    assert "because it names them on `Owners: src/components/`" in problem
+    plans["features/b/PLAN.md"] += "Surface: src/pages/\n"
+    both = str(plans_reference_problem(plans, [BUTTON, "src/pages/Home.tsx"]))
+    assert "on `Owners: src/components/` and `Surface: src/pages/`" in both

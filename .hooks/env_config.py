@@ -7,11 +7,12 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NoReturn
 
+from env_config_names import ENV_DIR, PRODUCTION
+
 if TYPE_CHECKING:
     from env_config_values import FlatEnv
     from gate_config import JsonValue
 
-ENV_DIR = "environments"
 ENV_CONFIG_HEADER = (
     "HE-ENV-CONFIG: A project that declares environments or deploys from CI keeps non-secret settings per environment in "
     "environments/<name>.json (local always, plus each declared environment), "
@@ -25,6 +26,41 @@ HOSTED_ENVS = frozenset({"production", "staging"})
 GITLAB_GLOBALS = frozenset({"default", "include", "stages", "variables", "workflow"})
 WORKFLOW_FILES = "/.github/workflows/*.y*ml"
 SENTRY_STEPS = ".agents/skills/he/references/env-config.md#sentry-project"
+HOST_CONFIG_NAMES = frozenset(
+    {
+        "vercel.json",
+        "wrangler.toml",
+        "wrangler.json",
+        "wrangler.jsonc",
+        "codemagic.yaml",
+    }
+)
+APPWRITE_HOST_CONFIGS = frozenset({"appwrite.json", "appwrite.config.json"})
+HOST_SKIP_FOLDERS = frozenset(
+    {
+        ".hooks",
+        ".agents",
+        ".claude",
+        ".codex",
+        "node_modules",
+        "vendor",
+        "test",
+        "tests",
+        "__tests__",
+        "integration_test",
+        "test_driver",
+        "e2e",
+        "fixtures",
+        "fixture",
+        "mocks",
+        "mock",
+        "testdata",
+        "__mocks__",
+        "__fixtures__",
+    }
+)
+FOLDED_SCALARS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
+GITLAB_CMD_KEYS = frozenset({"script", "before_script", "after_script"})
 
 
 def _bad_policy(message: str) -> NoReturn:
@@ -248,7 +284,7 @@ def validate_env_files(
         if env not in present_by_env:
             or_declare = (
                 ", or list this project's environments in shipping.environments"
-                if declared is None and env == "production"
+                if declared is None and env == PRODUCTION
                 else ""
             )
             findings.append(
@@ -298,7 +334,7 @@ def required_environments(
         "trello.json": _present(root, "trello.json"),
     }
     staging = next((reason for reason, holds in reasons.items() if holds), None)
-    required = ["local"] if declared else ["local", "production"]
+    required = ["local"] if declared else ["local", PRODUCTION]
     if staging is not None:
         required.append("staging")
     for env in declared or ():
@@ -307,33 +343,229 @@ def required_environments(
     return required, staging
 
 
-def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
-    """Each hosted environment a CI job deploys to, with the file and job that deploy there; read by indent, as the CI gate job has no YAML library."""
-    deployed: dict[str, str] = {}
-    for name, text in sorted(texts.items()):
-        gitlab = name == ".gitlab-ci.yml"
-        if not gitlab and not PurePosixPath(f"/{name}").match(WORKFLOW_FILES):
+def _runs_notarytool(code: str) -> bool:
+    if "notarytool" not in code:
+        return False
+    text = code[2:].lstrip() if code.startswith("- ") else code
+    for sep in ("&&", "||", ";", "|"):
+        text = text.replace(sep, "\n")
+    for part in text.split("\n"):
+        tokens = [
+            tok.strip("\"'[](),") for tok in part.split() if tok.strip("\"'[](),")
+        ]
+        while tokens and (
+            tokens[0] == "env" or ("=" in tokens[0] and not tokens[0].startswith("-"))
+        ):
+            tokens.pop(0)
+        if tokens and (
+            tokens[0] == "notarytool"
+            or (
+                tokens[0] == "xcrun"
+                and "notarytool" in tokens[1:]
+                and not ({"-f", "--find"} & set(tokens[1 : tokens.index("notarytool")]))
+            )
+        ):
+            return True
+    return False
+
+
+def _split_inline_map(text: str) -> list[str]:
+    parts: list[str] = []
+    start = depth = 0
+    quote = ""
+    for idx, ch in enumerate(text):
+        if quote:
+            if ch == quote and text[idx - 1 : idx] != "\\":
+                quote = ""
+        elif ch in "'\"" and (idx == 0 or text[idx - 1] in " \t,:[{"):
+            quote = ch
+        elif ch in "{([":
+            depth += 1
+        elif ch in "})]":
+            depth = max(0, depth - 1)
+        elif ch == "," and not depth:
+            parts.append(text[start:idx])
+            start = idx + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _inline_env_name(value: str) -> str:
+    stripped = value.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return value
+    for part in _split_inline_map(stripped[1:-1]):
+        key, sep, item = part.partition(":")
+        if sep and key.strip().strip("'\"") == "name":
+            return item
+    return ""
+
+
+def _without_ref_paths(text: str) -> str:
+    out = text
+    for prefix in ("refs/heads/", "refs/tags/"):
+        while (at := out.lower().find(prefix)) >= 0:
+            end = at + len(prefix)
+            while end < len(out) and out[end] not in " \t'\"`)}],":
+                end += 1
+            out = out[:at] + " " + out[end:]
+    return out
+
+
+def _record_env_words(
+    found: str, deployed: dict[str, str], name: str, job: str
+) -> None:
+    cleaned = _without_ref_paths(_inline_env_name(found))
+    words = "".join(c if c.isalpha() else " " for c in cleaned.lower()).split()
+    for env in HOSTED_ENVS.intersection(words):
+        deployed.setdefault(env, f"{name}: job `{job}`")
+
+
+def _command_line(
+    code: str,
+    depth: int,
+    gitlab: bool,
+    notary: bool,
+    deployed: dict[str, str],
+    name: str,
+    job: str,
+) -> int:
+    if not notary:
+        return -1
+    if code.startswith("- "):
+        item = code[2:].lstrip()
+        key_depth = depth + len(code) - len(item)
+    else:
+        item, key_depth = code, depth
+    key, sep, value = item.partition(":")
+    if not sep or (key not in GITLAB_CMD_KEYS if gitlab else key != "run"):
+        return -1
+    val = value.strip()
+    if val and _runs_notarytool(val):
+        deployed.setdefault("production", f"{name}: job `{job}`")
+    return key_depth if not val or val in FOLDED_SCALARS else -1
+
+
+def _job_line(
+    code: str,
+    depth: int,
+    keys_at: int,
+    pending: bool,
+    gitlab: bool,
+    notary: bool,
+    deployed: dict[str, str],
+    name: str,
+    job: str,
+) -> tuple[int, bool, int, str]:
+    key, sep, value = code.partition(":")
+    if not sep:
+        return keys_at, pending, -1, ""
+    cmd_at = _command_line(code, depth, gitlab, notary, deployed, name, job)
+    cmd_kind = "gitlab-cmd" if gitlab else "cmd"
+    val = value.strip()
+    if depth == (keys_at := depth if keys_at < 0 else keys_at):
+        if cmd_at >= 0:
+            return keys_at, False, cmd_at, cmd_kind
+        if key != "environment":
+            return keys_at, False, -1, ""
+        if not val or val in FOLDED_SCALARS:
+            return keys_at, not val, depth if val else -1, "env" if val else ""
+        _record_env_words(val, deployed, name, job)
+        return keys_at, False, -1, ""
+    if cmd_at >= 0:
+        return keys_at, pending, cmd_at, cmd_kind
+    if pending and key == "name":
+        if val in FOLDED_SCALARS:
+            return keys_at, pending, depth, "env"
+        _record_env_words(val, deployed, name, job)
+    return keys_at, pending, -1, ""
+
+
+def _record_block_line(
+    kind: str, code: str, deployed: dict[str, str], name: str, job: str
+) -> None:
+    if kind == "env":
+        _record_env_words(code, deployed, name, job)
+    elif _runs_notarytool(code):
+        deployed.setdefault("production", f"{name}: job `{job}`")
+
+
+def _in_block(depth: int, block_at: int, block_kind: str, code: str) -> bool:
+    return depth > block_at or (
+        block_kind == "gitlab-cmd" and depth == block_at and code.startswith("- ")
+    )
+
+
+def _workflow_deploys(
+    name: str, text: str, deployed: dict[str, str], *, notary: bool = True
+) -> None:
+    if "environment" not in text and not (notary and "notarytool" in text):
+        return
+    gitlab = name == ".gitlab-ci.yml"
+    inside, pending = gitlab, False
+    job, jobs_at, keys_at, block_at, block_kind = "", 0 if gitlab else -1, -1, -1, ""
+    for line in text.split("\n"):
+        code = line.split(" #")[0].strip()
+        if not code or code.startswith("#"):
             continue
-        inside, pending = gitlab, False
-        job: str = ""
-        jobs_at, keys_at = 0 if gitlab else -1, -1
-        for line in text.split("\n") if "environment" in text else ():
-            key, _, value = line.split(" #")[0].strip().partition(":")
-            depth, found = len(line) - len(line.lstrip()), ""
-            if not key or key.startswith("#"):
+        depth = len(line) - len(line.lstrip())
+        if block_at >= 0:
+            if _in_block(depth, block_at, block_kind, code):
+                _record_block_line(block_kind, code, deployed, name, job)
                 continue
-            if depth == 0 and not gitlab:
-                inside, jobs_at, job = key == "jobs", -1, ""
-            elif inside and depth == (jobs_at := depth if jobs_at < 0 else jobs_at):
-                job, keys_at, pending = "" if key in GITLAB_GLOBALS else key, -1, False
-            elif job and depth == (keys_at := depth if keys_at < 0 else keys_at):
-                pending = key == "environment" and not value.strip()
-                found = value if key == "environment" else ""
-            elif job and pending and key == "name":
-                found = value
-            words = "".join(c if c.isalpha() else " " for c in found.lower()).split()
-            for env in HOSTED_ENVS.intersection(words):
-                deployed.setdefault(env, f"{name}: job `{job}`")
+            block_at = -1
+        key = code.partition(":")[0]
+        if depth == 0 and not gitlab:
+            inside, jobs_at, job, pending = key == "jobs", -1, "", False
+        elif inside and depth == (jobs_at := depth if jobs_at < 0 else jobs_at):
+            job = "" if gitlab and key in GITLAB_GLOBALS else key
+            keys_at, pending = -1, False
+        elif job:
+            keys_at, pending, block_at, block_kind = _job_line(
+                code, depth, keys_at, pending, gitlab, notary, deployed, name, job
+            )
+
+
+def _is_host_skipped(name: str) -> bool:
+    return bool(HOST_SKIP_FOLDERS & set(PurePosixPath(name).parts[:-1]))
+
+
+def _has_appwrite_hosting(text: str) -> bool:
+    import json
+
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and any(
+        isinstance(data.get(key), list) and bool(data[key])
+        for key in ("functions", "sites")
+    )
+
+
+def _is_hosted_file(name: str, text: str) -> bool:
+    if _is_host_skipped(name):
+        return False
+    path = PurePosixPath(name)
+    if path.name in HOST_CONFIG_NAMES or path.suffix.lower() == ".iss":
+        return True
+    return path.name in APPWRITE_HOST_CONFIGS and _has_appwrite_hosting(text)
+
+
+def deploy_environments(
+    texts: dict[str, str], *, tracked: set[str] | None = None
+) -> dict[str, str]:
+    """Each hosted environment a CI job or tracked host config deploys to; read without a YAML library, as the CI gate job has none."""
+    deployed: dict[str, str] = {}
+    hosted_files: list[str] = []
+    for name, text in sorted(texts.items()):
+        is_tracked = tracked is None or name in tracked
+        if name == ".gitlab-ci.yml" or PurePosixPath(f"/{name}").match(WORKFLOW_FILES):
+            _workflow_deploys(name, text, deployed, notary=is_tracked)
+        elif is_tracked and _is_hosted_file(name, text):
+            hosted_files.append(name)
+    for name in hosted_files:
+        deployed.setdefault("production", name)
     return deployed
 
 
@@ -347,11 +579,44 @@ def _deploy_findings(deployed: dict[str, str], parsed: dict[str, FlatEnv]) -> li
     ]
 
 
+def _host_config_texts(root: Path) -> tuple[dict[str, str], set[str] | None]:
+    from env_config_dotenv import tracked_git_paths
+
+    tracked = tracked_git_paths(root)
+    if tracked is not None:
+        names = sorted(tracked)
+    else:
+        names = [
+            path.relative_to(root).as_posix()
+            for path in sorted(root.iterdir())
+            if path.is_file()
+        ]
+    texts: dict[str, str] = {}
+    for name in names:
+        if _is_host_skipped(name):
+            continue
+        path = PurePosixPath(name)
+        if (
+            path.name in HOST_CONFIG_NAMES
+            or path.name in APPWRITE_HOST_CONFIGS
+            or path.suffix.lower() == ".iss"
+        ):
+            full = root / name
+            if full.is_file() and not full.is_symlink():
+                texts[name] = (
+                    full.read_text(errors="replace")
+                    if path.name in APPWRITE_HOST_CONFIGS
+                    else ""
+                )
+    return texts, tracked
+
+
 def sentry_notice(root: Path, ci_texts: dict[str, str]) -> str | None:
     """Setup's notice for a deploying project whose deployed environment files hold no Sentry DSN."""
     from env_config_values import flatten_json
 
-    deployed = deploy_environments(ci_texts)
+    host_texts, tracked = _host_config_texts(root)
+    deployed = deploy_environments({**ci_texts, **host_texts}, tracked=tracked)
     parsed: dict[str, FlatEnv] = {}
     for env in deployed:
         data, _ = load_env_json_file(root, f"{ENV_DIR}/{env}.json")
@@ -368,9 +633,10 @@ def env_config_findings(
     texts: dict[str, str] | None = None,
     *,
     stack: bool = True,
+    tracked: set[str] | None = None,
 ) -> list[str]:
     """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files."""
-    from env_config_dotenv import dotenv_findings
+    from env_config_dotenv import dotenv_findings, tracked_git_paths
     from env_config_scan import scan_source_findings
     from whole_project import listed_names, text_files
 
@@ -379,7 +645,9 @@ def env_config_findings(
     active, declared, owners, early = activation_state(root, all_names)
     if early:
         return early
-    deployed = deploy_environments(all_texts) if stack else {}
+    if stack and tracked is None:
+        tracked = tracked_git_paths(root)
+    deployed = deploy_environments(all_texts, tracked=tracked) if stack else {}
     if not active and not deployed:
         return []
     required, staging = required_environments(root, declared)
@@ -399,7 +667,9 @@ def env_config_findings(
         | set(parsed)
         | {PurePosixPath(p).stem.lower() for p in env_json_files(all_names)}
     )
-    findings.extend(dotenv_findings(root, all_names, dotenv_envs))
+    findings.extend(
+        dotenv_findings(root, all_names, dotenv_envs, tracked_paths=tracked)
+    )
     findings.extend(scan_source_findings(root, all_names, all_texts, parsed, owners))
     if stack:
         from local_stack import local_stack_findings
@@ -409,7 +679,7 @@ def env_config_findings(
 
 
 def _is_config_path(name: str) -> bool:
-    from env_config_scan import PACKAGE_MANIFESTS
+    from project_files import PACKAGE_MANIFESTS
 
     base = PurePosixPath(name).name
     low = base.lower()
@@ -468,6 +738,7 @@ def env_config_quick_check(
     root: Path,
     added: dict[str, list[tuple[int, str]]],
     changed: set[str],
+    base: str | None = None,
 ) -> None:
     """Fast quick-mode gate: full check on config edits, changed-line scan on source edits."""
     env_dir = root / ENV_DIR
@@ -486,6 +757,21 @@ def env_config_quick_check(
             if changed_sources
             else []
         )
+    if found and (root / "hard-eng.debt.json").is_file():
+        from debt_rules import recorded_rules
+
+        found = [
+            hit
+            for _, hits in recorded_rules(
+                root,
+                [(ENV_CONFIG_HEADER, found)],
+                added,
+                base,
+                changed,
+                check_fixed=False,
+            )
+            for hit in hits
+        ]
     if found:
         raise ValueError(
             "\n".join([ENV_CONFIG_HEADER, *(f"  {item}" for item in found)])
@@ -494,6 +780,7 @@ def env_config_quick_check(
 
 def env_config_command(root: Path) -> int:
     """CLI entry point for `python3 .hooks/hard-eng.py env-config`."""
+    from env_config_dotenv import tracked_git_paths
     from env_config_values import escape_unsafe_chars
     from whole_project import listed_names, text_files
 
@@ -508,12 +795,13 @@ def env_config_command(root: Path) -> int:
             )
         )
         return 1
-    if not active and not deploy_environments(texts):
+    tracked = tracked_git_paths(root)
+    if not active and not deploy_environments(texts, tracked=tracked):
         print(
             "HE-ENV-CONFIG: inactive (no environments/ files and no shipping.environments)."
         )
         return 0
-    if found := env_config_findings(root, names, texts):
+    if found := env_config_findings(root, names, texts, tracked=tracked):
         print(
             "\n".join(
                 escape_unsafe_chars(line)

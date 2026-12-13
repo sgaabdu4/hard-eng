@@ -4,7 +4,13 @@ from pathlib import Path
 
 from conftest import init
 from test_ui_single_source import build, refusal, reindex
-from ui_library import expected_index, index_findings, index_text, write_index
+from ui_library import (
+    expected_index,
+    index_findings,
+    index_text,
+    read_index_layers,
+    write_index,
+)
 from whole_project import validate_whole_project
 
 
@@ -248,3 +254,248 @@ def test_cva_variants_list_every_axis_value_and_no_class_prefix() -> None:
         "idle",
         "busy",
     ]
+
+
+def test_a_layer_set_by_hand_in_the_index_drives_the_layer_import_check() -> None:
+    """HE-UI-SOURCE: the layer import check reads the layer written by hand in UI-LIBRARY.md under the entry that holds the file."""
+    from ui_atomic import layer_import_findings
+
+    texts = {
+        "src/ui/Badge.tsx": "import { Chip } from './Chip'\nexport function Badge() { return <Chip /> }\n",
+        "src/ui/Chip.tsx": "export function Chip() { return <span /> }\n",
+    }
+    library = ["src/ui/*"]
+    index = index_text(texts, library, {})
+    assert layer_import_findings(texts, library, read_index_layers(index)) == []
+    moved = index.replace("- `Chip` — \n", "\n### organism\n- `Chip` — \n")
+    assert moved != index
+    found = layer_import_findings(texts, library, read_index_layers(moved))
+    assert len(found) == 1
+    assert "src/ui/Badge.tsx (atom) imports src/ui/Chip.tsx (organism)" in found[0]
+
+
+def test_a_layer_set_by_hand_on_a_row_that_names_its_file_drives_the_layer_import_check() -> (
+    None
+):
+    """HE-UI-SOURCE (#988): when one entry holds a part name in two files, each row names its file and keeps its own hand-set layer."""
+    from ui_atomic import layer_import_findings
+
+    texts = {
+        "src/ui/Badge.tsx": "import { Chip } from './a/Chip'\nexport function Badge() { return <Chip /> }\n",
+        "src/ui/a/Chip.tsx": "export function Chip() { return <span /> }\n",
+        "src/ui/b/Chip.tsx": "export function Chip() { return <b /> }\n",
+    }
+    library = ["src/ui/**"]
+    index = index_text(texts, library, {})
+    row = "- `Chip` in `src/ui/a/Chip.tsx` — \n"
+    assert row in index
+    moved = index.replace(row, "") + "\n### organism\n" + row
+    found = layer_import_findings(texts, library, read_index_layers(moved))
+    assert len(found) == 1
+    assert "src/ui/Badge.tsx (atom) imports src/ui/a/Chip.tsx (organism)" in found[0]
+
+
+def test_a_layer_set_by_hand_under_the_first_of_two_overlapping_entries_drives_the_layer_import_check() -> (
+    None
+):
+    """HE-UI-SOURCE: a file under two overlapping entries is listed under the first, and its hand-set layer there drives the layer import check."""
+    from ui_atomic import layer_import_findings
+
+    texts = {
+        "src/ui/Badge.tsx": "import { Field } from './forms/Field'\nexport function Badge() { return <Field /> }\n",
+        "src/ui/forms/Field.tsx": "export function Field() { return <span /> }\n",
+    }
+    library = ["src/ui/**", "src/ui/forms/*"]
+    index = index_text(texts, library, {})
+    assert layer_import_findings(texts, library, read_index_layers(index)) == []
+    moved = index.replace("- `Field` — \n", "\n### organism\n- `Field` — \n")
+    assert moved != index
+    found = layer_import_findings(texts, library, read_index_layers(moved))
+    assert len(found) == 1
+    assert (
+        "src/ui/Badge.tsx (atom) imports src/ui/forms/Field.tsx (organism)" in found[0]
+    )
+
+
+DISCLOSURE = (
+    "export function Disclosure({ title, children }: { title: string; children: unknown }) {\n"
+    '  return <details className="he-disclosure"><summary>{title}</summary>{children}</details>;\n'
+    "}\n"
+)
+
+
+def disclosure_root(tmp_path: Path) -> Path:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    return root
+
+
+def test_a_screen_details_element_and_a_multi_line_chevron_toggle_fail(
+    tmp_path: Path,
+) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/screens/Faq.tsx").write_text(
+        'import { Button } from "../ui/Button";\n'
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function Faq({ open }: { open: boolean }) {\n"
+        "  return (\n"
+        "    <section>\n"
+        "      <details><summary>Refunds</summary>Within 30 days</details>\n"
+        "      <Button\n"
+        "        aria-expanded={open}\n"
+        '        aria-controls="more"\n'
+        "      >\n"
+        "        <ChevronDown />\n"
+        "      </Button>\n"
+        "    </section>\n"
+        "  );\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert (
+        "src/screens/Faq.tsx:6: a hand-made disclosure toggle (<details>) outside the shared disclosure part; use that library part\n"
+        in msg + "\n"
+    )
+    assert (
+        "src/screens/Faq.tsx:8: a hand-made disclosure toggle (aria-expanded with a chevron) outside the shared disclosure part; use that library part, or add aria-haspopup to a toggle that opens a popup"
+        in msg
+    )
+
+
+def test_a_details_menu_element_is_no_disclosure_toggle(tmp_path: Path) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/screens/Menu.tsx").write_text(
+        "export function Menu() {\n"
+        "  return <details-menu><button>Sort</button></details-menu>;\n"
+        "}\n"
+    )
+    reindex(root)
+    assert "src/screens/Menu.tsx:2: a hand-made disclosure toggle" not in refusal(root)
+
+
+def test_a_screen_that_uses_the_shared_disclosure_part_passes(tmp_path: Path) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/screens/Faq.tsx").write_text(
+        'import { Disclosure } from "../ui/Disclosure";\n'
+        'import { Button } from "../ui/Button";\n'
+        "export function Faq({ open }: { open: boolean }) {\n"
+        "  // a <details> note in a comment\n"
+        '  return <Disclosure title="Refunds"><Button aria-expanded={open}>Menu</Button></Disclosure>;\n'
+        "}\n"
+    )
+    (root / "src/ui/Select.tsx").write_text(
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function Select({ open }: { open: boolean }) {\n"
+        '  return <div role="combobox" aria-expanded={open} aria-haspopup="listbox"><ChevronDown /></div>;\n'
+        "}\n"
+    )
+    reindex(root)
+    validate_whole_project(root)
+
+
+def test_a_second_library_disclosure_part_fails(tmp_path: Path) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/ui/Accordion.tsx").write_text(
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function Accordion({ open }: { open: boolean }) {\n"
+        "  return <div aria-expanded={open}><ChevronDown /></div>;\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert (
+        "disclosure: 2 library files in src/ui/* hold a disclosure toggle (src/ui/Accordion.tsx, src/ui/Disclosure.tsx). Keep one disclosure part"
+        in msg
+    )
+
+
+def test_each_app_library_owns_one_disclosure_part(tmp_path: Path) -> None:
+    """Per app: two apps that each own a disclosure part pass; a second holder in one app fails. The admin part has its own name, since one part name in two library files of one language is its own finding (#988)."""
+    root = build(tmp_path, "web-fixed", ui_library=["src/ui/*", "src/admin/ui/*"])
+    (root / "src/admin/ui").mkdir(parents=True)
+    (root / "src/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    (root / "src/admin/ui/Disclosure.tsx").write_text(
+        DISCLOSURE.replace("function Disclosure", "function AdminDisclosure")
+    )
+    reindex(root)
+    validate_whole_project(root)
+    (root / "src/admin/ui/Accordion.tsx").write_text(
+        "export function Accordion() {\n"
+        "  return <details><summary>More</summary>Text</details>;\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert (
+        "disclosure: 2 library files in src/admin/ui/* hold a disclosure toggle (src/admin/ui/Accordion.tsx, src/admin/ui/Disclosure.tsx). Keep one disclosure part"
+        in msg
+    )
+    assert "src/ui/* hold" not in msg
+
+
+def test_two_entries_that_each_name_their_part_disclosure_get_one_part_name_finding(
+    tmp_path: Path,
+) -> None:
+    root = build(tmp_path, "web-fixed", ui_library=["src/ui/*", "src/admin/ui/*"])
+    (root / "src/admin/ui").mkdir(parents=True)
+    (root / "src/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    (root / "src/admin/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    reindex(root)
+    msg = refusal(root)
+    assert (
+        "UI library: 2 library files hold a part named Disclosure (src/admin/ui/Disclosure.tsx, src/ui/Disclosure.tsx). Merge them into one part or rename one"
+        in msg
+    )
+    assert "disclosure toggle" not in msg
+
+
+def test_popup_triggers_and_style_blocks_are_not_disclosure_toggles(
+    tmp_path: Path,
+) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/ui/SortMenu.tsx").write_text(
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function SortMenu({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {\n"
+        "  return (\n"
+        "    <div>\n"
+        '      <button aria-haspopup="menu" aria-expanded={open} className="group">Sort <ChevronDown className="group-aria-expanded:rotate-180"/></button>\n'
+        '      <button aria-expanded={open} onClick={() => setOpen(!open)} aria-haspopup="listbox">\n'
+        "        Pick <ChevronDown />\n"
+        "      </button>\n"
+        "    </div>\n"
+        "  );\n"
+        "}\n"
+    )
+    (root / "src/ui/Select.vue").write_text(
+        "<template>\n"
+        '  <div class="trigger" aria-haspopup="listbox"><slot /><span class="chevron" /></div>\n'
+        "</template>\n"
+        "<style scoped>\n"
+        '.trigger[aria-expanded="true"] .chevron { transform: rotate(180deg); }\n'
+        "</style>\n"
+    )
+    reindex(root)
+    validate_whole_project(root)
+
+
+def test_a_chevron_class_inside_a_true_toggle_gives_one_finding(
+    tmp_path: Path,
+) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/screens/More.tsx").write_text(
+        'import { Button } from "../ui/Button";\n'
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function More({ open }: { open: boolean }) {\n"
+        '  return <Button aria-expanded={open} className="group">\n'
+        '    More <ChevronDown className="group-aria-expanded:rotate-180" />\n'
+        "  </Button>;\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert msg.count("a hand-made disclosure toggle") == 1, msg
+    assert (
+        "src/screens/More.tsx:4: a hand-made disclosure toggle (aria-expanded with a chevron)"
+        in msg
+    )

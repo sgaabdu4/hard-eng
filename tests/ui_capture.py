@@ -106,8 +106,8 @@ def capture(
             tmp_path,
             ["capture", f"{site}/{name}.html", "--session", shared, "--name", name],
         )
-    assert code == 0
     folder = tmp_path / ".hard-eng/browser"
+    assert code == findings_code(folder, name)
     return {
         width: Counter(
             finding["rule"]
@@ -118,6 +118,16 @@ def capture(
         )
         for width in WIDTHS
     }
+
+
+def findings_code(folder: Path, name: str) -> int:
+    """The exit code of a finished capture: 1 when a record of the page has a finding."""
+    return int(
+        any(
+            json.loads((folder / f"{name}-{width}.json").read_text())["findings"]
+            for width in WIDTHS
+        )
+    )
 
 
 def measure_refusal(

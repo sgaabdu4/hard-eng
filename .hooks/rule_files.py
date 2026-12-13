@@ -25,7 +25,7 @@ INSTALLED = re.compile(
     rb"<!-- hard-eng:start -->\r?\n.*?\r?\n<!-- hard-eng:end -->(?:\r?\n|\Z)", re.DOTALL
 )
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
-FENCE_OPEN = re.compile(r" *(`{3,}|~{3,})(.*)")
+FENCE_OPEN = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)")
 LINK_START = re.compile(r"\[(?:[^\[\]\n]|\[[^\]\n]*\])*\]\(\s*")
 LINK_END = re.compile(r"""\s*(?:"[^"]*"|'[^']*'|\([^)]*\))?\s*\)""")
 DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:\s*")
@@ -365,7 +365,7 @@ def instruction_check(
 
 def skill_size(root: Path, name: str, size: int) -> list[str]:
     """A project's own skill file over the bytes that Codex reads whole is a finding; under it, its room is printed. A skill that Hard Eng installed belongs to a repository that owns its size."""
-    from hot_paths import installed_paths
+    from project_files import installed_paths
 
     if name.startswith(tuple(installed_paths(root))):
         return []

@@ -28,6 +28,7 @@ UPDATE_BRANCH = "hard-eng/update"
 UPDATE_REF = f"refs/heads/{UPDATE_BRANCH}"
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
+UPDATE_SUBJECT = "Update Hard Eng to "
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
 CI_STEP = "CI setup pending: add a `shipping` block with the project's checks and a measured ci_seconds budget to hard-eng.gates.json and merge it to the base branch, then rerun setup"
 HEX_REVISION = re.compile(r"[0-9a-f]{40}")
@@ -337,7 +338,7 @@ def commit_update(
     write_changes(root, changes)
     keep_copy_mode(root, names)
     subprocess.run(["git", "add", "--force", "--", *names], cwd=root, check=True)
-    git_commit(root, names, changes, f"Update Hard Eng to {revision}")
+    git_commit(root, names, changes, f"{UPDATE_SUBJECT}{revision}")
 
 
 def uv_run(source: Path) -> list[str]:
@@ -760,11 +761,10 @@ def build_update(root: Path, base: str, repair: bool) -> str:
     if update_blocker(root) is None and revision_at(root, tip) is None:
         return NOT_PUBLISHED
     expected = update_branch_tip(root)
-    if unfinished_update(root, tip):
-        return (
-            f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
-            f"`{UPDATE_COMMAND}` before a newer update is prepared."
-        )
+    if unfinished_update(root, tip, own_only=True):
+        from update_notices import UNFINISHED
+
+        return UNFINISHED
     if branch_current(root, tip):
         return ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
     if (worktree := branch_worktree(root)) is not None and not detached_merged_update(
@@ -834,27 +834,29 @@ def refuse_untracked_overlap(
         raise error
 
 
-def branch_current(root: Path, tip: str) -> bool:
-    """The update branch sits on the base tip and holds the newest verified release."""
+def current_commits(root: Path, tip: str) -> list[tuple[str, str, list[str]]] | None:
+    """The update branch's commits when it sits on `tip` with only update commits and holds the newest verified release, else None."""
     from update import latest_verified
+    from update_pr import branch_commits, generated, holds
 
-    current = revision_at(root, tip)
-    waiting = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
-    branch = f"refs/heads/{UPDATE_BRANCH}"
-    based = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", tip, branch],
-        cwd=root,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    return bool(
+    with source_reader(root) as read:
+        current, waiting = read(tip), read(UPDATE_REF)
+    ready = (
         current
-        and waiting
         and HEX_REVISION.fullmatch(current)
-        and based.returncode == 0
+        and holds(root, tip, UPDATE_REF)
         and waiting == (latest_verified(current) or current)
         and (waiting != current or update_branch_tip(root) != tip)
     )
+    commits = branch_commits(root, tip, UPDATE_REF) if ready else None
+    if commits is not None and all(generated(s, f) for _, s, f in commits):
+        return commits
+    return None
+
+
+def branch_current(root: Path, tip: str) -> bool:
+    """The update branch sits on the base tip with only update commits, and holds the newest verified release."""
+    return current_commits(root, tip) is not None
 
 
 def apply_update(root: Path) -> int:

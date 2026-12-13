@@ -23,6 +23,16 @@ def test_wait():
     time.sleep(120)
 """
 PASS = "def test_pass():\n    pass\n"
+CACHE = """
+import json, os
+import conftest
+
+
+def test_report_cache():
+    with open(os.environ["REPORT"], "a") as report:
+        row = {"cache": os.environ.get("BUN_INSTALL_CACHE_DIR", ""), "seal": str(conftest.SEAL)}
+        report.write(json.dumps(row) + "\\n")
+"""
 SHARE = """
 import json, os, time
 import conftest
@@ -52,7 +62,7 @@ def start(tmp_path: Path, body: str, *arguments: str) -> subprocess.Popen[str]:
     environment = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(("PYTEST_", "HARD_ENG_TEST_"))
+        if not name.startswith(("PYTEST_", "HARD_ENG_TEST_", "BUN_INSTALL_CACHE_DIR"))
     }
     environment |= {
         "TMPDIR": str(temporary),
@@ -99,7 +109,7 @@ def test_a_killed_run_leaves_its_seal_folder_and_the_next_run_removes_it(
     report = tmp_path / "report"
     try:
         deadline = time.monotonic() + 90
-        while not report.exists():
+        while not (report.exists() and report.read_text()):
             assert first.poll() is None, first.communicate()[0]
             assert time.monotonic() < deadline, "the child run never began its test"
             time.sleep(0.1)
@@ -145,6 +155,21 @@ def test_the_sweep_keeps_a_live_owners_folder_an_old_name_a_link_and_a_file(
     assert link.is_symlink()
     assert kept_by_link.is_dir()
     assert file.is_file()
+
+
+def test_test_runs_share_one_download_cache_outside_their_seal(tmp_path: Path) -> None:
+    for _ in range(2):
+        run = start(tmp_path, CACHE)
+        output, _ = run.communicate(timeout=120)
+        assert run.returncode == 0, output
+    rows = [json.loads(line) for line in (tmp_path / "report").read_text().splitlines()]
+    caches = {row["cache"] for row in rows}
+    assert len({row["seal"] for row in rows}) == 2
+    assert len(caches) == 1, rows
+    cache = Path(caches.pop())
+    assert cache.parent == tmp_path / "temporary", rows
+    assert not conftest.DEAD_SEAL.fullmatch(cache.name)
+    assert not any(Path(row["seal"]) in cache.parents for row in rows)
 
 
 def test_the_workers_of_one_run_share_one_tool_folder(tmp_path: Path) -> None:

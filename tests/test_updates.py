@@ -708,7 +708,7 @@ def test_committed_scaffold_exemption_preserves_application_boundary(
         if extra != "local":
             commit(target, "mixed application change")
     assert update.check_scaffold_update(target, base) is (extra is None)
-    assert verified.call_count == (extra in {None, "hard-eng.gates.json"})
+    assert verified.call_count == (extra is None)
     if extra is None:
         hook = target / ".git/hooks/pre-push"
         before = hook.read_bytes()

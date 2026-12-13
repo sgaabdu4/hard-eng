@@ -553,11 +553,16 @@ def worktree(root: Path) -> bytes:
     )
 
 
-def settled_run(root: Path, run: Callable[[], object], update: bool = False) -> None:
-    """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none."""
+def settled_run(
+    root: Path,
+    run: Callable[[], object],
+    update: bool = False,
+    judged: str | None = None,
+) -> None:
+    """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none. `judged`: the base CI judges an update against."""
     from debt_change import Waiting, recording_base, refuse_new_debt
 
-    base = refuse_new_debt(root, None)
+    base = refuse_new_debt(root, judged)
     try:
         before, updating, merged = recording_base(root, base, update)
     except Waiting:
@@ -640,9 +645,12 @@ def record(
         head,
         limit,
     )
-    if refused and head is None:
+    from gate_times import STOPPED_AT_LIMIT
+
+    first: list[str] = refused if head is None else []
+    if blocked := first + sorted((STOPPED_AT_LIMIT & failed) - set(first)):
         print(
-            f"These checks must pass before adoption; fix them first: {', '.join(refused)}"
+            f"These checks must pass before adoption; fix them first: {', '.join(blocked)}"
         )
         return 1
     if beside_other_work(root, base, before, updating, new):
@@ -750,7 +758,7 @@ def written(root: Path, new: Record, left_out: Counter[str]) -> int:
 
 
 def updated_debt(root: Path, changes: dict[str, str]) -> None:
-    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`, which has no time limit."""
+    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`."""
     try:
         old = json.loads((root / SOURCE_FILE).read_text()).get("revision")
         new = json.loads(changes[SOURCE_FILE]).get("revision")

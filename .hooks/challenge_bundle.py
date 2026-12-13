@@ -6,18 +6,37 @@ import json
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from challenge import FINDING_START, store, undotted
+from challenge import CUT_READ, FINDING_START, VERDICTS, store, undotted
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
+RULES_BYTES = 1_000
+RULES_HEAD = "Rules the changed plans cite, each with the file that holds its text:\n"
+NOT_EXTRA = (
+    " The bundle names the rules that the changed plans cite. A part that one of these "
+    "rules requires is not extra work: judge it against the rule's text. Read each "
+    "cited rule's entry in the file named for it, and any repository file that entry "
+    "links to."
+)
 OPEN_DIFF_BYTES = 32_000
 CLOSING_DIFF_BYTES = 20_000
 CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
+CUT_MARK = "\n[diff cut at "
+
+
+def verdict_of(reviewer: str, cut: bool, output: str) -> str:
+    """The outcome a review's last line gives; a clean review of a cut diff counts only with the line that says it read each cut file."""
+    lines = ["", *(line.strip() for line in output.splitlines() if line.strip())]
+    if lines[-1] not in VERDICTS:
+        return f"not done: {reviewer} gave no exact VERDICT line"
+    if cut and lines[-1] == "VERDICT: clean" and lines[-2] != CUT_READ:
+        return f"not done: {reviewer} did not write `{CUT_READ}` after it read each cut file"
+    return VERDICTS[lines[-1]]
 
 
 def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
@@ -107,6 +126,33 @@ def _plan_summary(name: str, text: str) -> str:
     return f"### {name}\n{body}"
 
 
+def cited_rules(root: Path, plan_texts: list[tuple[str, str]]) -> list[str]:
+    """Each rule that the changed plan texts cite and the registry holds, not retired, once, in the order they first cite it."""
+    from requirement_registry import REQUIREMENT_ID, registry_entries
+
+    found = [rule for _, text in plan_texts for rule in REQUIREMENT_ID.findall(text)]
+    if not found:
+        return []
+    entries = registry_entries(root)[0]
+    held = (rule for rule in found if entries.get(rule, ("retired",))[0] != "retired")
+    return list(dict.fromkeys(held))
+
+
+def not_extra(root: Path, plan_texts: list[tuple[str, str]]) -> str:
+    """The brief's line that a part a cited rule requires is not extra work, when the changed plans cite a rule."""
+    return NOT_EXTRA if cited_rules(root, plan_texts) else ""
+
+
+def _rules_part(root: Path, plan_texts: list[tuple[str, str]]) -> str:
+    from requirement_registry import REQUIREMENT_FILES
+
+    if not (cited := cited_rules(root, plan_texts)):
+        return ""
+    places = (f"{rule}: {REQUIREMENT_FILES[rule.startswith('REQ-')]}" for rule in cited)
+    text = RULES_HEAD + "\n".join(places)
+    return _clip_lines(text, RULES_BYTES, "\n[more cited rules cut]")
+
+
 def _split_diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
     """Split `git diff --stat -p` output into its leading stat text and `(path, chunk)` pairs."""
     lines = raw.splitlines(keepends=True)
@@ -122,6 +168,27 @@ def _split_diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
         else:
             stat_lines.append(line)
     return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
+
+
+def _cut_note(
+    stat: str, kept: list[tuple[str, str]], room: int, span: tuple[str, str]
+) -> str:
+    """The last line of a diff cut at `room` bytes, naming each file whose diff it cuts or leaves out; the note's own bytes come out of the room."""
+    ends: list[tuple[str, int]] = []
+    offset = len(stat.encode()) + 2 if stat else 0
+    for name, body in kept:
+        offset += len(body.encode())
+        ends.append((name, offset))
+    names: list[str] = []
+    while True:
+        note = (
+            f"{CUT_MARK}{room} bytes; files it cuts or leaves out in "
+            f"`git diff {span[0][:12]} {span[1][:12]}`: {', '.join(names)}]"
+        )
+        found = [name for name, last in ends if last > room - len(note.encode())]
+        if found == names:
+            return note if names else ""
+        names = found
 
 
 def open_bundle(
@@ -161,6 +228,8 @@ def open_bundle(
         )
         sections.append(part)
         used += len(part.encode()) + 2
+    if rules := _rules_part(root, plan_texts):
+        sections.append(rules)
 
     diff_room = min(OPEN_DIFF_BYTES, max(0, budget - used))
     if diff_room > 200:
@@ -171,6 +240,9 @@ def open_bundle(
             "-p",
             "--no-ext-diff",
             "--no-renames",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             SUBMODULES,
             "-U3",
             start,
@@ -178,10 +250,12 @@ def open_bundle(
         )
         if raw.strip():
             stat, chunks = _split_diff_sections(raw)
-            non_plan = [body for name, body in chunks if name not in summarized]
-            kept = non_plan or [body for _, body in chunks]
-            combined = "\n\n".join(filter(None, (stat, "".join(kept).strip())))
-            note = f"\n[diff truncated at {diff_room} bytes; inspect remaining files directly if needed]"
+            non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
+            kept = non_plan or chunks
+            combined = "\n\n".join(
+                filter(None, (stat, "".join(body for _, body in kept).strip()))
+            )
+            note = _cut_note(stat, kept, diff_room, (start, revision))
             sections.append(
                 f"Prepared diff ({start[:12]}..{revision[:12]}):\n"
                 + _clip_lines(combined, diff_room, note)

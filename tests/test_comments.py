@@ -12,76 +12,28 @@ from comments import RETRY_WORDS, validate_comments, validate_suppressions
 from conftest import commit, copy_product_docs, git, hook_files, init
 from shipping import ShippingPolicy
 from switch_off_forms import (
+    ASSERTS,
+    COMMENT_BLOCKS,
+    DART_SKIP_ARG_REFUSAL,
+    JS_CHAINED_FORMS,
+    JS_CONDITIONAL_CALLERS,
+    JS_CONDITIONAL_FORMS,
+    PYRE_FORMS,
     RETRY_FORMS,
     RETRY_LINES,
     RETRY_PASSES,
+    RETRY_TABLES,
     RUFF_FORMS,
     SWITCHES,
     TEST_FLAGS,
+    TS_SKIP_REFUSALS,
 )
 from whole_project import validate_whole_project
 
 BLOCK = "Code comments are none by default"
 
 
-@pytest.mark.parametrize(
-    ("name", "text", "line"),
-    [
-        ("app.py", "x = 1\n# first\n# second\n", 2),
-        ("app.py", "# one why\nx = 1  # trailing\ny = 2  # trailing\n", None),
-        ("app.py", 'DOC = """\n# heading\n# another\n"""\n', None),
-        ("app.py", "# no" + "qa: E501\n# pyright: basic\nx = 1\n", None),
-        ("app.py", "def f(:\n# broken\n# syntax\n", 2),
-        ("lib/app.dart", "/// Adds.\n/// Twice.\nint add() => 1;\n", 1),
-        ("src/app.ts", "/* one */\nconst a = 1;\n", None),
-        ("src/app.ts", "const a = 1;\n/*\n * why\n */\n", None),
-        ("src/app.ts", "/**\n * Explains.\n *\n * Again.\n */\n", 2),
-        ("src/app.js", "/**\n * @param {string} p\n * @returns {number}\n */\n", None),
-        ("src/lib.rs", "/// # Errors\n///\n/// Fails on I/O.\npub fn f() {}\n", None),
-        ("src/lib.rs", "/// Reads.\n///\n/// # Errors\n/// Fails on I/O.\n", 1),
-        ("app.py", "# why\n# no" + "qa: E501\n# more why\n", 1),
-        (
-            "src/app.ts",
-            "// eslint-disable-next-line\n// @ts-expect-error\nf();\n",
-            None,
-        ),
-        ("src/app.ts", "const list = `\n* bullet\n* bullet\n`;\n", None),
-        ("src/app.tsx", "const v = <p>You're in.</p>;\n// first\n// second\n", 2),
-        ("run.sh", "#!/bin/sh\n# one why\necho\n", None),
-        ("run.sh", "echo\n# first\n# second\n", 2),
-        ("NOTES.md", "# a\n# b\n", None),
-        ("src/app.ts", "const t = `\n// data\n// lines\n`;\n", None),
-        ("src/app.ts", "const n = 1; /* why\ncontinued\n*/\n", 1),
-        ("src/app.ts", "const x = 1; /*\n * One reason.\n */ const y = 2;\n", None),
-        ("src/app.ts", "const t = `\\`\n// data\n// lines\n`;\n", None),
-        ("run.sh", "x=$((1 << n))\n# first\n# second\n", 2),
-        ("run.sh", 'echo "cat <<EOF"\n# first\n# second\n', 2),
-        ("src/app.js", 'const p = /[/*]/;\nconst v = 1;\nconst e = "*/";\n', None),
-        ("src/app.ts", "const r = a / b;\n// one\n// two\n", 2),
-        ("run.sh", "cat <<EOF\n  EOF\n# data one\n# data two\nEOF\n", None),
-        ("run.sh", 'value="\\""\n# first\n# second\n', 2),
-        ("src/lib.rs", 'let s = r#"say "hi"\n// data\n// lines\n"#;\n', None),
-        ("lib/app.dart", "final s = r'\\';\n// one\n// two\n", 2),
-        ("src/app.ts", "const q = String.raw`\n// data\n// lines\n`;\n// a\n// b\n", 5),
-        ("src/app.ts", "const t = `${\n// first\n// second\n1}`;\n", 2),
-        ("src/app.ts", "const t = `a ${ {x: `}`}.x } b`;\n// one\n// two\n", 2),
-        ("run.sh", "cat <<'123'\n# data\n# data\n123\n", None),
-        ("run.sh", "cat <<EOF-JSON\n# data\nEOF-JSON\n# a\n# b\n", 4),
-        (
-            "src/app.js",
-            'if (true) /[/*]/.test("x");\nconst a = 42;\nconst m = "*/";\n',
-            None,
-        ),
-        ("src/app.js", "const r = f(x) / 2;\n// one\n// two\n", 2),
-        ("run.sh", "cat <<A <<B\nx\nA\n# data\n# data\nB\n# a\n# b\n", 7),
-        ("run.sh", 'cat <<EO"F"\nhello\nEOF\n# first\n# second\n', 4),
-        ("lib/app.dart", "const s = '''\n// a\n// b\n''';\n", None),
-        ("src/lib.rs", "fn f<'a>(x: &'a str) {}\n// one\n// two\n", 2),
-        ("run.sh", "cat <<'EOF'\n# data\n# more\nEOF\n# after\n", None),
-        ("run.sh", 'echo "\n# inside\n# string\n"\n', None),
-        (".agents/skills/tool/run.sh", "echo\n# vendored\n# skill script\n", None),
-    ],
-)
+@pytest.mark.parametrize(("name", "text", "line"), COMMENT_BLOCKS)
 def test_changed_source_holds_one_line_comments_only(
     tmp_path: Path, name: str, text: str, line: int | None
 ) -> None:
@@ -395,20 +347,7 @@ def test_a_class_mark_is_refused_only_when_the_class_holds_a_test(
     assert f"tests/doubles.py:{line} adds '__test__ " + "= False'" in str(error.value)
 
 
-@pytest.mark.parametrize(
-    ("name", "table", "sign"),
-    [
-        ("pyproject.toml", "[tool.pytest.ini_options]", " = "),
-        ("pyproject.toml", "[tool.pytest]", " = "),
-        ("pyproject.toml", "[ tool.pytest.ini_options ]", " = "),
-        ("pytest.ini", "[pytest]", " = "),
-        ("pytest.ini", "[pytest]", ": "),
-        ("setup.cfg", "[tool:pytest]", " = "),
-        ("pytest.toml", "[pytest]", " = "),
-        (".pytest.toml", "[pytest]", " = "),
-        (".pytest.ini", "[pytest]", " = "),
-    ],
-)
+@pytest.mark.parametrize(("name", "table", "sign"), RETRY_TABLES)
 def test_a_retry_count_in_a_pytest_table_fails_at_its_line(
     tmp_path: Path, name: str, table: str, sign: str
 ) -> None:
@@ -461,10 +400,7 @@ def test_a_skip_name_used_as_a_value_is_refused_only_in_a_test_file(
         "const b = todos.map(it => it.to" + "do);\n"
     )
     validate_suppressions(root, "HEAD")
-    for name, text in (
-        ("src/list.test.ts", "const run = flag ? it.sk" + "ip : it;\n"),
-        ("src/list.ts", "it.sk" + "ip('x', () => {});\n"),
-    ):
+    for name, text in TS_SKIP_REFUSALS:
         (root / name).write_text(text)
         with pytest.raises(ValueError, match=f"{name}:1 adds") as error:
             validate_suppressions(root, "HEAD")
@@ -504,19 +440,13 @@ def test_skip_argument_counts_only_in_test_files(tmp_path: Path) -> None:
         (root / name).write_text(text)
     validate_suppressions(root, "HEAD")
     (root / "test").mkdir()
-    (root / "test/page_test.dart").write_text("test('t', () {}, ski" + "p: offset);\n")
-    with pytest.raises(ValueError, match="test/page_test.dart:1 adds 'ski" + "p:'"):
+    dart_name, dart_text = DART_SKIP_ARG_REFUSAL
+    (root / dart_name).write_text(dart_text)
+    with pytest.raises(ValueError, match=f"{dart_name}:1 adds 'ski" + "p:'"):
         validate_suppressions(root, "HEAD")
 
 
-@pytest.mark.parametrize(
-    ("text", "pattern"),
-    [
-        ("x = 1  # pyre-ig" + "nore", "# pyre-ig" + "nore"),
-        ("x = 1  # pyre-ig" + "nore[16]", "# pyre-ig" + "nore"),
-        ("x = 1  # pyre-fix" + "me[16]", "# pyre-fix" + "me"),
-    ],
-)
+@pytest.mark.parametrize(("text", "pattern"), PYRE_FORMS)
 def test_the_pyre_ignore_comments_are_refused(
     tmp_path: Path, text: str, pattern: str
 ) -> None:
@@ -528,11 +458,8 @@ def test_the_pyre_ignore_comments_are_refused(
     assert f"app.py:2 adds {pattern!r}" in str(error.value)
 
 
-@pytest.mark.parametrize(
-    "form",
-    ["to" + "do", "to" + "doIf", "fai" + "ling", "fa" + "ils", "i" + "f", "run" + "If"],
-)
-@pytest.mark.parametrize("caller", ["it", "test", "describe"])
+@pytest.mark.parametrize("form", JS_CONDITIONAL_FORMS)
+@pytest.mark.parametrize("caller", JS_CONDITIONAL_CALLERS)
 def test_the_todo_and_conditional_test_forms_are_refused(
     tmp_path: Path, caller: str, form: str
 ) -> None:
@@ -544,16 +471,7 @@ def test_the_todo_and_conditional_test_forms_are_refused(
     assert f"a.test.ts:1 adds '{caller}.{form}(" in str(error.value)
 
 
-@pytest.mark.parametrize(
-    "form",
-    [
-        "test.concurrent.sk" + "ip(",
-        "it.concurrent.to" + "do(",
-        "describe.sequential.sk" + "ip(",
-        "describe.shuffle.on" + "ly(",
-        "test.concurrent.sequential.fix" + "me(",
-    ],
-)
+@pytest.mark.parametrize("form", JS_CHAINED_FORMS)
 def test_a_chained_modifier_does_not_hide_a_switched_off_test(
     tmp_path: Path, form: str
 ) -> None:
@@ -572,13 +490,6 @@ def test_a_normal_test_and_another_object_named_todo_pass(tmp_path: Path) -> Non
         "test.concurrent('s', () => {});\ndescribe.sequential('s', () => {});\n"
     )
     validate_suppressions(root, "HEAD")
-
-
-ASSERTS = [
-    ("tests/test_a.py", "def test_a():\n    assert f() == 1\n    assert g()\n"),
-    ("src/a.test.ts", "test('a', () => {\n  expect(f()).toBe(1);\n});\n"),
-    ("test/a_test.dart", "void main() {\n  expect(f(), 1);\n}\n"),
-]
 
 
 @pytest.mark.parametrize(("name", "text"), ASSERTS)
@@ -652,15 +563,22 @@ def test_the_lost_assertion_message_says_what_the_record_covers(
     assert "get an equal check" in message
 
 
+def combined_suppression_loss_repo(
+    tmp_path: Path, name: str = "tests/test_a.py"
+) -> Path:
+    text = "def test_a():\n    assert f()\n    assert g()\n"
+    root = switch_root(tmp_path, name, text)
+    (root / name).write_text(text.replace("assert g()", "g()  # no" + "qa"))
+    return root
+
+
 @pytest.mark.parametrize(
     "name", ["tests/test_my file.py", "tests/test_tab\tfile.py", 'tests/test_"q" é.py']
 )
 def test_tracked_paths_git_quotes_still_fail_suppressions_and_lost_assertions(
     tmp_path: Path, name: str
 ) -> None:
-    text = "def test_a():\n    assert f()\n    assert g()\n"
-    root = switch_root(tmp_path, name, text)
-    (root / name).write_text(text.replace("assert g()", "g()  # no" + "qa"))
+    root = combined_suppression_loss_repo(tmp_path, name)
     with pytest.raises(ValueError, match=OFF) as error:
         validate_suppressions(root, "HEAD")
     assert f"{name}:3 adds '# no" + "qa'" in str(error.value)

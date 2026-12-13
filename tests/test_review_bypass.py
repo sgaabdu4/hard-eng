@@ -173,7 +173,7 @@ def test_ready_refuses_a_pr_behind_its_base(
     ("body", "passes"),
     [
         (_UNDO, True),
-        (f"Summary\r\n\r\n{_UNDO}\r\n", True),
+        (_UNDO.replace("\n", "\r\n"), True),
         ("", False),
         ("Undo:", False),
         ("Undo:   \nNext line", False),

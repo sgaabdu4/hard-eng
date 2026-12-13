@@ -388,6 +388,12 @@ JUDGED_BY_CODE = [
     ("heading-sprawl", "Design system"),
     ("page-scroll", "Craft"),
     ("micro-label", "Craft"),
+    ("heading-gap", "Spacing"),
+    ("action-row-gap", "Spacing"),
+    ("touching-blocks", "Spacing"),
+    ("edge-text", "Spacing"),
+    ("long-line", "Craft"),
+    ("nested-card", "No clutter"),
 ]
 
 

@@ -274,12 +274,15 @@ def enforce_push_challenge(
 
 
 def runner_text(checkout: Path) -> str:
-    """The script text of a pushed revision; an older revision has no runner module."""
-    hooks = checkout / ".hooks"
-    modules = (hooks / name for name in ("gate_runner.py", "ci_jobs.py"))
-    return (hooks / "hard-eng.py").read_text() + "".join(
-        module.read_text() for module in modules if module.is_file()
-    )
+    """The text that names a pushed revision's check options: ci_jobs holds them now; an older revision has them in its runner, or has no runner module."""
+    text = ""
+    for name in ("ci_jobs.py", "hard-eng.py", "gate_runner.py"):
+        path = checkout / ".hooks" / name
+        if name == "hard-eng.py" or path.is_file():
+            text += path.read_text()
+        if all(option in text for option in NARROW_OPTIONS):
+            break
+    return text
 
 
 def push_check(runner: str, base: str | None, quick: bool) -> list[str]:
@@ -287,11 +290,7 @@ def push_check(runner: str, base: str | None, quick: bool) -> list[str]:
     if quick:
         return ["check", "--base", str(base), "--quick"]
     # A pushed revision older than these options runs its full check.
-    narrow = [
-        option
-        for option in ("--without-dependents", "--related-tests")
-        if option in runner
-    ]
+    narrow = [option for option in NARROW_OPTIONS if option in runner]
     return ["check", *(["--base", base, *narrow] if base else [])]
 
 
@@ -361,11 +360,12 @@ def push_text_checks(root: Path, base: str | None) -> int:
 
 
 PUSH_REF = "HARD_ENG_PUSH_REF"
+NARROW_OPTIONS = ("--without-dependents", "--related-tests")
 PUSH_TARGET = "HARD_ENG_PUSH_TARGET"
 
 
 def commit_secrets_check(root: Path, base: str | None) -> int:
-    """The push judgements and the commit secret scan; the commit warning runs beside them and prints last."""
+    """The push judgements and the commit secret scan; the commit count over the shipping base runs beside them and prints last, and a branch over the HE-PR-COMMITS cap is refused."""
     from threading import Thread
 
     import change_size
@@ -373,17 +373,23 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     from gitleaks_scan import commit_secret_scan
     from project_files import keeping
 
-    note = [""]
+    target = os.environ.get(PUSH_TARGET)
+    counted: list[int | None] = [None]
 
-    def write_note() -> None:
-        note[0] = change_size.commit_note(root, os.environ.get(PUSH_TARGET) or base)
+    def count_commits() -> None:
+        counted[0] = change_size.branch_commits(root, target or base)
 
-    worker = Thread(target=write_note)
+    worker = Thread(target=count_commits)
     worker.start()
     with keeping("references", "listings", "records"):
         judged = push_text_checks(root, base)
         scanned = commit_secret_scan(root, base, gate_budget(root))
     worker.join()
-    if note[0]:
-        print(note[0])
+    count = counted[0]
+    refusal = None if count is None else change_size.commits_problem(count)
+    if refusal:
+        print(f"Hard Eng: {refusal}")
+        return 1
+    if note := change_size.count_note(count):
+        print(note)
     return scanned or judged

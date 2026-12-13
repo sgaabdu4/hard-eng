@@ -2,6 +2,7 @@
 
 import posixpath
 import re
+from collections.abc import Collection
 from pathlib import PurePosixPath
 
 LAYERS = ("atom", "molecule", "organism", "template")
@@ -137,7 +138,7 @@ def exposed_layout_classes(texts: dict[str, str], library: list[str]) -> set[str
     return classes
 
 
-def _resolve_relative(src: str, target: str, known: set[str]) -> str | None:
+def _resolve_relative(src: str, target: str, known: Collection[str]) -> str | None:
     base_dir = posixpath.dirname(src)
     joined = posixpath.normpath(posixpath.join(base_dir, target))
     if joined in known:
@@ -169,9 +170,16 @@ def screen_style_findings(
 ) -> list[str]:
     """Screens inside `ui_paths` and outside `ui_library` hold no styling of their own."""
     from ui_raw import STYLE_SUFFIXES
-    from ui_whole import code_lines, inside
+    from ui_whole import (
+        code_lines,
+        held_class_findings,
+        imported_class_strings,
+        inside,
+        library_class_exports,
+    )
 
     allowed_classes = exposed_layout_classes(texts, library)
+    exports = library_class_exports(texts, library, allowed_classes)
     known = set(texts)
     found: list[str] = []
     for name in web_judged:
@@ -182,7 +190,8 @@ def screen_style_findings(
             or name.endswith(STYLE_SUFFIXES)
         ):
             continue
-        for line_no, line in code_lines(texts[name]):
+        lines = code_lines(texts[name])
+        for line_no, line in lines:
             for match in STYLESHEET_IMPORT.finditer(line):
                 target = match[2]
                 resolved = (
@@ -210,6 +219,9 @@ def screen_style_findings(
                 found.append(
                     f"{name}:{line_no}: a screen sets a style prop; pass library part props instead"
                 )
+        found += held_class_findings(name, lines, texts[name], allowed_classes)
+        if exports:
+            found += imported_class_strings(name, texts[name], exports)
     return found
 
 
@@ -281,21 +293,21 @@ def near_copy_findings(texts: dict[str, str], library: list[str]) -> list[str]:
 def layer_import_findings(
     texts: dict[str, str],
     library: list[str],
-    index_layers: dict[str, str],
+    index_layers: dict[str, dict[str, str]],
 ) -> list[str]:
     """Fail when a lower atomic layer in `ui_library` imports a higher atomic layer."""
-    from ui_library import library_parts
-    from ui_whole import inside
+    from ui_library import library_entry, library_parts, row_value
 
     known = set(texts)
     file_layer: dict[str, str] = {}
     for name, text in texts.items():
-        if not inside(name, library):
+        entry = library_entry(name, library)
+        parts = library_parts(name, text) if entry is not None else []
+        if entry is None or not parts:
             continue
-        parts = library_parts(name, text)
-        if not parts:
-            continue
-        layer = index_layers.get(parts[0]) or part_layer(name, parts[0], text)
+        layer = row_value(index_layers.get(entry, {}), parts[0], name) or part_layer(
+            name, parts[0], text
+        )
         if layer in LAYER_ORDER:
             file_layer[name] = layer
     found: list[str] = []
@@ -343,6 +355,94 @@ def native_screen_style_findings(
                 found.append(
                     f"{name}:{line_no}: a screen sets direct styling ({token}); use a library {noun} instead"
                 )
+    return found
+
+
+DETAILS_TAG = re.compile(r"<details(?![\w-])")
+EXPANDED = re.compile(r"(?<![\w-])aria-expanded(?![\w:-])")
+STYLE_BLOCK = re.compile(r"<style\b[^>]*>.*?</style\s*>", re.DOTALL | re.IGNORECASE)
+TAG_START = re.compile(r"<([A-Za-z][\w.]*)")
+CHEVRON = re.compile(
+    r"chevron|caret|expand_?(?:more|less)|arrow-?down|angle-?down|[\u25be\u25bc\u2304]",
+    re.IGNORECASE,
+)
+POPUP = re.compile(r"\baria-haspopup\b|\brole\s*=\s*[{]?\s*['\"]combobox")
+POPUP_STEP = ", or add aria-haspopup to a toggle that opens a popup"
+
+
+def _toggle_span(text: str, at: int) -> tuple[str, str]:
+    """The whole opening tag that holds the attribute at `at`, past any `>` inside quotes or braces, and the element text up to its closing tag."""
+    start = text.rfind("<", 0, at)
+    tag = TAG_START.match(text, start) if start >= 0 else None
+    if not tag:
+        return "", ""
+    quote, depth, end = "", 0, len(text)
+    for index in range(tag.end(), len(text)):
+        char = text[index]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'`":
+            quote = char
+        elif char in "{}":
+            depth += 1 if char == "{" else -1
+        elif char == ">" and depth <= 0:
+            end = index + 1
+            break
+    head = text[start:end]
+    if head.endswith("/>"):
+        return head, head
+    close = text.find(f"</{tag[1]}", at)
+    return head, text[start : close if close >= 0 else len(text)]
+
+
+def disclosure_hits(text: str) -> list[tuple[int, str]]:
+    """Each `<details>` element, and each `aria-expanded` toggle with a chevron icon that opens no popup, with its line."""
+    from ui_whole import BLOCK_COMMENT, LINE_COMMENT_START, blank_comment
+
+    styled = STYLE_BLOCK.sub(lambda hit: "\n" * hit[0].count("\n"), text)
+    code = "\n".join(
+        "" if LINE_COMMENT_START.match(line) else line
+        for line in BLOCK_COMMENT.sub(blank_comment, styled).split("\n")
+    )
+    found = [(match.start(), "<details>") for match in DETAILS_TAG.finditer(code)]
+    for match in EXPANDED.finditer(code):
+        head, element = _toggle_span(code, match.start())
+        if CHEVRON.search(element) and not POPUP.search(head):
+            found.append((match.start(), "aria-expanded with a chevron"))
+    return [(code.count("\n", 0, at) + 1, what) for at, what in sorted(found)]
+
+
+def disclosure_findings(
+    texts: dict[str, str],
+    web_judged: list[str],
+    library: list[str],
+    token_files: set[str],
+    exempt_files: set[str],
+) -> list[str]:
+    """One shared disclosure part for each app: a hand-made toggle outside the library fails, and so does a second file of one `ui_library` entry that holds one."""
+    from ui_library import library_entry
+    from ui_raw import STYLE_SUFFIXES
+
+    found: list[str] = []
+    holders: dict[str, list[str]] = {}
+    for name in web_judged:
+        if name in token_files or name in exempt_files or name.endswith(STYLE_SUFFIXES):
+            continue
+        hits = disclosure_hits(texts[name])
+        entry = library_entry(name, library)
+        if hits and entry:
+            holders.setdefault(entry, []).append(name)
+        elif hits:
+            found += [
+                f"{name}:{line}: a hand-made disclosure toggle ({what}) outside the shared disclosure part; use that library part"
+                + ("" if what == "<details>" else POPUP_STEP)
+                for line, what in hits
+            ]
+    found += [
+        f"disclosure: {len(names)} library files in {entry} hold a disclosure toggle ({', '.join(sorted(names))}). Keep one disclosure part"
+        for entry, names in holders.items()
+        if len(names) > 1
+    ]
     return found
 
 
@@ -457,7 +557,7 @@ def _norm(value: str) -> str:
 
 
 def _is_page_width_value(value: str) -> bool:
-    from ui_tokens import length_px
+    from ui_scale import length_px
 
     norm = _norm(value)
     if norm in WIDTH_IGNORED:

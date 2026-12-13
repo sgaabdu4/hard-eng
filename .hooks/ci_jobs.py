@@ -146,6 +146,10 @@ def add_scope_options(checks: ArgumentParser) -> None:
         help="Run every gate here, also the tests, security and performance gates that CI runs when the remote base leaves the full check to CI",
     )
     checks.add_argument(
+        "--gate",
+        help="Run only the named gate (`<name>` or `<path>/<name>`) and its prerequisite installs",
+    )
+    checks.add_argument(
         "--commit-secrets",
         action="store_true",
         help="Run only the secret scan of the commits since --base, the plan checks and the changed-line text rules; pre-push uses it when CI runs the full check",
@@ -209,6 +213,21 @@ def bootstrap_bun(tools: list[str]) -> str | None:
     return TOOL_VERSIONS["bun"]
 
 
+def _print_impact_tools(
+    root: Path, needed: list[Group], groups: list[Group], is_shard: bool
+) -> list[str]:
+    from ci_setup import impact_tools
+
+    tools = impact_tools(root, needed, groups)
+    print("tools=" + " ".join(tools))
+    if not is_shard:
+        from tool_setup import required_native_packages
+
+        if native := required_native_packages(root, needed):
+            print("native_tools=" + " ".join(native))
+    return tools
+
+
 def impact_outputs(
     root: Path,
     base: str,
@@ -217,35 +236,55 @@ def impact_outputs(
     shard: str | None = None,
 ) -> int:
     """Tell CI the runner, the tools and whether Swift is affected, before tools exist."""
-    from ci_setup import impact_tools, push_base, require_ci_base
+    from ci_mise_cache import mise_store_kept, proven_outputs
+    from ci_setup import push_base, require_ci_base
     from dependency_graph import DOCS_ROLES
     from gate_config import affected_groups, parse_config
+    from gate_times import STORE_VARIABLE
     from project_files import keeping
 
     require_ci_base(base, root)
     base = push_base(root, base) or base
-    done = False
+    done = carried = False
+    kept_store = bool(os.environ.get(STORE_VARIABLE))
+    mise_kept = mise_store_kept()
+    is_shard = str(shard).isdecimal() or bool(os.environ.get("CI_NODE_INDEX"))
+    skip_carry = (
+        is_shard
+        or os.environ.get("GITHUB_JOB") in {"impact", "local-stack"}
+        or os.environ.get("CI_JOB_NAME") == "local-stack"
+    )
     with (
         redirect_stdout(sys.stderr),
         suppress(OSError, subprocess.SubprocessError),
         keeping("references", "listings"),
     ):
         done = proven(base, judge=None)
-        if done and not str(shard).isdecimal():
+        if done and not is_shard:
             from debt import judged_update
 
             done = not judged_update(root, base)
-    from gate_cache import STORE_VARIABLE
+        if done and not kept_store and not skip_carry:
+            from ci_usage import carry_proven_cache
 
-    if os.environ.get(STORE_VARIABLE):
+            carried = carry_proven_cache(root)
+    if kept_store:
         print("gate_store=kept")
+    if mise_kept:
+        print("mise_store=kept")
     if done:
         if shard is not None and shard.isdecimal():
             from shards import mark_shard
 
             mark_shard(root, shard, True)
+        apple, tail = proven_outputs(
+            root, base, shard, languages, carried, mise_kept, is_shard, skip_carry
+        )
         print(
-            "docs_only=true\nproven=true\nrunner=" + impact_runner([]) + "\napple=false"
+            "docs_only=true\nproven=true\nrunner="
+            + impact_runner([])
+            + f"\napple={str(apple).lower()}"
+            + tail
         )
         return 0
     config = parse_config((root / "hard-eng.gates.json").read_text())
@@ -266,8 +305,7 @@ def impact_outputs(
         and all(gate.get("role") in DOCS_ROLES for gate in selected[0]["checks"])
     )
     print(f"docs_only={str(docs_only).lower()}")
-    tools = impact_tools(root, needed, groups)
-    print("tools=" + " ".join(tools))
+    tools = _print_impact_tools(root, needed, groups, is_shard)
     print("runner=" + impact_runner(selected))
     print(f"apple={str(has_swift(selected)).lower()}")
     if bun := bootstrap_bun(tools):
@@ -276,20 +314,37 @@ def impact_outputs(
 
 
 STORE_SKIP = "steps.impact.outputs.gate_store != 'kept'"
+BASE_CACHE_CLAUSE = "steps.impact.outputs.base_cache == 'true'"
+PERMISSIONS = "  pull-requests: read # Find the merged PR whose passed checks cover a base-branch push.\n"
 
 
-def with_store_skip(text: str) -> str:
-    """Each record step, as the project has it, also skips when `impact` reports a kept gate store; the YAML parser finds each step and its whole condition, and only that condition changes."""
+def already_grouped(expr: str) -> bool:
+    if not (expr.startswith("(") and expr.endswith(")")):
+        return False
+    depth = 0
+    for index, char in enumerate(expr):
+        depth += (char == "(") - (char == ")")
+        if depth == 0 and index < len(expr) - 1:
+            return False
+    return depth == 0
+
+
+def with_store_skip(text: str, *, add_base_cache: bool = False) -> str:
+    """Each record step, as the project has it, also skips when `impact` reports a kept gate store; when `add_base_cache` is set, Save steps also run on carried base caches in the same YAML pass."""
     import yaml
 
-    from shards import RECORD_STEP, SAVE_STEP
+    from shards import RECORD_STEP, SAVE_STEP, SHARE_STEP
 
-    names = {step.partition("name: ")[2].strip() for step in (RECORD_STEP, SAVE_STEP)}
+    save_name = SAVE_STEP.partition("name: ")[2].strip()
+    names = {
+        step.partition("name: ")[2].strip()
+        for step in (RECORD_STEP, SAVE_STEP, SHARE_STEP)
+    }
     try:
         root = yaml.compose(text)
     except yaml.YAMLError:
         return text
-    nodes = [root] if root else []
+    nodes: list[yaml.Node] = [root] if root else []
     edits: list[tuple[int, int, str]] = []
     while nodes:
         node = nodes.pop()
@@ -309,16 +364,21 @@ def with_store_skip(text: str) -> str:
                 and named[1].value in names
             ):
                 continue
+            want_base = add_base_cache and named[1].value == save_name
             if (found := pairs.get("if")) is None:
                 line = text.find("\n", named[1].end_mark.index) + 1 or len(text)
                 column = named[0].start_mark.column
                 edits.append((line, line, f"{' ' * column}if: {STORE_SKIP}\n"))
-            elif isinstance(found[1], yaml.ScalarNode) and STORE_SKIP not in (
-                found[1].value
+            elif isinstance(found[1], yaml.ScalarNode) and (
+                STORE_SKIP not in found[1].value
+                or (want_base and BASE_CACHE_CLAUSE not in found[1].value)
             ):
                 start, end = found[1].start_mark.index, found[1].end_mark.index
                 written = joined_condition(
-                    text[start:end], found[1].value, found[1].style
+                    text[start:end],
+                    found[1].value,
+                    found[1].style,
+                    add_base_cache=want_base,
                 )
                 edits.append((start, end, written))
     for start, end, value in sorted(edits, reverse=True):
@@ -326,15 +386,32 @@ def with_store_skip(text: str) -> str:
     return text
 
 
-def joined_condition(source: str, condition: str, style: str | None) -> str:
-    """The text that replaces a step's condition, `source`, once the kept-store skip joins it, written in its own style, or quoted when it was quoted or a block."""
+def joined_condition(
+    source: str,
+    condition: str,
+    style: str | None,
+    *,
+    add_base_cache: bool = False,
+) -> str:
+    """The text that replaces a step's condition, `source`, once the kept-store skip (and optional carried base-cache branch) joins it."""
     import json
 
     condition = condition.strip()
     wrapped = condition.startswith("${{") and condition.endswith("}}")
     inner = condition[3:-2].strip() if wrapped else condition
+    has_store = STORE_SKIP in inner
+    if add_base_cache and BASE_CACHE_CLAUSE not in inner:
+        suffix = f" && {STORE_SKIP}"
+        core = inner[: -len(suffix)].strip() if inner.endswith(suffix) else inner
+        grouped = core if already_grouped(core) else f"({core})"
+        inner = f"({grouped} || {BASE_CACHE_CLAUSE})"
+        has_store = False
     joined = (
-        f"({inner}) && {STORE_SKIP}" if "||" in inner else f"{inner} && {STORE_SKIP}"
+        inner
+        if has_store
+        else f"({inner}) && {STORE_SKIP}"
+        if "||" in inner and not already_grouped(inner)
+        else f"{inner} && {STORE_SKIP}"
     )
     written = f"${{{{ {joined} }}}}" if wrapped else joined
     tail = source[len(source.rstrip()) :]
@@ -910,19 +987,4 @@ def migrate_impact_token(content: str) -> str:
     if IMPACT_TOKEN in step or IMPACT_BASE not in step:
         return content
     step = step.replace(IMPACT_BASE, IMPACT_BASE + IMPACT_TOKEN, 1)
-    return content[:start] + step + content[end:]
-
-
-DOCS_SCAN = "      - name: Run the secret scan for docs-only changes\n"
-MISE_TOKEN = "          GITHUB_TOKEN: ${{ github.token }}\n"
-
-
-def migrate_docs_token(content: str) -> str:
-    """mise reads GITHUB_TOKEN, not GH_TOKEN; without it runners hit the anonymous limit."""
-    start = content.find(DOCS_SCAN)
-    end = content.find("      - ", start + 1)
-    step = content[start:end]
-    if start < 0 or end < 0 or "GITHUB_TOKEN:" in step or IMPACT_TOKEN not in step:
-        return content
-    step = step.replace(IMPACT_TOKEN, IMPACT_TOKEN + MISE_TOKEN, 1)
     return content[:start] + step + content[end:]

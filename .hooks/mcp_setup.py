@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 from urllib.parse import urlparse
 
-from gate_config import JsonObject, JsonValue, json_file, repository_files
+from gate_config import JsonObject, JsonValue, json_file, listed_names, repository_files
 from project_files import MCP_FILES, parse_project_text, read_project_file
 
 PATH_SEPARATOR = r"""(?:[/\\]+|['"]\s*/\s*['"])"""
@@ -83,7 +83,8 @@ def retire_appwrite_cli(root: Path, source: Path, previous: Path | None) -> list
         return []
     owned = scaffold_files(source) | set(retired)
     owned |= scaffold_files(previous) if previous is not None else set()
-    for path in repository_files(root) if APPWRITE_CLI_FILES[1] in retired else []:
+    names = listed_names(root) if APPWRITE_CLI_FILES[1] in retired else []
+    for path in repository_files(root, names):
         name = path.relative_to(root).as_posix()
         if (
             name in owned

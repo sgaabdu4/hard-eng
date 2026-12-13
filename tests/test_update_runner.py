@@ -437,6 +437,7 @@ def test_an_update_replaces_the_old_tool_hook_commands(
     installed = json.loads(settings.read_text())
     tool_hooks = installed["hooks"]["PreToolUse"]
     tool_hooks.remove(agent_hooks.PR_TOOL_HOOK)
+    tool_hooks.remove(agent_hooks.QUESTION_HOOK)
     text = json.dumps(installed, indent=2) + "\n"
     settings.write_text(text.replace("$CLAUDE_PROJECT_DIR", old))
     assert settings.read_text().count(old) == 3
@@ -447,7 +448,7 @@ def test_an_update_replaces_the_old_tool_hook_commands(
         target, "show", f"{update_runner.UPDATE_BRANCH}:.claude/settings.json"
     )
     assert old not in updated
-    assert updated.count("$CLAUDE_PROJECT_DIR/.hooks/") == 4
+    assert updated.count("$CLAUDE_PROJECT_DIR/.hooks/") == 5
 
 
 def test_a_linked_local_settings_file_does_not_block_the_update(

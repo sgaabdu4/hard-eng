@@ -347,6 +347,17 @@ def test_a_changed_semgrep_variable_scans_every_file(
     assert semgrep.excluded() == []
 
 
+def cache_entries(root: Path) -> list[Path]:
+    folder = store(root)
+    if not folder.exists():
+        return []
+    return [
+        entry
+        for entry in folder.iterdir()
+        if not entry.name.startswith("hard-eng-gate-times.")
+    ]
+
+
 def test_a_failed_run_records_nothing_so_the_next_run_scans_every_file(
     runner: ModuleType, semgrep: Semgrep
 ) -> None:
@@ -359,7 +370,7 @@ def test_a_failed_run_records_nothing_so_the_next_run_scans_every_file(
         }
     ]
     assert semgrep.run(runner)
-    assert not store(runner.ROOT).exists() or not any(store(runner.ROOT).iterdir())
+    assert not cache_entries(runner.ROOT)
     semgrep.findings = []
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
@@ -370,7 +381,7 @@ def test_a_corrupt_or_foreign_entry_is_ignored(
     runner: ModuleType, semgrep: Semgrep
 ) -> None:
     assert not semgrep.run(runner)
-    for entry in store(runner.ROOT).iterdir():
+    for entry in cache_entries(runner.ROOT):
         text = entry.read_text()
         entry.write_text(
             text[:7]
@@ -393,7 +404,7 @@ def test_rules_that_change_during_the_scan_record_nothing(
 
     monkeypatch.setattr(gate_cache, "registry_pack", moving)
     assert not semgrep.run(runner)
-    assert not store(runner.ROOT).exists() or not any(store(runner.ROOT).iterdir())
+    assert not cache_entries(runner.ROOT)
 
 
 def test_a_partly_parsed_file_is_never_left_out_and_never_skips_the_gate(

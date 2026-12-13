@@ -153,6 +153,7 @@ def test_old_pages_leave_the_drift_check_to_the_pages_that_the_change_drew(
         digests[name] = draw(root, name, spacing, found)
     head = git(root, "rev-parse", "HEAD").strip()
     every = [digest for found in digests.values() for digest in found]
-    verdict, text = look_records.measure_verdict(root, head, every, set(digests["a"]))
+    old = set(digests["a"])
+    verdict, text = look_records.measure_verdict(root, head, every, old, old)
     assert verdict == "Fail"
     assert "b-" in text and "c-" in text and "a-" not in text

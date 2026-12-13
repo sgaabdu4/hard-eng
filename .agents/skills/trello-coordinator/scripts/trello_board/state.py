@@ -83,11 +83,15 @@ def lease_holder(directory: Path) -> tuple[str, datetime] | None:
         return None
 
 
-def lease_is_live(directory: Path, every_minutes: float) -> bool:
+def live_lease(directory: Path, every_minutes: float) -> str:
     held = lease_holder(directory)
-    return held is not None and utc_now() - held[1] < timedelta(
-        minutes=2 * every_minutes
-    )
+    if held is None or utc_now() - held[1] >= timedelta(minutes=2 * every_minutes):
+        return ""
+    return held[0]
+
+
+def lease_is_live(directory: Path, every_minutes: float) -> bool:
+    return bool(live_lease(directory, every_minutes))
 
 
 def take_lease(directory: Path, every_minutes: float) -> str | None:

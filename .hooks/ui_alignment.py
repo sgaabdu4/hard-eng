@@ -13,6 +13,7 @@ ALIGNMENT_LIMITS = {
     "type_sizes": 9,
     "desktop_px": 1024,
     "card_px": 60,
+    "line_rows": 80,
 }
 ALIGNMENT_RULES = {
     "near-edge": "Alignment",
@@ -126,7 +127,7 @@ for (const el of els) {
   const lead = blockButton ? (first && lineLead(el, first)) || kids.get(el).find((k) => info.get(k).b.width > 0) : null;
   const textLed = blockButton && !!first && !inFront(el, first);
   const left = textLed ? first.left : blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
-  addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, textLed, bleed: !blockButton && fullBleed(el) });
+  addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, textLed, paintLed: !!lead && box.has(lead), bleed: !blockButton && fullBleed(el) });
 }
 const lookOf = memo((el) => { const s = info.get(el).s; return el.tagName + "|" + s.borderLeft + "|" + s.borderTopLeftRadius + "|" + s.boxShadow; });
 const SCREEN_PX = innerHeight;
@@ -146,7 +147,7 @@ const pairStep = (entry, rep, group) => {
   }
   if (off >= AL.edge_max) return 0;
   const told = entry.told || (entry.told = new Map()), last = told.get(rep.base);
-  if (!last || !seenTogether(last, entry)) { told.set(rep.base, entry); report({ rule: "near-edge", group, edges: [round(rep.base), round(entry.v)], at: gist(entry.el) }); }
+  if (!last || !seenTogether(last, entry)) { told.set(rep.base, entry); report({ rule: "near-edge", group, edges: [round(rep.base), round(entry.v)], at: gist(entry.el), selector: selectorOf(entry.el), with: gist(rep.el), with_selector: selectorOf(rep.el), limit: [AL.edge_seen, AL.edge_max] }); }
   return 2;
 };
 const LISTS = [], SPOTS = [];
@@ -220,13 +221,29 @@ for (const items of itemsIn.values()) {
       if (!centredText(it.el)) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
       continue;
     }
-    if (!it.bleed && !it.textLed) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
+    if (!it.bleed && !it.textLed) (it.paintLed ? inners : lefts).push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
     const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? labelStart(it.el, it.first) : null;
     if (v !== null && it.bleed && it.field === null && v < it.first.left) lefts.push({ v, el: it.el, top: it.top, bottom: it.bottom });
     else if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
   }
   edgePairs(lefts, "box");
   edgePairs(inners, "text");
+}
+
+for (const el of els) {
+  if (lineRows.length >= AL.line_rows || !(/^(inline-)?(flex|grid)$/.test(info.get(el).s.display) || el.tagName === "TR" || el.getAttribute("role") === "row")) continue;
+  const items = (kids.get(el) || NONE).map((k) => ({ k, t: firstTextOf(k) })).filter((x) => x.t).sort((a, z) => a.t.top - z.t.top);
+  let group = [], bottom = -Infinity;
+  const flush = () => {
+    if (group.length > 1) for (const { k, t } of group) if (lineRows.length < AL.line_rows) lineRows.push({ at: gist(k), base: px1(t.top + fontOf(t.s).ascent), top: px1(t.top), bottom: px1(t.bottom), group: gist(el) });
+    group = [];
+  };
+  for (const it of items) {
+    if (group.length && it.t.top >= bottom - 0.5) { flush(); bottom = -Infinity; }
+    group.push(it);
+    bottom = Math.max(bottom, it.t.bottom);
+  }
+  flush();
 }
 
 const tables = [...document.querySelectorAll("table,[role=grid]")].filter((t) => info.has(t));
@@ -428,7 +445,7 @@ for (const [owner, list] of leaves) {
     const stacked = z.t.top >= a.t.bottom - LIMITS.scale_px && overlapX(a.t, z.t) > 0;
     if (stacked && ["fontSize", "fontWeight", "color"].every((k) => a.s[k] === z.s[k])) {
       if (a.el.closest(ACTIONS) || z.el.closest(ACTIONS)) continue;
-      if (likeBuilt(owner)) report({ rule: "same-style-facts", at: gist(owner), size: round(parseFloat(z.s.fontSize)), weight: Number(z.s.fontWeight), color: z.s.color });
+      if (likeBuilt(owner)) report({ rule: "same-style-facts", at: gist(owner), lines: [gist(a.el), gist(z.el)], selectors: [selectorOf(a.el), selectorOf(z.el)], size: round(parseFloat(z.s.fontSize)), weight: Number(z.s.fontWeight), color: z.s.color });
       break;
     }
   }

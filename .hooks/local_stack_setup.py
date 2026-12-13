@@ -75,7 +75,8 @@ CHANGED = (
 
 def local_stack_backends(root: Path) -> list[str]:
     """The tracked backend services of a project that declares environments; empty otherwise."""
-    from env_config import ENV_DIR, activation_state, read_env_policy
+    from env_config import activation_state, read_env_policy
+    from env_config_names import ENV_DIR
     from whole_project import listed_names
 
     if not (root / ENV_DIR).exists() and not read_env_policy(root)[1]:
@@ -88,6 +89,7 @@ def local_stack_backends(root: Path) -> list[str]:
 def local_stack_job(root: Path, template: str) -> str | None:
     """The job: the main job's tool steps, the change filter, then the script's E2E mode; None when the template has no tool steps."""
     from ci_jobs import LINUX_HEADER
+    from ci_mise_cache import strip_local_stack_caches
     from ci_setup import BOOTSTRAP_TOOLS
     from shipping import load_policy
 
@@ -100,7 +102,7 @@ def local_stack_job(root: Path, template: str) -> str | None:
     cache = PLAYWRIGHT_CACHE if suite and playwright_version(root, suite) else ""
     return (
         f"{JOB_NAME}    name: {JOB}\n{LINUX_HEADER}    timeout-minutes: {minutes}\n"
-        + tools[0]
+        + strip_local_stack_caches(tools[0])
         + CHANGED
         + cache
         + RUN_E2E % (" ".join([*BOOTSTRAP_TOOLS, *_flutter(suite)]), CI_RUN)
@@ -292,6 +294,8 @@ supabase migration up
 {serve}
 """
 )
+MCP_LAUNCH = 'APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" exec uvx mcp-server-appwrite@'
+MCP_PIN = re.compile(rf"(?m)^([ \t]*{re.escape(MCP_LAUNCH)}){EXACT}$")
 APPWRITE_START = (
     NAME_LINES
     + """export COMPOSE_PROJECT_NAME="$LOCAL_STACK_NAME"
@@ -304,7 +308,7 @@ endpoint=http://localhost:{port}/v1
 project=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["projectId"])' {config})
 if [ "${{1:-}}" = mcp ]; then
   [ -s .local-stack/appwrite-key ] || {{ echo "Start the local stack first: sh scripts/local-stack.sh" >&2; exit 1; }}
-  APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" exec uvx mcp-server-appwrite@{mcp}
+  {launch}{mcp}
 fi
 if [ ! -f "$settings" ]; then
   sed "s/=local-stack-secret$/=$(openssl rand -hex 32)/" appwrite/.env.example > "$settings"
@@ -510,6 +514,7 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
             config=config,
             scopes=json.dumps(APPWRITE_SCOPES, separators=(",", ":")),
             cli=cli_version(root, "Appwrite"),
+            launch=MCP_LAUNCH,
             mcp=TOOL_VERSIONS["mcp-server-appwrite"],
             serve=serve,
             e2e=e2e,
@@ -577,7 +582,7 @@ def cli_version(root: Path, backend: str) -> str:
 
 
 def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
-    """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI pin to its owner."""
+    """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI and MCP server pins to their owners."""
     import sys
 
     from env_config import sentry_notice
@@ -595,6 +600,11 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
             home = r'HOME="\$PWD/\.local-stack" ' if backend == "Appwrite" else ""
             wrapper = rf'(?m)^({backend.lower()}\(\) \{{ {home}bun x {package}@){EXACT}( "\$@"; \}})$'
             new = re.sub(wrapper, rf"\g<1>{cli_version(root, backend)}\g<2>", new)
+        if "Appwrite" in backends:
+            from tool_setup import TOOL_VERSIONS
+
+            server = TOOL_VERSIONS["mcp-server-appwrite"]
+            new = MCP_PIN.sub(rf"\g<1>{server}", new)
         if new != old:
             changes[SCRIPT] = new
         return

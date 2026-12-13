@@ -1,4 +1,4 @@
-"""Page script text for the chosen-row check: a list row that the page marks as chosen is filled whole, and no divider line touches its fill."""
+"""Page script text for the list-row checks: a row that the page marks as chosen is filled whole with no divider line touching its fill, and repeated rows that open other content show a cue that they do."""
 
 import json
 
@@ -68,7 +68,115 @@ for (const [row, mark] of chosen) {
 """
 
 
-def chosen_row_script() -> str:
-    return CHOSEN_ROW_JS.replace("ROWS_JSON", json.dumps(ROWS)).replace(
-        "MARKED_JSON", json.dumps(MARKED)
+SCROLL_BOX_JS = r"""const shortScrollBox = (el, s) => {
+  if ((s.overflowY !== "auto" && s.overflowY !== "scroll") || el.scrollHeight <= el.clientHeight + 1 || el.clientHeight >= innerHeight * LIMITS.scroll_box_share) return;
+  let host = el;
+  for (let n = 0; n < 4 && host.children.length === 1; n++) host = host.children[0];
+  if (host.tagName === "TABLE" && host.tBodies.length) host = host.tBodies[0];
+  const rows = [...host.children].filter(visible);
+  if (rows.length < 2 || rows.some((r) => r.tagName !== rows[0].tagName)) return;
+  const row = rows[0].getBoundingClientRect().height;
+  if (el.clientHeight + 1 < row) found.push({ rule: "short-scroll-box", at: name(el), height: Math.round(el.clientHeight), row: Math.round(row), viewport: [innerWidth, innerHeight] });
+};
+const scrollsY = (el, s) => (s.overflowY === "auto" || s.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 1;
+const POPUP = "textarea,pre,code,dialog,[role=dialog],[role=listbox],[role=menu],[role=combobox]";
+const pageScrolls = () => {
+  const root = getComputedStyle(document.documentElement).overflowY;
+  return document.scrollingElement.scrollHeight > innerHeight + 1 && !/hidden|clip/.test(root === "visible" ? getComputedStyle(document.body).overflowY : root);
+};
+const scrollsX = (el, s) => (s.overflowX === "auto" || s.overflowX === "scroll") && el.scrollWidth > el.clientWidth + 1;
+const nestedOn = (el, scrolls, axis) => {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (scrolls(p, getComputedStyle(p))) return found.push({ rule: "nested-scroll", at: name(el), outer: name(p), axis, viewport: [innerWidth, innerHeight] });
+  return 0;
+};
+const scrollRange = (el, s) => {
+  if (el.matches(POPUP) || /^(absolute|fixed)$/.test(s.position)) return;
+  if (scrollsX(el, s)) nestedOn(el, scrollsX, "x");
+  if (!scrollsY(el, s) || nestedOn(el, scrollsY, "y")) return;
+  let limit = innerHeight, fixed = false;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const ps = getComputedStyle(p);
+    if (ps.position === "fixed") fixed = true;
+    if (ps.overflowY !== "visible") limit = Math.min(limit, p.getBoundingClientRect().bottom);
+  }
+  const hidden = el.getBoundingClientRect().bottom - limit;
+  if (hidden > 1 && (fixed || !pageScrolls())) found.push({ rule: "cut-scroll-area", at: name(el), hidden: Math.round(hidden), viewport: [innerWidth, innerHeight] });
+};
+const innerScroller = (t, el) => { for (let p = t.parentElement; p && p !== el; p = p.parentElement) if (scrollsY(p, getComputedStyle(p))) return true; return false; };
+const clippedBox = (el, s) => {
+  if (!/hidden|clip/.test(s.overflowY) || el === document.body || el === document.documentElement || el.clientHeight < 2 || el.matches(POPUP) || s.textOverflow === "ellipsis" || !/^(none|)$/.test(s.webkitLineClamp || "")) return;
+  const hidden = el.scrollHeight - el.clientHeight;
+  if (hidden < (parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.2) || el.parentElement?.querySelector("[aria-expanded],summary")) return;
+  const bottom = el.getBoundingClientRect().bottom;
+  const cut = [...el.querySelectorAll("*")].some((t) => [...t.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && !/^(absolute|fixed)$/.test(getComputedStyle(t).position) && t.getBoundingClientRect().top >= bottom - 1 && !innerScroller(t, el));
+  if (cut) found.push({ rule: "clipped-box", at: name(el), hidden: Math.round(hidden), viewport: [innerWidth, innerHeight] });
+};
+const scrollBox = (el, s) => { shortScrollBox(el, s); scrollRange(el, s); clippedBox(el, s); };
+"""
+ROW_CUE_JS = r"""const cueGlyph = /[›»>→⟩❯▸▶]\s*$/;
+const opensOf = (action, row) => {
+  if (action.matches(":disabled") || action.getAttribute("aria-disabled") === "true") return null;
+  const to = (action.getAttribute("aria-controls") || "").split(/\s+/).map((id) => document.getElementById(id)).find((t) => t && !row.contains(t));
+  if (to) return "#" + to.id;
+  const pop = action.getAttribute("aria-haspopup");
+  if (pop && pop !== "false") return pop === "true" ? "menu" : pop;
+  const href = action.tagName === "A" ? action.getAttribute("href") : null;
+  if (href && !/^(#(?![\/!])|javascript:)/.test(href)) return "link";
+  return ["aria-pressed", "aria-selected", "aria-current"].some((a) => action.hasAttribute(a) || row.hasAttribute(a)) ? paneBeside(row.parentElement) : null;
+};
+const panes = new Map();
+const paneBeside = (list) => {
+  if (!panes.has(list)) {
+    const side = list.getBoundingClientRect();
+    let found = null;
+    for (let host = list.parentElement, n = 0; host && !found && n < 4; host = host.parentElement, n++) {
+      found = [...host.querySelectorAll("section,article,main,[role=region],[role=tabpanel]")].find((p) => {
+        if (!(p.hasAttribute("aria-label") || p.hasAttribute("aria-labelledby")) || list.contains(p) || p.contains(list) || !shown(p)) return false;
+        const b = p.getBoundingClientRect();
+        return b.top < side.bottom && b.bottom > side.top;
+      }) || null;
+    }
+    panes.set(list, found && name(found));
+  }
+  return panes.get(list);
+};
+const stacked = (rows) => rows.every((r, i) => i === 0 || r.row.getBoundingClientRect().top >= rows[i - 1].row.getBoundingClientRect().bottom - 1);
+const NAVIGATION = "nav,header,footer,[role=navigation],[role=menu],[role=menubar],[role=tablist],[role=toolbar]";
+const showsCue = (action, row) => {
+  if (action.tagName === "A") {
+    const link = getComputedStyle(action);
+    if (link.textDecorationLine.includes("underline") || link.color !== getComputedStyle(row).color) return true;
+  }
+  if (cueGlyph.test(row.innerText || "")) return true;
+  const fill = bgOf(row);
+  if ([...row.querySelectorAll("*")].some((d) => d !== action && shown(d) && (d.innerText || "").trim() && opaque(bgOf(d)) && bgOf(d) !== fill && parseFloat(getComputedStyle(d).borderTopLeftRadius) > 0)) return true;
+  const box = row.getBoundingClientRect(), middle = box.left + box.width / 2, rtl = getComputedStyle(row).direction === "rtl";
+  return [...row.querySelectorAll("svg,img,[aria-hidden=true],[role=img]")].some((d) => {
+    if (!shown(d)) return false;
+    const b = d.getBoundingClientRect(), x = b.left + b.width / 2;
+    return rtl ? x < middle : x > middle;
+  });
+};
+const openRows = new Map();
+for (const row of ownControls.keys()) {
+  const action = actionOf(row);
+  const opens = action && row.parentElement ? opensOf(action, row) : null;
+  if (!opens || row.closest(NAVIGATION)) continue;
+  if (!openRows.has(row.parentElement)) openRows.set(row.parentElement, []);
+  openRows.get(row.parentElement).push({ row, opens, bare: !showsCue(action, row) });
+}
+for (const list of openRows.values()) {
+  const bare = list.find((r) => r.bare);
+  if (bare && list.length > 1 && stacked(list)) found.push({ rule: "row-cue", at: name(bare.row), opens: bare.opens });
+}
+"""
+
+
+def row_script() -> str:
+    return (
+        CHOSEN_ROW_JS.replace("ROWS_JSON", json.dumps(ROWS)).replace(
+            "MARKED_JSON", json.dumps(MARKED)
+        )
+        + SCROLL_BOX_JS
+        + ROW_CUE_JS
     )

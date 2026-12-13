@@ -1,13 +1,50 @@
 import re
+import urllib.parse
 from collections.abc import Collection
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta
 
 from .api import Client, TrelloError, redact
-from .config import Config
+from .config import BULLET_BREAK, LINK, PARAGRAPH_BREAK, Config
 from .shapes import Json, Obj, obj, objs, parse_time, text
 
 CARD_FIELDS = (
     "idList,name,due,dueComplete,idLabels,idMembers,shortLink,dateLastActivity"
+)
+ALL_CARD_FIELDS = "name,desc,shortLink,closed,dateLastActivity"
+RECENT_ARCHIVE = timedelta(days=30)
+CARD_NUMBER = re.compile(r"^\s*#(\d+)")
+WORD = re.compile(r"[^\W_]+")
+QUESTION_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\S))+\?")
+HEADING_LINE = re.compile(r"^\s*#{1,6}(?:\s|$)")
+MD_LINK = re.compile(r"\[([^\]\n]*)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
+TRAILING_PUNCT = ".,;:?\"'`]"
+STRIP_TRAILING = TRAILING_PUNCT + "!)*~_"
+OPEN_BEFORE = "([{<\"'*~_"
+STOP_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "has",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "to",
+        "with",
+    }
 )
 PAGE = 1000
 TAG = re.compile(r"(?<![\w@])@(\w+)")
@@ -21,7 +58,11 @@ CLOSING = (
 
 
 def asks(text: str) -> bool:
-    return bool(QUESTION.search(text.replace(CLOSING, "")))
+    return bool(QUESTION.search(strip_links(text.replace(CLOSING, ""))))
+
+
+def tags_in(value: str) -> list[str]:
+    return TAG.findall(strip_links(value))
 
 
 @dataclass(frozen=True)
@@ -53,7 +94,7 @@ def questions_in(
             continue
         if not asks(event.text) and event.id not in also:
             continue
-        asked = {name.lower() for name in TAG.findall(event.text)} & members
+        asked = {name.lower() for name in tags_in(event.text)} & members
         for person in sorted(asked - {event.author.lower()}):
             replied = any(
                 e.kind == "comment" and e.author.lower() == person
@@ -68,6 +109,307 @@ def fetch_cards(client: Client, board: str) -> list[Obj]:
     return objs(
         client.request("GET", f"/boards/{board}/cards/open", {"fields": CARD_FIELDS})
     )
+
+
+def fetch_all_cards(client: Client, board: str) -> list[Obj]:
+    return objs(
+        client.request("GET", f"/boards/{board}/cards/all", {"fields": ALL_CARD_FIELDS})
+    )
+
+
+def comment_rows(actions: list[Obj], members: dict[str, str]) -> list[Json]:
+    ordered = sorted(actions, key=lambda a: parse_time(text(a.get("date"))))
+    rows: list[Json] = []
+    for action in ordered:
+        who = text(action.get("idMemberCreator"))
+        data = obj(action.get("data"))
+        rows.append(
+            {
+                "author": members.get(who, who),
+                "date": text(action.get("date")),
+                "text": text(data.get("text")),
+            }
+        )
+    return rows
+
+
+def card_detail(client: Client, board_id: str, card_id: str) -> Obj:
+    detail = obj(
+        client.request(
+            "GET",
+            f"/cards/{card_id}",
+            {"fields": "name,desc,due,idList,idLabels,idMembers"},
+        )
+    )
+    lists = fetch_names(client, board_id, "lists", "name")
+    labels = fetch_names(client, board_id, "labels", "name")
+    members = fetch_names(client, board_id, "members", "username")
+    actions = paged(client, f"/cards/{card_id}/actions", {"filter": "commentCard"})
+    files = objs(
+        client.request(
+            "GET", f"/cards/{card_id}/attachments", {"fields": "id,name,url,date"}
+        )
+    )
+    ids = detail.get("idLabels")
+    who = detail.get("idMembers")
+    return {
+        "name": text(detail.get("name")),
+        "list": lists.get(text(detail.get("idList")), ""),
+        "labels": [labels.get(text(i), "") for i in ids]
+        if isinstance(ids, list)
+        else [],
+        "members": [members.get(text(i), "") for i in who]
+        if isinstance(who, list)
+        else [],
+        "checklists": [
+            {
+                "name": text(found.get("name")),
+                "items": [
+                    {"name": text(item.get("name")), "state": text(item.get("state"))}
+                    for item in objs(found.get("checkItems"))
+                ],
+            }
+            for found in objs(client.request("GET", f"/cards/{card_id}/checklists"))
+        ],
+        "due": detail.get("due"),
+        "description": text(detail.get("desc")),
+        "comments": comment_rows(actions, members),
+        "attachments": [
+            {key: f.get(key) for key in ("id", "name", "url", "date")} for f in files
+        ],
+    }
+
+
+def card_number(card: Obj) -> str:
+    found = CARD_NUMBER.match(text(card.get("name")))
+    return found.group(1) if found else ""
+
+
+def ambiguous_numbers(cards: list[Obj]) -> frozenset[str]:
+    counts: dict[str, int] = {}
+    for card in cards:
+        if number := card_number(card):
+            counts[number] = counts.get(number, 0) + 1
+    return frozenset(number for number, count in counts.items() if count > 1)
+
+
+def card_ref(card: Obj, ambiguous: frozenset[str]) -> tuple[str, str]:
+    number = card_number(card)
+    if number and number not in ambiguous:
+        return number, f"#{number}"
+    short = text(card.get("shortLink"))
+    return short, short
+
+
+def strip_links(value: str) -> str:
+    without_md = MD_LINK.sub(r"\1", value)
+    return LINK.sub(
+        lambda found: found.group(0)[len(found.group(0).rstrip(STRIP_TRAILING)) :],
+        without_md,
+    )
+
+
+def normalize_url(raw: str) -> str:
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return ""
+    path = parts.path.rstrip("/")
+    if not parts.netloc or not (path or parts.query):
+        return ""
+    parts_out: tuple[str, str, str, str, str] = (
+        parts.scheme.lower(),
+        parts.netloc.lower(),
+        path,
+        parts.query,
+        parts.fragment,
+    )
+    return urllib.parse.urlunsplit(parts_out)
+
+
+def _pop_emphasis(stack: list[int], length: int) -> int:
+    while length and stack:
+        take = min(length, stack[-1])
+        stack[-1] -= take
+        length -= take
+        if not stack[-1]:
+            stack.pop()
+    return length
+
+
+def open_emphasis(prefix: str, char: str) -> int:
+    line = prefix.rsplit("\n", 1)[-1]
+    stack: list[int] = []
+    pos, size = 0, len(line)
+    while pos < size:
+        if line[pos] != char:
+            pos += 1
+            continue
+        start = pos
+        while pos < size and line[pos] == char:
+            pos += 1
+        before = line[start - 1] if start > 0 else ""
+        if before == "\\":
+            continue
+        after = line[pos] if pos < size else "h"
+        left = not after.isspace() and (char != "_" or not before.isalnum())
+        right = (
+            bool(before)
+            and not before.isspace()
+            and (char != "_" or not after.isalnum())
+        )
+        length = pos - start
+        if right and stack and (not left or stack[-1] == length):
+            if (rest := _pop_emphasis(stack, length)) and left:
+                stack.append(rest)
+        elif left and (not right or before in OPEN_BEFORE):
+            stack.append(length)
+    return sum(stack)
+
+
+def trim_bare_url(prefix: str, raw: str) -> str:
+    opened = {char: open_emphasis(prefix, char) for char in "*~_"}
+    while raw:
+        last = raw[-1]
+        if last in TRAILING_PUNCT:
+            raw = raw[:-1]
+            continue
+        if last == ")" and raw.count(")") > raw.count("("):
+            raw = raw[:-1]
+            continue
+        if last in opened and opened[last] > 0:
+            opened[last] -= 1
+            raw = raw[:-1]
+            continue
+        break
+    return raw
+
+
+def source_links(*pieces: str) -> set[str]:
+    found: set[str] = set()
+    for piece in pieces:
+        for match in MD_LINK.finditer(piece):
+            if normalized := normalize_url(match.group(2)):
+                found.add(normalized)
+        plain = MD_LINK.sub("x", piece)
+        for match in LINK.finditer(plain):
+            if normalized := normalize_url(
+                trim_bare_url(plain[: match.start()], match.group(0))
+            ):
+                found.add(normalized)
+    return found
+
+
+def title_words(title: str) -> frozenset[str]:
+    plain = strip_links(CARD_NUMBER.sub("", title))
+    tokens = WORD.findall(plain.casefold())
+    kept = frozenset(word for word in tokens if word not in STOP_WORDS)
+    return kept or frozenset(tokens)
+
+
+def same_title(first: frozenset[str], second: frozenset[str]) -> bool:
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    shared = len(first & second)
+    return shared >= 2 and shared * 5 >= 3 * len(first | second)
+
+
+def is_duplicate_candidate(card: Obj, now: datetime) -> bool:
+    if not card.get("closed"):
+        return True
+    active = text(card.get("dateLastActivity"))
+    if not active:
+        return False
+    try:
+        return now - parse_time(active) <= RECENT_ARCHIVE
+    except ValueError:
+        return False
+
+
+def find_card(cards: list[Obj], ref: str) -> Obj | None:
+    wanted = ref.strip().removeprefix("#")
+    if not wanted:
+        return None
+    found = [
+        card
+        for card in cards
+        if wanted in (text(card.get("shortLink")), card_number(card))
+    ]
+    if len(found) > 1:
+        links = " and ".join(text(card.get("shortLink")) for card in found)
+        raise TrelloError(f"Card {ref} matches two cards: {links}; use a shortLink")
+    return found[0] if found else None
+
+
+def resolve_ignored(cards: list[Obj], refs: list[str]) -> frozenset[str]:
+    ignored: set[str] = set()
+    for ref in refs:
+        if (found := find_card(cards, ref)) is not None:
+            ignored.add(text(found.get("id")))
+    return frozenset(ignored)
+
+
+def find_duplicate(
+    candidates: list[Obj],
+    title: str,
+    details: str,
+    ignored_ids: frozenset[str],
+) -> Obj | None:
+    wanted_words = title_words(title)
+    wanted_links = source_links(title, details)
+    for card in sorted(candidates, key=lambda item: bool(item.get("closed"))):
+        if text(card.get("id")) in ignored_ids:
+            continue
+        name, desc = text(card.get("name")), text(card.get("desc"))
+        if (wanted_links and wanted_links & source_links(name, desc)) or same_title(
+            wanted_words, title_words(name)
+        ):
+            return card
+    return None
+
+
+def split_headings(block: str) -> list[str]:
+    segments: list[str] = []
+    current: list[str] = []
+    for line in block.splitlines():
+        if HEADING_LINE.match(line):
+            if current:
+                segments.append("\n".join(current))
+                current = []
+            segments.append(line)
+        else:
+            current.append(line)
+    if current:
+        segments.append("\n".join(current))
+    return segments
+
+
+def question_sentences(details: str) -> list[str]:
+    found: list[str] = []
+    for block in PARAGRAPH_BREAK.split(strip_links(details)):
+        for segment in split_headings(block):
+            for item in BULLET_BREAK.split("\n" + segment):
+                collapsed = " ".join(item.split())
+                found.extend(QUESTION_SENTENCE.findall(collapsed))
+    return found
+
+
+def description_questions(
+    sentences: list[str], members: Collection[str], own: str
+) -> list[str]:
+    others = sorted(
+        {name.lower() for name in members if name and name.lower() != own.lower()}
+    )
+    return [
+        name
+        for name in others
+        if any(
+            re.search(rf"(?<!\w)@?{re.escape(name)}(?!\w)", sentence, re.IGNORECASE)
+            for sentence in sentences
+        )
+    ]
 
 
 def fetch_names(client: Client, board: str, kind: str, name: str) -> dict[str, str]:

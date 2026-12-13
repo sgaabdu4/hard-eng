@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-An old `Status: Complete` plan whose only change is a repointed acceptance test stays outside the plans of the change in two more cases from issue #805: a checkbox row that names its test after a colon with no `→`, and a plan that fails only the shipping rule because its `Delivery target:` line predates today's values. Non-goals: masking a test reference inside the prose of a row, exempting a plan whose words changed, and changing the Parent rules.
+An old `Status: Complete` plan whose only change is a repointed acceptance test stays outside the plans of the change in two more cases from issue #805: a checkbox row that names its test after a colon with no `→`, and a plan that fails only the shipping rule because its `Delivery target:` line predates today's values. Non-goals: masking a test reference inside the prose of a row (superseded by #987, `features/repoint-backtick/PLAN.md`, which masks every name that the missing-test check reads), exempting a plan whose words changed, and changing the Parent rules.
 
 ## Sources + coverage
 
@@ -32,9 +32,9 @@ Authority: Autonomous: the maintainer asked in session to fix issue #805 and shi
 
 ## Acceptance + steps
 
-- [x] A checkbox row that names its test after a colon, with no `→`, counts as unchanged when only that test is repointed; a word edit and a reference in the prose before the colon or after the run stay strict → `tests/test_repointed_old_plans.py::test_a_colon_row_without_an_arrow_repoints_as_unchanged`.
+- [x] A checkbox row that names its test after a colon, with no `→`, counts as unchanged when only that test is repointed; since #987 (`features/repoint-backtick/PLAN.md`) a name in the prose before the colon or after the run repoints too, and a word edit stays strict → `tests/test_repointed_old_plans.py::test_a_colon_row_without_an_arrow_repoints_as_unchanged`.
 - [x] An old Complete plan with a legacy `Delivery target:` line gives the untouched stage after a repoint, and still fails after a word edit → `tests/test_repointed_old_plans.py::test_repointing_an_old_plan_with_a_legacy_delivery_target_gives_the_untouched_result`.
-- [x] A test reference inside the prose of a row with no `→` and no colon before it stays strict → `tests/test_repointed_old_plans.py::test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_has_prose`.
+- [x] A test reference inside the prose of a row with no `→` and no colon before it repoints since #987 (`features/repoint-backtick/PLAN.md`), which superseded this row's first rule that kept it strict; the words of the row stay strict → `tests/test_repointed_old_plans.py::test_every_test_name_on_a_row_repoints_and_its_words_stay_strict`.
 
 ## Baseline + execution
 
@@ -44,7 +44,7 @@ Execution: One session in one worktree: wrote the two failing tests first, then 
 
 ## Risks + recovery
 
-The colon rule masks only the first run of references that a colon directly introduces, so a reference inside prose, before or after that run, stays strict and a word edit still makes the plan a plan of the change. The shipping rule joins `fails_todays_rules` only; a plan is still skipped only when its words match the base and the branch point, or when it only repoints tests that exist. Recovery: revert the merge commit on `develop`.
+The colon rule masked only the first run of references that a colon directly introduces; #987 (`features/repoint-backtick/PLAN.md`) superseded that, so every name that the missing-test check reads may repoint, a new name must exist, and a word edit still makes the plan a plan of the change. The shipping rule joins `fails_todays_rules` only; a plan is still skipped only when its words match the base and the branch point, or when it only repoints tests that exist. Recovery: revert the merge commit on `develop`.
 
 ## ux_reference
 
@@ -56,7 +56,7 @@ Result: Passed
 Evidence: Red proof before the fix on `origin/develop` (`95fe70816`): `pytest tests/test_repointed_old_plans.py -k "colon_row or legacy_delivery"` failed 2 of 2, the colon row with `assert False is True` and the legacy plan with `Verification needs one Delivery target`. After the fix: `pytest tests/test_repointed_old_plans.py tests/test_old_plan_test_ref_repair.py tests/test_planning_handoffs.py` passed 118 of 118. Real case, read-only, on the blocked branch of one installed project: the installed hooks at `029aa5efb` judged 9 of 14 changed plans unedited and failed the plan stage; the fixed hooks judged 11 unedited and reached `Complete`.
 E2E: N/A — CLI and hook logic with no interactive journey; the tests run `judged_stage` on real git repositories.
 Real service: N/A — the change calls no outside service.
-Retro: The issue's suggested fix (mask every reference on a row with no `→`) failed `tests/test_repointed_old_plans.py::test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_has_prose`, which keeps a reference inside prose strict; the fix was narrowed to references that a colon introduces, and `tests/test_repointed_old_plans.py::test_a_colon_row_without_an_arrow_repoints_as_unchanged` now holds both sides. Round 1 of `challenge` showed that the colon rule also masked a later reference in the prose after the proof; the same test failed on that case first and the rule now masks only the first run. The quick check asked for a plan because `.hooks/change_size.py` always needs one; this plan is that answer.
+Retro: The issue's suggested fix (mask every reference on a row with no `→`) failed the strict-prose test of that time, which kept a reference inside prose strict; the fix was narrowed to references that a colon introduces. Round 1 of `challenge` showed that the colon rule also masked a later reference in the prose after the proof, and the rule was narrowed to the first run. #987 (`features/repoint-backtick/PLAN.md`) superseded both narrowings: every name that the missing-test check reads may repoint, as `tests/test_repointed_old_plans.py::test_every_test_name_on_a_row_repoints_and_its_words_stay_strict` and `tests/test_repointed_old_plans.py::test_a_colon_row_without_an_arrow_repoints_as_unchanged` hold, with the words of the row still strict. The quick check asked for a plan because `.hooks/change_size.py` always needs one; this plan is that answer.
 
 Delivery target: Merge
 Delivery: Pending — quick, static and Complete checks, local `challenge`, PR to `develop`, CI, then a release to `main`.

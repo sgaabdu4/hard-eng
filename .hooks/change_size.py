@@ -38,6 +38,7 @@ from project_files import (
     MCP_FILES,
     PIN_TABLE,
     SKILL_SUBMODULES,
+    VERSION_READ_FILES,
     git_folder,
     keep,
     keeping,
@@ -47,16 +48,8 @@ from project_files import (
 NO_CHANGE = "no change"
 MAX_SMALL_LINES = 20
 MAX_SMALL_FILES = 3
-PROTECTED_NAMES = {
-    "pyproject.toml",
-    "uv.lock",
-    "poetry.lock",
-    "package.json",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-    "yarn.lock",
-    "pubspec.yaml",
-    "pubspec.lock",
+PROTECTED_NAMES = VERSION_READ_FILES | {
+    "go.mod",
     "hard-eng.gates.json",
     "AGENTS.md",
     "AGENTS.override.md",
@@ -94,12 +87,11 @@ def _is_protected(path: PurePosixPath) -> bool:
 
 
 def _file_reason(name: str, added: str, removed: str) -> str | None:
-    path = PurePosixPath(name)
     if added == "-":
         return f"it changes the binary file {name}"
-    if _is_protected(path):
-        return f"it changes {name}, which always needs a plan"
-    return None
+    if _is_protected(path := PurePosixPath(name)):
+        read = _is_dependency_file(path) and path.name in VERSION_READ_FILES
+        return f"it changes {name}, which {'needs a plan unless only dependency versions change' if read else 'always needs a plan'}"
 
 
 def _branch_change(root: Path, point: str) -> tuple[list[str], list[str], list[str]]:
@@ -955,6 +947,7 @@ def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) 
 
 
 MAX_PR_COMMITS = 100
+SHIPPED = ("--ignore-missing", "--not", "refs/remotes/origin/HEAD")
 WARN_PR_COMMITS = 80
 JOIN_COMMITS = (
     "Or join neighbour commits on the same base commit: `git diff <old head> <new head>` "
@@ -974,16 +967,18 @@ def commits_problem(count: int) -> str | None:
     )
 
 
-def commit_note(root: Path, base: str | None = None) -> str:
-    """Warn, never refuse, when the branch nears or passes the HE-PR-COMMITS cap; empty when it does not. A clone with no local base refs counts from the base that the caller resolved."""
-    point = default_branch_point(root) or base
-    if point is None:
-        return ""
+def branch_commits(root: Path, base: str | None = None) -> int | None:
+    """The commits of the branch over its base, as a PR counts them; a clone with no local base refs counts from the base that the caller resolved."""
+    if (point := default_branch_point(root) or base) is None:
+        return None
     try:
-        count = int(_git_output(root, "rev-list", "--count", f"{point}..HEAD"))
+        return int(_git_output(root, "rev-list", "--count", f"{point}..HEAD", *SHIPPED))
     except (subprocess.CalledProcessError, OSError, ValueError):
-        return ""
-    if count < WARN_PR_COMMITS:
+        return None
+
+
+def count_note(count: int | None) -> str:
+    if count is None or count < WARN_PR_COMMITS:
         return ""
     way = (
         "Move the oldest finished commits to a PR of their own and merge it first. "

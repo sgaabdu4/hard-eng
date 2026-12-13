@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
     from gate_config import Gate, GateConfig, Group
 
 SOURCE_SUFFIXES = {
@@ -284,24 +286,33 @@ def dependency_review_guidance(packages: list[Group]) -> str | None:
     return _non_js_cycle_guidance(packages) or _outside_cycle_guidance(packages)
 
 
+def _walk_edges(edges: dict[str, set[str]], direct: Iterable[str]) -> set[str]:
+    seen: set[str] = set()
+    pending = list(direct)
+    while pending:
+        if (node := pending.pop()) not in seen:
+            seen.add(node)
+            pending.extend(edges.get(node, ()))
+    return seen
+
+
 def _reachable_edges(edges: dict[str, set[str]]) -> dict[str, set[str]]:
-    reach: dict[str, set[str]] = {}
-    for start, direct in edges.items():
-        seen: set[str] = set()
-        pending = list(direct)
-        while pending:
-            if (node := pending.pop()) not in seen:
-                seen.add(node)
-                pending.extend(edges.get(node, ()))
-        reach[start] = seen
-    return reach
+    return {start: _walk_edges(edges, direct) for start, direct in edges.items()}
 
 
-def reachable(packages: list[Group]) -> dict[str, set[str]]:
+def _package_edges(packages: list[Group]) -> dict[str, set[str]]:
     edges: dict[str, set[str]] = {}
     for group in packages:
         edges.setdefault(group["path"], set()).update(group["depends_on"])
-    return _reachable_edges(edges)
+    return edges
+
+
+def reachable(packages: list[Group]) -> dict[str, set[str]]:
+    return _reachable_edges(_package_edges(packages))
+
+
+def reachable_from(packages: list[Group], direct: Sequence[str]) -> set[str]:
+    return _walk_edges(_package_edges(packages), direct) if direct else set()
 
 
 def expand_dependents(
@@ -357,6 +368,39 @@ def shared_only(shared: Group, names: set[str]) -> Group:
         print("No package reads this change; running the secret scan only.")
     checks = [gate for gate in shared["checks"] if gate.get("role") in roles]
     return {**shared, "checks": checks}
+
+
+def shared_for(
+    root: Path, groups: list[Group], names: set[str], base: str
+) -> list[Group]:
+    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check, after each package install whose first word names a tool that a shared check starts directly, so a shared `uv run` finds what `uv sync` installs; a shell start matches nothing."""
+    from debt import shared_names
+    from plans import is_documentation, is_plan_capture, plan_folders
+
+    folders = plan_folders(root)
+    if all(
+        is_documentation(Path(name))
+        or is_plan_capture(name, folders)
+        or is_workflow(name)
+        for name in shared_names(root, base, names)
+    ):
+        return [shared_only(groups[-1], names)]
+    print("No package reads this change; running the shared checks.")
+    tools = {Path(gate["command"][0]).name for gate in groups[-1]["checks"]}
+    tools -= {"sh", "bash"}
+    installs: list[Group] = [
+        {**group, "checks": setup}
+        for group in groups[:-1]
+        if (
+            setup := [
+                gate
+                for gate in group["checks"]
+                if gate.get("role") == "lockfiles"
+                and Path(gate["command"][0]).name in tools
+            ]
+        )
+    ]
+    return [*installs, groups[-1]]
 
 
 def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str]:

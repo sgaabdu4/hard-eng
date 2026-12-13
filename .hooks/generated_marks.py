@@ -19,6 +19,7 @@ PUBSPECS: dict[Path, dict[str, bytes]] = {}
 MARKED_PACKAGES: dict[Path, dict[str, bool]] = {}
 MARKS: dict[tuple[Path, int, int, frozenset[str]], list[str]] = {}
 TOPS: dict[Path, Path] = {}
+AT_TOP: set[Path] = set()
 CLAIMED: dict[Path, tuple[list[str], set[str]]] = {}
 LISTED: dict[Path, tuple[frozenset[str], set[str]]] = {}
 LISTINGS: dict[Path, str] = {}
@@ -103,6 +104,8 @@ def repository_top(root: Path) -> Path:
             ),
             folder,
         )
+        if TOPS[root] == folder:
+            AT_TOP.add(root)
     return TOPS[root]
 
 
@@ -121,6 +124,7 @@ def reset() -> None:
     MARKED_PACKAGES.clear()
     MARKS.clear()
     TOPS.clear()
+    AT_TOP.clear()
     CLAIMED.clear()
     LISTINGS.clear()
     ASKED.clear()
@@ -239,6 +243,18 @@ def write_counts(store: Path, counts: dict[str, str]) -> None:
         part.replace(store)
     except OSError:
         part.unlink(missing_ok=True)
+
+
+def held_listing(root: Path) -> str | None:
+    """The `listed_with_blobs` output this run already holds when root is the repository top, else None."""
+    top = repository_top(root)
+    return LISTINGS.get(top) if root in AT_TOP else None
+
+
+def listing_names(root: Path) -> list[str]:
+    """The paths of `listed_with_blobs`, from the listing this run already holds when there is one."""
+    held = held_listing(root)
+    return listed_with_blobs(root) if held is None else sorted(listed_paths(held))
 
 
 def tracked_index(top: Path) -> dict[str, str]:

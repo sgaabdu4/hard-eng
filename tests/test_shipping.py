@@ -8,6 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import delivered_wait
 import pytest
 import shipping
 from conftest import plan_document
@@ -66,8 +67,10 @@ def _fixture(
 
 
 _DIAGRAM = '```mermaid\nflowchart TD\n    A["old"] --> B["new"]\n```\n'
+_SUMMARY = "## Summary\n\n- A change.\n\n"
 _UNDO = (
-    "Undo: revert the PR's commits on main.\n"
+    _SUMMARY
+    + "Undo: revert the PR's commits on main.\n"
     + _DIAGRAM * 2
     + "Not checked: None \u2014 fixture.\n"
 )
@@ -297,7 +300,7 @@ def _patch_gh(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> None:
 
 _PR_URL = "https://github.com/acme/widget/pull/1"
 _UI_BODY = (
-    "Before: ![old](https://github.com/user-attachments/assets/old-image)\n"
+    _SUMMARY + "Before: ![old](https://github.com/user-attachments/assets/old-image)\n"
     "After: ![new](https://github.com/user-attachments/assets/new-image)"
 )
 _NATIVE_VIDEO_BODY = "Before:\n\nhttps://github.com/user-attachments/assets/old-video\n\nAfter:\n\nhttps://github.com/user-attachments/assets/new-video"
@@ -307,7 +310,7 @@ _MIXED_UI_BODY = "Before: ![old](https://github.com/user-attachments/assets/old-
 
 def _ui_fake(fixture: Fixture, *, body: str = _UI_BODY) -> FakeGitHub:
     return FakeGitHub(
-        _pull(fixture, body=f"{body}\n{_UNDO}"),
+        _pull(fixture, body=f"{_UNDO}\n{body}"),
         [_check(fixture.head)],
         [{"filename": "src/App.ts", "patch": "@@ -1 +1 @@\n-a\n+b"}],
     )
@@ -349,7 +352,8 @@ def test_ready_refuses_a_pr_body_with_no_before_and_after_diagrams(
 ) -> None:
     fixture = _fixture(tmp_path)
     body = (
-        "Undo: revert the commits.\nNot checked: None \u2014 fixture.\n"
+        _SUMMARY
+        + "Undo: revert the commits.\nNot checked: None \u2014 fixture.\n"
         + _DIAGRAM * diagrams
     )
     fake = FakeGitHub(_pull(fixture, body=body), [_check(fixture.head)])
@@ -463,7 +467,7 @@ def test_ready_preserves_unowned_dirty_work_by_rejecting(
         ),
         (
             {"head": {"ref": "other", "repo": {"full_name": "acme/widget"}}},
-            "does not match PR",
+            "git switch other",
         ),
         (
             {"head": {"ref": "feature/shipping", "repo": {"full_name": "fork/widget"}}},
@@ -485,6 +489,18 @@ def test_ready_rejects_pr_identity_and_mergeability(
     fake.review = _review(fixture.head)
     _patch_gh(monkeypatch, fake)
     with pytest.raises(shipping.ShippingError, match=message):
+        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+
+
+@pytest.mark.parametrize(
+    "move", [("switch", "-q", "--detach"), ("switch", "-q", "main")]
+)
+def test_ready_from_another_checkout_names_the_branch_to_check_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: tuple[str, ...]
+) -> None:
+    fixture, _ = _ready_fixture(tmp_path, monkeypatch)
+    _native(fixture.root, *move)
+    with pytest.raises(shipping.ShippingError, match="git switch feature/shipping"):
         shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
 
 
@@ -685,8 +701,9 @@ def test_ready_rejects_changed_pr_head_during_final_recheck(
     ],
 )
 def test_a_delivery_check_must_report_passed_for_the_new_revision(
-    tmp_path: Path, answer: dict[str, str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: dict[str, str]
 ) -> None:
+    patch_remote_tip(monkeypatch, "1" * 40)
     code = "import sys; print(sys.argv[1])"
     command = [sys.executable, "-c", code, json.dumps(answer)]
     _delivery_refusal(tmp_path, command, "did not prove revision: live")
@@ -699,13 +716,20 @@ def _delivery_refusal(tmp_path: Path, command: list[str], match: str) -> None:
     policy = shipping.load_policy(fixture.root, required=True)
     assert policy is not None
     with pytest.raises(shipping.ShippingError, match=match):
-        shipping._delivery(fixture.root, policy, "1" * 40, _PR_URL)
+        delivered_wait.delivery(
+            fixture.root,
+            policy,
+            "1" * 40,
+            _PR_URL,
+            "main",
+            "https://example.invalid/r.git",
+        )
 
 
 def test_a_delivery_check_that_runs_too_long_says_it_timed_out_and_after_how_many_seconds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(shipping, "_DELIVERY_TIMEOUT", 0.5)
+    monkeypatch.setattr(delivered_wait, "_DELIVERY_TIMEOUT", 0.5)
     command = [sys.executable, "-c", "import time; time.sleep(30)"]
     _delivery_refusal(tmp_path, command, r"live: .*timed out after 0\.5 seconds")
 
@@ -728,11 +752,8 @@ def test_delivered_deploy_rejects_old_live_revision_then_passes(
 ) -> None:
     deployed = tmp_path / "live-revision"
     code = (
-        "import json, os, sys; actual=open("
-        + repr(str(deployed))
-        + ").read().strip(); "
-        "expected=os.environ['HE_SHIP_REVISION']; "
-        "sys.exit(1) if actual != expected else print(json.dumps({'status':'passed','revision':expected}))"
+        "import json; actual=open(" + repr(str(deployed)) + ").read().strip(); "
+        "print(json.dumps({'status':'passed','revision':actual}))"
     )
     fixture = _fixture(
         tmp_path,
@@ -773,7 +794,7 @@ def test_delivered_deploy_rejects_old_live_revision_then_passes(
         return real_git(root, *args, **limits)
 
     monkeypatch.setattr(shipping, "git", controlled_git)
-    with pytest.raises(shipping.ShippingError, match="delivery check failed"):
+    with pytest.raises(shipping.ShippingError, match="did not prove revision: live"):
         shipping.verify(
             fixture.root,
             fixture.plan,

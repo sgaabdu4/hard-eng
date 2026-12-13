@@ -1,16 +1,16 @@
 """A capture of an earlier clean commit counts at the head when no file that can change the screen changed between the two trees."""
 
 import ast
+import builtins
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import FrameType, ModuleType
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import capture_fresh
 import local_ui_proof
@@ -38,7 +38,7 @@ from test_ui_quality import (
     write_look,
 )
 from tool_setup import TOOL_OWNER
-from ui_capture import capture
+from ui_capture import shared_session
 
 project = pytest.fixture(look_project)
 
@@ -66,6 +66,7 @@ TREE = {
     ".hooks/ui_motion.py": "x = 1\n",
     ".hooks/ui_sprawl.py": "x = 1\n",
     ".hooks/ui_tokens.py": "x = 1\n",
+    ".hooks/ui_scale.py": "x = 1\n",
     ".hooks/tool_setup.py": "x = 1\n",
     "features/a/PLAN.md": "# A\n",
     "tests/test_app.py": "def test_a() -> None: ...\n",
@@ -357,35 +358,13 @@ def test_a_dirty_capture_never_carries(tmp_path: Path) -> None:
     assert problem is not None and "not taken at the head" in problem
 
 
-@pytest.mark.parametrize(
-    "name", [".hooks/browser.py", ".hooks/ui_measure.py", ".hooks/tool_setup.py"]
-)
+@pytest.mark.parametrize("name", [".hooks/browser.py", ".hooks/ui_measure.py"])
 def test_a_taking_hook_change_refuses_the_carried_capture(
     tmp_path: Path, name: str
 ) -> None:
     root, _ = captured_then(tmp_path, {name: "x = 2\n"})
     problem = after_problem(root)
     assert problem is not None and name in problem
-
-
-@pytest.mark.parametrize("pin", ["PACKAGES", "RELEASE_AGE_SECONDS"])
-def test_a_browser_tool_pin_change_refuses_the_carried_capture(
-    tmp_path: Path, pin: str
-) -> None:
-    setup = SOURCE / ".hooks/tool_setup.py"
-    text = setup.read_text()
-    assert re.search(rf"(?m)^{pin}\b", text)
-    assert ".hooks/tool_setup.py" in capture_fresh.TAKING_FILES
-    root = ui_repo(tmp_path)
-    (root / ".hooks/tool_setup.py").write_text(text)
-    commit(root, "real tool setup")
-    write_capture(root)
-    change(
-        root,
-        {".hooks/tool_setup.py": re.sub(rf"(?m)^({pin}\b.*)$", r"\1  ", text, count=1)},
-    )
-    problem = after_problem(root)
-    assert problem is not None and ".hooks/tool_setup.py" in problem
 
 
 @pytest.mark.parametrize(
@@ -396,14 +375,15 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
         ".hooks/ui_alignment.py",
         ".hooks/ui_motion.py",
         ".hooks/ui_sprawl.py",
-        ".hooks/ui_tokens.py",
+        ".hooks/ui_scale.py",
         ".hooks/browser_engine.py",
+        ".hooks/ui_tells.py",
+        ".hooks/secret_text.py",
     ],
 )
 def test_a_change_to_the_shape_script_voids_a_capture(
     tmp_path: Path, name: str
 ) -> None:
-    assert name in capture_fresh.TAKING_FILES
     root, _ = captured_then(tmp_path, {name: "x = 2\n"})
     problem = after_problem(root)
     assert problem is not None and name in problem
@@ -414,7 +394,16 @@ def test_a_bun_reach_change_keeps_the_carried_capture(tmp_path: Path) -> None:
     assert after_problem(root) is None
 
 
-INSTALL_ONLY_HOOK_FILES = {".hooks/bun_reach.py"}
+def test_a_change_to_the_check_time_token_code_keeps_the_carried_capture(
+    tmp_path: Path,
+) -> None:
+    assert ".hooks/ui_tokens.py" not in capture_fresh.TAKING_FILES
+    root, _ = captured_then(tmp_path, {".hooks/ui_tokens.py": "x = 2\n"})
+    assert after_problem(root) is None
+
+
+IMAGE_NEUTRAL_HOOK_FILES = {".hooks/bun_reach.py", ".hooks/process_group.py"}
+ENGINE_PIN_HOOK_FILES = {".hooks/tool_setup.py"}
 CHECKOUT_STATE_HOOK_FILES = {
     ".hooks/capture_fresh.py",
     ".hooks/plans.py",
@@ -426,17 +415,33 @@ def reached_hook_files(run: Callable[[], object]) -> set[str]:
     hooks = (SOURCE / ".hooks").resolve()
     found: set[str] = set()
 
+    real_import = builtins.__import__
+
+    def note(filename: str | None) -> None:
+        path = Path(filename).resolve() if filename else None
+        if path and path.parent == hooks:
+            found.add(f".hooks/{path.name}")
+
     def watch(frame: FrameType, event: str, _arg: object) -> None:
-        code = frame.f_code
-        if event == "call" and code.co_name != "<module>":
-            path = Path(code.co_filename).resolve()
-            if path.parent == hooks:
-                found.add(f".hooks/{path.name}")
+        if event == "call" and frame.f_code.co_name != "<module>":
+            note(frame.f_code.co_filename)
+
+    def importing(
+        name: str,
+        globals: Mapping[str, object] | None = None,
+        locals: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> ModuleType:
+        module = real_import(name, globals, locals, fromlist, level)
+        note(getattr(sys.modules.get(name), "__file__", None))
+        return module
 
     before = sys.getprofile()
     sys.setprofile(watch)
     try:
-        run()
+        with patch.object(builtins, "__import__", importing):
+            run()
     finally:
         sys.setprofile(before)
     return found
@@ -481,22 +486,30 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     (tmp_path / "pages/shot.html").write_text(
-        "<!doctype html><html lang=en><title>Page</title><body><p>Hello</p></body>"
+        "<!doctype html><html lang=en><title>Page</title><style>button{min-width:44px;min-height:44px}button:active{opacity:.8}</style><body><section><div style='display:flex'><h2>Notes</h2><button aria-expanded=true aria-label=Collapse>v</button></div><div><p>Hello</p></div></section></body>"
     )
     init(tmp_path / "work")
     root = tmp_path / "work"
     (root / ".gitignore").write_text(".hard-eng/\n")
     commit(root, "base")
     threads = capture_threads()
-    for name in ("ui_tokens", "ui_exempt"):
-        sys.modules.pop(name, None)
-    reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
+
+    def capture_with_a_query() -> None:
+        with shared_session(browser) as shared:
+            arguments = ["capture", f"{site}/shot.html?ref=1", "--session", shared]
+            assert browser.browser_command(root, [*arguments, "--name", "shot"]) == 0
+
+    reached = reached_hook_files(capture_with_a_query)
     assert capture_threads() == threads
-    assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES | {
-        ".hooks/capture_fresh.py"
-    }
+    assert reached == (
+        set(capture_fresh.TAKING_FILES)
+        | IMAGE_NEUTRAL_HOOK_FILES
+        | ENGINE_PIN_HOOK_FILES
+        | {".hooks/capture_fresh.py"}
+    )
     assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
-    assert not INSTALL_ONLY_HOOK_FILES & capture_fresh.TAKING_FILES
+    assert not IMAGE_NEUTRAL_HOOK_FILES & capture_fresh.TAKING_FILES
+    assert not ENGINE_PIN_HOOK_FILES & capture_fresh.TAKING_FILES
     assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES
 
 
@@ -665,10 +678,11 @@ def test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit(
     (page / "index.html").write_text(
         "<!doctype html><html lang=en><title>Account</title><body><p>Hello</p></body>"
     )
-    code = browser.browser_command(
-        root, ["capture", f"{site}/account/", "--session", session(), "--name", "after"]
-    )
-    assert code == 0
+    git(root, "switch", "--quiet", "--detach", "origin/main")
+    taken = ["capture", f"{site}/account/", "--session", session()]
+    assert browser.browser_command(root, [*taken, "--name", "after-base"]) == 0
+    git(root, "switch", "--quiet", "-")
+    assert browser.browser_command(root, [*taken, "--name", "after"]) == 0
     image = (root / ".hard-eng/browser/after-390.png").read_bytes()
     write_look(root, git(root, "rev-parse", "HEAD"), image)
     (root / "tests").mkdir()

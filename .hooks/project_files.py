@@ -23,6 +23,18 @@ INSTALL_LOCKS = {
     "flutter": "pubspec.lock",
     "deno": "deno.lock",
 }
+PACKAGE_MANIFESTS = frozenset(
+    {
+        "package.json",
+        "pubspec.yaml",
+        "pyproject.toml",
+        "deno.json",
+        "deno.jsonc",
+        "Cargo.toml",
+        "go.mod",
+        "Package.swift",
+    }
+)
 MCP_FILES = (
     ".mcp.json",
     ".github/mcp.json",
@@ -31,37 +43,85 @@ MCP_FILES = (
 )
 SKILL_SUBMODULES = ".agents/skill-sources/"
 PIN_TABLE = ".hooks/tool_setup.py"
-DEPENDENCY_MANIFEST_FILES = frozenset(
+DEPENDENCY_LOCKS = frozenset(
     {
-        "package.json",
         "package-lock.json",
         "pnpm-lock.yaml",
         "yarn.lock",
         "bun.lock",
         "bun.lockb",
-        "pyproject.toml",
         "uv.lock",
         "poetry.lock",
-        "Pipfile",
         "Pipfile.lock",
-        "setup.cfg",
-        "pubspec.yaml",
         "pubspec.lock",
+        "deno.lock",
+        "Cargo.lock",
+        "go.sum",
+        "Package.resolved",
+        "Podfile.lock",
+        "Gemfile.lock",
+        "composer.lock",
+    }
+)
+TABLE, REQUIREMENTS = "table", "requirements"
+VERSION_MANIFESTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
+    "package.json": (
+        (("dependencies",), TABLE),
+        (("devDependencies",), TABLE),
+        (("peerDependencies",), TABLE),
+        (("optionalDependencies",), TABLE),
+    ),
+    "pubspec.yaml": (
+        (("dependencies",), TABLE),
+        (("dev_dependencies",), TABLE),
+        (("dependency_overrides",), TABLE),
+    ),
+    "pyproject.toml": (
+        (("project", "dependencies"), REQUIREMENTS),
+        (("project", "optional-dependencies", "*"), REQUIREMENTS),
+        (("dependency-groups", "*"), REQUIREMENTS),
+        (("tool", "uv", "dev-dependencies"), REQUIREMENTS),
+        (("tool", "uv", "constraint-dependencies"), REQUIREMENTS),
+        (("tool", "uv", "override-dependencies"), REQUIREMENTS),
+        (("build-system", "requires"), REQUIREMENTS),
+        (("tool", "poetry", "dependencies"), TABLE),
+        (("tool", "poetry", "group", "*", "dependencies"), TABLE),
+    ),
+    "Cargo.toml": (
+        (("dependencies",), TABLE),
+        (("dev-dependencies",), TABLE),
+        (("build-dependencies",), TABLE),
+        (("workspace", "dependencies"), TABLE),
+        (("target", "*", "dependencies"), TABLE),
+        (("target", "*", "dev-dependencies"), TABLE),
+        (("target", "*", "build-dependencies"), TABLE),
+    ),
+}
+READ_LOCKS = {
+    "Cargo.lock",
+    "bun.lock",
+    "go.sum",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "pubspec.lock",
+    "uv.lock",
+    "yarn.lock",
+}
+VERSION_READ_FILES = frozenset(VERSION_MANIFESTS) | READ_LOCKS
+DEPENDENCY_MANIFEST_FILES = (
+    VERSION_READ_FILES
+    | DEPENDENCY_LOCKS
+    | {
+        "Pipfile",
+        "setup.cfg",
         "deno.json",
         "deno.jsonc",
-        "deno.lock",
-        "Cargo.toml",
-        "Cargo.lock",
         "go.mod",
-        "go.sum",
         "Package.swift",
-        "Package.resolved",
         "Podfile",
-        "Podfile.lock",
         "Gemfile",
-        "Gemfile.lock",
         "composer.json",
-        "composer.lock",
     }
 )
 INSTALL_STEP = "run the project's install to write the file, "
@@ -73,6 +133,36 @@ JSONC = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
+SOURCE_FILE = ".hooks/hard-eng-source.json"
+
+
+def installed_paths(root: Path) -> list[str]:
+    """Folders Hard Eng installed at the repository root, as its install record lists them; an older record lists no skills."""
+    marker = root / SOURCE_FILE
+    if not marker.is_file():
+        return []
+    try:
+        record: object = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        record = None
+    skills = record.get("skills") if isinstance(record, dict) else None
+    names: list[object] = skills if isinstance(skills, list) else []
+    return [
+        ".hooks/",
+        *(
+            f".agents/skills/{name}/"
+            for name in names
+            if isinstance(name, str) and "/" not in name
+        ),
+    ]
+
+
+def project_names(root: Path, names: list[str]) -> list[str]:
+    """An install's listing leaves out its installed folders; Hard Eng's own tree has no install record."""
+    installed = tuple(installed_paths(root))
+    if not installed:
+        return names
+    return [name for name in names if not name.startswith(installed)]
 
 
 def is_gitlab_ci() -> bool:
@@ -459,6 +549,8 @@ SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
 def sized_source(name: str) -> bool:
     if not name.endswith(SIZED_SUFFIXES):
         return False
+    if "/." not in name and ("/" in name or name[0] != "."):
+        return True
     base = name.rpartition("/")[2]
     return base[0] != "." or PurePosixPath(base).suffix in SIZED_SUFFIXES
 

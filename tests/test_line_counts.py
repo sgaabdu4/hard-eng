@@ -10,7 +10,7 @@ import env_config
 import generated_marks
 import pytest
 from conftest import commit, git, init
-from gate_config import listed_names, validate_file_sizes
+from gate_config import listed_names, regular_files, validate_file_sizes
 from generated_marks import ONE_COMMIT
 
 OPENED: list[str] = []
@@ -285,3 +285,27 @@ def test_a_snapshot_inside_a_ci_job_saves_no_count(
     assert len(opened_sources(repository)) == 2
     assert "small.py: 1001 lines" in run(repository)
     assert store_of(repository).read_bytes() == saved
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_an_install_lists_no_hooks_or_installed_skill_file(
+    tmp_path: Path, installed: bool
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    hard_eng = {".hooks/tool.py", ".agents/skills/he/SKILL.md"}
+    own = {
+        ".agents/skills/own/run.sh",
+        ".agents/models.json",
+        ".claude/hook.py",
+        "app.py",
+    }
+    for name in hard_eng | own:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("")
+    if installed:
+        (root / ".hooks/hard-eng-source.json").write_text('{"skills": ["he"]}')
+    commit(root, "Add files")
+    every = set(listed_names(root))
+    assert set(regular_files(root)[1]) == (own if installed else every)
+    assert set(regular_files(root, listed_names(root))[1]) == every

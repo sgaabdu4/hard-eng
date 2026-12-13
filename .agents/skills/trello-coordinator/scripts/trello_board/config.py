@@ -2,7 +2,7 @@ import json
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .api import TrelloError
 from .shapes import Json, Obj, obj
@@ -19,6 +19,7 @@ FIELDS = (
     "clientPattern",
     "checkedLabel",
     "errorTracker",
+    "keyFiles",
 )
 TRACKER_FIELDS = ("url", "organization", "project")
 REQUIRED_LISTS = ("todo", "doing", "testing", "done")
@@ -50,6 +51,8 @@ SKIP_LINE = re.compile(r"^(?:!\[|```|https?://)")
 LINK = re.compile(r"https?://\S+")
 BOLD_LEAD = re.compile(r"^(?:#+\s+)?(?:@\w+\s+)*\*\*.+\*\*")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
+BULLET_BREAK = re.compile(r"\n\s*(?:[-*]|\d+\.)\s+")
 JARGON = re.compile(
     r"\b(?:PR|PRs|CI|API|repo|(?i:pull request|repository|worktree|merged?|deploy(?:ed|s)?|staging|backend|frontend|endpoint|refactor(?:ed)?))\b"
 )
@@ -70,6 +73,7 @@ class Config:
     client: re.Pattern[str] | None = None
     checked_label: str = ""
     error_tracker: dict[str, str] = field(default_factory=dict[str, str])
+    key_files: tuple[str, ...] = ()
 
     def refuse_private(self, body: str) -> None:
         if EMAIL.search(body):
@@ -93,11 +97,11 @@ def refuse_wall(body: str) -> None:
         )
     if len(prose) > 2 and not BOLD_LEAD.match(prose[0]):
         raise TrelloError("Start a comment of more than two lines with a bold line")
-    for block in re.split(r"\n\s*\n", body):
+    for block in PARAGRAPH_BREAK.split(body):
         kept = [
             line for line in block.splitlines() if not SKIP_LINE.match(line.strip())
         ]
-        items = re.split(r"\n\s*(?:[-*]|\d+\.)\s+", "\n" + "\n".join(kept))
+        items = BULLET_BREAK.split("\n" + "\n".join(kept))
         for item in items:
             sentences = [s for s in SENTENCE_END.split(" ".join(item.split())) if s]
             if len(sentences) > 3:
@@ -140,6 +144,30 @@ def string_map(value: Json, name: str, keys: tuple[str, ...] = ()) -> dict[str, 
     if unknown:
         raise TrelloError(f"trello.json: unknown {name} entry: {', '.join(unknown)}")
     return {k: v for k, v in value.items() if isinstance(v, str)}
+
+
+def check_key_file_path(value: str) -> str:
+    if not value or not value.strip():
+        raise ValueError("must be a repo-relative path")
+    parsed = PurePosixPath(value)
+    if parsed.is_absolute() or not parsed.parts or ".." in parsed.parts:
+        raise ValueError("must be a repo-relative path")
+    return parsed.as_posix()
+
+
+def check_key_files(value: Json) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(i, str) for i in value):
+        raise TrelloError("trello.json: keyFiles must be a list of file paths")
+    found: list[str] = []
+    for item in value:
+        assert isinstance(item, str)
+        try:
+            found.append(check_key_file_path(item))
+        except ValueError as error:
+            raise TrelloError(
+                f"trello.json: keyFiles entry {item!r} {error}"
+            ) from error
+    return tuple(found)
 
 
 def check_tracker(value: Json) -> dict[str, str]:
@@ -306,4 +334,5 @@ def load_config(root: Path) -> Config:
         if "checkedLabel" in data
         else "",
         error_tracker=check_tracker(data.get("errorTracker")),
+        key_files=check_key_files(data["keyFiles"]) if "keyFiles" in data else (),
     )

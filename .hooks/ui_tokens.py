@@ -2,10 +2,17 @@
 
 import math
 import re
-from pathlib import Path
 from typing import NamedTuple
 
 from ui_exempt import code_of
+from ui_scale import (
+    CSS_LENGTH,
+    DESIGN_NAME,
+    FRONT_MATTER,
+    leaf_values,
+    length_px,
+    scale_lengths,
+)
 
 WEB_SUFFIXES = (
     ".css",
@@ -38,8 +45,6 @@ DART_FROM = re.compile(
 CSS_FUNCTION = re.compile(r"\b(hsla?|oklch|oklab)\(([^()]*)\)")
 ARGUMENT_SPLIT = re.compile(r"[\s,/]+")
 CSS_KEYWORDS = frozenset(("initial", "inherit", "unset", "revert"))
-CSS_LENGTH = re.compile(r"(?<![\w.#-])(\d*\.?\d+)(px|rem|em|pt)\b")
-PX_PER_UNIT = {"px": 1.0, "rem": 16.0, "em": 16.0, "pt": 4 / 3}
 DART_LENGTH = re.compile(
     r"static const (?:double )?\w+\s*=\s*(\d+(?:\.0+)?)\s*;|\b(?:fontSize|size):\s*(\d+(?:\.0+)?)\s*[,)]"
 )
@@ -92,7 +97,6 @@ GROUP_WORDS = re.compile(
 )
 GROUP_KINDS = ("c", "s", "r", "t")
 NOT_ALNUM = re.compile(r"[^a-z0-9]")
-DESIGN_NAME = "DESIGN.md"
 SCALE_GROUPS = ("spacing", "rounded")
 LAYOUT_CHOICES = {
     "list": ("card", "bare"),
@@ -100,9 +104,7 @@ LAYOUT_CHOICES = {
     "form": ("beside", "above", "dialog"),
 }
 LAYOUT_KEYS = ("content_max", "list", "detail", "form")
-MIN_SCALE_STEPS = 4
 COMPONENT_SCALES = {"rounded": "rounded", "padding": "spacing"}
-FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 
 class Facts(NamedTuple):
@@ -239,16 +241,6 @@ def colours_in(text: str) -> set[str]:
         if hit[1] in MATERIAL_COLOURS
     }
     return {value for value in found if not value.endswith("00")}
-
-
-def length_px(value: str) -> float | None:
-    hit = CSS_LENGTH.fullmatch(value.strip().strip("\"'"))
-    if hit:
-        return float(hit[1]) * PX_PER_UNIT[hit[2]]
-    try:
-        return float(value)
-    except ValueError:
-        return None
 
 
 def first_family(value: str) -> str:
@@ -457,52 +449,6 @@ def compare_findings(
     return found
 
 
-def scale_lengths(group: object) -> set[float]:
-    """Every length of a scale group, breakpoint sub-maps flattened; a unitless number is no scale value."""
-    if isinstance(group, dict):
-        return set().union(*(scale_lengths(member) for member in group.values()))
-    length = length_px(str(group))
-    return set() if length is None else {length}
-
-
-def design_scale(root: Path) -> dict[str, list[float]]:
-    """The spacing and rounded lengths of the DESIGN.md front matter in px, for the page rules; a missing or empty group gives an empty list."""
-    import yaml
-
-    try:
-        front = FRONT_MATTER.match((root / DESIGN_NAME).read_text())
-        data = yaml.safe_load(front[1]) if front else None
-    except (OSError, yaml.YAMLError):
-        data = None
-    values = data if isinstance(data, dict) else {}
-    return {
-        "rounded": sorted(scale_lengths(values.get("rounded"))),
-        **spacing_steps(values.get("spacing")),
-    }
-
-
-def spacing_steps(group: object) -> dict[str, list[float]]:
-    """The page spacing scale: px steps, em steps that each element reads at its own font size, and a declared `unit` whose every whole multiple is a step. With no unit, fewer than MIN_SCALE_STEPS lengths are one-off sizes, not a scale, so no space is judged."""
-    members = group if isinstance(group, dict) else {}
-    unit = length_px(str(members["unit"])) if "unit" in members else None
-    px: set[float] = set()
-    em: set[float] = set()
-    for leaf in leaf_values({k: v for k, v in members.items() if k != "unit"}):
-        text = str(leaf).strip().strip("\"'")
-        hit = CSS_LENGTH.fullmatch(text)
-        if hit and hit[2] == "em":
-            em.add(float(hit[1]))
-        elif (length := length_px(text)) is not None:
-            px.add(length)
-    if not unit and len(px) + len(em) < MIN_SCALE_STEPS:
-        px, em = set(), set()
-    return {
-        "spacing": sorted(px | ({unit} if unit else set())),
-        "spacing_em": sorted(em),
-        "spacing_unit": [unit] if unit else [],
-    }
-
-
 def scale_example(group: str, token_texts: list[str]) -> str:
     """How to add the group: the levels that the token files name, such as `--radius-md: 8px` as `md: 8px`."""
     kind = "s" if group == "spacing" else "r"
@@ -519,13 +465,6 @@ def scale_example(group: str, token_texts: list[str]) -> str:
         for value, name in members
     )
     return f"add it to the front matter, for example:\n{group}:{lines}"
-
-
-def leaf_values(value: object) -> list[object]:
-    """The values of a component property; a per-side map such as `padding: {x: 8px}` gives each side."""
-    if isinstance(value, dict):
-        return [leaf for member in value.values() for leaf in leaf_values(member)]
-    return [] if value is None else [value]
 
 
 def is_scale_value(value: object, group: str, scale: set[float]) -> bool:

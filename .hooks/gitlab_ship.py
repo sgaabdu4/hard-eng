@@ -35,7 +35,6 @@ from shipping import (
     _branch,
     _clean,
     _delivered,
-    _delivery,
     _object,
     _optional_text,
     _PullRequest,
@@ -46,8 +45,7 @@ from shipping import (
     git,
     load_policy,
     newest_run,
-    require_open,
-    wait_for_delivered_checks,
+    require_checkout,
 )
 
 GITLAB_PENDING_STATUSES = frozenset(
@@ -382,7 +380,7 @@ def _verify_job_result(
         raise ShippingError(f"required check sets allow_failure: {name}")
     status = job.get("status")
     if status in GITLAB_PENDING_STATUSES:
-        return PendingCheck(f"required check has not completed: {name}")
+        return PendingCheck(f"required check has not completed: {name}", name)
     if status in GITLAB_SKIPPED_STATUSES:
         raise ShippingError(
             f"required check was skipped; gate its steps, not the job: {name}"
@@ -393,6 +391,12 @@ def _verify_job_result(
     if duration < 0 or duration > budget:
         raise ShippingError(f"required check is outside the CI budget: {name}")
     return None
+
+
+def _pipeline_state(pipeline: dict[str, JsonValue]) -> tuple[str, bool, bool]:
+    status = pipeline.get("status")
+    label = f"pipeline {pipeline.get('id')}"
+    return label, status not in GITLAB_PENDING_STATUSES, status == "canceled"
 
 
 def gitlab_checks(
@@ -414,14 +418,17 @@ def gitlab_checks(
     by_name = _collect_pipeline_jobs(
         root, host, project, pipelines, policy["checks"], completed_only
     )
+    runs = [_pipeline_state(pipeline) for pipeline in pipelines] if push_only else []
     waiting: PendingCheck | None = None
     for name, candidates in by_name.items():
-        if not candidates:
-            waiting = waiting or PendingCheck(f"required check missing: {name}")
+        job: dict[str, JsonValue] = newest_run(candidates) if candidates else {}
+        stopped = push_only and job.get("status") == "canceled"
+        if not candidates or stopped:
+            from delivered_wait import held
+
+            waiting = held(waiting, name, runs, stopped)
             continue
-        pending = _verify_job_result(
-            newest_run(candidates), name, valid_shas, policy["ci_seconds"]
-        )
+        pending = _verify_job_result(job, name, valid_shas, policy["ci_seconds"])
         waiting = waiting or pending
     if waiting is not None:
         raise waiting
@@ -436,13 +443,20 @@ def _stage_gitlab_checks(
     stage: str,
     branch: str,
     mr_iid: int,
+    remote: str,
 ) -> None:
     if stage != "delivered":
         return gitlab_checks(root, host, project, revision, policy, mr_iid=mr_iid)
+    from delivered_wait import wait_for_delivered_checks
+
     wait_for_delivered_checks(
+        root,
         policy["ci_seconds"],
-        lambda: gitlab_checks(
-            root, host, project, revision, policy, push_only=True, branch=branch
+        revision,
+        branch,
+        remote,
+        lambda commit: gitlab_checks(
+            root, host, project, commit, policy, push_only=True, branch=branch
         ),
     )
 
@@ -583,9 +597,7 @@ def _gitlab_ready_state(
     project: str,
     iid: int,
 ) -> list[dict[str, JsonValue]] | None:
-    require_open(pull, "MR")
-    if branch != pull.head_ref or local_head != pull.head_sha:
-        raise ShippingError("local task branch or HEAD does not match MR")
+    require_checkout(pull, "MR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
     _check_discussions(root, host, project, iid)
@@ -617,19 +629,12 @@ def _resolve_gitlab_scope(
     plan: Path | None,
     pull: _PullRequest,
     policy: ShippingPolicy,
+    infer: bool,
+    hotfix: str | None,
 ) -> tuple[Path | None, str]:
-    from ship_record import route
-    from ship_scope import delivery_scope, target_problem
+    from ship_scope import plan_scope, target_problem
 
-    try:
-        resolved_plan, target = delivery_scope(resolved_root, plan, policy["delivery"])
-    except ShippingError:
-        if plan is not None or route(resolved_root, pull, policy["base"]) not in (
-            "release",
-            "join",
-        ):
-            raise
-        resolved_plan, target = None, "Deploy" if policy["delivery"] else "Merge"
+    resolved_plan, target = plan_scope(resolved_root, plan, policy, pull, hotfix, infer)
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
     return resolved_plan, target
@@ -661,7 +666,17 @@ def _verify_gitlab_files(
     if (
         stage == "delivered"
         and resolved_plan is None
-        and (named := plan_in(resolved_root, pull.base_sha, pull.head_sha, files))
+        and (
+            named := plan_in(
+                resolved_root,
+                pull.base_sha,
+                pull.head_sha,
+                files,
+                lambda ref, name: _try_gitlab_raw_file(
+                    resolved_root, host, project, name, ref
+                ),
+            )
+        )
     ):
         raise ShippingError(
             f"--plan is missing: this MR changed {named}; pass --plan {named}"
@@ -688,6 +703,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
     """Verify a GitLab merge request at stage ready or delivered."""
     from review_bypass import Noted
     from ship_record import base_matches
+    from ship_scope import hotfix_point
 
     if stage not in {"ready", "delivered"}:
         raise ShippingError("shipping stage must be ready or delivered")
@@ -696,7 +712,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         raise ShippingError("MR URL must be an https GitLab merge request URL")
     host, project, iid = parsed
     policy = cast(ShippingPolicy, load_policy(root, required=True))
-    resolved_root, branch, local_head = _root_and_branch(root, stage == "ready")
+    resolved_root, branch, local_head = _root_and_branch(root)
     origin_url = git(root, "remote", "get-url", "origin").strip()
     origin_host, origin_project = gitlab_origin(origin_url)
     url = f"https://{host}/{project}/-/merge_requests/{iid}"
@@ -704,7 +720,12 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         raise ShippingError("MR URL repository does not match origin")
     _clean(resolved_root)
     pull, proj = fetch_gitlab_pull(resolved_root, host, project, iid)
-    resolved_plan, target = _resolve_gitlab_scope(resolved_root, plan, pull, policy)
+    hotfix = (
+        None if plan is not None else hotfix_point(resolved_root, pull, policy["base"])
+    )
+    resolved_plan, target = _resolve_gitlab_scope(
+        resolved_root, plan, pull, policy, local_head == pull.head_sha, hotfix
+    )
     reject_attribution(resolved_root, "pr", pull.body, "MR description", ShippingError)
     if not base_matches(resolved_root, pull, policy["base"]):
         raise ShippingError("MR target branch does not match shipping policy")
@@ -737,10 +758,20 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
             merged_sha,
         )
         _stage_gitlab_checks(
-            resolved_root, host, project, revision, policy, stage, pull.base_ref, iid
+            resolved_root,
+            host,
+            project,
+            revision,
+            policy,
+            stage,
+            pull.base_ref,
+            iid,
+            origin_url,
         )
         if stage == "delivered" and target == "Deploy":
-            _delivery(resolved_root, policy, revision, url)
+            from delivered_wait import delivery
+
+            delivery(resolved_root, policy, revision, url, pull.base_ref, origin_url)
         current, _ = fetch_gitlab_pull(resolved_root, host, project, iid, proj)
         if _pull_changed(pull, current):
             raise ShippingError("MR changed during shipping verification")
@@ -794,20 +825,22 @@ def _pull_changed(before: _PullRequest, after: _PullRequest) -> bool:
     }
 
 
+def _try_gitlab_raw_file(
+    root: Path, host: str, project: str, plan: str, ref: str
+) -> str | None:
+    try:
+        return gitlab_raw_file(root, host, project, plan, ref)
+    except (OSError, ValueError):
+        return None
+
+
 def _gitlab_before_reader(
     root: Path, host: str, project: str, base_sha: str | None
 ) -> Callable[[str], str | None] | None:
     if not base_sha:
         return None
     sha = base_sha
-
-    def _read(plan: str) -> str | None:
-        try:
-            return gitlab_raw_file(root, host, project, plan, sha)
-        except (OSError, ValueError):
-            return None
-
-    return _read
+    return lambda plan: _try_gitlab_raw_file(root, host, project, plan, sha)
 
 
 def gitlab_mr_text_problem(

@@ -174,6 +174,15 @@ def snapshot_environment(root: Path) -> dict[str, str]:
 
 
 LOCAL_FILES = {".claude/settings.local.json", "CLAUDE.local.md"}
+NATIVE_CONFIG_FILES = frozenset({"GoogleService-Info.plist", "google-services.json"})
+
+
+def within_root(source: Path, root_resolved: Path) -> bool:
+    """True when `source` exists and resolves inside `root_resolved`."""
+    try:
+        return source.resolve(strict=True).is_relative_to(root_resolved)
+    except OSError:
+        return False
 
 
 def local_files(root: Path) -> Iterator[tuple[str, bool]]:
@@ -189,15 +198,17 @@ def local_files(root: Path) -> Iterator[tuple[str, bool]]:
     )
     hooks = Path(
         git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks").strip()
-    )
+    ).resolve()
     for name in filter(None, ignored.split("\0")):
         source = root / name
+        base = name.rsplit("/", 1)[-1]
         if name in LOCAL_FILES or (
-            (Path(name).name.startswith(".env") or name.endswith(".dart"))
-            and source.is_file()
+            base.startswith(".env") and not name.endswith(".dart") and source.is_file()
         ):
             yield name, False
-        elif source.resolve() == hooks.resolve():
+        elif (
+            (name.endswith(".dart") or base in NATIVE_CONFIG_FILES) and source.is_file()
+        ) or source.resolve() == hooks:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
             yield name, True
 
@@ -298,41 +309,104 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
     return found
 
 
-def link_local_files(root: Path, checkout: Path) -> None:
-    """Builds read ignored local .env* files and ignored Dart files that tracked code imports; link them and local settings without reading them."""
+def _submodule_paths(checkout: Path) -> set[Path]:
+    if not (checkout / ".gitmodules").is_file():
+        return set()
+    return {
+        Path(entry.split("\t", 1)[1])
+        for entry in git(checkout, "ls-files", "--stage", "-z").split("\0")
+        if entry.startswith("160000 ")
+    }
+
+
+def _safe_parents(checkout: Path, target: Path, submodules: set[Path]) -> bool:
+    return not any(
+        p in submodules
+        or (a := checkout / p).is_symlink()
+        or (a.exists() and not a.is_dir())
+        or (a / ".git").exists()
+        for p in target.relative_to(checkout).parents
+        if p != Path(".")
+    )
+
+
+def _strip_legacy_dart_links(
+    root: Path, checkout: Path, wanted: list[tuple[str, bool]]
+) -> None:
+    links = [
+        n
+        for n, c in wanted
+        if c and n.endswith(".dart") and (checkout / n).is_symlink()
+    ]
+    if not links:
+        return
+    roots = {root, root.resolve()}
+    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
+    if not legacy:
+        return
+    untracked = set(
+        filter(
+            None,
+            git(checkout, "ls-files", "-z", "--others", "--", *legacy).split("\0"),
+        )
+    )
+    for name in legacy:
+        if name in untracked:
+            (checkout / name).unlink()
+
+
+def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -> None:
+    """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
     wanted = list(local_files(root))
+    if replace_legacy:
+        _strip_legacy_dart_links(root, checkout, wanted)
     dart = {
-        name
-        for name, _ in wanted
-        if name.endswith(".dart") and not Path(name).name.startswith(".env")
+        n
+        for n, _ in wanted
+        if n.endswith(".dart") and not n.rsplit("/", 1)[-1].startswith(".env")
     }
     mains: dict[Path, LocalizationOutput] = {}
     missing = {
-        name
-        for name in dart
-        if not (checkout / name).exists()
-        and not (checkout / name).is_symlink()
-        and not written_by_generator(checkout, name, mains)
+        n
+        for n in dart
+        if not (checkout / n).exists()
+        and not (checkout / n).is_symlink()
+        and not written_by_generator(checkout, n, mains)
     }
     imported = imported_files(checkout, missing) if missing else set()
+    resolved: Path | None = None
+    submodules = _submodule_paths(checkout) if wanted else set()
     for name, copied in wanted:
         if name in dart and name not in imported:
             continue
-        source = root / name
-        target = checkout / name
-        if name in dart:
-            target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.parent.is_dir() or target.exists() or target.is_symlink():
+        source, target = root / name, checkout / name
+        if target.exists() or target.is_symlink():
             continue
-        if copied:
-            shutil.copytree(source, target, symlinks=True)
-        else:
-            target.symlink_to(source)
+        if copied and not source.is_dir():
+            resolved = resolved or root.resolve()
+            if within_root(source, resolved) and _safe_parents(
+                checkout, target, submodules
+            ):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        elif target.parent.is_dir() and not (
+            submodules
+            and any(p in submodules for p in target.relative_to(checkout).parents)
+        ):
+            if copied:
+                shutil.copytree(source, target, symlinks=True)
+            else:
+                target.symlink_to(source)
 
 
-def prepare_checkout(root: Path, checkout: Path, environment: dict[str, str]) -> None:
-    link_local_files(root, checkout)
+def prepare_checkout(
+    root: Path,
+    checkout: Path,
+    environment: dict[str, str],
+    replace_legacy: bool = False,
+) -> None:
     update_submodules(checkout, root, environment)
+    link_local_files(root, checkout, replace_legacy=replace_legacy)
 
 
 def post_checkout(checkout: Path) -> int:
@@ -381,7 +455,7 @@ def snapshot(
             environment[DART_CACHE] = dart_cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
             if prepare:
-                prepare_checkout(root, checkout, environment)
+                prepare_checkout(root, checkout, environment, replace_legacy=True)
             yield checkout
         finally:
             subprocess.run(
@@ -838,9 +912,12 @@ def require_stage_options(
 
 def pass_review(shipment: Shipment) -> None:
     """Print the review line, then leave the record that `ship ready` passed for the merge hook."""
+    from ship_scope import review_point, ship_size
+
     number = int(shipment.pr_url.rsplit("/", 1)[1])
     forget_ship(shipment.root, number)
-    if note := shipping_note(shipment.root, shipment.head_sha):
+    verdict = ship_size(shipment.root, review_point(shipment))
+    if note := shipping_note(shipment.root, shipment.head_sha, verdict=verdict):
         print(note)
     record_ship(
         shipment.root,
@@ -860,7 +937,10 @@ def run(
     worktree: str | None,
     merge_method: str | None,
 ) -> int:
+    from forge import pr_address
+
     require_stage_options(stage, worktree, merge_method)
+    pr_url = pr_address(coordinator, pr_url)
     target = Path(worktree).resolve() if worktree else coordinator.resolve()
     if common_directory(coordinator) != common_directory(target):
         raise ValueError("Shipping target belongs to a different repository")
@@ -870,7 +950,7 @@ def run(
     with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
         shipment, landed = stage_proof(target, plan_path, pr_url, stage, verify)
     if stage in {"ready", "merge"} and not landed:
-        if notice := freshness_notice(target, shipment.opened_at):
+        if notice := freshness_notice(target, shipment.opened_at, shipment.pr_url):
             print(notice)
         pass_review(shipment)
     if shipment.rule_note:
@@ -880,7 +960,7 @@ def run(
         from update_runner import start_tidy
 
         try:
-            shipment = merge(target, plan_path, shipment, shipment.method)
+            shipment = merge(target, shipment.plan, shipment, shipment.method)
         finally:
             start_tidy(target)
     if stage == "cleanup":

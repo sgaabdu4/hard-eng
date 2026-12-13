@@ -39,6 +39,8 @@ def make_card(number: int, name: str, list_id: str, **extra: object) -> Data:
         "id": f"card{number}",
         "idList": list_id,
         "name": name,
+        "desc": "",
+        "closed": False,
         "due": None,
         "dueComplete": False,
         "idLabels": [],
@@ -224,7 +226,7 @@ class FakeTrello:
             f"{board}/lists": self.lists,
             f"{board}/labels": self.labels,
             f"{board}/cards/open": [c for c in self.cards if not c.get("closed")],
-            f"{board}/cards/all": self.cards,
+            f"{board}/cards/all": [self.card_with_desc(c) for c in self.cards],
             f"{board}/actions": self.page(self.actions, query),
         }
         if path in lookup:
@@ -240,13 +242,20 @@ class FakeTrello:
             return self.attachments
         return self.card_answer(method, path, query, form)
 
+    def card_with_desc(self, card: Data) -> Data:
+        return card | {
+            "desc": self.descriptions.get(str(card["id"]), card.get("desc", ""))
+        }
+
     def card_answer(
         self, method: str, path: str, query: dict[str, str], form: dict[str, str]
     ) -> object:
         detail = re.fullmatch(r"/cards/([\w-]+)", path)
         if method == "GET" and detail:
             card = next(c for c in self.cards if c["id"] == detail.group(1))
-            return card | {"desc": self.descriptions.get(detail.group(1), "")}
+            return self.card_with_desc(card)
+        if method == "PUT" and detail and "desc" in form:
+            self.descriptions[detail.group(1)] = form["desc"]
         if method == "PUT" and detail and "idList" in form:
             self.moved(detail.group(1), form["idList"])
         lists = re.fullmatch(r"/cards/([\w-]+)/checklists", path)
@@ -267,7 +276,14 @@ class FakeTrello:
     def create(self, form: dict[str, str]) -> Data:
         ident = self.new_id("card")
         self.cards.append(
-            make_card(0, form["name"], form["idList"], id=ident, shortLink=ident)
+            make_card(
+                0,
+                form["name"],
+                form["idList"],
+                id=ident,
+                shortLink=ident,
+                desc=form.get("desc", ""),
+            )
         )
         number = len(self.cards)
         action = make_action(
@@ -299,8 +315,12 @@ class FakeTrello:
 
     def reply(self, path: str, text: str) -> Data:
         ident = self.new_id("act")
-        card = int(path.split("/")[2].removeprefix("card"))
-        self.actions.append(comment(ident, card, "m-owner", text, -0.03))
+        card = path.split("/")[2]
+        action = make_action(ident, "commentCard", 0, "m-owner", -0.03, text=text)
+        data = action["data"]
+        assert isinstance(data, dict)
+        data["card"] = {"id": card, "name": "x"}
+        self.actions.append(action)
         return {"id": ident}
 
     def page(self, items: list[Data], query: dict[str, str]) -> list[Data]:
@@ -340,6 +360,15 @@ class Project:
         payload = json.loads(captured.out)
         self.run_id = str(payload.get("runId", self.run_id))
         return Result(code, payload, captured.out + captured.err)
+
+    def write(self, *argv: str) -> Result:
+        if "--dry-run" in argv:
+            return self.run(*argv)
+        run_id = self.mods.state.live_lease(self.state, 15)
+        if not run_id:
+            run_id = self.mods.state.take_lease(self.state, 15) or ""
+            self.run_id = run_id
+        return self.run(*argv, "--run", run_id)
 
     def finish(self) -> Result:
         return self.run("finish", self.run_id)

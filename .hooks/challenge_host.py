@@ -10,10 +10,10 @@ import os
 import secrets
 import shlex
 import time
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 from challenge import (
-    VERDICTS,
+    CUT_READ,
     challenge,
     covered_point,
     git_text,
@@ -28,14 +28,12 @@ from challenge_label import announce
 from plans import default_branch_point
 from project_files import keeping
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 SESSION_MARKS = {
     "CLAUDE_CODE_SESSION_ID": "claude",
     "CODEX_THREAD_ID": "codex",
     "ANTIGRAVITY_CONVERSATION_ID": "agy",
 }
+STATUS = ("status", "--porcelain", "--untracked-files=all")
 VIA = "host session"
 SAME_AGENT = "the harness started a session of the same agent"
 COMMAND = "python3 .hooks/hard-eng.py challenge"
@@ -92,6 +90,7 @@ HAND_IN = (
     "A refused command says what to do next: hand in again, or give its message as "
     "your result and stop."
 )
+HAND_IN_STOP = "Hand in your review: run `(cd {root} && {command} --answer {token})` with your review on standard input, the VERDICT line last."
 STOP = "Give this message to the session that asked, and stop; start no review yourself"
 CHANGED = (
     "this checkout changed during the review (a file, a new file, a commit or the "
@@ -114,7 +113,7 @@ def snapshot(root: Path) -> str:
     parts = [
         git_text(root, "rev-parse", "HEAD"),
         git_text(root, "rev-parse", "--abbrev-ref", "HEAD"),
-        git_text(root, "status", "--porcelain", "--untracked-files=all"),
+        git_text(root, *STATUS),
     ]
     return hashlib.sha256("\n\0".join(parts).encode()).hexdigest()
 
@@ -152,7 +151,7 @@ def not_ready(
         )
     if (start := start or default_branch_point(root)) is None:
         return "the branch point with the default branch cannot be found; pass --base"
-    if git_text(root, "status", "--porcelain", "--untracked-files=all"):
+    if git_text(root, *STATUS):
         return (
             "this checkout has changed or new files, and a host session reviews a "
             "checkout that stays as it is; commit them, remove them or have Git ignore "
@@ -377,7 +376,7 @@ def task_problem(root: Path, asked: dict[str, object], mine: dict[str, str]) -> 
         )
     if git_text(root, "rev-parse", "HEAD") != asked["revision"]:
         return f"this checkout is no longer at {asked['revision']}; the session that asked runs `{COMMAND}` again"
-    if git_text(root, "status", "--porcelain", "--untracked-files=all"):
+    if git_text(root, *STATUS):
         return f"this checkout has changed or new files; the session that asked runs `{COMMAND}` again when it has none"
     return ""
 
@@ -392,22 +391,63 @@ def task(root: Path, token: str) -> int:
     point = (start if isinstance(start, str) else None) or branch
     if point is None:
         raise refusal("the branch point cannot be found")
+    from challenge_bundle import CUT_MARK
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        prompt = prompt_for(root, point, revision, branch=branch)
     taken = json.dumps(
-        {**asked, "reviewer": mine, "snapshot": snapshot(root), "taken": time.time()}
+        {
+            **asked,
+            "reviewer": mine,
+            "snapshot": snapshot(root),
+            "taken": time.time(),
+            "cut": CUT_MARK in prompt,
+        }
     )
     try:
         path.write_text(taken)
+        for value in new_marks(mine, asked["asker"]):
+            mark = review_mark(root, value)
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(token)
     except OSError as error:
         raise refusal(
             f"this session cannot write the review record ({error.strerror}); it "
             f"needs write access to {path.parent}, and it must still change nothing "
             "in the checkout"
         ) from error
-    with contextlib.redirect_stdout(io.StringIO()):
-        prompt = prompt_for(root, point, revision, branch=branch)
     here = shlex.quote(str(root))
     print(prompt + HAND_IN.format(root=here, command=COMMAND, token=token))
     return 0
+
+
+def new_marks(mine: dict[str, str], theirs: object) -> set[str]:
+    """The session ids of this session that the asking session did not have."""
+    asker = theirs if isinstance(theirs, dict) else {}
+    return {value for name, value in mine.items() if asker.get(name) != value}
+
+
+def review_mark(root: Path, identifier: str) -> Path:
+    """The mark of a taken task, in the Stop hook's own session folder."""
+    from turn_text import REVIEW_MARK
+
+    return Path(REVIEW_MARK.format(root, identifier))
+
+
+def unanswered(root: Path, identifier: str) -> str:
+    """The hand-in step while the task that this session took is open; the mark of an answered, closed or dropped task is removed."""
+    mark = review_mark(root, identifier)
+    token, asked = "", dict[str, object]()
+    with contextlib.suppress(OSError, ValueError):
+        token = mark.read_text().strip()
+        asked = open_request(root, token)[1]
+    reviewer = asked.get("reviewer")
+    if not (isinstance(reviewer, dict) and identifier in reviewer.values()):
+        mark.unlink(missing_ok=True)
+        return ""
+    return HAND_IN_STOP.format(
+        root=shlex.quote(str(root)), command=COMMAND, token=token
+    )
 
 
 def reviewer_of(mine: dict[str, str], theirs: dict[str, str]) -> str:
@@ -429,13 +469,22 @@ def answer(root: Path, token: str, text: str) -> int:
     if asked.get("snapshot") != snapshot(root):
         path.write_text(json.dumps({**asked, "closed": CHANGED}))
         raise refusal(CHANGED)
-    lines = text.strip().splitlines() or [""]
-    if lines[-1].strip() not in VERDICTS:
+    from challenge_bundle import verdict_of
+
+    outcome = verdict_of("the review", asked.get("cut") is True, text)
+    if outcome.endswith("no exact VERDICT line"):
         raise ValueError(
             "challenge: the last line of the review is no exact VERDICT line; hand "
             "the whole review in again with that line last"
         )
+    if outcome.startswith("not done"):
+        raise ValueError(
+            f"challenge: the diff was cut; read each cut file, then hand the whole "
+            f"review in again with the line `{CUT_READ}` just before the VERDICT line"
+        )
     path.unlink()
+    for value in new_marks(mine, asked["asker"]):
+        review_mark(root, value).unlink(missing_ok=True)
     theirs = asked["asker"] if isinstance(asked["asker"], dict) else {}
     reviewer = reviewer_of(mine, theirs)
     covers = asked["covers"] if isinstance(asked["covers"], str) else None
@@ -443,7 +492,7 @@ def answer(root: Path, token: str, text: str) -> int:
         root,
         (str(asked["revision"]), covers),
         reviewer,
-        (VERDICTS[lines[-1].strip()], text),
+        (outcome, text),
         SAME_AGENT if reviewer == asked["host"] else "",
         VIA,
     )

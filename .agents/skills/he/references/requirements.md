@@ -1,6 +1,6 @@
 # Requirements
 
-Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID, a `Proof: check` rule without an enforcing source and a test that name it, a `Proof: guidance` rule without a skill or `AGENTS.md` link, and a definition sentence copied into other Markdown.
+Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID, a `Proof: check` rule without an enforcing source and a test that name it, a `Proof: guidance` rule without a skill or `AGENTS.md` link, and a definition sentence copied into other Markdown. In Hard Eng itself (a checkout with no source record), it also fails an `HE-` `Proof: check` rule with no row in `RULE_PROOFS` (`.hooks/requirement_registry.py`). Each row names its check and a fixture that the check fails. It fails an `HE-` `Proof: guidance` rule with no `No check because:` line.
 
 A project may add its own rules as `REQ-` IDs in `docs/requirements.md`, in the same format. An ID is a prefix and parts joined by hyphens; each part holds only capital letters and digits. An `HE-` ID has one or more parts, and a `REQ-` ID has two or more. A test names an ID in its name string (JavaScript, Dart) or the first line of its docstring (Python). Never reuse an ID; a retired entry keeps its heading and holds only `Status: Retired — use <ID>`.
 
@@ -54,7 +54,7 @@ Proof: check
 
 ## HE-LIVING-DOCS
 
-The full check fails a core doc for a dead link, a removed name or a starter README. Fix the doc at the cause; there is no waiver.
+The full check fails a core doc for a dead link, a removed name, a missing package script or make target, or a starter README. It fails a project's own skill for a link to a missing file or heading, or frontmatter that does not load. Fix the doc at the cause; there is no waiver.
 
 - Lists = the lists live only in `.hooks/doc_checks.py`: `CORE_NAMES` holds the core doc names, `PLAN_FOLDERS` the plan folders at the repository root, `HISTORY_FOLDERS` the handover, decision record and changelog folders.
 - Dead link = the doc links a file the project lacks; links that this branch did not change count too. A listed file is one that Git tracks, or an untracked file that Git does not ignore. A link passes when it leads to:
@@ -69,17 +69,15 @@ The full check fails a core doc for a dead link, a removed name or a starter REA
 - `--new` = a new project drops the README that its starter wrote:
   - the repository held no README of its own: drop it only if it keeps starter lines;
   - the repository held a README of any extension: always drop it, and the project's own README stays.
-- Not read = no doc check reads a plan, an ADR, a changelog, a handover or a file in a dot-folder; the Copilot rule file is the one exception.
+- Script = a backticked `npm run <name>` or `pnpm run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. `yarn run` and `bun run` also start package programs, so the check does not read them. `make <target>` names a target of such a Makefile. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
+- Project skill = a skill folder below `.agents/skills`, `.claude/skills` or `.codex/skills` that the source record does not list as installed. With no source record, the checkout is Hard Eng itself and has no project skill.
+- Not read = no doc check reads a plan, an ADR, a changelog, a handover or a file in a dot-folder; the Copilot rule file and project skills are the exceptions.
 
 Proof: check
 
 ## HE-UI-SOURCE
 
-The quick check fails a change when its added lines in UI source hold an all-property transition (`transition-all`, `transition: all`, `transition-property: all`), a colour literal outside a theme/token file (Tailwind arbitrary hex/`rgb`/`hsl`/`oklch` without `var(`; Dart `Color(0x`/`Color.from*`/`Colors.*` except `transparent`; Swift `Color`/`UIColor`/`NSColor` with `red:` or `#colorLiteral(`), an undefined Tailwind v4 `@theme` colour utility (`text-`/`bg-`/`border-`/`ring-`/`fill-`/`stroke-` in markup, class helpers or `@apply` for packages with `@theme` and no `tailwind.config.*`/`@config`/colour `@plugin`), an added `@import` of an existing CSS file outside the app's folder, or an old one that causes an undefined-token or `DESIGN.md` weight finding (one finding at the import replaces them; keep the app's tokens inside the app), a duplicate sibling React `key`, a `DESIGN.md` `fontWeight` mismatch against `@theme` and loaded `@font-face` weights, a font family that `DESIGN.md` does not name (generic families pass), or faint text: a Tailwind `text-<DESIGN.md colour>/<n>` whose blend on the best `DESIGN.md` background colour reads under 4.5:1 with `text-xs`, `text-sm` or `text-base` in its class list, or under 3:1 otherwise. UI source = `.css`, `.scss`, `.less`, `.html`, `.vue`, `.svelte`, `.astro`, `.jsx`, `.tsx`, `.js`, `.ts`, `.dart`, `.swift`. Theme/token file = `tailwind.config.*`, a folder named `theme`/`token`/`color`/`colour`/`palette` (singular/plural), or a stem ending in one (`+`-parts checked individually). Tests, generated files, comments and `.hooks/`/`.agents/`/`.claude/` are exempt; the quick check does not flag lines that existed before the change or against the empty tree.
-
-The full check also judges the whole project, old lines included, for UI files inside `ui_paths` in `hard-eng.gates.json`: typed colour, spacing, size, radius or font size (Dart `Color.new(0x`/`Color(0X`, Swift system colour names, stylesheet values, CSS colour names, `@apply`, `style` numbers, Tailwind arbitrary values or undefined Tailwind default palette classes); a base element (`<button`, `<input`, `<select`, `<textarea`, `<dialog` or `createElement`) outside `ui_library`; a component file or stylesheet outside `ui_paths`; a missing, empty, unmatched, outside or all-encompassing `ui_library`; two library parts sharing a fixed-control or layout role (the parts of [ui.md](../../codebase-design/references/ui.md)); a page-made box (background with border-radius, border or box-shadow) or page width limit (`max-width`) outside `ui_library`, or two box definitions with the same painted look anywhere; screen styling outside `ui_library` (listed in ui.md); two library parts sharing a root element or role whose set of Tailwind utility classes and lowercase `property:value` declarations from co-located CSS have Jaccard similarity >= 0.6 (minimum 3 tokens each; merge into one part with a variant); a lower atomic layer in `ui_library` importing a higher layer; a stale `UI-LIBRARY.md` or empty use line; and `DESIGN.md` front matter missing required groups (`spacing`, `rounded`, `layout` with `content_max`, `list`, `detail`, `form`) or, for Dart or web UI only, differing from token-file colours, lengths and font families (custom-property-only stylesheets, theme/token files and `tailwind.config.*`; never components). The font family and faint text rules above apply to every line of those files. Exemptions follow repository facts, as ui.md lists them. With empty `ui_paths`, any non-exempt UI file fails with one line; with none, whole-project UI rules skip while quick rules still run. There is no waiver setting.
-
-An edit of the project `DESIGN.md`, in a project with `ui_paths`, fails unless a plan of the same branch has a `Proposal` row of Sources + coverage that names `DESIGN.md` and holds the person's yes. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
+UI source rules: [ui-source.md](ui-source.md).
 
 Proof: check
 
@@ -105,11 +103,13 @@ Proof: check
 
 Agent replies, reports, PR texts and other text for people use plain, simplified technical English: one idea per sentence, active voice and common words. Reports state changes, proof and gaps. Text for agents (skills, AGENTS.md, briefs) keeps the Writing Great Skills style.
 
+No check because: whether a word is plain depends on the reader; a list of banned words also flags names that the text needs.
+
 Proof: guidance
 
 ## HE-NO-FOREGROUND-POLL
 
-An agent starts a long job in the background and reads the host's exit notice when the notice comes. While the job runs, the agent does other work that is ready, and it never ends its turn only to wait when other work is ready. No hook checks those two sentences. The agent never waits in a foreground sleep loop or a long foreground sleep, and in Claude Code and Antigravity a hook enforces that part. The hook denies a foreground shell command of the main session that holds a `while` or `until` loop and a sleep of at least 1 second, or sleeps that add up to at least 30 seconds. The hook ignores comments. It also ignores text in quotes and heredoc bodies, with three exceptions: the text counts when `sh`, `bash`, `zsh`, `python`, `perl`, `ruby`, `node` or `ssh` runs it, when `eval` runs quoted text, or when double-quoted text holds a command substitution. A subagent may wait in the foreground, because nothing watches its background job after its turn ends. Codex has no such hook: it returns a long command early and waits on that command's session, not on a sleep loop.
+An agent starts a long job in the background and reads the host's exit notice when the notice comes. While the job runs, the agent does other work that is ready, and it never ends its turn only to wait when other work is ready. No hook checks those two sentences. The agent never waits in a foreground sleep loop or a long foreground sleep, and in Claude Code and Antigravity a hook enforces that part. The hook denies a foreground shell command of the main session that holds a sleep of at least 1 second in the body of a `while`, `until` or `for` loop, or sleeps that add up to at least 30 seconds. The hook ignores comments. It also ignores text in quotes and heredoc bodies, with three exceptions: the text counts when `sh`, `bash`, `zsh`, `python`, `perl`, `ruby`, `node` or `ssh` runs it, when `eval` runs quoted text, or when double-quoted text holds a command substitution. A subagent may wait in the foreground, because nothing watches its background job after its turn ends. Codex has no such hook; it waits on a long command's session.
 
 Proof: check
 
@@ -129,11 +129,13 @@ Proof: check
 
 Add a file, dependency, abstraction, configuration or stored state only for a current agreed requirement that existing code or a direct command cannot meet. Content that operators own and will change or repeat (message text, dates, send windows, prices, audiences) is a current requirement for stored data, not code; when unclear, ask whether the task is one-time.
 
+No check because: whether a need is current and agreed lives in the request, not in the code.
+
 Proof: guidance
 
 ## HE-PR-COMMITS
 
-A PR holds at most 100 commits; GitHub can refuse to rebase a longer one. `ship` refuses a PR above the cap, and every `check` except `--quick` warns from 80. Above the cap, move the oldest finished commits to a branch and PR of their own. Merge it, then rebase the rest onto the base. Or join neighbour commits on the same base commit; `git diff <old head> <new head>` must then print nothing. Push the joined branch with `--force-with-lease`, and never pull the old commits back in. Only `ship` applies the cap: the Hard Eng update PR and a PR into a branch other than `shipping.base` never reach it.
+A PR holds at most 100 commits; GitHub can refuse to rebase more. `ship` refuses above the cap, and so does pre-push when it leaves the full check to CI; every `check` except `--quick` warns from 80. Above the cap, move the oldest finished commits to a branch and PR of their own. Merge it, then rebase the rest onto the base. Or join neighbour commits on the same base commit; `git diff <old head> <new head>` must then print nothing. Push the joined branch with `--force-with-lease`, and never pull the old commits back in. Pre-push counts from `shipping.base` and skips what the default branch holds; in `ship`, the cap skips a release from `shipping.base` to the default branch and the join back, and the Hard Eng update PR never reaches it.
 
 Proof: check
 
@@ -189,7 +191,9 @@ Unattended code that can send has a limit: a maximum number of sends for each pe
 
 Test data and staging data cause no real send through an account that a production app uses. They never reach a real person whom the user or the project's rules did not name as a test recipient. Use the capture mode or the sandbox mode of the provider, or an account that no production app shares. A message to a made-up address still counts against the limit of the account that sends it.
 
-An agent that sends messages itself, not through unattended code, also stays under the send limit of the project and of the provider. Send a message to more than one person only through the project's own send path, never through a desktop or personal message app. A live row is a row in a deployed project that real users or other people use. Test records that your own run made in a test project are not live rows. Change more than one live row only with `python3 .hooks/hard-eng.py live-change --ids <file> --snapshot <command> --apply <command>`. The ID file has one row ID on each line. The snapshot command prints, as JSON, every row that the change could reach, not only the listed rows: a list of rows, or an object keyed by ID. In a list, the ID field is `$id` or `id`; for another name, pass `--key`. Each command runs with no shell, so put pipes, redirects and variables in a script file. First run it without `--yes`: it takes the snapshot, prints the listed rows and the command, and does not apply the change. Check the listed rows. Then run it again with `--yes`: it applies the change and takes a second snapshot, even if the apply command fails. It fails if the apply command failed or a row outside the list changed. On a failure, it prints the old value of each changed row and exits 1. A row outside the list can be changed by your command or by a person. Check each one against your command. Put back each outside row that your command changed. Use `live-change` again to do it. The `--yes` run takes its own snapshot before it applies the change. If the second snapshot fails, it prints the path of the first snapshot from the `--yes` run. Put the rows back from that file, not from the dry-run file. Never change live rows with a script that clicks through a screen.
+An agent that sends messages itself, not through unattended code, also stays under the send limit of the project and of the provider. Send a message to more than one person only through the project's own send path, never through a desktop or personal message app. A live row is a row in a deployed project that real users or other people use. Test records that your own run made in a test project are not live rows. Change more than one live row only with `python3 .hooks/hard-eng.py live-change`, in the [steps](integrations.md#live-rows). Never change live rows with a script that clicks through a screen.
+
+No check because: whether code runs unattended and which call reaches a person depend on the deploy and the provider.
 
 Proof: guidance
 
@@ -197,16 +201,15 @@ Proof: guidance
 
 Slowness is a bug. Stop a dragging build, test, check or script instead of waiting it out. Inspect logs and timings, isolate the bottleneck and fix it before rerunning. Record reusable findings in the existing plan, ADR or rule owner, never a new notes file.
 
+No check because: a normal run time differs by project and machine, so no fixed limit tells slow from normal.
+
 Proof: guidance
 
 ## HE-TEST-SETUP-ONCE
 
 Tests set up a costly thing once for the whole run and share it: a tool install, a browser download, a build, a container or a seeded database. A test function that needs its own copy has a name that says why, such as `test_each_run_starts_from_an_empty_database`.
 
-Hard Eng measures the disk space that the tests leave in their temporary folders. It does this on a tests gate whose command has the exact word `pytest`, such as `uv run pytest` or `python -m pytest`; a path such as `.venv/bin/pytest` is not measured. It reads no test names, and a container or a database outside the temporary folder is not measured. It adds `--basetemp` with a folder that the gate owns. A command that already names its own `--basetemp` folder keeps it, and that folder is not measured. After the tests pass, the gate measures its folder once. Each run of the gate, and each part of a gate split into parts, has its own folder and its own limit. Over 2048 MB, the gate fails and names up to 5 large folders. The list of names leaves out a folder when one child folder holds 90% or more of its size, so the list names the copy itself, not only its parents; the size of that folder still counts in the total. A tests gate may set a smaller limit with the whole number `temp_budget_mb` (1 to 2048): the gate then fails above that number of MB. Check refuses the key on any other gate. Other test runners are not measured.
-
-`ship --stage cleanup` also removes old pytest run folders: each `pytest-of-<account>/pytest-*` folder in the system temporary folder whose `.lock` file is gone or names a finished process. The account is the name pytest uses (`getpass.getuser()`). Cleanup also reads `pytest-of-unknown`, which pytest uses when it cannot read the name or cannot make its own folder. A lock it cannot read counts as a live run. Cleanup makes a read-only part of an old folder writable to remove it, and reports only the folders that are gone.
-
+Hard Eng measures the disk space that the tests leave in their temporary folders. It does this on a tests gate whose command has the exact word `pytest`, such as `uv run pytest` or `python -m pytest`; a path such as `.venv/bin/pytest` is not measured. It reads no test names, and a container or a database outside the temporary folder is not measured. It adds `--basetemp` with a folder that the gate owns. A command that already names its own `--basetemp` folder keeps it, and that folder is not measured. After the tests pass, the gate measures its folder once. Each run of the gate, and each part of a gate split into parts, has its own folder and its own limit. Over 2048 MB, the gate fails and names up to 5 large folders. The list of names leaves out a folder when one child folder holds 90% or more of its size, so the list names the copy itself, not only its parents; the size of that folder still counts in the total. A tests gate may set a smaller limit with the whole number `temp_budget_mb` (1 to 2048): the gate then fails above that number of MB. Check refuses the key on any other gate. Other test runners are not measured. [Cleanup](../../he-ship/references/cleanup.md) removes old run folders.
 Proof: check
 
 ## HE-ENV-CONFIG

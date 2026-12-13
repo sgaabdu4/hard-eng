@@ -7,7 +7,15 @@ import look
 import pytest
 import shipping
 from test_merged_ui_route import delivered, mark_merged
-from test_shipping import _PR_URL, _UI_BODY, _UNDO, FakeGitHub, _check, _native
+from test_shipping import (
+    _PR_URL,
+    _SUMMARY,
+    _UI_BODY,
+    _UNDO,
+    FakeGitHub,
+    _check,
+    _native,
+)
 from test_ui_quality import (
     REAL_UX,
     UNCHANGED_NOTE,
@@ -63,7 +71,7 @@ def prove(
         base = _native(task, "rev-parse", "origin/main")
         cast(dict[str, object], pull["base"])["sha"] = base
         write_pair(task, base, head)
-        pull["body"] = body = f"{UNCHANGED_NOTE}\n{_UNDO}"
+        pull["body"] = body = f"{_SUMMARY}{UNCHANGED_NOTE}\n{_UNDO}"
         return body
     after = measured_after(task)
     if proof in ("carried", "wider"):

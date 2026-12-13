@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import debt
@@ -37,12 +38,11 @@ REUSED_TEXT = """rules:
 """
 
 
-def load_log(rules: Path, root: Path, *flags: str) -> str:
-    """What Semgrep prints when it loads one rule file and scans one empty file."""
+def load_log(rules: Sequence[Path], root: Path, *flags: str) -> str:
+    """What Semgrep prints when it loads one or more rule files and scans one empty file."""
     (root / "empty.py").write_text("")
-    command = managed_command(
-        ["semgrep", "scan", "--config", str(rules), "--metrics=off"]
-    )
+    configs = [arg for path in rules for arg in ("--config", str(path))]
+    command = managed_command(["semgrep", "scan", *configs, "--metrics=off"])
     result = subprocess.run(
         [*command, *flags, "--json", "--output", "report.json", "empty.py"],
         cwd=root,
@@ -142,27 +142,42 @@ def test_the_shipped_rule_files_are_the_four_known_ones() -> None:
 
 
 @pytest.mark.scan
-@pytest.mark.parametrize("rules", SHIPPED_RULES, ids=lambda path: path.name)
 def test_semgrep_checks_each_shipped_rule_file_with_its_own_engine(
-    tmp_path: Path, rules: Path
+    tmp_path: Path,
 ) -> None:
-    reports.validate_scanner_log("semgrep", io.StringIO(load_log(rules, tmp_path)))
+    total_rules = sum(
+        len(yaml.safe_load(path.read_text())["rules"]) for path in SHIPPED_RULES
+    )
+    log = load_log(SHIPPED_RULES, tmp_path)
+    assert f"with {total_rules} Code rules" in log
+    reports.validate_scanner_log("semgrep", io.StringIO(log))
 
 
 @pytest.mark.scan
-@pytest.mark.parametrize("language", [*LANGUAGE_FILES, "generic"])
 def test_each_filtered_rule_copy_passes_semgreps_own_rule_check(
-    tmp_path: Path, language: str
+    tmp_path: Path,
 ) -> None:
-    present = Present(
-        frozenset() if language == "generic" else frozenset({language}),
-        frozenset({".sql", ".prisma", ".js"}) if language == "generic" else frozenset(),
-    )
-    copy = tmp_path / "filtered.yaml"
-    text = filtered_rules(RULES.read_text(), present)
-    assert text != RULES.read_text()
-    copy.write_text(text)
-    reports.validate_scanner_log("semgrep", io.StringIO(load_log(copy, tmp_path)))
+    original = RULES.read_text()
+    copies: list[Path] = []
+    total_rules = 0
+    for language in (*LANGUAGE_FILES, "generic"):
+        present = Present(
+            frozenset() if language == "generic" else frozenset({language}),
+            frozenset({".sql", ".prisma", ".js"})
+            if language == "generic"
+            else frozenset(),
+        )
+        copy_dir = tmp_path / language
+        copy_dir.mkdir()
+        copy = copy_dir / "filtered.yaml"
+        text = filtered_rules(original, present)
+        assert text != original
+        total_rules += len(yaml.safe_load(text)["rules"])
+        copy.write_text(text)
+        copies.append(copy)
+    log = load_log(copies, tmp_path)
+    assert f"with {total_rules} Code rules" in log
+    reports.validate_scanner_log("semgrep", io.StringIO(log))
 
 
 @pytest.mark.scan
@@ -170,7 +185,7 @@ def test_real_semgrep_in_quiet_mode_fails_the_gate(tmp_path: Path) -> None:
     """Quiet mode hides the line of the weaker check on a rule file that has the fault; the missing summary still fails the gate."""
     rules = tmp_path / "rules.yaml"
     rules.write_text(REUSED_TEXT)
-    log = load_log(rules, tmp_path, "--quiet")
+    log = load_log([rules], tmp_path, "--quiet")
     assert SEMGREP_FELL_BACK not in log
     with pytest.raises(ValueError, match="printed no scan summary"):
         reports.validate_scanner_log("semgrep", io.StringIO(log))
@@ -184,4 +199,6 @@ def test_real_semgrep_still_names_the_weaker_check_the_way_the_gate_reads_it(
     rules = tmp_path / "rules.yaml"
     rules.write_text(REUSED_TEXT)
     with pytest.raises(ValueError, match="weaker check"):
-        reports.validate_scanner_log("semgrep", io.StringIO(load_log(rules, tmp_path)))
+        reports.validate_scanner_log(
+            "semgrep", io.StringIO(load_log([rules], tmp_path))
+        )

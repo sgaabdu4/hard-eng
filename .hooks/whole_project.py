@@ -425,9 +425,10 @@ def first_ui_file(root: Path, texts: dict[str, str]) -> str | None:
     ]
     if not names:
         return None
-    from ui_exempt import exemption
+    from ui_exempt import exemption, pdf_scripts
 
-    names = [name for name in names if not exemption(name, texts[name])]
+    pdf_names = pdf_scripts(texts)
+    names = [name for name in names if not exemption(name, texts[name], pdf_names)]
     skipped = generated_sources(root, names)
     return next((name for name in names if name not in skipped), None)
 
@@ -531,7 +532,7 @@ def whole_kinds(
     root: Path, changed: set[str] | None = None
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
-    from doc_checks import DOC_HEADER, doc_hits
+    from doc_checks import DOC_HEADER, SKILL_HEADER, doc_hits, skill_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
@@ -568,6 +569,7 @@ def whole_kinds(
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
         (RULE_FILES_HEADER, rule_file_hits(root, names)),
         (DOC_HEADER, doc_hits(root, names, texts, changed)),
+        (SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
@@ -602,6 +604,10 @@ def whole_kinds(
         from changed_scans import scan_kinds
 
         kinds += scan_kinds(root, own, texts)
+    from e2e_writes import E2E_WRITE_HEADER, e2e_write_hits
+
+    journeys = [name for name in scanned if not name.startswith(UNOWNED)]
+    kinds.append((E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)))
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))

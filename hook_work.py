@@ -5,6 +5,7 @@ import compileall
 import contextlib
 import json
 import os
+import re
 import resource
 import shutil
 import signal
@@ -19,6 +20,7 @@ from types import FrameType
 from typing import NamedTuple
 
 OWNED = (".hooks", ".agents")
+INSTALLED = (".hooks", ".agents/skills")
 GITLINK = "160000"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
 UPDATE_NOT_MEASURED = (
@@ -28,6 +30,15 @@ UPDATE_NOT_MEASURED = (
 )
 CRASH = "Traceback (most recent call last):"
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
+PROXIES = (
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+)
+DEAD_PORT = "http://127.0.0.1:9"
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
@@ -81,21 +92,105 @@ def case_branch(case: Path, named: str | None) -> str:
     )
 
 
+def unpack(repository: Path, commit: str, paths: list[str], target: Path) -> None:
+    archive = subprocess.Popen(
+        ["git", "-C", str(repository), "archive", "--format=tar", commit, *paths],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
+            tar.extractall(target, filter="data")
+    except tarfile.ReadError:
+        pass
+    if archive.wait():
+        found = commit.partition(":")[0]
+        step = (
+            f"get the commit with git -C {repository} fetch origin {found}"
+            if (repository / ".git").exists()
+            else "initialize it with git submodule update --init"
+        )
+        raise ValueError(f"git archive of {commit} failed in {repository}; {step}")
+
+
+def fill_skills(source: Path, path: str, sha: str, tree: Path) -> None:
+    """Each skill link into a submodule becomes the files of the folder it names, at the commit the tree pins, as setup installs them; the rest of the submodule stays out."""
+    skills = tree / ".agents/skills"
+    inside = f"{tree / path}/"
+    for link in sorted(skills.iterdir()) if skills.is_dir() else []:
+        if not link.is_symlink():
+            continue
+        target = os.path.normpath(f"{skills}/{os.readlink(link)}")
+        if target.startswith(inside):
+            link.unlink()
+            unpack(source / path, f"{sha}:{target[len(inside) :]}", [], link)
+
+
 def extract_tree(source: Path, commit: str, tree: Path) -> None:
-    """The hook code of one commit, as Git holds it, compiled once; each clone gets a copy that keeps the compiled files valid."""
+    """The hook code of one commit, as Git holds it, with each submodule skill filled from the source's own checkout, as setup installs it; compiled once, and each clone gets a copy that keeps the compiled files valid."""
     paths = [
         name for name in OWNED if git(source, "ls-tree", "--name-only", commit, name)
     ]
-    archive = subprocess.Popen(
-        ["git", "-C", str(source), "archive", "--format=tar", commit, *paths],
-        stdout=subprocess.PIPE,
-    )
-    with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
-        tar.extractall(tree, filter="data")
-    if archive.wait():
-        raise ValueError(f"git archive failed for {commit}")
+    unpack(source, commit, paths, tree)
+    for line in git(source, "ls-tree", "-r", commit, "--", *paths).splitlines():
+        facts, _, path = line.partition("\t")
+        mode, _, sha = facts.split(" ")
+        if mode == GITLINK:
+            fill_skills(source, path, sha, tree)
     if not compileall.compile_dir(tree / ".hooks", quiet=2, force=True):
         raise ValueError(f"the hook modules of {commit} do not compile")
+
+
+def installed_paths(tree: Path) -> set[str]:
+    found = set()
+    for folder in INSTALLED:
+        for current, children, files in os.walk(tree / folder):
+            children[:] = [name for name in children if name != "__pycache__"]
+            links = [name for name in children if os.path.islink(f"{current}/{name}")]
+            found.update(
+                os.path.relpath(f"{current}/{name}", tree) for name in files + links
+            )
+    return found
+
+
+def blocked(tree: Path, path: Path) -> bool:
+    """The path is taken, or a folder above it is a link or a file, so an empty file there would change the tree's own paths."""
+    if os.path.lexists(path):
+        return True
+    return any(
+        os.path.islink(folder) or (os.path.lexists(folder) and not folder.is_dir())
+        for folder in path.parents
+        if folder.is_relative_to(tree) and folder != tree
+    )
+
+
+def prepare_trees(
+    source: Path, commits: dict[str, str], scratch: Path, names: list[str]
+) -> None:
+    """The hook code of each side as Git holds it, and, for the entries that keep the source file, a copy of each with equal installed paths."""
+    equal = any(ENTRIES[name].keeps_marker for name in names)
+    for side in ("base", "head"):
+        extract_tree(source, commits[side], scratch / f"{side}-tree")
+        if equal:
+            shutil.copytree(
+                scratch / f"{side}-tree", scratch / f"{side}-tree-equal", symlinks=True
+            )
+    if equal:
+        equal_installed_paths(scratch / "base-tree-equal", scratch / "head-tree-equal")
+
+
+def equal_installed_paths(base: Path, head: Path) -> None:
+    """Each tree gets an empty file at each installed path that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files."""
+    held = {tree: installed_paths(tree) for tree in (base, head)}
+    for tree, other in ((base, head), (head, base)):
+        for name in sorted(held[other] - held[tree]):
+            path = tree / name
+            if blocked(tree, path):
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            if name.startswith(".hooks/") and path.suffix == ".py":
+                compileall.compile_file(path, quiet=2, force=True)
 
 
 def link_submodules(case: Path, clone: Path) -> None:
@@ -137,13 +232,38 @@ def remove_owned_files(clone: Path) -> None:
             (clone / path).unlink(missing_ok=True)
 
 
-def install(clone: Path, tree: Path) -> None:
+def keep_named_skills(clone: Path, marker: bytes) -> None:
+    """Setup installs only the skills its source file names; an older file names none, and its install kept them all."""
+    try:
+        named = json.loads(marker).get("skills")
+    except (ValueError, AttributeError):
+        return
+    folder = clone / ".agents/skills"
+    if not isinstance(named, list) or not folder.is_dir():
+        return
+    for skill in folder.iterdir():
+        if skill.name in named:
+            continue
+        if skill.is_symlink():
+            skill.unlink()
+        elif skill.is_dir():
+            shutil.rmtree(skill)
+
+
+def install(clone: Path, tree: Path, keep_marker: bool = False) -> None:
+    """Replace the install folders with the tree; with `keep_marker`, the case's source marker stays, as a real install holds one."""
+    marker = clone / SOURCE_MARKER
+    kept = marker.read_bytes() if keep_marker and marker.is_file() else None
     remove_owned_files(clone)
     for name in OWNED:
         if (tree / name).is_dir():
             shutil.copytree(
                 tree / name, clone / name, symlinks=True, dirs_exist_ok=True
             )
+    if kept is not None:
+        marker.parent.mkdir(exist_ok=True)
+        marker.write_bytes(kept)
+        keep_named_skills(clone, kept)
     git(clone, "add", "-A")
     git(
         clone,
@@ -185,6 +305,7 @@ def build_clone(
     base: str,
     head: str,
     before_change: Callable[[], None] | None,
+    keep_marker: bool = False,
 ) -> None:
     """A clone whose `branch` holds the case's base with the hooks under test installed, and whose checked out branch holds the case's own change on top; `before_change` runs between the two."""
     done = subprocess.run(
@@ -199,11 +320,12 @@ def build_clone(
         exclude.write("__pycache__/\n.hard-eng/\ncoverage/\n")
     link_submodules(case, clone)
     git(clone, "checkout", "-q", "--detach", base)
-    install(clone, tree)
+    install(clone, tree, keep_marker)
     git(clone, "branch", "-f", branch, "HEAD")
     remote = clone.parent / f"{clone.name}-remote.git"
-    git(clone.parent, "init", "-q", "--bare", "-b", branch, str(remote))
-    git(clone, "push", "-q", str(remote), f"HEAD:refs/heads/{branch}")
+    git(clone.parent, "init", "-q", "--bare", "--template=", "-b", branch, str(remote))
+    (remote / "objects/info/alternates").write_text(f"{clone / '.git/objects'}\n")
+    git(remote, "update-ref", f"refs/heads/{branch}", git(clone, "rev-parse", "HEAD"))
     git(clone, "remote", "set-url", "origin", str(remote))
     git(clone, "fetch", "-q", "origin")
     git(clone, "remote", "set-head", "origin", branch)
@@ -326,6 +448,7 @@ class Entry(NamedTuple):
     stdin: Callable[[Path], str]
     needs_session: bool
     idle: str
+    keeps_marker: bool = True
 
 
 class Once(NamedTuple):
@@ -383,7 +506,11 @@ ENTRIES = {
     ),
     "pre-push": Entry((".hooks/hard-eng.py", "pre-push"), push_lines, False, ""),
     "session": Entry(
-        (".hooks/hard-eng.py", "session", "claude"), session_payload, False, ""
+        (".hooks/hard-eng.py", "session", "claude"),
+        session_payload,
+        False,
+        "",
+        keeps_marker=False,
     ),
     "guard": Entry((".hooks/polling.py",), guard_payload, False, ""),
 }
@@ -395,6 +522,10 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     }
     env["PYTHONHASHSEED"] = "0"
     env["CLAUDE_PROJECT_DIR"] = str(clone)
+    for name in PROXIES:
+        env[name] = DEAD_PORT
+    for name in ("NO_PROXY", "no_proxy"):
+        env.pop(name, None)
     temporary = clone.parent / f"{clone.name}-temp"
     temporary.mkdir(exist_ok=True)
     env["TMPDIR"] = str(temporary)
@@ -405,9 +536,9 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     return env
 
 
-def alive(marker: Path) -> bool:
+def alive(process: int) -> bool:
     try:
-        os.kill(int(marker.stem), 0)
+        os.kill(process, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -418,7 +549,7 @@ def alive(marker: Path) -> bool:
 def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
     """A hook may leave a process running after it ends; its work is the hook's work, so wait for it."""
     deadline = time.monotonic() + seconds
-    while any(alive(marker) for marker in folder.glob("*.live")):
+    while any(alive(int(marker.stem)) for marker in folder.glob("*.live")):
         if time.monotonic() > deadline:
             raise ValueError(
                 f"a process that the hook started did not end in {seconds:.0f} s"
@@ -536,6 +667,7 @@ class Clone(NamedTuple):
 SIDES = ("base", "head", "control")
 STRICT = ("imports", "file opens", "process starts", "regex compiles")
 SOURCE = Path(__file__).resolve().parent
+ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
 Bests = list[dict[str, float]]
@@ -725,15 +857,29 @@ def changed_files(clone: Path, branch: str) -> list[str]:
 
 
 def prepare(
-    name: str, case: Path, scratch: Path, branch: str, base: str, head: str
+    name: str,
+    case: Path,
+    scratch: Path,
+    branch: str,
+    base: str,
+    head: str,
+    built: dict[tuple[bool, bool], dict[str, Path]],
 ) -> dict[str, Clone]:
+    """Entries with the same install and session start share one clone for each side; each run restores the clone's state first."""
+    entry = ENTRIES[name]
+    paths = built.setdefault((entry.keeps_marker, entry.needs_session), {})
     clones: dict[str, Clone] = {}
     for side in SIDES:
-        path = scratch / f"{name}-{side}-case"
-        clone = Clone(ENTRIES[name], path, scratch, scratch / "counter")
-        tree = scratch / f"{'head' if side == 'head' else 'base'}-tree"
-        session = clone.start_session if clone.entry.needs_session else None
-        build_clone(case, tree, path, branch, base, head, session)
+        path = paths.get(side, scratch / f"{name}-{side}-case")
+        clone = Clone(entry, path, scratch, scratch / "counter")
+        if side not in paths:
+            equal = "-equal" if entry.keeps_marker else ""
+            tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{equal}"
+            session = clone.start_session if entry.needs_session else None
+            build_clone(
+                case, tree, path, branch, base, head, session, entry.keeps_marker
+            )
+            paths[side] = path
         clones[side] = clone
     listed = {tuple(changed_files(clone.path, branch)) for clone in clones.values()}
     if len(listed) != 1:
@@ -743,8 +889,18 @@ def prepare(
 
 @contextlib.contextmanager
 def scratch_folder() -> Generator[Path]:
-    """The folder of one run; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile."""
-    folder = Path(tempfile.mkdtemp(prefix="hook-work-")).resolve()
+    """The folder of one run, named for its process; it is removed on every exit, and removed again if a hook that was killed wrote into it meanwhile. A kill that no exit path sees leaves it, so each run first removes the folders whose owner has ended."""
+    temporary = Path(tempfile.gettempdir())
+    for path in temporary.glob("hook-work-*"):
+        owner = ENDED_RUN.fullmatch(path.name)
+        if (
+            owner
+            and path.is_dir()
+            and not path.is_symlink()
+            and not alive(int(owner[1]))
+        ):
+            shutil.rmtree(path, ignore_errors=True)
+    folder = Path(tempfile.mkdtemp(prefix=f"hook-work-{os.getpid()}-")).resolve()
     try:
         yield folder
     finally:
@@ -779,10 +935,12 @@ def main(argv: list[str]) -> int:
         with scratch_folder() as scratch:
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
-            for side in ("base", "head"):
-                extract_tree(source, commits[side], scratch / f"{side}-tree")
+            prepare_trees(source, commits, scratch, names)
+            built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
-                clones = prepare(name, case, scratch, branch, case_base, case_head)
+                clones = prepare(
+                    name, case, scratch, branch, case_base, case_head, built
+                )
                 if (
                     name == "session"
                     and not (clones["base"].path / SOURCE_MARKER).exists()

@@ -299,6 +299,15 @@ def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
     assert merge_calls[0][0] == "git.corp.example"
 
 
+def test_gitlab_ship_from_a_detached_head_names_the_branch_to_check_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, url, _, _ = gitlab_merge_world(tmp_path, monkeypatch)
+    shipping.git(repo, "switch", "-q", "--detach")
+    with pytest.raises(shipping.ShippingError, match="ship from the MR branch: git"):
+        shipping.verify(repo, None, url, "ready")
+
+
 def test_gitlab_ship_rejects_unresolved_discussions_behind_base_budget_and_allow_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -533,7 +542,12 @@ def test_gitlab_review_fixes_pagination_long_body_uploads_and_merged_results(
         {"id": 2},
     ]
     # M5: gitlab_event_problem reads full >2700-char body and real author via CI API.
-    long_body = ("- " + ("detail " * 12) + "\n") * 35 + "\n" + VALID_BODY
+    long_body = (
+        "## Summary\n"
+        + ("- " + ("detail " * 12) + "\n") * 35
+        + "\n"
+        + VALID_BODY.removeprefix("## Summary\n")
+    )
     monkeypatch.setenv("CI_PROJECT_ID", "10")
     monkeypatch.setenv("CI_MERGE_REQUEST_IID", "19")
     monkeypatch.setenv("CI_MERGE_REQUEST_DESCRIPTION", long_body[:2700])
@@ -711,7 +725,8 @@ def test_gitlab_local_body_file_and_mr_multi_error_reporting(
     _git(repo, "commit", "-m", "init ui")
     (repo / "src/App.tsx").write_text("export const A = () => <p>new</p>;\n")
     body_text = (
-        "Undo: revert.\n"
+        "## Summary\n\n- A change.\n\n"
+        + "Undo: revert.\n"
         + _DIAGRAM * 2
         + "Not checked: live runner.\n"
         + "Before: ![b](/uploads/11111111111111111111111111111111/before.png)\n"
@@ -870,3 +885,61 @@ def test_gitlab_delivered_refuses_while_the_base_branch_plan_puts_the_real_run_o
             verify()
     else:
         verify()
+
+
+def test_gitlab_delivered_without_a_plan_names_the_rewritten_plan_when_the_mr_head_is_absent_locally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _, _, _ = gitlab_merge_world(tmp_path, monkeypatch)
+    old_plan = plan_document()
+    archive = "features/archive/PLAN.md"
+    rewritten = old_plan.replace("Verify fixture", "Verify the next task")
+    (repo / "PLAN.md").write_text(old_plan)
+    _git(repo, "add", "PLAN.md")
+    _git(repo, "commit", "-qm", "base plan")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+    pull, _ = gitlab_ship.fetch_gitlab_pull(
+        repo, "git.corp.example", "org/sub/repo", 19
+    )
+    missing_head = "d" * 40
+    pull = dataclasses.replace(
+        pull,
+        state="closed",
+        merged=True,
+        merged_at="2026-11-28T12:00:00Z",
+        head_sha=missing_head,
+        base_sha=base_sha,
+        merge_commit_sha=base_sha,
+    )
+    enc = "org%2Fsub%2Frepo"
+    calls: list[tuple[str, ...]] = []
+    router = _api_router(
+        {
+            f"projects/{enc}/repository/files/features%2Farchive%2FPLAN.md/raw?ref={missing_head}": old_plan,
+            f"projects/{enc}/repository/files/PLAN.md/raw?ref={missing_head}": rewritten,
+        },
+        calls,
+    )
+    monkeypatch.setattr(forge, "glab", router)
+    policy = shipping.load_policy(repo, required=True)
+    assert policy is not None
+    with pytest.raises(shipping.ShippingError) as refused:
+        gitlab_ship._verify_gitlab_files(
+            repo,
+            pull,
+            policy,
+            None,
+            "delivered",
+            "git.corp.example",
+            "org/sub/repo",
+            19,
+            [
+                {"filename": archive, "status": "added"},
+                {"filename": "PLAN.md", "status": "modified"},
+            ],
+            base_sha,
+        )
+    assert "--plan is missing" in str(refused.value)
+    assert "pass --plan PLAN.md" in str(refused.value)
+    assert archive not in str(refused.value)
+    assert len(calls) == 2

@@ -7,6 +7,40 @@ SHOWN_LINES = 40
 CONFLICT_HEADING = "has local edits on the same lines as this update."
 
 
+def differs(root: Path, name: str) -> ValueError:
+    """The refusal of an update over an installed file the project changed: the base it was built from, the last project commit that changed the file and the step that restores it."""
+    from debt_change import marked_branch
+    from gate_config import SOURCE_FILE
+    from update_pr import generated_commits
+    from update_runner import REPAIR_SUBJECT
+
+    try:
+        base = marked_branch(root)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        base = "the base branch"
+    text = f"{name} already differs; ask before replacing it. The update is built from {base}"
+    listing = ["log", "--full-diff", "--no-renames", "--name-only"]
+    done = subprocess.run(
+        ["git", *listing, "--format=%x01%h%x1f%s", "HEAD", "--", name],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commits = generated_commits(done.stdout.splitlines())
+    hard_eng = [
+        short
+        for short, subject, files in commits
+        if SOURCE_FILE in files or subject == REPAIR_SUBJECT
+    ]
+    if commits and commits[0][0] not in hard_eng:
+        step = f"git checkout {hard_eng[0]} -- {name}" if hard_eng else f"git rm {name}"
+        text += f"; its commit {commits[0][0]} changed it last. Restore the file through a PR on {base}: `{step}`"
+    return ValueError(
+        f"{text}. To change a Hard Eng file, report the fault to Hard Eng instead of editing the installed file."
+    )
+
+
 def conflict_blocks(merged: str) -> str:
     """The conflict blocks of a merge, local lines first, cut after a fixed number of lines."""
     shown: list[str] = []

@@ -72,11 +72,87 @@ int checkUrls(List<String> items, List<Row> rows, List<Group> groups, List<Span>
     }
   }
 
+  for (final group in groups) {
+    for (var link in group.links) {
+      final trimmed = link.trim();
+      count += Uri.parse(link).host.length;
+      count += Uri.parse(trimmed).host.length;
+      // ruleid: url-parse-in-loop-dart
+      count += Uri.parse(base).host.length;
+    }
+    for (String link in group.links) {
+      var full = base;
+      full = link.trim();
+      count += Uri.tryParse(link)?.host.length ?? 0;
+      count += Uri.parse(full).host.length;
+      // ruleid: url-parse-in-loop-dart
+      count += Uri.parse(base).host.length;
+    }
+  }
+
+  for (Group group in groups) {
+    for (String link in group.links) {
+      final trimmed = link.trim();
+      count += Uri.parse(link).host.length;
+      count += Uri.parse(trimmed).host.length;
+      // ruleid: url-parse-in-loop-dart
+      count += Uri.parse(base).host.length;
+    }
+  }
+
+  for (var group in groups) {
+    for (final String link in group.links) {
+      count += Uri.tryParse(link)?.host.length ?? 0;
+    }
+    for (String link in group.links) {
+      count += Uri.parse(link).host.length;
+      // ruleid: url-parse-in-loop-dart
+      count += Uri.parse(base).host.length;
+    }
+  }
+
   for (final span in spans) {
     count += Uri.parse(base, span.start, span.end).host.length;
     count += Uri.tryParse(base, span.start, span.end)?.host.length ?? 0;
     // ruleid: url-parse-in-loop-dart
     count += Uri.parse(base, 0, 10).host.length;
+  }
+
+  for (var item in items) {
+    count += Uri.parse(item).host.length;
+  }
+
+  for (String item in items) {
+    count += Uri.tryParse(item)?.host.length ?? 0;
+    // ruleid: url-parse-in-loop-dart
+    count += Uri.parse(base).host.length;
+  }
+
+  for (final String item in items) {
+    count += Uri.parse(item).host.length;
+  }
+
+  for (final group in groups) {
+    for (final link in group.links) {
+      // ruleid: url-parse-in-loop-dart
+      count += Uri.parse(group.home).host.length;
+    }
+  }
+
+  for (var i = 0; i < groups.length; i++) {
+    for (final link in groups[i].links) {
+      final trimmed = link.trim();
+      count += Uri.parse(link).host.length;
+      count += Uri.parse(trimmed).host.length;
+      // ruleid: url-parse-in-loop-dart
+      count += Uri.parse(base).host.length;
+    }
+  }
+
+  for (int i = 0; i < groups.length; i++) {
+    for (String link in groups[i].links) {
+      count += Uri.tryParse(link)?.host.length ?? 0;
+    }
   }
 
   return count;

@@ -1,6 +1,7 @@
 """Open a small page in the real browser, run `browser measure` on it and give back the record."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -24,10 +25,18 @@ def measure_html(
     width: int = 1280,
     design: str | None = SCALE,
     name: str = "t",
+    steps: Sequence[Sequence[str]] = (),
 ) -> dict[str, object]:
     page = f"<!doctype html><html lang=en><title>T</title><style>{BASE}{css}</style><body><main>{body}</main></body>"
     return measure_page_text(
-        tmp_path, site, browser, page, width=width, design=design, name=name
+        tmp_path,
+        site,
+        browser,
+        page,
+        width=width,
+        design=design,
+        name=name,
+        steps=steps,
     )
 
 
@@ -41,6 +50,7 @@ def measure_page_text(
     design: str | None = SCALE,
     name: str = "t",
     at: str = "",
+    steps: Sequence[Sequence[str]] = (),
 ) -> dict[str, object]:
     (tmp_path / "pages" / f"{name}.html").write_text(page)
     if design is not None:
@@ -49,6 +59,8 @@ def measure_page_text(
     plain_step(tmp_path, tab, "set", "viewport", str(width), "900")
     plain_step(tmp_path, tab, "open", f"{site}{at or f'/{name}.html'}")
     try:
+        for step in steps:
+            plain_step(tmp_path, tab, *step)
         assert (
             browser.browser_command(
                 tmp_path, ["measure", "--session", tab, "--name", name]

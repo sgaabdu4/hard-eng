@@ -1,69 +1,22 @@
 """Keep distributed skills loadable: readable frontmatter, whole bodies, resolvable links."""
 
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
+import doc_checks
 import pytest
-import yaml
-from conftest import SOURCE, init, skill_folders
-from rule_files import REFERENCE_BYTES, SKILL_BYTES
+from conftest import SOURCE, commit, init, skill_folders
+from doc_checks import skill_lines
+from rule_files import REFERENCE_BYTES, SKILL_BYTES, skill_size
 from test_setup import repository
-
-FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})\s*([\w-]*)")
-LINK = re.compile(r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
-INLINE_CODE = re.compile(r"`[^`]*`")
-HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
-CLICK = re.compile(r'^\s*click\s+\S+\s+(?:href\s+)?"([^"]+)"')
-# A node label that is only a path, such as P[../he-plan/SKILL.md], routes like a click.
-LABEL = re.compile(r"[\[({]([^\s\[\](){}\"]*(?:/|\.md)[^\s\[\](){}\"]*)[\])}]")
-EXTERNAL = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
-
-
-def lines(text: str) -> Iterator[tuple[int, str, str | None]]:
-    """Yield each line with its fence language, or None outside a fence."""
-    fence: str | None = None
-    for number, line in enumerate(text.splitlines(), 1):
-        match = FENCE.match(line)
-        if match:
-            fence = (match.group(1) or "text") if fence is None else None
-        else:
-            yield number, line, fence
-
-
-def targets(text: str) -> Iterator[tuple[int, str]]:
-    """Real routes: prose links and Mermaid routes; other fences are examples."""
-    for number, line, fence in lines(text):
-        found: list[str] = []
-        if fence == "mermaid":
-            click = CLICK.match(line)
-            found = [click.group(1)] if click else LABEL.findall(line)
-        elif fence is None:
-            found = LINK.findall(INLINE_CODE.sub("", line))
-        for target in found:
-            if not EXTERNAL.match(target):
-                yield number, target
-
-
-def anchors(text: str) -> set[str]:
-    """GitHub heading slugs, including the -N suffix of repeated headings."""
-    slugs: set[str] = set()
-    seen: dict[str, int] = {}
-    for _, line, fence in lines(text):
-        heading = HEADING.match(line) if fence is None else None
-        if heading:
-            words = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading.group(1).lower())
-            slug = re.sub(r"[^\w\- ]", "", words).replace(" ", "-")
-            count = seen.get(slug, 0)
-            seen[slug] = count + 1
-            slugs.add(f"{slug}-{count}" if count else slug)
-    return slugs
+from whole_project import validate_whole_project
 
 
 def skill_paths(root: Path) -> set[str]:
@@ -88,93 +41,32 @@ def skill_documents(root: Path) -> list[Path]:
 
 
 def link_failures(root: Path) -> list[str]:
+    """Hard Eng's own skills, linked submodule skills too, resolved against the case-exact installed paths."""
     failures = [
         f"{skill.name}: SKILL.md is missing; is its submodule initialized?"
         for skill in skill_folders(root)
         if not (skill / "SKILL.md").is_file()
     ]
     paths = skill_paths(root)
-    for source in sorted(name for name in paths if name.endswith(".md")):
-        text = (root / source).read_text()
-        for number, target in targets(text):
-            location, _, fragment = target.partition("#")
-            # Resolve lexically so ../ from a symlinked skill stays under .agents/skills.
-            resolved = os.path.normpath(Path(source).parent / location)
-            where = f"{source}:{number} {target}"
-            if location and resolved not in paths:
-                failures.append(f"{where}: missing file")
-            elif fragment and (not location or resolved.endswith(".md")):
-                page = text if not location else (root / resolved).read_text()
-                if fragment not in anchors(page):
-                    failures.append(f"{where}: missing section")
-    return failures
+    documents = sorted(name for name in paths if name.endswith(".md"))
+    return failures + doc_checks.link_failures(root, documents, paths.__contains__)
 
 
 def frontmatter_failures(root: Path) -> list[str]:
-    """Hosts silently drop metadata they cannot read, so the skill stops triggering."""
-    failures: list[str] = []
-    for skill in skill_folders(root):
-        path = skill / "SKILL.md"
-        if not path.is_file():
-            continue
-        text = path.read_text()
-        head, marker, _ = text.removeprefix("---\n").partition("\n---\n")
-        if not text.startswith("---\n") or not marker:
-            failures.append(f"{skill.name}: frontmatter must open on line 1 and close")
-            continue
-        try:
-            loaded = yaml.safe_load(head)
-        except yaml.YAMLError as error:
-            failures.append(f"{skill.name}: invalid YAML: {str(error).splitlines()[0]}")
-            continue
-        fields: dict[object, object] = loaded if isinstance(loaded, dict) else {}
-        if fields.get("name") != skill.name:
-            failures.append(f"{skill.name}: name must match its directory")
-        description = fields.get("description")
-        if not isinstance(description, str) or not 0 < len(description.strip()) <= 1024:
-            failures.append(f"{skill.name}: description must be 1-1024 characters")
-        raw = next(
-            (
-                line[12:].strip()
-                for line in head.splitlines()
-                if line.startswith("description:")
-            ),
-            "",
-        )
-        if raw[:1] not in "\"'|>" and " #" in raw:
-            failures.append(
-                f"{skill.name}: description must be quoted: ' #' starts a YAML comment"
-            )
-        codex = skill / "agents/openai.yaml"
-        policy = (
-            (yaml.safe_load(codex.read_text()) or {}).get("policy", {})
-            if codex.is_file()
-            else {}
-        )
-        if "allow_implicit_invocation" in policy and policy[
-            "allow_implicit_invocation"
-        ] is bool(fields.get("disable-model-invocation")):
-            failures.append(
-                f"{skill.name}: disable-model-invocation and Codex allow_implicit_invocation disagree"
-            )
-    return failures
+    return doc_checks.frontmatter_failures(root, skill_folders(root))
 
 
 def size_failures(root: Path) -> list[str]:
     """Symlinked skills come from submodules that own their own size."""
-    failures: list[str] = []
-    for skill in skill_folders(root):
-        if skill.is_symlink():
-            continue
-        for document in sorted(skill.rglob("*.md")):
-            name = document.relative_to(skill).as_posix()
-            limit = SKILL_BYTES if name == "SKILL.md" else REFERENCE_BYTES
-            size = document.stat().st_size
-            if size > limit:
-                failures.append(
-                    f"{skill.name}: {name} has {size} bytes; Codex may cut it at {limit}"
-                )
-    return failures
+    return [
+        failure
+        for skill in skill_folders(root)
+        if not skill.is_symlink()
+        for document in sorted(skill.rglob("*.md"))
+        for failure in skill_size(
+            root, document.relative_to(root).as_posix(), document.stat().st_size
+        )
+    ]
 
 
 SCRIPT_CALL = re.compile(r"\b(?:bun|node|python3|bash|sh)\s+(?:\./)?scripts/[\w./-]*")
@@ -185,7 +77,7 @@ def script_call_failures(root: Path) -> list[str]:
     return [
         f"{source}:{number} {call.group()}: name the script by its path from the skill"
         for source in sorted(n for n in skill_paths(root) if n.endswith(".md"))
-        for number, line, _ in lines((root / source).read_text())
+        for number, line, _ in skill_lines((root / source).read_text())
         for call in SCRIPT_CALL.finditer(line)
     ]
 
@@ -390,15 +282,15 @@ def test_unreadable_frontmatter_fails_and_valid_equivalent_passes(
         )
 
     assert frontmatter_failures(tmp_path) == [
-        "hashed: description must be quoted: ' #' starts a YAML comment",
-        "implicit: disable-model-invocation and Codex allow_implicit_invocation disagree",
-        "late: frontmatter must open on line 1 and close",
-        "long: description must be 1-1024 characters",
-        "manual: disable-model-invocation and Codex allow_implicit_invocation disagree",
-        "renamed: name must match its directory",
-        "silent: description must be 1-1024 characters",
-        "unclosed: frontmatter must open on line 1 and close",
-        "unquoted: invalid YAML: mapping values are not allowed here",
+        ".agents/skills/hashed: description must be quoted: ' #' starts a YAML comment",
+        ".agents/skills/implicit: disable-model-invocation and Codex allow_implicit_invocation disagree",
+        ".agents/skills/late: frontmatter must open on line 1 and close",
+        ".agents/skills/long: description must be 1-1024 characters",
+        ".agents/skills/manual: disable-model-invocation and Codex allow_implicit_invocation disagree",
+        ".agents/skills/renamed: name must match its directory",
+        ".agents/skills/silent: description must be 1-1024 characters",
+        ".agents/skills/unclosed: frontmatter must open on line 1 and close",
+        ".agents/skills/unquoted: invalid YAML: mapping values are not allowed here",
     ]
 
 
@@ -414,7 +306,10 @@ def test_an_oversized_skill_fails_unless_a_submodule_owns_it(tmp_path: Path) -> 
     (skills / "linked").symlink_to(tmp_path / "submodule/linked")
 
     assert size_failures(tmp_path) == [
-        f"over: SKILL.md has {SKILL_BYTES + 1} bytes; Codex may cut it at {SKILL_BYTES}"
+        (
+            f".agents/skills/over/SKILL.md has {SKILL_BYTES + 1} bytes; "
+            f"Codex may cut it at {SKILL_BYTES}"
+        )
     ]
 
 
@@ -432,7 +327,95 @@ def test_an_oversized_reference_fails_unless_a_submodule_owns_it(
 
     assert size_failures(tmp_path) == [
         (
-            f"local: references/over.md has {REFERENCE_BYTES + 1} bytes; "
+            f".agents/skills/local/references/over.md has {REFERENCE_BYTES + 1} bytes; "
             f"Codex may cut it at {REFERENCE_BYTES}"
         )
     ]
+
+
+FRONT = "---\nname: {}\ndescription: A skill.\n---\n"
+
+
+def project_skill(root: Path, folder: str, name: str, text: str) -> None:
+    (root / folder / name).mkdir(parents=True)
+    (root / folder / name / "SKILL.md").write_text(text)
+
+
+def full_check_refusal(root: Path) -> str:
+    with pytest.raises(ValueError) as refused:
+        validate_whole_project(root)
+    return str(refused.value)
+
+
+def guided_project(tmp_path: Path) -> Path:
+    root = tmp_path / "project"
+    init(root)
+    (root / ".hooks").mkdir()
+    (root / ".hooks/hard-eng-source.json").write_text('{"revision": "a", "skills": []}')
+    (root / "docs").mkdir()
+    (root / "docs/guide.md").write_text("# Guide\n")
+    return root
+
+
+def test_a_project_skill_with_a_dead_link_or_bad_frontmatter_fails_the_full_check(
+    tmp_path: Path,
+) -> None:
+    root = guided_project(tmp_path)
+    mine = (
+        FRONT.format("mine") + "\n[guide](../../../docs/guide.md) [gone](missing.md)\n"
+        "[hidden](references/hidden.md#hidden)\n"
+    )
+    project_skill(root, ".agents/skills", "mine", mine)
+    (root / ".agents/skills/mine/references").mkdir()
+    (root / ".agents/skills/mine/references/hidden.md").write_text(
+        "<!--\n# Hidden\n-->\n"
+    )
+    project_skill(root, ".claude/skills", "notes", FRONT.format("other"))
+    project_skill(root, ".codex/skills", "bad", "No frontmatter.\n")
+    message = full_check_refusal(root)
+    assert ".agents/skills/mine/SKILL.md:6 missing.md: missing file" in message
+    assert "guide.md" not in message
+    assert "references/hidden.md#hidden: missing section" in message
+    assert ".claude/skills/notes: name must match its directory" in message
+    assert ".codex/skills/bad: frontmatter must open on line 1 and close" in message
+
+
+def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / ".hooks").mkdir()
+    (root / ".hooks/hard-eng-source.json").write_text(
+        json.dumps({"revision": "a" * 40, "skills": ["he"]})
+    )
+    project_skill(root, ".agents/skills", "he", "No frontmatter.\n[gone](lost.md)\n")
+    (root / ".claude/skills").mkdir(parents=True)
+    (root / ".claude/skills/he").symlink_to("../../.agents/skills/he")
+    project_skill(root, ".agents/skills", "mine", FRONT.format("mine") + "[x](y.md)\n")
+    message = full_check_refusal(root)
+    assert ".agents/skills/mine/SKILL.md:5 y.md: missing file" in message
+    assert "lost.md" not in message
+    assert "skills/he" not in message
+    (root / ".hooks/hard-eng-source.json").unlink()
+    validate_whole_project(root)
+
+
+def test_a_project_skill_fails_only_for_what_a_host_cannot_load(tmp_path: Path) -> None:
+    root = guided_project(tmp_path)
+    head = FRONT.format("mine").replace("A skill.", "Make fixtures. # keep it short")
+    links = (
+        "[g](/docs/guide.md) [s](references/Setup%20Guide.md#setup)\n"
+        "<!-- [old](retired.md) -->\n"
+    )
+    chart = "```mermaid\nflowchart LR\n  A[build/report.json] --> B\n```\n"
+    project_skill(root, ".agents/skills", "mine", f"{head}\n{links}\n{chart}")
+    skill = root / ".agents/skills/mine"
+    (skill / "references").mkdir()
+    (skill / "references/Setup Guide.md").write_text("Setup\n-----\n\nSteps.\n")
+    (root / ".agents/skills/templates").mkdir()
+    (root / ".agents/skills/templates/example.md").write_text("[x](missing.md)\n")
+    (skill / "references/old.md").write_text("# Old\n")
+    (skill / "agents").mkdir()
+    (skill / "agents/openai.yaml").write_text("policy: [\n")
+    commit(root, "Add a project skill")
+    (skill / "references/old.md").unlink()
+    validate_whole_project(root)

@@ -210,3 +210,33 @@ def test_bold_diagram_labels_are_no_ui_evidence_labels(
     body = f"{note}\n{before}\n\n{_DIAGRAM}\n{after}\n\n{_DIAGRAM}"
     message = None if passes else "no Before/After attachments"
     _ready_outcome(fixture, _ui_fake(fixture, body=body), monkeypatch, message)
+
+
+ASSET = "https://github.com/user-attachments/assets/"
+
+
+def test_an_evidence_picture_counts_in_no_pair_and_the_refusal_names_its_label() -> (
+    None
+):
+    from ship_evidence import attachment_urls
+
+    pair = f"Before: ![Before]({ASSET}a)\nAfter: ![After]({ASSET}b)\n"
+    extra = f"{pair}Evidence: ![Menu open]({ASSET}c)\n"
+    assert attachment_urls(extra, ["src/App.tsx"], ["src/**"]) == [
+        f"{ASSET}a",
+        f"{ASSET}b",
+    ]
+    with pytest.raises(ValueError, match="under an `Evidence:` line"):
+        attachment_urls(
+            f"{pair}After: ![Menu open]({ASSET}c)\n", ["src/App.tsx"], ["src/**"]
+        )
+
+
+def test_he_ship_checks_name_the_evidence_label() -> None:
+    from conftest import SOURCE
+
+    text = (SOURCE / ".agents/skills/he-ship/references/checks.md").read_text()
+    assert (
+        "`look` judges every `After:` image. Put an extra picture under `Evidence:`; the verifier does not count it in pairs or for `look`."
+        in text
+    )

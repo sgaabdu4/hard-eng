@@ -4,6 +4,8 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from ui_exempt import COMMENT
+
 BASE_ELEMENTS = ("button", "input", "select", "textarea", "dialog")
 _NAMES = "|".join(BASE_ELEMENTS)
 BASE_ELEMENT = re.compile(rf"<({_NAMES})\b|createElement\(\s*(['\"])({_NAMES})\2")
@@ -50,19 +52,102 @@ DART_PART = re.compile(
     r"^class\s+([A-Z]\w*)(?:<[^>]+>)?\s+extends\s+\w*Widget\b", re.MULTILINE
 )
 FILE_PARTS = (".vue", ".svelte", ".astro")
+NATIVE_PART_FILES = (".swift", ".kt")
+SWIFT_PART = re.compile(
+    r"^(?:@[\w.]+(?:\([^()]*\))?[ \t]+)*(?:(?:public|internal|package)[ \t]+)?"
+    r"struct[ \t]+([A-Z]\w*)(?:<[^{\n]*?>)?[ \t]*:(?:(?!\bwhere\b)[^{\n])*?\bView\b",
+    re.MULTILINE,
+)
+KOTLIN_PART = re.compile(
+    r"^(?P<notes>(?:@[\w.]+(?:\((?:[^()]|\([^()]*\))*\))?\s+)+)"
+    r"(?P<mods>(?:(?:public|internal|private|inline)[ \t]+)*)"
+    r"fun[ \t]+(?:<[^<>\n]*>[ \t]+)?(?:[A-Z][\w.]*(?:<[^<>\n]*>)?\.)?(?P<name>[A-Z]\w*)[ \t]*\(",
+    re.MULTILINE,
+)
+COMPONENT_NAME = re.compile(r"[A-Z][A-Za-z0-9]*")
+NO_COMPONENT_FILES = (".ts", ".mts", ".cts")
+COMPOSABLE = re.compile(r"@Composable\b")
+PREVIEW = re.compile(r"@Preview\w*")
+
+
+JSX_TAG = re.compile(r"<([A-Z]\w*)")
+CALL = re.compile(r"(?<![\w$.])([A-Z]\w*)(?:<[^<>()]*>)?(?:\.\w+)?\s*\(")
+NATIVE_CALL = re.compile(
+    r"(?<![\w$])(?<!struct\s)(?<!class\s)(?<!extension\s)(?<!enum\s)(?<!object\s)"
+    r"(?:\w+\.)*([A-Z]\w*)(?:<[^<>()]*>)?\s*[({]"
+)
+MULTILINE_STRING = re.compile(r"\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''")
+RENDERS = {"web": JSX_TAG, "Dart": CALL, "Swift": NATIVE_CALL, "Kotlin": NATIVE_CALL}
+
+
+def _declarations(name: str) -> re.Pattern[str] | None:
+    if name.endswith((".tsx", ".jsx")):
+        return COMPONENT_EXPORT
+    if name.endswith((".js", ".ts")):
+        return SCRIPT_EXPORT
+    if name.endswith(".dart"):
+        return DART_PART
+    if name.endswith(".swift"):
+        return SWIFT_PART
+    if name.endswith(".kt"):
+        return KOTLIN_PART
+    return None
+
+
+def _code(text: str) -> str:
+    return COMMENT.sub(
+        lambda hit: '""' if hit["string"] else "", MULTILINE_STRING.sub('""', text)
+    )
+
+
+def _declared(name: str, code: str) -> list[tuple[str, int]]:
+    pattern = _declarations(name)
+    if pattern is None:
+        return []
+    if pattern is KOTLIN_PART:
+        return [
+            (hit["name"], hit.start())
+            for hit in pattern.finditer(code)
+            if COMPOSABLE.search(hit["notes"])
+            and not PREVIEW.search(hit["notes"])
+            and "private" not in hit["mods"]
+        ]
+    return [(hit[1], hit.start()) for hit in pattern.finditer(code)]
 
 
 def library_parts(name: str, text: str) -> list[str]:
-    stem = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    if ".stories." in name:
+        return []
     if name.endswith(FILE_PARTS):
-        return [stem]
-    if name.endswith((".tsx", ".jsx")):
-        return COMPONENT_EXPORT.findall(text)
-    if name.endswith((".js", ".ts")):
-        return SCRIPT_EXPORT.findall(text)
-    if name.endswith(".dart"):
-        return DART_PART.findall(text)
-    return []
+        return [name.rsplit("/", 1)[-1].rsplit(".", 1)[0]]
+    code = _code(text) if name.endswith(NATIVE_PART_FILES) else text
+    return [part for part, _ in _declared(name, code)]
+
+
+LANGUAGES = {".dart": "Dart", ".swift": "Swift", ".kt": "Kotlin"}
+
+
+def parts_by_language(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
+    found: dict[str, dict[str, list[str]]] = {}
+    for name, text in sorted(files.items()):
+        language = LANGUAGES.get(name[name.rfind(".") :], "web")
+        for part in dict.fromkeys(library_parts(name, text)):
+            found.setdefault(language, {}).setdefault(part, []).append(name)
+    return found
+
+
+def part_findings(files: dict[str, str]) -> list[str]:
+    by_language = parts_by_language(files)
+    found = [
+        f"UI library: {len(named)} library files hold a part named {part} ({', '.join(named)}). Merge them into one part or rename one"
+        for language in sorted(by_language)
+        for part, names in sorted(by_language[language].items())
+        if COMPONENT_NAME.fullmatch(part)
+        and len(named := [n for n in names if not n.endswith(NO_COMPONENT_FILES)]) > 1
+    ]
+    for language, parts in sorted(by_language.items()):
+        found += _role_findings(language, parts, files)
+    return found
 
 
 def _layout_role_of(part: str) -> str | None:
@@ -74,48 +159,111 @@ def _layout_role_of(part: str) -> str | None:
     return best[1] if best else None
 
 
-def role_findings(parts: list[str]) -> list[str]:
-    found = []
-    for role, words in CONTROL_ROLES.items():
-        holders = sorted(
-            {part for part in parts if any(word in part for word in words)}
-        )
-        if len(holders) > 1:
-            found.append(
-                f"{role}: {len(holders)} library parts ({', '.join(holders)}). Keep one part for this control"
-            )
-    by_layout: dict[str, set[str]] = {}
+def _role_holders(parts: dict[str, list[str]]) -> list[tuple[str, str, list[str]]]:
+    by_layout: dict[str, list[str]] = {}
     for part in parts:
         if role := _layout_role_of(part):
-            by_layout.setdefault(role, set()).add(part)
-    for role in LAYOUT_ROLES:
-        holders = sorted(by_layout.get(role, ()))
-        if len(holders) > 1:
+            by_layout.setdefault(role, []).append(part)
+    return [
+        (role, "control", sorted(p for p in parts if any(w in p for w in words)))
+        for role, words in CONTROL_ROLES.items()
+    ] + [
+        (role, "layout role", sorted(by_layout.get(role, []))) for role in LAYOUT_ROLES
+    ]
+
+
+def _file_renders(name: str, text: str, render: re.Pattern[str]) -> dict[str, set[str]]:
+    code = _code(text)
+    hits = _declared(name, code)
+    if len(hits) < 2:
+        names = set(render.findall(code))
+        return {part: names for part in library_parts(name, text)}
+    cuts = [0, *(start for _, start in hits[1:]), len(code)]
+    found: dict[str, set[str]] = {}
+    for index, (part, _) in enumerate(hits):
+        found.setdefault(part, set()).update(
+            render.findall(code, cuts[index], cuts[index + 1])
+        )
+    return found
+
+
+def _role_findings(
+    language: str, parts: dict[str, list[str]], files: dict[str, str]
+) -> list[str]:
+    render = RENDERS[language]
+    file_renders: dict[str, dict[str, set[str]]] = {}
+
+    def builds_on(part: str, holders: set[str]) -> bool:
+        for name in parts[part]:
+            if name not in file_renders:
+                file_renders[name] = _file_renders(name, files[name], render)
+            if (file_renders[name].get(part, set()) & holders) - {part}:
+                return True
+        return False
+
+    found = []
+    for role, kind, holders in _role_holders(parts):
+        if len(holders) < 2:
+            continue
+        holder_set = set(holders)
+        kept = [part for part in holders if not builds_on(part, holder_set)]
+        if len(kept) > 1:
             found.append(
-                f"{role}: {len(holders)} library parts ({', '.join(holders)}). Keep one part for this layout role"
+                f"{role}: {len(kept)} {language} library parts ({', '.join(kept)}). Keep one part for this {kind}"
             )
     return found
 
 
 INDEX_NAME = "UI-LIBRARY.md"
-INDEX_HEAD = "# UI library\n\nOne section for each library entry of `ui_library`, grouped by atomic layer (`atom`, `molecule`, `organism`, `template`); one row for each part. Written by `python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by hand.\n"
-INDEX_ROW = re.compile(r"^- `([^`]+)` — ?(.*)$")
+INDEX_HEAD = (
+    "# UI library\n\n"
+    "One section for each library entry of `ui_library`, grouped by atomic layer\n"
+    "(`atom`, `molecule`, `organism`, `template`); one row for each part. Written by\n"
+    "`python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by\n"
+    "hand.\n"
+)
+INDEX_ROW = re.compile(r"^- `([^`]+)`(?: in `([^`]+)`)? — ?(.*)$")
 INDEX_SECTION = re.compile(r"^## (.+)$")
 INDEX_LAYER = re.compile(r"^### (atom|molecule|organism|template)$")
 VARIANTS_TAG = re.compile(r"\s*\(variants: [^)]*\)$")
 
 
+def library_entry(name: str, library: list[str]) -> str | None:
+    return next((entry for entry in library if fnmatchcase(name, entry)), None)
+
+
+def _entry_files(texts: dict[str, str], library: list[str]) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {entry: [] for entry in library}
+    for name in sorted(texts):
+        if (entry := library_entry(name, library)) is not None:
+            found[entry].append(name)
+    return found
+
+
+def _row_key(part: str, name: str | None) -> str:
+    return f"{part} in {name}" if name else part
+
+
+def row_value(rows: dict[str, str], part: str, name: str) -> str:
+    return rows.get(_row_key(part, name)) or rows.get(part) or ""
+
+
+def _entry_rows(texts: dict[str, str], names: list[str]) -> dict[str, tuple[str, str]]:
+    holders: dict[str, list[str]] = {}
+    for name in names:
+        for part in dict.fromkeys(library_parts(name, texts[name])):
+            holders.setdefault(part, []).append(name)
+    return {
+        _row_key(part, name if len(files) > 1 else None): (part, name)
+        for part, files in holders.items()
+        for name in files
+    }
+
+
 def expected_index(texts: dict[str, str], library: list[str]) -> dict[str, list[str]]:
     return {
-        entry: sorted(
-            {
-                part
-                for name, text in texts.items()
-                if fnmatchcase(name, entry)
-                for part in library_parts(name, text)
-            }
-        )
-        for entry in library
+        entry: sorted(_entry_rows(texts, names))
+        for entry, names in _entry_files(texts, library).items()
     }
 
 
@@ -127,64 +275,59 @@ def read_index(text: str) -> dict[str, dict[str, str]]:
             section = heading[1].strip("`")
             found[section] = {}
         elif (row := INDEX_ROW.match(line)) and section:
-            found[section][row[1]] = VARIANTS_TAG.sub("", row[2].strip()).strip()
+            use = VARIANTS_TAG.sub("", row[3].strip()).strip()
+            found[section][_row_key(row[1], row[2])] = use
     return found
 
 
-def read_index_layers(text: str) -> dict[str, str]:
-    layers: dict[str, str] = {}
-    layer = ""
+def read_index_layers(text: str) -> dict[str, dict[str, str]]:
+    layers: dict[str, dict[str, str]] = {}
+    section = layer = ""
     for line in text.splitlines():
-        if INDEX_SECTION.match(line):
-            layer = ""
+        if section_heading := INDEX_SECTION.match(line):
+            section, layer = section_heading[1].strip("`"), ""
+            layers[section] = {}
         elif heading := INDEX_LAYER.match(line):
             layer = heading[1]
-        elif (row := INDEX_ROW.match(line)) and layer:
-            layers[row[1]] = layer
+        elif (row := INDEX_ROW.match(line)) and layer and section:
+            layers[section][_row_key(row[1], row[2])] = layer
     return layers
-
-
-def _part_meta(
-    texts: dict[str, str], entry: str, old_layers: dict[str, str]
-) -> dict[str, tuple[str, list[str]]]:
-    from ui_atomic import part_layer, part_variants
-
-    meta: dict[str, tuple[str, list[str]]] = {}
-    for name, text in sorted(texts.items()):
-        if not fnmatchcase(name, entry):
-            continue
-        variants = part_variants(text)
-        for part in library_parts(name, text):
-            if part not in meta:
-                layer = old_layers.get(part) or part_layer(name, part, text)
-                meta[part] = (layer, variants)
-    return meta
 
 
 def index_text(
     texts: dict[str, str],
     library: list[str],
     old: dict[str, dict[str, str]],
-    old_layers: dict[str, str] | None = None,
+    old_layers: dict[str, dict[str, str]] | None = None,
 ) -> str:
-    from ui_atomic import LAYERS
+    from ui_atomic import LAYERS, part_layer, part_variants
 
     blocks = [INDEX_HEAD]
     prior_layers = old_layers or {}
-    for entry, parts in expected_index(texts, library).items():
-        meta = _part_meta(texts, entry, prior_layers)
+    variants: dict[str, list[str]] = {}
+    for entry, names in _entry_files(texts, library).items():
         grouped: dict[str, list[str]] = {layer: [] for layer in LAYERS}
-        for part in parts:
-            layer, variants = meta.get(part, ("atom", []))
-            use = old.get(entry, {}).get(part, "")
-            suffix = f" (variants: {', '.join(variants)})" if variants else ""
-            grouped[layer].append(f"- `{part}` — {use}{suffix}\n")
+        for key, (part, name) in sorted(_entry_rows(texts, names).items()):
+            text = texts[name]
+            layer = row_value(prior_layers.get(entry, {}), part, name) or part_layer(
+                name, part, text
+            )
+            if name not in variants:
+                variants[name] = part_variants(text)
+            use = row_value(old.get(entry, {}), part, name)
+            place = f" in `{name}`" if key != part else ""
+            suffix = (
+                f" (variants: {', '.join(variants[name])})" if variants[name] else ""
+            )
+            grouped[layer].append(f"- `{part}`{place} — {use}{suffix}\n")
         sections = [
-            f"### {layer}\n{''.join(grouped[layer])}"
+            f"### {layer}\n\n{''.join(grouped[layer])}"
             for layer in LAYERS
             if grouped[layer]
         ]
-        blocks.append(f"## `{entry}`\n\n" + "\n".join(sections))
+        blocks.append(
+            f"## `{entry}`\n" + "".join(f"\n{section}" for section in sections)
+        )
     return "\n".join(blocks)
 
 

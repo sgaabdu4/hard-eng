@@ -10,15 +10,16 @@ from pathlib import Path
 
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
-from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
+from shipping import ShippingError, _api_items, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
 from update_runner import (
     REPAIR_SUBJECT,
     UPDATE_BRANCH,
     UPDATE_COMMAND,
     UPDATE_REF,
-    branch_current,
+    UPDATE_SUBJECT,
     candidate_worktree,
+    current_commits,
     fetch_base,
     installed_revision,
     landed,
@@ -76,7 +77,7 @@ def open_pull(root: Path) -> dict[str, JsonValue] | None:
             "--state",
             "open",
             "--json",
-            "url,title,statusCheckRollup,headRefOid,isCrossRepository,mergeStateStatus",
+            "url,title,statusCheckRollup,headRefOid,isCrossRepository,mergeStateStatus,baseRefName",
         )
     )
     if not isinstance(rows, list):
@@ -105,13 +106,58 @@ def judged_runs(entries: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue
     ]
 
 
-def check_state(pull: dict[str, JsonValue], required: list[str] | None = None) -> str:
+def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     rollup = pull.get("statusCheckRollup")
-    entries: list[dict[str, JsonValue]] = []
-    for item in rollup if isinstance(rollup, list) else []:
-        if isinstance(item, dict):
-            entries.append(item)
-    entries = judged_runs(entries)
+    entries = (
+        [item for item in rollup if isinstance(item, dict)]
+        if isinstance(rollup, list)
+        else []
+    )
+    return judged_runs(entries)
+
+
+def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
+    """The update PR and its base when the update PR and the task PR at `task` both target the update base, it skips no required check, and every check it fails also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
+    from forge import detect_forge
+
+    if detect_forge(root) == "gitlab":
+        return None
+    try:
+        pull, base = open_pull(root), update_base(root)
+        if pull is None or pull.get("baseRefName") != base:
+            return None
+        policy = load_policy(root, required=False)
+        required = set(policy["checks"]) if policy else set()
+        failed = set()
+        for entry in rollup_entries(pull):
+            name, outcome = (
+                entry.get("name") or entry.get("context"),
+                entry.get("conclusion") or entry.get("state"),
+            )
+            if outcome in SKIPPED and name in required:
+                return None
+            if outcome in FAILED:
+                failed.add(name)
+        if not failed or None in failed:
+            return None
+        viewed = json.loads(gh(root, "pr", "view", task, "--json", "baseRefName"))
+        if not isinstance(viewed, dict) or viewed.get("baseRefName") != base:
+            return None
+        runs = f"repos/{{owner}}/{{repo}}/commits/{fetch_base(root, base)}/check-runs"
+        listed = _api_items(root, f"{runs}?per_page=100", "check_runs", "base checks")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    on_base = {
+        run.get("name")
+        for run in listed
+        if str(run.get("conclusion")).upper() in FAILED
+    }
+    url = pull.get("url")
+    return (url, base) if isinstance(url, str) and failed <= on_base else None
+
+
+def check_state(pull: dict[str, JsonValue], required: list[str] | None = None) -> str:
+    entries = rollup_entries(pull)
     if any((e.get("conclusion") or e.get("state")) in FAILED for e in entries):
         return "failing"
     named = entries
@@ -148,8 +194,8 @@ def branch_worktree(root: Path) -> Path | None:
     return None
 
 
-def unfinished_update(root: Path, tip: str) -> bool:
-    """Uncommitted edits in the update branch's worktree, or fixes beyond the update commit, are someone's work."""
+def unfinished_update(root: Path, tip: str, own_only: bool = False) -> bool:
+    """Uncommitted edits in the update branch's worktree, or fixes beyond the update commit, are someone's work; with `own_only`, only a commit that the update did not write and no other branch holds is."""
     worktree = branch_worktree(root)
     if (
         worktree is not None
@@ -159,7 +205,27 @@ def unfinished_update(root: Path, tip: str) -> bool:
         )
     ):
         return True
-    span = f"{tip}...refs/heads/{UPDATE_BRANCH}"
+    branch = f"refs/heads/{UPDATE_BRANCH}"
+    span = f"{tip}...{branch}"
+    if own_only:
+        listing = git_lines(
+            root,
+            "log",
+            "--right-only",
+            "--cherry-pick",
+            "--format=%x01%h%x1f%s",
+            "--name-only",
+            span,
+            "--not",
+            f"--exclude={UPDATE_BRANCH}",
+            "--branches",
+            f"--exclude=origin/{UPDATE_BRANCH}",
+            "--remotes",
+        )
+        commits = generated_commits(listing or [])
+        if all(generated(subject, files) for _, subject, files in commits):
+            return False
+        return not landed(root, tip, branch)
     ahead = subprocess.run(
         ["git", "rev-list", "--count", "--right-only", "--cherry-pick", span],
         cwd=root,
@@ -169,7 +235,7 @@ def unfinished_update(root: Path, tip: str) -> bool:
     )
     if ahead.returncode != 0 or int(ahead.stdout) <= 1:
         return False
-    return not landed(root, tip, f"refs/heads/{UPDATE_BRANCH}")
+    return not landed(root, tip, branch)
 
 
 def merged_update(root: Path, tip: str) -> bool:
@@ -364,6 +430,35 @@ def refusal(commits: list[tuple[str, str]]) -> str:
     )
 
 
+def revision_follows(revision: str, reference: str) -> bool:
+    """Whether upstream's history puts revision after reference."""
+    import tempfile
+
+    from update import REPOSITORY
+
+    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--bare",
+                "--filter=blob:none",
+                REPOSITORY,
+                temporary,
+            ],
+            check=True,
+            timeout=120,
+        )
+        ordered = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", reference, revision],
+            cwd=temporary,
+            check=False,
+            timeout=30,
+        )
+    return revision != reference and ordered.returncode == 0
+
+
 def generated(subject: str, files: list[str]) -> bool:
     """A commit that the update writes: the one that moves the release marker, or the repair."""
     return SOURCE_FILE in files or subject == REPAIR_SUBJECT
@@ -385,6 +480,23 @@ def branch_commits(
         f"{tip}...{branch}",
     )
     return generated_commits(listing or [])
+
+
+def project_setup_edit(root: Path, base: str, names: set[str]) -> bool:
+    """Whether a commit since base that no update wrote changes a file that setup writes and the release does not install, so the change mixes project work with the update; no scan runs when a file setup never writes already makes it mixed, which the update proof finds by path."""
+    from local_edits import setup_may_write
+    from update import maybe_installed
+
+    rest = {name for name in names if not maybe_installed(name)}
+    if not rest or not all(map(setup_may_write, rest)):
+        return False
+    listing = ["log", "--format=%x01%H%x1f%s", "--name-only", f"{base}..HEAD"]
+    return any(
+        not subject.startswith(UPDATE_SUBJECT)
+        and subject != REPAIR_SUBJECT
+        and bool(rest & set(files))
+        for _, subject, files in generated_commits(git_lines(root, *listing) or [])
+    )
 
 
 def newest_generated(commits: list[tuple[str, str, list[str]]]) -> int:
@@ -553,8 +665,6 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     if strays:
         print(refusal(strays))
         return None
-    from update import revision_follows
-
     theirs = revision_at(root, remote)
     ours = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
     if theirs and ours and revision_follows(theirs, ours):
@@ -773,38 +883,36 @@ def publish(root: Path, merge: bool = True) -> int:
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
-    current = revision_at(root, tip)
-    revision = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
+    current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
+    listed: list[tuple[str, str, list[str]]] | None = None
     if (
         revision is None
         or (revision == current and merged_update(root, tip))
         or (
             revision != current
             and not unfinished_update(root, tip)
-            and not branch_current(root, tip)
+            and (listed := current_commits(root, tip)) is None
         )
     ):
         outcome = locked_update(root)
         print(outcome)
         if outcome.startswith("Hard Eng update failed"):
             return 1
-        revision = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
+        revision = revision_at(root, UPDATE_REF)
         if revision is not None and not (
-            unfinished_update(root, tip) or branch_current(root, tip)
+            unfinished_update(root, tip)
+            or (listed := current_commits(root, tip)) is not None
         ):
             revision = None
-    branch = f"refs/heads/{UPDATE_BRANCH}"
-    listed = branch_commits(root, tip, branch, "--cherry-mark")
+    if listed is None:
+        listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
     subjects = [subject for line, subject, _ in listed if not line.startswith("=")]
     # A merged repair is neither built on the current base nor still open.
     repair = (
         revision == current
         and REPAIR_SUBJECT in subjects
-        and not landed(root, tip, branch)
-        and (
-            git_lines(root, "merge-base", "--is-ancestor", tip, branch) is not None
-            or _has_open_update(root, base)
-        )
+        and not landed(root, tip, UPDATE_REF)
+        and (holds(root, tip, UPDATE_REF) or _has_open_update(root, base))
     )
     if revision is None or (revision == current and not repair):
         print(
@@ -819,14 +927,14 @@ def publish(root: Path, merge: bool = True) -> int:
         return 1
     if not (
         fetched
-        and [lease] == git_lines(root, "rev-parse", branch)
+        and [lease] == git_lines(root, "rev-parse", UPDATE_REF)
         and pushes_to_fetch_url(root)
     ):
-        expected = f"--force-with-lease=refs/heads/{UPDATE_BRANCH}:{lease}"
+        expected = f"--force-with-lease={UPDATE_REF}:{lease}"
         pushed_ok, stopped = push_lines(root, expected)
         if not pushed_ok:
             return failed_push(root, stopped)
-    title = REPAIR_TITLE if repair else f"Update Hard Eng to {revision[:12]}"
+    title = REPAIR_TITLE if repair else f"{UPDATE_SUBJECT}{revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
 
 

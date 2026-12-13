@@ -1,0 +1,156 @@
+"""Base and head captures of one screen in the real browser: an element that the base shows whole or uncovered and the head cuts or covers fails, and nothing else does."""
+
+from pathlib import Path
+from types import ModuleType
+from typing import cast
+
+from measure_pages import measure_html, measure_page_text
+from view_pages import chat
+
+WINDOW = "at 1280 px in a 1280 x 900 window"
+
+
+def worse(
+    tmp_path: Path, site: str, browser: ModuleType, base: str, head: str
+) -> tuple[list[str], dict[str, object]]:
+    """The lines that compare the head page with the base page, and the head record."""
+    from ui_regress import worse_lines
+
+    before = measure_page_text(tmp_path, site, browser, base, name="base")
+    after = measure_page_text(tmp_path, site, browser, head, name="head")
+    return worse_lines(before, after), after
+
+
+def keys(lines: list[str]) -> set[str]:
+    return {line.split(" at ", 1)[0] for line in lines}
+
+
+def test_a_taller_composer_that_cuts_the_image_and_its_buttons_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines, head = worse(tmp_path, site, browser, chat(), chat(stacked=True, labels=3))
+    assert head["findings"] == []
+    assert {"IMG", "Save", "Share"} <= keys(lines)
+    image = next(line for line in lines if line.startswith("IMG "))
+    assert image.startswith(
+        f"IMG {WINDOW}: whole at the base (box 264, 384, 240 x 160) and cut by the box "
+    )
+    assert image.endswith("at the head (box 264, 434, 240 x 160)")
+
+
+def test_content_already_cut_at_the_base_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    taller = ".composer{padding-bottom:24px}"
+    lines, _ = worse(tmp_path, site, browser, chat(), chat(style=taller))
+    assert lines == []
+
+
+def test_an_element_that_moves_but_stays_whole_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    left = ".top{justify-content:flex-start;gap:24px}"
+    lines, head = worse(tmp_path, site, browser, chat(), chat(style=left))
+    assert lines == []
+    from ui_regress import view_of
+
+    moved = view_of(head)
+    assert moved is not None and moved.items["Export", 0][0][0] < 1072
+
+
+def test_a_screen_with_no_change_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines, _ = worse(tmp_path, site, browser, chat(), chat())
+    assert lines == []
+
+
+def test_a_control_that_a_new_bar_covers_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines, _ = worse(tmp_path, site, browser, chat(), chat(toast=True))
+    assert lines == [
+        f'Send {WINDOW}: uncovered at the base (box 264, 840, 992 x 44) and covered by "Saved" at the head (box 264, 840, 992 x 44)'
+    ]
+
+
+def test_a_centre_outside_the_view_is_not_called_covered(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines, head = worse(tmp_path, site, browser, chat(), chat(toast=True))
+    items = cast(
+        dict[str, list[list[object]]], cast(dict[str, object], head["measured"])["view"]
+    )["items"]
+    hidden = next(item for item in items if item[0] == "Note 12")
+    assert hidden[6] != "" and hidden[7] is None
+    assert "Note 12" not in keys(lines)
+
+
+def test_a_button_pushed_below_the_window_fails_and_names_the_window(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_regress import worse_lines
+
+    page = "<h1>Plan</h1><p>Pick one.</p><button type=button>Go</button>"
+    css = "button{min-width:88px;min-height:44px}button:active{background:#e5e7eb}.tall{height:900px}"
+    before = measure_html(tmp_path, site, browser, page, css, name="base")
+    after = measure_html(
+        tmp_path,
+        site,
+        browser,
+        page.replace("<p>", "<div class=tall></div><p>"),
+        css,
+        name="head",
+    )
+    go = next(line for line in worse_lines(before, after) if line.startswith("Go "))
+    assert " and cut by the window at the head " in go
+
+
+def test_a_repeated_label_whose_count_changes_is_not_paired(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_regress import view_of, worse_lines
+
+    before = measure_page_text(
+        tmp_path, site, browser, chat(top_picture=True), name="base"
+    )
+    after = measure_page_text(
+        tmp_path, site, browser, chat(stacked=True, labels=3), name="head"
+    )
+    old, new = view_of(before), view_of(after)
+    assert old is not None and new is not None
+    assert old.items["Save", 0][1] == "" and new.items["Save", 0][1] != ""
+    assert (old.counts["Save"], new.counts["Save"]) == (2, 1)
+    assert not {"IMG", "Save", "Share"} & keys(worse_lines(before, after))
+
+
+def test_an_inline_chart_that_the_list_cuts_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines, _ = worse(
+        tmp_path,
+        site,
+        browser,
+        chat(chart=True),
+        chat(chart=True, stacked=True, labels=3),
+    )
+    assert "Trend" in keys(lines)
+
+
+def test_a_fixed_button_inside_a_moved_clipping_panel_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_regress import worse_lines
+
+    page = (
+        "<h1>Plan</h1><div class=panel style='height:{h}px'>"
+        "<button type=button class=go>Go</button></div>"
+    )
+    css = (
+        ".panel{position:relative;transform:translate(0);overflow:hidden;border:1px solid #9ca3af}"
+        ".go{position:fixed;top:96px;left:16px;min-width:88px;min-height:44px}.go:active{background:#e5e7eb}"
+    )
+    before = measure_html(tmp_path, site, browser, page.format(h=200), css, name="base")
+    after = measure_html(tmp_path, site, browser, page.format(h=120), css, name="head")
+    go = next(line for line in worse_lines(before, after) if line.startswith("Go "))
+    assert " and cut by the box " in go

@@ -508,6 +508,21 @@ def test_a_first_install_writes_the_ui_library_default(
     assert config["shipping"]["ui_library"] == ["src/ui/*"]
 
 
+def test_a_first_install_takes_the_ui_library_that_ui_library_md_names(
+    release: tuple[Path, Path, str],
+) -> None:
+    """#954: the index already names the shared folder, so the install writes that pattern, not a guess the index lacks."""
+    _, target, _ = release
+    web_project(target)
+    (target / "UI-LIBRARY.md").write_text(
+        "# UI library\n\n## `src/ui/**`\n\n### atom\n- `Button` — a part\n"
+    )
+    commit(target, "an index that names src/ui/**")
+    config = json.loads((target / "hard-eng.gates.json").read_text())
+    add_ui_library(target, config)
+    assert config["shipping"]["ui_library"] == ["src/ui/**"]
+
+
 def test_an_update_leaves_an_existing_ui_library_key_alone(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

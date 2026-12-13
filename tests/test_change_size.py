@@ -330,9 +330,12 @@ BIG_CHANGES = [
     (new_file, "it adds, deletes or renames the file new.py"),
     (deleted_file, "it adds, deletes or renames the file d.py"),
     (binary_file, "it changes the binary file image.bin"),
-    (
-        partial(edit, name="uv.lock", count=1),
-        "it changes uv.lock, which always needs a plan",
+    *(
+        (
+            partial(edit, name=lock, count=1),
+            f"it changes {lock}, which needs a plan unless only dependency versions change",
+        )
+        for lock in ("uv.lock", "Cargo.lock", "go.sum")
     ),
     (
         partial(edit, name=".github/workflows/ci.yml", count=1),
@@ -355,6 +358,31 @@ def test_big_change_still_needs_a_plan_and_names_why(
     with pytest.raises(ValueError, match="applicable PLAN"):
         validate_plans(repository)
     assert f"Size: big, because {reason}" in capsys.readouterr().out
+
+
+EXCEPTION = "needs a plan unless only dependency versions change"
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("bun.lock", EXCEPTION),
+        ("deno.lock", "always needs a plan"),
+        ("package.json", EXCEPTION),
+        ("Cargo.toml", EXCEPTION),
+        ("go.mod", "always needs a plan"),
+        ("deno.json", "always needs a plan"),
+        ("deno.jsonc", "always needs a plan"),
+        ("requirements.txt", "always needs a plan"),
+        (".github/package.json", "always needs a plan"),
+    ],
+)
+def test_a_protected_file_names_the_version_only_exception_only_where_the_bump_rule_reads_it(
+    name: str, reason: str
+) -> None:
+    assert (
+        change_size._file_reason(name, "1", "1") == f"it changes {name}, which {reason}"
+    )
 
 
 def test_unknown_branch_point_is_big(
@@ -446,7 +474,7 @@ def test_update_branch_needs_no_plan_for_files_the_update_wrote(
     commit(target, "project edit beside the update")
     assert change_size.size_verdict(target) == (
         False,
-        "it changes package.json, which always needs a plan",
+        "it changes package.json, which needs a plan unless only dependency versions change",
     )
     (target / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
     commit(target, "binary file beside the update")
@@ -824,50 +852,6 @@ def test_the_repeated_block_task_with_its_merge_needs_no_plan(
     )
     (repository / "test_report.py").write_text(tests)
     assert change_size.size_verdict(repository)[0] is True
-
-
-def add_commits(root: Path, count: int) -> None:
-    for number in range(count):
-        git(root, "commit", "--allow-empty", "-qm", f"step {number}")
-
-
-def test_a_full_check_warns_from_80_commits_and_never_refuses(repository: Path) -> None:
-    """HE-PR-COMMITS: 79 commits are silent; 80 and 101 warn; the base and no base stay silent."""
-    git(repository, "branch", "-M", "main")
-    git(repository, "switch", "-qc", "work")
-    add_commits(repository, 79)
-    assert change_size.commit_note(repository) == ""
-    add_commits(repository, 1)
-    assert change_size.commit_note(repository) == (
-        "Hard Eng warning: this branch has 80 commits; ship refuses a PR with more "
-        "than 100 (HE-PR-COMMITS). Ship this work soon, then continue on a new branch."
-    )
-    add_commits(repository, 21)
-    assert change_size.commit_note(repository) == (
-        "Hard Eng warning: this branch has 101 commits; ship refuses a PR with more "
-        "than 100 (HE-PR-COMMITS). Move the oldest finished commits to a PR of their own "
-        "and merge it first. Or join neighbour commits on the same base commit: "
-        "`git diff <old head> <new head>` must then print nothing; push with "
-        "`--force-with-lease` and never pull the old commits back in."
-    )
-    git(repository, "switch", "-q", "main")
-    git(repository, "merge", "-q", "--ff-only", "work")
-    assert change_size.commit_note(repository) == ""
-    git(repository, "branch", "-M", "odd-name")
-    assert change_size.commit_note(repository) == ""
-
-
-def test_the_commit_warning_counts_a_merge_commit_as_github_does(
-    repository: Path,
-) -> None:
-    git(repository, "branch", "-M", "main")
-    git(repository, "switch", "-qc", "work")
-    add_commits(repository, 78)
-    git(repository, "switch", "-qc", "side", "HEAD~1")
-    add_commits(repository, 1)
-    git(repository, "switch", "-q", "work")
-    git(repository, "merge", "-q", "--no-ff", "-m", "Merge the side branch", "side")
-    assert "this branch has 80 commits" in change_size.commit_note(repository)
 
 
 SOURCE_PATH = ".agents/skill-sources/lib"

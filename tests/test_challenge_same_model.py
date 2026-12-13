@@ -12,11 +12,19 @@ import challenge_host
 import challenge_label
 import change_size
 import models
+import push_text
 import pytest
 import ship_actions
+import update
 from conftest import SOURCE, commit, fake_cli, git, record_challenge
 from test_challenge import big, record_of, small
-from test_challenge_carry import on_main
+from test_challenge_carry import SOURCE as HARD_ENG_SOURCE
+from test_challenge_carry import (
+    installs_all_but_the_project_skill,
+    moved,
+    on_main,
+    release,
+)
 from test_pre_push_challenge_and_speed import _complete_branch
 from test_push_check import push_input, stub_snapshot, update_line
 from test_quick_dart_analysis import write_parts
@@ -62,6 +70,112 @@ def test_a_same_model_result_on_a_big_change_does_not_carry_over_a_rebase(
     big(branch)
     same_model_review(branch, tmp_path, monkeypatch)
     assert challenge_carry.carried(branch, rebased_over_unrelated_base(branch)) == {}
+
+
+@pytest.mark.parametrize("once", [True, False])
+def test_a_same_model_review_does_not_carry_across_a_hard_eng_update(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, once: bool
+) -> None:
+    on_main(branch, {HARD_ENG_SOURCE: release("a")}, "install")
+    git(branch, "rebase", "-q", "main")
+    big(branch)
+    old = same_model_review(branch, tmp_path, monkeypatch)
+    if not once:
+        point = git(branch, "merge-base", "HEAD", "main")
+        challenge.save(branch, (old, point), "codex", ("clean", "VERDICT: clean"))
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    monkeypatch.setattr(update, "release_installed", installs_all_but_the_project_skill)
+    moved(branch, {".hooks/tool.py": "x = 1\n"})
+    found = challenge_carry.carried(branch, git(branch, "rev-parse", "HEAD"))
+    assert (found.get("carried_reason") == "hard-eng-update") is not once
+
+
+def plan_edit(branch: Path, text: str) -> str:
+    write_parts(branch, {"features/x/PLAN.md": f"# Plan\n\n{text}\n"})
+    return commit(branch, "Plan: evidence")
+
+
+def no_reviewer_runs(branch: Path, tmp_path: Path) -> None:
+    for name in ("codex", "agy", "claude"):
+        (tmp_path / "bin" / f"{name}.json").unlink(missing_ok=True)
+    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
+    assert not list((tmp_path / "bin").glob("*.json"))
+
+
+def test_a_same_model_clean_review_of_a_big_change_carries_across_plan_only_commits(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    big(branch)
+    old = same_model_review(branch, tmp_path, monkeypatch)
+    first = plan_edit(branch, "First evidence.")
+    capsys.readouterr()
+    no_reviewer_runs(branch, tmp_path)
+    assert (
+        f"Carried from the clean review at {old}: only plan or docs files changed."
+        in capsys.readouterr().out
+    )
+    assert f"carried from {old[:12]} across plan/docs-only commits" in (
+        challenge.shipping_note(branch, first) or ""
+    )
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert push_text._has_clean_challenge(branch, first, point)
+    second = plan_edit(branch, "Second evidence.")
+    assert f"carried from {first[:12]} across plan/docs-only commits" in (
+        challenge.shipping_note(branch, second) or ""
+    )
+    no_reviewer_runs(branch, tmp_path)
+
+
+@pytest.mark.parametrize("later", ["code", "rebase"])
+def test_a_carried_same_model_review_does_not_carry_over_a_code_commit_or_a_rebase(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, later: str
+) -> None:
+    big(branch)
+    same_model_review(branch, tmp_path, monkeypatch)
+    assert challenge_carry.carried(branch, plan_edit(branch, "Evidence."))["once"]
+    if later == "code":
+        (branch / "extra.py").write_text("value = 9\n")
+        head = commit(branch, "fix")
+    else:
+        head = rebased_over_unrelated_base(branch)
+    assert challenge_carry.carried(branch, head) == {}
+
+
+@pytest.mark.parametrize(("rewrite", "carries"), [("amend", True), ("squash", False)])
+def test_a_same_model_review_does_not_carry_to_a_rewritten_history_with_a_plan_edit(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rewrite: str,
+    carries: bool,
+) -> None:
+    big(branch)
+    (branch / "second.py").write_text("value = 4\n")
+    commit(branch, "second")
+    old = same_model_review(branch, tmp_path, monkeypatch)
+    write_parts(branch, {"features/x/PLAN.md": "# Plan\n\nEvidence.\n"})
+    git(branch, "add", "features/x/PLAN.md")
+    if rewrite == "squash":
+        git(branch, "reset", "-q", "--soft", "HEAD~2")
+        git(branch, "commit", "-q", "-m", "squashed")
+    else:
+        git(branch, "commit", "-q", "--amend", "--no-edit")
+    found = challenge_carry.carried(branch, git(branch, "rev-parse", "HEAD"))
+    assert (found.get("carried_from") == old) is carries
+
+
+def test_a_same_model_review_with_findings_does_not_settle_on_a_plan_decline(
+    branch: Path,
+) -> None:
+    big(branch)
+    same_model_findings(branch)
+    head = plan_edit(
+        branch, "- Review declined: src/a.py:3 empty read :: caller checks"
+    )
+    assert challenge_carry.carried(branch, head) == {}
 
 
 def test_a_same_model_result_on_a_small_change_still_carries_with_its_label(

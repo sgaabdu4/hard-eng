@@ -12,8 +12,8 @@ from types import ModuleType
 import pytest
 import tool_setup
 import yaml
+from ci_jobs import PERMISSIONS
 from ci_setup import (
-    PERMISSIONS,
     PR_TEXT,
     configure_ci,
     impact_tools,
@@ -171,8 +171,8 @@ def test_generated_ci_timeout(tmp_path: Path, seconds: int, minutes: int) -> Non
     steps = yaml.safe_load(workflow)["jobs"]["hard-eng"]["steps"]
     assert workflow.count("actions/cache/restore@") == 1
     assert workflow.count("actions/cache/save@") == 1
-    assert workflow.count("actions/cache@") == 0
-    assert workflow.count("gate-cache\n") == 2
+    assert workflow.count("actions/cache@") == 2
+    assert workflow.count("gate-cache\n") == 3
     checks = next(step for step in steps if step.get("name") == "Run required checks")
     environment = yaml.safe_load(workflow)["jobs"]["hard-eng"]["env"]
     impact = next(step for step in steps if step.get("id") == "impact")
@@ -477,6 +477,7 @@ def generated_tools(
         ["bash", "-c", 'bun() { printf "%s\\n" "$*"; }\n' + checks["run"]],
         env={
             **os.environ,
+            "MISE_CACHE_HIT": "",
             "SDK_TOOLS": " ".join(impact_tools(root, selected))
             if selected is not None
             else fallback,
@@ -946,3 +947,37 @@ def test_generated_tool_cache_is_removed_from_existing_workflows(
     changes.clear()
     configure_ci(tmp_path, SOURCE, {"packages": [], "shared": []}, changes)
     assert changes == {}
+
+
+def test_generated_tools_ignores_hosting_mise_cache_hit_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shipping_policy: ShippingPolicy,
+) -> None:
+    config = parse_config(
+        json.dumps({"packages": [], "shared": [], "shipping": shipping_policy})
+    )
+    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    monkeypatch.setenv("MISE_CACHE_HIT", "true")
+    _, installed, executed = generated_tools(tmp_path, config)
+    assert installed == executed == [f"uv@{UV}", "python@3.12"]
+
+    leaked = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, sys; sys.path.insert(0, sys.argv[1]); import conftest; "
+                "print([k for k in ('MISE_CACHE_HIT', 'NATIVE_CACHE_HIT', 'HARD_ENG_NATIVE_DATA_DIR') if k in os.environ])"
+            ),
+            str(SOURCE / "tests"),
+        ],
+        env={
+            **os.environ,
+            "MISE_CACHE_HIT": "true",
+            "NATIVE_CACHE_HIT": "true",
+            "HARD_ENG_NATIVE_DATA_DIR": str(tmp_path / "native"),
+        },
+        text=True,
+    )
+    assert leaked.strip() == "[]"

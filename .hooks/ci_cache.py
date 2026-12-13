@@ -810,12 +810,12 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
     return collector.added, collector.cleared
 
 
-def _job_mise_token_hits(
-    name: str, text: str, job_name: object, job: dict[str, object], wf_env: object
-) -> list[str]:
+def _job_mise_token_places(
+    job: dict[str, object], wf_env: object
+) -> list[tuple[int, tuple[str, str], object]]:
     if not isinstance(steps := job.get("steps"), list):
         return []
-    hits: list[str] = []
+    hits: list[tuple[int, tuple[str, str], object]] = []
     events_by_var: dict[str, list[tuple[str | None, bool]]] = {}
     for index, step in enumerate(steps, 1):
         if not isinstance(step, dict) or not isinstance(
@@ -830,19 +830,63 @@ def _job_mise_token_hits(
             raw_lines = run_text.splitlines()
             raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
             first = next((s for r in raw_lines if (s := r.strip()) and s[0] != "#"), "")
-            targets = (raw_hit, first)
-            pos = next((p for t in targets if t and (p := text.find(t)) >= 0), -1)
-            line_no = text.count("\n", 0, pos) + 1 if pos >= 0 else 1
-            label = step.get("name") or f"#{index}"
-            hits.append(
-                f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
-                "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
-            )
+            hits.append((index, (raw_hit, first), step.get("name") or f"#{index}"))
         step_added, step_cleared = _script_github_env_tokens(run_text)
         for is_add, names in ((False, step_cleared), (True, step_added)):
             for var in names:
                 events_by_var.setdefault(var, []).append((cond, is_add))
     return hits
+
+
+def _key_value(node: object, key: str) -> object:
+    import yaml
+
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    return next((value for name, value in node.value if name.value == key), None)
+
+
+type StepSpans = dict[tuple[str, int], tuple[int, int, int]]
+
+
+def step_spans(text: str) -> StepSpans:
+    """The start and end offsets and the start row of each job's numbered step."""
+    import yaml
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return {}
+    jobs = _key_value(root, "jobs")
+    spans: StepSpans = {}
+    for name, job in jobs.value if isinstance(jobs, yaml.MappingNode) else []:
+        steps = _key_value(job, "steps")
+        for index, step in enumerate(
+            steps.value if isinstance(steps, yaml.SequenceNode) else [], 1
+        ):
+            spans[(str(name.value), index)] = (
+                step.start_mark.index,
+                step.end_mark.index,
+                step.start_mark.line,
+            )
+    return spans
+
+
+def step_line(
+    text: str,
+    job: object,
+    index: int,
+    needles: tuple[str, ...],
+    spans: StepSpans | None = None,
+) -> int:
+    """The line of the first needle inside the job's numbered step, or the step's own line when the step spells it over several lines; a scan that names several steps passes the spans it read once."""
+    span = (step_spans(text) if spans is None else spans).get((str(job), index))
+    if span is None:
+        pos = next((p for t in needles if t and (p := text.find(t)) >= 0), -1)
+        return text.count("\n", 0, pos) + 1 if pos >= 0 else 1
+    start, end, row = span
+    pos = next((p for t in needles if t and (p := text.find(t, start, end)) >= 0), -1)
+    return text.count("\n", 0, pos) + 1 if pos >= 0 else row + 1
 
 
 def workflow_parts(text: str) -> tuple[dict[object, object], dict[object, object]]:
@@ -864,11 +908,17 @@ def mise_token_hits(name: str, text: str) -> list[str]:
     if "mise" not in text:
         return []
     data, jobs = workflow_parts(text)
-    return [
-        hit
+    places = [
+        (job_name, place)
         for job_name, job in jobs.items()
         if isinstance(job, dict)
-        for hit in _job_mise_token_hits(name, text, job_name, job, data.get("env"))
+        for place in _job_mise_token_places(job, data.get("env"))
+    ]
+    spans = step_spans(text) if places else {}
+    return [
+        f"{name}:{step_line(text, job_name, index, needles, spans)} job {job_name} step {label!r} invokes mise "
+        "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
+        for job_name, (index, needles, label) in places
     ]
 
 

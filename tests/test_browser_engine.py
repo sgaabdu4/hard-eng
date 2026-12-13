@@ -12,6 +12,7 @@ from types import ModuleType
 from unittest.mock import Mock
 
 import browser_engine
+import browser_notes
 import pytest
 from tool_setup import SHELL_VERSION, TOOL_VERSIONS
 
@@ -201,7 +202,7 @@ def test_closing_the_last_session_of_a_checkout_removes_its_namespace_and_keeps_
         plain_step(tmp_path / "a", opened[1][1], "close")
         assert not space.exists()
         assert shot.is_file()
-        assert browser.actions_file(mine, opened[1][1]).is_file()
+        assert browser_notes.actions_file(mine, opened[1][1]).is_file()
         answer = browser.run_tool(tool, other, opened[2][1], "eval", "1 + 1")
         assert browser.require(answer).strip() == "2"
     finally:
@@ -289,7 +290,7 @@ def test_a_step_that_types_the_word_close_keeps_the_session_records(
     quiet_tool(
         tmp_path, monkeypatch, browser, f"echo \"$*\" >> '{calls}'\necho '{listed}'"
     )
-    records = browser.route_file(browser.output_folder(tmp_path), "s")
+    records = browser_notes.route_file(browser.output_folder(tmp_path), "s")
     records.write_text("route.js\n")
     step = ["--session", "s", "fill", "#status", "close"]
     assert browser.browser_command(tmp_path, step) == 0
@@ -302,7 +303,7 @@ def test_a_close_whose_session_listing_fails_keeps_the_session_records(
 ) -> None:
     calls = tmp_path / "calls.txt"
     quiet_tool(tmp_path, monkeypatch, browser, f"echo \"$*\" >> '{calls}'\necho no")
-    records = browser.route_file(browser.output_folder(tmp_path), "s")
+    records = browser_notes.route_file(browser.output_folder(tmp_path), "s")
     records.write_text("route.js\n")
     assert browser.browser_command(tmp_path, ["--session", "s", "close"]) == 0
     assert calls.read_text().splitlines()[-2:] == [
@@ -320,8 +321,11 @@ def test_a_session_file_that_is_not_text_names_the_read_that_failed(
 ) -> None:
     quiet_tool(tmp_path, monkeypatch, browser)
     folder = browser.output_folder(tmp_path)
-    browser.route_file(folder, "s").write_bytes(b"\xcf\xfa\xed\xfe\x07\x00\x00\x01")
+    browser_notes.route_file(folder, "s").write_bytes(
+        b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"
+    )
     assert browser.browser_command(tmp_path, ["--session", "s", "close"]) == 1
     shown = capsys.readouterr().err
     assert "can't decode byte 0xcf" in shown
-    assert "browser.py:" in shown and "route_file(folder, session).read_text()" in shown
+    assert "browser_notes.py:" in shown
+    assert "route_file(folder, session).read_text()" in shown

@@ -24,7 +24,8 @@ Load for the `Craft` rule in [ux.md](ux.md) and for `look --critique`. A tell is
 Judge motion from the code or the plan, never from a still picture. `look --critique` sees only pictures, so it skips this section.
 
 15. A UI transition over 500 ms → 150 to 250 ms for most transitions, and up to 500 ms only for modals and drawers (emil). [code: motion-limits]
-16. `transition: all`, or a transition of a layout property (width, height, top, left, right, bottom, margin, padding, or a min- or max- size) → name each property; animate `transform` and `opacity` (emil). [code: motion-limits]
+16. `transition: all`, or a transition or keyframe animation of a layout property (width, height, top, left, right, bottom, margin, padding, or a min- or max- size) → name each property; animate `transform` and `opacity` (emil). [code: motion-limits]
 17. An `ease-in` transition on an overlay that enters or leaves (a dialog, menu, tooltip, alert, status or popover) or on a fixed element → a strong `ease-out`, not the stock `ease` (emil). [code: motion-limits]
 18. Motion on a keyboard action or one used 100+ times a day → none (emil). [final]
 19. Hover motion outside `@media (hover: hover)`, or an element that still moves under `prefers-reduced-motion` (the `motion-guard` rule reports a moving page with no `prefers-reduced-motion` rule at all) → put hover motion inside `@media (hover: hover)`; under reduced motion, keep only opacity fades (emil). [final]
+20. An open modal dialog or popover, or a fixed or absolutely placed dialog, menu, tooltip or toast, that appears with no opacity or transform motion → a short fade or scale in, such as an `@starting-style` opacity transition; an alert, and any overlay under reduced motion, may appear at once (emil). [code: enter-motion]

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ui_shape import GEOMETRY_LIMITS, GEOMETRY_RULES, MEMO_JS, geometry_script
+from ui_spacing import SIDES
 
 LIMITS = {
     "text_px": 11,
@@ -36,6 +37,7 @@ LIMITS = {
     "blank_frames": 2,
     "remount_window_ms": 1000,
     "revisit_text_share": 0.5,
+    "scroll_box_share": 0.5,
 } | GEOMETRY_LIMITS
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
@@ -69,6 +71,7 @@ ITEM_KINDS = {
     "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text; a control in a page bar or control group, or with text only in another page region before it, has no key, so write no far item for it",
     "weight": "a claim that the element is bolder or lighter than named elements, which opens its note after the tag with bolder than or lighter than; a weight that is only unlike a neighbour is judgement",
     "align": "whether the text is centred in its parent: a claim that it is not (the default), or, when the note after the tag opens with the claim centred, a claim that it is; code only disproves a false claim, so a true one is your reading of DESIGN.md; any other alignment claim is judgement",
+    "line": "a claim that the text sits higher or lower, or is taller or shorter, than named texts of its row, which opens its note after the tag with higher than, lower than, taller than or shorter than",
     "judgement": "anything else: placement, any other alignment or weight claim, line count, wording",
 }
 MEASURED_KINDS = frozenset(ITEM_KINDS) - {"judgement"}
@@ -80,9 +83,13 @@ FINDING_RULES = {
         ("No clutter", "duplicate-buttons extra-text field-control"),
         ("Alignment", "shared-edge chosen-row"),
         ("Design system", "press-style"),
+        ("Least effort", "row-cue fold-header"),
         ("States", "blank-main frame-remount page-loading layout-shift"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
-        ("Widths", "overflow wrapped-label clipped-control clipped-chrome"),
+        (
+            "Widths",
+            "overflow wrapped-label clipped-control clipped-chrome short-scroll-box nested-scroll cut-scroll-area clipped-box",
+        ),
         ("Performance", "fetch-waterfall"),
     )
     for rule in rules.split()
@@ -194,7 +201,7 @@ const pageText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerTex
 const frameText = [...framed].filter((el) => !framed.has(el.parentElement));
 const dropPart = (text, part) => { const label = part.innerText, at = label ? text.indexOf(label) : -1; return at < 0 ? text : text.slice(0, at) + text.slice(at + label.length).replace(/^\\n+/, ""); };
 const shownText = frameText.length ? (el) => frameText.reduce((text, part) => (el.contains(part) ? dropPart(text, part) : text), pageText(el)) : pageText;
-const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
+const name = (el) => firstChars(hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()));
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^(["']).+\\1$/.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
@@ -215,7 +222,7 @@ const inSentence = (el) => {
   }
   return false;
 };
-const factName = (el) => hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()).slice(0, 30);
+const factName = (el) => firstChars(hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()));
 const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
 const pageBar = (bar) => {
   if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
@@ -363,22 +370,22 @@ for (const members of linked.values()) {
     if (label) seenLabels.set(label, (seenLabels.get(label) || 0) + 1);
   }
   for (const [label, count] of seenLabels) {
-    if (count > 1) found.push({ rule: "duplicate-buttons", at: hide(label).slice(0, 30), count });
+    if (count > 1) found.push({ rule: "duplicate-buttons", at: firstChars(hide(label)), count });
   }
   if (members.some((m) => buttonLinks.has(m))) compared(members);
 }
 for (const [parent, members] of groups) {
   if (members.length > 1) {
   const block = pageLevel(parent.parentElement) ? parent : parent.parentElement;
-  const colours = new Set();
+  const colours = new Map();
   for (const el of [block, ...block.querySelectorAll("*")]) {
     if (!visible(el)) continue;
     const [text, ...fills] = colourOf(el, getComputedStyle(el));
     for (const c of [text && pageInk.has(rgbKey(text)) ? "" : text, ...fills]) {
-      if (c && opaque(c) && hue(rgb(c)) !== null) colours.add(rgbKey(c));
+      if (c && opaque(c) && hue(rgb(c)) !== null && !colours.has(rgbKey(c))) colours.set(rgbKey(c), el);
     }
   }
-  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size });
+  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size, which: [...colours].slice(0, 8).map(([key, el]) => ({ colour: "rgb(" + key.replaceAll(",", ", ") + ")", at: name(el), selector: selectorOf(el) })) });
   }
   if ([...parent.children].some((c) => !members.includes(c) && visible(c) && textOf(c))) continue;
   if (parent.querySelector("input:not([type=hidden]),select,textarea")) continue;
@@ -402,7 +409,6 @@ const beside = (r, br) => {
   return gap <= 24 && centre >= r.top - 4 && centre <= r.bottom + 4;
 };
 const labelled = (el) => ["aria-label", "aria-labelledby", "title"].some((a) => (el.getAttribute(a) || "").trim()) || (el.textContent || "").trim() !== "";
-const selectorOf = (el) => el.tagName.toLowerCase() + (el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
 const BUTTONS = "button,[role=button],input[type=button],input[type=submit]";
 const submitting = (el) => el.getAttribute("type") === "submit";
 const isControl = (e) => e.matches(BUTTONS + ",a[href],[tabindex],[onclick],label[for]") || getComputedStyle(e).cursor === "pointer" || textOf(e) !== "";
@@ -538,7 +544,7 @@ for (const el of controls) {
     found.push({ rule: "clipped-control", at: name(el), why: "button text clipped" });
   }
 }
-CHOSEN_ROW_JS
+ROW_JS
 PRESS_STYLE_JS
 const inScroller = (node, stop) => {
   for (let p = node.parentElement; p && p !== stop; p = p.parentElement) {
@@ -551,6 +557,7 @@ const reportedChrome = new Set();
 for (const el of document.body.querySelectorAll("*")) {
   if (!visible(el)) continue;
   const s = getComputedStyle(el);
+  scrollBox(el, s);
   if (s.position !== "fixed" && s.position !== "sticky") continue;
   const b = el.getBoundingClientRect();
   if (b.height < innerHeight * 0.5 || s.overflowY === "auto" || s.overflowY === "scroll") continue;
@@ -754,6 +761,9 @@ for (const host of texts) {
     if (rects.length) lines.push({ n, host, rects });
   }
 }
+const bands = new Map(), bandsOf = (top, bottom) => Array.from({ length: Math.floor(bottom / 64) - Math.floor(top / 64) + 1 }, (_, k) => Math.floor(top / 64) + k);
+lines.forEach((run, i) => new Set(run.rects.flatMap((r) => bandsOf(r.top, r.bottom))).forEach((k) => (bands.get(k) || bands.set(k, []).get(k)).push(i)));
+const linesBeside = (b) => [...new Set(bandsOf(b.top, b.bottom).flatMap((k) => bands.get(k) || []))].sort((x, y) => x - y).map((i) => lines[i]);
 const reach = [];
 const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
@@ -798,7 +808,7 @@ for (const el of controls) {
   let best = null;
   const region = regionOf(el.parentElement);
   let apart = false;
-  for (const run of lines) {
+  for (const run of linesBeside(b)) {
     if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
     const near = run.rects.filter((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1 && r.right <= b.left + 1);
     if (!near.length) continue;
@@ -816,7 +826,7 @@ for (const el of controls) {
   }
   const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
   const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
-  const fact = { at, to: hide(best.text.replace(/\\s+/g, " ").trim()).slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
+  const fact = { at, to: firstChars(hide(best.text.replace(/\\s+/g, " ").trim())), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
   const key = JSON.stringify(fact);
   if (!seenReach.has(key)) { seenReach.add(key); reach.push(fact); }
 }
@@ -835,7 +845,8 @@ for (const el of rounded) {
 }
 GEOMETRY_JS
 TELLS_JSFN
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, empty_share: emptyShare, tells, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+VIEW_JS
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
@@ -847,18 +858,20 @@ def measure_script(
         "LIMITS_JSON", json.dumps(LIMITS)
     )
     script = script.replace("ACTIONS_JSON", json.dumps(list(actions)))
+    script = script.replace("PART_SIDES_JSON", json.dumps(list(SIDES)))
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
     from browser import HIDE_JS
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
-    from ui_rows import chosen_row_script
+    from ui_rows import row_script
     from ui_tells import TELLS_JS
+    from ui_view import view_script
 
     script = script.replace("HIDE_JSFN", HIDE_JS)
-    script = script.replace("TELLS_JSFN", TELLS_JS)
+    script = script.replace("TELLS_JSFN", TELLS_JS).replace("VIEW_JS", view_script())
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
-    script = script.replace("CHOSEN_ROW_JS", chosen_row_script())
+    script = script.replace("ROW_JS", row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
     script = script.replace("GEOMETRY_JS", geometry_script(scale or {}))
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
@@ -915,52 +928,6 @@ def checkout_state(root: Path) -> dict[str, object]:
     return {"commit": commit, "dirty": screen_dirty(root, commit)}
 
 
-def _secret_pair(pair: str) -> bool:
-    from urllib.parse import unquote
-
-    from secret_text import (
-        URL_CREDENTIAL_PARAM_KEYS,
-        is_secret_key,
-        is_secret_value,
-    )
-
-    key, _, value = (unquote(part) for part in pair.partition("="))
-    return (
-        key.lower() in URL_CREDENTIAL_PARAM_KEYS
-        or is_secret_key((key,))
-        or is_secret_value(value)
-    )
-
-
-def _public_pairs(text: str) -> str:
-    return "&".join(pair for pair in text.split("&") if not _secret_pair(pair))
-
-
-def _without_secret_pairs(route: str) -> str:
-    before, _, fragment = route.partition("#")
-    path, _, query = before.partition("?")
-    query = _public_pairs(query) if query else ""
-    if "?" in fragment:
-        view, _, pairs = fragment.partition("?")
-        pairs = _public_pairs(pairs)
-        fragment = f"{view}?{pairs}" if pairs else view
-    elif "=" in fragment and not fragment.startswith("/"):
-        fragment = _public_pairs(fragment)
-    return path + (f"?{query}" if query else "") + (f"#{fragment}" if fragment else "")
-
-
-def recorded_route(route: str) -> str:
-    import re
-    from urllib.parse import unquote
-
-    from browser import EMAIL
-
-    if "?" in route or "#" in route:
-        route = _without_secret_pairs(route)
-    plain = unquote(route)
-    return re.sub(EMAIL, "[hidden]", plain) if re.search(EMAIL, plain) else route
-
-
 def write_record(
     root: Path,
     image: Path,
@@ -972,7 +939,11 @@ def write_record(
     image_height: int = 0,
     viewport_height: int = 0,
     steps: list[str] | None = None,
+    settle_limit: bool = False,
 ) -> Path:
+    from capture_fresh import engine_pins
+    from route_privacy import recorded_route
+
     payload: dict[str, object] = {
         "image": image.name,
         "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
@@ -980,6 +951,7 @@ def write_record(
         "findings": findings,
         "route": recorded_route(route),
         **checkout_state(root),
+        "engine": engine_pins(),
     }
     if ring_boxes:
         payload["ring_boxes"] = list(ring_boxes)
@@ -990,6 +962,8 @@ def write_record(
         payload["viewport_height"] = viewport_height
     if steps:
         payload["steps"] = list(steps)
+    if settle_limit:
+        payload["settle_limit"] = True
     record = image.with_suffix(".json")
     record.write_text(json.dumps(payload, indent=2) + "\n")
     return record

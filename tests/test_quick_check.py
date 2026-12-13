@@ -532,7 +532,7 @@ def test_a_quick_check_installs_again_after_the_lock_file_of_a_group_with_no_lan
 def test_a_passing_static_check_does_not_say_the_quick_checks_passed(
     runner: ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    configure(runner.ROOT, [gate("passes", "print('ok')")])
+    configure(runner.ROOT, [gate("passes", "print('ok')", role="complexity")])
     assert runner.check(plan_stage="Complete", quick=True, static=True) == 0
     shown = capsys.readouterr().out
     assert "Hard Eng: static checks passed" in shown

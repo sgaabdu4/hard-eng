@@ -758,17 +758,130 @@ def test_the_installed_hook_modules_keep_their_compiled_files_valid(
     assert stamp == int(script.stat().st_mtime)
 
 
+@pytest.mark.parametrize(("entry", "kept"), [("pre-push", True), ("session", False)])
+def test_a_pre_push_clone_keeps_the_source_marker_of_the_case(
+    entry: str, kept: bool, tmp_path: Path
+) -> None:
+    source, base, _ = hooks_repository(tmp_path)
+    case = case_repository(tmp_path)
+    git(case, "switch", "-q", "develop")
+    (case / ".hooks").mkdir()
+    record = '{"revision": "case", "skills": ["kept"]}\n'
+    (case / hook_work.SOURCE_MARKER).write_text(record)
+    head = commit(case, "install")
+    tree, clone = tmp_path / "tree", tmp_path / "clone"
+    hook_work.extract_tree(source, base, tree)
+    for skill in ("kept", "left"):
+        (tree / ".agents/skills" / skill).mkdir(parents=True)
+        (tree / ".agents/skills" / skill / "SKILL.md").write_text(f"# {skill}\n")
+    hook_work.build_clone(
+        case,
+        tree,
+        clone,
+        "develop",
+        head,
+        head,
+        None,
+        hook_work.ENTRIES[entry].keeps_marker,
+    )
+    marker = clone / hook_work.SOURCE_MARKER
+    assert marker.is_file() is kept
+    assert not kept or marker.read_text() == record
+    assert (clone / ".agents/skills/kept/SKILL.md").is_file()
+    assert (clone / ".agents/skills/left").exists() is not kept
+
+
+def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds(
+    tmp_path: Path,
+) -> None:
+    base, head = tmp_path / "base", tmp_path / "head"
+    files = {
+        base: [".hooks/kept.py", ".agents/skills/he/old.md"],
+        head: [".hooks/kept.py", ".hooks/added.py", ".agents/models.json"],
+    }
+    for tree, names in files.items():
+        for name in names:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text("VALUE = 1\n")
+    (head / ".hooks/__pycache__").mkdir()
+    (head / ".hooks/__pycache__/kept.cpython.pyc").write_bytes(b"")
+    hook_work.equal_installed_paths(base, head)
+    assert (base / ".hooks/added.py").read_text() == ""
+    assert Path(
+        importlib.util.cache_from_source(str(base / ".hooks/added.py"))
+    ).is_file()
+    assert (head / ".agents/skills/he/old.md").read_text() == ""
+    assert (head / ".hooks/kept.py").read_text() == "VALUE = 1\n"
+    assert not (base / ".agents/models.json").exists()
+    assert not (base / ".hooks/__pycache__/kept.cpython.pyc").exists()
+    assert hook_work.installed_paths(base) == hook_work.installed_paths(head)
+
+
+def test_a_skill_folder_that_became_a_link_gets_no_empty_file(tmp_path: Path) -> None:
+    base, head = tmp_path / "base", tmp_path / "head"
+    (base / ".agents/skills/x").mkdir(parents=True)
+    (base / ".agents/skills/x/SKILL.md").write_text("# x\n")
+    (head / ".agents/skills").mkdir(parents=True)
+    (head / ".agents/skills/x").symlink_to("../skill-sources/x")
+    hook_work.equal_installed_paths(base, head)
+    assert (head / ".agents/skills/x").is_symlink()
+    assert not (head / ".agents/skill-sources").exists()
+    assert (base / ".agents/skills/x/SKILL.md").read_text() == "# x\n"
+
+
+def test_a_submodule_skill_is_filled_from_the_source_checkout(tmp_path: Path) -> None:
+    skill = tmp_path / "skill"
+    init(skill)
+    (skill / "skills/skill").mkdir(parents=True)
+    (skill / "skills/skill/SKILL.md").write_text("# skill\n")
+    (skill / "hooks").mkdir()
+    (skill / "hooks/gate.sh").write_text("exit 0\n")
+    commit(skill, "skill")
+    source, _, _ = hooks_repository(tmp_path)
+    git(
+        source,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(skill),
+        ".agents/skill-sources/skill",
+    )
+    (source / ".agents/skills").mkdir(parents=True)
+    (source / ".agents/skills/skill").symlink_to("../skill-sources/skill/skills/skill")
+    head = commit(source, "a submodule skill")
+    tree = tmp_path / "tree"
+    hook_work.extract_tree(source, head, tree)
+    assert not (tree / ".agents/skills/skill").is_symlink()
+    assert (tree / ".agents/skills/skill/SKILL.md").read_text() == "# skill\n"
+    assert list(tree.rglob("gate.sh")) == []
+
+
+@pytest.mark.parametrize("initialized", [True, False])
+def test_a_missing_submodule_commit_names_the_step_that_gets_it(
+    tmp_path: Path, initialized: bool
+) -> None:
+    source, _, _ = hooks_repository(tmp_path)
+    folder = source if initialized else source / ".agents/skill-sources/empty"
+    folder.mkdir(parents=True, exist_ok=True)
+    missing = "1" * 40
+    step = (
+        f"git -C {folder} fetch origin {missing}"
+        if initialized
+        else "git submodule update --init"
+    )
+    with pytest.raises(ValueError, match=re.escape(step)):
+        hook_work.unpack(folder, f"{missing}:skills/x", [], tmp_path / "tree")
+
+
 def temp_folders(folder: Path) -> list[Path]:
     return sorted(folder.glob("hook-work-*"))
 
 
 def test_a_run_that_fails_part_way_leaves_no_temp_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, own_temporary: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    temp = tmp_path / "temp"
-    temp.mkdir()
-    monkeypatch.setenv("TMPDIR", str(temp))
-    monkeypatch.setattr(tempfile, "tempdir", None)
     source, base, head = hooks_repository(tmp_path)
     (source / ".hooks/broken.py").write_text("def broken(:\n")
     head = commit(source, "a module that does not compile")
@@ -778,16 +891,12 @@ def test_a_run_that_fails_part_way_leaves_no_temp_folder(
         )
     )
     assert code == 1, capsys.readouterr()
-    assert temp_folders(temp) == []
+    assert temp_folders(own_temporary) == []
 
 
 def test_a_folder_that_does_not_vanish_at_the_first_try_is_removed_on_a_later_try(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, own_temporary: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    temp = tmp_path / "temp"
-    temp.mkdir()
-    monkeypatch.setenv("TMPDIR", str(temp))
-    monkeypatch.setattr(tempfile, "tempdir", None)
     tries: list[object] = []
 
     def first_try_does_nothing(*arguments: object, **_options: object) -> object:
@@ -808,7 +917,7 @@ def test_a_folder_that_does_not_vanish_at_the_first_try_is_removed_on_a_later_tr
         )
     )
     assert len(tries) > 1
-    assert temp_folders(temp) == []
+    assert temp_folders(own_temporary) == []
 
 
 @pytest.mark.parametrize(

@@ -361,3 +361,143 @@ TEST_FLAGS = [
     ),
     ("def test_a(): ...\n\n\nclass Helper:\n    __test__ " + "= False\n", None),
 ]
+
+COMMENT_BLOCKS = [
+    ("app.py", "x = 1\n# first\n# second\n", 2),
+    ("app.py", "# one why\nx = 1  # trailing\ny = 2  # trailing\n", None),
+    ("app.py", 'DOC = """\n# heading\n# another\n"""\n', None),
+    ("app.py", "# no" + "qa: E501\n# pyright: basic\nx = 1\n", None),
+    ("app.py", "def f(:\n# broken\n# syntax\n", 2),
+    ("lib/app.dart", "/// Adds.\n/// Twice.\nint add() => 1;\n", 1),
+    ("src/app.ts", "/* one */\nconst a = 1;\n", None),
+    ("src/app.ts", "const a = 1;\n/*\n * why\n */\n", None),
+    ("src/app.ts", "/**\n * Explains.\n *\n * Again.\n */\n", 2),
+    ("src/app.js", "/**\n * @param {string} p\n * @returns {number}\n */\n", None),
+    ("src/lib.rs", "/// # Errors\n///\n/// Fails on I/O.\npub fn f() {}\n", None),
+    ("src/lib.rs", "/// Reads.\n///\n/// # Errors\n/// Fails on I/O.\n", 1),
+    ("app.py", "# why\n# no" + "qa: E501\n# more why\n", 1),
+    (
+        "src/app.ts",
+        "// eslint-" + "disable-next-line\n// @ts-expect-" + "error\nf();\n",
+        None,
+    ),
+    ("src/app.ts", "const list = `\n* bullet\n* bullet\n`;\n", None),
+    ("src/app.tsx", "const v = <p>You're in.</p>;\n// first\n// second\n", 2),
+    ("run.sh", "#!/bin/sh\n# one why\necho\n", None),
+    ("run.sh", "echo\n# first\n# second\n", 2),
+    ("NOTES.md", "# a\n# b\n", None),
+    ("src/app.ts", "const t = `\n// data\n// lines\n`;\n", None),
+    ("src/app.ts", "const n = 1; /* why\ncontinued\n*/\n", 1),
+    ("src/app.ts", "const x = 1; /*\n * One reason.\n */ const y = 2;\n", None),
+    ("src/app.ts", "const t = `\\`\n// data\n// lines\n`;\n", None),
+    ("run.sh", "x=$((1 << n))\n# first\n# second\n", 2),
+    ("run.sh", 'echo "cat <<EOF"\n# first\n# second\n', 2),
+    ("src/app.js", 'const p = /[/*]/;\nconst v = 1;\nconst e = "*/";\n', None),
+    ("src/app.ts", "const r = a / b;\n// one\n// two\n", 2),
+    ("run.sh", "cat <<EOF\n  EOF\n# data one\n# data two\nEOF\n", None),
+    ("run.sh", 'value="\\""\n# first\n# second\n', 2),
+    ("src/lib.rs", 'let s = r#"say "hi"\n// data\n// lines\n"#;\n', None),
+    ("lib/app.dart", "final s = r'\\';\n// one\n// two\n", 2),
+    ("src/app.ts", "const q = String.raw`\n// data\n// lines\n`;\n// a\n// b\n", 5),
+    ("src/app.ts", "const t = `${\n// first\n// second\n1}`;\n", 2),
+    ("src/app.ts", "const t = `a ${ {x: `}`}.x } b`;\n// one\n// two\n", 2),
+    ("run.sh", "cat <<'123'\n# data\n# data\n123\n", None),
+    ("run.sh", "cat <<EOF-JSON\n# data\nEOF-JSON\n# a\n# b\n", 4),
+    (
+        "src/app.js",
+        'if (true) /[/*]/.test("x");\nconst a = 42;\nconst m = "*/";\n',
+        None,
+    ),
+    ("src/app.js", "const r = f(x) / 2;\n// one\n// two\n", 2),
+    ("run.sh", "cat <<A <<B\nx\nA\n# data\n# data\nB\n# a\n# b\n", 7),
+    ("run.sh", 'cat <<EO"F"\nhello\nEOF\n# first\n# second\n', 4),
+    ("lib/app.dart", "const s = '''\n// a\n// b\n''';\n", None),
+    ("src/lib.rs", "fn f<'a>(x: &'a str) {}\n// one\n// two\n", 2),
+    ("run.sh", "cat <<'EOF'\n# data\n# more\nEOF\n# after\n", None),
+    ("run.sh", 'echo "\n# inside\n# string\n"\n', None),
+    (".agents/skills/tool/run.sh", "echo\n# vendored\n# skill script\n", None),
+]
+
+RETRY_TABLES = [
+    ("pyproject.toml", "[tool.pytest.ini_options]", " = "),
+    ("pyproject.toml", "[tool.pytest]", " = "),
+    ("pyproject.toml", "[ tool.pytest.ini_options ]", " = "),
+    ("pytest.ini", "[pytest]", " = "),
+    ("pytest.ini", "[pytest]", ": "),
+    ("setup.cfg", "[tool:pytest]", " = "),
+    ("pytest.toml", "[pytest]", " = "),
+    (".pytest.toml", "[pytest]", " = "),
+    (".pytest.ini", "[pytest]", " = "),
+]
+
+PYRE_FORMS = [
+    ("x = 1  # pyre-ig" + "nore", "# pyre-ig" + "nore"),
+    ("x = 1  # pyre-ig" + "nore[16]", "# pyre-ig" + "nore"),
+    ("x = 1  # pyre-fix" + "me[16]", "# pyre-fix" + "me"),
+]
+
+JS_CONDITIONAL_CALLERS = ("it", "test", "describe")
+JS_CONDITIONAL_FORMS = (
+    "to" + "do",
+    "to" + "doIf",
+    "fai" + "ling",
+    "fa" + "ils",
+    "i" + "f",
+    "run" + "If",
+)
+JS_CHAINED_FORMS = [
+    "test.concurrent.sk" + "ip(",
+    "it.concurrent.to" + "do(",
+    "describe.sequential.sk" + "ip(",
+    "describe.shuffle.on" + "ly(",
+    "test.concurrent.sequential.fix" + "me(",
+]
+
+ASSERTS = [
+    ("tests/test_a.py", "def test_a():\n    assert f() == 1\n    assert g()\n"),
+    ("src/a.test.ts", "test('a', () => {\n  expect(f()).toBe(1);\n});\n"),
+    ("test/a_test.dart", "void main() {\n  expect(f(), 1);\n}\n"),
+]
+
+SWIFT_SWITCH_OFFS = [
+    ("ios/Runner/Box.swift", "// swift-format-" + "ignore: AlwaysUseLowerCamelCase"),
+    ("ios/RunnerTests/RunnerTests.swift", "try XCT" + 'Skip("later")'),
+    ("ios/RunnerTests/RunnerTests.swift", "@Test(.dis" + 'abled("later")) func a() {}'),
+    (
+        "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
+        "<Skipped" + "Tests>",
+    ),
+    (
+        "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
+        "<Selected" + "Tests>",
+    ),
+    (
+        "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
+        "skipped = " + '"YES"',
+    ),
+    ("ios/Runner.xctestplan", '"skippedTests"' + " : ["),
+]
+
+SWIFT_DISABLED_CASES = [
+    ("Button(action).disabled(busy)\n", False),
+    ("Button(action)\n  .disabled(\n    first && second\n  )\n", False),
+    ("@Test(.dis" + "abled())\nfunc a() {}\n", True),
+    (
+        "@Test(\n  .tags(.slow),\n  .dis"
+        + 'abled(\n    "reason"\n  )\n)\nfunc a() {}\n',
+        True,
+    ),
+    ("@Suite(.dis" + "abled(if: ready))\nstruct A {}\n", True),
+    ('@Test("closes )", .dis' + 'abled("later"))\nfunc a() {}\n', True),
+    ('@Test("opens (")\nfunc a() {}\nButton(a).disabled(busy)\n', False),
+    ('@Test(".dis' + 'abled(true) blocks")\nfunc a() {}\n', False),
+]
+
+TS_SKIP_REFUSALS = (
+    ("src/list.test.ts", "const run = flag ? it.sk" + "ip : it;\n"),
+    ("src/list.ts", "it.sk" + "ip('x', () => {});\n"),
+)
+DART_SKIP_ARG_REFUSAL = (
+    "test/page_test.dart",
+    "test('t', () {}, ski" + "p: offset);\n",
+)

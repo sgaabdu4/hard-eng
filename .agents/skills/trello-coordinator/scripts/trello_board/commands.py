@@ -39,7 +39,9 @@ WRITE_COMMANDS = (
     "tick",
     "archive",
 )
-PROOF_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+VIDEO_SUFFIXES = (".mp4", ".webm")
+PROOF_SUFFIXES = (*IMAGE_SUFFIXES, *VIDEO_SUFFIXES)
 NAME_LIMIT = 256
 UI_RULES = (
     "idiotProof",
@@ -64,6 +66,7 @@ class Session:
     place: Place
     own: str
     run_id: str = ""
+    gates: Obj | None = None
 
 
 def fetch_account(client: Client) -> str:
@@ -75,33 +78,28 @@ def fetch_account(client: Client) -> str:
 
 
 def resolve_card(session: Session, ref: str) -> Obj:
-    wanted = ref.removeprefix("#")
-    found: list[Obj] = []
-    for card in board.fetch_cards(session.client, session.config.board):
-        number = report.NUMBER.match(text(card.get("name")))
-        if wanted == text(card.get("shortLink")) or (
-            number and wanted == number.group(1)
-        ):
-            found.append(card)
-    if len(found) > 1:
-        links = " and ".join(text(card.get("shortLink")) for card in found)
-        raise TrelloError(f"Card {ref} matches two cards: {links}; use a shortLink")
-    if not found:
+    found = board.find_card(
+        board.fetch_cards(session.client, session.config.board), ref
+    )
+    if found is None:
         raise TrelloError(f"Card {ref} is not on the board")
-    return found[0]
+    return found
 
 
-def refuse_foreign_links(session: Session, *pieces: str) -> None:
+def refuse_foreign_links(
+    session: Session, *pieces: str, cards: list[Obj] | None = None
+) -> None:
     linked = {name for piece in pieces for name in CARD_LINK.findall(piece)}
     if not linked:
         return
-    cards = objs(
-        session.client.request(
-            "GET",
-            f"/boards/{session.config.board}/cards/all",
-            {"fields": "shortLink"},
+    if cards is None:
+        cards = objs(
+            session.client.request(
+                "GET",
+                f"/boards/{session.config.board}/cards/all",
+                {"fields": "shortLink"},
+            )
         )
-    )
     known = {text(card.get("shortLink")) for card in cards}
     unknown = sorted(linked - known)
     if unknown:
@@ -129,7 +127,7 @@ def attach(
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
         raise TrelloError(f"File not found: {', '.join(missing)}")
-    screens = [p.suffix.lower() in PROOF_SUFFIXES and new_screen(p) for p in paths]
+    screens = [p.suffix.lower() in IMAGE_SUFFIXES and new_screen(p) for p in paths]
     rows: list[Json] = []
     for path, caption, screen in zip(
         paths, captions or [p.name for p in paths], screens, strict=True
@@ -147,7 +145,7 @@ def attach(
             {
                 "id": text(reply.get("id")),
                 "url": url,
-                "markdown": f"![{path.name}]({url})",
+                "markdown": f"{'' if path.suffix.lower() in VIDEO_SUFFIXES else '!'}[{path.name}]({url})",
                 "newScreen": screen,
             }
         )
@@ -241,6 +239,7 @@ def check(session: Session, args: argparse.Namespace) -> Obj:
             n for _, n, done in checklist_items(session, card) if done != "complete"
         ],
         tracker_token(session.place.main),
+        session.gates,
     )
     state.save_state(
         directory,
@@ -263,12 +262,13 @@ def comment(session: Session, args: argparse.Namespace) -> Obj:
         session.config.refuse_private(piece)
     refuse_wall(body)
     refuse_foreign_links(session, body)
+    asked = asked_people(session, body)
     found = resolve_card(session, args.card)
     card = text(found.get("id"))
     images = attach(session, card, args.image)
     end = board.CLOSING if any(obj(row).get("newScreen") for row in images) else ""
     action_id = post_comment(session, card, body, images, end)
-    labels, people = ask_people(session, found, body)
+    labels, people = ask_people(session, found, *asked)
     return {
         "comment": action_id,
         "attachments": images,
@@ -300,13 +300,31 @@ def member_ids(session: Session) -> dict[str, str]:
     return {name.lower(): ident for ident, name in names.items()}
 
 
-def ask_people(
-    session: Session, card: Obj, body: str, always: bool = False
-) -> tuple[list[Json], list[Json]]:
+def asked_people(
+    session: Session, body: str, always: bool = False
+) -> tuple[list[str], dict[str, str]]:
+    """The people a comment asks and the id of each one's needs label; a label the board lacks fails before any write."""
     if not always and not board.asks(body):
+        return [], {}
+    asked = list(dict.fromkeys(name.lower() for name in board.tags_in(body)))
+    wanted = [n for p, n in session.config.needs.items() if p.lower() in asked]
+    if not wanted:
+        return asked, {}
+    labels = board.fetch_names(session.client, session.config.board, "labels", "name")
+    ids = {
+        name: next((i for i, n in labels.items() if n == name), "") for name in wanted
+    }
+    if missing := [name for name, ident in ids.items() if not ident]:
+        raise TrelloError(f"The board has no label named {', '.join(missing)}")
+    return asked, ids
+
+
+def ask_people(
+    session: Session, card: Obj, asked: list[str], needs: dict[str, str]
+) -> tuple[list[Json], list[Json]]:
+    if not asked:
         return [], []
-    asked = list(dict.fromkeys(name.lower() for name in board.TAG.findall(body)))
-    return add_needs(session, card, asked), add_members(session, card, asked)
+    return add_needs(session, card, needs), add_members(session, card, asked)
 
 
 def add_members(session: Session, card: Obj, asked: list[str]) -> list[Json]:
@@ -324,21 +342,12 @@ def add_members(session: Session, card: Obj, asked: list[str]) -> list[Json]:
     return added
 
 
-def add_needs(session: Session, card: Obj, asked: list[str]) -> list[Json]:
-    wanted = [
-        label
-        for person, label in session.config.needs.items()
-        if person.lower() in asked
-    ]
-    if not wanted:
-        return []
-    labels = board.fetch_names(session.client, session.config.board, "labels", "name")
+def add_needs(session: Session, card: Obj, needs: dict[str, str]) -> list[Json]:
     on_card = card.get("idLabels")
     has = set(on_card) if isinstance(on_card, list) else set[object]()
     added: list[Json] = []
-    for name in wanted:
-        ident = next((i for i, n in labels.items() if n == name), "")
-        if ident and ident not in has:
+    for name, ident in needs.items():
+        if ident not in has:
             session.client.request(
                 "POST", f"/cards/{text(card.get('id'))}/idLabels", {"value": ident}
             )
@@ -357,12 +366,13 @@ def list_id(session: Session, role: str) -> str:
     return lists[list_name]
 
 
-def next_number(session: Session) -> int:
-    cards = objs(
-        session.client.request(
-            "GET", f"/boards/{session.config.board}/cards/all", {"fields": "name"}
+def next_number(session: Session, cards: list[Obj] | None = None) -> int:
+    if cards is None:
+        cards = objs(
+            session.client.request(
+                "GET", f"/boards/{session.config.board}/cards/all", {"fields": "name"}
+            )
         )
-    )
     numbers = [
         int(found.group(1))
         for card in cards
@@ -371,21 +381,108 @@ def next_number(session: Session) -> int:
     return max(numbers, default=0) + 1
 
 
+def read_optional_file(path: str | None, label: str) -> str:
+    if not path:
+        return ""
+    try:
+        return Path(path).read_text()
+    except OSError as error:
+        raise TrelloError(f"The {label} file could not be read") from error
+
+
+def parse_not_duplicate(args: argparse.Namespace) -> list[str]:
+    raw: list[str] = list(args.not_duplicate_of)
+    refs = [ref.strip() for ref in raw if ref.strip()]
+    reason = args.reason.strip()
+    if bool(raw) != bool(reason) or (raw and not refs):
+        raise TrelloError("Give --not-duplicate-of <card> and --reason <text> together")
+    return refs
+
+
+def check_new_comment(
+    session: Session, details: str, body: str
+) -> tuple[list[str], dict[str, str]]:
+    sentences = board.question_sentences(details)
+    asked_desc: list[str] = (
+        board.description_questions(sentences, member_ids(session), session.own)
+        if sentences
+        else []
+    )
+    if not asked_desc:
+        if body:
+            raise TrelloError(
+                "--comment belongs to a new card whose description asks a member "
+                "a question; use comment after new instead"
+            )
+        return [], {}
+    tagged = {name.lower() for name in board.tags_in(body)}
+    missing = [name for name in asked_desc if name not in tagged]
+    if missing or not board.asks(body):
+        named = missing or asked_desc
+        tags = ", ".join(f"@{name}" for name in named)
+        raise TrelloError(
+            f"Description asks {tags} a question, which notifies nobody; "
+            f"remove it or pass --comment FILE asking {tags}"
+        )
+    session.config.refuse_private(body)
+    refuse_wall(body)
+    return asked_people(session, body)
+
+
+def finish_new_with_comment(
+    session: Session,
+    number: int,
+    card_id: str,
+    url: str,
+    details: str,
+    comment_body: str,
+    asked: tuple[list[str], dict[str, str]],
+) -> Obj:
+    posted_id = card_id or "new-card"
+    try:
+        log_newest_change(session, card_id)
+        action_id = post_comment(session, posted_id, comment_body, [])
+        session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
+        labels, people = ask_people(session, {"id": posted_id}, *asked)
+    except TrelloError as error:
+        where = f" ({url})" if url else ""
+        raise TrelloError(
+            f"Card #{number}{where} was created, but a later step failed: {error}"
+        ) from error
+    return {
+        "card": number,
+        "url": url,
+        "comment": action_id,
+        "addedLabels": labels,
+        "addedMembers": people,
+    }
+
+
 def new(session: Session, args: argparse.Namespace) -> Obj:
     client, config = session.client, session.config
     title = report.NUMBER.sub("", args.title).strip()
-    try:
-        details = (
-            Path(args.description_file).read_text() if args.description_file else ""
-        )
-    except OSError as error:
-        raise TrelloError("The description file could not be read") from error
+    raw_ignored = parse_not_duplicate(args)
+    details = read_optional_file(args.description_file, "description")
+    comment_body = read_optional_file(args.comment, "comment")
+    if args.comment and not comment_body.strip():
+        raise TrelloError("The comment file is empty")
     for piece in (title, details):
         config.refuse_private(piece)
     refuse_wall(details)
-    refuse_foreign_links(session, title, details)
+    asked = check_new_comment(session, details, comment_body)
+    cards = board.fetch_all_cards(client, config.board)
+    refuse_foreign_links(session, title, details, comment_body, cards=cards)
+    now = state.utc_now()
+    candidates = [card for card in cards if board.is_duplicate_candidate(card, now)]
+    ignored_ids = board.resolve_ignored(cards, raw_ignored)
+    if found := board.find_duplicate(candidates, title, details, ignored_ids):
+        ref, shown = board.card_ref(found, board.ambiguous_numbers(cards))
+        raise TrelloError(
+            f"card {shown} looks the same: comment there, or pass "
+            f"--not-duplicate-of {ref} with the reason."
+        )
     target = list_id(session, args.role)
-    number = next_number(session)
+    number = next_number(session, cards)
     made = obj(
         client.request(
             "POST",
@@ -394,12 +491,17 @@ def new(session: Session, args: argparse.Namespace) -> Obj:
                 "idList": target,
                 "name": f"#{number} {title}",
                 "pos": "top",
-                "desc": details,
+                "desc": "" if comment_body else details,
             },
         )
     )
-    log_newest_change(session, text(made.get("id")))
-    return {"card": number, "url": text(made.get("shortUrl"))}
+    card_id, url = text(made.get("id")), text(made.get("shortUrl"))
+    if not comment_body:
+        log_newest_change(session, card_id)
+        return {"card": number, "url": url}
+    return finish_new_with_comment(
+        session, number, card_id, url, details, comment_body, asked
+    )
 
 
 def check_move_args(args: argparse.Namespace) -> None:
@@ -437,7 +539,7 @@ def testing_comment(session: Session, args: argparse.Namespace) -> str:
     for piece in pieces:
         session.config.refuse_private(piece)
     refuse_wall(body)
-    tagged = {name.lower() for name in board.TAG.findall(body)}
+    tagged = {name.lower() for name in board.tags_in(body)}
     if not tagged & set(member_ids(session)):
         raise TrelloError("The testing comment must tag at least one board member")
     return body
@@ -471,6 +573,7 @@ def move(session: Session, args: argparse.Namespace) -> Obj:
     for caption in args.shows:
         session.config.refuse_private(caption)
     body = testing_comment(session, args) if args.role == "testing" else ""
+    asked = asked_people(session, body, True) if body else ([], {})
     card = resolve_card(session, args.card)
     target = list_id(session, args.role)
     card_id = text(card.get("id"))
@@ -481,7 +584,7 @@ def move(session: Session, args: argparse.Namespace) -> Obj:
     client.request("PUT", f"/cards/{card_id}", {"idList": target, "pos": "top"})
     log_newest_change(session, card_id)
     removed = clear_needs(session, card) if args.role == "done" else list[Json]()
-    labels, people = ask_people(session, card, body, True) if body else ([], [])
+    labels, people = ask_people(session, card, *asked)
     return {
         "moved": args.role,
         "attachments": proofs,
@@ -626,71 +729,9 @@ def update(session: Session, args: argparse.Namespace) -> Obj:
     return {"updated": list[Json](sorted(changes))}
 
 
-def comment_rows(actions: list[Obj], members: dict[str, str]) -> list[Json]:
-    ordered = sorted(actions, key=lambda a: parse_time(text(a.get("date"))))
-    rows: list[Json] = []
-    for action in ordered:
-        who = text(action.get("idMemberCreator"))
-        data = obj(action.get("data"))
-        rows.append(
-            {
-                "author": members.get(who, who),
-                "date": text(action.get("date")),
-                "text": text(data.get("text")),
-            }
-        )
-    return rows
-
-
 def card(session: Session, args: argparse.Namespace) -> Obj:
-    client, board_id = session.client, session.config.board
     card_id = text(resolve_card(session, args.card).get("id"))
-    detail = obj(
-        client.request(
-            "GET",
-            f"/cards/{card_id}",
-            {"fields": "name,desc,due,idList,idLabels,idMembers"},
-        )
-    )
-    lists = board.fetch_names(client, board_id, "lists", "name")
-    labels = board.fetch_names(client, board_id, "labels", "name")
-    members = board.fetch_names(client, board_id, "members", "username")
-    actions = board.paged(
-        client, f"/cards/{card_id}/actions", {"filter": "commentCard"}
-    )
-    files = objs(
-        client.request(
-            "GET", f"/cards/{card_id}/attachments", {"fields": "id,name,url,date"}
-        )
-    )
-    ids = detail.get("idLabels")
-    who = detail.get("idMembers")
-    return {
-        "name": text(detail.get("name")),
-        "list": lists.get(text(detail.get("idList")), ""),
-        "labels": [labels.get(text(i), "") for i in ids]
-        if isinstance(ids, list)
-        else [],
-        "members": [members.get(text(i), "") for i in who]
-        if isinstance(who, list)
-        else [],
-        "checklists": [
-            {
-                "name": text(found.get("name")),
-                "items": [
-                    {"name": text(item.get("name")), "state": text(item.get("state"))}
-                    for item in objs(found.get("checkItems"))
-                ],
-            }
-            for found in objs(client.request("GET", f"/cards/{card_id}/checklists"))
-        ],
-        "due": detail.get("due"),
-        "description": text(detail.get("desc")),
-        "comments": comment_rows(actions, members),
-        "attachments": [
-            {key: f.get(key) for key in ("id", "name", "url", "date")} for f in files
-        ],
-    }
+    return board.card_detail(session.client, session.config.board, card_id)
 
 
 def download(session: Session, args: argparse.Namespace) -> Obj:
@@ -742,13 +783,14 @@ def build_parser() -> tuple[
 ]:
     parser = argparse.ArgumentParser(prog="trello.py")
     commands = parser.add_subparsers(dest="command", required=True)
-    dry = argparse.ArgumentParser(add_help=False)
-    dry.add_argument("--dry-run", action="store_true")
+    write = argparse.ArgumentParser(add_help=False)
+    write.add_argument("--dry-run", action="store_true")
+    write.add_argument("--run", default="")
     subs: dict[str, argparse.ArgumentParser] = {}
     for name in ("probe", "check", "finish", "takeover"):
         subs[name] = commands.add_parser(name)
     for name in WRITE_COMMANDS:
-        subs[name] = commands.add_parser(name, parents=[dry])
+        subs[name] = commands.add_parser(name, parents=[write])
     for name in ("card", "download"):
         subs[name] = commands.add_parser(name)
     subs["finish"].add_argument("run_id")
@@ -775,6 +817,9 @@ def build_parser() -> tuple[
     subs["new"].add_argument("role", choices=[*REQUIRED_LISTS, *OPTIONAL_LISTS])
     subs["new"].add_argument("title")
     subs["new"].add_argument("--description-file")
+    subs["new"].add_argument("--comment")
+    subs["new"].add_argument("--not-duplicate-of", action="append", default=[])
+    subs["new"].add_argument("--reason", default="")
     subs["move"].add_argument("--proof", nargs="+", action="extend", default=[])
     subs["move"].add_argument("--shows", action="append", default=[])
     subs["move"].add_argument("--check")
@@ -802,6 +847,7 @@ def run_command(
     secrets: Secrets,
     config: Config,
     run_id: str,
+    gates: Obj | None = None,
 ) -> Obj:
     dry_run = bool(vars(args).get("dry_run", False))
     client = Client(secrets, dry_run=dry_run)
@@ -812,7 +858,7 @@ def run_command(
         config = resolve_lists(config, names)
     if args.command != "probe" and own.lower() != config.account.lower():
         raise TrelloError("The token belongs to another account than trello.json names")
-    session = Session(client, config, place, own, run_id)
+    session = Session(client, config, place, own, run_id, gates)
     payload = HANDLERS[args.command](session, args)
     return {"dryRun": client.planned} if dry_run else payload
 
@@ -823,9 +869,10 @@ def refusal_aware(
     secrets: Secrets,
     config: Config,
     run_id: str,
+    gates: Obj | None = None,
 ) -> Obj:
     try:
-        payload = run_command(args, place, secrets, config, run_id)
+        payload = run_command(args, place, secrets, config, run_id, gates)
     except TokenRefused as error:
         return {
             "error": str(error),
@@ -834,6 +881,18 @@ def refusal_aware(
         }
     state.clear_refusal(place.state)
     return payload
+
+
+def require_live_run(
+    place: Place, command: str, run_id: str, every_minutes: float
+) -> None:
+    live = bool(run_id) and state.live_lease(place.state, every_minutes) == run_id
+    if not health.in_main_checkout(place) or not live:
+        raise TrelloError(
+            f"{command} runs only in the coordinator's run "
+            "(main checkout, live --run id from check); "
+            "a worker reports to the coordinator instead."
+        )
 
 
 def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
@@ -846,9 +905,10 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         return claim.takeover(place, secrets, config.every_minutes)
     if args.command != "check":
         if args.command in WRITE_COMMANDS and not args.dry_run:
+            require_live_run(place, args.command, args.run, config.every_minutes)
             claim.require(place)
         return refusal_aware(args, place, secrets, config, "")
-    health.refuse_stale_checkout(place)
+    gates = health.refuse_stale_checkout(place)
     run_id = state.take_lease(place.state, config.every_minutes)
     if run_id is None:
         return {"skipped": True}
@@ -857,7 +917,7 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         if elsewhere:
             state.end_lease(place.state, run_id)
             return elsewhere
-        payload = refusal_aware(args, place, secrets, config, run_id)
+        payload = refusal_aware(args, place, secrets, config, run_id, gates)
     except TrelloError:
         state.end_lease(place.state, run_id)
         raise

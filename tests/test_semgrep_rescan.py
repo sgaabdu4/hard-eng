@@ -259,6 +259,21 @@ def test_a_file_that_every_scan_ran_out_of_time_on_fails_and_the_message_counts_
     assert "Semgrep ran out of time on a.py in all 3 scans" in capsys.readouterr().out
 
 
+def test_a_first_scan_that_ran_out_of_time_on_every_file_settles_in_the_rescans(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    every = Scan(report(BOTH, [timeout("a.py"), timeout("b.py")]))
+    script = [every, Scan(report(BOTH, [timeout("a.py")])), CLEAN_A]
+    failed, seen = gate_run(runner, monkeypatch, script)
+    assert not failed
+    assert [[word for word in command if "--include" in word] for command in seen] == [
+        [],
+        ["--include=/a.py", "--include=/b.py"],
+        ["--include=/a.py"],
+    ]
+    assert kept_timeouts(runner) == []
+
+
 def test_a_file_that_no_rescan_scanned_is_not_settled(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

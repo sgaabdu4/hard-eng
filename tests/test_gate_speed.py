@@ -50,7 +50,7 @@ def test_a_hung_gate_stops_at_three_times_its_last_passing_time(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pass_one_check(runner, tmp_path, monkeypatch)
-    times = json.loads((tmp_path / ".git/hard-eng-gate-times.json").read_text())
+    times = json.loads(gate_times.gate_times(tmp_path).read_text())
     assert set(times) == {"./suite"}
     hang_one_check(tmp_path)
     started = time.monotonic()
@@ -970,7 +970,7 @@ def test_stop_with_shards_set_loads_no_shard_module(
     assert loaded.stdout.splitlines()[-1] == "False", loaded.stdout
 
 
-DEVELOP_SESSION_START_CALLS = 5533
+DEVELOP_SESSION_START_CALLS = 5188
 
 
 def test_a_session_start_config_load_makes_no_more_calls_than_before(

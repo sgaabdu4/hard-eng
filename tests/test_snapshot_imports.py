@@ -1,8 +1,10 @@
 import posixpath
 import sys
 from pathlib import Path, PurePosixPath
+from unittest.mock import Mock
 
 import dart_boundaries
+import gate_runner
 import pytest
 import ship_actions
 import worktree_cleanup
@@ -44,9 +46,10 @@ def test_an_ignored_file_that_tracked_code_imports_is_linked_into_the_snapshot(
 ) -> None:
     root = tmp_path / "project"
     checkout = snapshot_of(root, project(root))
-    link = checkout / "lib/firebase_options.dart"
-    assert link.is_symlink()
-    assert link.resolve() == (root / "lib/firebase_options.dart").resolve()
+    copied = checkout / "lib/firebase_options.dart"
+    assert copied.is_file() and not copied.is_symlink()
+    assert copied.read_text() == "const key = 'secret';\n"
+    assert copied.resolve().is_relative_to(checkout.resolve())
     assert (checkout / "lib/main.dart").read_text().startswith("import 'package:app/")
     assert not (checkout / "lib/other.dart").exists()
     assert "!! lib/firebase_options.dart" in worktree_cleanup.placed_by_hard_eng(
@@ -135,9 +138,9 @@ def test_an_ignored_file_alone_in_its_folder_is_linked_with_the_folder_made(
     revision = generated_project(root, tracked_beside=False)
     checkout = snapshot_of(root, revision)
     assert not (root / "lib/gen/beside.dart").exists()
-    link = checkout / "lib/gen/key.dart"
-    assert link.is_symlink()
-    assert link.resolve() == (root / "lib/gen/key.dart").resolve()
+    copied = checkout / "lib/gen/key.dart"
+    assert copied.is_file() and not copied.is_symlink()
+    assert copied.read_text() == "const key = 'secret';\n"
     status = git(
         checkout, "status", "--porcelain", "--untracked-files=all", "--ignored=matching"
     )
@@ -158,7 +161,8 @@ def test_an_ignored_file_is_linked_when_the_commit_removed_its_folder(
     revision = commit(pushed, "remove the tracked file of the folder")
     checkout = snapshot_of(root, revision)
     assert not (checkout / "lib/gen/beside.dart").exists()
-    assert (checkout / "lib/gen/key.dart").is_symlink()
+    copied = checkout / "lib/gen/key.dart"
+    assert copied.is_file() and not copied.is_symlink()
     status = git(
         checkout, "status", "--porcelain", "--untracked-files=all", "--ignored=matching"
     )
@@ -221,7 +225,11 @@ def test_files_that_a_generator_of_the_project_writes_are_not_linked_and_not_sca
         (root / name).write_text("// generated\n")
     refuse_scan(monkeypatch)
     checkout = snapshot_of(root, revision)
-    assert not [name for name in generated if (checkout / name).is_symlink()]
+    assert not [
+        name
+        for name in generated
+        if (checkout / name).exists() or (checkout / name).is_symlink()
+    ]
 
 
 def test_the_scan_does_not_run_when_the_commit_already_holds_every_candidate(
@@ -238,6 +246,9 @@ def test_the_scan_does_not_run_when_the_commit_already_holds_every_candidate(
     refuse_scan(monkeypatch)
     checkout = snapshot_of(root, revision)
     assert not (checkout / "lib/firebase_options.dart").is_symlink()
+    assert (
+        checkout / "lib/firebase_options.dart"
+    ).read_text() == "const key = 'tracked';\n"
 
 
 QUOTINGS = ["app", '"app"', "'app'"]
@@ -313,8 +324,17 @@ def test_an_ignored_env_dart_file_is_linked_like_any_env_file(
     (root / ".env.dart").write_text("const a = 1;\n")
     (root / "lib/.env.local.dart").write_text("const b = 2;\n")
     checkout = snapshot_of(root, revision)
-    assert (checkout / ".env.dart").is_symlink()
-    assert (checkout / "lib/.env.local.dart").is_symlink()
+    root_env = checkout / ".env.dart"
+    lib_env = checkout / "lib/.env.local.dart"
+    assert root_env.is_file() and not root_env.is_symlink()
+    assert lib_env.is_file() and not lib_env.is_symlink()
+    group: gate_runner.Group = {
+        "path": ".",
+        "language": "dart",
+        "sources": ["lib"],
+        "checks": [],
+    }
+    assert lib_env.resolve() in gate_runner.production_files(checkout.resolve(), group)
 
 
 @pytest.mark.parametrize("folder", ["lib/l10n", "lib/generated"])
@@ -337,8 +357,9 @@ def test_without_pyyaml_a_file_with_the_default_localization_name_counts_as_gene
     (root / folder / "app_localizations.dart").write_text("// generated\n")
     monkeypatch.setitem(sys.modules, "yaml", None)
     checkout = snapshot_of(root, revision)
-    assert (checkout / "lib/firebase_options.dart").is_symlink()
-    assert not (checkout / folder / "app_localizations.dart").is_symlink()
+    copied = checkout / "lib/firebase_options.dart"
+    assert copied.is_file() and not copied.is_symlink()
+    assert not (checkout / folder / "app_localizations.dart").exists()
 
 
 @pytest.mark.parametrize("pyyaml", [True, False])
@@ -377,8 +398,12 @@ def test_a_hand_made_file_beside_the_localization_output_is_linked(
     if not pyyaml:
         monkeypatch.setitem(sys.modules, "yaml", None)
     checkout = snapshot_of(root, revision)
-    assert [name for name in hand_made if (checkout / name).is_symlink()] == hand_made
-    assert not [name for name in generated if (checkout / name).is_symlink()]
+    assert [
+        name
+        for name in hand_made
+        if (checkout / name).is_file() and not (checkout / name).is_symlink()
+    ] == hand_made
+    assert not [name for name in generated if (checkout / name).exists()]
 
 
 def test_l10n_yaml_is_read_once_for_all_the_candidates_of_a_package(
@@ -405,3 +430,223 @@ def test_l10n_yaml_is_read_once_for_all_the_candidates_of_a_package(
     monkeypatch.setattr(dart_boundaries, "localization_main", counted)
     snapshot_of(root, revision)
     assert len(reads) == 1
+
+
+def _write_tree(root: Path, files: dict[str, str]) -> None:
+    for rel, body in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(body)
+
+
+def test_snapshot_copies_native_firebase_configs_without_overwriting_tracked(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    _write_tree(root, {"tracked/google-services.json": '{"t":1}\n'})
+    commit(root, "tracked")
+    (root / ".gitignore").write_text("GoogleService-Info.plist\ngoogle-services.json\n")
+    revision = commit(root, "ignore")
+    _write_tree(
+        root,
+        {
+            "ios/Runner/GoogleService-Info.plist": "<plist/>",
+            "android/app/google-services.json": '{"i":1}',
+            "existing/GoogleService-Info.plist": "<no/>",
+        },
+    )
+    checkout = root.parent / "snapshot"
+    git(root, "worktree", "add", "--detach", str(checkout), revision)
+    (checkout / "existing").mkdir()
+    (checkout / "existing/GoogleService-Info.plist").symlink_to(checkout / ".gitignore")
+    ship_actions.prepare_checkout(root, checkout, {})
+    for rel, body in (
+        ("ios/Runner/GoogleService-Info.plist", "<plist/>"),
+        ("android/app/google-services.json", '{"i":1}'),
+    ):
+        copied = checkout / rel
+        assert copied.is_file() and not copied.is_symlink()
+        assert copied.read_text() == body
+    assert (checkout / "tracked/google-services.json").read_text() == '{"t":1}\n'
+    assert (checkout / "existing/GoogleService-Info.plist").is_symlink()
+
+
+def test_snapshot_skips_symlinks_escaping_root(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    _write_tree(
+        outside,
+        {"s.dart": "leak", "s.plist": "leak", "managed.env": "SECRET=1\n"},
+    )
+    root = tmp_path / "project"
+    init(root)
+    _write_tree(
+        root,
+        {
+            ".gitignore": "lib/firebase_options.dart\nGoogleService-Info.plist\n.env.local\n",
+            "pubspec.yaml": "name: app\n",
+            "lib/main.dart": "import 'firebase_options.dart';\n",
+        },
+    )
+    revision = commit(root, "start")
+    (root / "ios/Runner").mkdir(parents=True)
+    links = [
+        ("lib/firebase_options.dart", outside / "s.dart"),
+        ("ios/Runner/GoogleService-Info.plist", outside / "s.plist"),
+    ]
+    for rel, target in links:
+        (root / rel).symlink_to(target)
+    (root / ".env.local").symlink_to(outside / "managed.env")
+    checkout = snapshot_of(root, revision)
+    for rel, _ in links:
+        assert not (checkout / rel).exists()
+        assert not (checkout / rel).is_symlink()
+    env_link = checkout / ".env.local"
+    assert env_link.is_symlink()
+    assert env_link.resolve() == (outside / "managed.env").resolve()
+
+
+def test_snapshot_replaces_legacy_dart_symlink_and_preserves_project_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    _write_tree(
+        outside, {"managed.dart": "const ext = 1;\n", "custom.dart": "const c = 1;\n"}
+    )
+    root = tmp_path / "project"
+    init(root)
+    _write_tree(
+        root,
+        {
+            ".gitignore": "lib/firebase_options.dart\nlib/.env.dart\n",
+            "pubspec.yaml": "name: app\n",
+            "lib/main.dart": "import 'package:app/firebase_options.dart';\n",
+        },
+    )
+    rev = commit(root, "start")
+    (root / "lib/firebase_options.dart").write_text("const key = 'main';\n")
+    (root / "lib/.env.dart").symlink_to(outside / "managed.dart")
+    shared = tmp_path / "shared_wt"
+    git(root, "worktree", "add", "--detach", str(shared), rev)
+    (shared / "lib/firebase_options.dart").symlink_to(
+        root / "lib/firebase_options.dart"
+    )
+    ship_actions.prepare_checkout(root, shared, {})
+    assert (shared / "lib/firebase_options.dart").is_symlink()
+    hook = root / ".git/hooks/post-checkout"
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"ln -sf '{root.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
+        f"ln -sf '{root.resolve() / 'lib/.env.dart'}' \"$PWD/lib/.env.dart\"\n"
+    )
+    hook.chmod(0o755)
+    group: gate_runner.Group = {
+        "path": ".",
+        "language": "dart",
+        "sources": ["lib"],
+        "checks": [],
+    }
+    with ship_actions.snapshot(root, rev, ship_actions.snapshot_environment(root)) as s:
+        dart = s / "lib/firebase_options.dart"
+        assert dart.is_file() and not dart.is_symlink()
+        assert dart.read_text() == "const key = 'main';\n"
+        assert (
+            not (s / "lib/.env.dart").exists()
+            and not (s / "lib/.env.dart").is_symlink()
+        )
+        assert dart.resolve() in gate_runner.production_files(s.resolve(), group)
+    hook.write_text(
+        f"#!/bin/sh\nln -sf '{outside / 'custom.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
+    )
+    with ship_actions.snapshot(root, rev, ship_actions.snapshot_environment(root)) as s:
+        custom = s / "lib/firebase_options.dart"
+        assert custom.is_symlink()
+        assert custom.resolve() == (outside / "custom.dart").resolve()
+    hook.unlink()
+    clean = tmp_path / "clean"
+    init(clean)
+    _write_tree(clean, {"README.md": "hi\n"})
+    clean_rev = commit(clean, "start")
+    env = ship_actions.snapshot_environment(clean)
+    git_spy = Mock(wraps=ship_actions.git)
+    monkeypatch.setattr(ship_actions, "git", git_spy)
+    with ship_actions.snapshot(clean, clean_rev, env):
+        pass
+    assert git_spy.call_count == 2
+
+
+def test_prepare_checkout_initializes_submodule_before_copying_native_config(
+    tmp_path: Path,
+) -> None:
+    sub_origin = tmp_path / "mobile-origin"
+    init(sub_origin)
+    (sub_origin / "README.md").write_text("sub\n")
+    commit(sub_origin, "sub init")
+    opt_origin = tmp_path / "optional-origin"
+    init(opt_origin)
+    (opt_origin / "README.md").write_text("opt\n")
+    commit(opt_origin, "opt init")
+    root = tmp_path / "project"
+    init(root)
+    _write_tree(
+        root,
+        {
+            ".gitignore": "GoogleService-Info.plist\n.env\n",
+            "mobile/ios/Runner/app.txt": "tracked\n",
+            "optional/ios/Runner/app.txt": "tracked\n",
+        },
+    )
+    base_rev = commit(root, "start")
+    task = tmp_path / "task"
+    git(root, "worktree", "add", "-b", "feature/sub-move", str(task), base_rev)
+    git(task, "rm", "-rfq", "mobile", "optional")
+    git(
+        task,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(sub_origin),
+        "mobile",
+    )
+    git(
+        task,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(opt_origin),
+        "optional",
+    )
+    git(task, "config", "-f", ".gitmodules", "submodule.optional.update", "none")
+    rev = commit(task, "move mobile and optional into submodules")
+    _write_tree(
+        root,
+        {
+            "mobile/ios/Runner/GoogleService-Info.plist": "<main/>",
+            "optional/ios/Runner/GoogleService-Info.plist": "<opt/>",
+            "optional/.env": "OPT=1\n",
+        },
+    )
+    prep = tmp_path / "prep"
+    git(root, "worktree", "add", "--detach", str(prep), rev)
+    env = {
+        **ship_actions.snapshot_environment(root),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "protocol.file.allow",
+        "GIT_CONFIG_VALUE_0": "always",
+    }
+    ship_actions.prepare_checkout(root, prep, env)
+    assert (prep / "mobile/README.md").read_text() == "sub\n"
+    assert not (prep / "mobile/ios/Runner/GoogleService-Info.plist").exists()
+    assert list((prep / "optional").iterdir()) == []
+    git(
+        prep,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "update",
+        "--init",
+        "--checkout",
+        "optional",
+    )
+    assert (prep / "optional/README.md").read_text() == "opt\n"

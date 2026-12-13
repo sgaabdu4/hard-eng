@@ -11,6 +11,7 @@ from types import ModuleType
 import change_size
 import debt
 import debt_update
+import gate_times
 import pytest
 import update
 import update_pr
@@ -20,6 +21,7 @@ from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
 from test_debt_schedule import made_up_release
+from test_debt_time_limit import STOPS, one_second
 from test_updates import select_release
 from update_runner import UPDATE_BRANCH
 
@@ -317,6 +319,23 @@ def test_the_scaffold_only_check_judges_the_update_record_through_adopt(
     assert runner.proven_elsewhere(base) is True
 
 
+@pytest.mark.parametrize("merge", ["--no-ff", "--ff-only"])
+def test_the_default_branch_at_an_update_merge_with_no_debt_file_passes_the_scaffold_only_check(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, merge: str
+) -> None:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    base = judged_project(tmp_path, "")
+    git(tmp_path, "rm", "-q", DEBT_FILE)
+    git(tmp_path, "commit", "-q", "--amend", "--no-edit")
+    git(tmp_path, "switch", "-q", "main")
+    git(tmp_path, "merge", "-q", merge, "--no-edit", UPDATE_BRANCH)
+    monkeypatch.setattr(update, "check_scaffold_update", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.proven_elsewhere(base) is True
+    assert not (tmp_path / DEBT_FILE).exists()
+
+
 def gate_update(
     runner: ModuleType,
     root: Path,
@@ -349,6 +368,22 @@ def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed
     assert not (tmp_path / DEBT_FILE).exists()
 
 
+def test_adopt_update_writes_nothing_when_a_changed_gate_stops_at_its_limit(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    changed = [sys.executable, "-c", STOPS]
+    gate_update(runner, tmp_path, monkeypatch, "print('clean')", changed)
+    monkeypatch.setattr(gate_times, "STOPPED_AT_LIMIT", set())
+    monkeypatch.setattr(gate_times, "gate_budget", one_second)
+    before = (tmp_path / DEBT_FILE).read_bytes()
+    assert runner.adopt(update=True) == 1
+    assert (tmp_path / DEBT_FILE).read_bytes() == before
+    assert "must pass before adoption; fix them first: ./" in capsys.readouterr().out
+
+
 def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_update_records_it(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -357,11 +392,15 @@ def test_ci_refuses_a_waiting_mark_of_an_update_that_changed_a_gate_until_adopt_
     base = gate_update(runner, tmp_path, monkeypatch, "print('clean')", changed)
     assert debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {})) == 0
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    with pytest.raises(
-        ValueError,
-        match="no old finding of ./lint.*git stash.*git switch --detach",
-    ):
+    with pytest.raises(ValueError) as refused:
         debt_update.judge_update(tmp_path, base, NO_GATES, (set(), {}))
+    steps = str(refused.value)
+    assert "no old finding of ./lint" in steps
+    assert (
+        f"`git fetch origin +{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`"
+        in steps
+    )
+    assert "in the worktree of" not in steps
     monkeypatch.delenv("GITHUB_ACTIONS")
     assert runner.adopt(update=True) == 0
     record = debt.load_record(tmp_path)

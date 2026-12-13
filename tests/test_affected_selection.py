@@ -606,6 +606,57 @@ def test_a_debt_change_to_a_shared_gate_line_runs_the_shared_group(
     assert [group["path"] for group in selected[:-1]] == ([] if root == "a" else ["."])
 
 
+UV_SYNC: Gate = {"name": "install", "role": "lockfiles", "command": ["uv", "sync"]}
+POD_INSTALL: Gate = {
+    "name": "pods-locked",
+    "role": "lockfiles",
+    "command": [
+        "sh",
+        "-c",
+        'flutter precache --"$(basename "$PWD")" && pod install --deployment',
+    ],
+}
+SHARED_MYPY: Gate = {
+    "name": "legacy",
+    "role": "types",
+    "command": ["uv", "run", "--no-sync", "mypy", "src"],
+}
+PUB_GET: Gate = {
+    "name": "pub",
+    "role": "lockfiles",
+    "command": ["flutter", "pub", "get"],
+}
+SHARED_SHELL: Gate = {
+    "name": "format",
+    "role": "format",
+    "command": ["sh", "-c", "flutter analyze"],
+}
+
+
+@pytest.mark.parametrize("shared_line", [True, False])
+def test_shared_checks_with_no_package_selected_run_each_package_install(
+    repository: Path, shared_line: bool
+) -> None:
+    shared: Group = {"path": ".", "checks": [DEBT_SECRETS, SHARED_MYPY, SHARED_SHELL]}
+    groups: list[Group] = [
+        {"path": "a", "checks": [UV_SYNC, DEBT_LEGACY], "depends_on": []},
+        {"path": "b", "checks": [UV_SYNC], "depends_on": []},
+        {"path": "ios", "checks": [POD_INSTALL], "depends_on": []},
+        {"path": "app", "checks": [PUB_GET], "depends_on": []},
+        shared,
+    ]
+    if shared_line:
+        debt_change(repository, {"b/lint": {"b.py:N bad": 1}})
+    else:
+        same = {"b/lint": {"b.py:N bad": 1}, "./legacy": {"a.py:N bad": 1}}
+        debt_change(repository, same, {"y.py:N holds a TODO marker": 1})
+    installs: list[Group] = [
+        {"path": path, "checks": [UV_SYNC], "depends_on": []} for path in ("a", "b")
+    ]
+    expected = [*installs, shared] if shared_line else [SECRET_SCAN]
+    assert affected_groups(repository, groups, "HEAD") == expected
+
+
 @pytest.mark.parametrize(
     "other,expected",
     [("b/x.py", ["b", "."]), ("README.md", ["."]), ("a/x.py", ["a", "."])],

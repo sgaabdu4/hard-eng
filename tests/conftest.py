@@ -29,11 +29,11 @@ if TYPE_CHECKING:
 
 SOURCE = Path(__file__).resolve().parents[1]
 WORKFLOW_TEMPLATE = SOURCE / ".github/hard-eng.yml"
-# Local fixture commands must not inherit the hosting workflow's event or its kept gate store.
-os.environ.pop("GITHUB_ACTIONS", None)
-os.environ.pop("GITHUB_EVENT_NAME", None)
-os.environ.pop("GITHUB_EVENT_PATH", None)
-os.environ.pop("HARD_ENG_GATE_STORE", None)
+# Local fixture commands must not inherit the hosting workflow's event, gate store or cache flags.
+_HOST_ENV = ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH")
+_CACHE_ENV = ("HARD_ENG_GATE_STORE", "MISE_CACHE_HIT", "NATIVE_CACHE_HIT")
+for _name in (*_HOST_ENV, *_CACHE_ENV, "HARD_ENG_NATIVE_DATA_DIR"):
+    os.environ.pop(_name, None)
 SEAL = Path(tempfile.mkdtemp(prefix=f"hard-eng-seal-{os.getpid()}-"))
 atexit.register(shutil.rmtree, SEAL, ignore_errors=True)
 # Fixture repositories must not take signing, hooks, branch names or a guessed commit name from the developer.
@@ -130,6 +130,10 @@ def run_tool_folder() -> Path:
 
 
 RUN_TOOL_FOLDER = run_tool_folder()
+os.environ.setdefault(
+    "BUN_INSTALL_CACHE_DIR",
+    str(Path(tempfile.gettempdir()) / "hard-eng-test-downloads"),
+)
 
 
 def session_tool_folder() -> Path:
@@ -937,6 +941,8 @@ def branch(repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     git(repository, "branch", "-M", "main")
+    with (repository / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
     (repository / "app.py").write_text("value = 1\n")
     commit(repository, "base")
     git(repository, "checkout", "-qb", "feature")

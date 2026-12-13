@@ -55,6 +55,7 @@ STEP_ENV = {
     "CHECKS",
     "TESTS",
     "EXTRA_SDK_TOOLS",
+    "HARD_ENG_NATIVE_DATA_DIR",
 }
 BASE_VALUES = {
     "${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}",
@@ -62,6 +63,8 @@ BASE_VALUES = {
 }
 SPACES = re.compile(r"\s+")
 SAFE_FALSE = {False, "false", "${{ false }}"}
+CACHE_HIT_GUARD = '{ [ "$MISE_CACHE_HIT" = true ] || '
+CACHE_HIT_VALUE = "${{ steps.mise-cache.outputs.cache-hit }}"
 TRIGGERS = {"pull_request", "workflow_call"}
 FIX = "the Hard Eng job and its check steps must be blocking and must be the steps that setup generates; restore the generated step or run setup again"
 
@@ -79,7 +82,44 @@ def hard_eng_workflow(name: str, root: Path | None = None) -> bool:
     return detect_forge(root) == "gitlab"
 
 
-def step_hits(step: dict[str, object]) -> list[str]:
+def _valid_mise_cache_producer(job: dict[str, object]) -> bool:
+    steps = job.get("steps")
+    if not isinstance(steps, list):
+        return False
+    producers = [
+        step
+        for step in steps
+        if isinstance(step, dict) and step.get("id") == "mise-cache"
+    ]
+    if len(producers) != 1:
+        return False
+    step = producers[0]
+    params = step.get("with")
+    if not (
+        str(step.get("uses", "")).startswith(
+            ("actions/cache@", "actions/cache/restore@")
+        )
+        and isinstance(params, dict)
+        and not step.get("env")
+        and not step.get("working-directory")
+        and str(params.get("path", "")).strip() == "${{ env.MISE_DATA_DIR }}/installs"
+        and "restore-keys" not in params
+        and not params.get("lookup-only")
+    ):
+        return False
+    key = str(params.get("key", ""))
+    return all(
+        token in key
+        for token in (
+            "runner.os",
+            "runner.arch",
+            "env.MISE_PACKAGE",
+            "steps.impact.outputs.tools",
+        )
+    )
+
+
+def step_hits(step: dict[str, object], *, valid_cache: bool = True) -> list[str]:
     hits = []
     for key in ("shell", "working-directory"):
         if key in step:
@@ -89,8 +129,25 @@ def step_hits(step: dict[str, object]) -> list[str]:
     if "if" in step and not STEP_IF.fullmatch(str(step["if"]).strip()):
         hits.append(f"the check step runs only when {step['if']!r}")
     hits += env_hits(step)
+    env = step.get("env")
+    has_cache_hit = (
+        valid_cache
+        and isinstance(env, dict)
+        and str(env.get("MISE_CACHE_HIT", "")).strip() == CACHE_HIT_VALUE
+        and (
+            "SDK_TOOLS" not in env
+            or "steps.impact.outputs.tools" in str(env["SDK_TOOLS"])
+        )
+    )
     for line in str(step.get("run", "")).splitlines():
         text = SPACES.sub(" ", line.strip())
+        if (
+            has_cache_hit
+            and text.startswith(CACHE_HIT_GUARD)
+            and text.endswith("; } &&")
+            and " --no-config install " in text
+        ):
+            text = text.removeprefix(CACHE_HIT_GUARD).removesuffix("; } &&") + " &&"
         if text and not any(form.fullmatch(text) for form in GENERATED_LINES):
             hits.append(f"the check step holds {text!r}")
     return hits
@@ -104,6 +161,8 @@ def env_hits(step: dict[str, object]) -> list[str]:
             hits.append(f"the check step sets the variable {key}")
         elif key == "BASE_SHA" and str(value).strip() not in BASE_VALUES:
             hits.append(f"the check step sets BASE_SHA to {value!r}")
+        elif key == "MISE_CACHE_HIT" and str(value).strip() != CACHE_HIT_VALUE:
+            hits.append(f"the check step sets MISE_CACHE_HIT to {value!r}")
     for name in sorted(launcher_names(step)):
         if name == "CI" or name.startswith(("GITHUB_", "RUNNER_")):
             hits.append(
@@ -141,16 +200,10 @@ def job_hits(
             if isinstance(run, dict) and key in run:
                 hits.append(f"the {scope} defaults set {key}")
         env = holder.get("env")
-        for key in ("BASE_SHA", "PATH", *sorted(names)):
+        for key in ("BASE_SHA", "PATH", "MISE_CACHE_HIT", *sorted(names)):
             if isinstance(env, dict) and key in env:
                 hits.append(f"the {scope} sets the variable {key}")
     return hits
-
-
-def line_of(text: str, step: dict[str, object]) -> int:
-    first = next(iter(str(step.get("run", "")).strip().splitlines()), "").strip()
-    at = text.find(first) if first else -1
-    return text.count("\n", 0, at) + 1 if at >= 0 else 1
 
 
 def trigger_hits(name: str, data: dict[object, object]) -> list[str]:
@@ -191,11 +244,31 @@ def covers_every_branch(patterns: object) -> bool:
     )
 
 
-def skip_hits(name: str, words: list[tuple[str, str, int]]) -> list[str]:
+type Place = tuple[object, int, str]
+
+
+def line_of(
+    text: str, place: Place, spans: "dict[tuple[str, int], tuple[int, int, int]]"
+) -> int:
+    """The step's line; the scan's first finding reads the step spans into `spans` for the rest."""
+    from ci_cache import step_line, step_spans
+
+    if not spans:
+        spans.update(step_spans(text))
+    job_id, index, first = place
+    return step_line(text, job_id, index, (first,), spans)
+
+
+def skip_hits(
+    name: str,
+    text: str,
+    words: list[tuple[str, str, Place]],
+    spans: "dict[tuple[str, int], tuple[int, int, int]]",
+) -> list[str]:
     only = {language for kind, language, _ in words if kind == "only"}
     return [
-        f"{name}:{line} skips {language} with no job that checks only {language}: {FIX}"
-        for kind, language, line in words
+        f"{name}:{line_of(text, place, spans)} skips {language} with no job that checks only {language}: {FIX}"
+        for kind, language, place in words
         if kind == "skip" and language not in only
     ]
 
@@ -230,27 +303,35 @@ def waited(job: dict[object, object]) -> list[object]:
     )
 
 
-def check_steps(job: dict[str, object]) -> list[dict[str, object]]:
+def check_steps(job: dict[str, object]) -> list[tuple[int, dict[str, object]]]:
     steps = job.get("steps")
     return [
-        step
-        for step in (steps if isinstance(steps, list) else [])
+        (index, step)
+        for index, step in enumerate(steps if isinstance(steps, list) else [], 1)
         if isinstance(step, dict) and ".hooks/hard-eng.py" in str(step.get("run", ""))
     ]
 
 
 def step_findings(
-    name: str, text: str, steps: list[dict[str, object]]
-) -> tuple[list[str], list[tuple[str, str, int]]]:
+    name: str,
+    text: str,
+    job_id: object,
+    job: dict[str, object],
+    spans: "dict[tuple[str, int], tuple[int, int, int]]",
+) -> tuple[list[str], list[tuple[str, str, Place]]]:
     found: list[str] = []
-    words: list[tuple[str, str, int]] = []
-    for step in steps:
-        line = line_of(text, step)
+    words: list[tuple[str, str, Place]] = []
+    valid_cache = _valid_mise_cache_producer(job)
+    for index, step in check_steps(job):
+        first = next(iter(str(step["run"]).strip().splitlines()), "").strip()
+        place = (job_id, index, first)
         words += [
-            (match[1], match[2], line)
+            (match[1], match[2], place)
             for match in LANGUAGE_FLAG.finditer(str(step["run"]))
         ]
-        found += [f"{name}:{line} {hit}: {FIX}" for hit in step_hits(step)]
+        if hits := step_hits(step, valid_cache=valid_cache):
+            line = line_of(text, place, spans)
+            found += [f"{name}:{line} {hit}: {FIX}" for hit in hits]
     return found, words
 
 
@@ -277,12 +358,13 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
     found: list[str] = trigger_hits(name, data)
     jobs = data.get("jobs")
     checks = 0
-    words: list[tuple[str, str, int]] = []
+    words: list[tuple[str, str, Place]] = []
+    spans: dict[tuple[str, int], tuple[int, int, int]] = {}
     skipped = skippable_jobs(jobs) if isinstance(jobs, dict) else set()
     for job_id, job in (jobs if isinstance(jobs, dict) else {}).items():
         if not isinstance(job, dict):
             continue
-        steps = check_steps(job)
+        steps = [step for _, step in check_steps(job)]
         if not steps:
             continue
         if job_id not in skipped:
@@ -291,10 +373,10 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
         found += [
             f"{name}:1 {hit}: {FIX}" for hit in job_hits(job, data, launchers, job_id)
         ]
-        step_found, step_words = step_findings(name, text, steps)
+        step_found, step_words = step_findings(name, text, job_id, job, spans)
         found += step_found
         words += step_words
-    found += skip_hits(name, words)
+    found += skip_hits(name, text, words, spans)
     if not checks:
         found.append(f"{name}:1 holds no generated check step: {FIX}")
     return found

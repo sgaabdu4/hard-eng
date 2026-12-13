@@ -9,68 +9,79 @@ NOT_READ = "not read: an image has measure findings at the head; fix them, captu
 
 def old_findings(
     root: Path, head: str, point: str, images: list[Path], digests: list[str]
-) -> set[str]:
-    """The digests whose measure record at the head holds findings, each one recorded too by a clean capture with the same bytes at the branch point or before it (see `look_ends.untouched`): the change did not draw them, so the findings are old and fail nothing. A finding that capture did not record is new, and its image fails. One line for each such image. A head with no branch point has none."""
+) -> tuple[set[str], set[str]]:
+    """The digests whose measure record at the head holds findings that a clean capture at the branch point or before it records too, so the findings are old and fail nothing: a capture with the same bytes (see `look_ends.untouched`), or the base capture of the same screen (see `ui_regress.old_finder`). Second, the digests of the first kind: the change did not draw them. A finding that capture did not record is new, and its image fails. One line for each old image. A head with no branch point has none."""
     from look_ends import clean_commits, untouched
     from ui_proof import browser_record_files, measure_found
 
     if not point:
-        return set()
-    flagged = [
-        record
-        for _, record in measure_found(root, head, digests)
-        if record.get("findings")
-    ]
+        return set(), set()
+    flagged: dict[str, list[dict[str, object]]] = {}
+    for _, record in measure_found(root, head, digests):
+        if record.get("findings"):
+            flagged.setdefault(str(record["sha256"]), []).append(record)
     if not flagged:
-        return set()
+        return set(), set()
+    from ui_regress import old_finder
+
     captures = [record for _, record in browser_record_files(root)]
     base = clean_commits(root, point, captures)
-    old = {
+    new_findings = old_finder(root, root, lambda: point)
+    same = {
         digest
-        for digest in {str(record["sha256"]) for record in flagged}
-        if all(
-            untouched(digest, captures, base, record)
-            for record in flagged
-            if str(record["sha256"]) == digest
+        for digest, records in flagged.items()
+        if all(untouched(digest, captures, base, record) for record in records)
+    }
+    old = same | {
+        digest
+        for digest, records in flagged.items()
+        if digest not in same
+        and all(
+            untouched(digest, captures, base, record) or new_findings(record) is None
+            for record in records
         )
     }
     for image, digest in zip(images, digests, strict=True):
         if digest in old:
+            why = (
+                "a clean capture at the branch point has the same bytes and the same findings"
+                if digest in same
+                else "the base capture of the same screen records them"
+            )
             print(
-                f"Hard Eng: look: {image.name} has measure findings that are old: a "
-                "clean capture at the branch point has the same bytes and the same findings. "
+                f"Hard Eng: look: {image.name} has measure findings that are old: {why}. "
                 "They fail nothing in this change."
             )
-    return old
+    return old, same
 
 
-def drift_lines(root: Path, head: str, old: Collection[str] = ()) -> list[str]:
-    """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it. A page in `old` is left out: drift among old pages is old, and a page that the change drew still counts against the others."""
+def drift_lines(root: Path, head: str, same: Collection[str] = ()) -> list[str]:
+    """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it. A page in `same`, with the bytes of a clean base capture, is left out: drift among pages the change did not draw is old, and a page that the change drew still counts against the others."""
     from project_files import keep
     from ui_drift import current_records, drift_problem
 
     return keep(
         "run",
-        ("drift", str(root), head, *sorted(old)),
+        ("drift", str(root), head, *sorted(same)),
         lambda: drift_problem(
             [
                 record
                 for record in current_records(root, head, root)
-                if str(record["sha256"]) not in old
+                if str(record["sha256"]) not in same
             ]
         ),
     )
 
 
 def measured_fails(
-    root: Path, head: str, digests: list[str], old: set[str]
+    root: Path, head: str, digests: list[str], old: set[str], same: set[str]
 ) -> set[str]:
-    """The digests whose measure record at the head holds findings that are not old (`old_findings`); every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says."""
+    """The digests whose measure record at the head holds findings that are not old (`old_findings`); every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says. Only the pages in `same` leave that drift check."""
     from ui_proof import measure_found
 
     found = measure_found(root, head, digests)
     failing = {str(record["sha256"]) for _, record in found if record.get("findings")}
-    if found and not failing - old and (clash := drift_lines(root, head, old)):
+    if found and not failing - old and (clash := drift_lines(root, head, same)):
         print("\n".join(f"Hard Eng: look: {line}" for line in clash))
         return set(digests)
     return failing - old

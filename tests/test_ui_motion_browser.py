@@ -213,3 +213,146 @@ def test_the_measure_waits_for_entries_that_start_after_the_first_one(
         for n in range(5)
     ]
     assert runs == [[]] * 5
+
+
+def test_a_keyframe_animation_of_a_layout_property_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div class=bar>Growing bar</div><div class=wide>Adopted bar</div>"
+        "<div role=status class=toast>Status toast</div>"
+        "<details open><summary>More</summary><div class=body>Details</div></details>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track><div class=fill></div></div>"
+        "<progress class=native value=40 max=100></progress>"
+        "<progress class=shift value=40 max=100></progress>"
+        "<style media='(max-width: 10px)'>@keyframes grow{from{opacity:0}}</style>"
+        "<script>const sheet = new CSSStyleSheet(); sheet.replaceSync('@keyframes wide{from{width:0}to{width:100px}}');"
+        "document.adoptedStyleSheets = [sheet];</script>"
+    )
+    css = (
+        "@keyframes grow{from{width:0}to{width:200px}}.bar{animation:grow 200ms ease-out}"
+        ".wide{animation:wide 200ms ease-out}"
+        "@keyframes slide{from{margin-top:20px}}.toast{animation:slide 200ms ease-out}"
+        "@keyframes open{from{height:0}to{height:40px}}.body{animation:open 200ms ease-out}"
+        "@keyframes fill{from{width:0}to{width:40%}}"
+        ".track{width:200px;height:8px;background:#ccc}.fill{height:8px;background:#36c;animation:fill 300ms linear}"
+        ".native{width:200px;animation:fill 300ms linear}"
+        ".shift{width:200px;transition:width .3s ease-out}"
+    )
+    items = motion(tmp_path, site, browser, body, css)
+    assert sorted((str(item["at"]), str(item["why"])) for item in items) == [
+        ("Adopted bar", "width"),
+        ("Growing bar", "width"),
+        ("Status toast", "margin-top"),
+        ("progress", "width"),
+    ]
+
+
+def test_a_cross_origin_stylesheet_width_animation_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages" / "side.css").write_text(
+        "@keyframes side{from{width:80px}to{width:200px}}"
+        ".side{animation:side 200ms ease-out forwards}"
+    )
+    origin = site.replace("127.0.0.1", "localhost")
+    body = f"<link rel=stylesheet href='{origin}/side.css'><aside class=side>Sidebar</aside>"
+    css = "@keyframes side{from{opacity:0}to{opacity:1}}"
+    items = motion(tmp_path, site, browser, body, css)
+    assert [(str(item["at"]), str(item["why"])) for item in items] == [
+        ("Sidebar", "width")
+    ]
+
+
+OVERLAYS = (
+    "<div popover=manual id=p1>Plain popover</div><div popover=manual id=p2 class=soft>Fading popover</div>"
+    "<div role=menu class=menu>Plain menu</div><div role=alert class=toast>Saved alert</div>"
+    "<div role=menu class=menu style='top:340px;transform:translateX(10px)'>Placed menu</div>"
+    "<div role=menu class=menu style=top:380px>Snapping menu<div class=sub style=display:none></div></div>"
+    "<div role=tooltip class=menu style='top:420px;animation:gone .2s'>Renamed tip</div>"
+    "<div role=menu class=menu style=top:460px>Veiled menu<div class=sub style=opacity:0>Closed submenu</div></div>"
+    "<div role=menu class=menu style=top:500px>Clipped menu<div class=sub style=clip-path:inset(100%)>Clipped submenu</div></div>"
+    "<div role=menu class=menu style=top:540px>Wrapped menu<div style=clip-path:inset(100%)><div class=sub>Wrapped submenu</div></div></div>"
+    "<div role=menu class=menu style=top:580px>Folded menu<div style=max-height:0;overflow:hidden><div class=sub>Folded submenu</div></div></div>"
+    "<div role=menu class=menu style='top:620px;height:40px;overflow:auto'>Scrolled menu<div style=height:200px></div><div class=sub>Far submenu</div></div>"
+    "<div role=menu class=menu style='top:680px;width:120px;height:40px;overflow:auto'>Flyout menu<div class=sub style='position:absolute;left:100%;top:0'>Flyout submenu</div></div>"
+    "<div role=menu class=menu style='top:740px;width:120px;height:40px;overflow:auto;transform:scale(.8)'>Scaled flyout<div class=sub style='position:absolute;left:100%;top:0'>Scaled submenu</div></div>"
+    "<div role=menu class=menu style=top:800px>Fixed clip menu<div style=clip-path:inset(100%)><div class=sub style='position:fixed;top:20px;left:20px'>Clipped fixed</div></div></div>"
+    "<div style='position:relative;height:0;overflow:hidden;border:1px solid #888'><div role=menu class=menu style=top:0>Hidden menu</div></div>"
+    "<div style='height:40px;overflow:auto;translate:0'><div role=menu style='position:fixed;top:200px'>Translated hidden</div></div>"
+    "<div style='height:40px;overflow:auto'><div role=tooltip style='position:fixed;top:200px;left:420px'><div class=sub>Escaped tooltip</div></div></div>"
+    "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
+    "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
+    "<div style='position:fixed;top:20px;left:20px;width:200px;height:120px;clip-path:polygon(0 0,100% 0,100% 90%,90% 100%,0 100%)'><div role=tooltip style='position:fixed;top:40px;left:40px'>Cut-corner tooltip</div><div role=tooltip style='position:fixed;top:200px;left:40px'>Outside cut-corner</div></div>"
+    "<div style='position:fixed;top:20px;left:260px;width:160px;height:60px;clip-path:inset(-32px)'><div role=tooltip style='position:fixed;top:92px;left:270px'>Inset-expanded tooltip</div></div>"
+    "<div style='position:fixed;top:20px;left:440px;width:120px;height:60px;clip-path:inset(0 -16px)'><div role=tooltip style='position:fixed;top:92px;left:450px'>Inset-bottom tooltip</div><div role=tooltip style='position:fixed;top:30px;left:566px'>Inset-side tooltip</div></div>"
+    "<div style='position:fixed;top:100px;left:440px;width:160px;height:120px;transform:scale(.5);transform-origin:0 0;clip-path:inset(40px -16px 0)'><div role=tooltip style='position:fixed;top:44px;left:10px;height:30px'>Scaled-inset tooltip</div></div>"
+    "<aside style='height:40px;overflow:auto;content-visibility:auto;contain-intrinsic-size:auto 40px'><div role=menu class=menu style=top:0>Sidebar menu<div style='position:fixed;top:200px'><div class=sub>Clipped flyout</div></div></div></aside>"
+    "<details style='position:fixed;top:420px;left:500px;animation:fadein .2s ease-out'><summary id=detBtn aria-label=Actions></summary><div role=menu class=menu style=top:20px>Details menu</div></details>"
+    "<div style='position:fixed;top:360px;left:640px;animation:fadein .2s ease-out'><main><canvas width=80 height=40></canvas><div role=menu class=menu style=top:10px>Canvas menu</div></main></div>"
+    "<main style='position:fixed;top:160px;left:640px;animation:fadein .2s ease-out'><div id=main-host></div></main>"
+    "<div style='position:fixed;top:460px;left:640px;animation:fadein .2s ease-out'><button type=button>Fixed Bar</button><div id=fixbar-host></div></div>"
+    "<div style='position:relative;margin-left:900px;animation:fadein .2s ease-out'><div><button id=barBtn>Bar</button><div id=bar-host></div></div></div>"
+    "<script>p1.showPopover();p2.showPopover();p3.showPopover();p4.showPopover();"
+    "barBtn.onclick=()=>{detBtn.click();"
+    "document.getElementById('main-host').innerHTML='<div role=menu class=menu style=top:10px>Main actions</div>';"
+    "document.getElementById('fixbar-host').innerHTML='<div role=menu class=menu style=top:20px>Fixed toolbar actions</div>';"
+    "document.getElementById('bar-host').innerHTML='<div role=menu class=menu style=top:30px>Toolbar actions</div>';};</script>"
+)
+OVERLAY_CSS = (
+    "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}#p3{top:200px;left:560px}#p4{top:200px;left:760px}"
+    "@keyframes fadein{from{opacity:0}to{opacity:1}}"
+    ".soft{transition:opacity .2s ease-out,display .2s allow-discrete}@starting-style{.soft:popover-open{opacity:0}}"
+    ".sub{transition:opacity .2s ease-out}"
+    ".menu{position:absolute;top:300px;left:20px;background:#fff;border:1px solid #888}"
+    ".toast{position:fixed;bottom:20px;left:20px}"
+)
+
+
+def test_an_overlay_that_appears_with_no_motion_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = measure_html(
+        tmp_path,
+        site,
+        browser,
+        OVERLAYS,
+        OVERLAY_CSS,
+        steps=[("wait", "300"), ("click", "#barBtn")],
+    )
+    assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
+        "Banner popover",
+        "Canvas menu",
+        "Clipped menu",
+        "Cut-corner tooltip",
+        "Details menu",
+        "Fixed clip menu",
+        "Fixed toolbar actions",
+        "Flyout menu",
+        "Folded menu",
+        "Inset-expanded tooltip",
+        "Inset-side tooltip",
+        "Main actions",
+        "Placed menu",
+        "Plain menu",
+        "Plain popover",
+        "Renamed tip",
+        "Scaled flyout",
+        "Scaled-inset tooltip",
+        "Scrolled menu",
+        "Sidebar menu",
+        "Snapping menu",
+        "Toolbar actions",
+        "Veiled menu",
+        "Wrapped menu",
+    ]
+    reduced = measure_html(
+        tmp_path,
+        site,
+        browser,
+        OVERLAYS,
+        OVERLAY_CSS,
+        name="calm",
+        steps=[("set", "media", "reduced-motion")],
+    )
+    assert found(reduced, "enter-motion") == []

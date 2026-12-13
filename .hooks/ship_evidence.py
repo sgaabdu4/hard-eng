@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
-    from ui_proof import Described
+    from ui_proof import Change, Described
 
 BEFORE_AFTER_LABEL = re.compile(r"(?m)^\s*(?:Before|After):")
 UI_APPEARANCE_UNCHANGED = re.compile(
@@ -120,7 +120,7 @@ def attachment_urls(
     urls = before + after
     if not before or len(before) != len(after) or len(set(urls)) != len(urls):
         upload_hint = (
-            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads -F file=@<path>` "
+            "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
             "and place the returned `/uploads/...` links under `Before:`/`After:` with "
             "`glab mr update <iid> --description-file <body.md>` (`glab mr update --attach` appends unlabelled links at the end) "
             if gitlab_host is not None
@@ -131,6 +131,7 @@ def attachment_urls(
             "The body needs a `Before:` line and an `After:` line, each followed by its image or video "
             "(a local path in the body file before `--attach`, or an uploaded asset). "
             "An `--attach` with no labelled local reference appends unlabelled images that do not count. "
+            "`look` judges every `After:` image; put an extra picture under an `Evidence:` line, which no pair counts. "
             + upload_hint
             + "(he-ship checks: UI evidence in the PR)"
         )
@@ -152,10 +153,32 @@ def after_attachment_count(
     return len(dict.fromkeys(urls))
 
 
+def motion_problem(root: Path, changes: Sequence[Change], videos: int) -> str | None:
+    """A UI change that adds a drag, swipe or animation needs an After video, since stills cannot show it move."""
+    if videos:
+        return None
+    from ui_drag import motion_files
+
+    moving = motion_files((c.path, c.patch) for c in changes)
+    if moving:
+        from gate_config import generated_sources
+
+        skipped = generated_sources(root, moving)
+        moving = [name for name in moving if name not in skipped]
+    if not moving:
+        return None
+    return (
+        f"{', '.join(moving)} add a drag, swipe or animation, and stills cannot show it; "
+        "add a `Before:` and `After:` pair whose After is a video of it moving "
+        "(the test runner's video of the journey, on the deployed test site)"
+    )
+
+
 def later_base_commits(
     root: Path, merged: str, base_ref: str, head: str, digests: set[str]
 ) -> tuple[list[str], list[str]]:
     """The commits of the capture and look records of the After images (by digest) that delivered also judges."""
+    from delivered_wait import later_base_problem
     from look_records import on_branch, record_heads
     from ui_proof import browser_record_files
     from update import COMMIT_ID
@@ -174,14 +197,8 @@ def later_base_commits(
     ):
         if commit in (merged, head) or on_branch(root, commit, merged):
             continue
-        if not on_branch(root, merged, commit):
-            refused.append(
-                f"The capture at {commit[:12]} is not judged: it is not a commit that holds the merge commit ({merged[:12]})."
-            )
-        elif not on_branch(root, commit, f"refs/remotes/origin/{base_ref}"):
-            refused.append(
-                f"The capture at {commit[:12]} is not judged: it is not on the remote base branch ({base_ref})."
-            )
+        if problem := later_base_problem(root, merged, commit, base_ref):
+            refused.append(f"The capture at {commit[:12]} is not judged: {problem}.")
         else:
             judged.append(commit)
     return judged, refused
@@ -237,7 +254,7 @@ def keep_captures(
     patterns: list[str],
     plan_text: str,
 ) -> None:
-    """Keep the capture records that ready judged for this head where every checkout of the repository finds them: every width of each capture set of an After image or of an image of the look record whose block the body holds, and both sets of the unchanged pair when a visible change judged it. Nothing is written when no capture record was judged."""
+    """Keep the capture records that ready judged for this head where every checkout of the repository finds them: every width of each capture set of an After image or of an image of the look record whose block the body holds, every capture set of the same screens, which holds the base capture of old findings, and both sets of the unchanged pair when a visible change judged it. Nothing is written when no capture record was judged."""
     from challenge import store
     from look import block_text, listed_images
     from look_records import records_for
@@ -249,6 +266,7 @@ def keep_captures(
         reference_section,
         visible_changes,
     )
+    from ui_regress import _same_screen
 
     if digests:
         text = pull.body.replace("\r\n", "\n")
@@ -260,6 +278,12 @@ def keep_captures(
         }
     items = browser_record_files(root)
     stems = {_stem(record) for _, record in items if record["sha256"] in digests}
+    after = [record for _, record in items if _stem(record) in stems]
+    stems |= {
+        _stem(record)
+        for _, record in items
+        if any(_same_screen(record, judged) for judged in after)
+    }
     pair = visible_changes(root, files, patterns)[1] and UNCHANGED_LINE.match(
         reference_section(plan_text)
     )
@@ -272,4 +296,4 @@ def keep_captures(
     folder.mkdir(parents=True)
     for path, record in items:
         if _stem(record) in stems:
-            (folder / path.name).write_bytes(path.read_bytes())
+            shutil.copy2(path, folder / path.name)

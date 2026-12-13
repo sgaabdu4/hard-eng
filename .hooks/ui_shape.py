@@ -3,9 +3,11 @@
 import json
 
 from ui_alignment import ALIGNMENT_RULES, alignment_script
+from ui_faults import FAULT_RULES, faults_script
 from ui_motion import MOTION_RULES, motion_script
 from ui_spacing import SPACING_RULES, spacing_script
 from ui_sprawl import SPRAWL_RULES, sprawl_script
+from ui_view import VIEW_RULES
 
 GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1, "edge_min": 0.5}
 GEOMETRY_RULES = (
@@ -18,9 +20,13 @@ GEOMETRY_RULES = (
     | ALIGNMENT_RULES
     | MOTION_RULES
     | SPRAWL_RULES
+    | FAULT_RULES
+    | VIEW_RULES
 )
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
+const firstChars = (text) => Array.from(text.slice(0, 60)).slice(0, 30).join("");
+const selectorOf = (el) => el.tagName.toLowerCase() + (el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
 const shownOf = memo(shown);
 const visible = (el) => !decorated(el) && shownOf(el);
 const tapBox = (el) => {
@@ -44,7 +50,7 @@ const gist = (el) => {
   let n = walker.nextNode();
   for (let i = 0; n && i < 20; i++, n = walker.nextNode()) {
     const t = framed.has(n.parentElement) ? "" : n.nodeValue.trim();
-    if (t) return hide(t.replace(/\s+/g, " ")).slice(0, 30);
+    if (t) return firstChars(hide(t.replace(/\s+/g, " ")));
   }
   return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
@@ -66,7 +72,7 @@ const cornerPx = (s, b) => {
     return { px: px1(Math.min(declared, half)), clamped: declared > 0 && declared >= half };
   });
 };
-const box = new Map(), anc = new Map(), shapes = [], seenShapes = new Set(), screenParts = [];
+const box = new Map(), anc = new Map(), shapes = [], seenShapes = new Set(), screenParts = [], lineRows = [];
 let emptyShare = null;
 for (const el of els) {
   const { s, b } = info.get(el);
@@ -232,7 +238,14 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
     """The geometry rules of a page: the shared element pass, then each rule family."""
     wanted = {
         group: scale.get(group, [])
-        for group in ("spacing", "rounded", "spacing_em", "spacing_unit")
+        for group in (
+            "spacing",
+            "rounded",
+            "spacing_em",
+            "spacing_unit",
+            "block",
+            "measure",
+        )
     }
     return (
         BASE_JS.replace("SCALE_JSON", json.dumps(wanted))
@@ -241,4 +254,5 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
         + alignment_script()
         + motion_script()
         + sprawl_script()
+        + faults_script()
     )

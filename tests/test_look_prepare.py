@@ -117,6 +117,24 @@ def test_look_prepare_takes_every_missing_capture_and_the_look_so_the_push_check
     assert push_check(gate_runner, root, monkeypatch) == 0
 
 
+def test_look_prepare_takes_every_capture_when_a_page_has_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path / "work")
+    fake_reviewer(tmp_path, monkeypatch, 9)
+    opened = fake_browser(tmp_path, monkeypatch)
+
+    def found(given_root: Path, argv: list[str]) -> int:
+        return fake_capture(given_root, argv, opened) or 1
+
+    monkeypatch.setattr(browser, "capture", found)
+    command = ["prepare", "--url", "http://127.0.0.1:9/", "--host", "claude"]
+
+    assert look.look_main(root, [*command, "--route", "/c/[id]=/c/abc"]) == 0
+    assert len(opened) == 3
+
+
 def test_look_prepare_passes_the_saved_sign_in_so_a_signed_in_route_passes_the_push_check(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -3,7 +3,6 @@
 import re
 import subprocess
 from pathlib import Path
-from typing import TextIO
 
 SUBMODULE_PIN_LINE = re.compile(r"-([0-9a-f]{40}|[0-9a-f]{64}) (.+)")
 
@@ -84,7 +83,6 @@ def reuse_submodules(
     tree: Path,
     donor: Path,
     environment: dict[str, str] | None,
-    stdout: TextIO | None,
     timeout: float | None,
 ) -> None:
     """Clone each submodule the donor holds from the donor's copy, level by level; the rest is left unchanged."""
@@ -100,6 +98,7 @@ def reuse_submodules(
                 *(argument for rewrite in rewrites for argument in ("-c", rewrite)),
                 "submodule",
                 "update",
+                "--quiet",
                 "--init",
                 "--depth=1",
                 "--",
@@ -107,32 +106,29 @@ def reuse_submodules(
             ],
             cwd=tree,
             env=environment,
-            stdout=stdout,
             timeout=timeout,
             check=False,
         )
     for path in submodule_names(tree, environment):
         if (tree / path / ".git").exists() and (donor / path / ".git").exists():
-            reuse_submodules(tree / path, donor / path, environment, stdout, timeout)
+            reuse_submodules(tree / path, donor / path, environment, timeout)
 
 
 def update_submodules(
     tree: Path,
     donor: Path | None = None,
     environment: dict[str, str] | None = None,
-    stdout: TextIO | None = None,
     timeout: float | None = None,
 ) -> None:
     """Check out the pinned submodules, taking them from the donor's copies when it holds the pinned commits."""
     if not (tree / ".gitmodules").is_file():
         return
     if donor is not None:
-        reuse_submodules(tree, donor, environment, stdout, timeout)
+        reuse_submodules(tree, donor, environment, timeout)
     subprocess.run(
-        ["git", "submodule", "update", "--init", "--recursive", "--depth=1"],
+        ["git", "submodule", "update", "--quiet", "--init", "--recursive", "--depth=1"],
         cwd=tree,
         env=environment,
-        stdout=stdout,
         timeout=timeout,
         check=True,
     )

@@ -11,6 +11,7 @@ import push_text
 import pytest
 import ship_status
 from conftest import commit, git
+from gate_config import JsonObject
 from test_challenge import big, record_of
 
 MARKS = (
@@ -601,3 +602,32 @@ def test_a_checkout_with_changed_or_new_files_gets_no_request(
     assert "changed or new files" in refused
     assert "--task" not in refused
     assert "challenge --local`" in refused
+
+
+def test_a_reviewer_that_did_not_hand_in_is_held_at_stop(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A session that took a task and ends its turn with no `--answer` is held at Stop with the exact hand-in step; after the answer, and for a session with no task, Stop passes."""
+    import turn_text
+
+    token = asked(branch, monkeypatch, capsys)
+    passed: JsonObject = {"systemMessage": "checked"}
+    reviewer: JsonObject = {"session_id": "codex-9"}
+    asker: JsonObject = {"session_id": "claude-1"}
+    for stop in (asker, reviewer):
+        assert turn_text.with_turn_problems(stop, passed, branch) == passed
+    session(monkeypatch, CODEX)
+    assert challenge_host.task(branch, token) == 0
+    capsys.readouterr()
+    held = turn_text.with_turn_problems(reviewer, passed, branch)
+    assert held["decision"] == "block"
+    assert held["reason"] == (
+        f"Hand in your review: run `(cd {branch} && python3 .hooks/hard-eng.py "
+        f"challenge --answer {token})` with your review on standard input, the "
+        "VERDICT line last."
+    )
+    assert turn_text.with_turn_problems(asker, passed, branch) == passed
+    assert challenge_host.answer(branch, token, FINDING) == 0
+    assert turn_text.with_turn_problems(reviewer, passed, branch) == passed

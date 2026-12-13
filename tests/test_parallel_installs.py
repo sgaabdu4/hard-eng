@@ -166,6 +166,6 @@ def test_parallel_installs_under_the_install_lock_never_overlap_and_only_the_fir
     environment = fake_tools(tmp_path)
     run_together(PROVISION, environment)
     state = tmp_path / "state"
-    assert (state / "install-commands").read_text() == "xxxx"
+    assert (state / "install-commands").read_text() == "x"
     assert (state / "install-writes").read_text() == "x"
     assert not (state / "overlap").exists()

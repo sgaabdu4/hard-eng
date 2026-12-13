@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import challenge
+import challenge_bundle
 import challenge_host
 import pytest
 from conftest import commit, fake_cli, git
@@ -196,6 +197,28 @@ def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machine
     assert "review rounds with findings" not in shown
 
 
+def test_the_second_round_with_findings_asks_whether_the_part_is_needed(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first_review(branch, tmp_path, monkeypatch)
+    assert "review rounds with findings" not in capsys.readouterr().out
+    (branch / "src").mkdir(exist_ok=True)
+    (branch / "src/a.py").write_text("value = 4\n")
+    (branch / "src/b.py").write_text("guard = 1\n")
+    commit(branch, "fix with a new guard file")
+    on_fix_line = "src/b.py:1 the fix's new guard is wrong\nVERDICT: findings"
+    fake_cli(tmp_path / "bin", "codex", on_fix_line)
+    assert challenge.challenge(branch, None, None) == 0
+    assert record_of(branch)["outcome"] == "findings"
+    second = capsys.readouterr().out
+    assert "This change has had 2 review rounds with findings" in second
+    assert "does the intended outcome need the part" in second
+    assert "Yes: fix the fault as usual" in second
+
+
 def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
     branch: Path,
     tmp_path: Path,
@@ -205,12 +228,11 @@ def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
     first_review(branch, tmp_path, monkeypatch)
     next_round(branch, tmp_path, 3, "VERDICT: clean")
     next_round(branch, tmp_path, 4)
-    assert "review rounds with findings" not in capsys.readouterr().out
+    assert "This change has had 2 review rounds" in capsys.readouterr().out
     next_round(branch, tmp_path, 5)
     third = capsys.readouterr().out
     assert "This change has had 3 review rounds with findings" in third
     assert "does the intended outcome need the part" in third
-    assert "Yes: fix the fault as usual" in third
     assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD"))
     assert (
         "This change has had 3 review rounds with findings" in capsys.readouterr().out
@@ -315,5 +337,193 @@ def test_open_bundle_clips_oversized_diff_within_budget(
 ) -> None:
     (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
     prompt = prompt_sent(branch, tmp_path, monkeypatch)
-    assert "diff truncated" in prompt
+    assert "[diff cut at " in prompt
     assert len(prompt.encode()) < 64_000
+
+
+def test_the_cut_note_names_each_file_the_diff_cuts_or_leaves_out(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "a_small.py").write_text("small = 1\n")
+    (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
+    (branch / "later.py").write_text("later = 1\n")
+    git(branch, "config", "diff.noprefix", "true")
+    git(branch, "config", "color.ui", "always")
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
+    assert note.endswith(": huge.py, later.py]")
+    assert prompt.index(challenge.CUT_RULE) < prompt.index("\nFENCE ")
+
+
+def test_the_cut_note_of_a_change_with_many_files_names_every_cut_file(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for index in range(1000):
+        (branch / f"module_{index:04}.py").write_text(f"value = {index}\n")
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    note = next(line for line in prompt.splitlines() if line.startswith("[diff cut"))
+    assert note.endswith(", module_0999.py]")
+    assert note.count(", ") > 500
+    assert len(prompt.encode()) < challenge_bundle.PROMPT_LIMIT_BYTES
+
+
+def cut_change(branch: Path) -> None:
+    (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
+
+
+@pytest.mark.parametrize(
+    ("output", "outcome"),
+    [
+        ("Looks right.\nVERDICT: clean", "not done: codex did not write"),
+        (f"{challenge.CUT_READ}\n\nVERDICT: clean", "clean"),
+        (f"{challenge.CUT_READ}\nhuge.py was not read.\nVERDICT: clean", "not done"),
+        ("huge.py:9 wrong\nVERDICT: findings", "findings"),
+    ],
+)
+def test_a_clean_review_of_a_cut_diff_counts_only_when_it_says_it_read_each_cut_file(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+    outcome: str,
+) -> None:
+    cut_change(branch)
+    big(branch)
+    fake_cli(tmp_path / "bin", "codex", output)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    challenge.challenge(branch, None, None)
+    assert record_of(branch)["outcome"].startswith(outcome)
+    assert challenge.CUT_READ in challenge.CUT_RULE
+
+
+def test_a_host_hand_in_of_a_cut_diff_needs_the_line_that_it_read_each_cut_file(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cut_change(branch)
+    token = asked(branch, monkeypatch, capsys)
+    session(monkeypatch, CODEX)
+    challenge_host.task(branch, token)
+    with pytest.raises(ValueError, match="read each cut file"):
+        challenge_host.answer(branch, token, "Looks right.\nVERDICT: clean")
+    text = f"Looks right.\n{challenge.CUT_READ}\nVERDICT: clean"
+    assert challenge_host.answer(branch, token, text) == 0
+    assert record_of(branch)["outcome"] == "clean"
+
+
+HE, REQ = "HE", "REQ"
+SHARED_RULE = f"{HE}-UI-SOURCE"
+TOTALS_RULE = f"{REQ}-TOTALS-SHARED"
+REGISTRIES = {
+    HE: ".agents/skills/he/references/requirements.md",
+    REQ: "docs/requirements.md",
+}
+TOTAL_PLAN = (
+    "# Shared total\n\nStatus: Ready\n\n"
+    "## Outcome + scope\nBoth screens show one shared total.\n\n"
+    "## Sources + coverage\n{rows}\n\n"
+    "## Acceptance + steps\n- [x] Both screens use the shared total → `tests/test_total.py::test_shared`\n"
+)
+CITED_ROWS = (
+    f"- {SHARED_RULE}, one source for each part: In scope — one shared total\n"
+    f"- {TOTALS_RULE}, the totals agree: In scope — one shared total, as {SHARED_RULE} asks"
+)
+RULES_PART = (
+    "Rules the changed plans cite, each with the file that holds its text:\n"
+    f"{SHARED_RULE}: {REGISTRIES[HE]}\n"
+    f"{TOTALS_RULE}: {REGISTRIES[REQ]}\n\n"
+)
+NOT_EXTRA = "A part that one of these rules requires is not extra work"
+
+
+def shared_part_branch(
+    branch: Path, rows: str, rules: tuple[str, ...] = (SHARED_RULE, TOTALS_RULE)
+) -> None:
+    """A base with two copies of one total and a registry of `rules`, and a branch that moves the copies into a shared part under a plan with `rows`."""
+    git(branch, "checkout", "-q", "main")
+    for screen in ("a_screen.py", "b_screen.py"):
+        (branch / screen).write_text("def total(xs):\n    return sum(xs)\n")
+    for prefix, name in REGISTRIES.items():
+        (branch / name).parent.mkdir(parents=True, exist_ok=True)
+        (branch / name).write_text(
+            "".join(
+                f"## {rule} — A rule\n\nThe rule's text.\n\nProof: guidance\n\n"
+                for rule in rules
+                if rule.startswith(f"{prefix}-")
+            )
+        )
+    commit(branch, "two copies of one total")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, "merge", "-q", "--ff-only", "main")
+    (branch / "shared.py").write_text("def total(xs):\n    return sum(xs)\n")
+    for screen in ("a_screen.py", "b_screen.py"):
+        (branch / screen).write_text("from shared import total\n")
+    (branch / "features/total").mkdir(parents=True)
+    (branch / "features/total/PLAN.md").write_text(TOTAL_PLAN.format(rows=rows))
+    commit(branch, "one shared total")
+
+
+@pytest.mark.parametrize(
+    ("decline", "intro"),
+    [
+        ("", "The prepared review bundle"),
+        (
+            "\n- Review declined: shared.py:1 one total for two screens :: both need it",
+            "Earlier reviews of this branch, the decisions recorded",
+        ),
+    ],
+)
+def test_the_brief_names_each_rule_the_changed_plans_cite_once_with_where_its_text_lives(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    decline: str,
+    intro: str,
+) -> None:
+    shared_part_branch(branch, CITED_ROWS + decline)
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    brief, fenced = prompt.split("\nFENCE ", 1)
+    assert intro in brief
+    assert "+def total(xs):" in fenced
+    assert RULES_PART in fenced
+    assert NOT_EXTRA in brief
+    assert "Read each cited rule's entry in the file named for it" in brief
+    assert NOT_EXTRA not in fenced
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        "- One source for each part: In scope — one total",
+        f"- {HE}-AAC playback, a codec and no rule: In scope — one total",
+        None,
+    ],
+)
+def test_the_brief_names_no_rules_when_no_changed_plan_cites_one(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: str | None
+) -> None:
+    if rows:
+        shared_part_branch(branch, rows)
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert "Rules the changed plans cite" not in prompt
+    assert NOT_EXTRA not in prompt
+
+
+def test_the_cited_rules_part_keeps_to_its_own_cap(branch: Path) -> None:
+    held = tuple(f"{HE}-RULE-{index:04}" for index in range(300))
+    many = "\n".join(f"- {rule}, a rule: In scope — a part" for rule in held)
+    shared_part_branch(branch, many, held)
+    cut_change(branch)
+    commit(branch, "a diff that is cut")
+    span = (git(branch, "merge-base", "HEAD", "main"), git(branch, "rev-parse", "HEAD"))
+    name = "features/total/PLAN.md"
+    plan = (branch / name).read_text()
+    bare = plan.replace(many, "- A rule: In scope — a part")
+    cited, uncited = (
+        challenge_bundle.open_bundle(branch, *span, [(name, text)], budget=12_000)
+        for text in (plan, bare)
+    )
+    rules = cited.split("\n\nRules the changed plans cite", 1)[1]
+    rules = rules.split("\n\nPrepared diff", 1)[0]
+    assert len(rules.encode()) < challenge_bundle.RULES_BYTES
+    assert f"{held[0]}: {REGISTRIES[HE]}" in rules
+    assert cited.split("Prepared diff", 1)[1] == uncited.split("Prepared diff", 1)[1]

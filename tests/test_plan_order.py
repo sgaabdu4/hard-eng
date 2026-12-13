@@ -582,3 +582,197 @@ def test_an_older_test_does_not_excuse_a_newer_one(
     commit(repository, "plan after both")
     with pytest.raises(ValueError, match="plan first .*test_more"):
         order_problem(repository, base)
+
+
+FIX = "src/app.py"
+REGRESSION = f"- [ ] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+
+
+def fix_plan(row: str = REGRESSION) -> str:
+    text = plan().replace(
+        "Same cause: N/A — fixture command, not a fix.",
+        "Same cause: the total skipped tax; no other place sums it.",
+    )
+    return text.replace(ROW, f"{ROW}\n{row}" if row else ROW)
+
+
+def test_a_fix_plan_without_a_regression_row_fails(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    for row in ("", f"- [ ] Regression: the total skips tax → `{TEST}::test_tax`"):
+        write(repository, PLAN, fix_plan(row))
+        commit(repository, "fix plan")
+        with pytest.raises(ValueError, match=f"{PLAN}: .*`- \\[ \\] Regression:`"):
+            order_problem(repository, base)
+
+
+def test_a_regression_test_added_with_the_fix_fails(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 1\n")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    together = commit(repository, "test and fix together")
+    with pytest.raises(
+        ValueError, match=f"regression first — `{TEST}::test_tax`.*{together[:12]}"
+    ):
+        order_problem(repository, base)
+    git(repository, "switch", "-q", "-c", "later", base)
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "fix")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "test after the fix")
+    with pytest.raises(ValueError, match="regression first"):
+        order_problem(repository, base)
+
+
+def test_a_regression_test_added_before_the_fix_passes(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_order
+
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan first")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "failing test")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "fix")
+    reads: list[set[str]] = []
+    real = plan_order.read_history
+
+    def counted(root: Path, point: str, paths: set[str]) -> list[plan_order.Commit]:
+        reads.append(paths)
+        return real(root, point, paths)
+
+    monkeypatch.setattr(plan_order, "read_history", counted)
+    order_problem(repository, base)
+    assert len(reads) == 1
+    assert {PLAN, TEST, FIX} <= reads[0]
+
+
+def test_a_regression_row_may_name_a_root_file_without_a_dot(
+    repository: Path,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan(REGRESSION.replace(f"`{FIX}`", "`Makefile`")))
+    commit(repository, "plan first")
+    order_problem(repository, base)
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "failing test")
+    write(repository, "Makefile", "test:\n\tpytest\n")
+    commit(repository, "fix")
+    order_problem(repository, base)
+
+
+def test_a_fix_plan_from_the_base_is_judged_when_the_branch_builds_it(
+    repository: Path,
+) -> None:
+    write(repository, PLAN, fix_plan())
+    base = commit(repository, "approved plan")
+    write(repository, FIX, "TOTAL = 1\n")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    write(repository, PLAN, fix_plan(REGRESSION.replace("- [ ]", "- [x]")))
+    commit(repository, "build the plan with its test")
+    with pytest.raises(ValueError, match="regression first"):
+        order_problem(repository, base)
+
+
+def test_a_fix_plan_written_before_the_regression_rule_is_not_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan(""))
+    for when in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+        monkeypatch.setenv(when, "2001-01-01T00:00:00Z")
+    commit(repository, "an old fix plan")
+    for when in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+        monkeypatch.delenv(when)
+    write(repository, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
+    commit(repository, "install the Regression rule")
+    order_problem(repository, base)
+
+
+def test_a_rust_test_in_the_fixed_file_may_land_before_the_fix(
+    repository: Path,
+) -> None:
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    base = commit(repository, "the crate")
+    row = "- [ ] Regression: tax → `src/lib.rs` → `src/lib.rs::test_tax`"
+    write(repository, PLAN, fix_plan(row))
+    commit(repository, "plan first")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_tax() {}\n}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n" + tests)
+    commit(repository, "failing test")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests)
+    commit(repository, "fix")
+    order_problem(repository, base)
+
+
+def test_the_rule_date_is_read_once_for_all_fix_plans(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_order
+
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan(""))
+    write(repository, "features/other/PLAN.md", fix_plan(""))
+    commit(repository, "two fix plans")
+    reads: list[Path] = []
+    real = plan_order._rule_date
+
+    def counted(root: Path) -> object:
+        reads.append(root)
+        return real(root)
+
+    monkeypatch.setattr(plan_order, "_rule_date", counted)
+    with pytest.raises(ValueError, match="features/other/PLAN.md"):
+        order_problem(repository, base)
+    assert len(reads) == 1
+
+
+def test_two_rust_tests_in_the_fixed_file_are_not_each_others_fix(
+    repository: Path,
+) -> None:
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    base = commit(repository, "the crate")
+    rows = (
+        "- [ ] Regression: tax → `src/lib.rs` → `src/lib.rs::test_tax`\n"
+        "- [ ] Regression: fee → `src/lib.rs` → `src/lib.rs::test_fee`"
+    )
+    write(repository, PLAN, fix_plan(rows))
+    commit(repository, "plan first")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_tax() {}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n" + tests + "}\n")
+    commit(repository, "first failing test")
+    tests += "    #[test]\n    fn test_fee() {}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n" + tests + "}\n")
+    commit(repository, "second failing test")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests + "}\n")
+    commit(repository, "fix")
+    order_problem(repository, base)
+
+
+def test_a_test_in_another_file_does_not_hide_an_earlier_fix(
+    repository: Path,
+) -> None:
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    write(repository, "src/fee.rs", "pub const FEE: u32 = 0;\n")
+    base = commit(repository, "the crate")
+    rows = (
+        "- [ ] Regression: tax → `src/lib.rs` → `src/lib.rs::test_tax`\n"
+        "- [ ] Regression: fee → `src/fee.rs` → `tests/fee.rs::test_fee`"
+    )
+    write(repository, PLAN, fix_plan(rows))
+    commit(repository, "plan first")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n")
+    write(repository, "tests/fee.rs", "#[test]\nfn test_fee() {}\n")
+    commit(repository, "tax fix with the fee test")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_tax() {}\n}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests)
+    commit(repository, "tax test after its fix")
+    write(repository, "src/fee.rs", "pub const FEE: u32 = 1;\n")
+    commit(repository, "fee fix")
+    with pytest.raises(ValueError, match="regression first — `src/lib.rs::test_tax`"):
+        order_problem(repository, base)

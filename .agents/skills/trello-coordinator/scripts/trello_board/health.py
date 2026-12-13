@@ -1,5 +1,6 @@
 import json
 import re
+import stat
 import subprocess
 import urllib.parse
 import urllib.request
@@ -8,14 +9,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .api import OPENER, TrelloError
-from .board import Snapshot
-from .config import Config
+from .board import CARD_NUMBER, Snapshot
+from .config import Config, check_key_file_path
 from .secrets import TRACKER_TOKEN, Place, git
 from .shapes import Json, Obj, obj, objs, parse_time, text
 
 GATES = "hard-eng.gates.json"
 MERGED_FOR = timedelta(hours=1)
-CARD_NUMBER = re.compile(r"^\s*#(\d+)")
 CARD_BRANCH = re.compile(r"(?:^|/)card(\d+)(?:[-/_.]|$)")
 NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next";\s*results="true"')
 PULL_FIELDS = "number,url,title,body,headRefName,mergedAt"
@@ -23,27 +23,105 @@ PAGE_LIMIT = 100
 SECONDS = 120
 
 
-def base_branch(root: Path) -> str:
+def read_gates(root: Path) -> Obj:
     try:
-        policy = obj(json.loads((root / GATES).read_text()).get("shipping"))
+        return obj(json.loads((root / GATES).read_text()))
     except (OSError, ValueError, AttributeError):
-        policy = {}
+        return {}
+
+
+def base_branch(root: Path, gates: Obj | None = None) -> str:
+    loaded = read_gates(root) if gates is None else gates
+    policy = obj(loaded.get("shipping"))
     if base := text(policy.get("base")):
         return base
     head = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     return head.stdout.strip().removeprefix("origin/") if head.returncode == 0 else ""
 
 
-def refuse_stale_checkout(place: Place) -> None:
-    """`check` runs only in the main checkout, with `.hooks` at least as new as the base branch's."""
-    if place.root.resolve() != place.main.resolve():
+def browser_role_env_files(gates: Obj) -> list[tuple[str, str]]:
+    roles = obj(obj(gates.get("browser")).get("roles"))
+    files: list[tuple[str, str]] = []
+    for name, entry in roles.items():
+        role = obj(entry)
+        if "env_file" in role:
+            raw = role["env_file"]
+            files.append((name, raw if isinstance(raw, str) else ""))
+    return files
+
+
+def key_file_problem(root: Path, base: Path, rel: str) -> str:
+    target = root / rel
+    try:
+        resolved = target.resolve()
+    except OSError:
+        return f"Key file: {rel} could not be read"
+    if not resolved.is_relative_to(base):
+        return f"Key file: {rel} points outside the repository"
+    try:
+        info = target.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return f"Key file: {rel} is missing"
+    except OSError:
+        return f"Key file: {rel} could not be read"
+    if not stat.S_ISREG(info.st_mode):
+        return f"Key file: {rel} is missing"
+    try:
+        if not target.read_bytes().strip():
+            return f"Key file: {rel} is empty"
+    except OSError:
+        return f"Key file: {rel} could not be read"
+    return ""
+
+
+def missing_key_files(
+    root: Path, configured: tuple[str, ...], gates: Obj | None = None
+) -> list[str]:
+    """Report each configured key file or browser role env_file that is invalid, missing, unreadable or empty in root."""
+    loaded = read_gates(root) if gates is None else gates
+    findings: list[str] = []
+    seen: set[str] = set()
+    base = root.resolve()
+    items = [*browser_role_env_files(loaded), *(("", raw) for raw in configured)]
+    for role, raw in items:
+        try:
+            rel = check_key_file_path(raw)
+        except ValueError:
+            source = (
+                f"browser.roles.{role}.env_file ({raw or 'empty'})"
+                if role
+                else (raw or "<empty>")
+            )
+            if source not in seen:
+                seen.add(source)
+                findings.append(f"Key file: {source} must be a repo-relative path")
+            continue
+        if rel in seen:
+            continue
+        seen.add(rel)
+        if problem := key_file_problem(root, base, rel):
+            findings.append(problem)
+    return findings
+
+
+def in_main_checkout(place: Place) -> bool:
+    return place.root.resolve() == place.main.resolve()
+
+
+def main_checkout_only(place: Place, command: str, then: str) -> None:
+    if not in_main_checkout(place):
         raise TrelloError(
-            f"check runs only in the main checkout, not in a worktree; "
-            f"start the coordinator in {place.main}"
+            f"{command} runs only in the main checkout, not in a worktree; {then}"
         )
-    base = base_branch(place.root)
+
+
+def refuse_stale_checkout(place: Place) -> Obj:
+    """`check` runs only in the main checkout, with `.hooks` at least as new as the base branch's; returns parsed `hard-eng.gates.json`."""
+    main_checkout_only(place, "check", f"start the coordinator in {place.main}")
+    gates = read_gates(place.root)
+    base = base_branch(place.root, gates)
     if not base:
-        return
+        return gates
     fetched = git(place.root, "fetch", "--quiet", "origin", base, timeout=SECONDS)
     if fetched.returncode:
         raise TrelloError(
@@ -57,13 +135,13 @@ def refuse_stale_checkout(place: Place) -> None:
         or git(place.root, "merge-base", "--is-ancestor", newest, "HEAD").returncode
         == 0
     ):
-        return
+        return gates
     trees = [
         git(place.root, "rev-parse", f"{ref}:.hooks").stdout.strip()
         for ref in ("HEAD", "FETCH_HEAD")
     ]
     if trees[0] and trees[0] == trees[1]:
-        return
+        return gates
     raise TrelloError(
         f".hooks in this checkout is older than on origin/{base}; "
         f"in the main checkout, switch to {base} and pull it, then run check again"
@@ -164,12 +242,25 @@ def fetch_page(url: str, token: str) -> tuple[list[Json], str]:
     )
 
 
+def listed_issue(row: Json) -> Obj:
+    issue = obj(row)
+    events = text(issue.get("count"))
+    return {
+        "id": text(issue.get("shortId")),
+        "title": text(issue.get("title")),
+        "firstSeen": text(issue.get("firstSeen")),
+        "lastSeen": text(issue.get("lastSeen")),
+        "events": int(events) if events.isdigit() else 0,
+        "cameBack": issue.get("substatus") == "regressed",
+    }
+
+
 def unresolved_issues(
     tracker: dict[str, str],
     token: str,
     fetch: Callable[[str, str], tuple[list[Json], str]],
-) -> int:
-    """The number of unresolved issues in the tracker's project, counted over every page."""
+) -> tuple[int, list[Json]]:
+    """The unresolved issues in the tracker's project: their count over every page, and the first page's issues as the tracker sorts them."""
     organization = urllib.parse.quote(tracker["organization"], safe="")
     project = urllib.parse.quote(tracker["project"], safe="")
     url = (
@@ -177,11 +268,14 @@ def unresolved_issues(
         "?query=is%3Aunresolved&limit=100"
     )
     total = 0
-    for _ in range(PAGE_LIMIT):
+    listed: list[Json] = []
+    for page in range(PAGE_LIMIT):
         rows, url = fetch(url, token)
         total += len(rows)
+        if page == 0:
+            listed = [listed_issue(row) for row in rows]
         if not url:
-            return total
+            return total, listed
     raise TrelloError(
         f"The error tracker has more than {PAGE_LIMIT * 100} unresolved issues"
     )
@@ -194,8 +288,9 @@ def health_report(
     root: Path,
     open_items: Callable[[str], list[str]],
     token: str,
+    gates: Obj | None = None,
 ) -> Obj:
-    """Merged cards left in Doing, the tracker's unresolved total and what was not read; healthy only when none is left, each read worked and nothing is unresolved."""
+    """Merged cards left in Doing, the tracker's unresolved issues and what was not read; healthy only when none is left, each read worked and nothing is unresolved."""
     not_checked: list[Json] = []
     unread = False
     try:
@@ -215,13 +310,16 @@ def health_report(
         )
     else:
         try:
-            count = unresolved_issues(tracker, token, fetch_page)
+            count, issues = unresolved_issues(tracker, token, fetch_page)
         except (TrelloError, OSError, ValueError) as error:
             unread = True
             not_checked.append(f"Error tracker: {error}")
         else:
             name = f"{tracker['organization']}/{tracker['project']}"
-            errors.append({"project": name, "unresolved": count})
+            errors.append({"project": name, "unresolved": count, "issues": issues})
+    if key_gaps := missing_key_files(root, config.key_files, gates):
+        unread = True
+        not_checked.extend(key_gaps)
     unresolved = sum(int(obj(row).get("unresolved") or 0) for row in errors)
     quiet = not merged and not unread and unresolved == 0
     return {

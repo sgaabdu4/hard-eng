@@ -19,7 +19,7 @@ from ci_jobs import add_shard_option
 from conftest import SOURCE, commit, configure, gate, git
 from coverage_sources import python_coverage
 from gate_config import Gate, Group, affected_groups, validate_group
-from gate_times import gate_limit
+from gate_times import gate_limit, gate_times
 from process_group import passed_minutes
 from reports import completed_tests, junit_root, reported_skips
 from shards import (
@@ -364,7 +364,7 @@ def test_an_empty_shard_starts_no_pytest(
     runner: ModuleType, shard_project: Path
 ) -> None:
     assert run_part(runner, "4", 4) is False
-    assert log_lines(shard_project) == ["collect"]
+    assert log_lines(shard_project) == []
     kept = shard_project / "coverage/shards/4"
     assert [path.name for path in kept.iterdir()] == ["shard-files.txt"]
     assert (kept / "shard-files.txt").read_text() == ""
@@ -375,7 +375,7 @@ def test_shard_time_does_not_shorten_the_full_gate_limit(
     runner: ModuleType, shard_project: Path
 ) -> None:
     assert run_part(runner, "2") is False
-    times = json.loads((shard_project / ".git/hard-eng-gate-times.json").read_text())
+    times = json.loads(gate_times(shard_project).read_text())
     assert list(times) == ["./tests@shard"]
     assert gate_limit(shard_project, "./tests", 900) == 900
 
@@ -932,6 +932,7 @@ def test_a_verbose_setting_in_the_pytest_settings_leaves_the_shard_files_exact(
 def test_a_listing_that_names_no_file_is_refused(
     runner: ModuleType, shard_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    add_to_settings(shard_project, 'norecursedirs = ["extra"]\n')
     assert run_command(runner, [sys.executable, "-c", "pass", "pytest"]) is True
     assert "pytest could not list the tests of this shard" in capsys.readouterr().out
 

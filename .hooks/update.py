@@ -4,7 +4,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
 from datetime import datetime
@@ -22,7 +21,7 @@ from project_files import replace_file as atomic_replace_file
 from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
 from submodules import update_submodules
 from update_gates import validate_gates
-from update_notices import newer_notice, stale_error
+from update_notices import base_first_note, newer_notice, stale_error
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
@@ -168,8 +167,10 @@ def newer_revisions(previous: str, opened: str | None) -> tuple[str | None, str 
     return newest, None
 
 
-def freshness_notice(root: Path, opened: str | None) -> str | None:
-    """The notice for a newer verified revision that came after the pull request opened at `opened`, or None. Raises when a newer verified revision came before it, or when the installed revision is not a published, verified commit."""
+def freshness_notice(
+    root: Path, opened: str | None, task: str | None = None
+) -> str | None:
+    """The notice for a newer verified revision that came after the pull request at `task` opened at `opened`, or None. Raises when a newer verified revision came before it, unless that PR targets the update base and the update PR fails only where the base fails, or when the installed revision is not a published, verified commit."""
     marker = root / SOURCE_FILE
     if not marker.exists():
         return None
@@ -186,6 +187,8 @@ def freshness_notice(root: Path, opened: str | None) -> str | None:
             f"Hard Eng freshness could not be verified: {error}"
         ) from error
     if before is not None:
+        if task and (note := base_first_note(root, before, task)):
+            return note
         raise stale_error(root, before)
     return None if newest is None else newer_notice(root, newest)
 
@@ -217,39 +220,14 @@ def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, 
         check=True,
         timeout=60,
     )
-    update_submodules(source, stdout=sys.stderr, timeout=120)
-    update_submodules(old, source, stdout=sys.stderr, timeout=120)
+    update_submodules(source, timeout=120)
+    update_submodules(old, source, timeout=120)
     return source, old
 
 
 def shared_sources(revision: str, previous: str) -> tuple[Path, Path]:
     """The source and previous trees, fetched once per run and cleaned up when it exits."""
     return source_trees.shared(REPOSITORY, revision, previous, fetch_sources)
-
-
-def revision_follows(revision: str, reference: str) -> bool:
-    """Whether upstream's history puts revision after reference."""
-    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
-        subprocess.run(
-            [
-                "git",
-                "clone",
-                "--quiet",
-                "--bare",
-                "--filter=blob:none",
-                REPOSITORY,
-                temporary,
-            ],
-            check=True,
-            timeout=120,
-        )
-        ordered = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", reference, revision],
-            cwd=temporary,
-            check=False,
-            timeout=30,
-        )
-    return revision != reference and ordered.returncode == 0
 
 
 def scaffold_files(source: Path) -> set[str]:
@@ -933,7 +911,11 @@ def check_scaffold_update(
     found = update_in_diff(root, base)
     if found is None or (not rules_proven and found[2] & RULE_FILES):
         return False
+    from update_pr import project_setup_edit
+
     names = found[2] - {DEBT_FILE}
+    if project_setup_edit(root, base, names):
+        return False
     if update_wrote(root, base, names, found[:2], whole=True) != names:
         return False
     if sources:

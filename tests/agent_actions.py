@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
-REFERENCE_FILE = re.compile(r"skills/[\w-]+/references/[\w./-]+\.md$")
+REFERENCE_FILE = re.compile(r"skills/[\w-]+/[\w./-]+\.md$")
 SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
@@ -81,7 +81,8 @@ def claude_actions(found: list[dict[str, object]]) -> list[Action]:
         elif part.get("name") == "Read" and (
             skill := SKILL_FILE.search(str(arguments.get("file_path")))
         ):
-            actions.append(Action("skill", skill.group(1), ok))
+            whole = result_text(result.get("content"), None)
+            actions.append(Action("skill", skill.group(1), ok, whole[-2000:], whole))
         elif part.get("name") == "Read" and (
             REFERENCE_FILE.search(path := str(arguments.get("file_path")))
             or SAVED_RESULT.search(path)
@@ -150,7 +151,7 @@ def returned_text(actions: list[Action]) -> str:
     return "\n".join(
         action.result
         for action in actions
-        if action.ok and action.kind in {"command", "reference"}
+        if action.ok and action.kind in {"command", "reference", "skill"}
     )
 
 
@@ -158,6 +159,30 @@ def read_reference(actions: list[Action], name: str, root: Path) -> bool:
     """Whether the client read the reference file: the results of all its successful Read calls and commands, together, hold at least three different lines of it."""
     seen = returned_text(actions)
     return sum(line in seen for line in set(reference_lines(root, name))) >= 3
+
+
+def read_file(seen: str, path: Path) -> bool:
+    """Whether the pooled tool results hold three long lines of the file, or every long line of a shorter one, so a line a tool cut does not count."""
+    lines = {
+        line for raw in path.read_text().splitlines() if len(line := raw.strip()) >= 40
+    }
+    return bool(lines) and sum(line in seen for line in lines) >= min(3, len(lines))
+
+
+def rule_files_read(actions: list[Action], root: Path) -> list[str]:
+    """The installed skill files under root that the run loaded with Claude's Skill tool, which keeps no result, or that its successful reads and commands returned."""
+    seen = returned_text(actions)
+    loaded = {
+        action.detail
+        for action in actions
+        if action.ok and action.kind == "skill" and not action.result
+    }
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in root.glob(".agents/skills/*/**/*.md")
+        if (path.name == "SKILL.md" and path.parent.name in loaded)
+        or read_file(seen, path)
+    )
 
 
 def missing_rules(

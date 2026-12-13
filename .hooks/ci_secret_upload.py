@@ -367,16 +367,12 @@ def variable_reads(scripts: Iterable[str], set_here: Iterable[str] = ()) -> list
     return sorted(reads)
 
 
-def _line_of(text: str, needle: str) -> int:
-    at = text.find(needle) if needle else -1
-    return text.count("\n", 0, at) + 1 if at >= 0 else 1
-
-
 def _github_upload_hits(name: str, text: str) -> list[str]:
-    from ci_cache import workflow_parts
+    from ci_cache import StepSpans, step_line, step_spans, workflow_parts
 
     data, jobs = workflow_parts(text)
     hits: list[str] = []
+    spans: StepSpans | None = None
     for job_name, job in jobs.items():
         if not isinstance(job, dict) or not isinstance(steps := job.get("steps"), list):
             continue
@@ -395,8 +391,9 @@ def _github_upload_hits(name: str, text: str) -> list[str]:
             if not (secrets and first and uploads_on_failure(when)):
                 continue
             label = step.get("name") or f"#{index}"
+            spans = step_spans(text) if spans is None else spans
             hits.append(
-                f"{name}:{_line_of(text, first)} job {job_name} step {label!r} uploads "
+                f"{name}:{step_line(text, job_name, index, (first,), spans)} job {job_name} step {label!r} uploads "
                 f"{first} when the job fails or always runs, and the job reads "
                 f"{', '.join(secrets)}"
             )
@@ -415,6 +412,20 @@ def _effective(
     if key in job or not _inherits(job, key):
         return job.get(key)
     return default.get(key)
+
+
+def _key_line(text: str, key: str) -> int:
+    forms = (f"{key}:", f'"{key}":', f"'{key}':")
+    return next(
+        (
+            number
+            for number, line in enumerate(text.splitlines(), 1)
+            for form in forms
+            if line.startswith(form)
+            and line[len(form) :].strip()[:1] in ("", "#", "&", "*")
+        ),
+        1,
+    )
 
 
 def _gitlab_upload_hits(name: str, text: str) -> list[str]:
@@ -453,7 +464,7 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
         first = browser_output(gitlab_script(artifacts.get("paths")))
         if first and reads:
             hits.append(
-                f"{name}:{_line_of(text, job_name + ':')} job {job_name} keeps {first} "
+                f"{name}:{_key_line(text, job_name)} job {job_name} keeps {first} "
                 f"when it fails or always runs, and its scripts read "
                 f"{', '.join('$' + read for read in reads)}"
             )

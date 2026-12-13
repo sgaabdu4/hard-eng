@@ -166,15 +166,17 @@ def reads_review(name: str, linked: set[str]) -> bool:
     )
 
 
-def last_completed_review(root: Path, revision: str) -> tuple[str, dict[str, str]]:
-    """The newest completed review of this branch since it was made, as its commit and record; empty when none exists."""
+def last_completed_review(
+    root: Path, revision: str, *, once: bool = False
+) -> tuple[str, dict[str, str]]:
+    """The newest completed review of this branch since it was made, as its commit and record; empty when none exists, or when it counts for its run only and `once` is not asked."""
     for commit, made in branch_reflog(root):
         if made:
             break
         done = store(root, commit).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
         if record and not record["outcome"].startswith("not done"):
-            if commit == revision or record.get("once"):
+            if commit == revision or (record.get("once") and not once):
                 return "", {}
             return commit, record
     return "", {}
@@ -228,6 +230,7 @@ def carry_to(
     }
     found.pop("settled_from", None)
     found.pop("tree", None)
+    found.pop("seen", None)
     store(root, revision).with_suffix(".json").write_text(json.dumps(found))
     return found
 
@@ -917,7 +920,11 @@ def _carry_clean(
     record: dict[str, str],
 ) -> dict[str, str]:
     if old == point:
-        git_text(root, "merge-base", "--is-ancestor", head, revision)
+        if record.get("once") and (
+            len(set(git_text(root, "rev-parse", f"{head}^", f"{revision}^").split()))
+            > 1
+        ):
+            git_text(root, "merge-base", "--is-ancestor", head, revision)
         if _plan_or_doc_only(root, head, revision, point):
             return carry_to(root, record, revision, point, head, reason="plan-only")
         return {}
@@ -945,12 +952,14 @@ def _carry_equal_tree(root: Path, revision: str, point: str) -> dict[str, str]:
 
 
 def carried(root: Path, revision: str) -> dict[str, str]:
-    """Carry a clean review across plan/docs-only commits, a Hard Eng update, a disjoint-base rebase, or a history rewrite with an equal tree, or settle answered findings in code."""
-    head, record = last_completed_review(root, revision)
+    """Carry a clean review across plan/docs-only commits, a Hard Eng update, a disjoint-base rebase, or a history rewrite with an equal tree, or settle answered findings in code; a review that counts for its run only carries across plan/docs-only commits alone."""
+    head, record = last_completed_review(root, revision, once=True)
     point = default_branch_point(root)
     old = record.get("covers")
     if not point:
         return {}
+    if record.get("once") and (record["outcome"], old) != ("clean", point):
+        head = ""
     if not (head and isinstance(old, str)):
         return _carry_equal_tree(root, revision, point)
     if git_text(root, "status", "--porcelain", "--untracked-files=all"):

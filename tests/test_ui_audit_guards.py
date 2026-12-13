@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from browser_notes import action_mark, actions_file, record_action, session_actions
 from test_browser import Site, plain_step, session
 from test_ui_quality import pair
 from ui_capture import PRESS_STYLE, WIDTHS, capture, measure_refusal
@@ -78,7 +79,7 @@ AUDIT_FAULTS = {
     "clipped-chrome": (
         (
             "<aside style='position:fixed;top:0;left:0;width:200px;height:960px;overflow:visible'>"
-            "<div style='height:880px'>Nav</div>"
+            "<div style='height:880px;padding-left:16px'>Nav</div>"
             "<button style='min-height:44px;min-width:120px;font-size:16px'>Sign out</button></aside>"
         ),
         "clipped-chrome",
@@ -104,7 +105,7 @@ def test_each_runtime_audit_guard_finds_one_fault(
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
     found = capture(browser, tmp_path, site, "audit")
     for width in WIDTHS:
@@ -116,7 +117,7 @@ def test_a_one_line_button_and_a_wrapped_text_link_pass_the_label_rule(
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style><body>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style><body>"
         "<button style='min-height:44px;min-width:44px;font-size:16px'>Save</button>"
         "<p style='width:120px'>Read the <a href='/rent'>full rent schedule for the unit</a> now.</p>"
         "</body>"
@@ -131,7 +132,7 @@ def test_a_bordered_card_link_and_a_button_with_stacked_blocks_pass_the_label_ru
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style><body>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style><body>"
         "<a href='/unit' style='display:block;width:200px;border:1px solid #333;padding:8px;color:#111'>"
         "<span style='display:block'>Unit 4B</span>"
         "<span style='display:block'>Two rooms, second floor</span></a>"
@@ -151,7 +152,7 @@ def test_sequential_fetch_waterfall_and_layout_shift_are_measured(
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / "pages/waterfall.html").write_text(
         "<!doctype html><html lang=en><title>Waterfall</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style>"
         "<body><main><h1 style='font-size:24px;font-weight:700'>Board</h1><p id='out'>Loading</p></main>"
         "<script>(async () => {"
         "for (let i = 0; i < 4; i++) {"
@@ -169,7 +170,7 @@ def test_sequential_fetch_waterfall_and_layout_shift_are_measured(
 
     (tmp_path / "pages/cls.html").write_text(
         "<!doctype html><html lang=en><title>Shift</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style>"
         "<body><div id='slot'></div>"
         "<main id='content' style='height:500px;background:#fff'>"
         "<h1 style='font-size:24px;font-weight:700;margin:0'>Summary</h1>"
@@ -248,8 +249,8 @@ def board(tmp_path: Path, name: str, script: str, buttons: str = "") -> None:
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / f"pages/{name}.html").write_text(
         "<!doctype html><html lang=en><title>Board</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style>"
-        "<body><main><h1 style='font-size:24px;font-weight:700'>Board</h1>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}{PRESS_STYLE}</style>"
+        "<body><main><h1 style='font-size:24px;font-weight:700;margin:0 0 8px'>Board</h1>"
         f"{buttons}<p>Ready</p></main><script>{script}</script></body>"
     )
 
@@ -310,7 +311,7 @@ def press_clicks(tmp_path: Path, name: str, buttons: str) -> None:
 
 def past_the_reaction_window(tmp_path: Path, browser: ModuleType, name: str) -> None:
     """Wait on the page clock until the last logged action is older than the reaction limit, so the fetches of a later step cannot count as its reaction."""
-    last = browser.actions_file(browser.output_folder(tmp_path), name).read_text()
+    last = actions_file(browser.output_folder(tmp_path), name).read_text()
     stamp = int(last.strip().splitlines()[-1].split(" ", 1)[0])
     until = stamp + LIMITS["action_reaction_ms"] + 100
     plain_step(
@@ -438,7 +439,7 @@ def test_the_record_holds_each_element_with_its_facts(
 ) -> None:
     (tmp_path / "pages/values.html").write_text(
         "<!doctype html><html lang=en><title>Values</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{VALUES_PAGE}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}</style><body>{VALUES_PAGE}</body>"
     )
     name = session()
     open_board(tmp_path, site, name, "values")
@@ -498,7 +499,7 @@ def test_the_record_holds_the_corner_radius_of_every_rounded_element(
 ) -> None:
     (tmp_path / "pages/radii.html").write_text(
         "<!doctype html><html lang=en><title>Radii</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style><body><main>"
+        "<style>body{margin:0;padding:0 16px;font:16px sans-serif}</style><body><main>"
         "<h1 style='font-size:24px;margin:0 0 14px'>Radii</h1>"
         "<button style='min-height:44px;min-width:120px;font-size:16px;border-radius:6px'>Go</button>"
         "<p style='margin:14px 0'><span style='display:inline-block;padding:2px 8px;background:#dde;border-radius:4px;font-size:14px'>New</span></p>"
@@ -559,7 +560,7 @@ def test_a_four_wave_load_still_fails_after_an_older_action_in_the_session(
     try:
         finished(tmp_path, name)
         origin = float(plain_step(tmp_path, name, "eval", "performance.timeOrigin"))
-        browser.actions_file(browser.output_folder(tmp_path), name).write_text(
+        actions_file(browser.output_folder(tmp_path), name).write_text(
             f"{int(origin) - 100} click\n"
         )
         assert measured(tmp_path, browser, name) == [("fetch-waterfall", "load")]
@@ -623,7 +624,7 @@ def test_an_eval_step_and_the_page_cannot_add_an_action(
     board(tmp_path, "plain", "")
     name = session()
     open_board(tmp_path, site, name, "plain")
-    marks = browser.actions_file(browser.output_folder(tmp_path), name)
+    marks = actions_file(browser.output_folder(tmp_path), name)
     try:
         plain_step(
             tmp_path,
@@ -692,13 +693,13 @@ NO_MARK = {
 def test_a_step_that_commits_input_is_marked(
     browser: ModuleType, steps: list[str], label: str
 ) -> None:
-    assert browser.action_mark(["--session", "s", *steps]) == ("s", label)
-    assert browser.action_mark(["--session=s", *steps]) == ("s", label)
+    assert action_mark(["--session", "s", *steps]) == ("s", label)
+    assert action_mark(["--session=s", *steps]) == ("s", label)
 
 
 @pytest.mark.parametrize("steps", NO_MARK.values(), ids=NO_MARK)
 def test_any_other_step_is_not_marked(browser: ModuleType, steps: list[str]) -> None:
-    assert browser.action_mark(["--session", "s", *steps]) is None
+    assert action_mark(["--session", "s", *steps]) is None
 
 
 @pytest.mark.parametrize(
@@ -723,7 +724,7 @@ def test_any_other_step_is_not_marked(browser: ModuleType, steps: list[str]) -> 
     ],
 )
 def test_a_misread_step_is_not_marked(browser: ModuleType, argv: list[str]) -> None:
-    assert browser.action_mark(argv) is None
+    assert action_mark(argv) is None
 
 
 def test_recording_an_action_never_fails_the_step_or_prints(
@@ -733,18 +734,18 @@ def test_recording_an_action_never_fails_the_step_or_prints(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     folder = browser.output_folder(tmp_path)
-    browser.actions_file(folder, "s").mkdir()
-    browser.record_action(folder, ["--session", "s", "click", "#a"])
-    browser.record_action(folder, ["--session", "t", "click", "#a"])
+    actions_file(folder, "s").mkdir()
+    record_action(folder, ["--session", "s", "click", "#a"])
+    record_action(folder, ["--session", "t", "click", "#a"])
     seen = capfd.readouterr()
     assert (seen.out, seen.err) == ("", "")
-    browser.actions_file(folder, "t").write_text("junk\n12 click\n-3 click\n9 \nx y\n")
-    assert browser.session_actions(folder, "t") == [(12, "click")]
+    actions_file(folder, "t").write_text("junk\n12 click\n-3 click\n9 \nx y\n")
+    assert session_actions(folder, "t") == [(12, "click")]
 
     board(tmp_path, "plain", "")
     name = session()
     open_board(tmp_path, site, name, "plain")
-    browser.actions_file(folder, name).mkdir()
+    actions_file(folder, name).mkdir()
     try:
         plain_step(tmp_path, name, "click", "body")
     finally:
@@ -760,7 +761,7 @@ def test_display_heading_custom_select_sticky_sidebar_and_parallel_fetches_pass(
         f"<style>body{{margin:0;font:500 16px sans-serif}}{PRESS_STYLE}</style>"
         "<body><div style='display:flex;align-items:flex-start'>"
         "<aside style='position:sticky;top:0;width:120px;height:960px;overflow:visible'>"
-        "<div style='height:880px'>Nav</div>"
+        "<div style='height:880px;padding-left:16px'>Nav</div>"
         "<button style='min-height:44px;min-width:100px;font-size:16px'>Sign out</button></aside>"
         "<main style='height:1800px;padding:16px'>"
         "<h1 style='font-size:48px;font-weight:400;margin:0'>Overview</h1>"
@@ -967,7 +968,7 @@ def test_code_decides_each_kind_the_same_way_in_five_real_captures(
     (tmp_path / "DESIGN.md").write_text(KIND_TOKENS)
     (tmp_path / "pages/kinds.html").write_text(
         "<!doctype html><html lang=en><title>Kinds</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{KIND_PAGE}</body>"
+        f"<style>body{{margin:0;padding:0 16px;font:16px sans-serif}}</style><body>{KIND_PAGE}</body>"
     )
     runs = []
     for _ in range(5):

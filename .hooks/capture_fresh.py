@@ -13,21 +13,30 @@ TAKING_FILES = frozenset(
     (
         ".hooks/browser.py",
         ".hooks/browser_engine.py",
+        ".hooks/browser_notes.py",
+        ".hooks/browser_states.py",
         ".hooks/ui_measure.py",
         ".hooks/ui_axe.py",
         ".hooks/ui_flash.py",
         ".hooks/ui_requests.py",
         ".hooks/ui_rows.py",
+        ".hooks/ui_fold.py",
         ".hooks/ui_shape.py",
         ".hooks/ui_spacing.py",
         ".hooks/ui_alignment.py",
         ".hooks/ui_motion.py",
         ".hooks/ui_sprawl.py",
-        ".hooks/ui_tokens.py",
-        ".hooks/ui_exempt.py",
-        ".hooks/tool_setup.py",
+        ".hooks/ui_scale.py",
+        ".hooks/ui_tells.py",
+        ".hooks/secret_text.py",
+        ".hooks/route_privacy.py",
+        ".hooks/ui_view.py",
+        ".hooks/ui_faults.py",
     )
 )
+REPORT_FOLDER = "docs/client-report/"
+ENGINE_MOVED = "the browser engine pins"
+TOOL_SETUP = ".hooks/tool_setup.py"
 TOOL_FILES = frozenset(
     (
         "hard-eng.gates.json",
@@ -54,11 +63,11 @@ def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
 
 
 def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
-    """Whether a changed file cannot change what a capture shows: a test-named file, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
+    """Whether a changed file cannot change what a capture shows: a test-named file, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
     from update import maybe_installed
 
     path = PurePosixPath(name)
-    if is_test_name(path):
+    if is_test_name(path) or name.startswith(REPORT_FOLDER):
         return True
     if name in TAKING_FILES or any(
         fnmatch.fnmatchcase(name, item) for item in patterns
@@ -209,6 +218,17 @@ def screen_dirty(root: Path, head: str) -> bool:
     return any(not screen_neutral(name, patterns, folders) for name in names)
 
 
+def engine_pins() -> dict[str, str]:
+    """The pins of the engine that takes a capture: the headless shell with its hashes and the agent-browser package; no other pin of the tool setup changes a picture."""
+    import tool_setup
+
+    return {
+        "shell": tool_setup.SHELL_VERSION,
+        "shell_sha256": ",".join(sorted(tool_setup.SHELL_SHA256.values())),
+        "tool": tool_setup.package_spec("agent-browser"),
+    }
+
+
 def carry_changes(
     root: Path, record: Mapping[str, object], head: str
 ) -> list[str] | None:
@@ -226,6 +246,10 @@ def carry_changes(
     names = tree_changes(root, taken, head)
     if names is None:
         return None
+    if TOOL_SETUP in names:
+        pins = record.get("engine")
+        if pins is None or pins != engine_pins():
+            return [ENGINE_MOVED]
     patterns = ui_patterns(root)
     key = (str(root), taken, head, tuple(patterns))
     if key not in SCREEN_CHANGES:

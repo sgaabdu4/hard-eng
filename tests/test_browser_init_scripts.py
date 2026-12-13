@@ -5,6 +5,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from browser_notes import keep_route_scripts, route_scripts, split_route_scripts
 from test_browser import fake_tool
 
 
@@ -29,7 +30,7 @@ def test_the_init_scripts_of_a_route_join_every_step_of_its_session(
     folder = browser.output_folder(tmp_path)
     own = tmp_path / "own.js"
     own.write_text("window.x = 1;\n")
-    steps, files = browser.split_route_scripts(
+    steps, files = split_route_scripts(
         [
             "--session",
             "s1",
@@ -42,7 +43,7 @@ def test_the_init_scripts_of_a_route_join_every_step_of_its_session(
     )
     assert steps == ["--session", "s1", "open", "http://x"]
     assert files == [str(own), str(own)]
-    browser.keep_route_scripts(folder, "s1", files)
+    keep_route_scripts(folder, "s1", files)
     scripts = browser.checkout_space(folder, "s1")["AGENT_BROWSER_INIT_SCRIPTS"].split(
         ","
     )
@@ -52,7 +53,7 @@ def test_the_init_scripts_of_a_route_join_every_step_of_its_session(
         "AGENT_BROWSER_INIT_SCRIPTS"
     ] != ",".join(scripts)
     with pytest.raises(ValueError, match="gone.js"):
-        browser.keep_route_scripts(folder, "s1", [str(tmp_path / "gone.js")])
+        keep_route_scripts(folder, "s1", [str(tmp_path / "gone.js")])
 
 
 def test_a_session_that_the_tool_no_longer_lists_loses_its_saved_init_scripts(
@@ -62,15 +63,15 @@ def test_a_session_that_the_tool_no_longer_lists_loses_its_saved_init_scripts(
     folder = browser.output_folder(tmp_path)
     own = tmp_path / "own.js"
     own.write_text("window.x = 1;\n")
-    browser.keep_route_scripts(folder, "s1", [str(own)])
+    keep_route_scripts(folder, "s1", [str(own)])
     open_one = fake_tool(
         tmp_path, monkeypatch, 'echo \'{"data":{"sessions":["s1"]}}\'\n'
     )
     browser.limit_sessions(str(open_one), folder, "s1")
-    assert browser.route_scripts(folder, "s1") == [str(own.resolve())]
+    assert route_scripts(folder, "s1") == [str(own.resolve())]
     none_open = fake_tool(tmp_path, monkeypatch, "echo '{\"sessions\":[]}'\n")
     browser.limit_sessions(str(none_open), folder, "s1")
-    assert browser.route_scripts(folder, "s1") == []
+    assert route_scripts(folder, "s1") == []
 
 
 def test_the_empty_session_list_of_the_real_tool_clears_saved_init_scripts_and_a_wrapped_one_too(
@@ -82,10 +83,10 @@ def test_the_empty_session_list_of_the_real_tool_clears_saved_init_scripts_and_a
     own = tmp_path / "own.js"
     own.write_text("window.x = 1;\n")
     for body in ('{"sessions":[]}', '{"success":true,"data":{"sessions":[]}}'):
-        browser.keep_route_scripts(folder, "s1", [str(own)])
+        keep_route_scripts(folder, "s1", [str(own)])
         tool = fake_tool(tmp_path, monkeypatch, f"echo '{body}'\n")
         browser.limit_sessions(str(tool), folder, "s1")
-        assert browser.route_scripts(folder, "s1") == []
+        assert route_scripts(folder, "s1") == []
 
 
 def test_a_session_opened_outside_the_command_still_reaches_the_request_delay_refusal(

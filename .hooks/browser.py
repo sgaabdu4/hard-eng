@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import uuid
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -18,7 +17,6 @@ from gate_config import GateConfig, parse_config
 
 TOOL = "agent-browser"
 INIT_SCRIPTS = "AGENT_BROWSER_INIT_SCRIPTS"
-ROUTE_FLAG = "--init-script"
 RELAUNCH = re.compile(r"init-scripts: (?!default )\S.*relaunched browser")
 IDLE_LIMIT = "AGENT_BROWSER_IDLE_TIMEOUT_MS"
 EXECUTABLE = "AGENT_BROWSER_EXECUTABLE_PATH"
@@ -30,9 +28,15 @@ USAGE = (
     "browser --session S <agent-browser step>: run one step from .hard-eng/browser. "
     "browser capture <url> --session S [--state FILE] [--ring SELECTOR] [--name NAME]: "
     "whole-page images at the standard widths with red boxes and hidden emails and phones, "
-    "and a measured record for each image. "
+    "and a measured record for each image; one line for each page, and exit 1 when a page has findings. "
+    "browser capture --states FILE|--again RECORD --session S [--state FILE] [--ring SELECTOR]: each page of a JSON "
+    'states file ([{name, url, steps}], steps only ["click", SELECTOR] or ["wait", SELECTOR or ms]), '
+    "or the page that a capture record's replay names. "
     "browser measure --session S --name NAME [--ring SELECTOR]: the same for the open "
     "session's page at its current width. "
+    "browser drag --session S --name NAME --item SELECTOR --to SELECTOR [--handle SELECTOR]: "
+    "drag the item, by its handle when given, to the on-screen target with real mouse steps "
+    "and judge every frame against the Drag row of ux.md. "
     "browser signin <role> --session S: save a session file for a role of hard-eng.gates.json. "
     "Every step needs its own --session; close --all is refused."
 )
@@ -40,6 +44,8 @@ TIMEOUT = 600
 STEP_TIMEOUT = 300
 REFRESH_SECONDS = 24 * 60 * 60
 WIDTHS = (390, 768, 1280)
+PORTS = {"http": 80, "https": 443}
+NO_REPLY = "the command reached the daemon but no response came back"
 READABLE_KINDS = frozenset({"text/html", "application/xhtml+xml", "text/plain"})
 SHARED = (
     "Each agent keeps its own browser session: pass --session NAME, and never "
@@ -47,34 +53,7 @@ SHARED = (
 )
 USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 NO_SANDBOX = re.compile(r"(?:^|[\s,])--no-sandbox(?=$|[\s,=])")
-SESSION_NAME = re.compile(r"[\w-]+")
-INPUT_VERBS = frozenset(
-    {
-        "click",
-        "dblclick",
-        "type",
-        "fill",
-        "press",
-        "tap",
-        "key",
-        "keydown",
-        "keyup",
-        "check",
-        "uncheck",
-        "select",
-        "drag",
-        "upload",
-        "download",
-    }
-)
-KEYBOARD_INPUT = frozenset({"type", "inserttext"})
-MOUSE_INPUT = frozenset({"down", "up"})
-FIND_LOCATORS = frozenset(
-    {"role", "text", "label", "placeholder", "alt", "title", "testid", "first", "last"}
-)
-MAX_ACTIONS = 500
 MAX_NOTED_STEPS = 8
-PLAIN_FLAGS = frozenset({"--json", "--headed", "--debug", "--annotate"})
 
 EMAIL = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
 HIDE_JS = r"""const phone = /(?<!\d)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,5}\)|\d{2,5})[\s.-]?\d{3,5}(?:[\s.-]?\d{3,5})?(?!\d)/g;
@@ -82,9 +61,34 @@ const hide = (text) => text
   .replace(/EMAIL/g, "[hidden]")
   .replace(phone, (found) => (found.replace(/\D/g, "").length >= 9 ? "[hidden]" : found));
 """.replace("EMAIL", EMAIL)
+CANDIDATES_JS = r"""const CONTROLS = "a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=tab],[tabindex]:not([tabindex='-1'])";
+const foldCandidates = () => {
+const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && e.getBoundingClientRect().width > 0;
+const ownText = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+const out = [];
+for (const toggle of document.querySelectorAll("[aria-expanded]")) {
+  if (out.length >= 12) break;
+  if (!shown(toggle) || toggle.matches("[aria-haspopup]:not([aria-haspopup=false]),[role=combobox]") || toggle.closest("tr,[role=row],[role=treeitem],[role=gridcell],[role=option]")) continue;
+  const box = toggle.getBoundingClientRect();
+  const beside = (t) => { const r = t.getBoundingClientRect(); return r.top < box.bottom && r.bottom > box.top; };
+  let title = null, row = toggle.parentElement;
+  for (let n = 0; row && row !== document.body && n < 3; row = row.parentElement, n++) {
+    if (row.getBoundingClientRect().height > 120) break;
+    title = [...row.querySelectorAll("*")].find((t) => !toggle.contains(t) && !t.closest(CONTROLS) && shown(t) && ownText(t) && beside(t)) || null;
+    if (title) break;
+  }
+  if (!title) continue;
+  const named = (toggle.getAttribute("aria-controls") || "").split(/\s+/).filter(Boolean)[0];
+  const region = named ? document.getElementById(named) : row.nextElementSibling;
+  if (region && !region.contains(row) && !region.matches("nav,[role=navigation],dialog,[role=dialog],[role=menu],[role=listbox],[popover]") && !/^(absolute|fixed)$/.test(getComputedStyle(region).position)) out.push({ toggle, title, region });
+}
+return out;
+};
+"""
 PAGE_SCRIPT = (
     "(async () => {\n"
     + HIDE_JS
+    + CANDIDATES_JS
     + """const hideText = (node) => {
   if (node.parentElement?.closest("script,style,noscript")) return;
   const text = hide(node.nodeValue);
@@ -207,7 +211,7 @@ for (const selector of RINGS) {
     document.documentElement.appendChild(ring);
   }
 }
-return JSON.stringify({ missing, boxes });
+return JSON.stringify({ missing, boxes, folds: foldCandidates().length > 0 });
 })()""".replace("READABLE", json.dumps(sorted(READABLE_KINDS)))
 )
 
@@ -327,121 +331,6 @@ def refusal(steps: list[str]) -> str | None:
     return None
 
 
-def session_step(argv: list[str]) -> tuple[str, list[str]] | None:
-    """The session and the step words of `--session S <step>`; nothing for any other form."""
-    if argv[:1] == ["--session"]:
-        session, steps = (argv[1] if len(argv) > 1 else ""), argv[2:]
-    elif argv and argv[0].startswith("--session="):
-        session, steps = argv[0].removeprefix("--session="), argv[1:]
-    else:
-        return None
-    return (session, steps) if SESSION_NAME.fullmatch(session) else None
-
-
-def pointer_mark(argv: list[str]) -> tuple[str, bool] | None:
-    """The session and whether the pointer stays on the page after a step: a hover or a mouse move keeps it, a click, a tap, a drag, a mouse button or a new page moves it away; any other step leaves it as it was."""
-    if (
-        found := session_step([item for item in argv if item not in PLAIN_FLAGS])
-    ) is None:
-        return None
-    session, steps = found
-    verb = steps
-    if steps[:1] == ["find"]:
-        verb = steps[4:] if steps[1:2] == ["nth"] else steps[3:]
-    match verb:
-        case ["hover", *_] | ["mouse", "move", *_]:
-            return session, True
-        case [("click" | "dblclick" | "tap" | "drag" | "open"), *_]:
-            return session, False
-        case ["mouse", ("down" | "up"), *_]:
-            return session, False
-    return None
-
-
-def action_mark(argv: list[str]) -> tuple[str, str] | None:
-    """The session and the verb of a step that commits input, read from `--session S <step>` only."""
-    if (found := session_step(argv)) is None:
-        return None
-    session, steps = found
-    match steps:
-        case [verb, *_] if verb in INPUT_VERBS:
-            return session, verb
-        case ["keyboard", kind, *_] if kind in KEYBOARD_INPUT:
-            return session, f"keyboard {kind}"
-        case ["mouse", kind, *_] if kind in MOUSE_INPUT:
-            return session, f"mouse {kind}"
-        case ["find", locator, _, verb, *_] if (
-            locator in FIND_LOCATORS and verb in INPUT_VERBS
-        ):
-            return session, f"find {verb}"
-        case ["find", "nth", _, _, verb, *_] if verb in INPUT_VERBS:
-            return session, f"find {verb}"
-    return None
-
-
-def actions_file(folder: Path, session: str) -> Path:
-    return folder / f"actions-{session}.log"
-
-
-def record_action(folder: Path, argv: list[str]) -> None:
-    """Note the time of a step that commits input; the page cannot write this file, and a failure here never touches the step."""
-    mark = action_mark(argv)
-    if mark is None:
-        return
-    try:
-        with actions_file(folder, mark[0]).open("a") as handle:
-            handle.write(f"{time.time_ns() // 1_000_000} {mark[1]}\n")
-    except OSError:
-        return
-
-
-def pointer_file(folder: Path, session: str) -> Path:
-    return folder / f"pointer-{session}.txt"
-
-
-def record_pointer(folder: Path, argv: list[str]) -> None:
-    """Note whether the last pointer step of the session left the pointer on the page; a failure here never touches the step."""
-    mark = pointer_mark(argv)
-    if mark is None:
-        return
-    try:
-        pointer_file(folder, mark[0]).write_text("held\n" if mark[1] else "moved\n")
-    except OSError:
-        return
-
-
-def forget_session(folder: Path, session: str) -> None:
-    """Drop what a closed or unopened session left: its init scripts and its pointer note."""
-    route_file(folder, session).unlink(missing_ok=True)
-    pointer_file(folder, session).unlink(missing_ok=True)
-
-
-def pointer_held(folder: Path, session: str) -> bool:
-    """Whether the last hover or mouse move of the session still holds the pointer on the page."""
-    if not SESSION_NAME.fullmatch(session):
-        return False
-    try:
-        return pointer_file(folder, session).read_text() == "held\n"
-    except OSError:
-        return False
-
-
-def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
-    """Each recorded action of a session as (time in ms since 1970, verb); lines that do not read are skipped."""
-    if not SESSION_NAME.fullmatch(session):
-        return []
-    try:
-        lines = actions_file(folder, session).read_text().splitlines()
-    except OSError:
-        return []
-    found: list[tuple[int, str]] = []
-    for line in lines[-MAX_ACTIONS:]:
-        stamp, _, verb = line.partition(" ")
-        if stamp.isdigit() and verb:
-            found.append((int(stamp), verb))
-    return found
-
-
 def hold_script_file() -> str | None:
     """The file of the script that makes every request of a page wait the same time; it sits in the shared tool folder, named by its text, so no checkout changes."""
     from tool_setup import shared_tool_folder
@@ -460,57 +349,10 @@ def hold_script_file() -> str | None:
     return str(path)
 
 
-def route_file(folder: Path, session: str) -> Path:
-    return folder / f"init-scripts-{session}.txt"
-
-
-def route_scripts(folder: Path, session: str) -> list[str]:
-    """The init scripts that the steps of this session named with `--init-script`; the browser tool keeps one set for a session and starts the page again when a later step names another set, so each step gets all of them."""
-    if not SESSION_NAME.fullmatch(session):
-        return []
-    try:
-        return route_file(folder, session).read_text().splitlines()
-    except OSError:
-        return []
-
-
-def split_route_scripts(steps: list[str]) -> tuple[list[str], list[str]]:
-    """The steps without their `--init-script` flags, and the script files that those flags named."""
-    kept: list[str] = []
-    files: list[str] = []
-    steps_iter = iter(steps)
-    for step in steps_iter:
-        if step == ROUTE_FLAG:
-            files.append(next(steps_iter, ""))
-        elif step.startswith(f"{ROUTE_FLAG}="):
-            files.append(step.removeprefix(f"{ROUTE_FLAG}="))
-        else:
-            kept.append(step)
-    return kept, files
-
-
-def keep_route_scripts(folder: Path, session: str, files: list[str]) -> None:
-    """Save the init scripts of a session's route, as full paths, so every later step of the session runs them with the request delay."""
-    missing = [name for name in files if not name or not Path(name).is_file()]
-    if missing:
-        raise ValueError(
-            f"the init script {missing[0] or '(no file named)'} cannot run: it is not a file. "
-            "Name an existing file after --init-script"
-        )
-    if not SESSION_NAME.fullmatch(session):
-        raise ValueError("--init-script needs a valid --session name")
-    saved = dict.fromkeys(
-        [
-            *route_scripts(folder, session),
-            *(str(Path(name).resolve()) for name in files),
-        ]
-    )
-    route_file(folder, session).write_text("\n".join(saved) + "\n")
-
-
 def checkout_space(folder: Path, session: str = "") -> dict[str, str]:
     """Sessions live in the home folder; a namespace per checkout keeps worktrees apart, an idle session shuts itself down after a fixed time, every session runs the pinned headless shell, and each page starts with the same request delay, beside the init scripts that the user's environment and the session's route name."""
     from browser_engine import shell_path
+    from browser_notes import route_scripts
 
     digest = hashlib.sha256(str(folder.resolve()).encode()).hexdigest()[:10]
     env = {
@@ -539,14 +381,16 @@ def step_session(steps: list[str]) -> str:
 
 def limit_sessions(tool: str, folder: Path, session: str) -> None:
     """Refuse a session name that is not open yet when this checkout already holds the most it may, so a job that never closes cannot pile up browsers."""
-    done = subprocess.run(
+    from browser_notes import SESSION_NAME, forget_session
+    from process_group import run_in_group
+
+    done = run_in_group(
         [tool, "session", "list", "--json"],
         cwd=folder,
         env=checkout_space(folder, session),
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         errors="replace",
-        check=False,
         timeout=STEP_TIMEOUT,
     )
     try:
@@ -573,16 +417,17 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
 def run_tool(
     tool: str, folder: Path, session: str, *arguments: str, text: str | None = None
 ) -> subprocess.CompletedProcess[str]:
+    from process_group import run_in_group
+
     space = checkout_space(folder, session)
-    done = subprocess.run(
+    done = run_in_group(
         [tool, "--session", session, *arguments],
         cwd=folder,
         env=space,
         input=text,
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         errors="replace",
-        check=False,
         timeout=STEP_TIMEOUT,
     )
     if arguments[:1] == ("close",):
@@ -593,6 +438,7 @@ def run_tool(
 def closed(tool: str, folder: Path, session: str, space: dict[str, str]) -> None:
     """A session that the tool no longer lists leaves no init scripts and no pointer note; the checkout's last one leaves no namespace folder."""
     from browser_engine import drop_namespace
+    from browser_notes import SESSION_NAME, forget_session
 
     still_open = drop_namespace(tool, folder, space)
     known = still_open is not None and session not in still_open
@@ -689,6 +535,7 @@ def measure_page(
     tool: str, folder: Path, session: str, scale: dict[str, list[float]]
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
+    from browser_notes import session_actions
     from ui_measure import measure_script, same_element_script
 
     reply = require(
@@ -728,16 +575,24 @@ def measure_page(
 
 
 def shoot_page(
-    tool: str, root: Path, session: str, rings: list[str], name: str, width: int
+    tool: str,
+    root: Path,
+    session: str,
+    rings: list[str],
+    name: str,
+    width: int,
+    settle_limit: bool = False,
+    tap: bool = False,
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record."""
+    from browser_notes import pointer_held, session_actions
     from ui_measure import write_record
 
     folder = output_folder(root)
     require_readable_document(tool, folder, session)
     if not pointer_held(folder, session):
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
-    from ui_tokens import design_scale
+    from ui_scale import design_scale
 
     findings, measured = measure_page(tool, folder, session, design_scale(root))
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
@@ -758,6 +613,10 @@ def shoot_page(
         route, viewport_height, loaded_at = json.loads(
             json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
         )
+        if tap and page_result.get("folds"):
+            from ui_fold import fold_findings
+
+            findings += fold_findings(tool, folder, session)
         steps = [
             verb
             for stamp, verb in session_actions(folder, session)
@@ -774,6 +633,7 @@ def shoot_page(
             image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
             viewport_height=int(viewport_height),
             steps=steps,
+            settle_limit=settle_limit,
         )
     except ValueError:
         forget([image])
@@ -782,24 +642,20 @@ def shoot_page(
     except BaseException:
         forget([image])
         raise
-    if findings:
-        print(
-            f"browser: {len(findings)} findings at {width} px in {image.name}: "
-            + ", ".join(
-                f"{rule} x{count}"
-                for rule, count in Counter(f["rule"] for f in findings).items()
-            ),
-            file=sys.stderr,
-        )
     return image
 
 
 def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) -> Path:
     """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
+    from browser_notes import pointer_file
+    from browser_states import take_steps
     from ui_requests import settle_script
 
-    state = ["--state", args.state] if args.state and width == WIDTHS[0] else []
     folder = output_folder(root)
+    if args.steps and width != WIDTHS[0]:
+        run_tool(tool, folder, args.session, "close")
+    fresh = width == WIDTHS[0] or args.steps
+    state = ["--state", args.state] if args.state and fresh else []
     steps = [
         (*state, "set", "viewport", str(width), "900"),
         ("open", args.url),
@@ -807,11 +663,74 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
     ]
     for step in steps:
         require(run_tool(tool, folder, args.session, *step))
-    require(
-        run_tool(tool, folder, args.session, "eval", "--stdin", text=settle_script())
-    )
+    limited = False
+    rounds: list[list[list[str]]] = [[], *([args.steps] if args.steps else [])]
+    for taken in rounds:
+        take_steps(tool, folder, args.session, taken)
+        reply = require(
+            run_tool(
+                tool, folder, args.session, "eval", "--stdin", text=settle_script()
+            )
+        )
+        status, blank, landed, busy = json.loads(json.loads(reply))
+        limited = limited or busy
+        if status >= 400:
+            raise ValueError(
+                f"the page answered HTTP {status} at width {width}, so no image was kept"
+            )
+        if blank:
+            raise ValueError(
+                f"the page is blank at width {width}: it shows no text and draws nothing, "
+                "so no image was kept"
+            )
+        if args.state:
+            refuse_sign_in_page(root, args, str(landed), width)
+    if limited:
+        print(
+            f"browser: the page was still busy when the settle limit ended at width {width}; "
+            "its record marks it",
+            file=sys.stderr,
+        )
     pointer_file(folder, args.session).unlink(missing_ok=True)
-    return shoot_page(tool, root, args.session, args.ring, args.name, width)
+    return shoot_page(
+        tool,
+        root,
+        args.session,
+        args.ring,
+        args.name,
+        width,
+        settle_limit=limited,
+        tap=True,
+    )
+
+
+def refuse_sign_in_page(
+    root: Path, args: argparse.Namespace, landed: str, width: int
+) -> None:
+    """With a saved sign-in, landing on its role's sign-in page means the sign-in no longer works; `signin` names the state file after its role, and only the origin and path are compared, since a redirect adds a query."""
+    from urllib.parse import urlsplit
+
+    role = Path(args.state).stem
+    try:
+        text = (root / "hard-eng.gates.json").read_text()
+    except OSError:
+        return
+    login = (
+        browser_roles(parse_config(text, require_impact_review=False))
+        .get(role, {})
+        .get("url")
+    )
+
+    def place(url: str) -> tuple[str, str, str]:
+        parts = urlsplit(url)
+        return parts.scheme, parts.netloc, parts.path.rstrip("/")
+
+    if login and place(landed) == place(login) != place(args.url):
+        raise ValueError(
+            f"the page went to the {role} sign-in page {login} at width {width}: "
+            f"the saved sign-in no longer works; run `hard-eng.py browser signin {role}` "
+            "again, so no image was kept"
+        )
 
 
 def forget(images: list[Path]) -> None:
@@ -820,18 +739,29 @@ def forget(images: list[Path]) -> None:
         image.with_suffix(".json").unlink(missing_ok=True)
 
 
-def capture(root: Path, argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="hard-eng.py browser capture")
-    parser.add_argument("url")
-    parser.add_argument("--session", required=True)
-    parser.add_argument("--state")
-    parser.add_argument("--ring", action="append", default=[])
-    parser.add_argument("--name", default="capture")
-    args = parser.parse_args(argv)
-    if args.state:
-        args.state = str(Path(args.state).resolve())
-    tool, folder = ensure_tool(), output_folder(root)
-    limit_sessions(tool, folder, args.session)
+def refuse_dead_local_server(url: str) -> None:
+    """After a failed capture, name the cause with one line when the page is on this machine and nothing answers at its address, since the local server ends with the command that started it."""
+    from ipaddress import ip_address
+    from socket import create_connection
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https"):
+        return
+    try:
+        local = ip_address(host).is_loopback
+    except ValueError:
+        local = host == "localhost"
+    if not local:
+        return
+    try:
+        create_connection((host, parts.port or PORTS[parts.scheme]), timeout=3).close()
+    except OSError:
+        raise ValueError(f"no server answers at {url}") from None
+
+
+def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
     images: list[Path] = []
     try:
         for width in WIDTHS:
@@ -839,10 +769,32 @@ def capture(root: Path, argv: list[str]) -> int:
     except BaseException:
         forget(images)
         raise
-    finally:
-        run_tool(tool, folder, args.session, "close")
-    print("\n".join(str(image) for image in images))
-    return 0
+    return images
+
+
+def capture_widths(
+    tool: str, root: Path, folder: Path, args: argparse.Namespace
+) -> list[Path]:
+    """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture with no click step only opens, waits and reads a page; a click step can send a form, so a page with a click step is not taken again."""
+    try:
+        return capture_all(tool, root, args)
+    except ValueError as error:
+        if NO_REPLY not in str(error) or any(
+            step[:1] == ["click"] for step in args.steps
+        ):
+            raise
+    print(
+        f"browser: retried the capture of {args.url}: the tool gave no reply",
+        file=sys.stderr,
+    )
+    run_tool(tool, folder, args.session, "close")
+    return capture_all(tool, root, args)
+
+
+def capture(root: Path, argv: list[str]) -> int:
+    from browser_states import run_capture
+
+    return run_capture(root, argv)
 
 
 def measure(root: Path, argv: list[str]) -> int:
@@ -854,11 +806,61 @@ def measure(root: Path, argv: list[str]) -> int:
     args = parser.parse_args(argv)
     tool, folder = ensure_tool(), output_folder(root)
     limit_sessions(tool, folder, args.session)
+    from browser_states import page_line
+
     width = int(
         json.loads(require(run_tool(tool, folder, args.session, "eval", "innerWidth")))
     )
-    print(shoot_page(tool, root, args.session, args.ring, args.name, width))
+    image = shoot_page(tool, root, args.session, args.ring, args.name, width)
+    print(image)
+    line, found = page_line(args.name, [image])
+    if found:
+        print(line, file=sys.stderr)
     return 0
+
+
+def drag(root: Path, argv: list[str]) -> int:
+    """Drag one item of the open page to another with real mouse steps, and judge every frame of it."""
+    from ui_drag_probe import READ_JS, drag_faults, log_script, path
+
+    parser = argparse.ArgumentParser(prog="hard-eng.py browser drag")
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--item", required=True)
+    parser.add_argument("--to", required=True)
+    parser.add_argument("--handle")
+    args = parser.parse_args(argv)
+    tool, folder = ensure_tool(), output_folder(root)
+    limit_sessions(tool, folder, args.session)
+    session = args.session
+
+    def step(*arguments: str) -> str:
+        return require(run_tool(tool, folder, session, *arguments))
+
+    script = log_script(args.item, args.to, args.handle)
+    reply = json.loads(json.loads(step("eval", script)))
+    if "missing" in reply:
+        raise ValueError(f"no element on the open page matches {reply['missing']}")
+    if "offscreen" in reply:
+        raise ValueError(
+            f"{reply['offscreen']} is off screen or at its edge, where auto-scroll "
+            "moves the list; drag between items in the middle of the screen"
+        )
+    start = [str(round(value)) for value in reply["from"]]
+    step("mouse", "move", *start)
+    step("mouse", "down")
+    for x, y in path(reply["from"], reply["to"]):
+        step("mouse", "move", str(x), str(y))
+    step("mouse", "up")
+    step("wait", "800")
+    log = json.loads(json.loads(step("eval", READ_JS)))
+    faults = drag_faults(log)
+    record = folder / f"{args.name}-drag.json"
+    record.write_text(json.dumps({"faults": faults, "start": log["start"]}, indent=2))
+    print(record)
+    for fault in faults:
+        print(f"drag: {fault}", file=sys.stderr)
+    return 1 if faults else 0
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -931,9 +933,18 @@ def dispatch(root: Path, argv: list[str]) -> int:
         return signin(root, argv[1:])
     if argv[:1] == ["measure"]:
         return measure(root, argv[1:])
+    if argv[:1] == ["drag"]:
+        return drag(root, argv[1:])
     if reason := refusal(argv):
         print(reason, file=sys.stderr)
         return 2
+    from browser_notes import (
+        keep_route_scripts,
+        record_action,
+        record_pointer,
+        split_route_scripts,
+    )
+
     folder = output_folder(root)
     session = step_session(argv)
     steps, scripts = split_route_scripts(argv)

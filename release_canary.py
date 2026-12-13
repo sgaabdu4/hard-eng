@@ -51,33 +51,22 @@ SOURCE_ONLY_FILES = {
     ".github/workflows/hard-eng.yml",
 }
 # Runs the project's own installed updater, told that this release is the newest verified one.
-UPDATE = """
-import sys
-from pathlib import Path
-sys.path.insert(0, ".hooks")
-import update
-update.latest_verified = lambda previous: sys.argv[1]
-from update_runner import locked_update
-print(locked_update(Path(".").resolve()))
-"""
-RECORD = """
-import sys
-from pathlib import Path
-sys.path.insert(0, ".hooks")
-from update_pr import record_waiting
-sys.exit(not record_waiting(Path(".").resolve()))
-"""
+UPDATE = (
+    'import sys\nfrom pathlib import Path\nsys.path.insert(0, ".hooks")\n'
+    "import update\nupdate.latest_verified = lambda previous: sys.argv[1]\n"
+    'from update_runner import locked_update\nprint(locked_update(Path(".").resolve()))\n'
+)
+RECORD = (
+    'import sys\nfrom pathlib import Path\nsys.path.insert(0, ".hooks")\n'
+    'from update_pr import record_waiting\nsys.exit(not record_waiting(Path(".").resolve()))\n'
+)
 # Runs the full check, told that this release is verified, so no step asks a Hard Eng host.
-CHECK = """
-import runpy
-import sys
-sys.path.insert(0, ".hooks")
-import update
-verified = sys.argv[1]
-update.verified_revision = lambda revision: revision == verified
-sys.argv = [".hooks/hard-eng.py", "check"]
-runpy.run_path(".hooks/hard-eng.py", run_name="__main__")
-"""
+CHECK = (
+    'import runpy\nimport sys\nsys.path.insert(0, ".hooks")\nimport update\n'
+    "verified = sys.argv[1]\nupdate.verified_revision = lambda revision: revision == verified\n"
+    'sys.argv = [".hooks/hard-eng.py", "check"]\n'
+    'runpy.run_path(".hooks/hard-eng.py", run_name="__main__")\n'
+)
 STACKS = ("flutter", "nextjs", "opennext", "vite")
 # A public project keeps the brownfield target reproducible and free of private names.
 BROWNFIELD = (
@@ -86,24 +75,16 @@ BROWNFIELD = (
 )
 # `adopt` refuses a project with no performance suite, so a real adoption adds one first.
 BROWNFIELD_SUITE = "tests/performance/test_signing_performance.py"
-BROWNFIELD_SUITE_TEXT = """import resource
-
-from itsdangerous import URLSafeSerializer
-
-
-def cpu_seconds() -> float:
-    usage = resource.getrusage(resource.RUSAGE_SELF)
-    return usage.ru_utime + usage.ru_stime
-
-
-def test_signing_round_trips_2k_values_within_budget() -> None:
-    serializer = URLSafeSerializer(secret_key="secret-key")
-    serializer.loads(serializer.dumps({"index": -1}))
-    before = cpu_seconds()
-    for index in range(2_000):
-        serializer.loads(serializer.dumps({"index": index}))
-    assert cpu_seconds() - before < 1.0
-"""
+BROWNFIELD_SUITE_TEXT = (
+    "import resource\n\nfrom itsdangerous import URLSafeSerializer\n\n\n"
+    "def cpu_seconds() -> float:\n    usage = resource.getrusage(resource.RUSAGE_SELF)\n"
+    "    return usage.ru_utime + usage.ru_stime\n\n\n"
+    "def test_signing_round_trips_2k_values_within_budget() -> None:\n"
+    '    serializer = URLSafeSerializer(secret_key="secret-key")\n'
+    '    serializer.loads(serializer.dumps({"index": -1}))\n    before = cpu_seconds()\n'
+    '    for index in range(2_000):\n        serializer.loads(serializer.dumps({"index": index}))\n'
+    "    assert cpu_seconds() - before < 1.0\n"
+)
 SWITCH_OFF = re.compile(
     r"#\s*(noqa\b|(type|pyright|pyrefly):\s*ignore|pylint:\s*disable|pragma:\s*no cover|fmt:\s*(off|skip))"
 )
@@ -141,6 +122,10 @@ TASK = (
 DOCUMENTS = {
     "PRODUCT.md": "# Canary\n\nA throwaway project for a Hard Eng release trial.\n\n## Users\n\nThe Hard Eng maintainer.\n\n## Problem\n\nA release must install and pass in a real project.\n\n## Product Purpose\n\nGive the release a project to install into.\n\n## Boundaries\n\nNo users, data or deployment.\n",
     "DESIGN.md": "# Canary\n\n## Overview\n\nNo visual design.\n\n## Components\n\nNone.\n\n## Do's and Don'ts\n\nKeep it minimal.\n",
+}
+HOSTED_FILES = {
+    "environments/local.json": '{ "sentry": { "dsn": null, "environment": "local" } }\n',
+    "environments/production.json": '{\n\t"sentry": {\n\t\t"dsn": "https://0123456789abcdef0123456789abcdef@o0.ingest.sentry.io/1",\n\t\t"environment": "production"\n\t}\n}\n',
 }
 
 
@@ -340,11 +325,22 @@ def update_to(revision: str, source: Path, work: Path, log: IO[str]) -> None:
     on_update_branch(work, revision, log)
 
 
-def add_documents(work: Path) -> None:
+def add_documents(work: Path, hosted: bool = False) -> None:
     """The documents an agent would fill from the project, so the first check can pass."""
-    for name, text in DOCUMENTS.items():
-        if not (work / name).exists():
-            (work / name).write_text(text)
+    files = {**DOCUMENTS, **HOSTED_FILES} if hosted else DOCUMENTS
+    for name, text in files.items():
+        if not (path := work / name).exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+    if hosted:
+        from local_stack_setup import with_ignores
+
+        gi = work / ".gitignore"
+        gi.write_text(
+            with_ignores(
+                gi.read_text() if gi.is_file() else "", (".env.local", ".env.*.local")
+            )
+        )
 
 
 def folder(label: str) -> str:
@@ -417,8 +413,12 @@ def refactor_for_strict_checks(work: Path) -> None:
 def install_new(kind: str, value: str, source: Path, work: Path, log: IO[str]) -> None:
     """Create the target, install Hard Eng from the release and commit."""
     if kind == "brownfield":
-        clone = ["git", "clone", "-q", BROWNFIELD[0], str(work)]
-        must(work.parent, log, "clone failed", clone)
+        must(
+            work.parent,
+            log,
+            "clone failed",
+            ["git", "clone", "-q", BROWNFIELD[0], str(work)],
+        )
         must(
             work,
             log,
@@ -434,7 +434,7 @@ def install_new(kind: str, value: str, source: Path, work: Path, log: IO[str]) -
         must(work, log, "setup failed", ["git", "init", "-q"])
     new = [] if kind == "brownfield" else ["--new", value]
     must(work, log, "setup failed", ["sh", str(source / "setup.sh"), str(source), *new])
-    add_documents(work)
+    add_documents(work, value == "opennext")
     if kind == "brownfield":
         (work / BROWNFIELD_SUITE).parent.mkdir(parents=True)
         (work / BROWNFIELD_SUITE).write_text(BROWNFIELD_SUITE_TEXT)

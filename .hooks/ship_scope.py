@@ -3,27 +3,34 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlparse
 
 from gate_config import JsonValue
 from ship_record import SETTING_NAMES
 from shipping import (
     _THREADS_QUERY,
     Delivery,
+    Shipment,
     ShippingError,
     ShippingPolicy,
     _compare,
     _complete_nodes,
     _graphql_pull,
-    _pull,
     _PullRequest,
     _stage_checks,
     load_policy,
     merge_settings,
 )
+
+HTTP_STATUS_LINE = re.compile(r"(?im)^HTTP/\S+\s+(\d{3})\b")
+CONTENT_TYPE_HEADER = re.compile(r"(?im)^content-type:\s*([^\r\n]+)")
+CONTENT_LENGTH_HEADER = re.compile(r"(?im)^content-length:\s*([^\r\n]+)")
 
 
 def rebase_step(base: str) -> str:
@@ -152,7 +159,9 @@ def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
         raise ShippingError("shipping plan must be inside the repository")
     if not resolved_plan.is_file():
         raise ShippingError(
-            "shipping plan not found in this checkout; check out the PR's head branch"
+            "shipping plan not found in this checkout; before the merge, check out "
+            "the PR's head branch; after it, pull the base branch, which then holds "
+            "the plan"
         )
     try:
         from plans import plan_sections, validate_plan
@@ -196,54 +205,251 @@ def plan_target_problem(root: Path, verification: str) -> str | None:
     return None if policy is None else target_problem(targets[0], policy["delivery"])
 
 
+def ship_size(root: Path, hotfix: str | None = None) -> tuple[bool, str]:
+    """The size verdict `ship` reads: a big change that only moves dependency versions or pins is small, by the rule `check` applies, so it ships with no plan and no review. A hotfix's waiver compares with the commit of its target that `hotfix_point` names."""
+    from change_size import merge_point, size_verdict
+
+    verdict = size_verdict(root)
+    if verdict[0]:
+        return verdict
+    from debt_change import dependency_bump
+    from plans import default_branch_point
+
+    point = (
+        _merge_base(root, hotfix)
+        if hotfix
+        else merge_point(root) or default_branch_point(root)
+    )
+    if point is not None and dependency_bump(root, point):
+        return True, "only dependency versions or pins changed"
+    return verdict
+
+
+def _merge_base(root: Path, commit: str) -> str | None:
+    from shipping import git
+
+    try:
+        return git(root, "merge-base", "HEAD", commit).strip()
+    except ShippingError:
+        return None
+
+
+def hotfix_point(root: Path, pull: _PullRequest, base: str) -> str | None:
+    """For a hotfix, the target commit its waiver compares with: the target's tip before the merge once merged, else the pull request's base commit, else its tracking ref."""
+    from ship_record import base_before_merge, route
+    from shipping import remote_ref
+
+    if not pull.head_ref.startswith("hotfix/") or route(root, pull, base) != "hotfix":
+        return None
+    before = (
+        base_before_merge(root, pull.head_sha, pull.merge_commit_sha)
+        if pull.merged
+        else None
+    )
+    return before or pull.base_sha or remote_ref(pull.base_ref)
+
+
+def review_point(shipment: Shipment) -> str | None:
+    """`hotfix_point` for the review waiver; only a `hotfix/` branch fetches its pull request again, so every other shipment makes no call."""
+    if not shipment.branch.startswith("hotfix/"):
+        return None
+    from forge import parse_gitlab_mr_url
+
+    if found := parse_gitlab_mr_url(shipment.pr_url):
+        from gitlab_ship import fetch_gitlab_pull
+
+        pull = fetch_gitlab_pull(shipment.root, *found)[0]
+    else:
+        from shipping import _pr_url, _pull
+
+        pull = _pull(shipment.root, *_pr_url(shipment.pr_url))
+    return hotfix_point(shipment.root, pull, shipment.base)
+
+
 def delivery_scope(
-    root: Path, plan: Path | None, delivery: list[Delivery]
+    root: Path,
+    plan: Path | None,
+    delivery: list[Delivery],
+    infer: bool,
+    hotfix: str | None = None,
 ) -> tuple[Path | None, str]:
     if plan is not None:
         return plan_target(root, plan)
-    from change_size import size_verdict
-
-    small, reason = size_verdict(root)
+    small, reason = ship_size(root, hotfix)
     if not small:
-        raise ShippingError(f"a big change needs a plan: {reason}")
+        found = branch_plans(root, hotfix) if infer else []
+        if len(found) == 1:
+            return plan_target(root, found[0])
+        raise ShippingError(
+            f"a big change needs a plan: {reason}; pass --plan <the branch's PLAN.md>"
+        )
     return None, "Deploy" if delivery else "Merge"
+
+
+def branch_plans(root: Path, hotfix: str | None = None) -> list[Path]:
+    """The plans that the branch adds or changes since it left the base branch, or, for a hotfix, its target."""
+    from plans import default_branch_point, is_plan_path
+    from shipping import git
+
+    point = _merge_base(root, hotfix) if hotfix else default_branch_point(root)
+    if point is None:
+        return []
+    names = git(
+        root, "diff", "--name-only", "--no-renames", "--diff-filter=AM", point, "HEAD"
+    )
+    return [root / name for name in names.splitlines() if is_plan_path(Path(name))]
 
 
 def plan_scope(
     root: Path,
     plan: Path | None,
     policy: ShippingPolicy,
-    identity: tuple[str, str, int],
+    pull: _PullRequest,
+    hotfix: str | None,
+    infer: bool,
 ) -> tuple[Path | None, str]:
-    """The plan and delivery target; a release, hotfix or join needs no plan even when the branch is big."""
+    """The plan and delivery target; with infer, the branch's one plan when none is passed; a release or join needs no plan even when the branch is big. A hotfix's waiver compares with `hotfix`, from `hotfix_point`, before any judgment."""
     from ship_record import route
 
     try:
-        return delivery_scope(root, plan, policy["delivery"])
+        return delivery_scope(root, plan, policy["delivery"], infer, hotfix)
     except ShippingError:
-        found = route(root, _pull(root, *identity), policy["base"])
-        if plan is not None or found not in ("release", "join"):
+        if plan is not None or route(root, pull, policy["base"]) not in (
+            "release",
+            "join",
+        ):
             raise
         return None, "Deploy" if policy["delivery"] else "Merge"
 
 
-def plan_in(
-    root: Path, base_sha: str | None, head_sha: str, files: list[dict[str, JsonValue]]
-) -> str | None:
-    """The first plan that the PR adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
+def resolve_scope(
+    root: Path,
+    plan: Path | None,
+    policy: ShippingPolicy,
+    fetch: Callable[[], _PullRequest],
+    infer: bool,
+) -> tuple[Path | None, str, _PullRequest]:
+    """Validate an explicit plan and its delivery target before calling the forge; when no plan is passed, fetch the pull request so a hotfix's waiver compares with its target before any judgment."""
+    if plan is not None:
+        resolved_plan, target = plan_target(root, plan)
+        pull = None
+    else:
+        pull = fetch()
+        resolved_plan, target = plan_scope(
+            root, None, policy, pull, hotfix_point(root, pull, policy["base"]), infer
+        )
+    if problem := target_problem(target, policy["delivery"]):
+        raise ShippingError(problem)
+    return resolved_plan, target, fetch() if pull is None else pull
+
+
+def _plan_reader(
+    root: Path, read_remote: Callable[[str, str], str | None] | None
+) -> Callable[[str, str], str | None]:
     from change_size import held_text
-    from plan_tests import plan_item_unchanged
-    from plans import is_plan_path
+
+    seen: dict[tuple[str, str], str | None] = {}
+
+    def _read(ref: str, name: str) -> str | None:
+        key = (ref, name)
+        if key not in seen:
+            text = held_text(root, ref, name)
+            seen[key] = (
+                text
+                if text is not None or read_remote is None
+                else read_remote(ref, name)
+            )
+        return seen[key]
+
+    return _read
+
+
+def _remote_text(root: Path, owner: str, repo: str, ref: str, name: str) -> str | None:
+    from pr_text import _read_remote
+
+    try:
+        return _read_remote(root, owner, repo, name, ref)
+    except (OSError, ValueError):
+        return None
+
+
+def _github_base(
+    root: Path, owner: str, repo: str, base_sha: str, head_sha: str
+) -> str:
+    from pr_text import _merge_base_ref
+
+    done = subprocess.run(
+        ["git", "merge-base", base_sha, head_sha],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode == 0 and (found := done.stdout.strip()):
+        return found
+    return _merge_base_ref(root, owner, repo, base_sha, head_sha) or base_sha
+
+
+def _before_reader(
+    read: Callable[[str, str], str | None],
+    base_sha: str | None,
+    resolve_base: Callable[[], str | None] | None,
+) -> Callable[[str], str | None] | None:
+    if not base_sha:
+        return None
+    resolved: list[str] = []
 
     def _read_before(old_name: str) -> str | None:
-        return held_text(root, base_sha, old_name) if base_sha else None
+        if not resolved:
+            resolved.append((resolve_base() if resolve_base else None) or base_sha)
+        return read(resolved[0], old_name)
 
-    read_before = _read_before if base_sha else None
-    for item in files:
-        name = cast(str, item["filename"])
-        if item.get("status") == "removed" or not is_plan_path(Path(name)):
-            continue
-        after = held_text(root, head_sha, name)
+    return _read_before
+
+
+def plan_in(
+    root: Path,
+    base_sha: str | None,
+    head_sha: str,
+    files: list[dict[str, JsonValue]],
+    read_remote: Callable[[str, str], str | None] | None = None,
+    resolve_base: Callable[[], str | None] | None = None,
+) -> str | None:
+    """The one plan that the PR adds, else the first plan that it adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
+    from plan_tests import plan_item_unchanged, plan_text_unchanged
+    from plans import is_plan_path
+
+    read = _plan_reader(root, read_remote)
+    read_before = _before_reader(read, base_sha, resolve_base)
+    listed = [
+        (cast(str, item["filename"]), item)
+        for item in files
+        if item.get("status") != "removed"
+        and is_plan_path(Path(cast(str, item["filename"])))
+    ]
+    edited = [name for name, item in listed if item.get("status") == "modified"]
+    added = [name for name, item in listed if item.get("status") == "added"]
+    if read_before is not None and edited and added:
+        sources = [read_before(name) for name in edited]
+
+        def _carried(name: str) -> bool:
+            after = read(head_sha, name)
+            return after is not None and any(
+                plan_text_unchanged(before, after) for before in sources
+            )
+
+        added = [name for name in added if not _carried(name)]
+        listed = [
+            (name, item)
+            for name, item in listed
+            if item.get("status") != "added" or name in added
+        ]
+    if len(added) == 1:
+        return added[0]
+    for name, item in listed:
+        if item.get("status") in {"added", "copied"}:
+            return name
+        after = read(head_sha, name)
         if after is None or not plan_item_unchanged(item, after, read_before):
             return name
     return None
@@ -270,7 +476,22 @@ def delivered_files(
     if not (policy["ui_paths"] or unplanned):
         return []
     files = changed_files(root, *identity)
-    if unplanned and (named := plan_in(root, pull.base_sha, pull.head_sha, files)):
+    base_sha = pull.base_sha
+    resolve_base = (
+        (lambda: _github_base(root, identity[0], identity[1], base_sha, pull.head_sha))
+        if base_sha
+        else None
+    )
+    if unplanned and (
+        named := plan_in(
+            root,
+            base_sha,
+            pull.head_sha,
+            files,
+            lambda ref, name: _remote_text(root, identity[0], identity[1], ref, name),
+            resolve_base,
+        )
+    ):
         raise ShippingError(
             f"--plan is missing: this PR changed {named}; pass --plan {named}"
         )
@@ -319,6 +540,48 @@ def run_parallel_when(
         job.result()
 
 
+def check_attachment(root: Path, url: str) -> str:
+    """The content type of a PR attachment on GitHub; refuses a missing, empty or non-image, non-video one."""
+    from shipping import gh
+
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "github.com"
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith("/user-attachments/assets/")
+    ):
+        raise ShippingError("UI evidence URL is not an allowed GitHub attachment")
+    # Signed attachment redirects can reject HEAD; keep binary data out of stdout.
+    request = ("api", "--method", "GET", "--include", "--silent")
+    try:
+        response = gh(root, *request, "-H", "Range: bytes=0-0", url)
+    except ShippingError:
+        # GitHub can time out ranged requests while a plain GET succeeds.
+        try:
+            response = gh(root, *request, url)
+        except ShippingError as error:
+            raise ShippingError(
+                f"UI evidence attachment is unavailable: {url} ({error})"
+            ) from error
+    statuses = HTTP_STATUS_LINE.findall(response)
+    if not statuses or not 200 <= int(statuses[-1]) < 300:
+        raise ShippingError(f"UI evidence attachment is unavailable: {url}")
+    content_types = CONTENT_TYPE_HEADER.findall(response)
+    content_type = content_types[-1].lower() if content_types else ""
+    if not content_type.startswith(("image/", "video/")):
+        raise ShippingError("UI evidence attachment is not image or video")
+    lengths = CONTENT_LENGTH_HEADER.findall(response)
+    if lengths:
+        try:
+            if int(lengths[-1]) <= 0:
+                raise ValueError
+        except ValueError as error:
+            raise ShippingError("UI evidence attachment has invalid length") from error
+    return content_type
+
+
 def _ui_evidence(
     root: Path,
     pull: _PullRequest,
@@ -327,7 +590,7 @@ def _ui_evidence(
     plan: Path | None,
     merged: str | None,
 ) -> None:
-    from ui_proof import check_attachment, ui_evidence
+    from ui_proof import ui_evidence
 
     try:
         ui_evidence(
@@ -347,6 +610,7 @@ def verify_stage_files_and_checks(
     repository: str,
     revision: str,
     merged_sha: str | None,
+    remote: str,
 ) -> None:
     """Verify delivered files and UI evidence before reading required CI checks; a release shows no screens, because each came in through a PR into the base that showed them."""
     from ship_record import route
@@ -358,4 +622,82 @@ def verify_stage_files_and_checks(
     files = delivered_files(root, pull, identity, policy, plan, stage)
     if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":
         _ui_evidence(root, pull, files, policy, plan, merged_sha)
-    _stage_checks(root, repository, revision, policy, stage, pull.base_ref)
+    _stage_checks(root, repository, revision, policy, stage, pull.base_ref, remote)
+    if (
+        stage == "ready"
+        and pull.base_ref == pull.default_branch
+        and route(root, pull, policy["base"]) == "hotfix"
+    ):
+        hotfix_join(root, policy["base"], pull.base_ref, remote)
+
+
+PLAN_PROBLEM = 3
+JUDGE = (
+    "import sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from pathlib import Path\n"
+    "import branch_cache\n"
+    "import plans\n"
+    "from change_size import judged_stage\n"
+    "branch_cache.passed = lambda key: False\n"
+    "branch_cache.remember = lambda key: None\n"
+    "plans._references = lambda root: (f'origin/{sys.argv[3]}',)\n"
+    "try:\n"
+    "    judged_stage(Path.cwd(), sys.argv[2], None, quick=False)\n"
+    "except ValueError as error:\n"
+    "    print(error)\n"
+    f"    sys.exit({PLAN_PROBLEM})\n"
+)
+
+
+def _merged(root: Path, ours: str, theirs: str) -> list[str]:
+    """The merged tree, then the files that conflict, made without the checkout or the shared rerere cache."""
+    found = subprocess.run(
+        ["git", "-c", "rerere.enabled=false", "merge-tree", "--write-tree"]
+        + ["--name-only", "--no-messages", ours, theirs],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if found.returncode not in (0, 1):
+        raise ShippingError(f"a trial join failed: {found.stderr.strip()}")
+    return found.stdout.splitlines()
+
+
+def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
+    """#1221: the base branch's own plan check, isolated from the checkout's modules, with no stored pass and the default branch as the release point, judges the hotfix's checkout from its branch point; a file of the hotfix that conflicts in the join is only named, since the join ports it."""
+    from ship_actions import snapshot, snapshot_environment
+    from shipping import _fetch_remote_base, git, remote_ref
+
+    develop = _fetch_remote_base(root, base, remote, default)
+    main = remote_ref(default)
+    point = git(root, "merge-base", "HEAD", main).strip()
+    own = set(git(root, "diff", "--name-only", point, "HEAD").splitlines())
+    joined = dict.fromkeys(_merged(root, develop, "HEAD")[1:])
+    if conflicts := [name for name in joined if name in own]:
+        print(
+            f"Hard Eng: this hotfix conflicts with {base} in {', '.join(conflicts)}; "
+            "port the change there in the join."
+        )
+    with snapshot(root, develop, snapshot_environment(root), prepare=False) as checkout:
+        hooks = checkout / ".hooks"
+        if not (hooks / "change_size.py").is_file():
+            raise ShippingError(
+                f"{base} holds no Hard Eng plan check, so this hotfix cannot meet its plan rules"
+            )
+        judged = subprocess.run(
+            [sys.executable, "-I", "-c", JUDGE, str(hooks), point, default],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if judged.returncode == PLAN_PROBLEM:
+        raise ShippingError(
+            f"this hotfix fails {base}'s plan rules: {judged.stdout.strip()}"
+        )
+    if judged.returncode:
+        raise ShippingError(
+            f"{base}'s plan check could not run on this hotfix; {base} and {default} hold different Hard Eng versions: {judged.stderr.strip()}"
+        )

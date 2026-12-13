@@ -865,6 +865,43 @@ def test_setup_moves_only_the_generated_cli_pin_of_an_existing_script(
         assert plan() == {}
 
 
+def test_setup_moves_the_generated_mcp_server_pin_of_an_existing_appwrite_script(
+    tmp_path: Path,
+) -> None:
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+    from tool_setup import TOOL_VERSIONS
+
+    script = _appwrite_start_script(tmp_path, '{"projectId": "zzlocal"}\n')
+    current = f"exec uvx mcp-server-appwrite@{TOOL_VERSIONS['mcp-server-appwrite']}\n"
+    assert current in script
+    _write(
+        tmp_path,
+        SCRIPT,
+        script.replace(current, "exec uvx mcp-server-appwrite@1.0.0\n"),
+    )
+    changes: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {SCRIPT: script}
+    custom = script.replace(
+        script[script.index("  APPWRITE_ENDPOINT=") : script.index(current)],
+        "  . ./mcp.env && ",
+    ).replace(current, "exec uvx mcp-server-appwrite@1.0.0\n")
+    _write(tmp_path, SCRIPT, custom)
+    changes = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {}
+    tabbed = script.replace("  APPWRITE_ENDPOINT=", "\tAPPWRITE_ENDPOINT=")
+    _write(
+        tmp_path,
+        SCRIPT,
+        tabbed.replace(current, "exec uvx mcp-server-appwrite@1.0.0\n"),
+    )
+    changes = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {SCRIPT: tabbed}
+
+
 def test_a_managed_gitlab_file_drops_the_required_check_with_its_job(
     tmp_path: Path,
 ) -> None:

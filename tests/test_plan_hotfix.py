@@ -161,3 +161,46 @@ def test_the_plan_check_refuses_a_small_change_to_the_files_of_an_open_follow_up
     write(repository, FIXED, "x = 'quick tweak'\n")
     with pytest.raises(ValueError, match="is open"):
         judged_stage(repository, base, None, quick=False)
+
+
+def default_tip(root: Path, tip: str) -> None:
+    git(root, "update-ref", "refs/remotes/origin/main", tip)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+
+@pytest.mark.parametrize("follow", ["none", "open plan on both branches"])
+def test_a_join_that_carries_two_landed_hotfixes_passes(
+    repository: Path, follow: str
+) -> None:
+    write(repository, FIXED, "x = 0\n")
+    write(repository, "src/cache.py", "y = 0\n")
+    if follow != "none":
+        write(repository, FOLLOW, follow_up())
+    commit(repository, "app")
+    default = git(repository, "rev-parse", "--abbrev-ref", "HEAD")
+    git(repository, "switch", "-qc", "develop")
+    write(repository, "src/develop.py", "z = 0\n")
+    develop = commit(repository, "develop work")
+    git(repository, "switch", "-q", default)
+    named = f"Follow-up: {FOLLOW}" if follow != "none" else ""
+    first = hotfix(follow=named or "Follow-up: None — the fix is the whole change")
+    for plan, fixed in (
+        (HOTFIX, FIXED),
+        ("features/cache-fix/PLAN.md", "src/cache.py"),
+    ):
+        write(repository, plan, first.replace(FIXED, fixed))
+        write(repository, fixed, "".join(f"v = {n}\n" for n in range(120)))
+        commit(repository, f"hotfix of {fixed}")
+    default_tip(repository, git(repository, "rev-parse", "HEAD"))
+    git(repository, "switch", "-qc", "join", develop)
+    git(repository, "merge", "-q", "--no-ff", default, "-m", "Join the default branch")
+    hotfix_problem(repository, develop)
+
+
+def test_a_hotfix_into_the_default_branch_is_still_judged_in_full(
+    repository: Path,
+) -> None:
+    base = hotfix_branch(repository, lines=260)
+    default_tip(repository, base)
+    with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)

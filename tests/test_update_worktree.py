@@ -23,6 +23,7 @@ def test_an_unmerged_clean_update_worktree_is_still_refused(
     git(target, "worktree", "add", "-q", "-b", BRANCH, str(parked), "main")
     (parked / "fix.txt").write_text("fix\n")
     commit(parked, "fix the update")
+    git(target, "branch", "keep", BRANCH)
     first = newer_release(source, monkeypatch, "first update")
     assert update_runner.apply_update(target) == 0
     result = (target / update_runner.RESULT_FILE).read_text()

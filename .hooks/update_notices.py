@@ -4,11 +4,35 @@ from pathlib import Path
 
 from update_runner import (
     LOG_FILE,
+    UPDATE_BRANCH,
     UPDATE_COMMAND,
     UpdateNeeded,
     last_result,
     update_running,
 )
+
+UNFINISHED = (
+    f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
+    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, keep it on its own branch "
+    f"with `git branch <name> {UPDATE_BRANCH}`, "
+    "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
+)
+
+
+def base_first_note(root: Path, revision: str, task: str) -> str | None:
+    """Ship goes on for the task PR at `task` when it targets the update base and the update PR fails only where that base fails, since only a task PR can repair the base."""
+    if update_running(root):
+        return None
+    from update_pr import base_blocked
+
+    if (blocked := base_blocked(root, task)) is None:
+        return None
+    url, base = blocked
+    return (
+        f"Hard Eng: newer verified revision {revision} came before this PR opened, but the update "
+        f"PR {url} fails only on checks that also fail on origin/{base}, so this PR ships first. "
+        f"After it merges, run `{UPDATE_COMMAND}`."
+    )
 
 
 def stale_error(root: Path, revision: str) -> ValueError:

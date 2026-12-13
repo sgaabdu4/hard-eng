@@ -1,13 +1,16 @@
-"""HE-LIVING-DOCS: a core doc links only files that exist and names no file that the branch removed."""
+"""HE-LIVING-DOCS: a core doc links only files that exist and names no file that the branch removed; a project's own skill links, loads and fits."""
 
+import json
 import os
 import posixpath
 import re
 import subprocess
 from bisect import bisect_left
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from urllib.parse import unquote
 
+from gate_config import SOURCE_FILE
 from project_files import GIT_LISTING
 from rule_files import (
     ELSEWHERE,
@@ -20,8 +23,9 @@ from rule_files import (
 
 DOC_HEADER = (
     "HE-LIVING-DOCS: A core doc links only files that exist, names no file that this branch "
-    "removed and keeps no starter README text: fix the doc at the cause, so repair the link, "
-    "name or text, or delete the line; never suppress it."
+    "removed, names only package scripts and make targets that exist and keeps no starter "
+    "README text: fix the doc at the cause, so repair the link, name, command or text, or "
+    "delete the line; never suppress it."
 )
 CORE_NAMES = frozenset(
     {
@@ -48,6 +52,47 @@ PATH_TOKEN = re.compile(r"(?:[\w./-]|\([\w.-]+\)|\[{1,2}[\w.-]+\]{1,2})+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
+# `yarn run` and `bun run` also start a package program, whose name no tracked file holds.
+RUNNERS = frozenset({"npm", "pnpm"})
+MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
+INCLUDES = (["include"], ["-include"], ["sinclude"])
+BUILT_IN = frozenset({("npm run", "env")})
+# GNU Make's built-in rules make `x` and `x.o` from these sources.
+MAKE_SOURCES = (
+    ".c",
+    ".cc",
+    ".cpp",
+    ".C",
+    ".f",
+    ".F",
+    ".p",
+    ".r",
+    ".s",
+    ".S",
+    ".y",
+    ".l",
+    ".sh",
+)
+NAME_LETTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-@"
+)
+SKILL_HEADER = (
+    "HE-LIVING-DOCS: A project's own skill links only files and sections that exist, "
+    "and has frontmatter that hosts load: fix the skill; "
+    "never suppress it."
+)
+SKILL_ROOTS = (".agents/skills/", ".claude/skills/", ".codex/skills/")
+SKILL_PATTERNS = (
+    r"^\s*(?:`{3,}|~{3,})\s*([\w-]*)",
+    r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)",
+    r"`[^`]*`",
+    r"^#{1,6}\s+(.*?)\s*#*\s*$",
+    r'^\s*click\s+\S+\s+(?:href\s+)?"([^"]+)"',
+    r"[\[({]([^\s\[\](){}\"]*(?:/|\.md)[^\s\[\](){}\"]*)[\])}]",
+    r"^[a-z][a-z0-9+.-]*:",
+    r"\[([^\]]*)\]\([^)]*\)",
+    r"[^\w\- ]",
+)
 
 
 def living_path(name: str) -> bool:
@@ -186,6 +231,11 @@ def beyond_a_symlink(root: Path, path: str) -> bool:
     )
 
 
+def shown_text(text: str) -> str:
+    """The text that a reader sees: each HTML comment becomes its line breaks, so line numbers hold."""
+    return HTML_COMMENT.sub(lambda hidden: "\n" * hidden.group().count("\n"), text)
+
+
 def dead_link_hits(
     root: Path, names: list[str], texts: dict[str, str], docs: list[str]
 ) -> list[str]:
@@ -200,10 +250,7 @@ def dead_link_hits(
         if doc == COPILOT_RULES:
             refused += dead_links(root, doc, texts[doc], known)
             continue
-        shown = HTML_COMMENT.sub(
-            lambda hidden: "\n" * hidden.group().count("\n"), texts[doc]
-        )
-        for number, line in prose_lines(shown):
+        for number, line in prose_lines(shown_text(texts[doc])):
             for target in link_targets(line):
                 if target.lower().startswith("file:"):
                     refused.append(
@@ -360,4 +407,344 @@ def doc_hits(
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
         *starter_hits(names, texts, docs),
+        *script_hits(texts, docs),
+    ]
+
+
+def _commands(span: str) -> list[list[str]]:
+    """The words of each command in a span as bash splits them, after a `$` prompt and variable settings and before a `#` comment; a span with an open quote gives none."""
+    from command_guard import shell_segments
+
+    try:
+        segments = shell_segments(_before_comment(span))
+    except ValueError:
+        return []
+    commands: list[list[str]] = []
+    for words in segments:
+        while words and (words[0] == "$" or "=" in words[0]):
+            words = words[1:]
+        commands.append(words)
+    return commands
+
+
+def _before_comment(span: str) -> str:
+    """A span up to the `#` that starts a word outside quotes, where bash starts a comment."""
+    from command_guard import BREAKS
+
+    quote = ""
+    for at, letter in enumerate(span):
+        if quote:
+            quote = "" if letter == quote else quote
+        elif letter in "'\"":
+            quote = letter
+        elif letter == "#" and (at == 0 or span[at - 1] in BREAKS):
+            return span[:at]
+    return span
+
+
+def named_commands(span: str) -> list[tuple[str, str]]:
+    """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
+    found: list[tuple[str, str]] = []
+    for words in _commands(span):
+        if words[:1] and words[0] in RUNNERS and words[1:2] == ["run"]:
+            name, command = words[2:3], f"{words[0]} run"
+        elif words[:1] == ["make"]:
+            name, command = words[1:2], "make"
+        else:
+            continue
+        plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
+        if plain and (command, name[0]) not in BUILT_IN:
+            found.append((command, name[0]))
+    return found
+
+
+def _package_scripts(text: str) -> set[str] | None:
+    try:
+        manifest = json.loads(text)
+    except ValueError:
+        return None
+    scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
+    return set(scripts) if isinstance(scripts, dict) else set()
+
+
+def _make_targets(text: str) -> set[str] | None:
+    """The targets of a Makefile; None when an `include`, a variable or a pattern rule can make more."""
+    targets: set[str] = set()
+    for line in text.splitlines():
+        if not line.startswith("\t") and line.split()[:1] in INCLUDES:
+            return None
+        head, colon, rest = line.lstrip(" ").partition(":")
+        if not colon or head[:1] in "\t#" or "=" in head or rest.startswith("="):
+            continue
+        if "$" in head or "%" in head:
+            return None
+        targets.update(head.split())
+        if head.strip() == ".PHONY":
+            targets.update(rest.split())
+    return targets
+
+
+def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
+    """The package scripts and make targets that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
+    named = [
+        (doc, number, command, name)
+        for doc in docs
+        for number, line in prose_lines(shown_text(texts[doc]))
+        if "`" in line
+        for span in line.split("`")[1::2]
+        for command, name in named_commands(span)
+    ]
+    if not named:
+        return []
+    manifests = [
+        name
+        for name in texts
+        if posixpath.basename(name) in MAKEFILES or name.endswith("package.json")
+    ]
+    hits = []
+    for doc, number, command, name in named:
+        folder = posixpath.dirname(doc)
+        files = MAKEFILES if command == "make" else frozenset({"package.json"})
+        near = _reached(manifests, files, folder)
+        known = [
+            _make_targets(texts[m]) if command == "make" else _package_scripts(texts[m])
+            for m in near
+        ]
+        if not near or any(found is None or name in found for found in known):
+            continue
+        if command == "make" and _source_of(texts, near, name):
+            continue
+        kind = "target" if command == "make" else "script"
+        hits.append(
+            f"{doc}:{number} names `{command} {name}`; {near[0]} has no `{name}` {kind}"
+        )
+    return hits
+
+
+def _source_of(texts: dict[str, str], makefiles: list[str], name: str) -> bool:
+    """Make's built-in rules build `name` from a file of that stem beside the Makefile, such as `tool.c`; a shell script builds only its stem, not `<stem>.o`."""
+    folders = {posixpath.dirname(makefile) for makefile in makefiles}
+    return any(
+        posixpath.dirname(path) in folders
+        and (stem == name or (f"{stem}.o" == name and suffix != ".sh"))
+        and suffix in MAKE_SOURCES
+        for path in texts
+        for stem, suffix in [posixpath.splitext(posixpath.basename(path))]
+    )
+
+
+def _within(inner: str, outer: str) -> bool:
+    return not outer or inner == outer or inner.startswith(f"{outer}/")
+
+
+def _reached(manifests: list[str], files: frozenset[str], folder: str) -> list[str]:
+    """The manifest that a command run in the folder reads, the nearest at or above it, then each one below it, as a workspace."""
+    kept = [name for name in manifests if posixpath.basename(name) in files]
+    above = [name for name in kept if _within(folder, posixpath.dirname(name))]
+    below = [
+        name
+        for name in kept
+        if posixpath.dirname(name) != folder
+        and _within(posixpath.dirname(name), folder)
+    ]
+    nearest = max(above, key=lambda name: len(posixpath.dirname(name)), default=None)
+    return ([nearest] if nearest else []) + below
+
+
+def skill_patterns() -> tuple[re.Pattern[str], ...]:
+    """Compiled on the first skill read, so a project with no skill of its own compiles none; `re` keeps each compiled pattern for later calls."""
+    flags = [0, 0, 0, 0, 0, 0, re.IGNORECASE, 0, 0]
+    return tuple(re.compile(text, flag) for text, flag in zip(SKILL_PATTERNS, flags))
+
+
+def skill_lines(text: str) -> Iterator[tuple[int, str, str | None]]:
+    """Each line with its fence language, or None outside a fence."""
+    fence_open = skill_patterns()[0]
+    fence: str | None = None
+    for number, line in enumerate(text.splitlines(), 1):
+        match = fence_open.match(line)
+        if match:
+            fence = (match.group(1) or "text") if fence is None else None
+        else:
+            yield number, line, fence
+
+
+def skill_targets(text: str, house: bool = True) -> Iterator[tuple[int, str]]:
+    """Real routes: prose links and Mermaid routes; other fences are examples. A path label routes only in Hard Eng's own skills."""
+    _, link, code, _, click, label, external, _, _ = skill_patterns()
+    for number, line, fence in skill_lines(text):
+        found: list[str] = []
+        if fence == "mermaid":
+            clicked = click.match(line)
+            # A node label that is only a path, such as P[../he-plan/SKILL.md], routes like a click.
+            labels = label.findall(line) if house else []
+            found = [clicked.group(1)] if clicked else labels
+        elif fence is None:
+            found = link.findall(code.sub("", line))
+        for target in found:
+            if not external.match(target):
+                yield number, target
+
+
+def skill_anchors(text: str) -> set[str]:
+    """GitHub heading slugs, including the -N suffix of repeated headings; a line underlined with `=` or `-` is a heading too."""
+    heading_line, words_link, not_slug = (skill_patterns()[i] for i in (3, 7, 8))
+    slugs: set[str] = set()
+    seen: dict[str, int] = {}
+    before = ""
+    for _, line, fence in skill_lines(text):
+        heading = heading_line.match(line) if fence is None else None
+        rule = line.strip()
+        under = fence is None and before and rule and set(rule) in ({"="}, {"-"})
+        title = heading.group(1) if heading else before.strip() if under else None
+        before = "" if fence is not None or heading or under else line
+        if title is not None:
+            words = words_link.sub(r"\1", title.lower())
+            slug = not_slug.sub("", words).replace(" ", "-")
+            count = seen.get(slug, 0)
+            seen[slug] = count + 1
+            slugs.add(f"{slug}-{count}" if count else slug)
+    return slugs
+
+
+def link_failures(
+    root: Path, documents: list[str], exists: Callable[[str], bool], house: bool = True
+) -> list[str]:
+    """Each link of the skill documents to a path that `exists` refuses, or to a heading that its page lacks."""
+    failures: list[str] = []
+    for source in documents:
+        text = shown_text((root / source).read_text())
+        for number, target in skill_targets(text, house):
+            location, _, fragment = target.partition("#")
+            # Resolve lexically so ../ from a symlinked skill stays under its skills folder.
+            resolved = (local_path(source, location) or "").rstrip("/")
+            where = f"{source}:{number} {target}"
+            if location and not exists(resolved):
+                failures.append(f"{where}: missing file")
+            elif fragment and (not location or resolved.endswith(".md")):
+                if location and not (root / resolved).is_file():
+                    continue
+                page = (
+                    text if not location else shown_text((root / resolved).read_text())
+                )
+                if fragment not in skill_anchors(page):
+                    failures.append(f"{where}: missing section")
+    return failures
+
+
+def frontmatter_failures(
+    root: Path, skills: list[Path], house: bool = True
+) -> list[str]:
+    """Hosts silently drop metadata they cannot read, so the skill stops triggering."""
+    import yaml
+
+    failures: list[str] = []
+    for skill in skills:
+        path = skill / "SKILL.md"
+        if not path.is_file():
+            continue
+        name = skill.relative_to(root).as_posix()
+        text = path.read_text()
+        head, marker, _ = text.removeprefix("---\n").partition("\n---\n")
+        if not text.startswith("---\n") or not marker:
+            failures.append(f"{name}: frontmatter must open on line 1 and close")
+            continue
+        try:
+            loaded = yaml.safe_load(head)
+        except yaml.YAMLError as error:
+            failures.append(f"{name}: invalid YAML: {str(error).splitlines()[0]}")
+            continue
+        fields: dict[object, object] = loaded if isinstance(loaded, dict) else {}
+        failures += _field_failures(skill, name, head, fields, house)
+    return failures
+
+
+def _field_failures(
+    skill: Path, name: str, head: str, fields: dict[object, object], house: bool
+) -> list[str]:
+    """What a host needs, then Hard Eng's own house rules for its skills."""
+    import yaml
+
+    failures: list[str] = []
+    if fields.get("name") != skill.name:
+        failures.append(f"{name}: name must match its directory")
+    description = fields.get("description")
+    if not isinstance(description, str) or not 0 < len(description.strip()) <= 1024:
+        failures.append(f"{name}: description must be 1-1024 characters")
+    if not house:
+        return failures
+    raw = next(
+        (
+            line[12:].strip()
+            for line in head.splitlines()
+            if line.startswith("description:")
+        ),
+        "",
+    )
+    if raw[:1] not in "\"'|>" and " #" in raw:
+        failures.append(
+            f"{name}: description must be quoted: ' #' starts a YAML comment"
+        )
+    codex = skill / "agents/openai.yaml"
+    policy = (
+        (yaml.safe_load(codex.read_text()) or {}).get("policy", {})
+        if codex.is_file()
+        else {}
+    )
+    if "allow_implicit_invocation" in policy and policy[
+        "allow_implicit_invocation"
+    ] is bool(fields.get("disable-model-invocation")):
+        failures.append(
+            f"{name}: disable-model-invocation and Codex allow_implicit_invocation disagree"
+        )
+    return failures
+
+
+def installed_skills(texts: dict[str, str]) -> set[str]:
+    """The skills that the source record says Hard Eng installed."""
+    try:
+        record = json.loads(texts.get(SOURCE_FILE, "{}"))
+    except ValueError:
+        return set()
+    listed = record.get("skills") if isinstance(record, dict) else None
+    return (
+        {name for name in listed if isinstance(name, str)}
+        if isinstance(listed, list)
+        else set()
+    )
+
+
+def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]:
+    """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
+    folders = {
+        "/".join(name.split("/")[:3])
+        for name in names
+        if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
+    }
+    if not folders or SOURCE_FILE not in texts:
+        return []
+    installed = installed_skills(texts)
+    own = sorted(
+        name
+        for name in folders
+        if name.rsplit("/", 1)[-1] not in installed and f"{name}/SKILL.md" in texts
+    )
+    if not own:
+        return []
+    known = set(names)
+    modules = submodule_paths(root)
+    documents = [
+        name
+        for name in texts
+        if name.endswith(".md") and any(name.startswith(f"{skill}/") for skill in own)
+    ]
+    skills = [root / name for name in own]
+    return [
+        *link_failures(
+            root,
+            documents,
+            lambda path: opens(root, names, known, modules, path or "."),
+            house=False,
+        ),
+        *frontmatter_failures(root, skills, house=False),
     ]

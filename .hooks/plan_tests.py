@@ -12,7 +12,7 @@ from plans import (
     line_references,
     plan_status,
 )
-from source_scan import code_without_comments
+from source_scan import JAVASCRIPT, code_without_comments
 
 ACCEPTANCE_HEADING = re.compile(r"(?m)^## Acceptance \+ steps\s*$")
 NEXT_HEADING = re.compile(r"(?m)^## ")
@@ -94,6 +94,7 @@ RUST_TEST = (
 
 
 RUNNER_GROUP_MARKS = (" > ", " › ")
+LABEL_FILLER = str.maketrans("", "", "_+/ ")
 
 
 def names_tests(path: PurePosixPath) -> bool:
@@ -101,22 +102,115 @@ def names_tests(path: PurePosixPath) -> bool:
     return _is_test(path) or path.suffix == ".rs"
 
 
+def claimed_tests(sections: dict[str, str]) -> dict[str, list[tuple[str, str]]]:
+    """The `path::test` names of test files in each Same cause and Retro value, by field."""
+    found: dict[str, list[tuple[str, str]]] = {}
+    for text in (sections["Repository context"], sections["Verification"]):
+        name = ""
+        for line in text.split("\n"):
+            label = line.partition(":")[0]
+            titled = "A" <= label[:1] <= "Z" and label.translate(LABEL_FILLER).isalnum()
+            if line[:1] == "#" or (titled and label != line):
+                name = label if label in {"Same cause", "Retro"} else ""
+            if name:
+                found.setdefault(name, []).extend(
+                    (path, test.split("[", 1)[0])
+                    for path, test in TEST_REFERENCE.findall(line)
+                    if (names_tests if name == "Retro" else _is_test)(
+                        PurePosixPath(path)
+                    )
+                )
+    return found
+
+
 def _quoted(name: str) -> str:
     return rf"[\"'`]{re.escape(name)}[\"'`]"
 
 
-def _group_path_found(text: str, name: str) -> bool:
-    """A runner's `group > test` name: each part quoted in the file, in that order."""
+TITLE_CALLS = ("testWidgets", "test", "it", "specify")
+
+
+def _title_start(text: str, found: int, call: str) -> int | None:
+    """Where the first argument of the test call at `found` starts; None for a longer name, a method or a modifier other than concurrent."""
+    before = text[found - 1 : found] if found else ""
+    if before and (before.isalnum() or before in "_.$"):
+        return None
+    after = found + len(call)
+    after += len(".concurrent") if text.startswith(".concurrent", after) else 0
+    if not text.startswith("(", after):
+        return None
+    start = after + 1
+    while start < len(text) and text[start].isspace():
+        start += 1
+    return start
+
+
+def _template_literal(
+    text: str, start: int, quotes: str
+) -> tuple[str, list[str]] | None:
+    """The body and the decoded fixed parts of the title at `start`, quoted by one of `quotes`, that holds a `${...}`; None for any other argument."""
+    quote = text[start : start + 1]
+    if not quote or quote not in quotes:
+        return None
+    parts: list[str] = []
+    part, index = "", start + 1
+    while index < len(text) and text[index] != quote:
+        if text[index] == "\n":
+            return None
+        if text.startswith("${", index):
+            close = text.find("}", index)
+            if close < 0 or "\n" in text[index:close]:
+                return None
+            parts.append(part)
+            part, index = "", close + 1
+            continue
+        escaped = text[index] == "\\"
+        part += text[index + escaped : index + escaped + 1]
+        index += 1 + escaped
+    if index >= len(text) or not parts:
+        return None
+    return text[start + 1 : index], [*parts, part]
+
+
+def _template_fits(text: str, name: str, at: int, file: Path) -> bool:
+    """Whether exactly one template title of a test call fits `name`, each `${...}` taking any text: backtick titles in JavaScript and TypeScript, quoted ones in Dart; a pattern with no fixed text and a group path fit none."""
+    if "${" not in text or any(mark in name for mark in RUNNER_GROUP_MARKS):
+        return False
+    quotes = (
+        "`" if file.suffix in JAVASCRIPT else "'\"" if file.suffix == ".dart" else ""
+    )
+    fits: set[str] = set()
+    for call in TITLE_CALLS:
+        found = text.find(call, at)
+        while found >= 0:
+            start = _title_start(text, found, call)
+            literal = None if start is None else _template_literal(text, start, quotes)
+            if (
+                literal
+                and "".join(literal[1]).strip()
+                and re.fullmatch(".*".join(map(re.escape, literal[1])), name)
+            ):
+                fits.add(literal[0])
+            found = text.find(call, found + 1)
+    return len(fits) == 1
+
+
+def _group_path_found(text: str, name: str, file: Path) -> bool:
+    """A runner's `group > test` name: each part quoted in the file, in that order; the last part may be the one template that fits it."""
     if not any(mark in name for mark in RUNNER_GROUP_MARKS):
         return False
     at = 0
-    for part in name.replace(RUNNER_GROUP_MARKS[1], RUNNER_GROUP_MARKS[0]).split(
+    parts = name.replace(RUNNER_GROUP_MARKS[1], RUNNER_GROUP_MARKS[0]).split(
         RUNNER_GROUP_MARKS[0]
-    ):
+    )
+    for part in parts[:-1]:
         if not (found := re.compile(_quoted(part)).search(text, at)):
             return False
         at = found.end()
-    return True
+    leaf = parts[-1]
+    if re.compile(_quoted(leaf)).search(text, at):
+        return True
+    return _template_fits(text, leaf, at, file)
 
 
 def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
@@ -141,7 +235,11 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
             texts[file] if file in texts else texts.setdefault(file, uncommented(file))
         )
         if not re.search(definition, text) and not (
-            definition is quoted and _group_path_found(text, name)
+            definition is quoted
+            and (
+                _group_path_found(text, name, file)
+                or _template_fits(text, name, 0, file)
+            )
         ):
             missing.append(f"{path}::{name}")
     return missing
@@ -256,12 +354,12 @@ def _normalize_colon_row(line: str) -> str:
 
 
 def normalize_acceptance_line(line: str) -> str:
-    """Normalize proof test references on a checkbox row: after `→`, contiguous non-semicolon proof runs between arrows and test references after the final arrow; on a row with no `→`, the first contiguous non-semicolon run that a colon introduces. Prose before an arrow or a colon, prose after a colon run and unmatched inter-arrow prose stay strict."""
-    if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
+    """Normalize every test reference on a checkbox row, the names the missing-test check reads: the proof forms first (after `→`, a names-only final tail whole; with no `→`, the first run a colon introduces), then each name still left, one marker per name, so the words between names stay strict."""
+    if "::" not in line or not CHECKBOX_REST.match(line):
         return line
     arrows = list(ACCEPTANCE_ARROW.finditer(line))
     if not arrows:
-        return _normalize_colon_row(line)
+        return TEST_REFERENCE.sub("<TEST_REF>", _normalize_colon_row(line))
     parts = [line[: arrows[0].end()]]
     for index, arrow in enumerate(arrows):
         if index + 1 < len(arrows):
@@ -271,7 +369,7 @@ def normalize_acceptance_line(line: str) -> str:
             parts.append(between + arrows[index + 1].group())
         else:
             parts.append(_normalize_final_tail(line[arrow.end() :]))
-    return "".join(parts)
+    return TEST_REFERENCE.sub("<TEST_REF>", "".join(parts))
 
 
 def words_without_acceptance_refs(text: str) -> list[str] | None:

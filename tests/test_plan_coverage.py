@@ -3,10 +3,11 @@
 import re
 from pathlib import Path
 
+import change_size
 import plans
 import pytest
+from conftest import commit, init
 from conftest import draft_plan as draft
-from conftest import init
 from conftest import plan_stage as stage
 from conftest import ready_plan as ready
 
@@ -385,3 +386,49 @@ def test_a_coordinator_exclusion_fails_without_the_persons_recorded_words(
     plan = plan.replace(old, new, 1) if old else plan
     with pytest.raises(ValueError, match=re.escape(error)):
         stage(tmp_path, plan)
+
+
+def test_a_semicolon_inside_brackets_or_quotes_does_not_split_a_source(
+    tmp_path: Path, bare: str
+) -> None:
+    linked = PART.replace(
+        "client call of 3 March, read in full",
+        '[client call; 3 March](https://example.test/call), "notes; one", '
+        '“notes; two”, (call said "accounts (with status); no logs"), read in full',
+    )
+    assert stage(tmp_path, ready(with_part(bare, linked))) == "Ready"
+    split = linked.replace("price sheet, read in full", "price sheet; read in full")
+    with pytest.raises(ValueError, match="'price sheet' is not read in full"):
+        stage(tmp_path, ready(with_part(bare, split)))
+    inches = PART.replace("call of 3 March", "call about a 27” display").replace(
+        "price sheet, read in full", "price sheet"
+    )
+    with pytest.raises(ValueError, match=r"'price sheet\.' is not read in full"):
+        stage(tmp_path, ready(with_part(bare, inches)))
+
+
+def test_a_draft_plan_checked_for_ready_names_every_ready_error(
+    tmp_path: Path, bare: str
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "app.py").write_text("value = 1\n")
+    base = commit(root, "base")
+    (root / "app.py").write_text("value = 2\n")
+    pending = (
+        PART.replace(REVIEWED, "Reviewer: Pending")
+        .replace("Later — client, call at 14:20", "wait for phase two")
+        .replace("price sheet, read in full", "price sheet, tabs 2 to 5 not read")
+    )
+    plan = draft(with_part(bare, pending), "Clarification", "the reader has not run")
+    kept = "N/A — fixture plan has no product test."
+    for row, shown in ((kept, False), ("`tests/test_x.py`.", True)):
+        (root / "PLAN.md").write_text(plan.replace(f"→ {kept}", f"→ {row}"))
+        with pytest.raises(ValueError) as error:
+            change_size.judged_stage(root, base, "Ready")
+        message = str(error.value)
+        assert "plan is Draft; this check requires Ready" in message
+        assert "the second reader has not run" in message
+        assert "has no status" in message
+        assert "is not read in full" in message
+        assert ("Acceptance + steps line needs" in message) is shown

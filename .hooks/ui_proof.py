@@ -11,7 +11,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol, cast
-from urllib.parse import urlparse
 
 from flutter_screens import guideline_problem
 from gate_config import JsonValue
@@ -30,9 +29,7 @@ from plans import _is_test as is_test_path
 from project_files import json_record, keep, keeping, parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
 
-HTTP_STATUS_LINE = re.compile(r"(?im)^HTTP/\S+\s+(\d{3})\b")
-CONTENT_TYPE_HEADER = re.compile(r"(?im)^content-type:\s*([^\r\n]+)")
-CONTENT_LENGTH_HEADER = re.compile(r"(?im)^content-length:\s*([^\r\n]+)")
+NewFindings = Callable[[Mapping[str, object]], str | None]
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
 )
@@ -426,8 +423,9 @@ def capture_set_problem(
     *,
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
+    new_findings: NewFindings,
 ) -> tuple[str | None, set[str]]:
-    """Why one capture set is not a clean measured set of the head, plus its image hashes when clean."""
+    """Why one capture set is not a clean measured set of the head, plus its image hashes when clean; findings for which `new_findings` gives no step, as the base capture of the screen records them, block nothing."""
     from browser import WIDTHS
     from capture_fresh import capture_current, not_current_reason
 
@@ -456,9 +454,9 @@ def capture_set_problem(
                 f"the measured capture {peer['image']} predates the latest UI edit; run `browser capture` again",
                 set(),
             )
-        if peer.get("findings"):
+        if peer.get("findings") and (step := new_findings(peer)):
             return (
-                f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); fix the screen and capture it again",
+                f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); {step}",
                 set(),
             )
         hashes.add(str(peer["sha256"]))
@@ -474,6 +472,7 @@ def measured_digest_problem(
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
     evidence: Path | None = None,
+    new_findings: NewFindings,
 ) -> str | None:
     """Each After image, by its digest, is a measured capture that counts at the head (see capture_fresh.capture_current) with no finding, and its name has a record at every width; of several sets with the same image, all that count are judged. Every image that matches no capture is named in one message. `ship` and the local check both judge through this. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
     items = browser_record_files(evidence or root)
@@ -503,6 +502,7 @@ def measured_digest_problem(
                 routes,
                 allow_dirty=allow_dirty,
                 min_mtime_ns=min_mtime_ns,
+                new_findings=new_findings,
             )
             if problem:
                 return problem
@@ -510,9 +510,19 @@ def measured_digest_problem(
 
 
 def measured_problem(
-    root: Path, head: str, after: list[bytes], routes: Sequence[str] = ()
+    root: Path,
+    head: str,
+    after: list[bytes],
+    routes: Sequence[str] = (),
+    point: str = "",
 ) -> str | None:
-    return measured_digest_problem(root, head, [sha256(data) for data in after], routes)
+    from ui_regress import old_finder
+
+    new_findings = old_finder(root, root, lambda: point)
+    digests = [sha256(data) for data in after]
+    return measured_digest_problem(
+        root, head, digests, routes, new_findings=new_findings
+    )
 
 
 def _committed_plan_digest(root: Path, head: str, plan: Path | None) -> tuple[str, str]:
@@ -656,6 +666,7 @@ def evidence_problem(
     plan_digest: str = "",
     read_point: str | None = None,
     changed_ui: Sequence[str] = (),
+    base_point: str = "",
 ) -> str | None:
     native_paths = list(dict.fromkeys((*visible, *changed_ui)))
     verify_native = not visible
@@ -666,7 +677,7 @@ def evidence_problem(
 
         library = None if routes is None else library_file(root, visible)
         if problem := measured_problem(
-            root, head, after, routes or ()
+            root, head, after, routes or (), base_point
         ) or screens_problem(root, head, root, library, routes):
             return problem
     if problem := look_problem(
@@ -684,7 +695,7 @@ def evidence_problem(
         ),
         verify_native=verify_native,
     ):
-        return measured_problem(root, head, after, routes or ())
+        return measured_problem(root, head, after, routes or (), base_point)
     return None
 
 
@@ -730,9 +741,11 @@ def ship_problem(
     downloaded: dict[str, bytes] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `count_reads` also needs a clean look read of every After image on this branch, after it left the base."""
-    from ship_evidence import UI_APPEARANCE_UNCHANGED
+    from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
     changes, visible = visible_changes(root, files, patterns)
+    if problem := motion_problem(root, changes, videos):
+        return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
         return problem
@@ -767,6 +780,7 @@ def ship_problem(
     reference = reference_section(plan_text)
     visual = reference and not NOT_APPLICABLE.match(reference)
     verified_digest = plan_digest if plan_rel and plan_rel in pr_files else ""
+    point = merge_base(root, base_ref, head=head, base_sha=base_sha)
     return evidence_problem(
         root,
         head,
@@ -776,10 +790,9 @@ def ship_problem(
         surface_routes(plan_text) if visual else None,
         plan_rel,
         verified_digest,
-        merge_base(root, base_ref, head=head, base_sha=base_sha)
-        if count_reads
-        else None,
+        point if count_reads else None,
         changed_ui,
+        point,
     )
 
 
@@ -811,48 +824,6 @@ def file_names(files: list[dict[str, JsonValue]], patterns: list[str]) -> list[s
         if item.get("previous_filename") is not None:
             names.add(cast(str, item["previous_filename"]))
     return sorted(name for name in names if matches(name, patterns))
-
-
-def check_attachment(root: Path, url: str) -> str:
-    """The content type of a PR attachment on GitHub; refuses a missing, empty or non-image, non-video one."""
-    from shipping import ShippingError, gh
-
-    parsed = urlparse(url)
-    if (
-        parsed.scheme != "https"
-        or parsed.hostname != "github.com"
-        or parsed.query
-        or parsed.fragment
-        or not parsed.path.startswith("/user-attachments/assets/")
-    ):
-        raise ShippingError("UI evidence URL is not an allowed GitHub attachment")
-    # Signed attachment redirects can reject HEAD; keep binary data out of stdout.
-    request = ("api", "--method", "GET", "--include", "--silent")
-    try:
-        response = gh(root, *request, "-H", "Range: bytes=0-0", url)
-    except ShippingError:
-        # GitHub can time out ranged requests while a plain GET succeeds.
-        try:
-            response = gh(root, *request, url)
-        except ShippingError as error:
-            raise ShippingError(
-                f"UI evidence attachment is unavailable: {url} ({error})"
-            ) from error
-    statuses = HTTP_STATUS_LINE.findall(response)
-    if not statuses or not 200 <= int(statuses[-1]) < 300:
-        raise ShippingError(f"UI evidence attachment is unavailable: {url}")
-    content_types = CONTENT_TYPE_HEADER.findall(response)
-    content_type = content_types[-1].lower() if content_types else ""
-    if not content_type.startswith(("image/", "video/")):
-        raise ShippingError("UI evidence attachment is not image or video")
-    lengths = CONTENT_LENGTH_HEADER.findall(response)
-    if lengths:
-        try:
-            if int(lengths[-1]) <= 0:
-                raise ValueError
-        except ValueError as error:
-            raise ShippingError("UI evidence attachment has invalid length") from error
-    return content_type
 
 
 def download(root: Path, url: str) -> bytes:

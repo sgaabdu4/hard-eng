@@ -345,15 +345,16 @@ def test_a_preview_pin_trails_only_a_stable_release() -> None:
 def test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    freshness.validate_holds(TOOL_HOLDS, date(2026, 12, 5))
+    freshness.validate_holds(TOOL_HOLDS, date(2026, 12, 12))
     hold = next(item for item in TOOL_HOLDS if item["package"] == "semgrep")
     assert TOOL_VERSIONS["semgrep"] == "1.187.0"
-    assert hold["version"] == "1.188.0"
+    assert hold["version"] == "1.189.0"
     assert "semgrep/semgrep#12131" in str(hold["reason"])
-    newest: Releases = {"1.188.0": (3.0, PLAIN)}
-    assert tool_pins.pin_check(replies({"semgrep": newest}), NOW, TOOL_HOLDS) == 0
+    newest: Releases = {"1.189.0": (3.0, PLAIN)}
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+    assert tool_pins.pin_check(replies({"semgrep": newest}), now, TOOL_HOLDS) == 0
     assert "semgrep: held at 1.187.0" in capsys.readouterr().out
-    later = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    later = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
     assert tool_pins.pin_check(replies({"semgrep": newest}), later, TOOL_HOLDS) == 1
 
 

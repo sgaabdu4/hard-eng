@@ -7,6 +7,14 @@ from pathlib import Path
 
 from turn_text import HANDS, OFFERS
 
+MODIFIER = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?"
+SUBJECT = (
+    r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+"
+    r"|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)"
+)
+OFFER_WORDS = rf"{SUBJECT}(?:[^\n.?!]{{0,80}}?\bor\s+)?{MODIFIER}"
+LINE_START = rf"^[ \t]*(?:[-*]\s+)?{MODIFIER}"
+OFFER = rf"(?:{OFFER_WORDS}|{LINE_START})"
 SKIPS = (
     ("waive", re.compile(r"\bwaiv(?:e|ing)\b"), re.compile(r"\bwaiv"), '"waive"'),
     (
@@ -23,9 +31,43 @@ SKIPS = (
         re.compile(r"\bexclud"),
         '"exclude"',
     ),
+    (
+        "skip",
+        re.compile(
+            OFFER + r"skip\s+(?:(?:the|this|that|a|an|one|its|local)\s+)*"
+            r"(?:[\w-]+\s+){0,2}?(?:checks?|gates?|hooks?|tests?|reviews?|scans?|steps?)\b",
+            re.MULTILINE,
+        ),
+        re.compile(r"\bskip"),
+        '"skip"',
+    ),
+    (
+        "override",
+        re.compile(
+            OFFER + r"override\s+(?:(?:the|this|that|a|an|its)\s+)*"
+            r"(?:[\w-]+\s+){0,2}?(?:checks?|gates?|hooks?|guards?|rules?|refusals?|blocks?)\b",
+            re.MULTILINE,
+        ),
+        re.compile(r"\boverrid"),
+        '"override"',
+    ),
+    (
+        "--no-verify",
+        re.compile(
+            rf"{SUBJECT}(?:(?!without\b)[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify"
+            rf"|{LINE_START}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify",
+            re.MULTILINE,
+        ),
+        re.compile(r"no-verify"),
+        '"--no-verify"',
+    ),
 )
 PARAGRAPH = re.compile(r"\n\s*\n")
-QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|`[^`\n]*`|^[ \t]*>[^\n]*$", re.MULTILINE)
+QUOTED = re.compile(
+    r"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|\"[^\"\n]*\"|“[^”\n]*”"
+    r"|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$",
+    re.MULTILINE,
+)
 FIX = (
     "Hard Eng: the last message of this turn hands work back to the person. Do "
     "the work that it hands back, then end the turn again with a report. Ask the person "
@@ -360,10 +402,19 @@ def turn_problems(
             "When it is not part of the request, name it in your report as a "
             "suggestion, without a question."
         )
+    if problem := skip_problem(lowered, person, "The last message"):
+        problems.append(problem)
+    return problems
+
+
+def skip_problem(
+    lowered: str, person: Callable[[], str | None], where: str
+) -> str | None:
+    """The problem of a text that offers a skip the person did not name first; `person` is read only when the text offers one."""
     plain = QUOTED.sub(" ", lowered)
     offered = [name for name, said, _, _ in SKIPS if said.search(plain)]
     words = person() if offered else None
-    if words is not None and (
+    if words is None or not (
         unsaid := [
             f'uses the word "{name}", and no message from the person in this '
             f"session holds {own}"
@@ -371,13 +422,13 @@ def turn_problems(
             if name in offered and not first.search(words)
         ]
     ):
-        problems.append(
-            "The last message offers a skip that the person did not ask for: it "
-            + "; ".join(unsaid)
-            + ". Do not offer the skip in other words either. Do the work, or "
-            "report what blocks it."
-        )
-    return problems
+        return None
+    return (
+        f"{where} offers a skip that the person did not ask for: it "
+        + "; ".join(unsaid)
+        + ". Do not offer the skip in other words either. Do the work, or "
+        "report what blocks it."
+    )
 
 
 def plan_problems(

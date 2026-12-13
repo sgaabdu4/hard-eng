@@ -8,67 +8,22 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from change_size import _is_dependency_file, _pin_file
-from project_files import MCP_FILES, SKILL_SUBMODULES
-
-LOCKS = frozenset(
-    {
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "bun.lock",
-        "bun.lockb",
-        "uv.lock",
-        "poetry.lock",
-        "Pipfile.lock",
-        "pubspec.lock",
-        "deno.lock",
-        "Cargo.lock",
-        "go.sum",
-        "Package.resolved",
-        "Podfile.lock",
-        "Gemfile.lock",
-        "composer.lock",
-    }
+from project_files import (
+    DEPENDENCY_LOCKS,
+    MCP_FILES,
+    READ_LOCKS,
+    REQUIREMENTS,
+    SKILL_SUBMODULES,
+    TABLE,
+    VERSION_MANIFESTS,
 )
+
 REQUIREMENT = re.compile(
     r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?([^;@]*)(.*)", re.DOTALL
 )
 MASK = "<version>"
 VERSION = re.compile(r"\*|any|[\s^~<>=|,v]*\d[\w.+\-\s^~<>=|,*]*")
-TABLE, REQUIREMENTS = "table", "requirements"
-CARGO = ("dependencies", "dev-dependencies", "build-dependencies")
 Steps = tuple[str, ...]
-PATHS: dict[str, list[tuple[Steps, str]]] = {
-    "package.json": [
-        ((section,), TABLE)
-        for section in (
-            "dependencies",
-            "devDependencies",
-            "peerDependencies",
-            "optionalDependencies",
-        )
-    ],
-    "pubspec.yaml": [
-        ((section,), TABLE)
-        for section in ("dependencies", "dev_dependencies", "dependency_overrides")
-    ],
-    "pyproject.toml": [
-        (("project", "dependencies"), REQUIREMENTS),
-        (("project", "optional-dependencies", "*"), REQUIREMENTS),
-        (("dependency-groups", "*"), REQUIREMENTS),
-        (("tool", "uv", "dev-dependencies"), REQUIREMENTS),
-        (("tool", "uv", "constraint-dependencies"), REQUIREMENTS),
-        (("tool", "uv", "override-dependencies"), REQUIREMENTS),
-        (("build-system", "requires"), REQUIREMENTS),
-        (("tool", "poetry", "dependencies"), TABLE),
-        (("tool", "poetry", "group", "*", "dependencies"), TABLE),
-    ],
-    "Cargo.toml": [
-        *(((section,), TABLE) for section in CARGO),
-        (("workspace", "dependencies"), TABLE),
-        *((("target", "*", section), TABLE) for section in CARGO),
-    ],
-}
 
 
 def load_yaml(text: str) -> object:
@@ -80,11 +35,10 @@ def load_yaml(text: str) -> object:
         raise ValueError(str(error)) from error
 
 
-READERS: dict[str, Callable[[str], object]] = {
-    "package.json": json.loads,
-    "pubspec.yaml": load_yaml,
-    "pyproject.toml": tomllib.loads,
-    "Cargo.toml": tomllib.loads,
+PARSERS: dict[str, Callable[[str], object]] = {
+    ".json": json.loads,
+    ".yaml": load_yaml,
+    ".toml": tomllib.loads,
 }
 
 
@@ -127,8 +81,8 @@ def masked(node: object, steps: Steps, kind: str) -> object:
 
 def shape(name: str, text: str) -> object:
     """The manifest with every dependency version masked."""
-    document = READERS[name](text)
-    for steps, kind in PATHS[name]:
+    document = PARSERS[PurePosixPath(name).suffix](text)
+    for steps, kind in VERSION_MANIFESTS[name]:
         document = masked(document, steps, kind)
     return document
 
@@ -165,18 +119,22 @@ def changed_only_versions(root: Path, base: str, name: str) -> bool:
     pinned = name in MCP_FILES
     if not pinned and not _is_dependency_file(PurePosixPath(name)):
         return False
+    if file in DEPENDENCY_LOCKS and file not in READ_LOCKS:
+        return False
     old = base_blob(root, base, name)
     if old is None or not path.is_file():
         return False
-    if not pinned and file in LOCKS:
-        return True
     try:
         before, after = old.decode(), path.read_text()
         if pinned:
             from dependency_bump import MARIONETTE
 
             return MARIONETTE.sub(MASK, before) == MARIONETTE.sub(MASK, after)
-        return file in READERS and shape(file, before) == shape(file, after)
+        if file in DEPENDENCY_LOCKS:
+            from lock_lines import lock_versions_only
+
+            return lock_versions_only(file, before, after)
+        return file in VERSION_MANIFESTS and shape(file, before) == shape(file, after)
     except ValueError:
         return False
 
@@ -193,7 +151,7 @@ def pins_only(root: Path, base: str, name: str) -> bool:
 
 
 def versions_only(root: Path, base: str, changed: set[str]) -> bool:
-    """Each changed file is a skill submodule pointer that moved, a pin file that moved only tool pins, or a file that changed only versions; a lock file may change freely."""
+    """Each changed file is a skill submodule pointer that moved, a pin file that moved only tool pins, or a file that changed only versions; a lock file changes only versions and the URLs and hashes of packages whose version moved."""
     return all(
         pointer_moved(root, base, name)
         if name.startswith(SKILL_SUBMODULES)

@@ -168,6 +168,24 @@ def test_the_push_snapshot_fetches_a_submodule_with_the_git_settings_of_the_push
     _assert_pinned(_prepare(fresh, tmp_path), module_remote)
 
 
+@pytest.mark.parametrize("donor", [False, True], ids=["remote", "donor"])
+def test_a_submodule_update_that_works_prints_nothing(
+    nested_project: tuple[Path, Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    donor: bool,
+) -> None:
+    root, _, module_remote = nested_project
+    fresh = tmp_path / "fresh"
+    _git(tmp_path, "clone", "-q", str(root), str(fresh))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    capfd.readouterr()
+    update_submodules(fresh, root if donor else None)
+    assert capfd.readouterr() == ("", "")
+    _assert_pinned(fresh, module_remote)
+
+
 def test_previous_revision_tree_takes_its_submodules_from_the_current_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

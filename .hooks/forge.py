@@ -213,6 +213,24 @@ def gitlab_origin(remote_url: str) -> tuple[str, str]:
     return parsed[1], parsed[2].lower()
 
 
+def pr_address(root: Path, pr: str) -> str:
+    """The URL of a PR or MR given by URL or by its number on origin."""
+    if not pr.isdecimal():
+        return pr
+    from shipping import git, origin_repository
+
+    remote = git(root, "remote", "get-url", "origin").strip()
+    host = (parse_remote_url(remote) or ("", "", ""))[1]
+    forge = configured_forge(root)
+    if forge is None and (is_github_host(host) or is_gitlab_host(host)):
+        forge = "gitlab" if is_gitlab_host(host) else "github"
+    if (forge or detect_forge(root)) == "gitlab":
+        host, project = gitlab_origin(remote)
+        return f"https://{host}/{project}/-/merge_requests/{pr}"
+
+    return f"https://github.com/{origin_repository(remote)}/pull/{pr}"
+
+
 def project_api_path(project: str) -> str:
     return quote(project, safe="")
 
@@ -368,9 +386,9 @@ def _ci_api_candidates() -> tuple[str, list[dict[str, str]]] | None:
     return (base, headers_list) if headers_list else None
 
 
-def _ci_api_request(
+def _ci_api_bytes_request(
     url: str, headers: dict[str, str], description: str
-) -> tuple[str, str]:
+) -> tuple[bytes, str]:
     import http.client
 
     import https_open
@@ -379,7 +397,7 @@ def _ci_api_request(
     req = urllib.request.Request(url, headers=headers)
     try:
         with https_open.open_https(req, timeout=30) as resp:
-            body = resp.read().decode("utf-8")
+            body = resp.read()
             next_page = (resp.headers.get("X-Next-Page") or "").strip()
             return body, next_page
     except (OSError, ValueError, http.client.HTTPException) as error:
@@ -388,19 +406,38 @@ def _ci_api_request(
         ) from error
 
 
-def _ci_api_request_with_fallback(
+def _ci_api_bytes_with_fallback(
     url: str, candidates: list[dict[str, str]], description: str
-) -> tuple[str, str]:
+) -> tuple[bytes, str]:
     from shipping import ShippingError
 
     last_error: ShippingError | None = None
     for headers in candidates:
         try:
-            return _ci_api_request(url, headers, description)
+            return _ci_api_bytes_request(url, headers, description)
         except ShippingError as error:
             last_error = error
     assert last_error is not None
     raise last_error
+
+
+def _ci_api_request_with_fallback(
+    url: str, candidates: list[dict[str, str]], description: str
+) -> tuple[str, str]:
+    body, next_page = _ci_api_bytes_with_fallback(url, candidates, description)
+    return body.decode("utf-8"), next_page
+
+
+def gitlab_ci_api_bytes(endpoint: str, description: str) -> bytes | None:
+    """Fetch binary bytes directly via CI_API_V4_URL + GITLAB_TOKEN/CI_JOB_TOKEN when configured."""
+    cfg = _ci_api_candidates()
+    if cfg is None:
+        return None
+    base, candidates = cfg
+    body, _ = _ci_api_bytes_with_fallback(
+        f"{base}/{endpoint.lstrip('/')}", candidates, description
+    )
+    return body
 
 
 def gitlab_ci_api_json(endpoint: str, description: str) -> JsonValue | None:

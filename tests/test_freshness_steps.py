@@ -182,7 +182,7 @@ def test_a_stale_dependency_names_the_hold_beside_the_separate_pr(
     assert step.removesuffix(BUMP_HINT).endswith(
         " Or, while a release cannot be taken yet, add a hold to this freshness "
         "check's `holds` in hard-eng.gates.json: package, version (the target "
-        "above), reason, and until (at most 14 days ahead)."
+        "above, or its series such as 5.*), reason, and until (at most 14 days ahead)."
     )
 
 

@@ -533,7 +533,7 @@ def test_native_cli_plan_stage_and_missing_plan(
         (hooks / path.name).write_bytes(path.read_bytes())
     install_ux_reference(tmp_path)
     (tmp_path / "hard-eng.gates.json").write_text(
-        '{"packages": [], "shared": [{"name": "fixture", '
+        '{"packages": [], "shared": [{"name": "fixture", "role": "lint", '
         '"command": ["' + sys.executable + '", "-c", "print(123)"]}]}'
     )
     command = [sys.executable, str(hooks / "hard-eng.py"), "check"]
@@ -841,7 +841,8 @@ def sized_branch(root: Path) -> None:
     git(root, "branch", "-M", "main")
     (root / ".github/workflows").mkdir(parents=True)
     (root / "tests").mkdir()
-    for name in ("a.py", "b.py", "c.py", "d.py", "tests/test_a.py", "uv.lock"):
+    names = ("a.py", "b.py", "c.py", "d.py", "tests/test_a.py")
+    for name in (*names, "uv.lock", "Cargo.lock", "go.sum"):
         (root / name).write_text("".join(f"line {n}\n" for n in range(30)))
     (root / ".github/workflows/ci.yml").write_text("name: ci\n")
     (root / "image.bin").write_bytes(b"\x00\x01\x02")

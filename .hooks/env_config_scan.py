@@ -7,10 +7,10 @@ import re
 from pathlib import Path, PurePosixPath
 
 from comments import UNOWNED
+from env_config_names import ENV_DIR
 from env_config_parity import safe_owner_pattern
 from env_config_reads import env_read_lines, string_literals
 from env_config_values import (
-    ENV_DIR,
     PROJECT_ID_KEYS,
     FlatEnv,
     canonical_bare_domain,
@@ -23,6 +23,7 @@ from env_config_values import (
 )
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
+from project_files import PACKAGE_MANIFESTS
 from secret_text import GOOGLE_API_KEY_RE, PUBLIC_API_QUALIFIERS, key_words
 
 SOURCE_SUFFIXES = (
@@ -39,18 +40,6 @@ SOURCE_SUFFIXES = (
     ".swift",
     ".rs",
     ".go",
-)
-PACKAGE_MANIFESTS = frozenset(
-    {
-        "package.json",
-        "pubspec.yaml",
-        "pyproject.toml",
-        "deno.json",
-        "deno.jsonc",
-        "Cargo.toml",
-        "go.mod",
-        "Package.swift",
-    }
 )
 EXEMPT_FOLDERS = frozenset(
     {

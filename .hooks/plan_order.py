@@ -13,8 +13,10 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, changed_files
 from plans import (
     CHECKBOX_LABEL,
+    CHECKBOX_REST,
     PLACEHOLDERS,
     acceptance_references,
+    line_references,
     plan_files,
     plan_sections,
     plan_status,
@@ -37,6 +39,13 @@ MOCK_FORM = (
     "the capture file that `browser measure` writes, with no finding"
 )
 REWRITE = "rebuild the branch so that this commit comes first, then push it again"
+REGRESSION_ROW = "- [ ] Regression:"
+ROW_SEARCH = "-S" + REGRESSION_ROW
+REGRESSION_FORM = (
+    f"that starts `{REGRESSION_ROW}` and names, each in backticks, the test as "
+    "`<test path>::<test>` and each file that the fix changes"
+)
+Regression = tuple[tuple[str, str], frozenset[str]]
 
 
 @dataclass
@@ -158,6 +167,7 @@ class Branch:
     def __init__(self, root: Path, point: str, commits: list[Commit]) -> None:
         self.root, self.point, self.commits = root, point, commits
         self.updated: list[datetime | None] = []
+        self.rule: list[datetime | None] = []
         self.held: dict[str, list[str]] = {}
 
     def lines_before(self, name: str, stop: int) -> list[str]:
@@ -218,7 +228,11 @@ def _test_line(name: str) -> Callable[[Touch], bool]:
     return adds
 
 
-def plan_first(branch: Branch, plans: dict[str, list[tuple[str, str]]]) -> list[str]:
+def plan_first(
+    branch: Branch,
+    plans: dict[str, list[tuple[str, str]]],
+    skip: set[str] | None = None,
+) -> list[str]:
     """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
     added: dict[str, int] = {}
     for path, name in {ref for refs in plans.values() for ref in refs}:
@@ -245,7 +259,10 @@ def plan_first(branch: Branch, plans: dict[str, list[tuple[str, str]]]) -> list[
         for test in added
     }
     problems = []
+    skipped = skip or set()
     for plan, mark in rows.items():
+        if plan in skipped:
+            continue
         late = [
             (code, test)
             for code, test in naming[plan]
@@ -402,7 +419,11 @@ def _unchanged(root: Path, plans: list[str]) -> bool:
 
 
 def mock_first(
-    branch: Branch, plans: list[str], patterns: list[str], screens: set[str]
+    branch: Branch,
+    plans: list[str],
+    patterns: list[str],
+    screens: set[str],
+    landed: set[str],
 ) -> str | None:
     """The first commit that touches a screen file bounds the search: a plan whose mock comes before it settles the branch without the visible-change test."""
     touched = next(
@@ -430,7 +451,7 @@ def mock_first(
     if screen is None:
         if not plan:
             return None
-        judged = [n for n in plans if _redrawn(branch, n)]
+        judged = [n for n in plans if n not in landed and _redrawn(branch, n)]
         return next(
             (
                 problem
@@ -459,21 +480,131 @@ def _screen_files(commit: Commit, patterns: list[str]) -> bool:
     return any(fnmatchcase(name, item) for name in commit.files for item in patterns)
 
 
-def _judged(root: Path, changed: set[str]) -> dict[str, list[tuple[str, str]]]:
-    """Each changed plan with a Status, and the `path::test` names of its rows."""
+def regressions(sections: dict[str, str]) -> list[Regression] | None:
+    """Each `Regression:` row's test and fixed files; None when the Same cause line says `N/A`, as the plan fixes no bug."""
+    cause = next(
+        (
+            line.removeprefix("Same cause:").strip()
+            for line in sections.get("Repository context", "").splitlines()
+            if line.startswith("Same cause:")
+        ),
+        "N/A",
+    )
+    if cause.startswith("N/A"):
+        return None
+    found: list[Regression] = []
+    for rest in CHECKBOX_REST.findall(sections.get("Acceptance + steps", "")):
+        if not rest.strip().startswith("Regression:"):
+            continue
+        tests = line_references(rest)
+        files = frozenset(word for word in rest.split("`")[1::2] if "::" not in word)
+        found += [(test, files) for test in tests]
+    return found
+
+
+def _judged(
+    root: Path, changed: set[str]
+) -> tuple[
+    dict[str, list[tuple[str, str]]],
+    dict[str, list[Regression]],
+    dict[str, str],
+]:
+    """Each changed plan with a Status, the `path::test` names of its rows, its Regression rows, and any changed Hotfix plan text."""
+    from plan_hotfix import is_hotfix_text
+
     found: dict[str, list[tuple[str, str]]] = {}
+    fixes: dict[str, list[Regression]] = {}
+    hotfixes: dict[str, str] = {}
     for path in plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
         if plan_status(text) is None:
             continue
+        if is_hotfix_text(text):
+            hotfixes[name] = text
         try:
-            found[name] = acceptance_references(
-                plan_sections(text, allow_placeholders=True)
-            )
+            sections = plan_sections(text, allow_placeholders=True)
         except (ValueError, KeyError):
             found[name] = []
-    return found
+            continue
+        found[name] = acceptance_references(sections)
+        if (rows := regressions(sections)) is not None:
+            fixes[name] = rows
+    return found, fixes, hotfixes
+
+
+def _late_regression(
+    branch: Branch,
+    plan: str,
+    test: tuple[str, str],
+    files: frozenset[str],
+    tests: dict[tuple[str, str], int | None],
+) -> str | None:
+    path, name = test
+    added = tests[test]
+    here = {index for (where, _), index in tests.items() if where == path}
+    # A Rust unit test lives in the file it fixes, so a commit that adds a test to that file is not the fix.
+    fixed = next(
+        (
+            index
+            for index, commit in enumerate(branch.commits)
+            if not (files - {path}).isdisjoint(commit.files)
+            or (path in files and path in commit.files and index not in here)
+        ),
+        None,
+    )
+    if fixed is None or added is None or added < fixed or branch.before_update(fixed):
+        return None
+    return (
+        f"{plan}: regression first — `{path}::{name}` was added in "
+        f"{branch.short(added)}, with or after the fix in {branch.short(fixed)}; "
+        f"commit the failing test first: {REWRITE}"
+    )
+
+
+def _rule_date(root: Path) -> datetime | None:
+    """When the Regression rule reached this checkout: the oldest commit that added its row form."""
+    done = subprocess.run(
+        ["git", "log", "--format=%cI", ROW_SEARCH, "--", RULE_FILE],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    dates = done.stdout.split()
+    return datetime.fromisoformat(dates[-1]) if dates else None
+
+
+def _older_than_rule(branch: Branch, plan: str) -> bool:
+    written = next((c.date for c in branch.commits if plan in c.files), None)
+    if written and not branch.rule:
+        branch.rule.append(_rule_date(branch.root))
+    rule = branch.rule[0] if written else None
+    return rule is not None and datetime.fromisoformat(written or "") < rule
+
+
+def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list[str]:
+    """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged."""
+    problems: list[str] = []
+    for plan, rows in fixes.items():
+        if not rows or not all(files for _, files in rows):
+            if not _older_than_rule(branch, plan):
+                problems.append(
+                    f"{plan}: the Same cause line names a fix, so it needs an "
+                    f"acceptance row {REGRESSION_FORM}; the test fails before the "
+                    "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
+                )
+            continue
+        added = {
+            (path, name): first(branch.commits, path, _test_line(name))
+            for (path, name), _ in rows
+        }
+        problems += [
+            problem
+            for test, files in rows
+            if (problem := _late_regression(branch, plan, test, files, added))
+        ]
+    return problems
 
 
 def _parents(root: Path, plans: dict[str, list[tuple[str, str]]]) -> set[str]:
@@ -491,12 +622,89 @@ def _parents(root: Path, plans: dict[str, list[tuple[str, str]]]) -> set[str]:
     return found
 
 
+def _landed(
+    branch: Branch,
+    hotfixes: dict[str, str],
+) -> tuple[set[str], set[str] | None]:
+    from plan_hotfix import carried, unlanded_commits
+
+    if not hotfixes:
+        return set(), None
+    found_base = unlanded_commits(branch.root, branch.point)
+    if found_base is None:
+        return set(), None
+    merged, unlanded = found_base
+    if all(c.sha in unlanded for c in branch.commits):
+        return set(), None
+    found = {
+        name
+        for name, text in hotfixes.items()
+        if carried(branch.root, branch.point, merged, name, text)
+        and not any(c.sha in unlanded and name in c.files for c in branch.commits)
+    }
+    return found, unlanded
+
+
+def _mock_issues(
+    branch: Branch,
+    mocks: list[str],
+    patterns: list[str],
+    screens: set[str],
+    landed: set[str],
+) -> list[str]:
+    if not screens:
+        return []
+    problem = mock_first(branch, mocks, patterns, screens, landed)
+    return [problem] if problem else []
+
+
+def _judged_fixes(
+    fixes: dict[str, list[Regression]], landed: set[str]
+) -> dict[str, list[Regression]]:
+    return {
+        k: v
+        for k, v in fixes.items()
+        if k not in landed or (v and all(f for _, f in v))
+    }
+
+
+def _order_problems(
+    branch: Branch,
+    plans: dict[str, list[tuple[str, str]]],
+    fixes: dict[str, list[Regression]],
+    hotfixes: dict[str, str],
+    mocks: list[str],
+    patterns: list[str],
+    screens: set[str],
+) -> list[str]:
+    plan_issues = plan_first(branch, plans)
+    fix_issues = regression_first(branch, fixes)
+    mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
+    if not (plan_issues or fix_issues or mock_issues):
+        return []
+    landed, unlanded = _landed(branch, hotfixes)
+    if unlanded is None:
+        return plan_issues + fix_issues + mock_issues
+    extra = Branch(
+        branch.root, branch.point, [c for c in branch.commits if c.sha in unlanded]
+    )
+    if landed and plan_issues:
+        landed_plans = {k: v for k, v in plans.items() if k in landed}
+        plan_issues = plan_first(branch, plans, skip=landed) + plan_first(
+            extra, landed_plans
+        )
+    fix_issues = regression_first(extra, _judged_fixes(fixes, landed))
+    if landed and mock_issues:
+        mock_issues = _mock_issues(branch, mocks, patterns, screens, landed)
+    return plan_issues + fix_issues + mock_issues
+
+
 def order_problem(root: Path, point: str | None) -> None:
     """Raise when the branch's history shows code or screen code before the plan that covers it."""
     if point is None or point == "HEAD":
         return
     changed = changed_files(root, point) or set()
-    plans = _judged(root, changed)
+    plans, fixes, hotfixes = _judged(root, changed)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -512,14 +720,20 @@ def order_problem(root: Path, point: str | None) -> None:
 
     features = {name for name in changed if feature(name, root)}
     features |= {name for name in screens if screen_key(name)}
-    if not tests and not screens and not features:
+    if not tests and not screens and not features and not fixes:
         return
     mocks = set(plans) | (_parents(root, plans) if screens or features else set())
-    paths = mocks | tests | screens | features
+    fixed = {
+        name
+        for rows in fixes.values()
+        for (path, _), files in rows
+        for name in (path, *files)
+    }
+    paths = mocks | tests | screens | features | fixed
     branch = Branch(root, point, read_history(root, point, paths))
-    problems = plan_first(branch, plans)
-    if screens and (problem := mock_first(branch, sorted(mocks), patterns, screens)):
-        problems.append(problem)
+    problems = _order_problems(
+        branch, plans, fixes, hotfixes, sorted(mocks), patterns, screens
+    )
     if features:
         problems += unplanned_features(branch, sorted(mocks), features, patterns)
     if problems:

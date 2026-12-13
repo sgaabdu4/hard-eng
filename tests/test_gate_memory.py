@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, wait
 from pathlib import Path
 from types import ModuleType
 
@@ -44,7 +45,7 @@ def widest_run(
     observed: Callable[[Group, Gate], int | None] | None = None,
     readings: Callable[[], int | None] | None = None,
 ) -> int:
-    """The most gates that ever ran at once for `count` independent heavy gates."""
+    """The most of `count` independent heavy gates that ran at once; each gate of the scheduler's first batch holds until the whole batch runs."""
 
     def fixed() -> int | None:
         return memory
@@ -52,16 +53,35 @@ def widest_run(
     monkeypatch.setattr(gate_schedule.os, "cpu_count", lambda: cpus)
     monkeypatch.setattr(gate_schedule, "available_memory_bytes", readings or fixed)
     packages = packages_of(count)
-    lock = threading.Lock()
+    together = threading.Condition()
+    batch: int | None = None
+    opened = False
     active = widest = 0
 
+    def open_when_all_run() -> None:
+        nonlocal opened
+        if batch is not None and active >= batch:
+            opened = True
+            together.notify_all()
+
+    def first_batch(running: dict[Future[bool], int], return_when: str) -> object:
+        nonlocal batch
+        with together:
+            if batch is None:
+                batch = len(running)
+                open_when_all_run()
+        return wait(running, return_when=return_when)
+
+    monkeypatch.setattr(gate_schedule, "wait", first_batch)
+
     def run(_group: Group, _gate: Gate) -> bool:
-        nonlocal active, widest
-        with lock:
+        nonlocal active, widest, opened
+        with together:
             active += 1
             widest = max(widest, active)
-        time.sleep(0.03)
-        with lock:
+            open_when_all_run()
+            if not together.wait_for(lambda: opened, timeout=10):
+                opened = True
             active -= 1
         return False
 

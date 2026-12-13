@@ -30,6 +30,7 @@ LISTED = "- Removed test file: `test/a_test.dart` :: the app left"
         (PRINTED, "dangling link", False),
         ("Removed test file: test/b_test.dart :: the app left", "deleted", False),
         ("Removed test file: test/a_test.dart ::", "deleted", False),
+        ("-Removed test file: test/a_test.dart :: the app left", "deleted", False),
     ],
 )
 def test_a_removed_test_file_line_covers_only_a_deleted_file(
@@ -74,6 +75,8 @@ CODE_TITLE = "`--dry-run` leaves `output.json`"
         ("::1 is loopback", "{}"),
         (CODE_TITLE, "{}"),
         (CODE_TITLE, "`` {} ``"),
+        ('"Sign in"', "{}"),
+        ("uses `--dry-run` by default", "``{}``"),
     ],
 )
 def test_a_named_removal_keeps_quote_marks_and_the_message_prints_the_name(
@@ -92,3 +95,34 @@ def test_a_named_removal_keeps_quote_marks_and_the_message_prints_the_name(
         f"Removed test: {path} :: {wrap.format(name)} :: the form left\n"
     )
     validate_suppressions(root, "HEAD")
+
+
+def test_a_wrong_unquoted_removal_does_not_excuse_a_quoted_test_title(
+    tmp_path: Path,
+) -> None:
+    gone = "testWidgets('\"Sign in\"', (t) async {\n  expect(b(), 1);\n});\n"
+    root = switch_root(tmp_path, "test/a_test.dart", KEPT + gone)
+    (root / "test/a_test.dart").write_text(KEPT)
+    (root / "features/x").mkdir(parents=True)
+    (root / "features/x/PLAN.md").write_text(
+        "Removed test: test/a_test.dart :: Sign in :: wrong name\n"
+    )
+    with pytest.raises(ValueError, match=r'test/a_test\.dart :: "Sign in"'):
+        validate_suppressions(root, "HEAD")
+
+
+def test_a_quoted_removal_does_not_also_excuse_an_unquoted_test_title(
+    tmp_path: Path,
+) -> None:
+    gone = (
+        "testWidgets('\"null\"', (t) async {\n  expect(b(), 1);\n});\n"
+        "testWidgets('null', (t) async {\n  expect(c(), 1);\n});\n"
+    )
+    root = switch_root(tmp_path, "test/a_test.dart", KEPT + gone)
+    (root / "test/a_test.dart").write_text(KEPT)
+    (root / "features/x").mkdir(parents=True)
+    (root / "features/x/PLAN.md").write_text(
+        'Removed test: test/a_test.dart :: "null" :: only the quoted case left\n'
+    )
+    with pytest.raises(ValueError, match=r"test/a_test\.dart :: null\b"):
+        validate_suppressions(root, "HEAD")

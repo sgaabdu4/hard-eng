@@ -168,23 +168,54 @@ OUTPUT_FOLDERS = {
 }
 
 
+def _local_status(root: Path, checkout: Path) -> tuple[set[str], set[str]]:
+    from ship_actions import local_files, within_root
+
+    placed: set[str] = set()
+    copied_files: set[str] = set()
+    resolved: Path | None = None
+    for name, copied in local_files(root):
+        path, source = checkout / name, root / name
+        if copied:
+            if name.endswith("/"):
+                if not path.is_symlink() and path.is_dir():
+                    placed.add(f"!! {name}")
+            else:
+                copied_files.add(name)
+                if (
+                    not path.is_symlink()
+                    and path.is_file()
+                    and source.is_file()
+                    and within_root(source, (resolved := resolved or root.resolve()))
+                    and path.read_bytes() == source.read_bytes()
+                ):
+                    placed.add(f"!! {name}")
+        elif path.resolve() == source.resolve():
+            placed.add(f"!! {name}")
+    return placed, copied_files
+
+
 def placed_by_hard_eng(root: Path, checkout: Path) -> set[str]:
     """Status lines for what link_local_files put in this worktree."""
-    from ship_actions import local_files
-
-    return {
-        f"!! {name}"
-        for name, copied in local_files(root)
-        if copied or (checkout / name).resolve() == (root / name).resolve()
-    }
+    return _local_status(root, checkout)[0]
 
 
-def changed_copies(root: Path, checkout: Path, folder: str) -> list[str]:
+def changed_copies(
+    root: Path,
+    checkout: Path,
+    folder: str,
+    copied_files: set[str] | frozenset[str] = frozenset(),
+    own: set[str] | frozenset[str] = frozenset(),
+) -> list[str]:
     """Paths in a copied folder that the main checkout does not hold with the same content."""
     changed = []
     for path in sorted((checkout / folder).rglob("*")):
         name = path.relative_to(checkout)
-        if not same_copy(path, root / name):
+        rel = name.as_posix()
+        if rel in copied_files:
+            if f"!! {rel}" not in own:
+                changed.append(str(name))
+        elif not same_copy(path, root / name):
             changed.append(str(name))
     return changed
 
@@ -268,14 +299,19 @@ def other_proof_files(target: Path) -> list[str]:
 
 
 def loose_ignored(
-    main: Path, target: Path, name: str, reports: list[PurePosixPath]
+    main: Path,
+    target: Path,
+    name: str,
+    reports: list[PurePosixPath],
+    copied_files: set[str] | frozenset[str] = frozenset(),
+    own: set[str] | frozenset[str] = frozenset(),
 ) -> bool:
     """An ignored path that is no work: a regenerable folder, or a copy of the main checkout's path."""
     if regenerable(target, name, reports):
         return True
     path = target / name.rstrip("/")
     if path.is_dir() and not path.is_symlink():
-        return not changed_copies(main, target, name.rstrip("/"))
+        return not changed_copies(main, target, name.rstrip("/"), copied_files, own)
     return same_copy(path, main / name.rstrip("/"))
 
 
@@ -284,7 +320,7 @@ def checkout_work(target: Path) -> list[str]:
     from ship_actions import worktrees
 
     main = Path(worktrees(target)[0]["worktree"])
-    own = placed_by_hard_eng(main, target)
+    own, copied_files = _local_status(main, target)
     status = status_lines(
         git(
             target,
@@ -305,7 +341,9 @@ def checkout_work(target: Path) -> list[str]:
         if line not in own | STACK_STATE | {PROOF_FOLDER}
         and not line.startswith(folders)
         and not (
-            line.startswith(IGNORED) and loose_ignored(main, target, line[3:], reports)
+            line.startswith(IGNORED)
+            and line[3:].rstrip("/") not in copied_files
+            and loose_ignored(main, target, line[3:], reports, copied_files, own)
         )
     ]
     if PROOF_FOLDER in status:

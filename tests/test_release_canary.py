@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from unittest.mock import Mock
 
+import env_config
 import pytest
 import yaml
 from conftest import commit, git, init, remove_application
@@ -599,7 +600,7 @@ def test_the_workflow_job_names_are_the_ones_the_mac_canary_reads() -> None:
         (release_canary.SOURCE / ".github/workflows/canary.yml").read_text()
     )
     name = workflow["jobs"]["new-project"]["name"]
-    for os_name in workflow["jobs"]["new-project"]["strategy"]["matrix"]["os"]:
+    for os_name in release_canary.CI_SYSTEMS:
         job = name.replace("${{ matrix.target }}", "scaffold-vite")
         found = release_canary.CI_JOB.fullmatch(
             job.replace("${{ matrix.os }}", os_name)
@@ -980,3 +981,20 @@ def test_the_installed_canary_records_the_old_findings_before_its_update_pr_chec
             release_canary.prepare(target, "a" * 40, tmp_path, tmp_path, log)
     assert checks[0][0] == "update PR check"
     assert f"\n{tmp_path.name}\n" in (tmp_path / "log").read_text()
+
+
+def test_opennext_canary_adds_environments_with_sentry_dsn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def must(cwd: Path, _log: object, _failure: str, *commands: list[str]) -> None:
+        if any(cmd[0] == "sh" for cmd in commands):
+            (cwd / "wrangler.jsonc").write_text('{"name": "app"}\n')
+
+    monkeypatch.setattr(release_canary, "must", must)
+    work = tmp_path / "opennext"
+    with (tmp_path / "log").open("w") as log:
+        release_canary.install_new("scaffold", "opennext", tmp_path, work, log)
+    git(work, "init", "-q")
+    git(work, "add", "-A")
+    assert (work / "environments/production.json").is_file()
+    assert env_config.env_config_findings(work) == []

@@ -188,7 +188,7 @@ ALLOWED = [
     "gh api repos/o/r/pulls/12",
     "gh pr view 12 --json mergeStateStatus,mergeCommit",
     'gh pr create --dry-run --body "Undo: revert the merge commit"',
-    'gh pr comment 12 --body "ready to merge"',
+    "gh pr comment 12 --body-file ready-to-merge.md",
     "rg -n 'gh pr merge' .hooks",
     "gh pr checks 12; git merge --ff-only origin/develop",
     "gh run list --branch merge-queue",
@@ -229,11 +229,11 @@ ALLOWED = [
     "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=T1",
     'gh api graphql -f query=\'query($n:Int!){repository(owner:"o",name:"r"){pullRequest(number:$n){title}}}\' -F n=12',
     "gh api repos/{owner}/{repo}/releases",
-    "gh api repos/{owner}/{repo}/issues/123/comments -f body='Hi from CLI'",
-    'gh api repos/{owner}/{repo}/issues/12/comments -f body="$(cat reply.md)"',
+    "gh api repos/{owner}/{repo}/issues/123/comments -F body=@hi.md",
+    'gh api repos/{owner}/{repo}/issues/12/comments -F body=@"$(pwd)/reply.md"',
     'gh api -X PATCH repos/{owner}/{repo}/pulls/12 -f body="$BODY"',
-    "gh api repos/{owner}/{repo}/pulls/12/comments -f body='Fixed' -F in_reply_to=99",
-    'gh api repos/o/r/issues/12/comments -f body="$MSG"',
+    "gh api repos/{owner}/{repo}/pulls/12/comments -F body=@fixed.md -F in_reply_to=99",
+    'gh api repos/o/r/issues/12/comments -F body=@"$MSG_FILE"',
     'gh api repos/o/r/issues/12/labels -f labels[]="$LABEL"',
     "echo $'don\\'t' ; gh pr view 12",
     "cat > n.md <<'EOF'\nnever gh pr merge 12, don't\nEOF",
@@ -271,6 +271,33 @@ def test_near_misses_and_a_recorded_merge_stay_allowed(
 ) -> None:
     record_ship(repo, 12, HEAD, "rebase")
     assert not denied(hook(bash(repo, command)))
+
+
+@pytest.mark.parametrize("number", ["12", "https://github.com/o/r/pull/12"])
+def test_turning_auto_merge_off_passes_with_no_ship_record(
+    repo: Path, number: str
+) -> None:
+    assert not denied(hook(bash(repo, f"gh pr merge {number} --disable-auto")))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge 12 --disable-auto --rebase",
+        "gh pr merge 12 --disable-auto --auto",
+        "gh pr merge 12 --disable-auto --admin",
+        "gh pr merge 12 13 --disable-auto",
+        "gh pr merge --disable-auto 12",
+        "gh pr merge [-]* --disable-auto",
+        "gh pr merge */pull/12 --disable-auto",
+        "gh pr merge feature-branch --disable-auto",
+        "gh pr merge 12 --disable-auto && gh pr merge 12 --rebase",
+    ],
+)
+def test_auto_merge_off_beside_a_merge_word_stays_refused(
+    repo: Path, command: str
+) -> None:
+    assert denied(hook(bash(repo, command)))
 
 
 @pytest.mark.parametrize(

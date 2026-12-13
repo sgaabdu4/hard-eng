@@ -691,7 +691,8 @@ class Design:
 
 def read_design(text: str | None) -> Design | None:
     """The font families and solid colours of the DESIGN.md front matter, read line by line so that a quick check needs no YAML parser."""
-    from ui_tokens import FRONT_MATTER, colours_in, first_family, plain_name
+    from ui_scale import FRONT_MATTER
+    from ui_tokens import colours_in, first_family, plain_name
 
     front = FRONT_MATTER.match(text or "")
     if not front:

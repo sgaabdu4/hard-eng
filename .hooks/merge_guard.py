@@ -1,6 +1,7 @@
 """Refuse a merge that skips ship: a `gh` command that merges, or that the guard cannot read, passes only as one plain `gh pr merge` with a passed ship record, or as the exact typed merge of a ready PR in a repo with no Hard Eng."""
 
 import json
+import os
 import re
 import shlex
 from itertools import chain, pairwise
@@ -156,23 +157,35 @@ def literal_dollars(command: str) -> str:
     return "".join(out)
 
 
-def bash_view(command: str) -> str:
-    """The command as bash reads its words, in a form that shlex reads the same: a line join and a comment dropped; a `#` inside a word kept as a letter that shlex does not read as a comment; an ANSI-C quote `$'...'` as a plain quote of its text; a command substitution inside double quotes as its own command; and each heredoc body as quoted words of its command, with its substitutions as commands when bash expands it."""
+SUBSTITUTION_MARKS = ("\x1c", "\x1d")
+
+
+def bash_view(command: str, mark: bool = False) -> str:
+    """The command as bash reads its words, in a form that shlex reads the same: a line join and a comment dropped; a `#` inside a word kept as a letter that shlex does not read as a comment; an ANSI-C quote `$'...'` as a plain quote of its text; a command substitution inside double quotes as its own command; and each heredoc body as quoted words of its command, with its substitutions as commands when bash expands it. With `mark`, every command substitution is its own command, with the first of `SUBSTITUTION_MARKS` before its `$` and the second where it ends."""
+    substitutes = "$(" in command or "`" in command
     if (
         "#" not in command
         and "$'" not in command
         and "<<" not in command
-        and ('"' not in command or ("$(" not in command and "`" not in command))
+        and ('"' not in command or not substitutes)
+        and not (mark and (substitutes or "<(" in command))
     ):
         return command
-    return _BashReader(command).read()
+    return _BashReader(command, mark).read()
+
+
+def _held(inner: str, mark: bool, quote: str = "") -> str:
+    """The text that puts a substitution's command `inner` in its own command, inside the quote it is in."""
+    opener, closer = SUBSTITUTION_MARKS if mark else ("", "")
+    return f"{opener}${quote} ; ( {bash_view(inner, mark)} ) ; {quote}{closer}"
 
 
 class _BashReader:
     """One pass over a command that keeps what bash reads as words; `start` says whether the next letter starts a word."""
 
-    def __init__(self, command: str) -> None:
+    def __init__(self, command: str, mark: bool = False) -> None:
         self.command, self.index, self.quote, self.start = command, 0, "", True
+        self.mark = mark
         self.kept: list[str] = []
         self.bodies: list[tuple[str, bool, bool]] = []
 
@@ -200,7 +213,7 @@ class _BashReader:
     def in_double_quotes(self, letter: str, pair: str) -> None:
         if pair == "$(" or letter == "`":
             inner, self.index = _substitution(self.command, self.index - 1)
-            self.kept.append(f'$" ; ( {bash_view(inner)} ) ; "')
+            self.kept.append(_held(inner, self.mark, '"'))
             return
         self.quote = "" if letter == '"' else '"'
         self.kept.append(letter)
@@ -222,10 +235,18 @@ class _BashReader:
             self.kept.append(word)
             self.start = False
         elif letter == "\n" and self.bodies:
-            words, self.index = _heredoc_bodies(command, index, self.bodies)
+            words, self.index = _heredoc_bodies(command, index, self.bodies, self.mark)
             self.kept.append(words + "\n")
             self.bodies.clear()
             self.start = True
+        elif self.mark and (
+            pair in ("$(", "<(")
+            and command[index + 1 : index + 2] != "("
+            or letter == "`"
+        ):
+            inner, self.index = _substitution(command, index - 1)
+            self.kept.append(_held(inner, True))
+            self.start = False
         else:
             self.quote = letter if letter in "'\"" else ""
             self.start = not self.quote and letter in " \t\n;&|()"
@@ -399,13 +420,13 @@ def _heredoc(
 
 
 def _heredoc_bodies(
-    command: str, index: int, bodies: list[tuple[str, bool, bool]]
+    command: str, index: int, bodies: list[tuple[str, bool, bool]], mark: bool
 ) -> tuple[str, int]:
     """The heredoc bodies that start at `index`, each as quoted words with the substitutions bash runs in an expanding body as commands, and the index after the last delimiter line."""
     words: list[str] = []
     for delimiter, strip, expands in bodies:
         body, index = _heredoc_body(command, index, delimiter, strip, expands)
-        words.append(_expanded(body) if expands else _single_quoted(body))
+        words.append(_expanded(body, mark) if expands else _single_quoted(body))
     return " " + " ".join(words), index
 
 
@@ -435,7 +456,7 @@ def _heredoc_body(
     return "\n".join(lines), min(index, len(command))
 
 
-def _expanded(body: str) -> str:
+def _expanded(body: str, mark: bool) -> str:
     """An expanding heredoc body as single-quoted text, with each `$(` or backtick substitution as its own command; `\\$`, `` \\` `` and `\\\\` are plain letters."""
     words, text, at = list[str](), list[str](), 0
     while at < len(body):
@@ -445,9 +466,7 @@ def _expanded(body: str) -> str:
             at += 2
         elif pair == "$(" or letter == "`":
             inner, at = _substitution(body, at)
-            words.append(
-                f"{_single_quoted(''.join(text))}$ ; ( {bash_view(inner)} ) ; "
-            )
+            words.append(_single_quoted("".join(text)) + _held(inner, mark))
             text = list[str]()
         else:
             text.append(letter)
@@ -455,8 +474,12 @@ def _expanded(body: str) -> str:
     return "".join(words) + _single_quoted("".join(text))
 
 
-def command_segments(command: str, fold: bool = True) -> list[list[str]]:
-    text = literal_dollars(bash_view(LOOKUP.sub("gh", command)).replace("\\\n", ""))
+def command_segments(
+    command: str, fold: bool = True, mark: bool = False
+) -> list[list[str]]:
+    text = literal_dollars(
+        bash_view(LOOKUP.sub("gh", command), mark).replace("\\\n", "")
+    )
     text = text.replace("`", "$ ; ").replace("$(", "$ ; ( ").replace("<(", "$ ; ( ")
     return shell_segments(text.lower() if fold else text)
 
@@ -489,7 +512,62 @@ def field_values(arguments: list[str]) -> list[str]:
     return values
 
 
-def gh_problem(arguments: list[str], later: list[str]) -> str | None:
+def sent_paths(arguments: list[str]) -> list[str]:
+    paths = [value for flag, value in pairwise(arguments) if flag == "--input"]
+    paths += [
+        word.partition("=")[2] for word in arguments if word.startswith("--input=")
+    ]
+    return paths + [word.partition("=@")[2] for word in arguments if "=@" in word]
+
+
+def named_words(arguments: list[str]) -> list[str]:
+    """The arguments without the paths of the files they send, whose text the guard reads instead."""
+    return [
+        "" if flag == "--input" else word.partition("=@")[0]
+        for flag, word in pairwise(["", *arguments])
+        if not word.startswith("--input=")
+    ]
+
+
+def sent_words(source: tuple[str, str] | None, arguments: list[str]) -> set[str] | None:
+    """The words of the local regular files an API call sends, read under the names in the unfolded command; None for stdin, a device, a file that cannot be read, or no lone command to read them for."""
+    if not sent_paths(arguments):
+        return set()
+    if source is None:
+        return None
+    cwd, command = source
+    words: set[str] = set()
+    for path in sent_paths(command_segments(command, fold=False)[0]):
+        full = path if path.startswith("/") else f"{cwd}/{path}"
+        if path in ("", "-") or not os.path.isfile(full):
+            return None
+        try:
+            with open(full) as sent:
+                text = sent.read()
+            if "\\u" in text:
+                text = json.dumps(json.loads(text), ensure_ascii=False)
+            words.update(WORD.findall(text.lower()))
+        except (OSError, ValueError):
+            return None
+    return words
+
+
+def read_source(
+    cwd: str, command: str, index: int, segment: list[str]
+) -> tuple[str, str] | None:
+    """Where the first command reads the files it sends, when it is the tool itself with no wrapper and nothing in the command line runs before it."""
+    if (
+        index
+        or segment[:1] not in (["gh"], ["glab"])
+        or any(word.endswith("$") for word in segment)
+    ):
+        return None
+    return cwd, command
+
+
+def gh_problem(
+    arguments: list[str], later: list[str], source: tuple[str, str] | None
+) -> str | None:
     positionals, index = list[str](), 0
     while index < len(arguments):
         word = arguments[index]
@@ -506,13 +584,13 @@ def gh_problem(arguments: list[str], later: list[str]) -> str | None:
     if positionals[:1] == ["pr"] and "merge" in positionals[1:]:
         return PLAIN_REASON
     if positionals[:1] == ["api"]:
-        hidden = any(
-            word == "--input" or word.startswith("--input=") or "=@" in word
-            for word in arguments
-        ) or any("$" in value for value in field_values(arguments))
-        opaque = hidden and any("graphql" in word.lower() for word in positionals[1:])
-        if opaque or words_of(arguments) & API_WORDS:
-            return "a `gh api` call that merges, or that reads its query from a file, must go through ship."
+        opaque = any("graphql" in word.lower() for word in positionals[1:]) and (
+            any("$" in value for value in field_values(arguments))
+            or (sent := sent_words(source, arguments)) is None
+            or bool(sent & API_WORDS)
+        )
+        if opaque or words_of(named_words(arguments)) & API_WORDS:
+            return "a `gh api` call that merges, or that sends a file or query the guard cannot read, must go through ship."
     if positionals[:1] == ["alias"] and positionals[1:2] not in (["list"], ["delete"]):
         return "a `gh alias` change can hide a merge."
     return None
@@ -535,11 +613,13 @@ def effective_command(segment: list[str], tool: str = "gh") -> tuple[str, list[s
     return name, rest
 
 
-def segment_problem(segment: list[str], later: list[str]) -> tuple[str | None, bool]:
+def segment_problem(
+    segment: list[str], later: list[str], source: tuple[str, str] | None
+) -> tuple[str | None, bool]:
     name, rest = effective_command(segment)
     if name == "gh":
         return gh_problem(
-            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else []
+            rest[1:], later if rest[-1:] and rest[-1].endswith("$") else [], source
         ), False
     if name.startswith("$") and holds_code(["gh", *rest]):
         return PLAIN_REASON, False
@@ -561,13 +641,19 @@ def merge_problem(command: str, cwd: str) -> str | None:
         return f"{PLAIN_REASON} {STEP}"
     plain = len(segments) == 1 and segments[0][:3] == ["gh", "pr", "merge"]
     if plain and not SHELL_MARKS.search(command):
+        pull, off = "".join(segments[0][3:4]), segments[0][4:]
+        literal = PULL_NUMBER.search(pull) and not {"*", "?", "["} & set(pull)
+        if off == ["--disable-auto"] and literal:
+            return None
         if REFUSED_FLAGS & set(segments[0]):
             return f"`gh pr merge` with --admin or --auto skips ship. {STEP}"
         return pr_merge_problem(shlex.split(bash_view(command))[3:], cwd)
     reads_stdin = False
     for index, segment in enumerate(segments):
         problem, stdin = segment_problem(
-            segment, list(chain.from_iterable(segments[index + 1 :]))
+            segment,
+            list(chain.from_iterable(segments[index + 1 :])),
+            read_source(cwd, command, index, segment),
         )
         if problem:
             return f"{problem} {STEP}"

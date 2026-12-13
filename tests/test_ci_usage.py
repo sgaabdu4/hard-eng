@@ -729,3 +729,165 @@ def test_an_ordinary_pr_prints_nothing_and_asks_nothing(
     assert pr.reused() is None
     assert capsys.readouterr().out == ""
     assert not spy.called
+
+
+def _push_impact_env(
+    monkeypatch: pytest.MonkeyPatch,
+    push: MergedPush,
+    *,
+    download_ok: bool,
+    calls: list[tuple[str, ...]],
+) -> None:
+    base_gh = shipping.gh
+    runs_endpoint = f"repos/acme/widget/actions/runs?head_sha={push.head}&status=success&per_page=100"
+
+    def github(root: Path, *args: str) -> str:
+        calls.append(args)
+        if args[-1] == runs_endpoint:
+            return json.dumps(
+                [
+                    {
+                        "total_count": 2,
+                        "workflow_runs": [
+                            {
+                                "id": 101,
+                                "event": "pull_request",
+                                "path": ".github/workflows/pr-text.yml",
+                            },
+                            {
+                                "id": 202,
+                                "event": "pull_request",
+                                "path": ".github/workflows/hard-eng.yml",
+                            },
+                        ],
+                    }
+                ]
+            )
+        if args[:2] == ("run", "download"):
+            assert args[2] == "202"
+            assert "-n" in args and args[args.index("-n") + 1] == "hard-eng-gates-Linux"
+            if not download_ok:
+                raise shipping.ShippingError("gh query failed: no artifact matches")
+            dest = Path(args[args.index("-D") + 1])
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "entry.json").write_text('{"format": 1}')
+            (dest / "hard-eng-gate-times.json").write_text('{"./s": {"passes": [1.0]}}')
+            return ""
+        return base_gh(root, *args)
+
+    monkeypatch.setattr(shipping, "gh", github)
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF",
+        "acme/widget/.github/workflows/hard-eng.yml@refs/heads/main",
+    )
+
+
+def test_proven_base_push_carries_pr_gate_cache_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import ci_jobs
+
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    push = _merged_push(ok_dir, monkeypatch)
+    calls: list[tuple[str, ...]] = []
+    _push_impact_env(monkeypatch, push, download_ok=True, calls=calls)
+
+    def prove(base: str, **_kwargs: object) -> bool:
+        return ci_usage_module.reused_check(push.root, base)
+
+    assert (
+        ci_jobs.impact_outputs(push.root, push.base, prove, ci_jobs.NO_LANGUAGES) == 0
+    )
+    out = capsys.readouterr().out.splitlines()
+    assert "proven=true" in out
+    assert "base_cache=true" in out
+    cache = push.root / ".git/hard-eng/gate-cache"
+    assert (cache / "entry.json").is_file()
+    assert (cache / "hard-eng-gate-times.json").is_file()
+
+    miss_dir = tmp_path / "miss"
+    miss_dir.mkdir()
+    miss = _merged_push(miss_dir, monkeypatch)
+    miss_calls: list[tuple[str, ...]] = []
+    _push_impact_env(monkeypatch, miss, download_ok=False, calls=miss_calls)
+
+    def prove_miss(base: str, **_kwargs: object) -> bool:
+        return ci_usage_module.reused_check(miss.root, base)
+
+    assert (
+        ci_jobs.impact_outputs(miss.root, miss.base, prove_miss, ci_jobs.NO_LANGUAGES)
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "proven=true" in captured.out.splitlines()
+    assert "base_cache=true" not in captured.out.splitlines()
+    assert "gate cache" in captured.err.lower()
+
+    shard_calls: list[tuple[str, ...]] = []
+    _push_impact_env(monkeypatch, miss, download_ok=True, calls=shard_calls)
+    assert (
+        ci_jobs.impact_outputs(
+            miss.root, miss.base, prove_miss, ci_jobs.NO_LANGUAGES, shard="2"
+        )
+        == 0
+    )
+    assert "base_cache=true" not in capsys.readouterr().out.splitlines()
+    assert not any(call[:2] == ("run", "download") for call in shard_calls)
+
+    kept_calls: list[tuple[str, ...]] = []
+    _push_impact_env(monkeypatch, miss, download_ok=True, calls=kept_calls)
+    monkeypatch.setenv("HARD_ENG_GATE_STORE", str(tmp_path / "kept"))
+    assert (
+        ci_jobs.impact_outputs(miss.root, miss.base, prove_miss, ci_jobs.NO_LANGUAGES)
+        == 0
+    )
+    out = capsys.readouterr().out.splitlines()
+    assert "gate_store=kept" in out
+    assert "base_cache=true" not in out
+    assert not any(call[:2] == ("run", "download") for call in kept_calls)
+
+    monkeypatch.delenv("HARD_ENG_GATE_STORE", raising=False)
+    for skipped_job in ("impact", "local-stack"):
+        skipped_calls: list[tuple[str, ...]] = []
+        _push_impact_env(monkeypatch, miss, download_ok=True, calls=skipped_calls)
+        monkeypatch.setenv("GITHUB_JOB", skipped_job)
+        assert (
+            ci_jobs.impact_outputs(
+                miss.root, miss.base, prove_miss, ci_jobs.NO_LANGUAGES
+            )
+            == 0
+        )
+        assert "base_cache=true" not in capsys.readouterr().out.splitlines()
+        assert not any(call[:2] == ("run", "download") for call in skipped_calls)
+    monkeypatch.delenv("GITHUB_JOB", raising=False)
+
+    assert ci_usage_module._candidate_runs(
+        [
+            {
+                "id": 101,
+                "event": "pull_request",
+                "path": ".github/workflows/pr-text.yml",
+            },
+            {"id": 303, "event": "push", "path": ".github/workflows/hard-eng.yml"},
+        ],
+        ".github/workflows/hard-eng.yml",
+        "999",
+    ) == [303]
+    assert (
+        ci_usage_module._candidate_runs(
+            [
+                {
+                    "id": 101,
+                    "event": "pull_request",
+                    "path": ".github/workflows/pr-text.yml",
+                }
+            ],
+            ".github/workflows/hard-eng.yml",
+            "999",
+        )
+        == []
+    )

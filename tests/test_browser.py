@@ -574,7 +574,7 @@ def test_capture_draws_boxes_at_each_width(
             tmp_path,
             ["capture", f"{site}/wide.html", "--session", name, "--name", "wide"],
         )
-        == 0
+        == 1
     )
     overflow = {
         width: [
@@ -840,6 +840,12 @@ def test_capture_fails_with_no_image_when_a_frame_slips_past(
     assert not list((tmp_path / ".hard-eng/browser").glob("*.png"))
 
 
+EVAL_REPLIES = (
+    ("data-he-ring", '{"missing": [], "boxes": []}'),
+    ("page.responseStatus", '[200, false, "http://x/", false]'),
+)
+
+
 @pytest.mark.parametrize("start_fails", [False, True])
 def test_capture_keeps_no_image_when_the_frame_check_fails(
     tmp_path: Path,
@@ -868,11 +874,14 @@ def test_capture_keeps_no_image_when_the_frame_check_fails(
             if len(checks) == 2:
                 return subprocess.CompletedProcess(arguments, 1, "", "session closed")
             return subprocess.CompletedProcess(arguments, 0, "0", "")
-        if arguments[:1] == ("eval",) and text and "data-he-ring" in text:
-            reply = json.dumps('{"missing": [], "boxes": []}')
-        else:
-            empty = json.dumps('{"found": [], "measured": {}}')
-            reply = empty if arguments[:1] == ("eval",) else ""
+        reply = ""
+        if arguments[:1] == ("eval",):
+            reply = json.dumps(
+                next(
+                    (answer for mark, answer in EVAL_REPLIES if mark in (text or "")),
+                    '{"found": [], "measured": {}}',
+                )
+            )
         if arguments[:1] == ("a11y",):
             reply = '{"data": {"violations": []}}'
         return subprocess.CompletedProcess(arguments, 0, reply, "")
@@ -914,14 +923,16 @@ def test_signin_keeps_password_off_command_line(
     (tmp_path / ".env.test").write_text(f"export HE_TEST_PASSWORD='{SECRET_WORD}'\n")
     monkeypatch.setenv("HE_TEST_USER", "admin@example.com")
     monkeypatch.delenv("HE_TEST_PASSWORD", raising=False)
+    import process_group
+
     arguments: list[list[str]] = []
-    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    run: Callable[..., subprocess.CompletedProcess[str]] = process_group.run_in_group
 
     def spy(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         arguments.append(list(command))
         return run(command, **options)
 
-    monkeypatch.setattr(browser.subprocess, "run", spy)
+    monkeypatch.setattr(process_group, "run_in_group", spy)
     name = session()
     assert (
         browser.browser_command(tmp_path, ["signin", "admin", "--session", name]) == 0

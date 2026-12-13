@@ -218,7 +218,9 @@ def test_the_time_of_the_package_run_leaves_out_the_first_run(
     (tmp_path / "slow").touch()
     assert runner.check(base=base, verify_plan=False, quick=True) == 0
     assert len(trace(tmp_path)) == 2
-    times = json.loads((tmp_path / ".git/hard-eng-gate-times.json").read_text())
+    import gate_times
+
+    times = json.loads(gate_times.gate_times(tmp_path).read_text())
     assert max(times["./types-lint"]["passes"]) < 2
 
 
@@ -272,7 +274,9 @@ def test_a_pass_on_the_changed_files_leaves_the_gate_time_and_the_old_findings_a
     )
     base = project(runner, monkeypatch)
     (tmp_path / "old.txt").write_text(OLD)
-    times = tmp_path / ".git/hard-eng-gate-times.json"
+    import gate_times
+
+    times = gate_times.gate_times(tmp_path)
     assert runner.check(base=base, verify_plan=False) == 0
     assert "DEBT types-lint @ .: the failure above holds only the 1 lines" in (
         capsys.readouterr().out

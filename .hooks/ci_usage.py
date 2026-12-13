@@ -486,9 +486,121 @@ def _covered_by(cover: Callable[[], str], who: str, where: str) -> str | None:
             return None
 
 
+def _workflow_path() -> str:
+    ref = os.environ.get("GITHUB_WORKFLOW_REF", "").partition("@")[0]
+    parts = ref.split("/", 2)
+    return parts[2] if len(parts) == 3 else ""
+
+
+def _candidate_runs(
+    runs: list[dict[str, JsonValue]], workflow: str, current_run: str
+) -> list[int]:
+    if not workflow:
+        return []
+    ordered = sorted(
+        (
+            run
+            for run in runs
+            if isinstance(run_id := run.get("id"), int)
+            and not isinstance(run_id, bool)
+            and str(run_id) != current_run
+            and run.get("event") in {"pull_request", "push"}
+            and run.get("path") == workflow
+        ),
+        key=lambda run: int(str(run["id"])),
+        reverse=True,
+    )
+    return [int(str(run["id"])) for run in ordered]
+
+
+def carry_base_cache(root: Path, head: str) -> bool:
+    """Download the covering PR run's gate-cache artifact into this checkout's store so the base push saves it."""
+    from gate_times import gate_store
+    from shipping import ShippingError, _api_items, _repo, gh
+
+    runner_os = os.environ.get("RUNNER_OS", "").strip()
+    if not runner_os:
+        return False
+    try:
+        repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
+        runs = _api_items(
+            root,
+            f"repos/{repository}/actions/runs?head_sha={head}&status=success&per_page=100",
+            "workflow_runs",
+            "PR workflow runs",
+        )
+    except ShippingError as error:
+        print(f"Skipping base gate cache carry: {error}", flush=True)
+        return False
+    artifact = f"hard-eng-gates-{runner_os}"
+    target = gate_store(root)
+    candidates = _candidate_runs(
+        runs, _workflow_path(), os.environ.get("GITHUB_RUN_ID", "")
+    )
+    last_error = "no passing pull_request run found"
+    for run_id in candidates:
+        try:
+            gh(
+                root,
+                "run",
+                "download",
+                str(run_id),
+                "-R",
+                repository,
+                "-n",
+                artifact,
+                "-D",
+                str(target),
+            )
+        except ShippingError as error:
+            last_error = str(error)
+            continue
+        if target.is_dir() and any(target.iterdir()):
+            print(
+                f"Carried gate cache artifact {artifact} from run {run_id}.",
+                flush=True,
+            )
+            return True
+    print(f"Skipping base gate cache carry for {artifact}: {last_error}", flush=True)
+    return False
+
+
+def carry_proven_cache(root: Path) -> bool:
+    """Carry a proven base push's PR or MR gate-cache artifact into this checkout's store."""
+    from project_files import KEPT
+
+    references = KEPT.get("references", {})
+    if isinstance(head := references.get(("proven_head", str(root))), str):
+        return carry_base_cache(root, head)
+    if (
+        isinstance(gitlab := references.get(("proven_gitlab", str(root))), tuple)
+        and len(gitlab) == 4
+    ):
+        host, project, iid, gl_head = gitlab
+        if (
+            isinstance(host, str)
+            and isinstance(project, str)
+            and isinstance(iid, int)
+            and isinstance(gl_head, str)
+        ):
+            from gitlab_tools import carry_gitlab_gate_cache
+
+            carry_gitlab_gate_cache(root, host, project, iid, gl_head)
+    return False
+
+
 def reused_check(root: Path, base: str) -> bool:
     """A commit whose required checks passed covers this change, so the check says so and stops."""
     if head := reused_pull_request(root, base):
+        if (
+            os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and os.environ.get("GITHUB_REF", "").startswith("refs/heads/")
+        ):
+            from project_files import KEPT
+
+            if "references" in KEPT:
+                KEPT["references"][("proven_head", str(root))] = head
         print(
             f"Commit {head} passed the required checks and covers this change; "
             "not repeating them.",

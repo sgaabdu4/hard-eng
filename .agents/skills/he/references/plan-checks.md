@@ -48,7 +48,7 @@ flowchart TD
 ```
 
 - Repair scope = all actual enforced baseline failures, including pre-existing debt and findings unrelated to the task or surfaced by a newer tool release; age, effort or relevance is not an exemption. Correct proven false positives only under the existing [native exception rule](gates.md#adapt--repair-checks). Reuse valid user authorization; otherwise ask for the missing repair/delivery scope.
-- Repair is the sole failed-baseline implementation route: record failures, bounded repair steps + intended proof before edits. Preserve the original failed evidence; after repair, record the passing rerun as current baseline and complete normal build checks. Never declare Ready while checks fail.
+- Repair is the sole failed-baseline implementation route: record failures, bounded repair steps + intended proof before edits. The repair plan stays `Status: Draft` with `Handoff: Clarification`, and its Blockers name the failed gates. The Stop check refuses a Draft plan beside code edits, so run `python3 .hooks/hard-eng.py check --plan-stage Draft --full` after each fix; `--full` also runs the gates that a default check leaves to CI. Set the plan Ready only after reruns pass every gate and package that Blockers names. Preserve the original failed evidence; after repair, record the passing rerun as current baseline and complete normal build checks. Never declare Ready while checks fail.
 - Feature resumes only after the repair revision is on the intended main branch and required CI/delivery checks pass. An open PR or local pass is insufficient. Keep repair and feature plans/diffs separate; apply the feature's original authorization and readiness rules after updating its baseline.
 
 ## Step plans

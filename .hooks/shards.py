@@ -10,17 +10,21 @@ import tokenize
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from decimal import Decimal
-from fnmatch import fnmatchcase
-from glob import has_magic
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 from ci_jobs import CHECKOUT, IMPACT_BASE, LINUX_HEADER
-from coverage_sources import coverage_file, file_sections
+from coverage_sources import coverage_file
 from gate_config import Gate, GateConfig, Group
 from process_group import run_in_group
 from reports import junit_root
-from retry_forms import PYTEST_FILES
+from shard_discovery import (
+    discover_files,
+    discovered_files,
+    override_given,
+    pytest_addopts,
+    runner_arguments,
+)
 
 SHARD_TIMES_FILE = "hard-eng.shard-times.json"
 DART_TEST_USAGE = re.compile(
@@ -29,9 +33,6 @@ DART_TEST_USAGE = re.compile(
     r"|compile_dart\b"
     r"|flutter_project\b"
     r"|pytest\.mark\.dart\b)"
-)
-SKIP_TEST_DIRS = frozenset(
-    {".git", ".venv", "venv", "node_modules", "__pycache__", "fixtures"}
 )
 COLLECTED_FILE = re.compile(r"^(\S.*): [0-9]+$", re.MULTILINE)
 KEPT = "coverage/shards"
@@ -48,7 +49,6 @@ MOVED_OPTIONS = {
     "--cov-config": f"Move those settings to {COVERAGE_FILE}",
     "--cov-precision": "Set precision in the settings file of coverage.py.",
 }
-OVERRIDE_OPTIONS = ("-o", "--override-ini")
 OVERRIDE_STEP = "Put those options in the tests command."
 MOVED_VARIABLES = {
     "PYTEST_ADDOPTS": "Remove the variable and put its options in the tests command.",
@@ -68,6 +68,9 @@ SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
 RECORD_STEP = "      - name: Restore the record of passed gates\n"
 SAVE_STEP = "      - name: Save the record of passed gates\n"
+SHARE_STEP = "      - name: Share the record of passed gates with the base branch\n"
+NATIVE_CACHE_STEP = "      - name: Cache native check tools\n"
+SEED_STEP = "      - name: Seed mise tool installs on the base branch\n"
 STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
 DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1"
 HEADER = "  hard-eng:\n    name: hard-eng\n"
@@ -230,107 +233,11 @@ def shard_times_command(root: Path, runs: list[Path]) -> int:
     return 0
 
 
-def _pytest_table(path: Path) -> dict[str, object] | None:
-    section = file_sections(path)
-    if path.name == "pyproject.toml":
-        table = section("tool.pytest") or {}
-        legacy = table.get("ini_options")
-        native = {key: table[key] for key in table if key != "ini_options"}
-        return native or (legacy if isinstance(legacy, dict) else None)
-    return section("tool:pytest" if path.name == "setup.cfg" else "pytest")
-
-
-def _string_list(value: object, default: list[str]) -> list[str]:
-    if isinstance(value, list):
-        items = [str(item) for item in value if str(item).strip()]
-        return items or default
-    if isinstance(value, str) and value.strip():
-        return value.split()
-    return default
-
-
-def _pytest_discovery(directory: Path) -> tuple[Path, list[str], list[str]]:
-    folder = directory.resolve()
-    for base in (folder, *folder.parents):
-        for name in PYTEST_FILES:
-            candidate = base / name
-            if not candidate.is_file():
-                continue
-            found = _pytest_table(candidate)
-            if found is None and not name.endswith(("pytest.toml", "pytest.ini")):
-                continue
-            table = found or {}
-            return (
-                base,
-                _string_list(table.get("testpaths"), ["."]),
-                _string_list(table.get("python_files"), ["test_*.py", "*_test.py"]),
-            )
-    return folder, ["."], ["test_*.py", "*_test.py"]
-
-
-def _testpath_starts(base: Path, entry: str) -> list[Path]:
-    raw = (
-        sorted(base.glob(entry))
-        if has_magic(entry) and not Path(entry).is_absolute()
-        else [base / entry]
-    )
-    return [
-        resolved
-        for path in raw
-        if (resolved := path.resolve()).exists() and resolved.is_relative_to(base)
-    ]
-
-
-def _testpath_files(start: Path, patterns: list[str]) -> tuple[list[Path], bool]:
-    if start.is_file():
-        if start.suffix != ".py" or start.name in {"conftest.py", "__init__.py"}:
-            return [], False
-        matches_pattern = any(fnmatchcase(start.name, pattern) for pattern in patterns)
-        return [start], not matches_pattern
-    return (
-        [
-            path
-            for path in sorted(start.rglob("*.py"))
-            if path.is_file()
-            and any(fnmatchcase(path.name, pattern) for pattern in patterns)
-        ],
-        False,
-    )
-
-
-def _discover_test_files(
-    root: Path, group: Group, every: list[Group] | None = None
-) -> tuple[Path, dict[str, int], bool]:
-    directory = (root / group["path"]).resolve()
-    base, testpaths, patterns = _pytest_discovery(directory)
-    children = [
-        (root / child["path"]).resolve()
-        for child in (every or [])
-        if (root / child["path"]).resolve() != directory
-        and (root / child["path"]).resolve().is_relative_to(directory)
-    ]
-    sizes: dict[str, int] = {}
-    ambiguous = False
-    for entry in testpaths:
-        for start in _testpath_starts(base, entry):
-            files, file_ambiguous = _testpath_files(start, patterns)
-            for path in files:
-                rel = path.relative_to(base)
-                if SKIP_TEST_DIRS & set(rel.parts) or any(
-                    path.is_relative_to(child) for child in children
-                ):
-                    continue
-                sizes[rel.as_posix()] = path.stat().st_size
-                if file_ambiguous:
-                    ambiguous = True
-    return base, sizes, ambiguous
-
-
 def discover_test_files(
     root: Path, group: Group, every: list[Group] | None = None
 ) -> tuple[Path, dict[str, int]]:
     """List pytest test files and byte sizes using only stdlib before pytest exists."""
-    base, sizes, _ = _discover_test_files(root, group, every)
+    base, sizes, _ = discover_files(root, group, every)
     return base, sizes
 
 
@@ -371,7 +278,7 @@ def shard_needs_dart(
         or not (root / ".hooks/dart_declarations.pubspec.lock").is_file()
     ):
         return False
-    base, sizes, ambiguous = _discover_test_files(root, group, every)
+    base, sizes, ambiguous = discover_files(root, group, every)
     if not sizes:
         return False
     part = gate.get("part")
@@ -472,10 +379,6 @@ def shard_folder(root: Path, part: str, group: Group) -> Path:
     return root / KEPT / part / group["path"]
 
 
-def runner_arguments(command: list[str]) -> list[str]:
-    return command[len(command) - command[::-1].index("pytest") :]
-
-
 def named_path(directory: Path, arguments: list[str]) -> str | None:
     """The first argument that names a test folder or a Python file."""
     for argument in arguments:
@@ -501,18 +404,6 @@ def require_no_path(root: Path, group: Group, gate: Gate, command: list[str]) ->
                 "If it is the value of an option, write it as --option=value "
                 "(for example --cov=src)."
             )
-
-
-def override_given(arguments: list[str], index: int) -> tuple[str, str] | None:
-    """The option and the setting that a -o or --override-ini item gives, in each written form."""
-    argument = arguments[index]
-    if argument.startswith("--override-ini="):
-        return "--override-ini", argument.partition("=")[2]
-    if argument.startswith("-o") and not argument.startswith("--") and argument != "-o":
-        return "-o", argument[2:]
-    if argument in OVERRIDE_OPTIONS:
-        return argument, "".join(arguments[index + 1 : index + 2])
-    return None
 
 
 def moved_option(arguments: list[str]) -> tuple[str, str] | None:
@@ -594,35 +485,6 @@ def collected(
     return bases[0], {name: (bases[0] / name).stat().st_size for name in names}
 
 
-def pytest_addopts(directory: Path) -> tuple[str, list[str]]:
-    """The settings file that pytest reads for a run in this folder, by pytest's own search, with its addopts arguments."""
-    import shlex
-
-    folder = directory.resolve()
-    for base in (folder, *folder.parents):
-        for name in PYTEST_FILES:
-            if not (base / name).is_file():
-                continue
-            section = file_sections(base / name)
-            if name == "pyproject.toml":
-                table = section("tool.pytest") or {}
-                legacy = table.get("ini_options")
-                native = {key: table[key] for key in table if key != "ini_options"}
-                found = native or (legacy if isinstance(legacy, dict) else None)
-            else:
-                found = section("tool:pytest" if name == "setup.cfg" else "pytest")
-            if found is None and not name.endswith(("pytest.toml", "pytest.ini")):
-                continue
-            value = (found or {}).get("addopts", [])
-            return (
-                os.path.relpath(base / name, folder),
-                [str(item) for item in value]
-                if isinstance(value, list)
-                else shlex.split(str(value)),
-            )
-    return "", []
-
-
 def option_value(arguments: list[str], option: str) -> str | None:
     """The last value of an option that the arguments give as --option=value or as two items."""
     found = None
@@ -654,7 +516,9 @@ def part_command(
         merge_reports(root, group, gate, command)
         return [], coverage
     require_no_path(root, group, gate, command)
-    base, sizes = collected(root, group, gate, command, timeout)
+    base, sizes = discovered_files(root, group, command) or collected(
+        root, group, gate, command, timeout
+    )
     names = split(shard_weights(root, group, base, sizes), gate["shards"])[
         int(gate["part"]) - 1
     ]
@@ -856,7 +720,7 @@ def merge_reports(root: Path, group: Group, gate: Gate, command: list[str]) -> N
 
 def without_record(text: str) -> str:
     """A shard job runs no cached gate, so it neither restores nor saves the record of passed gates."""
-    for step in (RECORD_STEP, SAVE_STEP):
+    for step in (RECORD_STEP, SAVE_STEP, SHARE_STEP):
         if (start := text.find(step)) >= 0:
             text = text[:start] + text[step_end(text, start + len(step)) :]
     return text
@@ -883,8 +747,12 @@ def split_job(content: str, numbers: str) -> str | None:
     rest = content[start + len(HEADER) :].rstrip("\n") + "\n"
     checks = CHECK_LINE.sub(lambda match: match[1] + " --shard rest", rest)
     checks = IMPACT_LINE.sub(lambda match: match[1] + " --shard rest", checks)
-    tests = without_record(
-        CHECK_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', rest)
+    from ci_mise_cache import strip_shard_seed
+
+    tests = strip_shard_seed(
+        without_record(
+            CHECK_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', rest)
+        )
     )
     tests = IMPACT_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', tests)
     tests = tests.replace(
