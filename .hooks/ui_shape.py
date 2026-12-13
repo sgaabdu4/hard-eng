@@ -54,14 +54,24 @@ const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIP
 const els = [], skipped = [], skippedByEl = new Map(), skipCollision = new Map();
 const pairPx = (a, b, limit, start = 1) => {
   for (const scale of start === 1 ? [1, 10, 100] : [10, 100]) {
-    const x = Math.round(a * scale) / scale, y = Math.round(b * scale) / scale;
-    if (Math.abs(y - x) > limit) return [x, y];
+    const ix = Math.round(a * scale), iy = Math.round(b * scale);
+    if (Math.abs(iy - ix) > limit * scale) return [ix / scale, iy / scale];
   }
   return [a, b];
 };
-const pairSelectors = (a, b) => {
-  const sa = selectorOf(a), sb = selectorOf(b);
-  return a !== b && sa === sb && gist(a) === gist(b) ? [pathOf(a), pathOf(b)] : [sa, sb];
+const pairSelectors = (a, b, group = [a, b]) => {
+  const unique = (el) => {
+    const sel = selectorOf(el), label = gist(el);
+    return group.some((o) => o !== el && gist(o) === label && selectorOf(o) === sel) ? pathOf(el) : sel;
+  };
+  return [unique(a), unique(b)];
+};
+const disambiguate = (map, el, item) => {
+  const key = item.at + "\0" + item.selector, prior = map.get(key);
+  if (prior) {
+    if (prior.item.selector === item.selector) prior.item.selector = pathOf(prior.el);
+    item.selector = pathOf(el);
+  } else map.set(key, { el, item });
 };
 const noteSkip = (el, why) => {
   const existing = skippedByEl.get(el);
@@ -72,12 +82,8 @@ const noteSkip = (el, why) => {
     }
     return;
   }
-  const at = gist(el), sel = selectorOf(el), item = { at, selector: sel, why }, key = at + "\0" + sel;
-  const prior = skipCollision.get(key);
-  if (prior) {
-    if (prior.item.selector === sel) prior.item.selector = pathOf(prior.el);
-    item.selector = pathOf(el);
-  } else skipCollision.set(key, { el, item });
+  const item = { at: gist(el), selector: selectorOf(el), why };
+  disambiguate(skipCollision, el, item);
   skippedByEl.set(el, { el, item, reasons: [why] });
   skipped.push(item);
 };

@@ -164,7 +164,7 @@ for (const [parent, own] of kids) {
           let lo = 0, hi = 0;
           for (let k = 1; k < gaps.length; k++) { if (gaps[k] < gaps[lo]) lo = k; if (gaps[k] > gaps[hi]) hi = k; }
           const at = gist(kind[0]), roundedGaps = gaps.map((g) => Math.round(g));
-          report({ rule: "uneven-gap", at, elements: [gist(kind[lo + 1]), gist(kind[hi + 1])], selectors: pairSelectors(kind[lo + 1], kind[hi + 1]), axis, gaps: roundedGaps, values: pairPx(gaps[lo], gaps[hi], LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "uneven-gap", at, axis, gaps: roundedGaps });
+          report({ rule: "uneven-gap", at, elements: [gist(kind[lo + 1]), gist(kind[hi + 1])], selectors: pairSelectors(kind[lo + 1], kind[hi + 1], kind), axis, gaps: roundedGaps, values: pairPx(gaps[lo], gaps[hi], LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "uneven-gap", at, axis, gaps: roundedGaps });
         }
       }
       start = i;
@@ -220,7 +220,7 @@ const linesOf = (el) => {
   const vertical = ["borderTopWidth", "borderBottomWidth", "paddingTop", "paddingBottom"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
   return Math.max(1, Math.round((b.height - vertical) / (parseFloat(t.s.lineHeight) || parseFloat(t.s.fontSize) * 1.2)));
 };
-const seenParts = new Set(), PART_CONTROLS = "a,button,input,select,textarea,[role=button]";
+const seenParts = new Set(), partCollision = new Map(), PART_CONTROLS = "a,button,input,select,textarea,[role=button]";
 const rounded = (v) => (v === null ? null : Math.round(v));
 const shownRect = (node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()].some((q) => q.width > 0); };
 const pictureLead = (el) => {
@@ -254,7 +254,9 @@ for (const group of repeated) {
     const sign = JSON.stringify([key, padding, gap, radius, rounded(PART_VALUES[6].of(el))]);
     if (seenParts.has(sign)) continue;
     seenParts.add(sign);
-    screenParts.push({ key, at: gist(el), selector: selectorOf(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
+    const part = { key, at: gist(el), selector: selectorOf(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) };
+    disambiguate(partCollision, el, part);
+    screenParts.push(part);
   }
 }
 const atRowEdge = (part, parts, side) => {
@@ -304,7 +306,7 @@ for (const group of repeated) {
       if (parts.length < 2) continue;
       for (const [what, hit] of driftOf(parts, true)) {
         const at = gist(parts[0]), sideObj = hit.side ? { side: hit.side } : {};
-        report({ rule: "part-drift", at, elements: [gist(hit.loEl), gist(hit.hiEl)], selectors: pairSelectors(hit.loEl, hit.hiEl), what, ...sideObj, values: hit.values, pair: pairPx(hit.lo, hit.hi, LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "part-drift", at, what, ...sideObj, values: hit.values });
+        report({ rule: "part-drift", at, elements: [gist(hit.loEl), gist(hit.hiEl)], selectors: pairSelectors(hit.loEl, hit.hiEl, parts), what, ...sideObj, values: hit.values, pair: pairPx(hit.lo, hit.hi, LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "part-drift", at, what, ...sideObj, values: hit.values });
       }
     }
   }
