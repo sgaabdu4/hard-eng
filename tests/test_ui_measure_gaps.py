@@ -200,6 +200,15 @@ ACCORDION = (
     "for (const o of all) { const on = o === b && opening; o.setAttribute('aria-expanded', String(on)); "
     "o.closest('section').querySelector('.body').hidden = !on; } });</script>"
 )
+HEADER_ACCORDION = ACCORDION.replace(
+    "<div class=head><h2>Open</h2><button aria-expanded=true aria-label=Toggle>v</button></div>",
+    "<button class=head aria-expanded=true style='width:100%'><span>Open</span></button>",
+)
+BUTTON_TITLE = (
+    f"{HEAD_CSS}<section><div class=head><h2>Needs checking "
+    "<button style='width:300px' onclick=\"document.title = 'clicked'\">Delete</button></h2>"
+    f"{CHEVRON}</div>{BODY}</section>{TOGGLE}"
+)
 DIALOG = (
     FOLDS["a-header-that-opens-only-from-its-chevron"][0]
     + "<dialog id=ask style='width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0'>"
@@ -235,8 +244,14 @@ def after_probe(
         (FOLDS["a-header-that-opens-only-from-its-chevron"][0], "true"),
         (FOLDS["a-header-whose-title-also-toggles"][0], "true"),
         (ACCORDION, "true,false"),
+        (HEADER_ACCORDION, "true,false"),
     ],
-    ids=["chevron-only", "title-also-toggles", "single-open-accordion"],
+    ids=[
+        "chevron-only",
+        "title-also-toggles",
+        "single-open-accordion",
+        "accordion-with-a-whole-header-button",
+    ],
 )
 def test_the_probe_leaves_each_toggle_at_its_start_value(
     tmp_path: Path, site: str, browser: ModuleType, body: str, start: str
@@ -244,10 +259,15 @@ def test_the_probe_leaves_each_toggle_at_its_start_value(
     assert after_probe(tmp_path, site, browser, body, STATES) == start
 
 
+@pytest.mark.parametrize(
+    "body",
+    [DIALOG, BUTTON_TITLE],
+    ids=["a-dialog-over-the-title", "a-button-in-the-title"],
+)
 def test_the_probe_taps_nothing_that_covers_the_title(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, body: str
 ) -> None:
-    assert after_probe(tmp_path, site, browser, DIALOG, "document.title") == "Gap"
+    assert after_probe(tmp_path, site, browser, body, "document.title") == "Gap"
 
 
 @pytest.mark.parametrize(

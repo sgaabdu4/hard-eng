@@ -74,6 +74,11 @@ def test_a_utility_that_still_wins_is_kept(tmp_path: Path, overrides: str) -> No
         (".card {\n  margin: 24px;\n}\n", '<div className="card my-card" />', GLOBALS),
         (".sidebar {\n  .card {\n    padding: 0;\n  }\n}\n", LINE, GLOBALS),
         ("@media print {\n  .card {\n    padding: 0;\n  }\n}\n", LINE, GLOBALS),
+        (
+            ".card {\n  @media print {\n    color: black;\n    padding: 0;\n  }\n}\n",
+            LINE,
+            GLOBALS,
+        ),
         (".card {\n  padding: 24px;\n}\n", '<div data-class="card p-2" />', GLOBALS),
         (
             ".card {\n  padding: 24px;\n}\n",
@@ -92,6 +97,7 @@ def test_a_utility_that_still_wins_is_kept(tmp_path: Path, overrides: str) -> No
         "a-class-name-with-no-scale-step",
         "a-nested-rule",
         "a-print-only-rule",
+        "a-print-block-inside-the-class-rule",
         "a-data-attribute",
         "an-important-utility-build",
         "a-start-side-and-a-left-side",
