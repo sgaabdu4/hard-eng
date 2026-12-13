@@ -861,8 +861,8 @@ def test_hosted_e2e_account_round6_cases(
                     "class TestStaff(unittest.IsolatedAsyncioTestCase):\n"
                     "    async def asyncTearDown(self) -> None:\n"
                     "        await restore_password()\n\n"
-                    "    async def test_pw(self, page: Page) -> None:\n"
-                    '        await page.goto("https://staging.example.test")\n'
+                    "    async def test_pw(self) -> None:\n"
+                    '        await self.page.goto("https://staging.example.test")\n'
                     '        await auth.update_password("staff", "temp")\n'
                 )
             },
