@@ -375,3 +375,61 @@ def test_cleanup_forces_the_removal_only_for_a_worktree_with_submodules(
     assert not task.exists()
     removal = next(args for args in sent if args[:2] == ("worktree", "remove"))
     assert "--force" not in removal
+
+
+def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
+    tmp_path: Path,
+) -> None:
+    import worktree_cleanup
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.plist").write_text("<ext/>")
+    (outside / "managed.env").write_text("K=1\n")
+    root = tmp_path / "project"
+    init(root)
+    (root / ".gitignore").write_text(
+        "lib/firebase_options.dart\nGoogleService-Info.plist\n.env.local\n"
+    )
+    (root / "pubspec.yaml").write_text("name: app\n")
+    (root / "lib").mkdir()
+    (root / "lib/main.dart").write_text("import 'package:app/firebase_options.dart';\n")
+    rev = commit(root, "start")
+    (root / "lib/firebase_options.dart").write_text("const key = 'orig';\n")
+    (root / "ios/Runner").mkdir(parents=True)
+    (root / "ios/Runner/GoogleService-Info.plist").write_text("<plist>orig</plist>")
+    (root / "alt").mkdir()
+    (root / "alt/GoogleService-Info.plist").symlink_to(outside / "secret.plist")
+    (root / ".env.local").symlink_to(outside / "managed.env")
+    task = tmp_path / "task"
+    git(root, "worktree", "add", "-b", "feature/copy-cleanup", str(task), rev)
+    ship_actions.prepare_checkout(root, task, {})
+    assert (task / "lib/firebase_options.dart").is_file()
+    assert not (task / "lib/firebase_options.dart").is_symlink()
+    assert (task / "ios/Runner/GoogleService-Info.plist").is_file()
+    assert not (task / "alt/GoogleService-Info.plist").exists()
+    assert (task / ".env.local").is_symlink()
+    assert worktree_cleanup.checkout_work(task) == []
+    for rel, original, edited in (
+        ("lib/firebase_options.dart", "const key = 'orig';\n", "const key = 'edit';\n"),
+        (
+            "ios/Runner/GoogleService-Info.plist",
+            "<plist>orig</plist>",
+            "<plist>edit</plist>",
+        ),
+    ):
+        (task / rel).write_text(edited)
+        assert rel in worktree_cleanup.checkout_work(task)
+        (task / rel).write_text(original)
+    (task / "ios/Runner/GoogleService-Info.plist").unlink()
+    (task / "ios/Runner/GoogleService-Info.plist").symlink_to(
+        root / "ios/Runner/GoogleService-Info.plist"
+    )
+    assert "ios/Runner/GoogleService-Info.plist" in worktree_cleanup.checkout_work(task)
+    (task / "ios/Runner/GoogleService-Info.plist").unlink()
+    (task / "ios/Runner/GoogleService-Info.plist").write_text("<plist>orig</plist>")
+    (task / "alt").mkdir()
+    (task / "alt/GoogleService-Info.plist").write_text("<ext/>")
+    assert "alt/GoogleService-Info.plist" in worktree_cleanup.checkout_work(task)
+    (task / "alt/GoogleService-Info.plist").unlink()
+    assert worktree_cleanup.checkout_work(task) == []

@@ -16,6 +16,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
 
+import gate_runner
 import pytest
 import ship_actions
 from conftest import SOURCE, add_origin, commit, hook_files, init
@@ -915,3 +916,32 @@ def test_the_mutation_baseline_runs_every_gate_even_when_ci_owns_the_full_check(
     monkeypatch.setattr(ship_actions, "run_hard_eng", hard_eng)
     assert ship_actions.mutate(tmp_path, "2" * 40, None, False, Mock()) == 0
     assert hard_eng.call_args_list[0].args[1] == ["check", "--base", "2" * 40, "--full"]
+
+
+def test_snapshot_copies_imported_dart_files_for_production_sources(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / ".gitignore").write_text("lib/firebase_options.dart\n")
+    (root / "pubspec.yaml").write_text("name: app\n")
+    (root / "lib").mkdir()
+    (root / "lib/main.dart").write_text("import 'package:app/firebase_options.dart';\n")
+    rev = commit(root, "start")
+    (root / "lib/firebase_options.dart").write_text("const key = 'secret';\n")
+    with ship_actions.snapshot(root, rev, ship_actions.snapshot_environment(root)) as s:
+        target = s / "lib/firebase_options.dart"
+        group: gate_runner.Group = {
+            "path": ".",
+            "language": "dart",
+            "sources": ["lib"],
+            "checks": [],
+        }
+        assert target.resolve() in gate_runner.production_files(s.resolve(), group)
+        assert target.is_file() and not target.is_symlink()
+        assert target.read_text() == "const key = 'secret';\n"
+    checkout = root.parent / "wt"
+    git(root, "worktree", "add", "--detach", str(checkout), rev)
+    ship_actions.prepare_checkout(root, checkout, {})
+    wt = checkout / "lib/firebase_options.dart"
+    assert wt.is_file() and not wt.is_symlink()
