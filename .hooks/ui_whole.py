@@ -435,19 +435,23 @@ def compared_token_file(name: str, text: str, ui_paths: list[str]) -> bool:
     )
 
 
-def html_entry(name: str) -> bool:
-    """An HTML file that the shell rule reads: not a page that a build or a static folder copies as it is."""
+def html_entry(name: str, text: str) -> bool:
+    """An HTML file that can be a client-rendered app entry: not in a copied folder, and holding a script tag that mentions a module or Flutter loader."""
     path = PurePosixPath(name)
-    return path.suffix == ".html" and not COPIED_FOLDERS & set(path.parts[:-1])
+    if path.suffix != ".html" or COPIED_FOLDERS & set(path.parts[:-1]):
+        return False
+    low = text.lower()
+    return "<script" in low and ("module" in low or "flutter" in low)
 
 
 def shell_entry_findings(owned: dict[str, str]) -> list[str]:
-    """`ui_shell.shell_findings`, loaded only for a project with an HTML entry, so a project with none compiles none of its patterns."""
-    if not any(html_entry(name) for name in owned):
+    """`ui_shell.shell_findings`, loaded only when a project holds a candidate app HTML entry, so projects without one compile none of its patterns."""
+    entries = [name for name, text in owned.items() if html_entry(name, text)]
+    if not entries:
         return []
     from ui_shell import shell_findings
 
-    return shell_findings(owned)
+    return shell_findings(owned, entries)
 
 
 def ui_findings_whole(

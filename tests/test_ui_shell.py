@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 from test_ui_loading import record_debt, ui_project
-from ui_shell import BLANK_ENTRY, shell_findings
+from ui_shell import BLANK_ENTRY
+from ui_whole import shell_entry_findings as shell_findings
 from whole_project import validate_whole_project, whole_blocks
 
 VITE = """<!doctype html>
