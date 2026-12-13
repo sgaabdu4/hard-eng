@@ -31,10 +31,7 @@ SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
 
 def _diagnostic_lines(text: str) -> list[str]:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    specific = [line for line in lines if not SUMMARY_LINE.match(line)]
-    if specific:
-        return specific
-    return [line for line in lines if line.lower().startswith("failed gates:")] or lines
+    return [line for line in lines if not SUMMARY_LINE.match(line)]
 
 
 def _normalize_kind(text: str) -> str:
