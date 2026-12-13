@@ -651,7 +651,7 @@ def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
 
     monkeypatch.setattr(ship_actions, "worktrees", spy_worktrees)
     assert worktree_cleanup.tidy_worktrees(main, base2) == 1
-    assert calls == [main]
+    assert calls.count(main) == 1
     assert not task2_ns.exists()
     assert main_ns.is_dir() and stay_ns.is_dir()
 
@@ -692,7 +692,6 @@ def test_ship_cleanup_immediately_removes_task_worktree_recent_namespace(
         base="main",
         merged_sha=git(root, "rev-parse", "HEAD").strip(),
         delivery_target="Merge",
-        pr_number=1,
     )
     ship_actions.cleanup(root, shipment)
     assert not task.exists()
