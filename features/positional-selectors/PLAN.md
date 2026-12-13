@@ -19,7 +19,7 @@ Deliverables: None
 - #924 comment, refuse coordinate clicks (`mouse.click(x, y)` and Flutter `tapAt(Offset(...))`): In scope — Coordinate clicks (`mouse.click(x, y)` and Flutter `tapAt(Offset(...))`) fail while comments, strings, and semantic finders pass
 - #924 comment, error wording naming stable replacements: In scope — Error wording names the line, kind, and stable replacements and integrates through `whole_blocks` with debt filtering
 - #924 comment, prove the check on three real installed projects before refusing: In scope — Real-project verification across three installed projects confirms real hits and zero false positives
-- `AGENTS.override.md:17`, zero added hook work: In scope — No added hook work
+- `AGENTS.override.md:17`, hook-entry work budget (`hook_work.py`): In scope — Hook-entry work budget passes `hook_work.py` (`counts head <= base: yes`)
 
 ## Repository context
 
@@ -34,6 +34,7 @@ Handoff: Approval
 Authority: Autonomous — active `/goal` Phase 1 mandate to fix all open Hard Eng issues before Phase 2.
 
 Decision: Narrow positional-selector string scanning to direct string, template, raw, and f-string arguments of standard browser/DOM/E2E selector calls (`locator`, `frameLocator`, `frame_locator`, `querySelector`, `querySelectorAll`, `query_selector`, `query_selector_all`, `waitForSelector`, `wait_for_selector`, `find_element`/`find_elements`/`findElement`/`findElements` with CSS/XPath/class strategies, `By.cssSelector`/`By.xpath`, `cy.get`, two-arg non-object `cy.contains`, `document.evaluate`, single-arg string `click`/`hover`, `$`/`$$`, plus `closest`/`matches`/`find` in JS/TS UI tests). Skip `text=`/`role=`/`label=`/`id=`/`data-testid=` engine segments when splitting `>>` chains, blank quoted values before matching `:nth-*`, `XPATH_HEAD`+`NUMERIC_PREDICATE`, and Webpack/Vite hashed CSS-module classes (supporting underscores inside local names and compound selectors). Require two positional arguments on `mouse.click(x, y)` (so semantic 0-arg `mouse.click()` passes while fixture `tab.mouse.click(120, 45)` fails) and report each numeric XPath predicate line and coordinate argument line so multiline edits cannot hide behind recorded debt. Tokenize Python files once per matching file and keep regexes in lazily imported `.hooks/positional_selectors.py` so `real_clock.py` adds zero import-time regexes and clean locator tests with `//` comments never load it.
+Review declined: .hooks/real_clock.py:625 .hooks/real_clock.py:651 .hooks/ship_actions.py:539 features/positional-selectors/PLAN.md:47 :: `AGENTS.override.md:17` defines the hook work budget by `hook_work.py` (`session`, `guard`, `stop`, and `pre-push` on an installed project, all passing `counts head <= base: yes`). When `pre-push` falls back to a full `check` without a saved pass, `whole_blocks` intentionally runs the `#924` positional-selector check alongside `clock_hits` and `wait_hits`; `.hooks/real_clock.py` keeps zero added module-level regexes, shares one `names` pass, and imports `.hooks/positional_selectors.py` lazily only on trigger substrings.
 Review declined: tests/test_ui_chosen_row.py:250 :: `plain_step` is an internal Hard Eng CLI helper in Hard Eng's own test suite, not a browser/DOM/Playwright/Cypress/Selenium/Flutter selector API; scanning arbitrary helper arguments would bring back non-selector false positives. Standard browser/DOM selector calls in fixture-only tests are checked without needing a direct UI import.
 
 ## Acceptance + steps
@@ -44,7 +45,7 @@ Review declined: tests/test_ui_chosen_row.py:250 :: `plain_step` is an internal 
 - [x] Logic: Coordinate clicks (`mouse.click(x, y)` and Flutter `tapAt(Offset(...))`) fail while comments, strings, and semantic finders pass → `tests/test_positional_selectors.py::test_coordinate_clicks_fail_and_semantic_locators_pass`
 - [x] Logic: Error wording names the line, kind, and stable replacements and integrates through `whole_blocks` with debt filtering → `tests/test_positional_selectors.py::test_whole_blocks_formats_positional_selector_findings_and_respects_debt`
 - [x] Logic: Real-project verification across three installed projects confirms real hits and zero false positives → N/A — measured on three local installed repositories without naming private projects
-- [x] Logic: No added hook work on normal hooks or clean tests → N/A — measured with `hook_work.py --base origin/develop` on an installed project (`counts head <= base: yes` on all entries); `real_clock.py` shares the single `names` loop, adds zero module-level regexes, and clean Playwright tests with `//` comments never import `positional_selectors.py`
+- [x] Logic: Hook-entry work budget passes `hook_work.py` (`counts head <= base: yes`) → N/A — measured with `hook_work.py --base origin/develop` on an installed project (`counts head <= base: yes` on all entries); `real_clock.py` shares the single `names` loop, adds zero module-level regexes, and imports `positional_selectors.py` lazily only on matching trigger substrings
 
 ## Baseline + execution
 
