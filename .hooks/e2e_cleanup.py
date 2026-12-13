@@ -15,14 +15,11 @@ from e2e_accounts import (
     has_hosted_config,
     hosted_spec_hits,
 )
-from e2e_ports import E2E_PORT_HEADER, e2e_port_hits
 
 __all__ = [
     "E2E_CLEANUP_HEADER",
-    "E2E_PORT_HEADER",
     "check_leftovers",
     "e2e_cleanup_hits",
-    "e2e_port_hits",
     "is_older_tag",
     "run_cli",
     "run_tag",
