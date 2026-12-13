@@ -1,0 +1,66 @@
+# Paired measure and drift finding names and skipped-element reporting
+
+Status: Ready
+
+## Outcome + scope
+
+Finish issue #1041 (`Closes #1041`) so every remaining paired measure and drift finding names both elements, both selectors (computed only when a finding is reported), both compared values, and the tolerance or limit, and so elements skipped by the measure pass or comparison rules (such as zero-height boxes) are reported once per capture with why they were skipped, with no extra per-element work on clean shown elements. Non-goals: changing which layouts pass or fail existing alignment, spacing, or drift rules; editing `browser_states.py` or `look_facts.py` summary lines; re-implementing `near-edge`, `same-style-facts`, or `accent-colours` already shipped on `origin/develop`.
+Journeys: N/A — no product user journey; this is a browser measure and drift check.
+
+## Sources + coverage
+
+Sources: hard-eng issue #1041, read in full
+Reviewer: N/A — one small source
+Deliverables: None
+
+- Issue #1041 suggestion 1, paired alignment findings name both elements, both selectors, both values and the limit: In scope — Alignment findings (`cell-baseline`, `column-edge`, `list-header-edge`, `leading-align`, `stacked-card-edges`) name both elements, both selectors computed only on finding, both values, and the limit
+- Issue #1041 suggestion 1, paired spacing findings name both elements, both selectors, both values and the limit: In scope — Spacing findings (`uneven-gap`, `part-drift`) name both elements, both selectors computed only on finding, both values, and the limit
+- Issue #1041 suggestion 1, drift findings name both elements, both selectors, both values and the tolerance: In scope — Cross-screen drift findings (`drift_problem`) name both screens' elements, both selectors, both compared values, and the 1 px limit in one line
+- Issue #1041 problem 3 and suggestion 2, report skipped elements (such as zero-height boxes) once per capture with why they were skipped: In scope — Skipped elements (zero-height/zero-size/1px boxes, display: contents, clipped, off-screen, and rule-skipped comparison candidates) are recorded once per capture in `measured.skipped` with short text, selector, and reason
+- Issue #1041 suggestion 3, no extra work per element in the page script and time it before and after: In scope — Clean pages compute no finding selectors and page-script timing stays inside the control band
+
+## Repository context
+
+Owners: `.hooks/ui_alignment.py` (`cell-baseline`, `column-edge`, `list-header-edge`, `leading-align`, `stacked-card-edges`), `.hooks/ui_spacing.py` (`uneven-gap`, `part-drift`, `screenParts`), `.hooks/ui_drift.py` (`drift_problem`, `part_at`), `.hooks/ui_shape.py` (`BASE_JS`, `els`, `gist`, `selectorOf`, `skipped`), `.hooks/ui_measure.py` (minimal 1-line wiring exposing `skipped` in `measured` on line 835, keeping 1,000 lines).
+Same cause: the first half of #1041 updated `near-edge`, `same-style-facts`, and `accent-colours`, leaving the remaining paired rules in `ui_alignment.py`, `ui_spacing.py`, and `ui_drift.py` without the second element, selectors, or limits, and leaving skipped-element recording deferred in `ui_shape.py` and `ui_measure.py`. Searched `.hooks/ui_alignment.py`, `.hooks/ui_spacing.py`, `.hooks/ui_drift.py`, and `.hooks/ui_shape.py` for all `report({` calls and `drift_problem` formatting; all 8 remaining paired sites and the shared `els`/rule skip paths are in scope.
+Single source: `selectorOf`, `skipSelector`, `noteSkip`, `skipReason`, and `skipped` live in `.hooks/ui_shape.py` (`MEMO_JS` and `BASE_JS`) and are reused by `.hooks/ui_alignment.py` and `.hooks/ui_spacing.py`, then exposed through `measured.skipped` in `.hooks/ui_measure.py`. Cross-screen part labels live in `.hooks/ui_drift.py`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — coordinator brief for issue #1041 on branch `fix/ui-finding-names-1041` from `origin/develop` (`b2a40d454`).
+
+## Acceptance + steps
+
+- [ ] Alignment findings (`cell-baseline`, `column-edge`, `list-header-edge`, `leading-align`, `stacked-card-edges`) name both elements, both selectors computed only on finding, both values, and the limit → `tests/test_ui_finding_names.py::test_paired_alignment_findings_name_both_elements_selectors_values_and_limit` and `tests/test_ui_finding_names.py::test_clean_aligned_and_spaced_pages_compute_no_selector`
+- [ ] Spacing findings (`uneven-gap`, `part-drift`) name both elements, both selectors computed only on finding, both values, and the limit → `tests/test_ui_finding_names.py::test_paired_spacing_findings_name_both_elements_selectors_values_and_limit` and `tests/test_ui_finding_names.py::test_clean_aligned_and_spaced_pages_compute_no_selector`
+- [ ] Cross-screen drift findings (`drift_problem`) name both screens' elements, both selectors, both compared values, and the 1 px limit in one line → `tests/test_ui_finding_names.py::test_drift_problem_names_both_elements_selectors_values_and_limit` and `tests/test_ui_drift.py`
+- [ ] Skipped elements (zero-height/zero-size/1px boxes, display: contents, clipped, off-screen, and rule-skipped comparison candidates) are recorded once per capture in `measured.skipped` with short text, selector, and reason → `tests/test_ui_finding_names.py::test_skipped_elements_are_reported_once_per_capture_with_reason`
+- [ ] Clean pages compute no finding selectors and page-script timing stays inside the control band → `tests/test_ui_finding_names.py::test_clean_aligned_and_spaced_pages_compute_no_selector` plus before/after capture timing and `hook_work.py --base origin/develop` under Verification
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On `origin/develop` (`b2a40d454`), `tests/test_ui_finding_names.py` and `tests/test_ui_drift.py` passed (`60 passed in 125.95s`).
+Execution: One builder in this worktree, branch `fix/ui-finding-names-1041` from `origin/develop` (`b2a40d454`). Commit the Ready plan first and pass `check --base origin/develop --plan-stage Ready`; then add red-first tests before each implementation commit (paired alignment findings, paired spacing findings, cross-screen drift findings, and skipped-element reporting); keep `.hooks/ui_measure.py` at 1,000 lines (at most a 1-line `skipped` export in `measured`) and every touched file at 1,000 lines or less; verify with focused pytest, `check --base origin/develop --plan-stage Complete`, `hook_work.py --base origin/develop` on an installed project, before/after page-script timing, and `challenge --local` until clean; hold locally without pushing or opening a PR.
+
+## Risks + recovery
+
+Adding fields to paired findings could break tests that assert exact dicts or exact `drift_problem` strings; preserve existing finding keys (`at`, `off`, `column`, `edges`, `header`, `row`, `lead`, `top`, `above`, `left`, `right`, `axis`, `gaps`, `what`, `side`, `values`) and update exact-string assertions in `tests/test_ui_drift.py` and `tests/test_look_prepare.py`. Recording skipped elements in `BASE_JS` could add per-element work if called on shown or hidden elements; guard with `shownOf(el)` first, skip non-box tags and hidden/inert/framed/outside-modal subtrees, cap at 40 unique entries, and avoid `getAttribute("name")` unless `hasAttribute("name")` is true. Note `capture_fresh.TAKING_FILES` lists `.hooks/ui_alignment.py`, `.hooks/ui_spacing.py`, `.hooks/ui_shape.py`, and `.hooks/ui_measure.py`, so changing them invalidates stale captures as intended. Recovery: revert the commits on this branch; no stored state.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending implementation and verification.
+E2E: N/A — browser measure and drift check with no product user journey.
+Real service: N/A — tests run against local fixture pages in headless Chrome with no outside service.
+AI calls: N/A — no AI or paid-media call.
+Retro: Pending completion.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
