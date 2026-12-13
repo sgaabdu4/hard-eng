@@ -722,12 +722,21 @@ def base_plan(
 def migrate_project_workflows(
     root: Path, workflows: list[Path], changes: dict[str, str]
 ) -> None:
-    """Project-owned workflows carry copies of the generated tool-directory lines."""
+    """Project-owned workflows carry copies of the generated tool-directory lines and call hard-eng.yml."""
+    from ci_mise_cache import migrate_caller_permissions, required_caller_permissions
+
+    hard_eng = ".github/workflows/hard-eng.yml"
+    called = changes.get(hard_eng) or (
+        (root / hard_eng).read_text() if (root / hard_eng).is_file() else ""
+    )
+    required = required_caller_permissions(called) if called else ()
     for path in workflows:
         relative = path.relative_to(root).as_posix()
-        if relative != ".github/workflows/hard-eng.yml":
+        if relative != hard_eng:
             original = path.read_text()
             moved = migrate_tool_environment(original)
+            if required:
+                moved = migrate_caller_permissions(moved, required)
             if moved != original:
                 changes[relative] = moved
 
@@ -745,6 +754,18 @@ def configure_ci(
 def adapt_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
+    workflows = project_workflows(root)
+    _adapt_hard_eng_workflow(root, source, config, changes, workflows)
+    migrate_project_workflows(root, workflows, changes)
+
+
+def _adapt_hard_eng_workflow(
+    root: Path,
+    source: Path,
+    config: GateConfig,
+    changes: dict[str, str],
+    workflows: list[Path],
+) -> None:
     from ci_mise_cache import (
         drop_tool_cache,
         migrate_docs_token,
@@ -756,8 +777,6 @@ def adapt_ci(
     from shards import add_fallow_report, split_test_shards
 
     name = ".github/workflows/hard-eng.yml"
-    workflows = project_workflows(root)
-    migrate_project_workflows(root, workflows, changes)
     if (root / name).exists():
         original = (root / name).read_text()
         migrated = migrate_bun(

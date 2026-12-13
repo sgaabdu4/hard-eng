@@ -7,6 +7,10 @@ import re
 import sys
 from contextlib import redirect_stdout, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import yaml
 
 from ci_jobs import (
     IMPACT_TOKEN,
@@ -83,6 +87,13 @@ ACTIONS_PERMISSION = (
 )
 CHECKS_PERMISSION = (
     "  checks: read # Verify the upstream release for scaffold-only updates.\n"
+)
+CALLER_WORKFLOW = "./.github/workflows/hard-eng.yml"
+CALLER_PERMISSION_LINES: tuple[tuple[str, str], ...] = (
+    ("contents", "contents: read"),
+    ("actions", ACTIONS_PERMISSION.strip()),
+    ("checks", CHECKS_PERMISSION.strip()),
+    ("pull-requests", PERMISSIONS.strip()),
 )
 
 
@@ -365,3 +376,208 @@ def migrate_mise_cache(template: str, content: str) -> str:
         _migrate_job(job, sdk_block, native_block, setup_if, seed_block)
         for job in JOB_BOUNDARY.split(content)
     )
+
+
+def _mapping_pairs(
+    node: yaml.MappingNode,
+) -> dict[str, tuple[yaml.ScalarNode, yaml.Node]]:
+    import yaml
+
+    return {
+        key.value: (key, value)
+        for key, value in node.value
+        if isinstance(key, yaml.ScalarNode)
+    }
+
+
+def required_caller_permissions(content: str) -> tuple[tuple[str, str], ...]:
+    """Read permissions declared in hard-eng.yml that sibling caller workflows must also grant."""
+    if not content or "permissions" not in content:
+        return ()
+    import yaml
+
+    try:
+        loaded = yaml.safe_load(content)
+    except yaml.YAMLError:
+        return ()
+    if not isinstance(loaded, dict):
+        return ()
+    declared: set[str] = set()
+    mappings: list[object] = [loaded.get("permissions")]
+    jobs = loaded.get("jobs")
+    if isinstance(jobs, dict):
+        mappings.extend(
+            job.get("permissions") for job in jobs.values() if isinstance(job, dict)
+        )
+    for mapping in mappings:
+        if isinstance(mapping, dict):
+            declared.update(
+                scope
+                for scope, level in mapping.items()
+                if isinstance(scope, str) and level in {"read", "write"}
+            )
+    return tuple(
+        (scope, line) for scope, line in CALLER_PERMISSION_LINES if scope in declared
+    )
+
+
+def _flow_entry_text(text: str, key: yaml.Node, value: yaml.Node, limit: int) -> str:
+    entry = (
+        f"{text[key.start_mark.index : key.end_mark.index]}: "
+        f"{text[value.start_mark.index : value.end_mark.index]}"
+    )
+    nl = text.find("\n", value.end_mark.index)
+    tail_end = min(limit, nl) if nl >= 0 else limit
+    tail = text[value.end_mark.index : tail_end]
+    if "#" in tail:
+        entry += " " + tail[tail.index("#") :].rstrip("\r")
+    return entry
+
+
+def _flow_comment_suffix(
+    text: str, colon: int, value: yaml.MappingNode, end_no_eol: int
+) -> str:
+    head = text[colon + 1 : value.start_mark.index].split("\n", 1)[0].rstrip("\r")
+    tail = text[value.end_mark.index : end_no_eol].rstrip("\r")
+    parts = [part[part.index("#") :] for part in (head, tail) if "#" in part]
+    return (" " + " ".join(parts)) if parts else ""
+
+
+def _permission_edit(
+    text: str,
+    key: yaml.ScalarNode,
+    value: yaml.MappingNode,
+    missing: list[tuple[str, str]],
+    child_indent: str,
+    parent_flow: bool,
+    eol: str,
+) -> tuple[int, int, str]:
+    if not value.flow_style and value.value:
+        last_key, last_val = value.value[-1]
+        indent = " " * last_key.start_mark.column
+        nl = text.find("\n", last_val.end_mark.index)
+        added = "".join(f"{indent}{line}{eol}" for _, line in missing)
+        return (
+            (nl + 1, nl + 1, added) if nl >= 0 else (len(text), len(text), eol + added)
+        )
+    if parent_flow:
+        bare = ", ".join(f"{scope}: read" for scope, _ in missing)
+        if not value.value:
+            return value.start_mark.index, value.end_mark.index, f"{{ {bare} }}"
+        at = value.value[-1][1].end_mark.index
+        return at, at, f", {bare}"
+    colon = text.index(":", key.end_mark.index)
+    nl = text.find("\n", value.end_mark.index)
+    end_no_eol = (
+        nl - 1 if nl > 0 and text[nl - 1] == "\r" else nl if nl >= 0 else len(text)
+    )
+    entries = [
+        _flow_entry_text(
+            text,
+            entry_key,
+            entry_val,
+            value.value[index + 1][0].start_mark.index
+            if index + 1 < len(value.value)
+            else value.end_mark.index,
+        )
+        for index, (entry_key, entry_val) in enumerate(value.value)
+    ]
+    entries.extend(line for _, line in missing)
+    comment = _flow_comment_suffix(text, colon, value, end_no_eol)
+    block = comment + eol + eol.join(f"{child_indent}{line}" for line in entries)
+    return colon + 1, end_no_eol, block
+
+
+def _job_permission_target(
+    job_key: yaml.Node,
+    job_node: yaml.MappingNode,
+    top_perms: tuple[yaml.ScalarNode, yaml.Node] | None,
+    top_step: int,
+    root_flow: bool,
+) -> tuple[yaml.ScalarNode, yaml.MappingNode, str, bool] | None:
+    import yaml
+
+    pairs = _mapping_pairs(job_node)
+    uses = pairs.get("uses")
+    if (
+        uses is None
+        or not isinstance(uses[1], yaml.ScalarNode)
+        or uses[1].value != CALLER_WORKFLOW
+    ):
+        return None
+    if (job_perms := pairs.get("permissions")) is not None:
+        key, val = job_perms
+        step = max(key.start_mark.column - job_key.start_mark.column, 2)
+        indent = " " * (key.start_mark.column + step)
+        parent_flow = bool(job_node.flow_style)
+    elif top_perms is not None:
+        key, val = top_perms
+        indent = " " * (key.start_mark.column + max(top_step, 2))
+        parent_flow = root_flow
+    else:
+        return None
+    if isinstance(val, yaml.MappingNode) and val.start_mark.index >= key.end_mark.index:
+        return key, val, indent, parent_flow
+    return None
+
+
+def _caller_targets(
+    root: yaml.MappingNode,
+) -> list[tuple[yaml.ScalarNode, yaml.MappingNode, str, bool]]:
+    import yaml
+
+    top = _mapping_pairs(root)
+    jobs_entry = top.get("jobs")
+    if jobs_entry is None or not isinstance(jobs_entry[1], yaml.MappingNode):
+        return []
+    jobs = jobs_entry[1]
+    top_step = (
+        2
+        if jobs.flow_style or not jobs.value
+        else max(jobs.value[0][0].start_mark.column, 2)
+    )
+    top_perms = top.get("permissions")
+    seen: set[int] = set()
+    targets: list[tuple[yaml.ScalarNode, yaml.MappingNode, str, bool]] = []
+    for job_key, job_node in jobs.value:
+        if not isinstance(job_node, yaml.MappingNode):
+            continue
+        target = _job_permission_target(
+            job_key, job_node, top_perms, top_step, bool(root.flow_style)
+        )
+        if target is not None and target[0].start_mark.index not in seen:
+            seen.add(target[0].start_mark.index)
+            targets.append(target)
+    return targets
+
+
+def migrate_caller_permissions(
+    content: str, required: tuple[tuple[str, str], ...]
+) -> str:
+    """Add missing Hard Eng read permissions to explicit permissions mappings of caller workflows."""
+    if not required or CALLER_WORKFLOW not in content:
+        return content
+    import yaml
+
+    try:
+        root = yaml.compose(content)
+    except yaml.YAMLError:
+        return content
+    if not isinstance(root, yaml.MappingNode):
+        return content
+    eol = "\r\n" if "\r\n" in content else "\n"
+    edits: list[tuple[int, int, str]] = []
+    for key, value, indent, parent_flow in _caller_targets(root):
+        existing = {
+            entry_key.value
+            for entry_key, _ in value.value
+            if isinstance(entry_key, yaml.ScalarNode)
+        }
+        missing = [(scope, line) for scope, line in required if scope not in existing]
+        if missing:
+            edits.append(
+                _permission_edit(content, key, value, missing, indent, parent_flow, eol)
+            )
+    for start, end, replacement in sorted(edits, reverse=True):
+        content = content[:start] + replacement + content[end:]
+    return content
