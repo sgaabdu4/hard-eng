@@ -586,6 +586,23 @@ def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
     assert calls["wait"] == (RETRY_WAITS if last_wait else 0)
 
 
+def test_a_static_page_that_only_prefetches_reaches_its_states(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    write_site(
+        tmp_path,
+        HEADER + MAIN.replace("BODY", ROWS),
+        "fetch('/rows.json', { headers: { 'Next-Router-Prefetch': '1' } });",
+    )
+    capture_findings(tmp_path, site, browser)
+    assert {
+        width: json.loads(
+            (tmp_path / f".hard-eng/browser/plots-{width}.json").read_text()
+        ).get("states_not_reached", [])
+        for width in browser.WIDTHS
+    } == {width: [] for width in browser.WIDTHS}
+
+
 def test_a_script_file_that_ran_past_the_block_stops_the_capture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
