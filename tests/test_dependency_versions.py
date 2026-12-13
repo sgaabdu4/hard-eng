@@ -297,16 +297,33 @@ def test_a_bump_that_adds_removes_or_touches_more_still_needs_a_plan(
         plans.validate_plans(root, base=base)
 
 
+def npm_entry(
+    version: str,
+    host: str = "registry.npmjs.org",
+    digest: str = "AAAA",
+    name: str = "left-pad",
+    tarball: str | None = None,
+) -> str:
+    return (
+        f'    "node_modules/{name}": {{\n'
+        f'      "version": "{version}",\n'
+        f'      "resolved": "https://{host}/{name}/-/{name}-{tarball or version}.tgz",\n'
+        f'      "integrity": "sha512-{digest}=="\n'
+        "    }"
+    )
+
+
 def npm_lock(
     version: str, host: str = "registry.npmjs.org", digest: str = "AAAA"
 ) -> str:
+    return npm_locks(npm_entry(version, host, digest))
+
+
+def npm_locks(*entries: str) -> str:
     return (
         '{\n  "lockfileVersion": 3,\n  "packages": {\n'
-        '    "node_modules/left-pad": {\n'
-        f'      "version": "{version}",\n'
-        f'      "resolved": "https://{host}/left-pad/-/left-pad-{version}.tgz",\n'
-        f'      "integrity": "sha512-{digest}=="\n'
-        "    }\n  }\n}\n"
+        + ",\n".join(entries)
+        + "\n  }\n}\n"
     )
 
 
@@ -318,22 +335,56 @@ def bun_lock(version: str, registry: str = "", digest: str = "AAAA") -> str:
     )
 
 
-def cargo_lock(version: str, checksum: str) -> str:
+def cargo_lock(version: str, checksum: str, other: str = "c") -> str:
+    return "version = 4\n\n" + "\n".join(
+        (
+            cargo_package("anyhow", version, checksum),
+            cargo_package("log", "0.4.22", other),
+        )
+    )
+
+
+def cargo_package(name: str, version: str, checksum: str) -> str:
     return (
-        'version = 4\n\n[[package]]\nname = "anyhow"\n'
-        f'version = "{version}"\n'
+        f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
         'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
         f'checksum = "{checksum * 64}"\n'
     )
 
 
 def uv_lock(version: str, index: str = "pypi.org", digest: str = "a") -> str:
+    """A real uv entry: the file URL folders, size and upload time move with each release."""
+    folder, size, day = ("3d/fe", 19093, 22) if digest == "a" else ("31/dd", 19114, 23)
+    file = f"https://files.pythonhosted.org/packages/{folder}/{digest * 60}/httpx-{version}"
+    stamp = f'size = {size}, upload-time = "2026-11-{day}T08:57:28.481Z"'
     return (
         'version = 1\n\n[[package]]\nname = "httpx"\n'
         f'version = "{version}"\n'
         f'source = {{ registry = "https://{index}/simple" }}\n'
-        f'sdist = {{ url = "https://files.pythonhosted.org/packages/httpx-{version}.tar.gz", '
-        f'hash = "sha256:{digest * 64}" }}\n'
+        f'sdist = {{ url = "{file}.tar.gz", hash = "sha256:{digest * 64}", {stamp} }}\n'
+        "wheels = [\n"
+        f'    {{ url = "{file}-py3-none-any.whl", hash = "sha256:{digest * 64}", {stamp} }},\n'
+        "]\n"
+    )
+
+
+def go_sum(version: str, digest: str, other: str = "C") -> str:
+    lines = [
+        ("github.com/pkg/errors", version, digest),
+        ("golang.org/x/sync", "v0.8.0", other),
+    ]
+    return "".join(
+        f"{module} {tag}{suffix} h1:{hash_ * 43}=\n"
+        for module, tag, hash_ in lines
+        for suffix in ("", "/go.mod")
+    )
+
+
+def podfile_lock(version: str, checksum: str) -> str:
+    return (
+        f"PODS:\n  - Alamofire ({version})\n\nDEPENDENCIES:\n  - Alamofire (~> 5.9)\n\n"
+        f"SPEC CHECKSUMS:\n  Alamofire: {checksum * 40}\n\n"
+        f"PODFILE CHECKSUM: {'e' * 40}\n\nCOCOAPODS: 1.15.2\n"
     )
 
 
@@ -352,6 +403,7 @@ LOCK_BUMPS: dict[str, tuple[str, str, str]] = {
     "cargo": ("Cargo.lock", cargo_lock("1.0.86", "a"), cargo_lock("1.0.89", "b")),
     "uv": ("uv.lock", uv_lock("0.28.0"), uv_lock("0.28.1", digest="b")),
     "pub": ("pubspec.lock", pubspec_lock("1.2.1", "a"), pubspec_lock("1.2.2", "b")),
+    "go": ("go.sum", go_sum("v0.9.1", "A"), go_sum("v0.9.2", "B")),
 }
 LOCK_MISSES: dict[str, tuple[str, str, str]] = {
     "npm source at the same version": (
@@ -392,10 +444,35 @@ LOCK_MISSES: dict[str, tuple[str, str, str]] = {
     "npm package added": (
         "package-lock.json",
         npm_lock("1.3.0"),
-        npm_lock("1.3.0").replace(
-            "    }\n  }\n}\n",
-            '    },\n    "node_modules/is-odd": {\n      "version": "3.0.1"\n    }\n  }\n}\n',
+        npm_locks(npm_entry("1.3.0"), npm_entry("3.0.1", name="is-odd")),
+    ),
+    "npm tarball moves while its version stays": (
+        "package-lock.json",
+        npm_lock("1.3.0"),
+        npm_locks(npm_entry("1.3.0", digest="BBBB", tarball="1.3.1")),
+    ),
+    "npm second package hash at the same version": (
+        "package-lock.json",
+        npm_locks(npm_entry("1.3.0"), npm_entry("3.0.1", name="is-odd")),
+        npm_locks(
+            npm_entry("1.3.1", digest="BBBB"),
+            npm_entry("3.0.1", digest="CCCC", name="is-odd"),
         ),
+    ),
+    "cargo second package checksum at the same version": (
+        "Cargo.lock",
+        cargo_lock("1.0.86", "a"),
+        cargo_lock("1.0.89", "b", other="d"),
+    ),
+    "go second module hash at the same version": (
+        "go.sum",
+        go_sum("v0.9.1", "A"),
+        go_sum("v0.9.2", "B", other="D"),
+    ),
+    "podfile checksum away from its version": (
+        "Podfile.lock",
+        podfile_lock("5.9.0", "a"),
+        podfile_lock("5.9.1", "b"),
     ),
 }
 
