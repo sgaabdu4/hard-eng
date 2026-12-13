@@ -68,30 +68,9 @@ def _numeric_id(entry: dict[str, JsonValue]) -> int:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
 
 
-def gitlab_mr_check_state(
-    root: Path,
-    mr: dict[str, JsonValue],
-    required: list[str] | None = None,
-) -> str:
-    """Return 'passing', 'pending', or 'failing' for a GitLab update MR."""
-    from gitlab_ship import matching_mr_pipelines
-
-    host, project = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
-    enc = project_api_path(project)
-    iid = mr.get("iid")
-    head = str(mr.get("sha") or "").lower()
-    if not isinstance(iid, int) or not head:
-        return "pending"
-    matched, _ = matching_mr_pipelines(root, host, project, iid, head)
-    if not matched:
-        return "pending"
-    newest = max(matched, key=_numeric_id)
-    jobs = glab_api_items(
-        root,
-        f"projects/{enc}/pipelines/{newest['id']}/jobs?include_retried=true",
-        "MR pipeline jobs",
-        hostname=host,
-    )
+def _latest_jobs_by_name(
+    jobs: list[dict[str, JsonValue]],
+) -> dict[str, dict[str, JsonValue]]:
     by_name: dict[str, dict[str, JsonValue]] = {}
     for job in jobs:
         name = job.get("name")
@@ -99,6 +78,48 @@ def gitlab_mr_check_state(
             prev = by_name.get(name)
             if prev is None or _numeric_id(job) > _numeric_id(prev):
                 by_name[name] = job
+    return by_name
+
+
+def _mr_pipeline_jobs(
+    root: Path, host: str, project: str, iid: int, head: str
+) -> list[dict[str, JsonValue]] | None:
+    from gitlab_ship import matching_mr_pipelines
+
+    matched, _ = matching_mr_pipelines(root, host, project, iid, head)
+    if not matched:
+        return None
+    newest = max(matched, key=_numeric_id)
+    enc = project_api_path(project)
+    return glab_api_items(
+        root,
+        f"projects/{enc}/pipelines/{newest['id']}/jobs?include_retried=true",
+        "MR pipeline jobs",
+        hostname=host,
+    )
+
+
+def _gitlab_mr_jobs(
+    root: Path, mr: dict[str, JsonValue]
+) -> dict[str, dict[str, JsonValue]] | None:
+    host, project = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
+    iid = mr.get("iid")
+    head = str(mr.get("sha") or "").lower()
+    if not isinstance(iid, int) or isinstance(iid, bool) or not head:
+        return None
+    jobs = _mr_pipeline_jobs(root, host, project, iid, head)
+    return _latest_jobs_by_name(jobs) if jobs is not None else None
+
+
+def gitlab_mr_check_state(
+    root: Path,
+    mr: dict[str, JsonValue],
+    required: list[str] | None = None,
+) -> str:
+    """Return 'passing', 'pending', or 'failing' for a GitLab update MR."""
+    by_name = _gitlab_mr_jobs(root, mr)
+    if by_name is None:
+        return "pending"
     entries = list(by_name.values())
     req_set = set(required or [])
     if any(
@@ -121,6 +142,62 @@ def gitlab_mr_check_state(
     if not pending and not any(e.get("status") == "success" for e in named):
         return "pending"
     return "pending" if pending else "passing"
+
+
+def gitlab_mr_failed_jobs(
+    root: Path,
+    mr: dict[str, JsonValue],
+    required: list[str] | None = None,
+) -> set[str] | None:
+    """Failed (not canceled) job names on the MR's newest head pipeline; None when passing, pending, or any required job is skipped or allow_failure."""
+    by_name = _gitlab_mr_jobs(root, mr)
+    if by_name is None:
+        return None
+    req_set = set(required or [])
+    if req_set and any(
+        job.get("status") in GITLAB_SKIPPED or job.get("allow_failure") is True
+        for name in req_set
+        if (job := by_name.get(name)) is not None
+    ):
+        return None
+    failed = {
+        name
+        for name, job in by_name.items()
+        if job.get("status") == "failed"
+        and (job.get("allow_failure") is not True or name in req_set)
+    }
+    return failed or None
+
+
+def gitlab_base_failed_jobs(root: Path, base: str, tip: str) -> set[str]:
+    """Failed (not canceled) job names on the newest non-canceled pipeline for `tip` on `base`."""
+    host, project = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
+    enc = project_api_path(project)
+    pipelines = glab_api_items(
+        root,
+        f"projects/{enc}/pipelines?sha={tip}&ref={quote(base, safe='')}",
+        "base pipelines",
+        hostname=host,
+    )
+    candidates = [
+        pipeline
+        for pipeline in pipelines
+        if _numeric_id(pipeline) > 0 and pipeline.get("status") != "canceled"
+    ]
+    if not candidates:
+        return set()
+    newest = max(candidates, key=_numeric_id)
+    jobs = glab_api_items(
+        root,
+        f"projects/{enc}/pipelines/{newest['id']}/jobs?include_retried=true",
+        "base pipeline jobs",
+        hostname=host,
+    )
+    return {
+        name
+        for name, job in _latest_jobs_by_name(jobs).items()
+        if job.get("status") == "failed" and job.get("allow_failure") is not True
+    }
 
 
 def gitlab_create_or_update_mr(
@@ -431,20 +508,12 @@ def carry_gitlab_gate_cache(
 
     from forge import gitlab_ci_api_bytes
     from gate_times import gate_store
-    from gitlab_ship import matching_mr_pipelines
 
     enc = project_api_path(project)
     try:
-        matched, _ = matching_mr_pipelines(root, host, project, iid, head)
-        if not matched:
+        jobs = _mr_pipeline_jobs(root, host, project, iid, head)
+        if not jobs:
             return False
-        newest = max(matched, key=_numeric_id)
-        jobs = glab_api_items(
-            root,
-            f"projects/{enc}/pipelines/{newest['id']}/jobs?include_retried=true",
-            "MR pipeline jobs",
-            hostname=host,
-        )
         passed = [job for job in jobs if job.get("status") == "success"]
         candidates = [
             job for job in passed if job.get("name") == "hard-eng-checks"
