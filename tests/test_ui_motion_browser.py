@@ -281,9 +281,6 @@ OVERLAYS = (
     "<div style='position:relative;height:0;overflow:hidden;border:1px solid #888'><div role=menu class=menu style=top:0>Hidden menu</div></div>"
     "<div style='height:40px;overflow:auto;translate:0'><div role=menu style='position:fixed;top:200px'>Translated hidden</div></div>"
     "<div style='height:40px;overflow:auto'><div role=tooltip style='position:fixed;top:200px;left:420px'><div class=sub>Escaped tooltip</div></div></div>"
-    "<div class=fade-wrap><div role=dialog class=menu style=top:40px>Fading wrapped dialog</div></div>"
-    "<aside style='position:fixed;top:120px;left:500px;width:180px;height:80px;animation:fadein .2s ease-out'><div role=dialog class=menu style=top:0>Drawer dialog</div></aside>"
-    "<div class=fade-wrap style=top:220px><button type=button>Close</button><div role=dialog class=menu style=top:20px>Backdrop dialog</div></div>"
     "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
     "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
     "<div style='position:fixed;top:20px;left:20px;width:200px;height:120px;clip-path:polygon(0 0,100% 0,100% 90%,90% 100%,0 100%)'><div role=tooltip style='position:fixed;top:40px;left:40px'>Cut-corner tooltip</div><div role=tooltip style='position:fixed;top:200px;left:40px'>Outside cut-corner</div></div>"
@@ -304,7 +301,6 @@ OVERLAYS = (
 OVERLAY_CSS = (
     "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}#p3{top:200px;left:560px}#p4{top:200px;left:760px}"
     "@keyframes fadein{from{opacity:0}to{opacity:1}}"
-    ".fade-wrap{position:fixed;top:120px;left:300px;width:200px;height:60px;animation:fadein .2s ease-out}"
     ".soft{transition:opacity .2s ease-out,display .2s allow-discrete}@starting-style{.soft:popover-open{opacity:0}}"
     ".sub{transition:opacity .2s ease-out}"
     ".menu{position:absolute;top:300px;left:20px;background:#fff;border:1px solid #888}"

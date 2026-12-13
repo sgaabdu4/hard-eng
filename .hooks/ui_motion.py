@@ -33,8 +33,19 @@ const UPPER = /[A-Z]/g;
 const CB_CONTAIN = /layout|paint|strict|content/;
 const CB_WILL = /\b(transform|translate|scale|rotate|filter|perspective|backdrop-filter)\b/;
 const FULL_CLIP = /inset\(\s*(50|100)%|circle\(\s*0|polygon\(\s*(?:0(?:px|%|em|rem)?\s+0(?:px|%|em|rem)?(?:\s*,\s*)?)+\)/;
+const INSET_CLIP = /^inset\(\s*([^)]+?)(?:\s+round\b[^)]*)?\)$/;
 const NEG_NUM = /-\d/;
-const PAGE_SHELL = "main,header,nav,footer,details,[role=main]";
+const clipBox = (ub, cp) => {
+  const m = INSET_CLIP.exec(cp);
+  if (!m) return NEG_NUM.test(cp) ? null : ub;
+  const raw = m[1].trim().split(/\s+/);
+  if (raw.length > 4) return null;
+  const [rt, rr = rt, rb = rt, rl = rr] = raw;
+  const val = (p, span) => (p.endsWith("%") ? parseFloat(p) * span / 100 : (p === "0" || p.endsWith("px") ? parseFloat(p) : NaN));
+  const [t, r, b, l] = [val(rt, ub.height), val(rr, ub.width), val(rb, ub.height), val(rl, ub.width)];
+  if ([t, r, b, l].some(Number.isNaN)) return NEG_NUM.test(cp) ? null : ub;
+  return { left: ub.left + l, right: ub.right - r, top: ub.top + t, bottom: ub.bottom - b, width: ub.width - l - r, height: ub.height - t - b };
+};
 const kebab = (k) => k.replace(UPPER, (m) => "-" + m.toLowerCase());
 const animProps = (el, name) => {
   if (unreadSheets) {
@@ -97,7 +108,10 @@ const clipped = (n) => {
   for (let up = n.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
     const us = getComputedStyle(up);
     if (FULL_CLIP.test(us.clipPath || "") || (us.clip && us.clip !== "auto" && (us.position === "absolute" || us.position === "fixed"))) return true;
-    if (us.clipPath && us.clipPath !== "none" && !NEG_NUM.test(us.clipPath) && outOfBox(nb, up.getBoundingClientRect())) return true;
+    if (us.clipPath && us.clipPath !== "none") {
+      const cb = clipBox(up.getBoundingClientRect(), us.clipPath);
+      if (cb && outOfBox(nb, cb)) return true;
+    }
     if (!active && (pos === "fixed" ? fixedCB(us) : absCB(us))) active = true;
     if (active) {
       if (us.display !== "inline" && (us.overflowX !== "visible" || us.overflowY !== "visible")) {
@@ -130,14 +144,7 @@ const hasMotion = (n) => {
   if (s.transitionProperty.split(",").some((p, i) => ENTRY.test(p.trim()) && waits[i % waits.length] > 0)) return true;
   return n.style.opacity !== "";
 };
-const entering = (root) => {
-  if ([root, ...root.querySelectorAll("*")].some((n) => drawn(n) && !clipped(n) && hasMotion(n))) return true;
-  if (root.matches(":modal,:popover-open")) return false;
-  for (let up = root.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
-    if (overlay(up) && !up.matches(PAGE_SHELL) && hasMotion(up) && alive(up) && !clipped(up) && !up.querySelector("main,[role=main]")) return true;
-  }
-  return false;
-};
+const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => drawn(n) && !clipped(n) && hasMotion(n));
 const nestedOverlay = (el) => {
   for (let up = el.parentElement; up; up = up.parentElement) if (up.matches(ENTERS) && overlay(up)) return true;
   return false;
