@@ -78,7 +78,7 @@ def looked_hashes(root: Path) -> set[str]:
 
 @contextmanager
 def without_ignore_check() -> Generator[None]:
-    """Let ship's tracked_problem run after native validation without hiding its refusal."""
+    """Defer reused-part ignore checks during native validation so ship's tracked_problem runs first."""
     SKIP_IGNORE.append(True)
     try:
         yield
@@ -98,26 +98,48 @@ def symlink_prefix(relative: Path, top: Path) -> str:
     return "/".join(parts)
 
 
+def lexical_path(raw: Path, top: Path) -> Path | None:
+    """The path relative to `top`, resolving a checkout-alias prefix without expanding symlinks inside `top`."""
+    if raw.is_relative_to(top):
+        return raw.relative_to(top)
+    for parent in reversed(raw.parents):
+        resolved = parent.resolve()
+        if resolved.is_relative_to(top):
+            return resolved.relative_to(top) / raw.relative_to(parent)
+    return None
+
+
 def relative_paths(path: str, root: Path) -> set[str]:
     """The lexical path (stopped at any symlink) and resolved target inside `root`, for Git ignore checks."""
     top = root.resolve()
     found: set[str] = set()
-    resolved = (root / path).resolve()
-    if resolved.is_relative_to(top):
+    resolved = (top / path).resolve()
+    if resolved != top and resolved.is_relative_to(top):
         found.add(resolved.relative_to(top).as_posix())
-    raw = Path(os.path.normpath(root / path))
-    lexical: Path | None = None
-    for base in (top, Path(os.path.normpath(root))):
-        if raw.is_relative_to(base):
-            lexical = raw.relative_to(base)
-            break
-    if lexical is None:
-        parent_resolved = raw.parent.resolve() / raw.name
-        if parent_resolved.is_relative_to(top):
-            lexical = parent_resolved.relative_to(top)
+    lexical = lexical_path(Path(os.path.normpath(top / path)), top)
     if lexical is not None and lexical.parts:
         found.add(symlink_prefix(lexical, top))
     return found
+
+
+def clean_regular(held: str, name: str) -> bool:
+    """Whether `name` is an unmodified tracked regular file in `held`, so neither it nor any parent is a symlink."""
+    needle = f"\t{name}\0"
+    at = held.find(needle)
+    if at < 0:
+        return False
+    matched = False
+    while at >= 0:
+        start = held.rfind("\0", 0, at) + 1
+        meta = held[start:at]
+        if "\t" not in meta:
+            if not (
+                meta.startswith(("H 100644 ", "H 100755 ")) and meta.endswith(" 0")
+            ):
+                return False
+            matched = True
+        at = held.find(needle, at + 1)
+    return matched
 
 
 def in_listing(held: str, name: str, *, mode: str = "") -> bool:
@@ -143,9 +165,38 @@ def under_gitlink(held: str, name: str) -> bool:
     )
 
 
+def on_disk_case(name: str, top: Path) -> str:
+    """The on-disk spelling of `name` under `top`, so a case-insensitive checkout matches Git's listing."""
+    current = top
+    parts: list[str] = []
+    for part in name.split("/"):
+        try:
+            entries = os.listdir(current)
+        except OSError:
+            return name
+        if part in entries:
+            exact = part
+        else:
+            folded = part.casefold()
+            exact = next(
+                (item for item in entries if item.casefold() == folded),
+                part,
+            )
+        parts.append(exact)
+        current = current / exact
+    return "/".join(parts)
+
+
+def listed_or_gitlink(held: str, name: str, root: Path) -> bool:
+    if in_listing(held, name) or under_gitlink(held, name):
+        return True
+    disk = on_disk_case(name, root.resolve())
+    return disk != name and (in_listing(held, disk) or under_gitlink(held, disk))
+
+
 def ignore_state(root: Path | None) -> str | object:
     """Resolve once per Controls line: skip, raw held listing string, or fallback to Git."""
-    if root is None or SKIP_IGNORE:
+    if root is None:
         return _SKIP
     from generated_marks import held_listing, pre_push_snapshot, repository_top
 
@@ -159,14 +210,13 @@ def is_ignored(path: str, root: Path, state: str | object) -> bool:
     """Whether Git ignores `path` or its resolved target inside `root`, reusing any held listing."""
     if state is _SKIP:
         return False
+    if isinstance(state, str) and clean_regular(state, path):
+        return False
     names = relative_paths(path, root)
     if not names:
         return False
     if isinstance(state, str):
-        return any(
-            not in_listing(state, name) and not under_gitlink(state, name)
-            for name in names
-        )
+        return any(not listed_or_gitlink(state, name, root) for name in names)
     import subprocess
 
     ignored = subprocess.run(
@@ -228,7 +278,7 @@ def part_problem(
         )
     if tracked and not is_tracked(part, root):
         return f"Controls: the shared part `{part}` is not a tracked file"
-    if not tracked and is_ignored(part, root, state):
+    if not SKIP_IGNORE and is_ignored(part, root, state):
         return f"Controls: the shared part `{part}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     import fnmatch
     import json
@@ -251,6 +301,8 @@ def entry_problem(
 ) -> str | None:
     if reused := reused_part(entry):
         return None if root is None else part_problem(reused, root, tracked, state)
+    if tracked:
+        return None
     is_new, mockup = new_part(entry)
     if not is_new:
         return f"Controls: `{entry}` needs `— reuses `<repo path>`` or `— new `<repo path>` — mockup ![..](..)``"
