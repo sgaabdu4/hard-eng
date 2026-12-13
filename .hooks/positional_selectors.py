@@ -480,7 +480,7 @@ def _contains_strings(args: list[CallArg]) -> list[tuple[int, str, bool, str]]:
         len(args) >= 3
         or second.string is not None
         or second.raw.startswith("/")
-        or (bool(second.raw) and second.raw[0].isdigit())
+        or second.raw.lstrip("+-")[:1].isdigit()
     )
     return [(*args[0].string, "default")] if has_content else []
 
@@ -605,13 +605,14 @@ def _slash_call_name(
     if call["cmethod"]:
         return (
             call["cmethod"]
-            if kind == "javascript" and (is_ui or not has_non_ui_dollar)
+            if kind == "javascript"
+            and (call["cmethod"] == "$$" or not has_non_ui_dollar)
             else None
         )
     if call["bare"]:
         return (
             call["bare"]
-            if kind == "javascript" and (is_ui or not has_non_ui_dollar)
+            if kind == "javascript" and (call["bare"] == "$$" or not has_non_ui_dollar)
             else None
         )
     method = call["method"]
@@ -662,8 +663,8 @@ def positional_selector_hits(
         suffix = PurePosixPath(name).suffix
         hits = _slash_click_hits(kind, suffix, text, masked, spans) if has_click else []
         if has_selector:
-            has_non_ui_dollar = (
-                kind == "javascript" and not is_ui and bool(NON_UI_DOLLAR.search(text))
+            has_non_ui_dollar = kind == "javascript" and bool(
+                NON_UI_DOLLAR.search(text)
             )
             for call in SELECTOR_CALL.finditer(text):
                 if covered(spans, call.start(), False):

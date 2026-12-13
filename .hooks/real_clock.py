@@ -625,8 +625,8 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
         "[" in text
         and (
             any(mark in text for mark in XPATH_OPEN_MARKS)
-            or "By.XPATH" in text
-            or "By.xpath" in text
+            or "XPATH" in text
+            or "xpath" in text
             or ("document.evaluate" in text and "//" in text)
         )
     )
