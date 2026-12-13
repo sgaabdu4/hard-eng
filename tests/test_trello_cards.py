@@ -484,8 +484,10 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
                 "Ref https://docs.example/#contact, https://search.example/?q=receipt*, "
                 "**[Order details](https://example.com/orders/42)**, "
                 "**https://example.com/orders/43**, "
+                "**Source: https://example.com/orders/44**, "
                 "[Wiki](https://en.wikipedia.org/wiki/Order_(business)), "
-                "[Jeopardy](https://en.wikipedia.org/wiki/Jeopardy!), and\n"
+                "[Jeopardy](https://en.wikipedia.org/wiki/Jeopardy!), "
+                "[Help!](https://en.wikipedia.org/wiki/Help!), and\n"
                 "Use ** to search subfolders: https://search.example/?q=reports/**"
             ),
         ),
@@ -551,8 +553,10 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
     for dup_desc in (
         "See https://example.com/orders/42",
         "See https://example.com/orders/43",
+        "See https://example.com/orders/44",
         "See https://en.wikipedia.org/wiki/Order_(business).",
         "See https://en.wikipedia.org/wiki/Jeopardy!",
+        "See https://en.wikipedia.org/wiki/Help!",
         "**[Search](https://search.example/?q=receipt*)**",
     ):
         desc.write_text(dup_desc)
@@ -566,6 +570,17 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
         )
         assert dup_link.code == 1, dup_desc
         assert "--not-duplicate-of sl12open" in str(dup_link.payload["error"]), dup_desc
+
+    desc.write_text("[Help](https://en.wikipedia.org/wiki/Help)")
+    distinct_md = project.run(
+        "new",
+        "todo",
+        "Distinct help reference",
+        "--description-file",
+        str(desc),
+        *run,
+    )
+    assert distinct_md.code == 0, distinct_md.text
 
     desc.write_text(
         "**Sam, did you check [the order page](https://example.com/orders)?**"
