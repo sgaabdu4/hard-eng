@@ -450,6 +450,13 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
         assert found[-1] == "tests/test_a.py"
         assert "examples/test_x.py" not in found
         assert "tests/perf/test_speed.py" not in found
+    _assert_pytest_option_selection(tmp_path, monkeypatch, changed)
+
+
+def _assert_pytest_option_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: list[str]
+) -> None:
+    pytest = [sys.executable, "-m", "pytest"]
     for extra in (["--cov", "src"], ["--cov", "src", "tests"]):
         cov = narrowed(
             "python-tests",
@@ -461,14 +468,12 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
         assert cov[-2:] == ["--no-cov", "tests/test_a.py"]
         assert "src" in cov
         assert "examples/test_x.py" not in cov
-    assert (
-        narrowed("python-tests", [*pytest, "-c", "pytest-ci.ini"], changed, tmp_path)
-        is None
-    )
-    assert (
-        narrowed("python-tests", [*pytest, "-o", "testpaths=checks"], changed, tmp_path)
-        is None
-    )
+    for skipped in (
+        ["-c", "pytest-ci.ini"],
+        ["-o", "testpaths=checks"],
+        ["tests", "-o", "python_files=test_*.py"],
+    ):
+        assert narrowed("python-tests", [*pytest, *skipped], changed, tmp_path) is None
     cache = narrowed(
         "python-tests",
         [*pytest, "-o", "cache_dir=c", "tests/test_a.py"],
@@ -493,15 +498,6 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
     configured = narrowed("python-tests", pytest, ["tests/test_a.py"], tmp_path)
     assert configured is not None
     assert configured[-1] == "tests/test_a.py"
-    assert (
-        narrowed(
-            "python-tests",
-            [*pytest, "tests", "-o", "python_files=test_*.py"],
-            changed,
-            tmp_path,
-        )
-        is None
-    )
     (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = tests\n")
     monkeypatch.setenv("PYTEST_ADDOPTS", "--cov=src")
     env_cov = narrowed("python-tests", pytest, ["tests/test_a.py"], tmp_path)
