@@ -841,16 +841,8 @@ def sized_branch(root: Path) -> None:
     git(root, "branch", "-M", "main")
     (root / ".github/workflows").mkdir(parents=True)
     (root / "tests").mkdir()
-    for name in (
-        "a.py",
-        "b.py",
-        "c.py",
-        "d.py",
-        "tests/test_a.py",
-        "uv.lock",
-        "Cargo.lock",
-        "go.sum",
-    ):
+    names = ("a.py", "b.py", "c.py", "d.py", "tests/test_a.py")
+    for name in (*names, "uv.lock", "Cargo.lock", "go.sum"):
         (root / name).write_text("".join(f"line {n}\n" for n in range(30)))
     (root / ".github/workflows/ci.yml").write_text("name: ci\n")
     (root / "image.bin").write_bytes(b"\x00\x01\x02")
