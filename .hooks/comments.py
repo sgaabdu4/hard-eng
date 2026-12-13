@@ -153,7 +153,11 @@ def shell_code(line: str, quote: str | None) -> tuple[str, set[int], str | None]
     """The line before any comment, its quoted positions and the quote still open."""
     code, quoted, escaped = "", set(), False
     for character in line:
-        if quote is None and character == "#" and (not code or code[-1].isspace()):
+        if (
+            quote is None
+            and character == "#"
+            and (not code or code[-1].isspace() or code[-1] in ";|&()")
+        ):
             break
         if escaped:
             escaped = False
@@ -916,6 +920,7 @@ def validate_suppressions(
     gone: dict[str, str] = {}
     try:
         point, empty = diff_base(root, base or default_branch_point(root) or "HEAD")
+        diff_point = point
         added, removed = diff_lines(root, point, joins, files, gone)
     except subprocess.CalledProcessError as error:
         raise ValueError(
@@ -955,7 +960,7 @@ def validate_suppressions(
     if full:
         from whole_project import whole_blocks
 
-        refusals += whole_blocks(root, changed, added, point, removed)
+        refusals += whole_blocks(root, changed, added, diff_point, removed)
     if refusals and not full:
         from debt import RuleFindings
 

@@ -746,7 +746,7 @@ def whole_kinds(
             RULE_FILES_HEADER,
             [
                 *rule_file_hits(root, names),
-                *long_reference_hits(root, texts, added, removed, base),
+                *long_reference_hits(root, texts, changed, base),
             ],
         ),
         (DOC_HEADER, doc_hits(root, names, texts, changed, removed)),

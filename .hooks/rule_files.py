@@ -251,16 +251,24 @@ JOIN_WORDS = frozenset({"and", "or"})
 
 
 def _plain_links(line: str) -> str:
-    """Replace inline `[label](destination)` links with `label` so link URLs do not count as prose."""
+    """Replace inline `[label](dest)` and reference `[label][ref]` links with `label` so link syntax does not count as prose."""
     out: list[str] = []
     pos = 0
     while pos < len(line):
-        if line[pos] == "[" and (start := LINK_START.match(line, pos)):
-            dest = destination(line, start.end())
-            if dest and (end := LINK_END.match(line, dest[1])):
-                out.append(line[pos + 1 : start.end() - 2].rstrip())
-                pos = end.end()
-                continue
+        if line[pos] == "[":
+            if start := LINK_START.match(line, pos):
+                dest = destination(line, start.end())
+                if dest and (end := LINK_END.match(line, dest[1])):
+                    out.append(line[pos + 1 : start.end() - 2].rstrip())
+                    pos = end.end()
+                    continue
+            close = line.find("]", pos + 1)
+            if close != -1 and line[close + 1 : close + 2] == "[":
+                ref_end = line.find("]", close + 2)
+                if ref_end != -1:
+                    out.append(line[pos + 1 : close].rstrip())
+                    pos = ref_end + 1
+                    continue
         out.append(line[pos])
         pos += 1
     return "".join(out)
@@ -477,74 +485,89 @@ def _is_skill_reference(root: Path, name: str) -> bool:
     return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
 
 
-def _removed_long_prose(
-    root: Path, base: str | None, name: str, removed_lines: list[tuple[int, str]]
-) -> int:
-    long_removed = [
-        (number, line)
-        for number, line in removed_lines
-        if len(line) > REFERENCE_LINE_CHARS
-    ]
-    if not long_removed or not base:
-        return 0
+def _base_text(root: Path, base: str, name: str) -> str | None:
     import subprocess
 
     from project_files import GIT_LISTING
 
+    spec = f"{base}:{name}"
     shown = subprocess.run(
-        [*GIT_LISTING, "show", f"{base}:{name}"],
+        [*GIT_LISTING, "show", spec],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    if shown.returncode != 0:
-        return 0
-    old_prose = {number for number, _ in prose_lines(shown.stdout)}
-    return sum(1 for number, _ in long_removed if number in old_prose)
+    if shown.returncode == 0:
+        return shown.stdout
+    renamed = subprocess.run(
+        [*GIT_LISTING, "diff", "--name-status", "--diff-filter=R", "-M", base],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if renamed.returncode != 0:
+        return None
+    for row in renamed.stdout.splitlines():
+        parts = row.split("\t")
+        if len(parts) == 3 and parts[2] == name:
+            old_spec = f"{base}:{parts[1]}"
+            prior = subprocess.run(
+                [*GIT_LISTING, "show", old_spec],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return prior.stdout if prior.returncode == 0 else None
+    return None
 
 
 def long_reference_hits(
     root: Path,
     texts: dict[str, str],
-    added: dict[str, list[tuple[int, str]]] | None,
-    removed: dict[str, list[tuple[int, str]]] | None,
+    changed: set[str] | None,
     base: str | None = None,
 ) -> list[str]:
     """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
-    if not added:
+    if not changed:
         return []
     candidates = [
         name
-        for name in sorted(added)
+        for name in sorted(changed)
         if name in texts and _is_skill_reference(root, name)
     ]
     if not candidates:
         return []
-    from generated_marks import generated_sources
     from project_files import installed_paths
 
     installed = tuple(installed_paths(root))
-    skipped = generated_sources(root, candidates)
     hits: list[str] = []
     for name in candidates:
-        if name in skipped or name.startswith(installed):
+        if name.startswith(installed):
             continue
-        prose = {number for number, _ in prose_lines(texts[name])}
-        long_added = [
+        new_long = [
             (number, line)
-            for number, line in added[name]
-            if number in prose and len(line) > REFERENCE_LINE_CHARS
+            for number, line in prose_lines(texts[name])
+            if len(line) > REFERENCE_LINE_CHARS
         ]
-        if not long_added:
+        if not new_long:
             continue
-        removed_long = _removed_long_prose(
-            root, base, name, (removed or {}).get(name, [])
+        old_text = _base_text(root, base, name) if base else None
+        old_count = (
+            sum(
+                1
+                for _, line in prose_lines(old_text)
+                if len(line) > REFERENCE_LINE_CHARS
+            )
+            if old_text is not None
+            else 0
         )
-        if len(long_added) > removed_long:
+        if len(new_long) > old_count:
             hits += [
                 f"{name}:{number}: prose line has {len(line)} characters "
                 f"(limit {REFERENCE_LINE_CHARS}); split it so search tools do not cut it"
-                for number, line in long_added
+                for number, line in new_long
             ]
     return hits
