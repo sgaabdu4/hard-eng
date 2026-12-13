@@ -261,7 +261,9 @@ def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
     gates["shipping"]["ui_paths"] = ["src/**", "ios/**"]
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     (root / "ios").mkdir(exist_ok=True)
-    (root / "ios/Toolbar.swift").write_text("struct Toolbar: View { var body: some View { Text(\"New\") } }\n")
+    (root / "ios/Toolbar.swift").write_text(
+        'struct Toolbar: View { var body: some View { Text("New") } }\n'
+    )
     base_plan = (root / "PLAN.md").read_text()
     (root / "PLAN.md").unlink()
     (root / "features/web").mkdir(parents=True)
