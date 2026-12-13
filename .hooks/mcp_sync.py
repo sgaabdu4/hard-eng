@@ -7,22 +7,23 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from agy_plugins import (
     AGY_AUTH_PROVIDER,
+    SECRET_HEADERS,
     agy_server_from_claude,
     agy_server_from_codex,
     copy_stdio_fields,
     is_disabled_entry,
-    is_git_ignored,
-    is_plugin_mcp_path,
-    is_symlink_destination,
     nonempty_str,
     peer_transport_target,
+    plugin_bundle_names,
     read_agy_server_maps,
     string_dict,
     string_list,
     timeout_seconds,
+    uses_plugin_vars,
     valid_agy_oauth,
 )
 from gate_config import JsonObject, JsonValue, json_file
+from whole_project import is_plugin_mcp_path
 
 MCP_DRIFT_HEADER = (
     "Cross-provider MCP drift: Keep `.mcp.json`, `.codex/config.toml`, "
@@ -34,7 +35,6 @@ PROVIDER_FILES = {
     "codex": ".codex/config.toml",
     "agy": ".agents/mcp_config.json",
 }
-PLUGIN_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
 CLAUDE_OAUTH_KEYS = frozenset({"clientId", "callbackPort"})
 CLAUDE_TOOL_FILTER_KEYS = (
     "enabled_tools",
@@ -47,16 +47,6 @@ SECRET_FLAG_WORDS = frozenset(
     {"token", "key", "apikey", "secret", "password", "passwd", "pwd", "auth"}
 )
 HEADER_FLAGS = frozenset({"-h", "--header", "--headers"})
-SECRET_HEADER_NAMES = frozenset(
-    {
-        "authorization",
-        "x-api-key",
-        "apikey",
-        "x-auth-token",
-        "cookie",
-        "proxy-authorization",
-    }
-)
 SECRET_VALUE_PREFIXES = ("bearer ", "basic ", "token ")
 McpOccurrence = tuple[str, str, str, JsonObject]
 
@@ -131,11 +121,6 @@ def inline_mcp_servers_span(text: str) -> tuple[int, int] | None:
     return None
 
 
-def _inline_mcp_servers_end(text: str) -> int | None:
-    span = inline_mcp_servers_span(text)
-    return span[1] if span is not None else None
-
-
 def skip_toml_string(text: str, pos: int) -> int:
     quote = text[pos]
     pos += 1
@@ -157,6 +142,10 @@ def _matching_brace(text: str, start: int) -> int | None:
         if ch in {'"', "'"}:
             pos = skip_toml_string(text, pos)
             continue
+        if ch == "#":
+            nl = text.find("\n", pos)
+            pos = len(text) if nl < 0 else nl + 1
+            continue
         if ch == "{":
             depth += 1
         elif ch == "}":
@@ -167,6 +156,26 @@ def _matching_brace(text: str, start: int) -> int | None:
     return None
 
 
+def _last_toml_code_pos(text: str, start: int, end: int) -> tuple[int, str]:
+    pos = start
+    last_pos, last_ch = start, ""
+    while pos < end:
+        ch = text[pos]
+        if ch in {'"', "'"}:
+            next_pos = skip_toml_string(text, pos)
+            last_pos, last_ch = next_pos - 1, ch
+            pos = next_pos
+            continue
+        if ch == "#":
+            nl = text.find("\n", pos, end)
+            pos = end if nl < 0 else nl + 1
+            continue
+        if not ch.isspace():
+            last_pos, last_ch = pos, ch
+        pos += 1
+    return last_pos, last_ch
+
+
 def append_codex_table(codex_config: str, server: str, settings: JsonObject) -> str:
     candidate = codex_config + codex_table_entry(server, settings)
     try:
@@ -174,51 +183,31 @@ def append_codex_table(codex_config: str, server: str, settings: JsonObject) -> 
         return candidate
     except tomllib.TOMLDecodeError:
         pass
-    close = _inline_mcp_servers_end(codex_config)
-    if close is None:
+    span = inline_mcp_servers_span(codex_config)
+    if span is None:
         raise ValueError(
             f"Cannot append Codex MCP server `{server}` to `.codex/config.toml` without producing invalid TOML"
         )
-    before = codex_config[:close].rstrip()
-    sep = " " if before.endswith(("{", ",")) else ", "
+    span_start, close = span
+    open_brace = codex_config.find("{", span_start, close)
+    last_pos, last_ch = _last_toml_code_pos(codex_config, open_brace, close)
     entry = f"{toml_string(server)} = {toml_value(settings)}"
-    updated = f"{before}{sep}{entry} {codex_config[close:]}"
+    chunk = (
+        f" {entry} "
+        if last_ch == "{"
+        else (f" {entry}," if last_ch == "," else f", {entry}")
+    )
+    insert_at = last_pos + 1
+    updated = codex_config[:insert_at] + chunk + codex_config[insert_at:]
     tomllib.loads(updated)
     return updated
-
-
-def _contains_plugin_var(value: JsonValue) -> bool:
-    if isinstance(value, str):
-        return any(var in value for var in PLUGIN_VARS)
-    if isinstance(value, list):
-        return any(_contains_plugin_var(item) for item in value)
-    if isinstance(value, dict):
-        return any(_contains_plugin_var(item) for item in value.values())
-    return False
-
-
-def _uses_plugin_vars(settings: JsonObject) -> bool:
-    return any(
-        _contains_plugin_var(settings[key])
-        for key in (
-            "command",
-            "args",
-            "env",
-            "cwd",
-            "url",
-            "serverUrl",
-            "headers",
-            "http_headers",
-        )
-        if key in settings
-    )
 
 
 def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
     if (
         not isinstance(settings, dict)
         or is_disabled_entry(settings)
-        or _uses_plugin_vars(settings)
+        or uses_plugin_vars(settings)
         or any(bool(settings.get(key)) for key in CLAUDE_TOOL_FILTER_KEYS)
         or settings.get("environment_id") not in (None, "", "local")
         or settings.get("authProviderType") == AGY_AUTH_PROVIDER
@@ -254,7 +243,7 @@ def codex_server_from_peer(settings: JsonValue) -> JsonObject | None:
     if (
         not isinstance(settings, dict)
         or is_disabled_entry(settings)
-        or _uses_plugin_vars(settings)
+        or uses_plugin_vars(settings)
         or bool(settings.get("tools"))
         or bool(settings.get("oauth"))
         or settings.get("headersHelper")
@@ -374,11 +363,13 @@ def mirror_peer_mcp_configs(
     claude_current: JsonObject,
     claude_existing: JsonObject,
     codex_config: str,
+    claude_flags: tuple[bool, bool],
+    codex_flags: tuple[bool, bool],
 ) -> tuple[str, set[str]]:
     from supabase_setup import reject_unsafe_supabase_mcp
 
-    claude_ignored = is_git_ignored(root, ".mcp.json")
-    codex_ignored = is_git_ignored(root, ".codex/config.toml")
+    claude_ignored, claude_writable = claude_flags
+    codex_ignored, codex_writable = codex_flags
     tracked_claude = {} if claude_ignored else claude_snapshot
     tracked_codex = {} if codex_ignored else codex_snapshot
     agy_maps = read_agy_server_maps(root)
@@ -386,7 +377,7 @@ def mirror_peer_mcp_configs(
         reject_unsafe_supabase_mcp(
             agy_map, ".agents/mcp_config.json", require_migration="supabase" in skip
         )
-    if not codex_ignored and not is_symlink_destination(root, ".codex/config.toml"):
+    if codex_writable:
         codex_config = _mirror_into_codex(
             changes,
             skip,
@@ -395,7 +386,7 @@ def mirror_peer_mcp_configs(
             [tracked_claude, *agy_maps],
         )
     mirrored_claude: set[str] = set()
-    if not claude_ignored and not is_symlink_destination(root, ".mcp.json"):
+    if claude_writable:
         mirrored_claude = _mirror_into_claude(
             root,
             changes,
@@ -461,7 +452,7 @@ def _scrub_header_value(arg: str) -> str | None:
     hdr_clean = hdr.strip().lower()
     val_clean = val.strip()
     if (
-        hdr_clean in SECRET_HEADER_NAMES
+        hdr_clean in SECRET_HEADERS
         or val_clean.lower().startswith(SECRET_VALUE_PREFIXES)
         or is_secret_value(val_clean, (hdr_clean,))
     ):
@@ -759,12 +750,18 @@ def _bracket_span(
 def _toml_field_sep(raw: str, stripped: str, key: str, server: str) -> int:
     key_forms = (key, f'"{key}"', f"'{key}'")
     srv_forms = (server, toml_string(server), f"'{server}'")
-    forms = (*key_forms, *(f"{sf}.{kf}" for sf in srv_forms for kf in key_forms))
-    for form in forms:
-        if stripped.startswith(form):
-            rest = stripped[len(form) :].lstrip()
-            if rest.startswith("="):
-                return raw.find("=", len(raw) - len(stripped) + len(form))
+    tail = stripped
+    for sf in srv_forms:
+        if tail.startswith(sf):
+            after = tail[len(sf) :].lstrip()
+            if after.startswith("."):
+                tail = after[1:].lstrip()
+            break
+    for kf in key_forms:
+        if tail.startswith(kf):
+            rest = tail[len(kf) :]
+            if rest.lstrip().startswith("="):
+                return raw.find("=", len(raw) - len(rest))
             return -1
     return -1
 
@@ -799,17 +796,17 @@ def _target_lines(name: str, text: str, server: str, entry: JsonObject) -> list[
         if is_toml
         else _json_server_block(lines, server)
     )
-    primary = ("command",) if entry.get("command") else ("url", "serverUrl")
-    extras = ("args", "cwd") if entry.get("command") else ("type",)
-    primary_lines: list[int] = []
-    for key in primary:
-        primary_lines.extend(_field_span(block, is_toml, key, server))
-    if not primary_lines:
-        return sorted({ln for ln, _ in block}) if block else [header]
-    found = list(primary_lines)
-    for key in extras:
-        found.extend(_field_span(block, is_toml, key, server))
-    return sorted(set(found))
+    if entry.get("command"):
+        keys = [k for k in ("command", "args", "cwd") if entry.get(k)]
+    else:
+        keys = [k for k in ("url", "serverUrl", "type") if k in entry]
+    found: list[int] = []
+    for key in keys:
+        span = _field_span(block, is_toml, key, server)
+        if not span:
+            return sorted({ln for ln, _ in block}) if block else [header]
+        found.extend(span)
+    return sorted(set(found)) if found else [header]
 
 
 def _server_line(name: str, text: str, server: str, entry: JsonObject) -> int:
@@ -903,16 +900,12 @@ def _target_mismatch_hits(occurrences: dict[str, list[McpOccurrence]]) -> list[s
             and (target := canonical_target(entry)) is not None
         ]
         involved: list[tuple[str, str, JsonObject, str]] = []
-        seen_files: set[str] = set()
         for idx, (f1, p1, c1, e1, k1, d1) in enumerate(active):
-            if f1 in seen_files:
-                continue
             if any(
-                f1 != f2 and k1 != k2 and _mutually_comparable(p1, e1, p2, e2)
-                for j, (f2, p2, _, e2, k2, _) in enumerate(active)
+                k1 != k2 and _mutually_comparable(p1, e1, p2, e2)
+                for j, (_, p2, _, e2, k2, _) in enumerate(active)
                 if j != idx
             ):
-                seen_files.add(f1)
                 involved.append((f1, c1, e1, d1))
         if len(involved) < 2:
             continue
@@ -925,12 +918,12 @@ def _eligible_missing_sources(
     items: list[McpOccurrence],
     providers_with: set[str],
     target_provider: str,
-    has_standalone_agy: bool,
+    has_matching_bundle: bool,
 ) -> list[tuple[str, str, JsonObject]]:
     source_items = (
         [item for item in items if item[1] == "claude"]
         if target_provider == "agy"
-        and has_standalone_agy
+        and not has_matching_bundle
         and "claude" in providers_with
         else items
     )
@@ -944,7 +937,7 @@ def _eligible_missing_sources(
 def _missing_provider_hits(
     occurrences: dict[str, list[McpOccurrence]],
     present_providers: set[str],
-    has_standalone_agy: bool,
+    bundle_names: set[str],
 ) -> list[str]:
     hits: list[str] = []
     for server in sorted(occurrences):
@@ -957,7 +950,10 @@ def _missing_provider_hits(
             ):
                 continue
             eligible = _eligible_missing_sources(
-                items, providers_with, target_provider, has_standalone_agy
+                items,
+                providers_with,
+                target_provider,
+                server.lower() in bundle_names,
             )
             if not eligible:
                 continue
@@ -989,7 +985,7 @@ def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
     if len(present_providers) >= 2:
         hits.extend(
             _missing_provider_hits(
-                occurrences, present_providers, ".agents/mcp_config.json" in texts
+                occurrences, present_providers, plugin_bundle_names(texts)
             )
         )
     return hits

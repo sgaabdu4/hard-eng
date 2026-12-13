@@ -649,9 +649,14 @@ def configure_mcp(
         del existing[name]
     from agy_plugins import is_git_ignored, is_symlink_destination
 
-    claude_writable = not is_symlink_destination(
+    claude_ignored = is_git_ignored(root, ".mcp.json")
+    claude_writable = not claude_ignored and not is_symlink_destination(
         root, ".mcp.json"
-    ) and not is_git_ignored(root, ".mcp.json")
+    )
+    codex_ignored = is_git_ignored(root, ".codex/config.toml")
+    codex_writable = not codex_ignored and not is_symlink_destination(
+        root, ".codex/config.toml"
+    )
     if claude_writable:
         for plugin in sorted(detected.keys() - existing.keys()):
             settings = detected[plugin]
@@ -673,9 +678,18 @@ def configure_mcp(
     retire_claude_integrations(settings, removed)
     if settings != json.loads(text):
         changes[settings_name] = json_file(root, settings)
-    codex_retired, codex_config = configure_codex_mcp(root, changes, detected)
+    codex_retired, codex_config = configure_codex_mcp(
+        root, changes, detected, codex_writable
+    )
     agy_retired = configure_agy_mcp(
-        root, changes, detected, existing, codex_config, pending
+        root,
+        changes,
+        detected,
+        existing,
+        codex_config,
+        pending,
+        claude_ignored,
+        codex_ignored,
     )
     from mcp_sync import mirror_peer_mcp_configs
 
@@ -691,6 +705,8 @@ def configure_mcp(
         current,
         existing,
         codex_config,
+        (claude_ignored, claude_writable),
+        (codex_ignored, codex_writable),
     )
     approve_claude_servers(
         root, changes, sorted((detected.keys() | mirrored_claude) & existing.keys())
@@ -763,6 +779,8 @@ def configure_agy_mcp(
     claude_servers: JsonObject,
     codex_config: str,
     pending: set[str] | None = None,
+    claude_ignored: bool | None = None,
+    codex_ignored: bool | None = None,
 ) -> list[str]:
     name = ".agents/mcp_config.json"
     target = root / name
@@ -781,14 +799,18 @@ def configure_agy_mcp(
         tomllib.loads(codex_config).get("mcp_servers") if codex_config else None
     )
     codex_servers: JsonObject = parsed_codex if isinstance(parsed_codex, dict) else {}
-    mirrored_claude = (
-        {} if claude_servers and is_git_ignored(root, ".mcp.json") else claude_servers
+    skip_claude = (
+        claude_ignored
+        if claude_ignored is not None
+        else bool(claude_servers and is_git_ignored(root, ".mcp.json"))
     )
-    mirrored_codex = (
-        {}
-        if codex_servers and is_git_ignored(root, ".codex/config.toml")
-        else codex_servers
+    skip_codex = (
+        codex_ignored
+        if codex_ignored is not None
+        else bool(codex_servers and is_git_ignored(root, ".codex/config.toml"))
     )
+    mirrored_claude = {} if skip_claude else claude_servers
+    mirrored_codex = {} if skip_codex else codex_servers
     agy_ignored = is_git_ignored(root, name)
     plugin_retired, plugin_covered = sync_agy_plugins(
         root,
@@ -818,9 +840,11 @@ def configure_agy_mcp(
 
 
 def configure_codex_mcp(
-    root: Path, changes: dict[str, str], detected: dict[str, JsonObject]
+    root: Path,
+    changes: dict[str, str],
+    detected: dict[str, JsonObject],
+    codex_writable: bool,
 ) -> tuple[list[str], str]:
-    from agy_plugins import is_git_ignored, is_symlink_destination
     from mcp_sync import append_codex_table
 
     retired: list[str] = []
@@ -833,9 +857,6 @@ def configure_codex_mcp(
         name for name, settings in configured.items() if retired_server(name, settings)
     }
     codex_config = retire_codex_servers(original, removed)
-    codex_writable = not is_symlink_destination(
-        root, ".codex/config.toml"
-    ) and not is_git_ignored(root, ".codex/config.toml")
     if codex_writable:
         for plugin, settings in detected.items():
             if plugin not in configured:

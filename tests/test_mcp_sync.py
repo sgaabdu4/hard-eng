@@ -165,7 +165,7 @@ def test_r2_quoted_inline_toml_shared_alias_sse_precedence_and_strict_types(
     )
     (quoted / ".codex").mkdir(parents=True, exist_ok=True)
     (quoted / ".codex/config.toml").write_text(
-        '"mcp_servers" = {\n  existing = { url = "https://ex.example.test/mcp" },\n}\n',
+        '"mcp_servers" = { existing = { url = "https://ex.example.test/mcp" } }\n',
         encoding="utf-8",
     )
     q_changes: dict[str, str] = {}
@@ -173,6 +173,22 @@ def test_r2_quoted_inline_toml_shared_alias_sse_precedence_and_strict_types(
     parsed = tomllib.loads(q_changes[".codex/config.toml"])["mcp_servers"]
     assert parsed["added"] == {"url": "https://add.example.test/mcp"}
     assert parsed["existing"] == {"url": "https://ex.example.test/mcp"}
+    ml_toml = (
+        '"mcp_servers" = {\n'
+        '  existing = { url = "https://ex.example.test/mcp" }, # shared server\n'
+        "}\n"
+    )
+    try:
+        tomllib.loads(ml_toml)
+    except tomllib.TOMLDecodeError:
+        pass
+    else:
+        (quoted / ".codex/config.toml").write_text(ml_toml, encoding="utf-8")
+        ml_changes: dict[str, str] = {}
+        installer.configure_mcp(quoted, ml_changes)
+        ml_parsed = tomllib.loads(ml_changes[".codex/config.toml"])["mcp_servers"]
+        assert ml_parsed["added"] == {"url": "https://add.example.test/mcp"}
+        assert ml_parsed["existing"] == {"url": "https://ex.example.test/mcp"}
 
     shared = tmp_path / "shared-claude-agy-alias"
     init(shared)
@@ -413,12 +429,9 @@ def test_r2_local_alias_deleted_plugin_triggers_lazy_import_and_t3_docs(
     assert probe.returncode == 0, probe.stderr
 
 
-def test_r3_bundle_codex_fallback_and_multiline_table_debt(
+def test_r3_bundle_codex_fallback_and_plugin_symlink(
     installer: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import debt
-    import debt_rules
-
     for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
         monkeypatch.delenv(var, raising=False)
 
@@ -440,22 +453,65 @@ def test_r3_bundle_codex_fallback_and_multiline_table_debt(
         encoding="utf-8",
     )
     write_json(
+        plug / ".agents/mcp_config.json",
+        {"mcpServers": {"common": {"command": "node", "args": ["c.js"]}}},
+    )
+    write_json(
         plug / ".agents/plugins/sse-both/plugin.json",
         {"name": "sse-both", "version": "1.0.0"},
-    )
-    write_json(
-        plug / ".agents/plugins/other/plugin.json",
-        {"name": "other", "version": "1.0.0"},
-    )
-    write_json(
-        plug / ".agents/plugins/other/mcp_config.json",
-        {"mcpServers": {"common": {"command": "node", "args": ["c.js"]}}},
     )
     with pytest.raises(ValueError, match="sse-both"):
         validate_whole_project(plug)
     plug_changes: dict[str, str] = {}
     installer.configure_mcp(plug, plug_changes)
     assert ".agents/plugins/sse-both/mcp_config.json" in plug_changes
+
+    write_json(plug / "linked-bundle.json", {"mcpServers": {}})
+    (plug / ".agents/plugins/sse-both/mcp_config.json").symlink_to(
+        "../../../linked-bundle.json"
+    )
+    commit(plug, "tracked plugin symlink")
+    sym_changes: dict[str, str] = {}
+    installer.configure_mcp(plug, sym_changes)
+    assert ".agents/plugins/sse-both/mcp_config.json" not in sym_changes
+    installer.validate_destinations(plug, sym_changes, plug / ".git/hooks/pre-push")
+
+    unrelated = tmp_path / "unrelated-bundle-sse"
+    init(unrelated)
+    write_json(
+        unrelated / ".mcp.json",
+        {
+            "mcpServers": {
+                "sse-both": {"type": "sse", "url": "https://sse.example.test/sse"},
+                "common": {"command": "node", "args": ["c.js"]},
+            }
+        },
+    )
+    (unrelated / ".codex").mkdir()
+    (unrelated / ".codex/config.toml").write_text(
+        '[mcp_servers.sse-both]\nurl = "https://sse.example.test/mcp"\n'
+        '[mcp_servers.common]\ncommand = "node"\nargs = ["c.js"]\n',
+        encoding="utf-8",
+    )
+    write_json(
+        unrelated / ".agents/plugins/other/plugin.json",
+        {"name": "other", "version": "1.0.0"},
+    )
+    write_json(
+        unrelated / ".agents/plugins/other/mcp_config.json",
+        {"mcpServers": {"common": {"command": "node", "args": ["c.js"]}}},
+    )
+    validate_whole_project(unrelated)
+
+
+def test_r3_multiline_table_and_inline_debt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import debt
+    import debt_rules
+
+    for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
 
     tbl = tmp_path / "multiline-table-debt"
     init(tbl)
@@ -469,11 +525,21 @@ def test_r3_bundle_codex_fallback_and_multiline_table_debt(
         },
     )
     (tbl / ".codex").mkdir()
+    beta_ml = 'beta = {\n  command = "node", args = [\n    "script.js",\n    "alpha",\n  ]\n}\n'
+    try:
+        tomllib.loads(f"[mcp_servers]\n{beta_ml}")
+        supports_toml11 = True
+    except tomllib.TOMLDecodeError:
+        supports_toml11 = False
     toml_base = (
         "[mcp_servers]\n"
         'api.command = "node"\n'
-        'api.args = [\n  "script.js",\n  "alpha",\n]\n'
-        'beta = { command = "node", args = [\n  "script.js",\n  "alpha",\n] }\n'
+        'api . args = [\n  "script.js",\n  "alpha",\n]\n'
+        + (
+            beta_ml
+            if supports_toml11
+            else 'beta = { command = "node", args = ["script.js", "alpha"] }\n'
+        )
     )
     (tbl / ".codex/config.toml").write_text(toml_base, encoding="utf-8")
     base = commit(tbl, "multiline table base").strip()

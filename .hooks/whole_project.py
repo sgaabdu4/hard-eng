@@ -605,6 +605,15 @@ def whole_scan(changed: set[str] | None) -> bool:
     return changed is None or is_ci_env() or bool(os.environ.get("CI"))
 
 
+def is_plugin_mcp_path(name: str) -> bool:
+    return (
+        name[-16:] == "/mcp_config.json"
+        and name[:16] == ".agents/plugins/"
+        and len(name) > 32
+        and name.count("/") == 3
+    )
+
+
 def _mcp_drift_needed(
     texts: dict[str, str],
     changed: set[str] | None,
@@ -617,29 +626,14 @@ def _mcp_drift_needed(
             ".mcp.json" in changed
             or ".codex/config.toml" in changed
             or ".agents/mcp_config.json" in changed
-            or any(
-                name[-16:] == "/mcp_config.json"
-                and name[:16] == ".agents/plugins/"
-                and len(name) > 32
-                and name.count("/") == 3
-                for name in changed
-            )
+            or any(is_plugin_mcp_path(name) for name in changed)
         )
     )
     return mcp_scan and (
         ".mcp.json" in texts
         or ".codex/config.toml" in texts
         or ".agents/mcp_config.json" in texts
-        or (
-            has_plugins
-            and any(
-                name[-16:] == "/mcp_config.json"
-                and name[:16] == ".agents/plugins/"
-                and len(name) > 32
-                and name.count("/") == 3
-                for name in texts
-            )
-        )
+        or (has_plugins and any(is_plugin_mcp_path(name) for name in texts))
     )
 
 

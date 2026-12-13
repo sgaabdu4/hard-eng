@@ -35,9 +35,43 @@ SECRET_ENV_PARTS = (
     "CREDENTIALS",
 )
 SECRET_HEADERS = frozenset(
-    {"authorization", "x-api-key", "apikey", "x-auth-token", "cookie"}
+    {
+        "authorization",
+        "x-api-key",
+        "apikey",
+        "x-auth-token",
+        "cookie",
+        "proxy-authorization",
+    }
 )
 UNEXPANDED_COMMAND_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
+
+
+def _contains_plugin_var(value: JsonValue) -> bool:
+    if isinstance(value, str):
+        return any(var in value for var in UNEXPANDED_COMMAND_VARS)
+    if isinstance(value, list):
+        return any(_contains_plugin_var(item) for item in value)
+    if isinstance(value, dict):
+        return any(_contains_plugin_var(item) for item in value.values())
+    return False
+
+
+def uses_plugin_vars(settings: JsonObject) -> bool:
+    return any(
+        _contains_plugin_var(settings[key])
+        for key in (
+            "command",
+            "args",
+            "env",
+            "cwd",
+            "url",
+            "serverUrl",
+            "headers",
+            "http_headers",
+        )
+        if key in settings
+    )
 
 
 def plugin_dirs(root: Path) -> list[Path]:
@@ -318,15 +352,16 @@ def agy_plugin_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return hits
 
 
-def is_plugin_mcp_path(name: str) -> bool:
-    parts = name.split("/")
-    return (
-        len(parts) == 4
-        and parts[0] == ".agents"
-        and parts[1] == "plugins"
-        and bool(parts[2])
-        and parts[3] == "mcp_config.json"
-    )
+def plugin_bundle_names(texts: dict[str, str]) -> set[str]:
+    prefix = f"{PLUGINS_ROOT}/"
+    names: set[str] = set()
+    for path in texts:
+        if not path.startswith(prefix):
+            continue
+        folder, sep, tail = path[len(prefix) :].partition("/")
+        if sep and folder and tail in MANIFEST_NAMES:
+            names.add(folder.lower())
+    return names
 
 
 def nonempty_str(value: JsonValue) -> str | None:
@@ -611,7 +646,7 @@ def _existing_bundle_servers(root: Path, folders: list[Path]) -> set[str]:
     found: set[str] = set()
     for folder in folders:
         rel_cfg = f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json"
-        if is_git_ignored(root, rel_cfg):
+        if is_git_ignored(root, rel_cfg) or is_symlink_destination(root, rel_cfg):
             continue
         cfg = folder / "mcp_config.json"
         if not cfg.is_file() or cfg.is_symlink():
@@ -643,7 +678,7 @@ def sync_agy_plugins(
     covered: set[str] = set()
     for folder in folders:
         rel_cfg = f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json"
-        if is_git_ignored(root, rel_cfg):
+        if is_git_ignored(root, rel_cfg) or is_symlink_destination(root, rel_cfg):
             continue
         if _find_manifest(folder) is None and not (folder / "mcp_config.json").exists():
             continue
