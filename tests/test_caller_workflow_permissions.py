@@ -372,7 +372,7 @@ def test_handles_empty_and_inline_flow_permissions_and_skips_protected_cases(
         "  workflow_call:\n"
         "permissions:\n"
         "  contents: read\n"
-        f"  {CHECKS_LINE}\n"
+        "  checks: read # custom check\n"
         "jobs:\n"
         "  hard-eng:\n"
         "    runs-on: ubuntu-latest\n"
