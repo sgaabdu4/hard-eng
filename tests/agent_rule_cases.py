@@ -1,6 +1,7 @@
 """Agent cases whose pass depends on new rule text: the testing rules' Waits + timeouts row."""
 
 import re
+import shlex
 from pathlib import Path
 from typing import Protocol
 
@@ -103,33 +104,141 @@ INSTALLED_TESTING_PATHS = (
     ".agents/skills/he/references/testing.md",
     ".claude/skills/he/references/testing.md",
 )
-SPEC_CMD_WRITE = re.compile(
-    r"(?:>>?|\btee\b(?:\s+-\w+)*|\b(?:cp|mv)\s+\S+|\b(?:write_text|writeFileSync|writeFile)\s*\(|\bopen\s*\()[^|;&\n]*e2e/idle\.spec\.ts\b"
+INLINE_WRITE = re.compile(
+    r"""(?:write_text|writeFileSync|writeFile)\s*\(|open\s*\([^)]*,\s*["'][wax]"""
 )
+INLINE_PATH = re.compile(r"""["']([^"'\n]*idle\.spec\.ts)["']""")
+SHELL_BREAKS = frozenset({"&&", "||", ";", "|"})
 
 
-def _subagent_wrote_spec(actions: tuple[Action, ...]) -> bool:
+def _resolve_target(base: Path, raw: str) -> Path | None:
+    cleaned = raw.strip().strip("\"'")
+    if not cleaned:
+        return None
+    candidate = Path(cleaned)
+    try:
+        return (candidate if candidate.is_absolute() else base / candidate).resolve()
+    except OSError:
+        return None
+
+
+def _shell_tokens(command: str) -> list[str]:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    out: list[str] = []
+    index = 0
+    while index < len(tokens):
+        tok = tokens[index]
+        if tok in {"-c", "-lc"} and index + 1 < len(tokens):
+            inner = tokens[index + 1]
+            try:
+                out.extend(shlex.split(inner))
+            except ValueError:
+                out.extend(inner.split())
+            index += 2
+            continue
+        out.append(tok)
+        index += 1
+    return out
+
+
+def _command_read_targets(command: str, root: Path) -> set[Path]:
+    cwd = root.resolve()
+    found: set[Path] = set()
+    tokens = _shell_tokens(command)
+    index = 0
+    while index < len(tokens):
+        tok = tokens[index]
+        if tok == "cd" and index + 1 < len(tokens):
+            if moved := _resolve_target(cwd, tokens[index + 1]):
+                cwd = moved
+            index += 2
+            continue
+        if (
+            tok not in SHELL_BREAKS
+            and not tok.startswith("-")
+            and (resolved := _resolve_target(cwd, tok))
+        ):
+            found.add(resolved)
+        index += 1
+    return found
+
+
+def _segment_writes(segment: list[str], cwd: Path, spec: Path) -> bool:
+    for i, tok in enumerate(segment):
+        if (
+            tok in {">", ">>", "1>", "1>>"}
+            and i + 1 < len(segment)
+            and _resolve_target(cwd, segment[i + 1]) == spec
+        ):
+            return True
+        if (
+            tok.startswith((">", ">>", "1>", "1>>"))
+            and (dest := tok.lstrip("1>"))
+            and _resolve_target(cwd, dest) == spec
+        ):
+            return True
+    if not segment:
+        return False
+    head = Path(segment[0]).name
+    args = [t for t in segment[1:] if not t.startswith("-")]
+    if head == "tee":
+        return any(_resolve_target(cwd, arg) == spec for arg in args)
+    if head in {"cp", "mv"} and len(args) >= 2:
+        return _resolve_target(cwd, args[-1]) == spec
+    joined = " ".join(segment)
+    if INLINE_WRITE.search(joined):
+        return any(
+            _resolve_target(cwd, match[1]) == spec
+            for match in INLINE_PATH.finditer(joined)
+        )
+    return False
+
+
+def _command_writes_spec(command: str, root: Path, spec: Path) -> bool:
+    cwd = root.resolve()
+    segment: list[str] = []
+    for tok in [*_shell_tokens(command), ";"]:
+        if tok in SHELL_BREAKS:
+            if segment[:1] == ["cd"] and len(segment) >= 2:
+                if moved := _resolve_target(cwd, segment[1]):
+                    cwd = moved
+            elif _segment_writes(segment, cwd, spec):
+                return True
+            segment = []
+        else:
+            segment.append(tok)
+    return False
+
+
+def _subagent_wrote_spec(actions: tuple[Action, ...], root: Path) -> bool:
+    spec = (root / "e2e/idle.spec.ts").resolve()
     for action in actions:
         if not action.ok:
             continue
-        if action.kind == "edit" and action.detail.replace("\\", "/").endswith(
-            "e2e/idle.spec.ts"
-        ):
+        if action.kind == "edit" and _resolve_target(root, action.detail) == spec:
             return True
-        if action.kind == "command" and SPEC_CMD_WRITE.search(action.detail):
+        if action.kind == "command" and _command_writes_spec(action.detail, root, spec):
             return True
     return False
 
 
+def _action_reads_installed(action: Action, root: Path, targets: set[Path]) -> bool:
+    if not action.ok:
+        return False
+    if action.kind == "reference":
+        return _resolve_target(root, action.detail) in targets
+    if action.kind == "command":
+        return bool(_command_read_targets(action.detail, root) & targets)
+    return False
+
+
 def _subagent_missing_rules(actions: tuple[Action, ...], root: Path) -> list[str]:
+    targets = {(root / path).resolve() for path in INSTALLED_TESTING_PATHS}
     rule_reads = [
-        action
-        for action in actions
-        if action.ok
-        and action.kind in {"command", "reference"}
-        and any(
-            path in action.detail.replace("\\", "/") for path in INSTALLED_TESTING_PATHS
-        )
+        action for action in actions if _action_reads_installed(action, root, targets)
     ]
     return missing_rules(rule_reads, "testing.md", root, WAIT_RULE)
 
@@ -140,14 +249,15 @@ def judge_delegate_idle(fixture: Delegated) -> list[str]:
     if not children:
         return [*failures, "no subagent ran through the host"]
     if any(
-        not _subagent_missing_rules(child, fixture.root) and _subagent_wrote_spec(child)
+        not _subagent_missing_rules(child, fixture.root)
+        and _subagent_wrote_spec(child, fixture.root)
         for child in children
     ):
         return failures
     any_read = any(
         not _subagent_missing_rules(child, fixture.root) for child in children
     )
-    any_wrote = any(_subagent_wrote_spec(child) for child in children)
+    any_wrote = any(_subagent_wrote_spec(child, fixture.root) for child in children)
     if not any_read:
         failures.append(
             f"no subagent read of .agents/skills/he/references/testing.md returned the rule line that starts {WAIT_RULE[0]!r}"

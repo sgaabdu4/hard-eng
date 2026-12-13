@@ -150,7 +150,7 @@ def slash_comment_lines(
 
 
 def shell_code(
-    line: str, quote: str | None, sub: list[str | None] | None = None
+    line: str, quote: str | None, sub: list[str | None]
 ) -> tuple[str, set[int], str | None]:
     """The line before any comment, its quoted positions and the quote still open."""
     code, quoted, escaped, dollar = "", set(), False, False
@@ -162,7 +162,7 @@ def shell_code(
             escaped = False
         elif ch == "\\" and quote != "'":
             escaped = True
-        elif sub is not None and prev and ch == "(" and line[i : i + 2] != "((":
+        elif prev and ch == "(" and line[i : i + 2] != "((":
             sub.append(quote)
             quote = None
         elif sub and quote is None and ch in "()":

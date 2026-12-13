@@ -419,12 +419,26 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
             git_calls.append([str(part) for part in cmd])
         return real_run(cmd, *args, **kwargs)
 
+    monkeypatch.setattr(subprocess, "run", spy_run)
+    validate_rules(root, prose_base, full=True)
+    assert not any("show" in cmd for cmd in git_calls), git_calls
+
     import project_files
 
     def no_disk_install_read(_root: Path) -> list[str]:
         raise AssertionError("long_reference_hits must read install record from texts")
 
     monkeypatch.setattr(project_files, "installed_paths", no_disk_install_read)
-    monkeypatch.setattr(subprocess, "run", spy_run)
-    validate_rules(root, prose_base, full=True)
-    assert not any("show" in cmd for cmd in git_calls), git_calls
+    ref = ".agents/skills/s/references/référence.md"
+    assert (
+        rule_files.long_reference_hits(
+            {
+                ".agents/skills/s/SKILL.md": "# S\n",
+                ref: renamed.read_text(),
+            },
+            {ref},
+            {ref: [(3, renamed.read_text().splitlines()[2])]},
+            {ref: [(3, new_prose)]},
+        )
+        == []
+    )

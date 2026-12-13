@@ -83,14 +83,12 @@ def codex_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
 def claude_subagent_actions(
     found: list[dict[str, object]],
 ) -> tuple[tuple[Action, ...], ...]:
-    """Per-child actions recorded inside Claude subagent messages (`parent_tool_use_id` or sidechain transcripts)."""
+    """Per-child actions recorded inside Claude subagent messages (`parent_tool_use_id`)."""
     groups: dict[str, list[dict[str, object]]] = {}
     for event in found:
         parent = event.get("parent_tool_use_id")
         if isinstance(parent, str) and parent:
             groups.setdefault(parent, []).append(event)
-        elif event.get("isSidechain") is True:
-            groups.setdefault("__sidechain__", []).append(event)
     return tuple(
         parsed
         for events in groups.values()
