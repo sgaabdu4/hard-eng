@@ -40,7 +40,6 @@ REGEX_SPECIAL_CHARACTER = re.compile(r"([.\[\]()*+?{}|^$\\])")
 SHELL_SHEBANG = re.compile(rb"^#![^\n]*\b(?:bash|sh)(?:\s|$)")
 
 PACKAGE_MANAGERS = {"npm", "npx", "pnpm", "yarn", "yarnpkg", "bun", "bunx"}
-NPM_TEST = {("npm", "test"): "test", ("npm", "t"): "test", ("npm", "tst"): "test"}
 FLUTTER_PLATFORM_ROOTS = {"android", "ios", "web", "windows", "macos", "linux"}
 
 
@@ -248,16 +247,8 @@ def package_script_invocation(
             and arguments[1] not in PACKAGE_COMMANDS
             and not arguments[1].startswith("-")
             and arguments[1] in project_scripts(directory)
-        ) or (
-            (executable, *arguments[1:2]) in NPM_TEST
-            and "test" in project_scripts(directory)
         ):
-            arguments = [
-                arguments[0],
-                "run",
-                NPM_TEST.get((executable, arguments[1]), arguments[1]),
-                *arguments[2:],
-            ]
+            arguments = [arguments[0], "run", *arguments[1:]]
         if (
             executable not in {"npm", "pnpm", "yarn", "bun"}
             or len(arguments) <= 2
@@ -269,8 +260,7 @@ def package_script_invocation(
             raise ValueError("Recursive package test script")
         scripts_seen.add(identity)
         script = script_text(arguments, directory)
-        npm_separator = executable == "npm" and arguments[3:4] == ["--"]
-        arguments = shlex.split(script) + arguments[3 + npm_separator :]
+        arguments = shlex.split(script) + arguments[3:]
         if not arguments:
             raise ValueError("Configured package test script is empty")
     return arguments, directory
