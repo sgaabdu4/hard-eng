@@ -70,7 +70,7 @@ ROUND11_CASES: list[tuple[str, dict[str, str], bool, str]] = [
         "ok-npm-run-pkg-script-cypress-local-override",
         {
             "package.json": (
-                '{"scripts":{"browser:local":"cypress run --config baseUrl=http://localhost:3000"}}\n'
+                '{"scripts":{"browser:local":"cypress run --config baseUrl=http://localhost:${E2E_PORT:-3000}"}}\n'
             ),
             ".github/workflows/e2e.yml": (
                 "env:\n"
@@ -108,10 +108,7 @@ ROUND11_CASES: list[tuple[str, dict[str, str], bool, str]] = [
                 'export default { use: { baseURL: "https://qa.example.test" } };\n'
             ),
             ".github/workflows/py-browser.yml": (
-                "jobs:\n"
-                "  py-browser:\n"
-                "    steps:\n"
-                "      - run: make browser-tests\n"
+                "jobs:\n  py-browser:\n    steps:\n      - run: make browser-tests\n"
             ),
         },
         True,

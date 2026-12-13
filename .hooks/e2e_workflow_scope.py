@@ -24,15 +24,20 @@ E2E_JOB_RE = re.compile(
     re.IGNORECASE,
 )
 E2E_WF_PREFILTER = re.compile(
-    r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser)(?:[^a-z]|$)",
+    r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser|acceptance)(?:[^a-z]|$)",
     re.IGNORECASE,
 )
 BROWSER_TEST_STEM = re.compile(
-    r"(?:browser|ui|smoke)[-_]?(?:tests?|specs?)?|run[-_]smoke", re.IGNORECASE
+    r"(?:^|[-_.])(?:browser|ui|smoke)(?:[-_.]?(?:tests?|specs?))?(?:$|[-_.])|run[-_]smoke",
+    re.IGNORECASE,
 )
 PY_RUNNER_RE = re.compile(r"\b(?:pytest|unittest)\b", re.IGNORECASE)
-JS_PW_CMD_RE = re.compile(r"""(?:^|[\s/"'])playwright(?:\s|$)""", re.IGNORECASE)
-JS_CY_CMD_RE = re.compile(r"""(?:^|[\s/"'])cypress(?:\s|$)""", re.IGNORECASE)
+JS_PW_CMD_RE = re.compile(
+    r"""(?:^|[\s/"'])playwright(?:@[^\s/"']+)?(?:\s|$)""", re.IGNORECASE
+)
+JS_CY_CMD_RE = re.compile(
+    r"""(?:^|[\s/"'])cypress(?:@[^\s/"']+)?(?:\s|$)""", re.IGNORECASE
+)
 CONFIG_BASE_URL_VAL = re.compile(
     r"""['"]?(?:baseURL|baseUrl)['"]?\s*[:=]\s*([^;,}\n]+)""", re.IGNORECASE
 )
@@ -547,13 +552,12 @@ def _default_configs_for_cmds(
         if PY_RUNNER_RE.search(joined):
             return []
         ref_text = _referenced_script_text(cmds, texts)
-        if ref_text:
-            want_pw = bool(JS_PW_CMD_RE.search(ref_text))
-            want_cy = bool(JS_CY_CMD_RE.search(ref_text))
-            if not (want_pw or want_cy):
-                return []
-        else:
-            want_pw = want_cy = True
+        if not ref_text:
+            return []
+        want_pw = bool(JS_PW_CMD_RE.search(ref_text))
+        want_cy = bool(JS_CY_CMD_RE.search(ref_text))
+        if not (want_pw or want_cy):
+            return []
     dirs: list[str] = []
     for _, cmd_wd in cmds[1:] if len(cmds) > 1 else cmds:
         key = norm_wd_key(cmd_wd)
@@ -644,20 +648,27 @@ def _cmd_targets_verdict(
     all_segs = [
         seg for logical in shell_lines(cmd) for seg in split_shell_segments(logical)
     ]
-    has_test = any(segment_is_test_cmd(seg.tokens, wd, pkgs) for seg in all_segs)
+    non_local_test_segs = [
+        seg
+        for seg in all_segs
+        if not LOCAL_STACK_E2E.search(" ".join(seg.tokens))
+        and segment_is_test_cmd(seg.tokens, wd, pkgs)
+    ]
+    has_test = bool(non_local_test_segs)
+    saw_local_stack = any(
+        LOCAL_STACK_E2E.search(" ".join(seg.tokens)) for seg in all_segs
+    )
+    if saw_local_stack and not has_test:
+        return False, True, set()
     exported: dict[str, str] = {}
     saw_local = False
-    local_from_cli = False
+    all_cli_local = has_test
     local_env_keys: set[str] = set()
-    saw_non_local_stack = False
-    saw_local_stack = False
     for seg in all_segs:
         seg_text = " ".join(seg.tokens)
         if LOCAL_STACK_E2E.search(seg_text):
-            saw_local_stack = True
             continue
-        saw_non_local_stack = True
-        if has_test and not segment_is_test_cmd(seg.tokens, wd, pkgs):
+        if has_test and seg not in non_local_test_segs:
             is_exp, seg_env = _segment_target_env(seg.tokens)
             if is_exp:
                 exported.update(seg_env)
@@ -667,13 +678,12 @@ def _cmd_targets_verdict(
         )
         if verdict is True:
             return True, False, set()
+        if not from_cli:
+            all_cli_local = False
         if verdict is False:
             saw_local = True
-            local_from_cli = local_from_cli or from_cli
             local_env_keys |= env_keys
-    if saw_local_stack and not saw_non_local_stack:
-        return False, True, set()
-    return (False if saw_local else None), local_from_cli, local_env_keys
+    return (False if saw_local else None), (saw_local and all_cli_local), local_env_keys
 
 
 def _local_overrides_config(cfg_code: str, local_env_keys: set[str]) -> bool:
@@ -697,20 +707,22 @@ def _step_is_hosted(
     step_wd = step_working_dir(step, job_wd)
     step_env = {**base_env, **str_env(step.get("env"))}
     cmds = direct_pkg_cmds(run, step_wd, pkgs[0])
+    eval_cmds = cmds[1:] if len(cmds) > 1 else cmds
     saw_local = False
-    local_from_cli = False
+    all_cli_local = True
     local_env_keys: set[str] = set()
-    for cmd, cmd_wd in cmds:
+    for cmd, cmd_wd in eval_cmds:
         verdict, from_cli, env_keys = _cmd_targets_verdict(
             cmd, cmd_wd, step_env, deploy_env, pkgs
         )
         if verdict is True:
             return True
+        if not from_cli:
+            all_cli_local = False
         if verdict is False:
             saw_local = True
-            local_from_cli = local_from_cli or from_cli
             local_env_keys |= env_keys
-    if local_from_cli:
+    if saw_local and all_cli_local:
         return False
     for cfg_name in _step_configs(cmds, texts):
         cfg_code = strip_comments(cfg_name, texts[cfg_name])
