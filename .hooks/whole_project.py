@@ -30,7 +30,12 @@ from generated_marks import copy_findings, generated_sources
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
 from plans import _is_test as is_test_path
-from project_files import GIT_LISTING, NIGHTLY_CONFIGS, NIGHTLY_UNCONFIGURED
+from project_files import (
+    GIT_LISTING,
+    NIGHTLY_CONFIGS,
+    NIGHTLY_UNCONFIGURED,
+    is_plugin_mcp_path,
+)
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
 from ruff_settings import settings_switch_offs as ruff_switch_offs
 from rust_settings import CLIPPY_FILES, rust_file_hits
@@ -605,15 +610,6 @@ def whole_scan(changed: set[str] | None) -> bool:
     return changed is None or is_ci_env() or bool(os.environ.get("CI"))
 
 
-def is_plugin_mcp_path(name: str) -> bool:
-    return (
-        name[-16:] == "/mcp_config.json"
-        and name[:16] == ".agents/plugins/"
-        and len(name) > 32
-        and name.count("/") == 3
-    )
-
-
 def _mcp_drift_needed(
     texts: dict[str, str],
     changed: set[str] | None,
@@ -730,7 +726,7 @@ def whole_kinds(
     if _mcp_drift_needed(texts, changed, scan_all, has_plugins):
         from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
 
-        if drift_hits := mcp_drift_hits(root, texts):
+        if drift_hits := mcp_drift_hits(texts):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")

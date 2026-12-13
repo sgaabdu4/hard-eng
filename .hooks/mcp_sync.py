@@ -3,7 +3,7 @@
 import json
 import tomllib
 from pathlib import Path, PurePosixPath
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import ParseResult, parse_qsl, urlencode, urlparse, urlunparse
 
 from agy_plugins import (
     AGY_AUTH_PROVIDER,
@@ -14,7 +14,6 @@ from agy_plugins import (
     is_disabled_entry,
     nonempty_str,
     peer_transport_target,
-    plugin_bundle_names,
     read_agy_server_maps,
     string_dict,
     string_list,
@@ -23,7 +22,7 @@ from agy_plugins import (
     valid_agy_oauth,
 )
 from gate_config import JsonObject, JsonValue, json_file
-from whole_project import is_plugin_mcp_path
+from project_files import is_plugin_mcp_path
 
 MCP_DRIFT_HEADER = (
     "Cross-provider MCP drift: Keep `.mcp.json`, `.codex/config.toml`, "
@@ -47,6 +46,7 @@ SECRET_FLAG_WORDS = frozenset(
     {"token", "key", "apikey", "secret", "password", "passwd", "pwd", "auth"}
 )
 HEADER_FLAGS = frozenset({"-h", "--header", "--headers"})
+REDACT_HEADERS = SECRET_HEADERS | {"proxy-authorization"}
 SECRET_VALUE_PREFIXES = ("bearer ", "basic ", "token ")
 McpOccurrence = tuple[str, str, str, JsonObject]
 
@@ -399,22 +399,27 @@ def mirror_peer_mcp_configs(
 
 
 def _normalized_cwd(raw_cwd: JsonValue) -> str:
-    text = nonempty_str(raw_cwd)
-    if text is None:
-        return "."
-    return PurePosixPath(text).as_posix()
+    return PurePosixPath(text).as_posix() if (text := nonempty_str(raw_cwd)) else "."
 
 
-def _scrub_url(url: str) -> str:
-    from secret_text import URL_CREDENTIAL_PARAM_KEYS, is_secret_value, key_words
-
-    parsed = urlparse(url)
+def _url_netloc(parsed: ParseResult, drop_default: bool = False) -> str:
     host = (parsed.hostname or "").lower()
     try:
         port = parsed.port
     except ValueError:
         port = None
-    netloc = f"{host}:{port}" if port is not None else host
+    if drop_default and (
+        (parsed.scheme.lower() == "https" and port == 443)
+        or (parsed.scheme.lower() == "http" and port == 80)
+    ):
+        port = None
+    return f"{host}:{port}" if port is not None else host
+
+
+def _scrub_url(parsed: ParseResult) -> str:
+    from secret_text import URL_CREDENTIAL_PARAM_KEYS, is_secret_value, key_words
+
+    netloc = _url_netloc(parsed)
     query_items = parse_qsl(parsed.query, keep_blank_values=True)
     scrubbed_query = urlencode(
         [
@@ -436,23 +441,18 @@ def _is_secret_flag(arg: str) -> bool:
     from secret_text import key_words
 
     cleaned = arg.lstrip("-")
-    if not cleaned:
-        return False
-    return bool(set(key_words(cleaned)) & SECRET_FLAG_WORDS)
+    return bool(cleaned and (set(key_words(cleaned)) & SECRET_FLAG_WORDS))
 
 
 def _scrub_header_value(arg: str) -> str | None:
     from secret_text import is_secret_value
 
-    if ":" not in arg:
+    hdr, sep, val = arg.partition(":")
+    if not sep or val.startswith("//"):
         return None
-    hdr, _, val = arg.partition(":")
-    if val.startswith("//"):
-        return None
-    hdr_clean = hdr.strip().lower()
-    val_clean = val.strip()
+    hdr_clean, val_clean = hdr.strip().lower(), val.strip()
     if (
-        hdr_clean in SECRET_HEADERS
+        hdr_clean in REDACT_HEADERS
         or val_clean.lower().startswith(SECRET_VALUE_PREFIXES)
         or is_secret_value(val_clean, (hdr_clean,))
     ):
@@ -461,10 +461,8 @@ def _scrub_header_value(arg: str) -> str | None:
 
 
 def _redact_header_arg(val: str) -> str:
-    if ":" in val and not val.partition(":")[2].startswith("//"):
-        hdr, _, _ = val.partition(":")
-        return f"{hdr}: <redacted>"
-    return "<redacted>"
+    hdr, sep, rest = val.partition(":")
+    return f"{hdr}: <redacted>" if sep and not rest.startswith("//") else "<redacted>"
 
 
 def _scrub_arg(arg: str, prev_secret_flag: bool, prev_header_flag: bool) -> str:
@@ -484,15 +482,12 @@ def _scrub_arg(arg: str, prev_secret_flag: bool, prev_header_flag: bool) -> str:
             return f"{key}=<redacted>"
     if (scrubbed := _scrub_header_value(arg)) is not None:
         return scrubbed
-    if is_secret_value(arg):
-        return "<redacted>"
-    return arg
+    return "<redacted>" if is_secret_value(arg) else arg
 
 
 def _scrub_stdio_display(command: str, args: tuple[str, ...], cwd: str) -> str:
     shown: list[str] = [command]
-    expect_secret = False
-    expect_header = False
+    expect_secret = expect_header = False
     for arg in args:
         shown.append(_scrub_arg(arg, expect_secret, expect_header))
         is_flag = "=" not in arg and arg.startswith("-")
@@ -508,11 +503,10 @@ def canonical_target(entry: JsonObject) -> tuple[tuple[object, ...], str] | None
     if bool(command) == bool(url):
         return None
     if command:
-        raw_args = entry.get("args")
+        raw_args = string_list(entry.get("args"))
         args = (
             tuple(item for item in raw_args if isinstance(item, str))
-            if isinstance(raw_args, list)
-            and all(isinstance(item, str) for item in raw_args)
+            if raw_args
             else ()
         )
         cwd = _normalized_cwd(entry.get("cwd"))
@@ -520,21 +514,13 @@ def canonical_target(entry: JsonObject) -> tuple[tuple[object, ...], str] | None
     assert url is not None
     parsed = urlparse(url)
     scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower()
-    try:
-        port = parsed.port
-    except ValueError:
-        port = None
-    if (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
-        port = None
-    netloc = f"{host}:{port}" if port is not None else host
+    netloc = _url_netloc(parsed, drop_default=True)
     path = "" if parsed.path in ("", "/") else parsed.path
     transport = (
         entry.get("type") if entry.get("type") in {"sse", "websocket"} else "http"
     )
     query = tuple(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
-    key = (transport, scheme, netloc, path, query)
-    return key, _scrub_url(url)
+    return (transport, scheme, netloc, path, query), _scrub_url(parsed)
 
 
 def _read_toml_key(text: str, pos: int, limit: int) -> tuple[str, int] | None:
@@ -556,6 +542,27 @@ def _read_toml_key(text: str, pos: int, limit: int) -> tuple[str, int] | None:
     return (text[pos:end], end) if end > pos else None
 
 
+def _skip_hws(text: str, pos: int, chars: str = " \t") -> int:
+    limit = len(text)
+    while pos < limit and text[pos] in chars:
+        pos += 1
+    return pos
+
+
+def _skip_toml_ws(text: str, pos: int, limit: int, commas: bool = False) -> int:
+    chars = " \t\r\n," if commas else " \t\r\n"
+    while pos < limit:
+        ch = text[pos]
+        if ch in chars:
+            pos += 1
+        elif ch == "#":
+            nl = text.find("\n", pos, limit)
+            pos = limit if nl < 0 else nl + 1
+        else:
+            break
+    return pos
+
+
 def _skip_inline_value(text: str, pos: int, limit: int) -> int:
     depth = 0
     while pos < limit:
@@ -563,14 +570,16 @@ def _skip_inline_value(text: str, pos: int, limit: int) -> int:
         if ch in {'"', "'"}:
             pos = skip_toml_string(text, pos)
             continue
+        if depth == 0 and ch in ",#}]":
+            return pos
+        if ch == "#":
+            nl = text.find("\n", pos, limit)
+            pos = limit if nl < 0 else nl + 1
+            continue
         if ch in "{[":
             depth += 1
         elif ch in "}]":
-            if depth == 0:
-                return pos
             depth -= 1
-        elif ch == "," and depth == 0:
-            return pos
         pos += 1
     return pos
 
@@ -587,23 +596,22 @@ def _inline_toml_server_block(
         return None
     pos = open_brace + 1
     while pos < span_end:
-        while pos < span_end and text[pos] in " \t\r\n,":
-            pos += 1
+        pos = _skip_toml_ws(text, pos, span_end, commas=True)
         parsed = _read_toml_key(text, pos, span_end)
         if parsed is None:
             break
         key, eq_pos = parsed
-        while eq_pos < span_end and text[eq_pos] in " \t":
-            eq_pos += 1
+        eq_pos = _skip_toml_ws(text, eq_pos, span_end)
         if eq_pos >= span_end or text[eq_pos] != "=":
             break
-        val_start = eq_pos + 1
-        while val_start < span_end and text[val_start] in " \t":
-            val_start += 1
+        val_start = _skip_toml_ws(text, eq_pos + 1, span_end)
         val_end = _skip_inline_value(text, val_start, span_end)
         if key == server:
+            trimmed = val_end
+            while trimmed > pos and text[trimmed - 1] in " \t\r\n":
+                trimmed -= 1
             start_line = text.count("\n", 0, pos) + 1
-            end_line = text.count("\n", 0, max(pos, val_end - 1)) + 1
+            end_line = text.count("\n", 0, max(pos, trimmed - 1)) + 1
             return start_line, [
                 (ln, lines[ln - 1]) for ln in range(start_line, end_line + 1)
             ]
@@ -709,10 +717,7 @@ def _json_server_block(
 def _delimiter_line_delta(
     segment: str, is_toml: bool, open_chars: str, close_chars: str
 ) -> tuple[int, bool]:
-    delta = 0
-    seen = False
-    pos = 0
-    length = len(segment)
+    delta, seen, pos, length = 0, False, 0, len(segment)
     while pos < length:
         ch = segment[pos]
         if ch in {'"', "'"}:
@@ -732,8 +737,7 @@ def _delimiter_line_delta(
 def _bracket_span(
     block: list[tuple[int, str]], start_idx: int, col: int, is_toml: bool
 ) -> list[int]:
-    depth = 0
-    seen = False
+    depth, seen = 0, False
     span: list[int] = []
     for idx in range(start_idx, len(block)):
         line_no, raw = block[idx]
@@ -747,44 +751,68 @@ def _bracket_span(
     return span
 
 
-def _toml_field_sep(raw: str, stripped: str, key: str, server: str) -> int:
-    key_forms = (key, f'"{key}"', f"'{key}'")
-    srv_forms = (server, toml_string(server), f"'{server}'")
-    tail = stripped
-    for sf in srv_forms:
-        if tail.startswith(sf):
-            after = tail[len(sf) :].lstrip()
-            if after.startswith("."):
-                tail = after[1:].lstrip()
-            break
-    for kf in key_forms:
-        if tail.startswith(kf):
-            rest = tail[len(kf) :]
-            if rest.lstrip().startswith("="):
-                return raw.find("=", len(raw) - len(rest))
+def _starts_inline_server(raw: str, server: str) -> bool:
+    parsed = _read_toml_key(raw, _skip_hws(raw, 0), len(raw))
+    if parsed is None or parsed[0] != server:
+        return False
+    eq = _skip_hws(raw, parsed[1])
+    return raw[eq : eq + 1] == "=" and raw[_skip_hws(raw, eq + 1) :][:1] == "{"
+
+
+def _toml_field_sep(raw: str, key: str, server: str) -> int:
+    pos, limit = 0, len(raw)
+    while (pos := _skip_hws(raw, pos, " \t,")) < limit:
+        parsed = _read_toml_key(raw, pos, limit)
+        if parsed is None:
             return -1
+        found_key, after = parsed
+        after = _skip_hws(raw, after)
+        sep = raw[after : after + 1]
+        if sep == "." and found_key == server:
+            pos = after + 1
+            continue
+        if sep != "=":
+            return -1
+        val = _skip_hws(raw, after + 1)
+        if found_key == server and raw[val : val + 1] == "{":
+            pos = val + 1
+            continue
+        if found_key == key:
+            return after
+        pos = _skip_inline_value(raw, val, limit)
     return -1
+
+
+def _json_field_sep(raw: str, key: str) -> int:
+    token = f'"{key}"'
+    if (at := raw.find(token)) < 0:
+        return -1
+    after = _skip_hws(raw, at + len(token))
+    return after if raw[after : after + 1] == ":" else -1
 
 
 def _field_span(
     block: list[tuple[int, str]], is_toml: bool, key: str, server: str
 ) -> list[int]:
+    brace_depth = table_depth = 0
     for idx, (line_no, raw) in enumerate(block):
-        stripped = raw.lstrip()
         if is_toml:
-            sep_col = _toml_field_sep(raw, stripped, key, server)
+            sep_col = (
+                _toml_field_sep(raw, key, server) if brace_depth == table_depth else -1
+            )
+            delta, _ = _delimiter_line_delta(raw, True, "{", "}")
+            brace_depth = max(0, brace_depth + delta)
+            if idx == 0 and brace_depth >= 1 and _starts_inline_server(raw, server):
+                table_depth = 1
         else:
-            token = f'"{key}"'
-            sep_col = -1
-            if (at := raw.find(token)) >= 0:
-                rest = raw[at + len(token) :].lstrip()
-                if rest.startswith(":"):
-                    sep_col = raw.find(":", at + len(token))
+            sep_col = _json_field_sep(raw, key)
         if sep_col < 0:
             continue
-        if key == "args":
-            return _bracket_span(block, idx, sep_col + 1, is_toml)
-        return [line_no]
+        return (
+            _bracket_span(block, idx, sep_col + 1, is_toml)
+            if key == "args"
+            else [line_no]
+        )
     return []
 
 
@@ -807,10 +835,6 @@ def _target_lines(name: str, text: str, server: str, entry: JsonObject) -> list[
             return sorted({ln for ln, _ in block}) if block else [header]
         found.extend(span)
     return sorted(set(found)) if found else [header]
-
-
-def _server_line(name: str, text: str, server: str, entry: JsonObject) -> int:
-    return _target_lines(name, text, server, entry)[0]
 
 
 def _parsed_mcp_sources(
@@ -873,9 +897,9 @@ def _collect_mcp_occurrences(
 
 
 def _mutually_comparable(p1: str, e1: JsonObject, p2: str, e2: JsonObject) -> bool:
-    if p1 == p2:
-        return True
-    return _compatible_for_provider(p1, p2, e1) and _compatible_for_provider(p2, p1, e2)
+    return p1 == p2 or (
+        _compatible_for_provider(p1, p2, e1) and _compatible_for_provider(p2, p1, e2)
+    )
 
 
 def _format_mismatch_members(
@@ -915,16 +939,11 @@ def _target_mismatch_hits(occurrences: dict[str, list[McpOccurrence]]) -> list[s
 
 
 def _eligible_missing_sources(
-    items: list[McpOccurrence],
-    providers_with: set[str],
-    target_provider: str,
-    has_matching_bundle: bool,
+    items: list[McpOccurrence], providers_with: set[str], target_provider: str
 ) -> list[tuple[str, str, JsonObject]]:
     source_items = (
         [item for item in items if item[1] == "claude"]
-        if target_provider == "agy"
-        and not has_matching_bundle
-        and "claude" in providers_with
+        if target_provider == "agy" and "claude" in providers_with
         else items
     )
     return [
@@ -935,9 +954,7 @@ def _eligible_missing_sources(
 
 
 def _missing_provider_hits(
-    occurrences: dict[str, list[McpOccurrence]],
-    present_providers: set[str],
-    bundle_names: set[str],
+    occurrences: dict[str, list[McpOccurrence]], present_providers: set[str]
 ) -> list[str]:
     hits: list[str] = []
     for server in sorted(occurrences):
@@ -949,24 +966,19 @@ def _missing_provider_hits(
                 or target_provider in providers_with
             ):
                 continue
-            eligible = _eligible_missing_sources(
-                items,
-                providers_with,
-                target_provider,
-                server.lower() in bundle_names,
-            )
+            eligible = _eligible_missing_sources(items, providers_with, target_provider)
             if not eligible:
                 continue
             target_file = PROVIDER_FILES[target_provider]
             if len(eligible) == 1:
                 fname, content, entry = eligible[0]
-                lno = _server_line(fname, content, server, entry)
+                lno = _target_lines(fname, content, server, entry)[0]
                 hits.append(
                     f"{fname}:{lno} server `{server}` is missing from {target_file}"
                 )
             else:
                 sources = ", ".join(
-                    f"{fname}:{_server_line(fname, content, server, entry)}"
+                    f"{fname}:{_target_lines(fname, content, server, entry)[0]}"
                     for fname, content, entry in eligible
                 )
                 hits.append(
@@ -975,7 +987,7 @@ def _missing_provider_hits(
     return hits
 
 
-def mcp_drift_hits(root: Path, texts: dict[str, str]) -> list[str]:
+def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
     """Detect target/version mismatches and missing compatible MCP entries across present providers."""
     sources, present_providers = _parsed_mcp_sources(texts)
     if len(sources) < 2:
@@ -983,9 +995,5 @@ def mcp_drift_hits(root: Path, texts: dict[str, str]) -> list[str]:
     occurrences = _collect_mcp_occurrences(sources)
     hits = _target_mismatch_hits(occurrences)
     if len(present_providers) >= 2:
-        hits.extend(
-            _missing_provider_hits(
-                occurrences, present_providers, plugin_bundle_names(root, texts)
-            )
-        )
+        hits.extend(_missing_provider_hits(occurrences, present_providers))
     return hits
