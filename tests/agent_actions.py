@@ -2,12 +2,14 @@
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 REFERENCE_FILE = re.compile(r"skills/[\w-]+/[\w./-]+\.md$")
 SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
+LINE_PREFIX = re.compile(r"^(?:[^\s:]+:\d+:|\d+\s*(?:\t|→|:))")
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
@@ -161,28 +163,84 @@ def read_reference(actions: list[Action], name: str, root: Path) -> bool:
     return sum(line in seen for line in set(reference_lines(root, name))) >= 3
 
 
-def read_file(seen: str, path: Path) -> bool:
-    """Whether the pooled tool results hold three long lines of the file, or every long line of a shorter one, so a line a tool cut does not count."""
-    lines = {
+def returned_lines(seen: str) -> set[str]:
+    lines: set[str] = set()
+    for raw in seen.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        lines.add(stripped)
+        if (unprefixed := LINE_PREFIX.sub("", stripped).strip()) != stripped:
+            lines.add(unprefixed)
+    return lines
+
+
+def file_lines(path: Path) -> frozenset[str]:
+    return frozenset(
         line for raw in path.read_text().splitlines() if len(line := raw.strip()) >= 40
-    }
-    return bool(lines) and sum(line in seen for line in lines) >= min(3, len(lines))
+    )
+
+
+def read_file(seen_lines: set[str], lines: set[str] | frozenset[str]) -> bool:
+    """Whether the pooled tool results hold three whole long lines of the file, or every long line of a shorter one, so a line a tool cut does not count."""
+    return bool(lines) and sum(line in seen_lines for line in lines) >= min(
+        3, len(lines)
+    )
+
+
+def matched_group(
+    paths: list[Path],
+    unique: set[str],
+    action_lines: list[tuple[str, set[str]]],
+) -> list[Path]:
+    if len(paths) == 1:
+        return paths
+    named = [
+        path
+        for path in paths
+        if any(
+            path.name in detail and (unique & returned)
+            for detail, returned in action_lines
+        )
+    ]
+    return named or paths
 
 
 def rule_files_read(actions: list[Action], root: Path) -> list[str]:
     """The installed skill files under root that the run loaded with Claude's Skill tool, which keeps no result, or that its successful reads and commands returned."""
-    seen = returned_text(actions)
+    ok_actions = [
+        action
+        for action in actions
+        if action.ok and action.kind in {"command", "reference", "skill"}
+    ]
+    action_lines = [
+        (action.detail, returned_lines(action.result)) for action in ok_actions
+    ]
+    seen_lines: set[str] = set().union(*(returned for _, returned in action_lines))
     loaded = {
         action.detail
-        for action in actions
-        if action.ok and action.kind == "skill" and not action.result
+        for action in ok_actions
+        if action.kind == "skill" and not action.result
     }
-    return sorted(
+    files = {path: file_lines(path) for path in root.glob(".agents/skills/*/**/*.md")}
+    content_counts = Counter(line for lines in set(files.values()) for line in lines)
+    groups: dict[frozenset[str], list[Path]] = {}
+    for path, lines in files.items():
+        groups.setdefault(lines, []).append(path)
+    found: set[str] = {
         path.relative_to(root).as_posix()
-        for path in root.glob(".agents/skills/*/**/*.md")
-        if (path.name == "SKILL.md" and path.parent.name in loaded)
-        or read_file(seen, path)
-    )
+        for path in files
+        if path.name == "SKILL.md" and path.parent.name in loaded
+    }
+    for lines, paths in groups.items():
+        unique = {line for line in lines if content_counts[line] == 1}
+        if not read_file(seen_lines, unique):
+            continue
+        found.update(
+            path.relative_to(root).as_posix()
+            for path in matched_group(paths, unique, action_lines)
+        )
+    return sorted(found)
 
 
 def missing_rules(
