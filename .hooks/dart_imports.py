@@ -609,19 +609,22 @@ def _resolve_owner(
 ) -> tuple[tuple[str, ...], _Owner | None]:
     base_dirs = _lib_base_dirs(file_path)
     multi_lib = PurePosixPath(file_path).parts[:-1].count("lib") > 1
-    has_rel = has_pkg = escapes = False
+    has_rel_in = has_pkg = escapes = False
     for uri in _active_uris(raw_removed, raw_added):
         parts = _uri_parts(uri)
         if parts is None:
             continue
         if parts[0] is None:
-            has_rel = True
-            if multi_lib and _resolve_relative_in_lib(uri, base_dirs) is None:
+            if _resolve_relative_in_lib(uri, base_dirs) is not None:
+                has_rel_in = True
+            elif multi_lib:
                 escapes = True
         else:
             has_pkg = True
     owner = (
-        _owning_package(file_path, source) if has_rel and (has_pkg or escapes) else None
+        _owning_package(file_path, source)
+        if (has_rel_in and has_pkg) or escapes
+        else None
     )
     return (owner[1] if owner is not None else base_dirs), owner
 
