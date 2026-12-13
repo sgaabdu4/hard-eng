@@ -62,6 +62,29 @@ def test_a_hotfix_over_the_size_cap_fails(repository: Path) -> None:
         hotfix_problem(repository, base)
 
 
+def stack_a_feature(root: Path) -> None:
+    write(root, "features/stacked/PLAN.md", follow_up("Ready"))
+    write(root, "src/b.py", "".join(f"y = {n}\n" for n in range(200)))
+    commit(root, "a feature stacked on the hotfix")
+
+
+def test_a_feature_stacked_on_a_hotfix_does_not_count_against_it(
+    repository: Path,
+) -> None:
+    base = hotfix_branch(repository, lines=50)
+    stack_a_feature(repository)
+    hotfix_problem(repository, base)
+
+
+def test_a_hotfix_over_the_cap_still_fails_under_a_stacked_feature(
+    repository: Path,
+) -> None:
+    base = hotfix_branch(repository, lines=260)
+    stack_a_feature(repository)
+    with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)
+
+
 def test_a_plan_first_commit_with_long_plans_and_no_code_passes(
     repository: Path,
 ) -> None:
