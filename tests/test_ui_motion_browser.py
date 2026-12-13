@@ -290,7 +290,8 @@ OVERLAYS = (
     "<div role=menu class=menu style=top:540px>Wrapped menu<div style=clip-path:inset(100%)><div class=sub>Wrapped submenu</div></div></div>"
     "<div role=menu class=menu style=top:580px>Folded menu<div style=max-height:0;overflow:hidden><div class=sub>Folded submenu</div></div></div>"
     "<div role=menu class=menu style='top:620px;height:40px;overflow:auto'>Scrolled menu<div style=height:200px></div><div class=sub>Far submenu</div></div>"
-    "<div style='position:relative;height:0;overflow:hidden'><div role=menu class=menu style=top:0>Hidden menu</div></div>"
+    "<div role=menu class=menu style='top:680px;width:120px;height:40px;overflow:auto'>Flyout menu<div class=sub style='position:absolute;left:100%;top:0'>Flyout submenu</div></div>"
+    "<div style='position:relative;height:0;overflow:hidden;border:1px solid #888'><div role=menu class=menu style=top:0>Hidden menu</div></div>"
     "<div class=fade-wrap><div role=dialog class=menu style=top:40px>Fading wrapped dialog</div></div>"
     "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
     "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
@@ -314,6 +315,7 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
         "Banner popover",
         "Clipped menu",
+        "Flyout menu",
         "Folded menu",
         "Placed menu",
         "Plain menu",
