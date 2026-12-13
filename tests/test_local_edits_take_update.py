@@ -107,6 +107,19 @@ def patched_python_env(tmp_path: Path, revision: str) -> dict[str, str]:
     return env
 
 
+def run_update_cli(
+    target: Path, tmp_path: Path, revision: str, *extra: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(target / ".hooks/hard-eng.py"), "update", *extra],
+        cwd=target,
+        env=patched_python_env(tmp_path, revision),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 def test_default_update_still_refuses_merged_skill_conflict_and_names_take_update(
     release: tuple[Path, Path, str],
     tmp_path: Path,
@@ -145,14 +158,7 @@ def test_default_update_still_refuses_merged_skill_conflict_and_names_take_updat
     assert SETUP_TAKE_CMD in str(manual.value)
     assert CLI_TAKE_CMD in str(manual.value)
 
-    cli = subprocess.run(
-        [sys.executable, str(target / ".hooks/hard-eng.py"), "update"],
-        cwd=target,
-        env=patched_python_env(tmp_path, revision),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    cli = run_update_cli(target, tmp_path, revision)
     assert cli.returncode == 1
     assert SETUP_TAKE_CMD in cli.stdout
     assert CLI_TAKE_CMD in cli.stdout
@@ -177,19 +183,7 @@ def test_take_update_resolves_overlapping_hunks_preserves_other_local_edits_and_
     assert (target / update_runner.FAILURE_FILE).is_file()
     assert not update_runner.update_branch_tip(target)
 
-    cli = subprocess.run(
-        [
-            sys.executable,
-            str(target / ".hooks/hard-eng.py"),
-            "update",
-            "--take-update",
-        ],
-        cwd=target,
-        env=patched_python_env(tmp_path, revision),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    cli = run_update_cli(target, tmp_path, revision, "--take-update")
     assert cli.returncode == 0, cli.stdout + cli.stderr
     assert (
         f"Hard Eng update {revision} ready on {update_runner.UPDATE_BRANCH}"
@@ -368,19 +362,7 @@ def test_take_update_branch_passes_release_installed_and_setup_installed_in_ci(
     select_release(source, monkeypatch)
     revision = git(source, "rev-parse", "HEAD")
     monkeypatch.setattr(update_runner.signal, "signal", Mock())
-    cli = subprocess.run(
-        [
-            sys.executable,
-            str(target / ".hooks/hard-eng.py"),
-            "update",
-            "--take-update",
-        ],
-        cwd=target,
-        env=patched_python_env(tmp_path, revision),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    cli = run_update_cli(target, tmp_path, revision, "--take-update")
     assert cli.returncode == 0, cli.stdout + cli.stderr
     result_text = (target / update_runner.RESULT_FILE).read_text()
     assert "When a step failed, stop." in result_text
