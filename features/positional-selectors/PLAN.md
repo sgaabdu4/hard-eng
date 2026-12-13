@@ -1,6 +1,6 @@
 # Refuse positional selectors in UI and E2E tests (#924)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -37,13 +37,13 @@ Decision: Gate positional-selector checks on `ui_test(kind, name, text)` (plus `
 
 ## Acceptance + steps
 
-- [ ] Logic: `:nth-child` and `:nth-of-type` in UI/E2E test selector strings fail while CSS `<style>` rule blocks and non-UI tests pass → `tests/test_positional_selectors.py::test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests`
-- [ ] Logic: Indexed XPath fails while URLs and unindexed XPath pass → `tests/test_positional_selectors.py::test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass`
-- [ ] Logic: Hashed CSS-module selectors fail while BEM class names and dotted property chains pass → `tests/test_positional_selectors.py::test_hashed_css_module_selectors_fail_and_bem_classes_pass`
-- [ ] Logic: Coordinate clicks (`mouse.click(x, y)` and Flutter `tapAt(Offset(...))`) fail while comments, strings, and semantic finders pass → `tests/test_positional_selectors.py::test_coordinate_clicks_fail_and_semantic_locators_pass`
-- [ ] Logic: Error wording names the line, kind, and stable replacements and integrates through `whole_blocks` with debt filtering → `tests/test_positional_selectors.py::test_whole_blocks_formats_positional_selector_findings_and_respects_debt`
-- [ ] Logic: Real-project verification across three installed projects confirms real hits and zero false positives → N/A — measured on three local installed repositories without naming private projects
-- [ ] Logic: No added hook work → N/A — measured with `hook_work.py --base origin/develop` on an installed project (`counts head <= base: yes`)
+- [x] Logic: `:nth-child` and `:nth-of-type` in UI/E2E test selector strings fail while CSS `<style>` rule blocks and non-UI tests pass → `tests/test_positional_selectors.py::test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests`
+- [x] Logic: Indexed XPath fails while URLs and unindexed XPath pass → `tests/test_positional_selectors.py::test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass`
+- [x] Logic: Hashed CSS-module selectors fail while BEM class names and dotted property chains pass → `tests/test_positional_selectors.py::test_hashed_css_module_selectors_fail_and_bem_classes_pass`
+- [x] Logic: Coordinate clicks (`mouse.click(x, y)` and Flutter `tapAt(Offset(...))`) fail while comments, strings, and semantic finders pass → `tests/test_positional_selectors.py::test_coordinate_clicks_fail_and_semantic_locators_pass`
+- [x] Logic: Error wording names the line, kind, and stable replacements and integrates through `whole_blocks` with debt filtering → `tests/test_positional_selectors.py::test_whole_blocks_formats_positional_selector_findings_and_respects_debt`
+- [x] Logic: Real-project verification across three installed projects confirms real hits and zero false positives → N/A — measured on three local installed repositories without naming private projects
+- [x] Logic: No added hook work → N/A — measured with `hook_work.py --base origin/develop` on an installed project (`counts head <= base: yes`)
 
 ## Baseline + execution
 
@@ -61,12 +61,12 @@ N/A — no visual or screen changes; static test-file check only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: All 5 tests in `tests/test_positional_selectors.py` failed red at `eb3a23503` before the fix and 46/46 tests pass across `tests/test_positional_selectors.py`, `tests/test_real_clock.py`, and `tests/test_real_clock_messages.py` after the fix. Proved across Hard Eng (834 files: 0 hits) and three real installed projects spanning Python/JS/TS and Flutter/Dart (194 files: 0 hits; 739 files: 5 real hits — 2 `nth-child`, 3 indexed XPath, 0 false positives across 325 BEM class names; 1,025 Flutter/Dart files: 0 hits). `real_clock.py` is lazily imported only in `whole_project.py` (never in Stop, pre-push, session, or guard hooks), confirmed by `hook_work.py --base origin/develop` on an installed project (`counts head <= base: yes`).
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
-Retro: Pending
+Retro: (1) Real-project calibration before implementation caught BEM `.block__element` classes (325 hits on one installed project) and inline `<style>` fixtures, preventing false positives on the first pass. (2) No escaped bug — new check extending `#924`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
