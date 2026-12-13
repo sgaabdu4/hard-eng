@@ -164,6 +164,7 @@ def test_a_stop_that_passes_reads_no_branch_history(
         ("waits on https://github.com/owner/repo/pull/7", True),
         ("waits on `https://github.com/owner/repo/issues/123`", True),
         ("update https://github.com/o/r/blob/main/fixtures/issues/123.json", False),
+        ("update https://github.com/o/r/tree/main/fixtures/issues/123", False),
         ("update https://docs.gitlab.com/user/project/issues/", False),
         ("use the colour #fff", False),
         (

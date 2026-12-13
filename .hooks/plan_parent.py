@@ -348,15 +348,19 @@ def waits_outside(text: str) -> bool:
 
 
 def names_outside(line: str) -> bool:
-    kinds = ("/issues/", "/pull/", "/merge_requests/")
     links = line.translate(str.maketrans("()<>`", "     ")).split()
     return any(part[:1].isdigit() for part in line.split("#")[1:]) or any(
-        part.partition("#")[0].partition("?")[0].rstrip("/.,;:").isdigit()
-        for link in links
-        if link.startswith("https://")
-        for kind in kinds
-        for part in link.split(kind)[1:]
+        names_issue(link) for link in links if link.startswith("https://")
     )
+
+
+def names_issue(link: str) -> bool:
+    """A GitHub `host/owner/repo/issues|pull/N` link, or a GitLab `.../-/issues|merge_requests/N` one."""
+    parts = link.partition("#")[0].partition("?")[0].rstrip("/.,;:").split("/")
+    if len(parts) < 7 or not parts[-1].isdigit():
+        return False
+    github = len(parts) == 7 and parts[-2] in {"issues", "pull"}
+    return github or (parts[-3] == "-" and parts[-2] in {"issues", "merge_requests"})
 
 
 def judged_scope(root: Path, base: str) -> set[str]:
