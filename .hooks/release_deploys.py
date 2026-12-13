@@ -66,12 +66,13 @@ def outline(text: str) -> Node:
 
 def content_lines(text: str) -> list[tuple[int, str]]:
     """The indent and text of each line that holds more than a comment."""
-    lines = [raw.split(" #")[0].rstrip() for raw in text.split("\n")]
-    return [
-        (len(line) - len(line.lstrip()), line.lstrip())
-        for line in lines
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
+    found: list[tuple[int, str]] = []
+    for raw in text.split("\n"):
+        line = raw.split(" #")[0].rstrip()
+        stripped = line.lstrip()
+        if stripped and not stripped.startswith("#"):
+            found.append((len(line) - len(stripped), stripped))
+    return found
 
 
 def add_key(
@@ -252,7 +253,11 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
 
 def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
     """The findings, and the first production job, of one workflow."""
-    reached = pushed_branches(child(doc, "on"), release)
+    triggers = child(doc, "on")
+    reached = pushed_branches(triggers, release)
+    events = {"pull_request", "pull_request_target"} & set(
+        listed(triggers) or keys(triggers)
+    )
     hits: list[str] = []
     jobs = child(doc, "jobs")
     deploying = [
@@ -269,30 +274,33 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
                 inline(child(child(jobs, n), "if")) for n in listed(child(job, "needs"))
             ]
             results += [judged(gate, release) for gate in gates[1:]]
-        reach = [w for w in reached if w != "a pull request" or not push_only(gates)]
+        reach = [
+            w for w in reached if w != "a pull request" or not push_only(gates, events)
+        ]
         ways = all_of(results)
         ways = reach if ways is None else within(ways, reach)
         hits += findings(name, job_id, [w for w in ways if w not in skips], release)
     return hits, next(iter(deploying), "")
 
 
-def push_only(conditions: list[str]) -> bool:
-    """A condition whose every `||` arm tests for an event other than a pull request, so a pull request never reaches the job."""
+def push_only(conditions: list[str], events: set[str]) -> bool:
+    """A condition whose every `||` arm tests for an event other than each pull request event of the workflow, so a pull request never reaches the job."""
     texts = [" ".join(c.replace('"', "'").split()) for c in conditions]
-    return any(all(not_pull_request(arm) for arm in text.split("||")) for text in texts)
+    return any(
+        all(not_pull_request(arm, events) for arm in text.split("||")) for text in texts
+    )
 
 
-def not_pull_request(arm: str) -> bool:
-    if negates_event(arm.replace(" ", "")):
-        return False
-    if "event_name != 'pull_request'" in arm:
+def not_pull_request(arm: str, events: set[str]) -> bool:
+    arm = outside_negations(arm)
+    if events and all(f"event_name != '{e}'" in arm for e in events):
         return True
     _, found, event = arm.partition("event_name == '")
     return bool(found) and not event.startswith("pull_request")
 
 
-def negates_event(text: str) -> bool:
-    """Whether a `!( ... )` group holds an event test, which then no longer rules a pull request out."""
+def outside_negations(text: str) -> str:
+    """The text without its `!( ... )` groups, as an event test inside one no longer rules a pull request out."""
     start = text.find("!(")
     while start >= 0:
         depth, end = 0, start + 1
@@ -300,10 +308,9 @@ def negates_event(text: str) -> bool:
             depth += {"(": 1, ")": -1}.get(text[end], 0)
             if depth == 0:
                 break
-        if "event_name" in text[start:end]:
-            return True
-        start = text.find("!(", end)
-    return False
+        text = text[:start] + text[end + 1 :]
+        start = text.find("!(", start)
+    return text
 
 
 def chosen(
@@ -447,7 +454,7 @@ def move_steps(where: str, release: str) -> str:
         "on the forge, on its web page or with its API, as a local push runs this check; "
         f"2. on a branch `hotfix/release-flow` from `{release}`, "
         f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
-        "add `develop` to the push branches of the Hard Eng check workflow, "
+        "add `develop` to the push branches of each workflow that runs a check named in `shipping.checks`, "
         f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
         f"and merge it into `{release}`; 3. join `{release}` into `develop` with a PR, then merge work into `develop` "
         f"and release with a PR from `develop` into `{release}`, merged with `ship --stage merge`"
