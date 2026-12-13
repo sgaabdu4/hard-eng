@@ -76,12 +76,18 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
     (root / ".gitignore").write_text("features/scratch/\n")
     failures.repeat_note(
         root,
-        f"Failed gates: lint\n{CHECKED_ID}: low coverage\na.py:1: error: bad return value\nb.py:2: error: undefined name foo\n",
+        f"Failed gates: lint, types\n{CHECKED_ID}: low coverage\n"
+        "F401 [*] `os` imported but unused\n --> a.py:1:8\nFound 1 error.\n"
+        "First lines of the other failing gates:\n"
+        "a.py:1: error: bad return value\nb.py:2: error: undefined name foo\n",
     )
     (root / "app.py").write_text("x = 2\n")
     failures.repeat_note(
         root,
-        "Failed gates: types\nc.py:2: error: wrong argument type\nd.py:5: error: undefined name foo\n",
+        "Failed gates: lint, format\n"
+        "F841 [*] Local variable `x` is assigned to but never used\n --> b.py:4:5\nFound 1 error.\n"
+        "First lines of the other failing gates:\n"
+        "c.py:2: error: wrong argument type\nd.py:5: error: undefined name foo\n",
     )
     (root / "app.py").write_text("x = 3\n")
     failures.repeat_note(root, "Failed gates: lint\ne.py:9: error: bad return value\n")
@@ -112,6 +118,8 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
     assert any("2" in line and "undefined name foo" in line for line in lines), lines
     assert any("2" in line and "lowercase plan cause" in line for line in lines), lines
     assert not any("gates" in line for line in lines), lines
+    assert not any("first lines" in line for line in lines), lines
+    assert not any("found" in line for line in lines), lines
     assert not any("escaped bug" in line for line in lines), lines
     assert not any("fixed bar" in line for line in lines), lines
     assert not any("trailing note" in line for line in lines), lines
