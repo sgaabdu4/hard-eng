@@ -403,37 +403,72 @@ def _is_shared(group: "Group") -> bool:
     )
 
 
-PROJECT_FLAGS = frozenset({"--project", "--directory", "--cwd", "-C"})
-NO_NESTED_DART_ROLES = frozenset({"format", "lockfiles", "duplicates"})
+PROJECT_FLAGS = {"--project", "--directory", "--cwd", "-C"}
+LAUNCHER_SUBCOMMANDS = {"run", "x", "exec"}
+LAUNCHER_VALUE_FLAGS = {
+    "--with",
+    "--with-editable",
+    "--with-requirements",
+    "--python",
+    "-p",
+    "--group",
+    "--only-group",
+    "--extra",
+    "--package",
+    "--upgrade-package",
+    "--refresh-package",
+    "--from",
+    "--env-file",
+    "--config-file",
+}
+NESTED_DART_ROLES = {
+    "types",
+    "tests",
+    "dead-code-duplicates",
+    "dead-code",
+    "build",
+    "integration",
+    "ui",
+    "performance",
+    "generated",
+}
 
 
 def _shared_project_path(hit_gate: "Gate") -> PurePosixPath:
     args = hit_gate["command"][1:]
-    for index, arg in enumerate(args):
+    index = 1 if args and args[0] in LAUNCHER_SUBCOMMANDS else 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--" or not arg.startswith("-"):
+            break
         flag, eq, value = arg.partition("=")
         if flag in PROJECT_FLAGS:
             if eq and value:
                 return PurePosixPath(value)
             if not eq and index + 1 < len(args) and args[index + 1]:
                 return PurePosixPath(args[index + 1])
+            break
+        index += 2 if not eq and flag in LAUNCHER_VALUE_FLAGS else 1
     return PurePosixPath(".")
 
 
-def _shared_prereq(
-    gate: "Gate",
-    group: "Group",
-    shared_tool: str,
-    target_path: PurePosixPath,
-) -> bool:
-    if (
-        _is_shared(group)
-        or gate.get("role") != "lockfiles"
-        or not shared_tool
-        or Path(gate["command"][0]).name != shared_tool
-    ):
-        return False
-    here = PurePosixPath(group["path"])
-    return here == target_path or here in target_path.parents
+def _shared_owner(
+    groups: "list[Group]", tool: str, target: PurePosixPath
+) -> PurePosixPath | None:
+    if not tool:
+        return None
+    above = {target, *target.parents}
+    found = [
+        p
+        for g in groups
+        if not _is_shared(g)
+        and (p := PurePosixPath(g["path"])) in above
+        and any(
+            c.get("role") == "lockfiles" and Path(c["command"][0]).name == tool
+            for c in g["checks"]
+        )
+    ]
+    return max(found, key=lambda p: len(p.parts), default=None)
 
 
 def _package_prereq(
@@ -445,77 +480,71 @@ def _package_prereq(
 ) -> bool:
     if _is_shared(group):
         return False
-    here = PurePosixPath(group["path"])
-    role = gate.get("role")
+    here, role = PurePosixPath(group["path"]), gate.get("role")
     if here in home.parents:
-        return (
-            role == "lockfiles"
-            if hit_gate.get("role") == "lockfiles"
-            else role in INSTALL_ROLES
+        depends = hit_group.get("depends_on")
+        return role == "lockfiles" or (
+            role == "generated"
+            and hit_gate.get("role") != "lockfiles"
+            and (depends is None or group["path"] in depends)
         )
     return (
         role == "lockfiles"
         and hit_group.get("language") == "dart"
         and group.get("language") == "dart"
-        and hit_gate.get("role") not in NO_NESTED_DART_ROLES
+        and hit_gate.get("role") in NESTED_DART_ROLES
         and here.is_relative_to(home)
     )
 
 
 def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
     matches: list[tuple[int, Group, Gate]] = [
-        (index, group, gate)
-        for index, group in enumerate(groups)
-        for gate in group["checks"]
-        if name
-        in {
-            gate["name"],
-            f"{group['path']}/{gate['name']}",
-            _qualified_gate(group, gate),
-        }
+        (i, g, c)
+        for i, g in enumerate(groups)
+        for c in g["checks"]
+        if name in {c["name"], f"{g['path']}/{c['name']}", _qualified_gate(g, c)}
     ]
     if not matches:
-        available = ", ".join(
+        all_names = ", ".join(
             gate_selector(g, c, groups) for g in groups for c in g["checks"]
         )
         raise ValueError(
-            f"Unknown gate: {name}. Available gates: {available or 'none'}"
+            f"Unknown gate: {name}. Available gates: {all_names or 'none'}"
         )
     if len(matches) > 1:
         names = ", ".join(gate_selector(g, c, groups) for _, g, c in matches)
         raise ValueError(
             f"Gate {name} matches multiple gates: {names}; pass one of those selectors."
         )
-    hit_index, hit_group, hit_gate = matches[0]
-    home = PurePosixPath(hit_group["path"])
-    is_shared = _is_shared(hit_group)
-    shared_tool = Path(hit_gate["command"][0]).name if is_shared else ""
-    if shared_tool in {"sh", "bash"}:
-        shared_tool = ""
-    target_path = _shared_project_path(hit_gate) if is_shared else PurePosixPath(".")
+    hit_i, hit_g, hit_c = matches[0]
+    home, is_shared = PurePosixPath(hit_g["path"]), _is_shared(hit_g)
+    tool = Path(hit_c["command"][0]).name if is_shared else ""
+    tool = "" if tool in {"sh", "bash"} else tool
+    owner = (
+        _shared_owner(groups, tool, _shared_project_path(hit_c)) if is_shared else None
+    )
     result: list[Group] = []
-    for index, group in enumerate(groups):
-        if index == hit_index:
-            prereqs = () if hit_gate.get("role") == "lockfiles" else INSTALL_ROLES
-            kept = [
-                gate
-                for gate in group["checks"]
-                if gate is hit_gate or gate.get("role") in prereqs
-            ]
+    for i, g in enumerate(groups):
+        if i == hit_i:
+            prereqs = () if hit_c.get("role") == "lockfiles" else INSTALL_ROLES
+            kept = [c for c in g["checks"] if c is hit_c or c.get("role") in prereqs]
         elif is_shared:
-            kept = [
-                gate
-                for gate in group["checks"]
-                if _shared_prereq(gate, group, shared_tool, target_path)
-            ]
+            kept = (
+                [
+                    c
+                    for c in g["checks"]
+                    if c.get("role") == "lockfiles"
+                    and Path(c["command"][0]).name == tool
+                ]
+                if owner is not None
+                and not _is_shared(g)
+                and PurePosixPath(g["path"]) == owner
+                else []
+            )
         else:
-            kept = [
-                gate
-                for gate in group["checks"]
-                if _package_prereq(gate, group, hit_group, hit_gate, home)
-            ]
+            kept = [c for c in g["checks"] if _package_prereq(c, g, hit_g, hit_c, home)]
         if kept:
-            result.append({**group, "checks": kept})
+            result.append({**g, "checks": kept})
     return result
 
 
@@ -729,9 +758,12 @@ def save_installed(
     passed = {key for key, ok in INSTALLS.items() if ok}
     failed = {key for key, ok in INSTALLS.items() if not ok}
     after = (before | (passed if allow_new else set())) - failed
-    if after != before or failed:
+    path = Path(lock.name).with_name(INSTALLED_FILE)
+    if after != before or (
+        path.exists() and (failed or (not allow_new and passed - before))
+    ):
         with suppress(OSError):
-            Path(lock.name).with_name(INSTALLED_FILE).write_text(
+            path.write_text(
                 json.dumps({key: lock_stamp(root, key) for key in sorted(after)})
             )
 

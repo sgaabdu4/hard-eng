@@ -28,6 +28,10 @@ def _always_true(*_args: object, **_kwargs: object) -> bool:
     return True
 
 
+def _always_false(*_args: object, **_kwargs: object) -> bool:
+    return False
+
+
 def _semgrep_scanner(*_args: object) -> str:
     return "semgrep"
 
@@ -76,13 +80,22 @@ def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
     assert "ready for ship" in out
 
     (tmp_path / "pkg/source.py").write_text("value = 2\n")
-    for scaffold in (False, True):
-        if scaffold:
-            monkeypatch.setattr(update, "check_scaffold_update", _always_true)
+    for reused, scaffold in (
+        (_always_true, _always_false),
+        (_always_false, _always_true),
+    ):
+        monkeypatch.setattr(ci_usage, "reused_check", reused)
+        monkeypatch.setattr(update, "check_scaffold_update", scaffold)
         assert runner.check(base=head, verify_plan=False, full=False) == 0
         assert "ran-pkg" not in capsys.readouterr().out
         assert runner.check(base=head, verify_plan=False, full=True) == 0
         assert "ran-pkg" in capsys.readouterr().out
+
+    def forbid_judged(*_args: object) -> bool:
+        raise AssertionError("quick check must not call judged_update")
+
+    monkeypatch.setattr(runner, "judged_update", forbid_judged)
+    assert runner.proven_elsewhere(head, quick=True) is True
 
     monkeypatch.setattr(runner, "judged_update", _always_true)
     audited: list[str | None] = []
@@ -296,13 +309,7 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
         "shared": [
             {
                 "name": "docs",
-                "command": [
-                    sys.executable,
-                    "-c",
-                    "print('ran-docs')",
-                    "--project",
-                    "./pkg",
-                ],
+                "command": [sys.executable, "-c", "print('ran-docs')"],
             },
             {
                 "name": "unrelated-shared",
@@ -318,14 +325,14 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     assert runner.check(base="HEAD", gate="pkg/types", verify_plan=False) == 0
     out = capsys.readouterr().out
     assert "ran-root-install" in out and "ran-pkg-install" in out
-    assert "ran-root-codegen" in out and "ran-pkg-types" in out
+    assert "ran-pkg-types" in out and "ran-root-codegen" not in out
     assert "ran-pkg-lint" not in out and "ran-root-types" not in out
     assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
     assert not process_group.state_path(tmp_path, process_group.INSTALLED_FILE).exists()
 
     assert runner.check(base="HEAD", gate="docs", verify_plan=False) == 0
     out = capsys.readouterr().out
-    assert "ran-pkg-install" in out and "ran-docs" in out
+    assert "ran-root-install" in out and "ran-docs" in out
     assert "ran-api-install" not in out and "ran-root-codegen" not in out
 
     assert runner.check(base="HEAD", gate="unrelated-shared", verify_plan=False) == 0
@@ -407,6 +414,7 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
         "checks": [
             cast(Gate, gate("pub", "pass", role="lockfiles")),
             cast(Gate, gate("format", "pass", role="format")),
+            cast(Gate, gate("freshness", "pass", role="freshness")),
             cast(Gate, gate("types-lint", "pass", role="types")),
         ],
     }
@@ -422,10 +430,32 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
         (g["path"], [c["name"] for c in g["checks"]])
         for g in process_group.select_gate([root_dart, child_dart], "./types-lint")
     ] == [(".", ["pub", "types-lint"]), ("packages/core", ["pub"])]
+    for root_only in ("./format", "./freshness"):
+        assert [
+            (g["path"], [c["name"] for c in g["checks"]])
+            for g in process_group.select_gate([root_dart, child_dart], root_only)
+        ] == [(".", ["pub", root_only.removeprefix("./")])]
+
+    dep_groups: list[Group] = [
+        {
+            "path": ".",
+            "language": "javascript",
+            "checks": [
+                cast(Gate, gate("install", "pass", role="lockfiles")),
+                cast(Gate, gate("codegen", "pass", role="generated")),
+            ],
+        },
+        {
+            "path": "packages/web",
+            "language": "javascript",
+            "depends_on": ["."],
+            "checks": [cast(Gate, gate("types", "pass", role="types"))],
+        },
+    ]
     assert [
         (g["path"], [c["name"] for c in g["checks"]])
-        for g in process_group.select_gate([root_dart, child_dart], "./format")
-    ] == [(".", ["pub", "format"])]
+        for g in process_group.select_gate(dep_groups, "packages/web/types")
+    ] == [(".", ["install", "codegen"]), ("packages/web", ["types"])]
 
     ws_groups: list[Group] = [
         {
@@ -442,6 +472,13 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
         },
         {"path": "packages/docs", "language": "python", "checks": []},
         {
+            "path": "packages/standalone",
+            "language": "python",
+            "checks": [
+                {"name": "docs-sync", "role": "lockfiles", "command": ["uv", "sync"]}
+            ],
+        },
+        {
             "path": "packages/api",
             "language": "python",
             "checks": [
@@ -457,8 +494,26 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
                     "command": ["uv", "run", "--project", "./packages/docs", "mkdocs"],
                 },
                 {
+                    "name": "standalone-docs",
+                    "command": [
+                        "uv",
+                        "run",
+                        "--project",
+                        "./packages/standalone",
+                        "mkdocs",
+                    ],
+                },
+                {
                     "name": "sphinx",
-                    "command": ["uv", "run", "sphinx-build", "packages/docs", "out"],
+                    "command": [
+                        "uv",
+                        "run",
+                        "--no-sync",
+                        "sphinx-build",
+                        "-C",
+                        "packages/standalone",
+                        "out",
+                    ],
                 },
             ],
         },
@@ -471,6 +526,10 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
         (g["path"], [c["name"] for c in g["checks"]])
         for g in process_group.select_gate(ws_groups, "docs")
     ] == [(".", ["sync"]), (".", ["docs"])]
+    assert [
+        (g["path"], [c["name"] for c in g["checks"]])
+        for g in process_group.select_gate(ws_groups, "standalone-docs")
+    ] == [("packages/standalone", ["docs-sync"]), (".", ["standalone-docs"])]
     assert [
         (g["path"], [c["name"] for c in g["checks"]])
         for g in process_group.select_gate(ws_groups, "sphinx")
@@ -498,6 +557,12 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
     (tmp_path / "gen.out").unlink()
     monkeypatch.setattr(gate_config, "validate_required_checks", _no_requirements)
     assert runner.check(base="HEAD", gate="lint", verify_plan=False) == 0
+    assert (tmp_path / "gen.out").exists()
+    (tmp_path / ".venv").rmdir()
+    (tmp_path / "gen.out").unlink()
+    assert runner.check(base="HEAD", gate="install", verify_plan=False) == 0
+    assert json.loads(installed_file.read_text()) == {}
+    assert runner.check(quick=True) == 0
     assert (tmp_path / "gen.out").exists()
     (tmp_path / ".venv").rmdir()
     (tmp_path / "bad").touch()
