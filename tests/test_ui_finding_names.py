@@ -416,10 +416,10 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
         '<span style="display:inline-block;width:20px;height:20px;clip-path:inset(50%)">'
         "Clipped label</span>"
         "<table><tr><td><button>Edit</button></td><td>Plain</td></tr></table>"
-        "<section>"
+        '<section style="display:flex;flex-direction:column;height:140px">'
         '<div style="width:200px;height:20px;background:#eee">First</div>'
-        '<div style="width:200px;margin:8px auto 0;height:20px;background:#eee">Centred</div>'
-        '<div style="width:200px;margin-top:24px;height:20px;background:#eee">Third</div>'
+        '<div style="width:200px;margin-top:8px;height:20px;background:#eee">Second</div>'
+        '<div style="width:200px;margin-top:auto;height:20px;background:#eee">Pushed</div>'
         "</section>"
         '<div style="display:none"><p>Hidden child</p></div>'
         '<div style="visibility:hidden">Invisible</div>'
@@ -450,7 +450,7 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
             "selector": "td",
             "why": "cell-baseline: cell starts with a control",
         },
-        {"at": "Centred", "selector": "div", "why": "uneven-gap: auto margin"},
+        {"at": "Pushed", "selector": "div", "why": "uneven-gap: auto margin"},
     ]
     for item in expected:
         assert skipped.count(item) == 1

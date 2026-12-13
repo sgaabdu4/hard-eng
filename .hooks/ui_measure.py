@@ -846,7 +846,7 @@ for (const el of rounded) {
 GEOMETRY_JS
 TELLS_JSFN
 VIEW_JS
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped };
 return JSON.stringify({ found, measured });
 })()"""
 

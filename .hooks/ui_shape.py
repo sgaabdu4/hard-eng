@@ -42,10 +42,6 @@ const tapBox = (el) => {
   return { width, height };
 };"""
 BASE_JS = r"""const SCALE = SCALE_JSON;
-const els = [...document.body.querySelectorAll("*")].filter(shownOf);
-const info = new Map();
-for (const el of els) info.set(el, { s: getComputedStyle(el), b: el.getBoundingClientRect() });
-const px1 = (v) => Math.round(v * 10) / 10;
 const gist = (el) => {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let n = walker.nextNode();
@@ -55,6 +51,44 @@ const gist = (el) => {
   }
   return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
+const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "BR", "WBR", "OPTION", "OPTGROUP", "COL", "COLGROUP", "SOURCE", "TRACK", "PARAM", "AREA", "HR"]);
+const els = [], skipped = [], seenSkipped = new Set();
+const noteSkip = (el, why) => {
+  if (skipped.length >= 40) return;
+  const item = { at: gist(el), selector: skipSelector(el), why };
+  const key = JSON.stringify(item);
+  if (!seenSkipped.has(key)) { seenSkipped.add(key); skipped.push(item); }
+};
+const skipReason = (el) => {
+  if (NON_BOX.has(el.tagName) || framed.has(el) || (modal && !modal.contains(el))) return "";
+  if (el.namespaceURI !== "http://www.w3.org/1999/xhtml" && el.tagName !== "svg") return "";
+  const s = getComputedStyle(el);
+  if (s.display === "none" || s.visibility === "hidden" || +s.opacity <= 0) return "";
+  if (s.display === "contents") {
+    let p = el.parentElement;
+    while (p && getComputedStyle(p).display === "contents") p = p.parentElement;
+    return !p || alive(p) ? "display: contents has no box" : "";
+  }
+  if (!alive(el)) return "";
+  if (cutOut(s)) return "clipped out";
+  const b = el.getBoundingClientRect();
+  if (b.width === 0 && b.height === 0) return "zero-size box";
+  if (b.height === 0) return "zero-height box";
+  if (b.width === 0) return "zero-width box";
+  if (b.height <= 1 || b.width <= 1) return "box <= 1 px";
+  if (b.right + scrollX <= 0 || b.bottom + scrollY <= 0) return "off-screen";
+  return "";
+};
+for (const el of document.body.querySelectorAll("*")) {
+  if (shownOf(el)) els.push(el);
+  else if (skipped.length < 40) {
+    const why = skipReason(el);
+    if (why) noteSkip(el, why);
+  }
+}
+const info = new Map();
+for (const el of els) info.set(el, { s: getComputedStyle(el), b: el.getBoundingClientRect() });
+const px1 = (v) => Math.round(v * 10) / 10;
 const near = (list, v) => list.some((x) => Math.abs(x - v) <= LIMITS.scale_px);
 const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => s["border" + side + "Width"] !== "0px" && s["border" + side + "Style"] !== "none" && parseFloat(s["border" + side + "Width"]) >= 1 && opaque(s["border" + side + "Color"]));
 const painted = (el, s) => {

@@ -157,10 +157,14 @@ for (const [parent, own] of kids) {
     for (let start = 0, i = 1; i <= run.length; i++) {
       if (i < run.length && partShape(run[i]) === partShape(run[start])) continue;
       const kind = run.slice(start, i), gaps = kind.length > 2 && unevenGaps(kind);
-      if (gaps && !kind.some((el) => SIDE_NAMES.some((side) => autoSide(el, side)))) {
-        let lo = 0, hi = 0;
-        for (let k = 1; k < gaps.length; k++) { if (gaps[k] < gaps[lo]) lo = k; if (gaps[k] > gaps[hi]) hi = k; }
-        report({ rule: "uneven-gap", at: gist(kind[hi + 1]), selector: selectorOf(kind[hi + 1]), with: gist(kind[lo + 1]), with_selector: selectorOf(kind[lo + 1]), axis, gaps: gaps.map((g) => Math.round(g)), values: [Math.round(gaps[lo]), Math.round(gaps[hi])], limit: LIMITS.scale_px });
+      if (gaps) {
+        const autoEl = kind.find((el) => SIDE_NAMES.some((side) => autoSide(el, side)));
+        if (autoEl) noteSkip(autoEl, "uneven-gap: auto margin");
+        else {
+          let lo = 0, hi = 0;
+          for (let k = 1; k < gaps.length; k++) { if (gaps[k] < gaps[lo]) lo = k; if (gaps[k] > gaps[hi]) hi = k; }
+          report({ rule: "uneven-gap", at: gist(kind[hi + 1]), selector: selectorOf(kind[hi + 1]), with: gist(kind[lo + 1]), with_selector: selectorOf(kind[lo + 1]), axis, gaps: gaps.map((g) => Math.round(g)), values: [Math.round(gaps[lo]), Math.round(gaps[hi])], limit: LIMITS.scale_px });
+        }
       }
       start = i;
     }
@@ -240,7 +244,8 @@ const largestText = (el) => {
 };
 for (const group of repeated) {
   for (const el of group) {
-    if (screenParts.length >= 60 || inline(info.get(el).s)) continue;
+    if (screenParts.length >= 60) { noteSkip(el, "part-drift: 60-part capture limit"); continue; }
+    if (inline(info.get(el).s)) { noteSkip(el, "part-drift: inline element"); continue; }
     const lead = kids.get(el)[0], lines = linesOf(el), controls = el.querySelectorAll(PART_CONTROLS).length;
     if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) continue;
     const key = [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : pictureLead(el), lines, controls, kids.get(el).map((c) => c.tagName).filter((tag, i, all) => tag !== all[i - 1]).join(), box.has(el), largestText(el)];

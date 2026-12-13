@@ -261,7 +261,7 @@ for (const table of tables) {
         if (!columns.has(i + 1)) columns.set(i + 1, []);
         columns.get(i + 1).push({ cell, t, align, v: align === "end" ? t.right : t.left });
       }
-      if (t.el.closest(CONTROLISH)) return;
+      if (t.el.closest(CONTROLISH)) { if (cells.length > 1) noteSkip(cell, "cell-baseline: cell starts with a control"); return; }
       const cb = info.get(cell).b;
       let line = lines.find((l) => overlapY(l, cb) > 0);
       if (!line) lines.push((line = { top: cb.top, bottom: cb.bottom, baselines: [] }));
@@ -278,7 +278,11 @@ for (const table of tables) {
   const offColumn = (entries) => new Set(entries.map((e) => e.align)).size > 1 || Math.max(...entries.map((e) => e.v)) - Math.min(...entries.map((e) => e.v)) > AL.column_px;
   for (const [column, all] of columns) {
     if (!offColumn(all)) continue;
-    const entries = all.filter((e) => !textCentredIn(e.cell, e.t));
+    const entries = [];
+    for (const e of all) {
+      if (textCentredIn(e.cell, e.t)) noteSkip(e.cell, "column-edge: centred text");
+      else entries.push(e);
+    }
     if (!entries.length || !offColumn(entries)) continue;
     let lo = entries[0], hi = entries[0];
     for (const e of entries) { if (e.v < lo.v) lo = e; if (e.v > hi.v) hi = e; }
@@ -325,7 +329,7 @@ for (const group of repeated) {
   for (const [i, { c, t }] of items.entries()) {
     const match = matches[i];
     const text = firstTextOf(match);
-    if (!text || text.el.closest(CONTROLISH)) continue;
+    if (!text || text.el.closest(CONTROLISH)) { noteSkip(match, text ? "list-header-edge: cell starts with a control" : "list-header-edge: empty cell"); continue; }
     const end = END.test(t.s.textAlign) && END.test(text.s.textAlign);
     const head = end ? t.right : t.left;
     if (Math.abs(head - (end ? text.right : text.left)) <= LIMITS.scale_px) continue;
@@ -406,7 +410,8 @@ for (const [el, e] of box) {
 }
 const besideIn = new Map();
 for (const cards of cardsIn.values()) {
-  if (cards.length < 2 || cards.length > 200) continue;
+  if (cards.length < 2) continue;
+  if (cards.length > 200) { noteSkip(cards[0].el, "stacked-card-edges: over 200 cards in container"); continue; }
   const besideSibling = (a) => {
     const p = a.el.parentElement;
     if (!besideIn.has(p)) {
