@@ -26,18 +26,21 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         'test("row", async ({ page }) => {\n'
         '  await page.locator("tbody tr:nth-child(2) td").click();\n'
         '  await page.locator("section:nth-of-type(3) button").click();\n'
+        "  await page.locator(`tr:nth-child(${idx})`).click();\n"
         '  const css = "<style>tr:nth-child(2) { color: red; }</style>";\n'
         '  // page.locator("li:nth-child(1)")\n'
         '  await page.getByRole("button", { name: "Save" }).click();\n'
         "});\n"
     )
     found = _hits("tests/e2e/orders.spec.ts", ui_ts)
-    assert len(found) == 2
+    assert len(found) == 3
     assert found[0].startswith("tests/e2e/orders.spec.ts:3 uses a positional selector")
     assert "nth-child" in found[0]
     assert "use a role and accessible name, a label or a data attribute" in found[0]
     assert found[1].startswith("tests/e2e/orders.spec.ts:4 uses a positional selector")
     assert "nth-of-type" in found[1]
+    assert found[2].startswith("tests/e2e/orders.spec.ts:5 uses a positional selector")
+    assert "nth-child" in found[2]
 
     unit_ts = 'const selector = "li:nth-child(2)";\n'
     assert _hits("tests/parser.test.ts", unit_ts) == []
@@ -134,6 +137,22 @@ def test_whole_blocks_formats_positional_selector_findings_and_respects_debt(
         "});\n"
     )
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        ],
+        check=True,
+    )
 
     blocks = whole_project.whole_blocks(root)
     assert any(
@@ -143,21 +162,24 @@ def test_whole_blocks_formats_positional_selector_findings_and_respects_debt(
         for block in blocks
     )
 
-    debt_entry = (
-        "tests/e2e/nav.spec.ts:3 uses a positional selector (nth-child): "
-        "use a role and accessible name, a label or a data attribute"
-    )
+    import debt_rules
+
+    recorded = debt_rules.rule_lines(root, None)
     (root / "hard-eng.debt.json").write_text(
         json.dumps(
             {
                 "version": 1,
+                "gates": {},
                 "rules": {
-                    real_clock.POSITIONAL_SELECTOR_HEADER: {
-                        "tests/e2e/nav.spec.ts": [debt_entry]
-                    }
+                    key: dict(counter)
+                    for key, counter in recorded.items()
+                    if key == debt_rules.rule_key(real_clock.POSITIONAL_SELECTOR_HEADER)
                 },
             }
         )
     )
     after_debt = whole_project.whole_blocks(root)
     assert not any("Positional selectors in tests:" in block for block in after_debt)
+    added = {"tests/e2e/nav.spec.ts": [(3, '  await page.locator("nav li:nth-child(2)").click();')]}
+    with_new_line = whole_project.whole_blocks(root, added=added)
+    assert any("Positional selectors in tests:" in block for block in with_new_line)
