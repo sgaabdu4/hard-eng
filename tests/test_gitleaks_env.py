@@ -379,6 +379,24 @@ def test_npm_test_reads_the_test_script_as_npm_run_test_does(
     ]
 
 
+def test_only_npm_reads_t_as_test_and_its_separator_is_not_passed_on(
+    tmp_path: Path,
+) -> None:
+    from project_setup import package_script_invocation
+
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"test": "vitest run", "t": "bun test ./t"}})
+    )
+    assert package_script_invocation(["bun", "t"], tmp_path)[0] == [
+        "bun",
+        "test",
+        "./t",
+    ]
+    assert package_script_invocation(["npm", "test", "--", "--coverage"], tmp_path)[
+        0
+    ] == ["vitest", "run", "--coverage"]
+
+
 def test_the_second_zone_run_takes_only_the_shard_s_own_changed_files(
     runner: ModuleType, shard_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
