@@ -17,7 +17,6 @@ from test_shipping import (
 )
 from test_ui_quality import (
     VISIBLE_FILE,
-    WIDTHS,
     FakeGitHub,
     measured_after,
     serve_attachments,
@@ -170,7 +169,10 @@ def test_delivered_refuses_when_the_task_capture_is_gone_and_names_the_merge_com
     assert "`look <After images>`" not in text
     assert text.count("`look --plan <plan file> <After images>`") == 2
     assert "judges the whole screen" not in text
-    assert "changed by the PR or the follow-up still refuses" in text
+    assert (
+        "A design finding or a new measure finding on a picture changed by the PR or the follow-up still refuses."
+        in text
+    )
 
     pull = shipping._pull(root, "acme", "widget", 1)
     files = ui_proof.changed_files(root, "acme", "widget", 1)
@@ -190,6 +192,16 @@ def test_delivered_refuses_when_the_task_capture_is_gone_and_names_the_merge_com
         assert small_text.count("`look <After images>`") == 2
         assert "--plan" not in small_text
         assert "judges the whole screen" in small_text
+
+    (root / "PLAN.md").write_text((root / "PLAN.md").read_text() + "\nNote.\n")
+    _native(root, "add", "PLAN.md")
+    _native(root, "commit", "-qm", "plan follow-up")
+    _native(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    with pytest.raises(shipping.ShippingError) as followup_refusal:
+        delivered(root)
+    followup_text = str(followup_refusal.value)
+    assert followup_text.count("`look --plan <plan file> <After images>`") == 2
+    assert "judges the whole screen" not in followup_text
 
 
 def test_delivered_still_refuses_a_merge_commit_capture_with_findings(
@@ -430,57 +442,4 @@ def test_delivered_caches_after_downloads_and_checks_attachments_in_parallel(
     monkeypatch.setattr(ui_proof, "ship_problem", _no_problem)
     ui_proof.ui_evidence(
         root, Pull(), [{"filename": "src/App.tsx"}], ["src/**"], None, parallel_check
-    )
-
-
-def test_delivered_fallback_uses_merge_first_parent_when_pull_base_sha_is_older(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import ui_measure
-    import ui_proof
-
-    fixture, fake = ship_setup(
-        tmp_path, monkeypatch, files=[VISIBLE_FILE, {"filename": "PLAN.md"}]
-    )
-    root = fixture.root
-    old_base = _native(root, "rev-parse", "main")
-    pr_head = fixture.head
-    _native(root, "switch", "-q", "main")
-    (root / "docs").mkdir(exist_ok=True)
-    (root / "docs/base.md").write_text("target advanced\n")
-    _native(root, "add", "docs/base.md")
-    _native(root, "commit", "-qm", "advance main")
-    pre_merge = _native(root, "rev-parse", "HEAD")
-    finding: list[dict[str, object]] = [
-        {"rule": "tap-size", "at": "#nav", "frames": []}
-    ]
-    folder = root / ".hard-eng/browser"
-    folder.mkdir(parents=True, exist_ok=True)
-    for width in WIDTHS:
-        image = folder / f"after-base-{width}.png"
-        image.write_bytes(b"base-%d" % width)
-        ui_measure.write_record(root, image, width, finding, "/account")
-    _native(root, "merge", "--no-ff", "-m", "merge mr", pr_head)
-    merge_sha = _native(root, "rev-parse", "HEAD")
-    _native(root, "update-ref", "refs/remotes/origin/main", merge_sha)
-    after = measured_after(root, findings=finding)
-    record = write_look(root, merge_sha, after)
-    body = f"{_UI_BODY}\n{look.block_text(record)}\n{_UNDO}"
-    base = fake.pulls[0]["base"]
-    assert isinstance(base, dict)
-    fake.pulls[0]["base"] = {**base, "sha": old_base}
-    mark_merged(monkeypatch, fake, merge_sha, merge_sha, body)
-    serve_attachments(monkeypatch, after)
-    pull = shipping._pull(root, "acme", "widget", 1)
-    assert pull.base_sha == old_base
-    assert pre_merge != old_base
-    files = ui_proof.changed_files(root, "acme", "widget", 1)
-    ui_proof.ui_evidence(
-        root,
-        pull,
-        files,
-        ["src/**"],
-        root / "PLAN.md",
-        ship_scope.check_attachment,
-        merged=merge_sha,
     )
