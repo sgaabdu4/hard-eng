@@ -141,6 +141,7 @@ URL_CREDENTIAL_PARAM_KEYS = frozenset(
         "x-amz-security-token",
         "x-goog-signature",
         "x-goog-credential",
+        "x-vercel-protection-bypass",
     ]
 )
 

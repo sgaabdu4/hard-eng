@@ -152,6 +152,25 @@ def test_a_click_selector_with_a_signed_href_keeps_only_a_hash_and_keeps_states_
     assert _same_screen(first_rec, {**first_rec})
     with pytest.raises(TypeError, match="no replay"):
         replay_page(str(first_img.with_suffix(".json")))
+    sub_img = tmp_path / "c-390.png"
+    sub_img.with_suffix(".json").write_text(json.dumps({"image": sub_img.name}))
+    keep_replay(
+        [sub_img],
+        Page(
+            "c",
+            "https://app.example.com/",
+            [["click", 'a[href*="token=secret789"]']],
+        ),
+    )
+    assert "secret789" not in sub_img.with_suffix(".json").read_text()
+    safe_img = tmp_path / "d-390.png"
+    safe_img.with_suffix(".json").write_text(json.dumps({"image": safe_img.name}))
+    safe_steps = [["click", 'input[name="password"]']]
+    keep_replay([safe_img], Page("d", "https://app.example.com/login", safe_steps))
+    assert json.loads(safe_img.with_suffix(".json").read_text())["replay"] == {
+        "url": "https://app.example.com/login",
+        "steps": safe_steps,
+    }
 
 
 def test_again_refuses_a_record_with_no_replay(
@@ -207,7 +226,7 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
     assert _same_screen(invite, {**invite})
     assert not _same_screen(shared, edit)
     assert not _same_screen(edit, shared)
-    plain = {"route": "/team", "width": 390, "steps": []}
+    plain: dict[str, object] = {"route": "/team", "width": 390, "steps": []}
     assert _same_screen(plain, {**plain, "replay": {"url": "u", "steps": []}})
 
 

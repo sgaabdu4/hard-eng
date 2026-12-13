@@ -1,12 +1,18 @@
 """The pages of one `browser capture`: a URL, a states file or a record's replay; the click and wait steps of each page; and one summary line for each page."""
 
 import argparse
+import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 STEP_VERBS = frozenset({"click", "wait"})
+ATTR_STEP = re.compile(
+    r"\[\s*([\w:-]+)\s*[~|^$*]?=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\]]+))"
+)
+QUOTED_TEXT = re.compile(r'"([^"]*)"|\'([^\']*)\'')
 
 
 class Page(NamedTuple):
@@ -76,7 +82,7 @@ def replay_page(path: str) -> Page:
     if not isinstance(replay, dict) or not isinstance(url := replay.get("url"), str):
         raise TypeError(
             f"{path} has no replay: only a `browser capture` record keeps one, and not when "
-            "its URL held a password, a secret or an email; capture the page again with its "
+            "its URL or steps held a password, a secret or an email; capture the page again with its "
             "url or a states file"
         )
     name, _, width = Path(str(image)).stem.rpartition("-")
@@ -106,16 +112,57 @@ def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) ->
         require(run_tool(tool, folder, session, *step))
 
 
+def _secret_fragment(text: str) -> bool:
+    from secret_text import is_secret_value, parse_url_safe
+    from ui_measure import _secret_pair, recorded_route
+
+    if not text:
+        return False
+    _, _, _, username, password, _ = parse_url_safe(text)
+    if username or password or is_secret_value(text) or recorded_route(text) != text:
+        return True
+    before, _, _ = text.partition("#")
+    if "?" not in before and "=" in before:
+        return any(_secret_pair(pair) for pair in before.split("&"))
+    return False
+
+
+def _step_has_secret(target: str) -> bool:
+    from secret_text import is_secret_key, is_secret_value
+    from ui_measure import recorded_route
+
+    for match in ATTR_STEP.finditer(target):
+        attr, q1, q2, bare = match.groups()
+        value = q1 or q2 or bare or ""
+        if value and (is_secret_key((attr,)) or _secret_fragment(value)):
+            return True
+    for match in QUOTED_TEXT.finditer(target):
+        if _secret_fragment(match.group(1) or match.group(2) or ""):
+            return True
+    return (
+        recorded_route(target) != target
+        or is_secret_value(target)
+        or any(is_secret_value(word) for word in target.split())
+    )
+
+
 def keep_replay(images: list[Path], page: Page) -> None:
     from urllib.parse import urlsplit
 
     from ui_measure import recorded_route
 
     parts = urlsplit(page.url)
-    hidden = parts.username or parts.password or recorded_route(page.url) != page.url
-    replay: dict[str, object] = {"steps": page.steps}
-    if not hidden:
-        replay["url"] = page.url
+    hidden_url = bool(
+        parts.username or parts.password or recorded_route(page.url) != page.url
+    )
+    hidden_steps = any(_step_has_secret(step[1]) for step in page.steps)
+    if hidden_steps:
+        digest = hashlib.sha256(json.dumps(page.steps).encode()).hexdigest()
+        replay: dict[str, object] = {"steps_hash": digest}
+    else:
+        replay = {"steps": page.steps}
+        if not hidden_url:
+            replay["url"] = page.url
     for image in images:
         record = image.with_suffix(".json")
         payload = json.loads(record.read_text())

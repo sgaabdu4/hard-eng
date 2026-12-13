@@ -29,7 +29,7 @@ USAGE = (
     "browser capture <url> --session S [--state FILE] [--ring SELECTOR] [--name NAME]: "
     "whole-page images at the standard widths with red boxes and hidden emails and phones, "
     "and a measured record for each image; one line for each page, and exit 1 when a page has findings. "
-    "browser capture --states FILE or --again RECORD, with the same flags: each page of a JSON "
+    "browser capture --states FILE|--again RECORD --session S [--state FILE] [--ring SELECTOR]: each page of a JSON "
     'states file ([{name, url, steps}], steps only ["click", SELECTOR] or ["wait", SELECTOR or ms]), '
     "or the page that a capture record's replay names. "
     "browser measure --session S --name NAME [--ring SELECTOR]: the same for the open "
@@ -775,11 +775,13 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
 def capture_widths(
     tool: str, root: Path, folder: Path, args: argparse.Namespace
 ) -> list[Path]:
-    """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture with no steps only opens and reads a page; a click step can send a form, so a page with steps is not taken again."""
+    """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture with no click step only opens, waits and reads a page; a click step can send a form, so a page with a click step is not taken again."""
     try:
         return capture_all(tool, root, args)
     except ValueError as error:
-        if NO_REPLY not in str(error) or args.steps:
+        if NO_REPLY not in str(error) or any(
+            step[:1] == ["click"] for step in args.steps
+        ):
             raise
     print(
         f"browser: retried the capture of {args.url}: the tool gave no reply",
