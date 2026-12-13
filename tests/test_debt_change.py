@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+import change_size
 import ci_setup
 import debt
 import debt_change
@@ -412,7 +413,12 @@ def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
     )
     (envs / "local.json").write_text(local_text)
     (envs / "production.json").write_text(prod_text)
-    env_tip = commit(project, "Add clean environment configs for HE-ENV-CONFIG")
+    plan = project / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    env_tip = commit(
+        project, "Add clean environment configs and plan for HE-ENV-CONFIG"
+    )
     assert env_config.env_config_findings(project) == []
     assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
     git(project, "add", debt.DEBT_FILE)
@@ -442,7 +448,20 @@ def _assert_first_record_refusals(
     )
     with pytest.raises(ValueError, match=ALONE):
         debt.require_shrink(project, main)
+    forged_dirty = {**json.loads(saved), "schedules": [{"total": 100, "prs": 1}]}
+    (project / debt.DEBT_FILE).write_text(json.dumps(forged_dirty))
+    with pytest.raises(ValueError, match="starts with one schedule"):
+        debt.require_shrink(project, main)
+    assert debt.judged_update(project, main) is True
+    (project / debt.DEBT_FILE).write_text(saved)
     prod_file.write_text(clean_prod)
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            env_config,
+            "env_config_findings",
+            mock.Mock(side_effect=AssertionError("quick check ran whole env scan")),
+        )
+        debt.require_shrink(project, main, full=False)
     with monkeypatch.context() as patched:
         patched.setenv("GITHUB_ACTIONS", "true")
         (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], "main").text())
@@ -453,6 +472,43 @@ def _assert_first_record_refusals(
             debt_update.judge_update(project, main, ([], []), (set(), {}))
 
 
+def _assert_non_env_companion_refused(
+    project: Path,
+    main: str,
+    env_tip: str,
+    recorded_tip: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git(project, "reset", "--hard", "-q", recorded_tip)
+    (project / "lib").mkdir()
+    (project / "lib/app.dart").write_text("void main() {}\n")
+    commit(project, "smuggle code edit beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    git(project, "reset", "--hard", "-q", env_tip)
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": []})
+    )
+    commit(project, "hand-edit gates beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    git(project, "reset", "--hard", "-q", f"{env_tip}~1")
+    (project / "environments").mkdir(exist_ok=True)
+    (project / "environments/env.schema.json").write_text('{"type": "object"}\n')
+    commit(project, "schema-only edit beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    git(project, "reset", "--hard", "-q", f"{env_tip}~1")
+    plan = project / "features/plan-only/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Plan only\n\nStatus: Complete\n")
+    commit(project, "plan-only edit beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+
+
 def test_first_record_update_allows_only_clean_env_json_fixes(
     project: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -460,6 +516,7 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
 ) -> None:
     main, env_tip, recorded_tip, clean_prod = _predebt_env_update(project)
     capsys.readouterr()
+    assert change_size.size_verdict(project, point=main)[0] is False
     for full in (False, True):
         debt.require_shrink(project, main, full=full)
     assert debt.judged_update(project, main) is True
@@ -488,18 +545,4 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
         debt.require_shrink(project, main)
     (project / debt.DEBT_FILE).write_text(saved)
     _assert_first_record_refusals(project, main, saved, clean_prod, monkeypatch)
-    git(project, "reset", "--hard", "-q", recorded_tip)
-    (project / "lib").mkdir()
-    (project / "lib/app.dart").write_text("void main() {}\n")
-    commit(project, "smuggle code edit beside first record")
-    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
-    assert ALONE in capsys.readouterr().out
-    with pytest.raises(ValueError, match=ALONE):
-        debt.require_shrink(project, main)
-    git(project, "reset", "--hard", "-q", env_tip)
-    (project / "hard-eng.gates.json").write_text(
-        json.dumps({"version": 1, "shared": [], "packages": []})
-    )
-    commit(project, "hand-edit gates beside first record")
-    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
-    assert ALONE in capsys.readouterr().out
+    _assert_non_env_companion_refused(project, main, env_tip, recorded_tip, capsys)

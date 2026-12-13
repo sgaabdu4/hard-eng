@@ -691,6 +691,7 @@ def test_fix_steps_without_debt_file_allows_env_json_on_update_branch(
     steps = update_pr.fix_steps(target)
     assert "main holds no hard-eng.debt.json yet" in steps
     assert "environments/*.json" in steps
+    assert "plan" in steps
     assert "HE-ENV-CONFIG" in steps
     assert update_runner.UPDATE_BRANCH in steps
     assert BASE_FIRST in steps

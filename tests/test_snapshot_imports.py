@@ -652,6 +652,74 @@ def test_prepare_checkout_initializes_submodule_before_copying_native_config(
     assert (prep / "optional/README.md").read_text() == "opt\n"
 
 
+def _assert_linked_extra_cases(
+    main: Path,
+    linked: Path,
+    outside: Path,
+    rev: str,
+    hook: Path,
+    group: gate_runner.Group,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (main / "ios/Runner").mkdir(parents=True)
+    (main / "ios/Runner/GoogleService-Info.plist").write_text("<main/>\n")
+    (linked / "ios/Runner").mkdir(parents=True)
+    (linked / "ios/Runner/GoogleService-Info.plist").symlink_to(
+        main.resolve() / "ios/Runner/GoogleService-Info.plist"
+    )
+    (main / "lib/main_only.dart").write_text("const only = 'main';\n")
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"ln -sf '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
+        f"ln -sf '{main.resolve() / 'lib/main_only.dart'}' \"$PWD/lib/main_only.dart\"\n"
+    )
+    hook.chmod(0o755)
+    spy = Mock(wraps=ship_actions.worktrees)
+    with monkeypatch.context() as patched:
+        patched.setattr(ship_actions, "worktrees", spy)
+        with ship_actions.snapshot(
+            linked, rev, ship_actions.snapshot_environment(linked)
+        ) as snap:
+            only = snap / "lib/main_only.dart"
+            assert only.is_file() and not only.is_symlink()
+            assert only.read_text() == "const only = 'main';\n"
+            assert only.resolve() in gate_runner.production_files(snap.resolve(), group)
+            assert not (snap / "ios/Runner/GoogleService-Info.plist").exists()
+            assert not (snap / "ios/Runner/GoogleService-Info.plist").is_symlink()
+    assert spy.call_count == 1
+    (linked / "lib/firebase_options.dart").unlink()
+    (linked / "lib/firebase_options.dart").write_text("const key = 'wt';\n")
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"cp '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
+    )
+    hook.chmod(0o755)
+    with ship_actions.snapshot(
+        linked, rev, ship_actions.snapshot_environment(linked)
+    ) as snap:
+        assert (snap / "lib/firebase_options.dart").read_text() == "const key = 'wt';\n"
+    hook.write_text(
+        "#!/bin/sh\nprintf 'const custom = 1;\\n' > \"$PWD/lib/firebase_options.dart\"\n"
+    )
+    hook.chmod(0o755)
+    with ship_actions.snapshot(
+        linked, rev, ship_actions.snapshot_environment(linked)
+    ) as snap:
+        assert (snap / "lib/firebase_options.dart").read_text() == "const custom = 1;\n"
+    (main / "lib/main_only.dart").unlink()
+    (main / "lib/main_only.dart").symlink_to(outside / "secret.dart")
+    hook.write_text(
+        "#!/bin/sh\n"
+        f"ln -sf '{main.resolve() / 'lib/main_only.dart'}' \"$PWD/lib/main_only.dart\"\n"
+    )
+    hook.chmod(0o755)
+    with ship_actions.snapshot(
+        linked, rev, ship_actions.snapshot_environment(linked)
+    ) as snap:
+        assert not (snap / "lib/main_only.dart").exists()
+        assert not (snap / "lib/main_only.dart").is_symlink()
+
+
 def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -662,11 +730,17 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
     _write_tree(
         main,
         {
-            ".gitignore": "lib/firebase_options.dart\nlib/chained.dart\n",
+            ".gitignore": (
+                "lib/firebase_options.dart\n"
+                "lib/chained.dart\n"
+                "lib/main_only.dart\n"
+                "GoogleService-Info.plist\n"
+            ),
             "pubspec.yaml": "name: app\n",
             "lib/main.dart": (
                 "import 'package:app/firebase_options.dart';\n"
                 "import 'package:app/chained.dart';\n"
+                "import 'package:app/main_only.dart';\n"
                 "void main() {}\n"
             ),
         },
@@ -711,6 +785,7 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
         assert dart.is_file() and not dart.is_symlink()
         assert dart.read_text() == "const key = 'main';\n"
         assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
+    _assert_linked_extra_cases(main, linked, outside, rev, hook, group, monkeypatch)
     with monkeypatch.context() as patched:
         patched.setattr(ship_actions, "worktrees", Mock(return_value=[]))
         ship_actions._strip_legacy_dart_links(
@@ -723,8 +798,7 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
             linked, linked, [("lib/firebase_options.dart", True)]
         )
     hook.unlink()
-    (linked / "lib/firebase_options.dart").unlink()
-    (linked / "lib/firebase_options.dart").write_text("const key = 'wt';\n")
+    (linked / "ios/Runner/GoogleService-Info.plist").unlink()
     (linked / "lib/chained.dart").unlink()
     monkeypatch.setattr(
         ship_actions, "worktrees", Mock(side_effect=AssertionError("called worktrees"))
