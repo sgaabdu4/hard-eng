@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 import ship_actions
+import shipping
 import update
 import update_pr
 from conftest import commit, git
@@ -207,8 +208,9 @@ def base_answers(
     into: str = "main",
     task: str = "main",
     lint: str = "success",
+    total: int = 2,
 ) -> Mock:
-    """The update PR into `into` fails `ci`, with the `more` checks beside it; the task PR targets `task`; on the base tip `lint` ends with `lint` on the first page of runs, and `ci` ends with `base_conclusion` on the second page, which only a paged read gets."""
+    """The update PR into `into` fails `ci`, with the `more` checks beside it; the task PR targets `task`; on the base tip `lint` ends with `lint` on the first page of runs, and `ci` ends with `base_conclusion` on the second page, which only a paged, slurped read gets; each page reports `total` runs."""
 
     def answer(_root: Path, *args: str) -> str:
         if args[:2] == ("pr", "view"):
@@ -216,8 +218,12 @@ def base_answers(
         if args[0] == "api":
             run = {"name": "ci", "status": "completed", "conclusion": base_conclusion}
             other = {"name": "lint", "status": "completed", "conclusion": lint}
-            pages = [{"check_runs": [other]}, {"check_runs": [run]}]
-            return json.dumps(pages if "--paginate" in args else pages[0])
+            pages = [
+                {"total_count": total, "check_runs": [other]},
+                {"total_count": total, "check_runs": [run]},
+            ]
+            slurped = "--paginate" in args and "--slurp" in args
+            return json.dumps(pages if slurped else pages[0])
         failed = {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
         pulls = json.loads(update_pull(failed, *more))
         pulls[0]["baseRefName"] = into
@@ -247,7 +253,15 @@ REFUSALS: dict[str, Callable[[pytest.MonkeyPatch], Mock]] = {
         )
         or base_answers("failure", SKIPPED_LINT, lint="failure")
     ),
+    "the base's runs fall short of their total": lambda monkeypatch: base_answers(
+        "failure", total=3
+    ),
 }
+
+
+def answer_with(monkeypatch: pytest.MonkeyPatch, fake: Mock) -> None:
+    monkeypatch.setattr(update_pr, "gh", fake)
+    monkeypatch.setattr(shipping, "gh", fake)
 
 
 @pytest.mark.parametrize("stage", ["ready", "merge"])
@@ -257,7 +271,7 @@ def test_shipping_goes_on_when_the_update_pr_fails_only_where_the_base_fails(
     capsys: pytest.CaptureFixture[str],
     stage: str,
 ) -> None:
-    monkeypatch.setattr(update_pr, "gh", base_answers("failure"))
+    answer_with(monkeypatch, base_answers("failure"))
     newer = Mock(return_value=("c" * 40, "b" * 40))
     with pytest.raises(Reached):
         ship_with_marker(delivered_worktree, monkeypatch, stage, newer)
@@ -274,7 +288,7 @@ def test_shipping_still_refuses_when_the_update_pr_fails_a_check_the_base_passes
     stage: str,
     cause: str,
 ) -> None:
-    monkeypatch.setattr(update_pr, "gh", REFUSALS[cause](monkeypatch))
+    answer_with(monkeypatch, REFUSALS[cause](monkeypatch))
     newer = Mock(return_value=("c" * 40, "b" * 40))
     with pytest.raises(ValueError, match="Shipping stays blocked"):
         ship_with_marker(delivered_worktree, monkeypatch, stage, newer)
