@@ -386,21 +386,13 @@ def kept_lines(
     return lines
 
 
-def combined(before: Record, received: Record, start: Record | None) -> Record | None:
-    """A sync after main moved counts once against both records: each line keeps the smaller of its two counts and each shared schedule the larger PR count. When one side recorded a later update, its extra schedules come as it holds them, and its lines keep what it added since `start`, the record at the merge base. None when the shared schedules differ."""
-    shared = min(len(before.schedules), len(received.schedules))
-    if [total for total, _ in before.schedules[:shared]] != [
-        total for total, _ in received.schedules[:shared]
-    ]:
-        return None
-    side = max(before, received, key=lambda record: len(record.schedules))
-    since = start if len(side.schedules) > shared else None
-    schedules = [
-        (total, max(ours, theirs))
-        for (total, ours), (_, theirs) in zip(
-            before.schedules[:shared], received.schedules[:shared], strict=True
-        )
-    ] + side.schedules[shared:]
+def _shared_record(
+    before: Record,
+    received: Record,
+    side: Record,
+    since: Record | None,
+    schedules: list[tuple[int, int]],
+) -> Record:
     return Record(
         kept_lines(
             before.gates,
@@ -416,6 +408,24 @@ def combined(before: Record, received: Record, start: Record | None) -> Record |
         ),
         schedules,
     )
+
+
+def combined(before: Record, received: Record, start: Record | None) -> Record | None:
+    """A sync after main moved counts once against both records: each line keeps the smaller of its two counts and each shared schedule the larger PR count. When one side recorded a later update, its extra schedules come as it holds them, and its lines keep what it added since `start`, the record at the merge base. None when the shared schedules differ."""
+    shared = min(len(before.schedules), len(received.schedules))
+    if [total for total, _ in before.schedules[:shared]] != [
+        total for total, _ in received.schedules[:shared]
+    ]:
+        return None
+    side = max(before, received, key=lambda record: len(record.schedules))
+    since = start if len(side.schedules) > shared else None
+    schedules = [
+        (total, max(ours, theirs))
+        for (total, ours), (_, theirs) in zip(
+            before.schedules[:shared], received.schedules[:shared], strict=True
+        )
+    ] + side.schedules[shared:]
+    return _shared_record(before, received, side, since, schedules)
 
 
 def _merge_base(root: Path, base: str, commit: str) -> str | None:
@@ -535,20 +545,8 @@ def _shared_only_join(
     ours_extra, theirs_extra = extras
     side = received if theirs_extra else before
     since = start if ours_extra or theirs_extra else None
-    return Record(
-        kept_lines(
-            before.gates,
-            received.gates,
-            side.gates,
-            None if since is None else since.gates,
-        ),
-        kept_lines(
-            before.rules,
-            received.rules,
-            side.rules,
-            None if since is None else since.rules,
-        ),
-        shared_schedules + theirs_extra + ours_extra,
+    return _shared_record(
+        before, received, side, since, shared_schedules + theirs_extra + ours_extra
     )
 
 
