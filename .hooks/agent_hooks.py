@@ -895,7 +895,7 @@ def checked_session(
 def held_lock_reply(
     root: Path, held: tuple[str, list[str]], state: Path | None, building: str | None
 ) -> JsonObject:
-    from process_group import check_after_edits
+    from plan_waits import check_after_edits
 
     if check_after_edits(root, *held):
         if decisions := show_decisions(root, held[1], state):

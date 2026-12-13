@@ -894,18 +894,6 @@ def lock_time(lock: object) -> int | None:
         return None
 
 
-def check_after_edits(root: Path, lock: str, names: list[str]) -> bool:
-    """The check that holds the lock started after the last change of each changed file, its mode too; a deleted file's last change is its folder's."""
-    started = lock_time(lock)
-    edits = []
-    for name in names:
-        path = root / name
-        while not path.exists(follow_symlinks=False) and path != root:
-            path = path.parent
-        edits.append(path.lstat().st_ctime_ns)
-    return started is not None and bool(edits) and all(edit < started for edit in edits)
-
-
 def covering_minutes(
     root: Path, passed: tuple[str, str, int] | None, tip: str | None, base: str
 ) -> tuple[int, bool] | None:
