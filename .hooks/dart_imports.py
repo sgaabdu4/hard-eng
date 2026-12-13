@@ -2,8 +2,9 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 
 _TOKEN_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|==|\S")
 _BODY_TOKEN_RE = re.compile(
@@ -26,6 +27,8 @@ _Token = tuple[str, str, int]
 _CondKey = tuple[str, str | None]
 _Combinator = tuple[str, tuple[str, ...]]
 _LibraryPrefix = tuple[tuple[tuple[str, ...], ...], str]
+_SourceReader = Path | Callable[[str], str | None]
+_Owner = tuple[str, tuple[str, ...]]
 _DirectiveKey = tuple[
     str,
     tuple[tuple[str, ...], ...],
@@ -47,7 +50,7 @@ class _Directive:
     prefix: str
     combinators: tuple[_Combinator, ...]
 
-    def key(self) -> _DirectiveKey:
+    def key(self, owner: _Owner | None = None) -> _DirectiveKey:
         return (
             self.kind,
             self.metadata,
@@ -55,7 +58,7 @@ class _Directive:
             self.prefix,
             self.combinators,
             self.conds,
-            tuple(_uri_key(uri) for uri in self.uris),
+            tuple(_uri_key(uri, owner) for uri in self.uris),
         )
 
 
@@ -98,12 +101,63 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
     return None, name
 
 
-def _uri_key(uri: str) -> str:
+def _pubspec_name(text: str) -> str | None:
+    for line in text.splitlines():
+        if not line.startswith("name:"):
+            continue
+        raw = line.partition(":")[2].split("#", 1)[0].strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
+            raw = raw[1:-1]
+        return raw if _PKG_NAME.match(raw) else None
+    return None
+
+
+def _read_source(source: _SourceReader, rel: str) -> str | None:
+    if isinstance(source, Path):
+        target = source / rel
+        return target.read_text(errors="replace") if target.is_file() else None
+    return source(rel)
+
+
+def _owning_package(file_path: str, source: _SourceReader | None) -> _Owner | None:
+    if not file_path or source is None:
+        return None
+    parts = PurePosixPath(file_path).parts
+    for idx in range(len(parts) - 2, -1, -1):
+        if parts[idx] != "lib":
+            continue
+        pubspec = "/".join((*parts[:idx], "pubspec.yaml"))
+        raw = _read_source(source, pubspec)
+        if raw is not None:
+            pkg = _pubspec_name(raw)
+            return (pkg, parts[idx + 1 : -1]) if pkg is not None else None
+    return None
+
+
+def _relative_in_lib(uri: str, base_dirs: tuple[str, ...]) -> bool:
+    depth = len(base_dirs)
+    for seg in uri.split("/")[:-1]:
+        if seg == ".":
+            continue
+        if seg == "..":
+            if depth == 0:
+                return False
+            depth -= 1
+        else:
+            depth += 1
+    return True
+
+
+def _uri_key(uri: str, owner: _Owner | None = None) -> str:
     parts = _uri_parts(uri)
     if parts is None:
         return f"raw:{uri}"
     pkg, name = parts
-    return f"pkg:{pkg}:{name}" if pkg is not None else f"rel:{name}"
+    if pkg is not None:
+        return f"pkg:{pkg}:{name}"
+    if owner is not None and _relative_in_lib(uri, owner[1]):
+        return f"pkg:{owner[0]}:{name}"
+    return f"rel:{name}"
 
 
 def _apply_hunk_row(
@@ -454,7 +508,10 @@ def _parse_dart_file(
 
 
 def _directives_uri_only_rewrite(
-    old_directives: list[_Directive], new_directives: list[_Directive]
+    old_directives: list[_Directive],
+    new_directives: list[_Directive],
+    file_path: str = "",
+    source: _SourceReader | None = None,
 ) -> bool:
     if not old_directives or len(old_directives) != len(new_directives):
         return False
@@ -464,25 +521,33 @@ def _directives_uri_only_rewrite(
     added = list((new_counts - old_counts).elements())
     if not removed:
         return False
-    old_uri_tuples = {item.uris for item in old_directives}
-    new_uri_tuples = {item.uris for item in new_directives}
-    if any(item.uris in new_uri_tuples for item in removed) or any(
-        item.uris in old_uri_tuples for item in added
-    ):
+    if {item.uris for item in removed} & {item.uris for item in added}:
         return False
-    return Counter(item.key() for item in removed) == Counter(
-        item.key() for item in added
+    has_relative = any(
+        (parts := _uri_parts(uri)) is not None and parts[0] is None
+        for item in (*removed, *added)
+        for uri in item.uris
+    )
+    owner = _owning_package(file_path, source) if has_relative else None
+    return Counter(item.key(owner) for item in removed) == Counter(
+        item.key(owner) for item in added
     )
 
 
-def dart_patch_nonvisual(patch: str, text: str) -> bool:
-    """Whether a unified Dart patch over `text` is a URI-only import/export rewrite or comment-only edit, reconstructing the old file once."""
-    from native_ui import _canonical_stream, _interp_spans
+def dart_patch_check(
+    patch: str,
+    text: str,
+    file_path: str = "",
+    source: _SourceReader | None = None,
+    always_visible: bool = False,
+) -> tuple[bool, bool] | None:
+    """Classify a unified Dart patch over `text` once: `(visible, dart_uri_only)`, or `None` when reconstruction fails."""
+    from native_ui import _canonical_stream, _interp_spans, is_dart_visible
 
     new_lines = text.splitlines()
     old_lines = _reconstruct_strict_old_lines(patch, new_lines)
     if old_lines is None:
-        return False
+        return None
     old_text = "\n".join(old_lines)
     new_text = "\n".join(new_lines)
     old_spans = _interp_spans(old_text, ".dart")
@@ -495,9 +560,13 @@ def dart_patch_nonvisual(patch: str, text: str) -> bool:
         if (
             old_lib == new_lib
             and old_body == new_body
-            and _directives_uri_only_rewrite(old_directives, new_directives)
+            and _directives_uri_only_rewrite(
+                old_directives, new_directives, file_path, source
+            )
         ):
-            return True
-    return _canonical_stream(old_text, old_spans) == _canonical_stream(
-        new_text, new_spans
-    )
+            return False, True
+    if _canonical_stream(old_text, old_spans) == _canonical_stream(new_text, new_spans):
+        return False, False
+    return (
+        always_visible or is_dart_visible(new_text) or is_dart_visible(old_text)
+    ), False

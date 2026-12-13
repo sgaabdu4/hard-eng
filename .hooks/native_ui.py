@@ -118,6 +118,8 @@ DART_UI = re.compile(
 SWIFT_TOKEN = re.compile(r'//|/\*|#*"""|#*"|[()]')
 SWIFT_STRING_STOP = re.compile(r'["\\\n]')
 DART_TOKEN = re.compile(r"""//|/\*|r?(?:'''|\"\"\"|'|\")|[{}]""")
+_DART_STARTS = ("import ", "import'", 'import"', "export ", "export'", 'export"')
+_DART_QUOTES = ("'", '"', "r'", 'r"', "/*")
 DART_STRING_STOP = re.compile(r"""['"\\$\n]""")
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 SKIP_DIRS = frozenset(
@@ -353,6 +355,33 @@ def change_is_visible(patch: str, text: str, shows: Callable[[str], bool]) -> bo
         if line.startswith("-") and not line.startswith("---")
     )
     return bool(deleted) and shows(deleted)
+
+
+def dart_import_visible(
+    patch: str,
+    text: str,
+    path: str,
+    read: Path | Callable[[str], str | None] | None,
+    theme: bool,
+) -> tuple[bool, bool] | None:
+    """Classify `(visible, dart_uri_only)` once when `patch` edits Dart import/export URI lines on both sides."""
+    sides: set[str] = set()
+    for raw in patch.splitlines():
+        if raw[:1] in "+-" and not raw.startswith(("+++", "---")):
+            b = raw[1:].lstrip()
+            t = b.partition(")")[2].lstrip() if b.startswith(("if ", "if(")) else b
+            if b.startswith(_DART_STARTS) or (
+                t.startswith(_DART_QUOTES)
+                and (".dart'" in b or '.dart"' in b)
+                and ".dart'," not in b
+                and '.dart",' not in b
+            ):
+                sides.add(raw[0])
+                if len(sides) == 2:
+                    from dart_imports import dart_patch_check
+
+                    return dart_patch_check(patch, text, path, read, theme)
+    return None
 
 
 def is_dart_visible(text: str) -> bool:

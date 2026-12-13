@@ -755,8 +755,15 @@ def _ui_form_problems(
     source_texts = _source_texts(
         [(name, patch) for name, patch, _ in raw_changes], read_plan
     )
+
+    def read_optional(path: str) -> str | None:
+        try:
+            return read_plan(path)
+        except (KeyError, OSError, ValueError):
+            return None
+
     changes = [
-        Change(name, patch, source_texts.get(name), renamed=renamed)
+        Change(name, patch, source_texts.get(name), renamed=renamed, read=read_optional)
         for name, patch, renamed in raw_changes
     ]
     visible = visible_files(changes)

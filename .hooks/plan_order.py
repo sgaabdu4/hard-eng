@@ -81,19 +81,20 @@ def _commit(chunk: str) -> Commit:
             if line.startswith(":"):
                 meta, _, name = line.partition("\t")
                 files[_unquote(name)] = Touch(meta.split()[-1][:1])
-        elif hunk:
-            if current is not None and line[:1] in {"+", "-"}:
+        elif hunk or line.startswith("@@"):
+            if current is not None and (
+                line.startswith("@@") or line[:1] in {"+", "-"}
+            ):
                 current.patch.append(line)
                 if line[0] == "+":
                     current.added.append(line[1:])
+            hunk = True
         elif line.startswith(("--- a/", "+++ b/", '--- "a/', '+++ "b/')):
             current = files.get(
                 _unquote(line[4:].removesuffix("\t"))
                 .removeprefix("a/")
                 .removeprefix("b/")
             )
-        elif line.startswith("@@"):
-            hunk = True
     return Commit(sha, date, files)
 
 
@@ -222,7 +223,11 @@ def _test_line(name: str) -> Callable[[Touch], bool]:
     found = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
 
     def adds(touch: Touch) -> bool:
-        signs = {line[0] for line in touch.patch if found.search(line, 1)}
+        signs = {
+            line[0]
+            for line in touch.patch
+            if line[:1] in {"+", "-"} and found.search(line, 1)
+        }
         return signs == {"+"}
 
     return adds
@@ -306,6 +311,7 @@ def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | 
                         if name.endswith((".dart", ".swift"))
                         and (root / name).is_file()
                         else None,
+                        read=root,
                     )
                 )
             ),
