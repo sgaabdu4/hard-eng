@@ -15,13 +15,14 @@ CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"
 
 
 class Action(NamedTuple):
-    """One command, file edit or reference read the client recorded, whether it succeeded, its output's end and its whole result."""
+    """One command, file edit or reference read the client recorded, whether it succeeded, its output's end, its whole result and optional working directory."""
 
     kind: str
     detail: str
     ok: bool
     output: str = ""
     result: str = ""
+    cwd: str = ""
 
 
 def _file_change_actions(item: dict[str, object]) -> list[Action]:
@@ -47,8 +48,11 @@ def codex_actions(found: list[dict[str, object]]) -> list[Action]:
         if item.get("type") == "command_execution":
             ok = item.get("exit_code") == 0
             result = str(item.get("aggregated_output") or "")
+            cwd = str(item.get("cwd") or "")
             actions.append(
-                Action("command", str(item.get("command")), ok, result[-2000:], result)
+                Action(
+                    "command", str(item.get("command")), ok, result[-2000:], result, cwd
+                )
             )
         elif item.get("type") == "file_change":
             actions += _file_change_actions(item)
@@ -74,7 +78,8 @@ def codex_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
             )
             ok = item.get("exit_code") == 0
             result = str(item.get("aggregated_output") or "")
-            actions.append(Action("command", command, ok, result[-2000:], result))
+            cwd = str(item.get("cwd") or "")
+            actions.append(Action("command", command, ok, result[-2000:], result, cwd))
         elif item.get("type") == "FileChange":
             actions += _file_change_actions(item)
     return actions
