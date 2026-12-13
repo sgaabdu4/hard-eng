@@ -679,12 +679,14 @@ def _surface_items(tail: str) -> list[str]:
     start = i = 0
     while i < len(tail):
         if tail[i] == "`":
-            i = end + 1 if (end := tail.find("`", i + 1)) >= 0 else len(tail)
+            if (end := tail.find("`", i + 1)) < 0:
+                return []
+            i = end + 1
             continue
-        if tail[i] in ",;" or tail[i].isspace():
+        if tail[i] == "," or tail[i].isspace():
             rest = tail[i + 1 :].lstrip()
             has_and = rest.startswith("and") and rest[3:4].isspace()
-            if tail[i] in ",;" or has_and:
+            if tail[i] == "," or has_and:
                 items.append(tail[start:i])
                 start = i = len(tail) - len(rest[3:].lstrip()) if has_and else i + 1
                 continue
@@ -692,25 +694,23 @@ def _surface_items(tail: str) -> list[str]:
     return [*items, tail[start:]]
 
 
-def _leading_route(item: str) -> str | None:
-    text = item.strip()
-    if text.startswith("`"):
-        head, sep, _ = text[1:].partition("`")
-        token = head.strip().split(maxsplit=1)[0] if sep and head.strip() else ""
-    else:
-        token = text.split(maxsplit=1)[0].rstrip(".,;:)") if text else ""
-    return token if token.startswith("/") else None
-
-
 def surface_routes(plan_text: str) -> list[str]:
     """The route at the start of each item of the plan's `Surface:` line, or an empty list."""
     found = SURFACE_LINE.search(reference_section(plan_text))
     routes: list[str] = []
     for item in _surface_items(found[1]) if found else ():
-        if item.lstrip().startswith("rendered by"):
+        if not (text := item.strip()):
+            continue
+        if text.startswith("rendered by"):
             break
-        if route := _leading_route(item):
-            routes.append(route)
+        if text[0] == "`":
+            token = (text[1:].partition("`")[0].strip().split(maxsplit=1) or [""])[0]
+        else:
+            token = text.split(maxsplit=1)[0].rstrip(".,:")
+            while token.endswith(")") and token.count(")") > token.count("("):
+                token = token[:-1].rstrip(".,:")
+        if token.startswith("/"):
+            routes.append(token)
     return routes
 
 

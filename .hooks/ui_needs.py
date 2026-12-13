@@ -191,22 +191,40 @@ def _surface_line(text: str) -> str | None:
     )
 
 
+def _native_only_plan(
+    root: Path,
+    name: str,
+    owners: dict[str, list[str]],
+    web_files: set[str],
+) -> bool:
+    owned = owners.get(name, [])
+    if not owned or not is_native(owned, root):
+        return False
+    covered = {
+        file for other, files in owners.items() if other != name for file in files
+    }
+    return web_files <= covered
+
+
 def _web_plan_routes(
     root: Path,
     active: dict[str, str],
     plan_routes: dict[str, tuple[str, ...]],
     visible: list[str],
-    candidates: list[str],
 ) -> tuple[dict[str, tuple[str, ...]], str | None]:
+    owners = (
+        {name: list(owner_lines(text, visible)) for name, text in active.items()}
+        if len(active) > 1
+        else {}
+    )
+    web_files = (
+        {name for name in visible if not is_native([name], root)} if owners else set()
+    )
     web: dict[str, tuple[str, ...]] = {}
     unread: list[str] = []
     for name, routes in plan_routes.items():
-        if not routes and len(active) > 1:
-            owned = list(owner_lines(active[name], visible)) or list(
-                owner_lines(active[name], candidates)
-            )
-            if owned and is_native(owned, root):
-                continue
+        if not routes and _native_only_plan(root, name, owners, web_files):
+            continue
         web[name] = routes
         if not routes and (line := _surface_line(active[name])) is not None:
             unread.append(f"{name}: `{line}`")
@@ -228,7 +246,6 @@ def _web_evidence(
     active: dict[str, str],
     plan_routes: dict[str, tuple[str, ...]],
     visible: list[str],
-    candidates: list[str],
     dirty_ui: bool,
     min_mtime_ns: int,
     new_findings: NewFindings,
@@ -237,9 +254,7 @@ def _web_evidence(
     from ui_drift import library_file, screens_problem
     from ui_regress import regress_problem
 
-    web_routes, problem = _web_plan_routes(
-        root, active, plan_routes, visible, candidates
-    )
+    web_routes, problem = _web_plan_routes(root, active, plan_routes, visible)
     if problem:
         if (library := library_file(root, visible)) is not None:
             problem += f"; {library} is in the shared UI library, so the plan's Surface must name 2 or more routes"
@@ -325,7 +340,6 @@ def ui_evidence(
             active,
             plan_routes,
             visible,
-            candidates,
             dirty_ui,
             min_mtime_ns,
             new_findings,
