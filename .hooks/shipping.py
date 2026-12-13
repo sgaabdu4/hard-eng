@@ -76,6 +76,7 @@ class FailedCheck(ShippingError):
     def __init__(self, check: str) -> None:
         super().__init__(f"required check is not successful: {check}")
         self.check = check
+        self.running: PendingCheck | None = None
 
 
 class NotOpen(ShippingError):
@@ -692,9 +693,15 @@ def _checks(
             _finished_check(run, name, policy["ci_seconds"])
         except FailedCheck as error:
             failed = failed or error
-    if failed:
+    raise_first(failed, waiting)
+
+
+def raise_first(failed: FailedCheck | None, waiting: PendingCheck | None) -> None:
+    """A failure comes first and carries a check still running beside it, which can still end skipped; then a missing, cancelled or running check."""
+    if failed is not None:
+        failed.running = waiting if type(waiting) is PendingCheck else None
         raise failed
-    if waiting:
+    if waiting is not None:
         raise waiting
 
 
