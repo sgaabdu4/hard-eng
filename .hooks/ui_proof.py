@@ -33,6 +33,7 @@ NewFindings = Callable[[Mapping[str, object]], str | None]
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
 )
+STATIC_VISIBLE = MARKUP | ASSETS | frozenset((".arb", ".storyboard", ".xib"))
 CATALOG_FOLDERS = frozenset(("l10n", "locales", "i18n", "messages"))
 PAGE_WRITE = re.compile(
     r"innerHTML|textContent|createElement|\.style\b|className|classList"
@@ -68,6 +69,7 @@ class Change:
     path: str
     patch: str | None
     text: str | None = None
+    renamed: bool = False
 
 
 def sha256(data: bytes) -> str:
@@ -82,39 +84,49 @@ def changed_lines(patch: str) -> list[str]:
     ]
 
 
-def _is_dart_import_only(suffix: str, patch: str, text: str | None) -> bool:
-    if suffix != ".dart" or text is None:
+def _is_dart_import_only(change: Change, path: PurePosixPath | None = None) -> bool:
+    if change.renamed or change.patch is None or change.text is None:
+        return False
+    target = path or PurePosixPath(change.path)
+    if target.suffix.lower() != ".dart" or "lib" not in target.parts:
+        return False
+    sides = {
+        line[0]
+        for line in change.patch.splitlines()
+        if line[:1] in "+-"
+        and not line.startswith(("+++", "---"))
+        and ("import" in line or "export" in line or ".dart" in line)
+    }
+    if len(sides) < 2:
         return False
     from dart_imports import is_dart_import_only_patch
 
-    return is_dart_import_only_patch(patch, text)
+    return is_dart_import_only_patch(change.patch, change.text)
 
 
 def is_visible(change: Change) -> bool:
     """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
     path = PurePosixPath(change.path)
-    if is_test_path(path):
+    if is_test_path(path) or _is_dart_import_only(change, path):
         return False
     if change.patch is None:
         return True
     suffix = path.suffix.lower()
     comment_only = is_comment_only_patch(suffix, change.patch, change.text)
-    if comment_only is True or _is_dart_import_only(suffix, change.patch, change.text):
+    if comment_only is True:
         return False
     lines = changed_lines(change.patch)
     if comment_only is None and not any(
         line.strip() and not COMMENT_LINE.match(line) for line in lines
     ):
         return False
-    if suffix in MARKUP or suffix in ASSETS or is_theme_path(change.path):
+    if suffix in STATIC_VISIBLE or is_theme_path(change.path):
         return True
-    if suffix in {".arb", ".storyboard", ".xib"} or (
-        suffix == ".json" and CATALOG_FOLDERS & {part.lower() for part in path.parts}
-    ):
+    if suffix == ".json" and CATALOG_FOLDERS & {p.lower() for p in path.parts}:
         return True
-    text = change.text if change.text is not None else "\n".join(lines)
     if change.text is None and suffix in {".dart", ".swift"}:
         return suffix == ".swift" or "lib" in path.parts
+    text = change.text if change.text is not None else "\n".join(lines)
     if suffix == ".dart":
         return "lib" in path.parts and change_is_visible(
             change.patch, text, is_dart_visible
@@ -722,6 +734,9 @@ def visible_changes(
             (root / name).read_text(errors="replace")
             if (root / name).is_file()
             else None,
+            renamed=bool(
+                item.get("previous_filename") or item.get("status") == "renamed"
+            ),
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
@@ -752,7 +767,12 @@ def ship_problem(
     from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
     changes, visible = visible_changes(root, files, patterns)
-    if problem := motion_problem(root, changes, videos):
+    visible_set = set(visible)
+    if problem := motion_problem(
+        root,
+        [c for c in changes if c.path in visible_set or not _is_dart_import_only(c)],
+        videos,
+    ):
         return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):

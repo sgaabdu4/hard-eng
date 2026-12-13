@@ -747,13 +747,17 @@ def _ui_form_problems(
             and item.get("status") != "removed"
             and isinstance(item.get("patch"), str)
             else None,
+            bool(item.get("previous_filename") or item.get("status") == "renamed"),
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
     ]
-    source_texts = _source_texts(raw_changes, read_plan)
+    source_texts = _source_texts(
+        [(name, patch) for name, patch, _ in raw_changes], read_plan
+    )
     changes = [
-        Change(name, patch, source_texts.get(name)) for name, patch in raw_changes
+        Change(name, patch, source_texts.get(name), renamed=renamed)
+        for name, patch, renamed in raw_changes
     ]
     visible = visible_files(changes)
     if not visible:
