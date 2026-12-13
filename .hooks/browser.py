@@ -534,9 +534,7 @@ def measure_page(
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from browser_notes import session_actions
     from ui_measure import measure_script, same_element_script
-    from ui_motion import reduced_motion
 
-    still = reduced_motion(tool, folder, session)
     reply = require(
         run_tool(
             tool,
@@ -569,7 +567,6 @@ def measure_page(
     return [
         *others,
         *axe,
-        *still,
         *({key: value for key, value in item.items() if key != "path"} for item in own),
     ], measured
 

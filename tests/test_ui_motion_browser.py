@@ -1,13 +1,11 @@
 """Motion rules of `browser measure`, and the share of empty space on the first screen."""
 
-import json
 from pathlib import Path
 from types import ModuleType
 from typing import cast
 
 import pytest
-from measure_pages import BASE, found, measure_html
-from test_browser import plain_step, session
+from measure_pages import found, measure_html
 
 
 def motion(
@@ -245,58 +243,6 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
     ]
 
 
-MOVING = (
-    "@keyframes pulse{50%{transform:scale(1.1)}}@keyframes rise{from{translate:0 8px}}"
-    ".badge,.calm,.night,.paused{display:inline-block}.badge,.calm,.paused{animation:pulse 2s ease-in-out infinite}"
-    ".card{animation:rise 300ms ease-out}.spin{display:inline-block;animation:pulse 1s linear infinite}"
-    "@media (prefers-color-scheme: dark){.night{animation:pulse 2s ease-in-out infinite}}"
-    "@media (prefers-reduced-motion: reduce){.calm{animation:none}.paused{animation-play-state:paused}.unused{color:red}}"
-)
-MOVING_BODY = (
-    "<span class=badge>Pulsing badge</span><span class=calm>Calm badge</span><span class=night>Night badge</span>"
-    "<span class=paused>Paused badge</span><span class=badge style=visibility:hidden>Hidden badge</span>"
-    "<div class=card>Rising card</div><div style=opacity:0><span class=badge>Faded slide badge</span></div>"
-    "<iframe class=badge srcdoc=Frame></iframe>"
-    "<div role=status><i class=spin aria-hidden=true>A</i><span>Loading</span></div>"
-)
-
-
-def test_an_element_that_still_moves_under_reduced_motion_is_found(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    (tmp_path / "pages" / "r.html").write_text(
-        f"<!doctype html><html lang=en><title>T</title><style>{BASE}{MOVING}</style><body><main>{MOVING_BODY}</main></body>"
-    )
-    tab = session()
-    plain_step(tmp_path, tab, "set", "viewport", "1280", "900")
-    plain_step(tmp_path, tab, "open", f"{site}/r.html")
-    try:
-        plain_step(tmp_path, tab, "set", "media", "dark")
-        assert (
-            browser.browser_command(
-                tmp_path, ["measure", "--session", tab, "--name", "r"]
-            )
-            == 0
-        )
-        scheme = plain_step(
-            tmp_path,
-            tab,
-            "eval",
-            "[matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]",
-        )
-    finally:
-        plain_step(tmp_path, tab, "close")
-    record = json.loads((tmp_path / ".hard-eng/browser/r-1280.json").read_text())
-    items = found(record, "motion-guard")
-    assert sorted((item["at"], item["why"]) for item in items) == [
-        ("Night badge", "reduced"),
-        ("Pulsing badge", "reduced"),
-        ("Rising card", "reduced"),
-        ("iframe", "reduced"),
-    ]
-    assert json.loads(scheme) == [True, False]
-
-
 OVERLAYS = (
     "<div popover=manual id=p1>Plain popover</div><div popover=manual id=p2 class=soft>Fading popover</div>"
     "<div role=menu class=menu>Plain menu</div><div role=alert class=toast>Saved alert</div>"
@@ -337,30 +283,3 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         steps=[("set", "media", "reduced-motion")],
     )
     assert found(reduced, "enter-motion") == []
-
-
-def test_a_layout_that_changes_under_reduced_motion_adds_no_shift(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    css = ".hero{height:400px;background:#eee}.below{height:600px;background:#ddd}@media (prefers-reduced-motion: reduce){.hero{height:40px}}"
-    (tmp_path / "pages" / "h.html").write_text(
-        f"<!doctype html><html lang=en><title>T</title><style>{BASE}{css}</style><body><main><div class=hero>Hero</div><div class=below>Text below the hero</div></main></body>"
-    )
-    tab = session()
-    plain_step(tmp_path, tab, "set", "viewport", "1280", "900")
-    plain_step(tmp_path, tab, "open", f"{site}/h.html")
-    try:
-        for name in ("h", "h2"):
-            assert (
-                browser.browser_command(
-                    tmp_path, ["measure", "--session", tab, "--name", name]
-                )
-                == 0
-            )
-    finally:
-        plain_step(tmp_path, tab, "close")
-    for name in ("h", "h2"):
-        record = json.loads(
-            (tmp_path / f".hard-eng/browser/{name}-1280.json").read_text()
-        )
-        assert found(record, "layout-shift") == []
