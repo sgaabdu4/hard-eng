@@ -262,8 +262,8 @@ BEHIND = (
     "</section></main>"
 )
 ENTRY = (
-    "<style>dialog,[role=dialog]{animation:fade .2s ease-out}@keyframes fade{from{opacity:0}}"
-    "@media (prefers-reduced-motion: reduce){dialog,[role=dialog]{animation:none}}</style>"
+    "<style>dialog,[role=dialog]{{animation:fade .2s ease-out}}@keyframes fade{{from{{opacity:0}}}}"
+    "@media (prefers-reduced-motion: reduce){{dialog,[role=dialog]{{animation:none}}}}</style>"
 )
 SHEET = (
     ENTRY + f"<div role=dialog aria-modal=true style='{SHEET_STYLE}'>{{inner}}</div>"
