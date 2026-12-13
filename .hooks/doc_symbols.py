@@ -1,29 +1,18 @@
 """HE-LIVING-DOCS: extract CLI flags, exported symbols and config keys removed by a branch diff and flag core docs that still name them."""
 
-import re
 from pathlib import PurePosixPath
 
 from plans import _is_test as is_test_path
-from removed_tests import defined_names
 from source_scan import JAVASCRIPT
 
-CLI_FLAG = re.compile(r"(?<![A-Za-z0-9_-])(--[a-z][a-z0-9-]{2,})(?![A-Za-z0-9_-])")
-PY_BINDING = re.compile(r"^([A-Za-z][A-Za-z0-9_]{2,})\s*(?::[^=]+)?=(?!=)")
-JS_REEXPORT = re.compile(r"^export\s+(?:type\s+)?\{([^}]+)\}")
-TOP_FUNC = re.compile(
-    r"^(?:(?:public|open)\s+)?(?:func|type|const|var)\s+([A-Za-z]\w*)\b"
-)
-JSON_KEY = re.compile(r'"([A-Za-z][A-Za-z0-9_-]{2,})"\s*:')
-TOML_TABLE = re.compile(r"^\s*\[+([^\]]+)\]+")
-TOML_ASSIGN = re.compile(r"""^\s*([A-Za-z0-9_."' -]+?)\s*=""")
-YAML_KEY = re.compile(r"""^\s*["']?([A-Za-z][A-Za-z0-9_-]{2,})["']?\s*:""")
-IDENT_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,}")
-SCRIPT_PREFIX = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+run|make)\s+\S+\s*")
 STYLE_SUFFIXES = frozenset({".css", ".scss", ".less"})
 DOC_SUFFIXES = frozenset({".md", ".markdown", ".rst", ".adoc", ".txt"})
 SKIP_CONFIGS = frozenset(
     {"package-lock.json", "hard-eng.debt.json", "hard-eng.shard-times.json"}
 )
+SCRIPT_RUNNERS = frozenset({"npm", "pnpm", "yarn", "bun"})
+GO_SWIFT_MODIFIERS = frozenset({"public", "open"})
+GO_SWIFT_KEYWORDS = frozenset({"func", "type", "const", "var"})
 EXPORT_PREFIXES: dict[str, tuple[str, ...]] = {
     ".py": ("def ", "async def ", "class "),
     ".pyi": ("def ", "async def ", "class "),
@@ -42,18 +31,115 @@ def _is_source_or_config(name: str) -> bool:
     return not (is_test_path(pure) or pure.name.endswith("_test.go"))
 
 
+def _is_word_char(ch: str) -> bool:
+    return ch.isascii() and (ch.isalnum() or ch == "_")
+
+
+def _is_ident_char(ch: str) -> bool:
+    return ch.isascii() and (ch.isalnum() or ch in "_-")
+
+
+def _is_flag_char(ch: str) -> bool:
+    return ch.isascii() and (ch.islower() or ch.isdigit() or ch == "-")
+
+
+def _is_ident(word: str) -> bool:
+    return (
+        len(word) >= 3
+        and word[0].isascii()
+        and word[0].isalpha()
+        and all(_is_ident_char(ch) for ch in word)
+    )
+
+
+def _is_toml_segment(part: str) -> bool:
+    return (
+        bool(part)
+        and part[0].isascii()
+        and part[0].isalpha()
+        and all(_is_ident_char(ch) for ch in part)
+    )
+
+
+def _is_boundary_char(ch: str, *, include_dot: bool) -> bool:
+    return _is_ident_char(ch) or (include_dot and ch == ".")
+
+
+def _contains_bounded(text: str, item: str, *, include_dot: bool = False) -> bool:
+    start = 0
+    size = len(item)
+    limit = len(text)
+    while (pos := text.find(item, start)) != -1:
+        before_ok = pos == 0 or not _is_boundary_char(
+            text[pos - 1], include_dot=include_dot
+        )
+        after_ok = pos + size == limit or not _is_boundary_char(
+            text[pos + size], include_dot=include_dot
+        )
+        if before_ok and after_ok:
+            return True
+        start = pos + 1
+    return False
+
+
+def _cli_flags(text: str) -> list[str]:
+    found: list[str] = []
+    pos = 0
+    limit = len(text)
+    while (at := text.find("--", pos)) != -1:
+        if (
+            (at == 0 or not _is_ident_char(text[at - 1]))
+            and at + 2 < limit
+            and text[at + 2].isascii()
+            and text[at + 2].islower()
+        ):
+            end = at + 3
+            while end < limit and _is_flag_char(text[end]):
+                end += 1
+            if end - at >= 5 and (end == limit or not _is_ident_char(text[end])):
+                found.append(text[at:end])
+            pos = end
+        else:
+            pos = at + 2
+    return found
+
+
 def _public_defined(line: str) -> list[str]:
+    from removed_tests import defined_names
+
     return [word for word in defined_names(line) if len(word) >= 3 and word[0] != "_"]
 
 
+def _py_binding(line: str) -> list[str]:
+    if not (line and line[0].isascii() and line[0].isalpha()):
+        return []
+    end = 1
+    while end < len(line) and _is_word_char(line[end]):
+        end += 1
+    if end < 3:
+        return []
+    rest = line[end:].lstrip()
+    if rest.startswith(":"):
+        _, eq, after = rest.partition("=")
+        return [line[:end]] if eq and not after.startswith("=") else []
+    return [line[:end]] if rest.startswith("=") and not rest.startswith("==") else []
+
+
 def _js_reexports(line: str) -> list[str]:
-    match = JS_REEXPORT.match(line)
-    if not match:
+    if not line.startswith("export") or len(line) < 7 or not line[6].isspace():
+        return []
+    rest = line[6:].lstrip()
+    if rest.startswith("type") and len(rest) > 4 and rest[4].isspace():
+        rest = rest[4:].lstrip()
+    if not rest.startswith("{"):
+        return []
+    body, close, _ = rest[1:].partition("}")
+    if not close:
         return []
     found: list[str] = []
-    for item in match[1].split(","):
+    for item in body.split(","):
         alias = item.split(" as ")[-1].strip().removeprefix("type ").strip()
-        if IDENT_TOKEN.fullmatch(alias):
+        if _is_ident(alias):
             found.append(alias)
     return found
 
@@ -70,17 +156,29 @@ def _py_reexports(line: str, is_init: bool) -> list[str]:
         part = item.strip()
         if " as " in part:
             alias = part.split(" as ", 1)[1].strip()
-            if IDENT_TOKEN.fullmatch(alias):
+            if _is_ident(alias):
                 found.append(alias)
-        elif is_init and IDENT_TOKEN.fullmatch(part):
+        elif is_init and _is_ident(part):
             found.append(part)
     return found
 
 
 def _go_or_swift_names(suffix: str, line: str) -> list[str]:
-    if match := TOP_FUNC.match(line):
-        word = match[1]
-        if len(word) >= 3 and (suffix == ".swift" or word[0].isupper()):
+    parts = line.split(None, 3)
+    if parts[:1] and parts[0] in GO_SWIFT_MODIFIERS:
+        parts = parts[1:]
+    if len(parts) >= 2 and parts[0] in GO_SWIFT_KEYWORDS:
+        raw = parts[1]
+        end = 0
+        while end < len(raw) and _is_word_char(raw[end]):
+            end += 1
+        word = raw[:end]
+        if (
+            len(word) >= 3
+            and word[0].isascii()
+            and word[0].isalpha()
+            and (suffix == ".swift" or word[0].isupper())
+        ):
             return [word]
     return _public_defined(line) if suffix == ".swift" else []
 
@@ -89,8 +187,8 @@ def _exported_names(suffix: str, line: str, is_init: bool) -> list[str]:
     if not line or line[0].isspace() or line.startswith(("#", "//", "/*", "*")):
         return []
     if suffix in {".py", ".pyi"}:
-        if binding := PY_BINDING.match(line):
-            return [binding[1]]
+        if binding := _py_binding(line):
+            return binding
         if reexported := _py_reexports(line, is_init):
             return reexported
     if suffix in JAVASCRIPT and (reexported := _js_reexports(line)):
@@ -100,13 +198,18 @@ def _exported_names(suffix: str, line: str, is_init: bool) -> list[str]:
     return _go_or_swift_names(suffix, line) if suffix in {".go", ".swift"} else []
 
 
-def _is_toml_segment(part: str) -> bool:
-    return (
-        bool(part)
-        and part[0].isascii()
-        and part[0].isalpha()
-        and all(ch.isascii() and (ch.isalnum() or ch in "_-") for ch in part)
-    )
+def _json_keys(line: str) -> list[str]:
+    found: list[str] = []
+    pos = 0
+    while (start := line.find('"', pos)) != -1:
+        end = line.find('"', start + 1)
+        if end == -1:
+            break
+        key = line[start + 1 : end]
+        if _is_ident(key) and line[end + 1 :].lstrip().startswith(":"):
+            found.append(key)
+        pos = end + 1
+    return found
 
 
 def _toml_parts(raw: str) -> list[str]:
@@ -115,17 +218,28 @@ def _toml_parts(raw: str) -> list[str]:
 
 
 def _toml_keys(line: str) -> list[str]:
-    if match := TOML_TABLE.match(line):
-        parts = _toml_parts(match[1])
-        if not parts or not IDENT_TOKEN.fullmatch(parts[-1]):
-            return []
-        return [".".join(parts), parts[-1]] if len(parts) > 1 else [parts[0]]
-    if match := TOML_ASSIGN.match(line):
-        parts = _toml_parts(match[1])
-        if not parts or not IDENT_TOKEN.fullmatch(parts[-1]):
-            return []
-        return [".".join(parts), parts[-1]] if len(parts) > 1 else [parts[0]]
-    return []
+    stripped = line.lstrip()
+    if stripped.startswith("["):
+        inner, close, _ = stripped.lstrip("[").partition("]")
+        parts = _toml_parts(inner) if close else []
+    elif "=" in stripped:
+        left, _, right = stripped.partition("=")
+        parts = _toml_parts(left.strip()) if not right.startswith("=") else []
+    else:
+        return []
+    if not parts or not _is_ident(parts[-1]):
+        return []
+    return [".".join(parts), parts[-1]] if len(parts) > 1 else [parts[0]]
+
+
+def _yaml_keys(line: str) -> list[str]:
+    left, colon, _ = line.partition(":")
+    if not colon:
+        return []
+    key = left.strip()
+    if len(key) >= 2 and key[0] == key[-1] and key[0] in "\"'":
+        key = key[1:-1]
+    return [key] if _is_ident(key) else []
 
 
 def _walk_toml(value: object, prefix: str, out: set[str]) -> None:
@@ -152,30 +266,13 @@ def _toml_present_keys(text: str) -> set[str] | None:
     return present
 
 
-def _is_key_char(ch: str) -> bool:
-    return ch.isascii() and (ch.isalnum() or ch in "_-.")
-
-
-def _contains_dotted(text: str, item: str) -> bool:
-    start = 0
-    size = len(item)
-    limit = len(text)
-    while (pos := text.find(item, start)) != -1:
-        before_ok = pos == 0 or not _is_key_char(text[pos - 1])
-        after_ok = pos + size == limit or not _is_key_char(text[pos + size])
-        if before_ok and after_ok:
-            return True
-        start = pos + 1
-    return False
-
-
 def _config_keys(suffix: str, line: str) -> list[str]:
     if suffix in {".json", ".jsonc"}:
-        return JSON_KEY.findall(line)
+        return _json_keys(line)
     if suffix == ".toml":
         return _toml_keys(line)
     if suffix in {".yml", ".yaml"}:
-        return [match[1]] if (match := YAML_KEY.match(line)) else []
+        return _yaml_keys(line)
     return []
 
 
@@ -194,7 +291,7 @@ def _extract_candidates(
         is_init = pure.name == "__init__.py"
         for _, line in lines:
             if suffix not in STYLE_SUFFIXES and "--" in line:
-                flags.update(CLI_FLAG.findall(line))
+                flags.update(_cli_flags(line))
             names.update(_exported_names(suffix, line, is_init))
             names.update(_config_keys(suffix, line))
     return flags, names
@@ -212,9 +309,13 @@ def _filter_still_present(
         if not _is_source_or_config(path):
             continue
         if remaining_flags and "--" in text:
-            remaining_flags.difference_update(CLI_FLAG.findall(text))
+            remaining_flags = {
+                flag for flag in remaining_flags if not _contains_bounded(text, flag)
+            }
         if remaining_plain:
-            remaining_plain.difference_update(IDENT_TOKEN.findall(text))
+            remaining_plain = {
+                name for name in remaining_plain if not _contains_bounded(text, name)
+            }
         if remaining_dotted:
             if (
                 path.lower().endswith(".toml")
@@ -225,26 +326,40 @@ def _filter_still_present(
                 remaining_dotted = {
                     item
                     for item in remaining_dotted
-                    if not _contains_dotted(text, item)
+                    if not _contains_bounded(text, item, include_dot=True)
                 }
     return remaining_flags, remaining_plain | remaining_dotted
+
+
+def _strip_script_prefix(span: str) -> str:
+    parts = span.split(None, 3)
+    if len(parts) >= 3 and parts[0] in SCRIPT_RUNNERS and parts[1] == "run":
+        return parts[3] if len(parts) == 4 else ""
+    if len(parts) >= 2 and parts[0] == "make":
+        tail = span.split(None, 2)
+        return tail[2] if len(tail) == 3 else ""
+    return span
 
 
 def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
     found: set[str] = set()
     if flags and "--" in line:
-        found.update(flags.intersection(CLI_FLAG.findall(line)))
+        found.update(flag for flag in flags if _contains_bounded(line, flag))
     if names and "`" in line:
         plain = {name for name in names if "." not in name}
         dotted = [name for name in names if "." in name]
         for span in line.split("`")[1::2]:
-            stripped = SCRIPT_PREFIX.sub("", span.strip())
+            stripped = _strip_script_prefix(span.strip())
             matched_dotted = [
-                item for item in dotted if _contains_dotted(stripped, item)
+                item
+                for item in dotted
+                if _contains_bounded(stripped, item, include_dot=True)
             ]
             found.update(matched_dotted)
             leaves = {item.rsplit(".", 1)[-1] for item in matched_dotted}
-            found.update(plain.intersection(IDENT_TOKEN.findall(stripped)) - leaves)
+            found.update(
+                item for item in plain - leaves if _contains_bounded(stripped, item)
+            )
     return sorted(found)
 
 
