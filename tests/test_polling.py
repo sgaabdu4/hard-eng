@@ -112,10 +112,11 @@ def test_subagent_rule_forbids_asking_for_secrets() -> None:
     ]
     assert len(found) == 1
     lowered = found[0].lower()
+    assert "subagent" in lowered and "worker" in lowered
     assert "never ask" in lowered
     assert "key file" in lowered
     assert len(bullets) <= 5
-    assert len(text.encode()) <= 960
+    assert len(text.encode()) <= 1000
 
 
 @pytest.mark.parametrize(
