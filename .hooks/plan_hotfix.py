@@ -60,11 +60,11 @@ def follow_up(root: Path, plan: str, text: str) -> tuple[Path | None, str | None
     return found, None
 
 
-def _size(root: Path, point: str, names: list[str]) -> tuple[int, int]:
+def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
     if not names:
         return 0, 0
     done = subprocess.run(
-        ["git", "diff", "--numstat", "--no-renames", point, "--", *names],
+        ["git", "diff", "--numstat", "--no-renames", *span, "--", *names],
         cwd=root,
         capture_output=True,
         text=True,
@@ -83,6 +83,47 @@ def _size(root: Path, point: str, names: list[str]) -> tuple[int, int]:
     return len(names), lines
 
 
+def stacked_start(root: Path, point: str, plan: str) -> str | None:
+    """#1135: after the hotfix plan's first commit, a commit that adds another plan starts work stacked on the hotfix."""
+    log = subprocess.run(
+        ["git", "log", "--reverse", "--no-renames", "--format=%x00%H", "--name-status"]
+        + [f"{point}..HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    started = False
+    for block in log.split("\0")[1:]:
+        commit, *entries = [line for line in block.splitlines() if line]
+        names = [entry.split("\t", 1) for entry in entries]
+        if started and any(
+            state == "A" and name != plan and is_plan_path(Path(name))
+            for state, name in names
+        ):
+            return commit
+        started = started or any(name == plan for _, name in names)
+    return None
+
+
+def own_span(
+    root: Path, point: str, plan: str, changed: set[str]
+) -> tuple[list[str], set[str]]:
+    """The diff range of the hotfix's own commits, and the files they change."""
+    start = stacked_start(root, point, plan)
+    if start is None:
+        return [point], changed
+    span = [point, f"{start}^"]
+    listed = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", *span],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return span, set(listed.splitlines())
+
+
 def own_problems(
     root: Path, point: str, plan: str, text: str, changed: set[str]
 ) -> list[str]:
@@ -95,6 +136,7 @@ def own_problems(
         )
     if problem := follow_up(root, plan, text)[1]:
         problems.append(problem)
+    span, changed = own_span(root, point, plan, changed)
     folders = plan_folders(root)
     diff = sorted(
         name
@@ -108,7 +150,7 @@ def own_problems(
             f"{plan}: Hotfix — the change touches {outside[0]}{more}, which no step "
             "names; name it in a step, or move that work to the follow-up plan"
         )
-    files, lines = _size(root, point, diff)
+    files, lines = _size(root, span, diff)
     if files > HOTFIX_FILES or lines > HOTFIX_LINES:
         problems.append(
             f"{plan}: Hotfix — the change has {lines} changed lines in {files} files, "
