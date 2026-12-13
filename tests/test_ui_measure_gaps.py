@@ -215,9 +215,12 @@ def test_a_page_with_no_fold_candidate_runs_no_probe(
     import ui_fold
 
     probed: list[str] = []
-    monkeypatch.setattr(
-        ui_fold, "fold_findings", lambda *args: probed.append("probe") or []
-    )
+
+    def probe(*_: object) -> list[object]:
+        probed.append("probe")
+        return []
+
+    monkeypatch.setattr(ui_fold, "fold_findings", probe)
     rules(tmp_path, site, browser, FOLDS[name][0])
     assert probed == []
 
@@ -366,9 +369,7 @@ def test_a_scroll_finding_names_the_boxes_and_the_window(
     record = json.loads((tmp_path / ".hard-eng/browser/gap-1280.json").read_text())
     [finding] = [item for item in record["findings"] if item["rule"] == rule]
     shown = {
-        key: str(finding[key])[: len(str(value))]
-        if isinstance(value, str)
-        else finding[key]
+        key: str(finding[key])[: len(value)] if isinstance(value, str) else finding[key]
         for key, value in fields.items()
     }
     assert (shown, finding["viewport"]) == (fields, [1280, 900])
