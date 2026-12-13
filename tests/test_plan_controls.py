@@ -269,6 +269,52 @@ def test_local_plan_check_refuses_a_gitignored_controls_path(
         assert plan_in_push_snapshot(project) == "Complete"
 
 
+def _check_ship_plan_target(
+    project: Path,
+    visual_plan: str,
+    spy: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+
+    import plan_controls
+    import ship_scope
+
+    assert isinstance(spy, Mock)
+    plan = project / "PLAN.md"
+    spy.reset_mock()
+    look_spy = Mock(wraps=plan_controls.looked_hashes)
+    monkeypatch.setattr(plan_controls, "looked_hashes", look_spy)
+    plan.write_text(
+        with_controls(
+            visual_plan,
+            f"Password box — reuses `src/ui/PasswordField.tsx`; {NEW_PART}",
+        )
+        + "\nDelivery target: Merge\n"
+    )
+    assert ship_scope.plan_target(project, plan)[1] == "Merge"
+    assert look_spy.call_count == 1
+    assert [
+        call.args[0][-1]
+        for call in spy.call_args_list
+        if "check-ignore" in call.args[0]
+    ] == ["design/search.png", "src/ui/PasswordField.tsx"]
+    plan.write_text(
+        with_controls(visual_plan, "Password box — reuses `src/ui/Untracked.tsx`")
+        + "\nDelivery target: Merge\n"
+    )
+    with pytest.raises(ValueError, match="not a tracked file"):
+        ship_scope.plan_target(project, plan)
+    plan.write_text(
+        with_controls(
+            visual_plan, "Password box — reuses `src/ui/TrackedIgnoredLink.tsx`"
+        )
+        + "\nDelivery target: Merge\n"
+    )
+    with pytest.raises(ValueError, match="ignored by Git"):
+        ship_scope.plan_target(project, plan)
+
+
 def test_controls_ignore_check_uses_the_held_listing_without_running_git(
     project: Path, visual_plan: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,7 +323,6 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
 
     import generated_marks
     import plan_controls
-    import ship_scope
 
     (project / ".gitignore").write_text(
         "src/ui/Untracked.tsx\nsrc/ui/IgnoredTarget.tsx\n"
@@ -333,37 +378,7 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
     )
     assert validate_plan(plan) == "Complete"
     assert held_spy.call_count == 1
-    spy.reset_mock()
-    look_spy = Mock(wraps=plan_controls.looked_hashes)
-    monkeypatch.setattr(plan_controls, "looked_hashes", look_spy)
-    plan.write_text(
-        with_controls(
-            visual_plan,
-            f"Password box — reuses `src/ui/PasswordField.tsx`; {NEW_PART}",
-        )
-        + "\nDelivery target: Merge\n"
-    )
-    assert ship_scope.plan_target(project, plan)[1] == "Merge"
-    assert look_spy.call_count == 1
-    assert [
-        call.args[0][-1]
-        for call in spy.call_args_list
-        if "check-ignore" in call.args[0]
-    ] == ["design/search.png", "src/ui/PasswordField.tsx"]
-    plan.write_text(
-        with_controls(visual_plan, "Password box — reuses `src/ui/Untracked.tsx`")
-        + "\nDelivery target: Merge\n"
-    )
-    with pytest.raises(ValueError, match="not a tracked file"):
-        ship_scope.plan_target(project, plan)
-    plan.write_text(
-        with_controls(
-            visual_plan, "Password box — reuses `src/ui/TrackedIgnoredLink.tsx`"
-        )
-        + "\nDelivery target: Merge\n"
-    )
-    with pytest.raises(ValueError, match="ignored by Git"):
-        ship_scope.plan_target(project, plan)
+    _check_ship_plan_target(project, visual_plan, spy, monkeypatch)
     monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(project.resolve()))
     spy.reset_mock()
     plan.write_text(
