@@ -16,6 +16,7 @@ from ship_record import SETTING_NAMES
 from shipping import (
     _THREADS_QUERY,
     Delivery,
+    Shipment,
     ShippingError,
     ShippingPolicy,
     _compare,
@@ -242,6 +243,23 @@ def hotfix_point(root: Path, pull: _PullRequest, base: str) -> str | None:
         return None
     before = base_before_merge(root, pull.head_sha, pull.merge_commit_sha)
     return before or remote_ref(pull.base_ref)
+
+
+def review_point(shipment: Shipment) -> str | None:
+    """`hotfix_point` for the review waiver; only a `hotfix/` branch fetches its pull request again, so every other shipment makes no call."""
+    if not shipment.branch.startswith("hotfix/"):
+        return None
+    from forge import parse_gitlab_mr_url
+
+    if found := parse_gitlab_mr_url(shipment.pr_url):
+        from gitlab_ship import fetch_gitlab_pull
+
+        pull = fetch_gitlab_pull(shipment.root, *found)[0]
+    else:
+        from shipping import _pr_url, _pull
+
+        pull = _pull(shipment.root, *_pr_url(shipment.pr_url))
+    return hotfix_point(shipment.root, pull, shipment.base)
 
 
 def delivery_scope(

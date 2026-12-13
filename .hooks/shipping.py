@@ -56,7 +56,6 @@ class Shipment:
     rule_note: str | None = None
     method: str = "rebase"
     opened_at: str | None = None
-    hotfix_target: str | None = None
 
 
 class ShippingError(ValueError):
@@ -994,5 +993,4 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         rule_note,
         method,
         pull.created_at,
-        hotfix,
     )
