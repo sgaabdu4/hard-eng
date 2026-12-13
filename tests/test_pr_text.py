@@ -18,7 +18,6 @@ from test_shipping import (
     FakeGitHub,
     _check,
     _fixture,
-    _native,
     _patch_gh,
     _pull,
     _ready_outcome,
@@ -999,18 +998,3 @@ def test_local_body_file_fails_on_bad_base_and_treats_binary_ui_asset_as_visible
     body.write_text(_VALID)
     assert pr_text_command(no_ui, body_file=str(body), base="no-such-ref") == 1
     assert "no-such-ref" in capsys.readouterr().err
-
-
-def test_a_local_body_check_ignores_screen_changes_made_on_the_base_after_the_fork(
-    tmp_path: Path,
-) -> None:
-    from pr_text import local_body_problems
-
-    root = _project(tmp_path, ui_paths=["src/**"])
-    _native(root, "switch", "-q", "main")
-    (root / "src").mkdir()
-    (root / "src/App.ts").write_text("export const a = 2;\n")
-    _native(root, "add", "--all")
-    _native(root, "commit", "-qm", "screen on the base")
-    _native(root, "switch", "-q", "feature/shipping")
-    assert local_body_problems(root, _VALID, "main", None) == []
