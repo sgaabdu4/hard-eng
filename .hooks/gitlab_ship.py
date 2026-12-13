@@ -666,7 +666,17 @@ def _verify_gitlab_files(
     if (
         stage == "delivered"
         and resolved_plan is None
-        and (named := plan_in(resolved_root, pull.base_sha, pull.head_sha, files))
+        and (
+            named := plan_in(
+                resolved_root,
+                pull.base_sha,
+                pull.head_sha,
+                files,
+                lambda ref, name: _try_gitlab_raw_file(
+                    resolved_root, host, project, name, ref
+                ),
+            )
+        )
     ):
         raise ShippingError(
             f"--plan is missing: this MR changed {named}; pass --plan {named}"
@@ -815,20 +825,22 @@ def _pull_changed(before: _PullRequest, after: _PullRequest) -> bool:
     }
 
 
+def _try_gitlab_raw_file(
+    root: Path, host: str, project: str, plan: str, ref: str
+) -> str | None:
+    try:
+        return gitlab_raw_file(root, host, project, plan, ref)
+    except (OSError, ValueError):
+        return None
+
+
 def _gitlab_before_reader(
     root: Path, host: str, project: str, base_sha: str | None
 ) -> Callable[[str], str | None] | None:
     if not base_sha:
         return None
     sha = base_sha
-
-    def _read(plan: str) -> str | None:
-        try:
-            return gitlab_raw_file(root, host, project, plan, sha)
-        except (OSError, ValueError):
-            return None
-
-    return _read
+    return lambda plan: _try_gitlab_raw_file(root, host, project, plan, sha)
 
 
 def gitlab_mr_text_problem(

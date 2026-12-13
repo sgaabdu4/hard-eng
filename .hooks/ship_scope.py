@@ -343,16 +343,51 @@ def resolve_scope(
     return resolved_plan, target, fetch() if pull is None else pull
 
 
+def _plan_reader(
+    root: Path, read_remote: Callable[[str, str], str | None] | None
+) -> Callable[[str, str], str | None]:
+    from change_size import held_text
+
+    seen: dict[tuple[str, str], str | None] = {}
+
+    def _read(ref: str, name: str) -> str | None:
+        key = (ref, name)
+        if key not in seen:
+            text = held_text(root, ref, name)
+            seen[key] = (
+                text
+                if text is not None or read_remote is None
+                else read_remote(ref, name)
+            )
+        return seen[key]
+
+    return _read
+
+
+def _remote_text(root: Path, owner: str, repo: str, ref: str, name: str) -> str | None:
+    from pr_text import _read_remote
+
+    try:
+        return _read_remote(root, owner, repo, name, ref)
+    except (OSError, ValueError):
+        return None
+
+
 def plan_in(
-    root: Path, base_sha: str | None, head_sha: str, files: list[dict[str, JsonValue]]
+    root: Path,
+    base_sha: str | None,
+    head_sha: str,
+    files: list[dict[str, JsonValue]],
+    read_remote: Callable[[str, str], str | None] | None = None,
 ) -> str | None:
     """The one plan that the PR adds, else the first plan that it adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
-    from change_size import held_text
     from plan_tests import plan_item_unchanged, plan_text_unchanged
     from plans import is_plan_path
 
+    read = _plan_reader(root, read_remote)
+
     def _read_before(old_name: str) -> str | None:
-        return held_text(root, base_sha, old_name) if base_sha else None
+        return read(base_sha, old_name) if base_sha else None
 
     read_before = _read_before if base_sha else None
     listed = [
@@ -364,10 +399,10 @@ def plan_in(
     edited = [name for name, item in listed if item.get("status") == "modified"]
     added = [name for name, item in listed if item.get("status") == "added"]
     if base_sha and edited and added:
-        sources = [held_text(root, base_sha, name) for name in edited]
+        sources = [read(base_sha, name) for name in edited]
 
         def _carried(name: str) -> bool:
-            after = held_text(root, head_sha, name)
+            after = read(head_sha, name)
             return after is not None and any(
                 plan_text_unchanged(before, after) for before in sources
             )
@@ -381,7 +416,7 @@ def plan_in(
     if len(added) == 1:
         return added[0]
     for name, item in listed:
-        after = held_text(root, head_sha, name)
+        after = read(head_sha, name)
         if after is None or not plan_item_unchanged(item, after, read_before):
             return name
     return None
@@ -408,7 +443,15 @@ def delivered_files(
     if not (policy["ui_paths"] or unplanned):
         return []
     files = changed_files(root, *identity)
-    if unplanned and (named := plan_in(root, pull.base_sha, pull.head_sha, files)):
+    if unplanned and (
+        named := plan_in(
+            root,
+            pull.base_sha,
+            pull.head_sha,
+            files,
+            lambda ref, name: _remote_text(root, identity[0], identity[1], ref, name),
+        )
+    ):
         raise ShippingError(
             f"--plan is missing: this PR changed {named}; pass --plan {named}"
         )
