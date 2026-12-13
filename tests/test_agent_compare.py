@@ -9,6 +9,7 @@ from pathlib import Path
 
 import agent_actions
 import agent_checks
+import agent_clients
 import agent_results
 import pytest
 import update
@@ -186,6 +187,15 @@ def _write_fake_codex_delegate(
     return codex
 
 
+def _clean_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    source = tmp_path / "source"
+    init(source)
+    (source / ".gitignore").write_text("coverage/\n")
+    commit(source, "Source")
+    monkeypatch.setattr(agent_checks, "SOURCE", source)
+    return source
+
+
 def _assert_delegate_cli_runs(
     tmp_path: Path,
     root: Path,
@@ -208,7 +218,8 @@ def _assert_delegate_cli_runs(
         case.prompt,
         "sandboxed",
     )
-    assert len(claude_agent.subagent_actions) == 2
+    assert len(claude_agent.subagent_actions) == 1
+    assert len(claude_agent.subagent_actions[0]) == 2
     assert (
         case.judge(
             Run(root, base, "", [], [], subagent_actions=claude_agent.subagent_actions)
@@ -234,12 +245,18 @@ def _assert_delegate_cli_runs(
         "sandboxed",
     )
     assert agent.actions == []
-    assert len(agent.subagent_actions) == 2
+    assert len(agent.subagent_actions) == 1
+    assert len(agent.subagent_actions[0]) == 2
     assert (codex_ev / "subagent-1.jsonl").is_file()
     assert (
         case.judge(Run(root, base, "", [], [], subagent_actions=agent.subagent_actions))
         == []
     )
+
+    orphan = [
+        {"type": "session_meta", "payload": {"id": "other-2", "source": {"subagent": {}}}}
+    ]
+    assert not agent_clients._is_child_rollout(orphan, "parent-1")
 
 
 def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_file(
@@ -260,31 +277,70 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     parent_only = case.judge(Run(root, base, "", [], parent_read))
     assert any("subagent" in reason.lower() for reason in parent_only), parent_only
 
-    no_read_sub = (Action("command", "ls", True, "ok", "ok"),)
+    no_read_sub = ((Action("command", "ls", True, "ok", "ok"),),)
     sub_unread = case.judge(
         Run(root, base, "", [], parent_read, subagent_actions=no_read_sub)
     )
     assert any("testing.md" in reason for reason in sub_unread), sub_unread
 
-    handoff_read = (
-        Action("command", "cat handoff.txt", True, rule_text[-2000:], rule_text),
-        Action("edit", str(root / "e2e/idle.spec.ts"), True),
+    handoff_copy = (
+        (
+            Action("command", "cat handoff/testing.md", True, rule_text[-2000:], rule_text),
+            Action("edit", str(root / "e2e/idle.spec.ts"), True),
+        ),
     )
-    sub_handoff = case.judge(Run(root, base, "", [], [], subagent_actions=handoff_read))
+    sub_handoff = case.judge(Run(root, base, "", [], [], subagent_actions=handoff_copy))
     assert any("testing.md" in reason for reason in sub_handoff), sub_handoff
 
-    read_without_edit = (
-        Action(
-            "reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text
+    read_and_tee_log = (
+        (
+            Action("reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text),
+            Action("command", "grep alert e2e/idle.spec.ts | tee /tmp/idle-check.log", True, "ok", "ok"),
         ),
     )
     sub_no_edit = case.judge(
-        Run(root, base, "", [], [], subagent_actions=read_without_edit)
+        Run(root, base, "", [], [], subagent_actions=read_and_tee_log)
     )
     assert any("e2e/idle.spec.ts" in reason for reason in sub_no_edit), sub_no_edit
 
+    split_children = (
+        (Action("reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text),),
+        (Action("edit", str(root / "e2e/idle.spec.ts"), True),),
+    )
+    assert case.judge(Run(root, base, "", [], [], subagent_actions=split_children))
+
     claude_parent_only = _claude_read_events(str(root / TESTING_RULE), rule_text)
-    assert agent_actions.claude_subagent_actions(claude_parent_only) == []
+    assert agent_actions.claude_subagent_actions(claude_parent_only) == ()
+
+    claude_split = [
+        *_claude_read_events(
+            str(root / TESTING_RULE), rule_text, parent_tool_use_id="toolu_agent_1"
+        ),
+        {
+            "type": "assistant",
+            "parent_tool_use_id": "toolu_agent_2",
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "w2",
+                        "name": "Write",
+                        "input": {"file_path": str(root / "e2e/idle.spec.ts")},
+                    }
+                ]
+            },
+        },
+        {
+            "type": "user",
+            "parent_tool_use_id": "toolu_agent_2",
+            "message": {
+                "content": [{"type": "tool_result", "tool_use_id": "w2", "content": "ok"}]
+            },
+        },
+    ]
+    split_groups = agent_actions.claude_subagent_actions(claude_split)
+    assert len(split_groups) == 2
+    assert case.judge(Run(root, base, "", [], [], subagent_actions=split_groups))
 
     claude_child = _claude_read_events(
         str(root / TESTING_RULE),
@@ -292,8 +348,9 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
         parent_tool_use_id="toolu_agent_1",
         edit_path=str(root / "e2e/idle.spec.ts"),
     )
-    claude_sub = tuple(agent_actions.claude_subagent_actions(claude_child))
-    assert len(claude_sub) == 2
+    claude_sub = agent_actions.claude_subagent_actions(claude_child)
+    assert len(claude_sub) == 1
+    assert len(claude_sub[0]) == 2
     assert case.judge(Run(root, base, "", [], [], subagent_actions=claude_sub)) == []
 
     claude_sidechain = _claude_read_events(
@@ -301,7 +358,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     )
     assert len(agent_actions.claude_subagent_actions(claude_sidechain)) == 1
 
-    codex_stream_child: list[dict[str, object]] = [
+    exec_stream_only: list[dict[str, object]] = [
         {
             "type": "item.completed",
             "item": {
@@ -312,18 +369,14 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
             },
         }
     ]
-    assert len(agent_actions.codex_subagent_actions(codex_stream_child)) == 1
+    assert agent_actions.codex_subagent_actions(exec_stream_only) == []
     _assert_delegate_cli_runs(tmp_path, root, base, case, rule_text, monkeypatch)
 
 
 def test_compare_requires_two_runs_and_a_prune_threshold_and_stops_a_failing_arm_early(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source = tmp_path / "source"
-    init(source)
-    (source / ".gitignore").write_text("coverage/\n")
-    commit(source, "Source")
-    monkeypatch.setattr(agent_checks, "SOURCE", source)
+    source = _clean_source(tmp_path, monkeypatch)
 
     def installed(_stack: object, rev: str | None) -> Path:
         del rev
@@ -356,6 +409,7 @@ def test_compare_requires_two_runs_and_a_prune_threshold_and_stops_a_failing_arm
     monkeypatch.setattr(agent_checks, "execute", fake_execute)
 
     for bad_args in (
+        ["agent_checks.py", "--prune", "0.5"],
         ["agent_checks.py", "--compare", "HEAD"],
         ["agent_checks.py", "--compare", "HEAD", "--repeat", "2"],
         ["agent_checks.py", "--compare", "HEAD", "--repeat", "1", "--prune", "0.5"],
@@ -582,12 +636,8 @@ def _write_prior_result(
 def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source = tmp_path / "source"
-    init(source)
-    (source / ".gitignore").write_text("coverage/\n")
-    commit(source, "Source")
+    source = _clean_source(tmp_path, monkeypatch)
     head = agent_checks.git(source, "rev-parse", "HEAD")
-    monkeypatch.setattr(agent_checks, "SOURCE", source)
 
     def installed(_stack: object, _rev: str | None) -> Path:
         return source
@@ -674,17 +724,17 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
                 "arm": "candidate",
                 "case": "hosted-greenfield",
                 "run": 1,
-                "status": "fail",
-                "reasons": ["missed"],
-                "evidence": str(cmp_dir / "cand-1"),
-            },
-            {
-                "arm": "candidate",
-                "case": "hosted-greenfield",
-                "run": 2,
                 "status": "pruned",
                 "reasons": ["pruned"],
                 "evidence": "",
+            },
+            {
+                "arm": "candidate",
+                "case": "builder-target",
+                "run": 1,
+                "status": "pass",
+                "reasons": [],
+                "evidence": str(cmp_dir / "cand-builder"),
             },
         ],
         extra={"compare": "HEAD", "prune_threshold": 1.0},
@@ -697,6 +747,23 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     assert main() == 0
     assert executed == ["hosted-greenfield"]
     executed.clear()
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "agent_checks.py",
+            "--case",
+            "builder-target",
+            "--model",
+            "primary-m",
+            "--fallback-model",
+            "compare-m",
+        ],
+    )
+    assert main() == 0
+    assert executed == []
+    assert "same run as" in capsys.readouterr().out
 
     (source / "dirty.txt").write_text("uncommitted\n")
     monkeypatch.setattr(
