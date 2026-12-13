@@ -15,9 +15,9 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple, TypedDict
-from urllib.parse import urlparse
 
 SOURCE = Path(__file__).resolve().parent
+sys.path[:0] = [str(SOURCE / ".hooks")]
 DEFAULT_TIMEOUT = 3600.0
 ROWS = ("not run", "new failure", "new pass", "text only", "same")
 STUBS = ("gh", "codex", "claude", "agy", "glab")
@@ -41,7 +41,7 @@ STRIPPED_ENV = _parts(
     "GH_TOKEN GITHUB_TOKEN GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_EVENT_PATH "
     "GITLAB_CI GITLAB_TOKEN GL_TOKEN CI_JOB_TOKEN HARD_ENG_GATE_STORE "
     "HARD_ENG_TOOLS_DIR HARD_ENG_NATIVE_DATA_DIR RUNNER_TEMP "
-    "MISE_DATA_DIR MISE_CACHE_DIR MISE_STATE_DIR BUN_INSTALL_CACHE_DIR UV_CACHE_DIR "
+    "MISE_DATA_DIR MISE_CACHE_DIR MISE_STATE_DIR BUN_INSTALL_CACHE_DIR "
     "UV_PROJECT_ENVIRONMENT VIRTUAL_ENV POETRY_ACTIVE NO_PROXY no_proxy"
 )
 DEAD_PORT = "http://127.0.0.1:9"
@@ -77,8 +77,6 @@ GATE_ERROR = re.compile(
 GATE_DEBT_PASS = re.compile(r"^DEBT (.+?) @ (.+?): ", re.MULTILINE)
 GATE_DEBT_FAIL = re.compile(r"^FAIL (.+?) @ (.+?): ", re.MULTILINE)
 REVISION_FIELD = re.compile(r'("revision"\s*:\s*)(?:"[^"]*"|null)')
-SCP_HOST = re.compile(r"^[^@\s/:]+@([^:\s/]+):(.+)$")
-REMOTE_SEG = re.compile(r"^[A-Za-z0-9_.-]+$")
 GITCONFIG_BODY = "[user]\n\tname = he\n\temail = he@localhost\n\tuseConfigOnly = true\n[commit]\n\tgpgsign = false\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[init]\n\ttemplateDir =\n"
 _TREE_CFG = _parts(
     "user.name=he user.email=he@localhost commit.gpgsign=false core.hooksPath=/dev/null init.templateDir= gc.auto=0 maintenance.auto=false"
@@ -87,7 +85,9 @@ TREE_GIT_OPTS = [a for kv in _TREE_CFG for a in ("-c", kv)]
 INSTALL_SCRIPT = "import sys\nfrom pathlib import Path\ncopy, target, previous = map(Path, sys.argv[1:4])\nsys.path.insert(0, str(target / '.hooks')); import update\nprint(update.install_revision(copy, target, previous, sys.argv[4]))\n"
 SITECUSTOMIZE_SCRIPT = """import importlib.abc, importlib.machinery, os, subprocess, sys
 from pathlib import Path
-_MIRROR, _HOST = os.environ.get("HE_COMPARE_MIRROR", ""), os.environ.get("HE_COMPARE_FORGE_HOST", "")
+_MIRROR = os.environ.get("HE_COMPARE_MIRROR", "")
+_HOST = os.environ.get("HE_COMPARE_FORGE_HOST", "")
+_SC_UV = os.environ.get("HE_COMPARE_SCANNER_UV_CACHE", "")
 _STRIP_GIT = set("GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_SUPER_PREFIX GIT_SHALLOW_FILE GIT_NAMESPACE GIT_TEMPLATE_DIR GIT_CONFIG_SYSTEM GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT".split())
 def _git(cwd, env, *args, check=True, timeout=120):
     return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=check, timeout=timeout)
@@ -133,9 +133,22 @@ class _Patch(importlib.abc.MetaPathFinder):
             elif name == "forge" and _HOST and hasattr(module, "remote_origin_url"):
                 orig_url = module.remote_origin_url
                 module.remote_origin_url = lambda root: orig_url(root) or f"https://{_HOST}/a/b.git"
-            elif name == "tool_setup" and hasattr(module, "provision_latest") and hasattr(module, "use_installed_tools"):
-                prev = module.provision_latest
-                module.provision_latest = lambda b, s, e, t: None if module.use_installed_tools(b, s, e, t) else prev(b, s, e, t)
+            elif name == "tool_setup":
+                if hasattr(module, "provision_latest") and hasattr(module, "use_installed_tools"):
+                    prev = module.provision_latest
+                    module.provision_latest = lambda b, s, e, t: None if module.use_installed_tools(b, s, e, t) else prev(b, s, e, t)
+                if _SC_UV:
+                    if hasattr(module, "scanner_uv_env"):
+                        orig_uv = module.scanner_uv_env
+                        module.scanner_uv_env = lambda base=None: {**orig_uv(base), "UV_CACHE_DIR": _SC_UV, "UV_OFFLINE": "1"}
+                    if hasattr(module, "managed_command"):
+                        orig_mc = module.managed_command
+                        def _mc(command, directory=None):
+                            cmd = orig_mc(command, directory)
+                            if cmd[:1] != ["uvx"]: return cmd
+                            ins = ([] if "--offline" in cmd[1:] else ["--offline"]) + ([] if any(a == "--cache-dir" or a.startswith("--cache-dir=") for a in cmd[1:]) else ["--cache-dir", _SC_UV])
+                            return ["uvx", *ins, *cmd[1:]]
+                        module.managed_command = _mc
         spec.loader.exec_module = exec_module
         return spec
 sys.meta_path.insert(0, _Patch())
@@ -365,8 +378,14 @@ def build_tree(source: Path, commit_sha: str, tree_hash: str, trees_dir: Path) -
     return target
 
 
-def ensure_tree(source: Path, ref: str, trees_dir: Path, roots: list[Path]) -> TreeRef:
-    sha, tree = resolve_revision(source, ref)
+def ensure_tree(
+    source: Path,
+    ref: str,
+    trees_dir: Path,
+    roots: list[Path],
+    resolved: tuple[str, str] | None = None,
+) -> TreeRef:
+    sha, tree = resolve_revision(source, ref) if resolved is None else resolved
     target = trees_dir / tree
     require_outside_checkout(trees_dir, "--out trees", roots)
     require_outside_checkout(target, "cached tree", roots)
@@ -415,12 +434,14 @@ def clone_dir(src: Path | None, dst: Path) -> None:
     ):
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(real, dst, symlinks=True)
-    skip = {"checkout", ".lock", "lock"}
-    for it in dst.iterdir():
-        if (it.is_file() or it.is_symlink()) and (
-            it.name in skip or it.suffix == ".lock"
-        ):
-            it.unlink(missing_ok=True)
+
+
+def active_mise_sdk() -> Path | None:
+    if not ("__MISE_DIFF" in os.environ or os.environ.get("CI") == "true"):
+        return None
+    if not (data := env_dir("MISE_DATA_DIR")) or not (uv := shutil.which("uv")):
+        return None
+    return data if Path(uv).resolve().is_relative_to(data.resolve()) else None
 
 
 def merge_tool_dir(src: Path, dst: Path) -> None:
@@ -452,7 +473,7 @@ def launcher_pool(host: Path) -> list[Path | None]:
     return [*ext, *per, host / "shared" / pl, host / pl]
 
 
-def prepare_side_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> Path | None:
+def prepare_side_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> dict[str, str]:
     raw = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     vis = visible_temp_root()
     packs = first_dir([raw / "hard-eng-packs", vis / "hard-eng-packs"])
@@ -460,8 +481,7 @@ def prepare_side_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> Path | N
     host = (env_dir("RUNNER_TEMP") or vis) / "hard-eng-tools"
     side = side_tmp / "hard-eng-tools"
     ddir = host / "checkouts" / short_hash(str(donor.resolve()))
-    pinned = launcher_pool(host)
-    m = "mise/data"
+    pinned, m = launcher_pool(host), "mise/data"
     d_base: list[Path | None] = [
         env_dir("HARD_ENG_NATIVE_DATA_DIR"),
         host / "native" / m,
@@ -471,38 +491,39 @@ def prepare_side_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> Path | N
     ]
     ts = copy_dir / ".hooks/tool_setup.py"
     txt = ts.read_text(errors="replace") if ts.is_file() else ""
-    cid = short_hash(str(copy_dir.resolve()))
     dl, hl, pl, d_old = (
         ddir / "mise-launcher",
         host / "mise-launcher",
         "pinned-mise-launcher",
         ddir / m,
     )
-    s1 = (side / "shared", pl, [*pinned, dl, hl], [*d_base, d_old])
-    s2 = (
-        side / "checkouts" / cid,
-        "mise-launcher",
-        [dl, *pinned, hl],
-        [d_old, *d_base],
-    )
-    for want, (store, ln, lc, d_srcs) in (
-        (not txt or pl in txt, s1),
-        (not txt or pl not in txt, s2),
-    ):
-        if not want:
-            continue
-        clone_dir(first_dir(lc), store / ln)
-        merge_mise_data(d_srcs, store / m)
-        for kind, ek in (("cache", "MISE_CACHE_DIR"), ("state", "MISE_STATE_DIR")):
-            r = f"mise/{kind}"
-            src = first_dir([env_dir(ek), host / "shared" / r, host / r, ddir / r])
-            clone_dir(src, store / r)
-    bun = first_dir([env_dir("BUN_INSTALL_CACHE_DIR"), host / "bun/cache"])
-    clone_dir(bun, side / "bun/cache")
-    if uv_src := first_dir([env_dir("UV_CACHE_DIR"), host / "uv-cache"]):
+    if pl in txt:
+        store, ln, lc, d_srcs = side / "shared", pl, [*pinned, dl, hl], [*d_base, d_old]
+    else:
+        cid = short_hash(str(copy_dir.resolve()))
+        store, ln, lc, d_srcs = (
+            side / "checkouts" / cid,
+            "mise-launcher",
+            [dl, *pinned, hl],
+            [d_old, *d_base],
+        )
+    clone_dir(first_dir(lc), store / ln)
+    merge_mise_data(d_srcs, store / m)
+    for kind, ek in (("cache", "MISE_CACHE_DIR"), ("state", "MISE_STATE_DIR")):
+        r = f"mise/{kind}"
+        src = first_dir([env_dir(ek), host / "shared" / r, host / r, ddir / r])
+        clone_dir(src, store / r)
+    extra: dict[str, str] = {}
+    if (sdk := active_mise_sdk()) is not None and "HARD_ENG_NATIVE_DATA_DIR" in txt:
+        extra["MISE_DATA_DIR"] = str(sdk)
+        extra["HARD_ENG_NATIVE_DATA_DIR"] = str(store / m)
+    if bun := first_dir([env_dir("BUN_INSTALL_CACHE_DIR"), host / "bun/cache"]):
+        clone_dir(bun, side / "bun/cache")
+        extra["BUN_INSTALL_CACHE_DIR"] = str(side / "bun/cache")
+    if uv_src := first_dir([host / "uv-cache", env_dir("UV_CACHE_DIR")]):
         clone_dir(uv_src, side / "uv-cache")
-        return side / "uv-cache"
-    return None
+        extra["HE_COMPARE_SCANNER_UV_CACHE"] = str(side / "uv-cache")
+    return extra
 
 
 def sealed_env(
@@ -511,11 +532,11 @@ def sealed_env(
     *,
     origin_host: str = "",
     uv_env: Path | None = None,
-    uv_cache: Path | None = None,
-    offline_uv: bool = False,
+    extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     env = {k: v for k, v in clean_git_env().items() if k not in STRIPPED_ENV}
-    env.pop("HE_COMPARE_FORGE_HOST", None)
+    for key in ("HE_COMPARE_FORGE_HOST", "HE_COMPARE_SCANNER_UV_CACHE"):
+        env.pop(key, None)
     site = [str(scratch / "site"), *filter(None, [env.get("PYTHONPATH")])]
     extra = {
         "PATH": f"{scratch / 'stubs'}{os.pathsep}{env.get('PATH', '')}",
@@ -527,35 +548,17 @@ def sealed_env(
         "HE_COMPARE_MIRROR": str(source.resolve()),
         "HE_COMPARE_FORGE_HOST": origin_host,
         "UV_PROJECT_ENVIRONMENT": str(uv_env) if uv_env else "",
-        "UV_CACHE_DIR": str(uv_cache) if uv_cache else "",
-        "UV_OFFLINE": "1" if offline_uv else "",
+        **(extra_env or {}),
     }
     return {**env, **{k: v for k, v in extra.items() if v}}
 
 
 def donor_origin_host(repo: Path) -> str:
+    from forge import parse_remote_url
+
     origin = run_git(repo, "config", "--get", "remote.origin.url")
-    raw = origin.stdout.strip() if origin.returncode == 0 else ""
-    if not raw:
-        return ""
-    if scp := SCP_HOST.fullmatch(raw):
-        host, path = scp[1].lower(), scp[2]
-    else:
-        u = urlparse(raw)
-        bad_scheme = u.scheme not in {"https", "ssh", "http", "git"}
-        if bad_scheme or not u.hostname or u.query or u.fragment:
-            return ""
-        host, path = u.hostname.lower(), u.path
-        d_port = 443 if u.scheme == "https" else 80
-        if u.scheme in {"https", "http"} and u.port not in (None, d_port):
-            host = f"{host}:{u.port}"
-    cleaned = path.strip("/").removesuffix(".git")
-    parts = cleaned.split("/") if cleaned else []
-    bad = {"", ".", "..", "-"}
-    ok = len(parts) >= 2 and all(
-        p not in bad and REMOTE_SEG.fullmatch(p) for p in parts
-    )
-    return host if ok else ""
+    parsed = parse_remote_url(origin.stdout.strip()) if origin.returncode == 0 else None
+    return parsed[1] if parsed is not None else ""
 
 
 def read_installed_revision(entry: ProjectEntry, head: str) -> tuple[str | None, str]:
@@ -805,10 +808,8 @@ def run_side(
         rewrite_source_revision(
             copy_dir, head_sha, side_tree.commit, target.previous_rev, env
         )
-        uv_cache = prepare_side_caches(scratch / "tmp", target.entry.path, copy_dir)
-        c_env = sealed_env(
-            scratch, source, origin_host=host, uv_cache=uv_cache, offline_uv=True
-        )
+        cache_env = prepare_side_caches(scratch / "tmp", target.entry.path, copy_dir)
+        c_env = sealed_env(scratch, source, origin_host=host, extra_env=cache_env)
         chk = [py, ".hooks/hard-eng.py", "check", "--base", head_sha]
         chk_rc, chk_out = run_scoped(chk, copy_dir, c_env, deadline - time.monotonic())
         gates, said = parse_check_output(chk_out, copy_dir, scratch)
@@ -942,11 +943,11 @@ def main(
             *((out / s, f"--out {s}") for s in ("trees", "results", "done.json")),
         ):
             require_outside_checkout(path, label, roots)
-        resolve_revision(repo, args.base)
-        resolve_revision(repo, args.head)
+        base_pair = resolve_revision(repo, args.base)
+        head_pair = resolve_revision(repo, args.head)
         targets = [resolve_project_target(e) for e in load_projects(args.projects)]
-        base_tree = ensure_tree(repo, args.base, trees_dir, roots)
-        head_tree = ensure_tree(repo, args.head, trees_dir, roots)
+        base_tree = ensure_tree(repo, args.base, trees_dir, roots, resolved=base_pair)
+        head_tree = ensure_tree(repo, args.head, trees_dir, roots, resolved=head_pair)
     except (MissingRevisionError, OSError, ValueError) as error:
         print(f"Hard Eng project_compare: {error}", file=sys.stderr)
         return 1
@@ -958,7 +959,7 @@ def main(
     ]
     if any(cached is None for _, _, cached in items):
         done_path.unlink(missing_ok=True)
-    counts = dict.fromkeys(ROWS, 0)
+    counts, all_complete = dict.fromkeys(ROWS, 0), True
     rows: list[dict[str, str]] = []
     for t, res_path, cached in items:
         rec: dict[str, object] = cached or dict(
@@ -966,22 +967,24 @@ def main(
         )
         if cached is None:
             write_json_atomic(res_path, rec, roots)
+        all_complete = all_complete and bool(rec.get("complete"))
         row, ph, rel = str(rec["row"]), t.project_head, str(res_path.relative_to(out))
         counts[row] += 1
         rows.append({"tag": t.entry.tag, "project_head": ph, "row": row, "result": rel})
-    write_json_atomic(
-        done_path,
-        {
-            "base": base_tree.commit,
-            "head": head_tree.commit,
-            "base_tree": bh,
-            "head_tree": hh,
-            "projects": len(targets),
-            "counts": counts,
-            "rows": rows,
-        },
-        roots,
-    )
+    if all_complete:
+        write_json_atomic(
+            done_path,
+            {
+                "base": base_tree.commit,
+                "head": head_tree.commit,
+                "base_tree": bh,
+                "head_tree": hh,
+                "projects": len(targets),
+                "counts": counts,
+                "rows": rows,
+            },
+            roots,
+        )
     for row in ROWS:
         print(f"{row}: {counts[row]}")
     return 0
