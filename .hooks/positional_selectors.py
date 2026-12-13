@@ -136,14 +136,16 @@ def _source_offset(offset: int, offsets: list[int], pos: int) -> int:
     return offsets[min(pos, len(offsets) - 1)]
 
 
-def _join_chunks(chunks: list[tuple[int, str, bool]]) -> tuple[int, str, bool]:
+def _join_chunks(
+    text: str, chunks: list[tuple[int, str, bool]]
+) -> tuple[int, str, bool]:
     base = chunks[0][0]
     parts: list[str] = []
     cursor = base
     is_raw = all(flag for _, _, flag in chunks)
     for at, piece, _ in chunks:
         if at > cursor:
-            parts.append(" " * (at - cursor))
+            parts.append("".join("\n" if ch == "\n" else " " for ch in text[cursor:at]))
         parts.append(piece)
         cursor = at + len(piece)
     return base, "".join(parts), is_raw
@@ -200,7 +202,7 @@ def _flush_py_arg(
                 arg_end,
                 text[arg_start:arg_end].strip(),
                 keyword,
-                _join_chunks(chunks) if chunks else None,
+                _join_chunks(text, chunks) if chunks else None,
             )
         )
         chunks.clear()
@@ -342,7 +344,7 @@ def _flush_slash_arg(
                 arg_end,
                 text[arg_start:arg_end].strip(),
                 "",
-                _join_chunks(chunks) if chunks else None,
+                _join_chunks(text, chunks) if chunks else None,
             )
         )
     chunks.clear()
@@ -576,7 +578,9 @@ def positional_selector_hits(
     if kind == "python":
         hits = _python_hits(text, has_click, has_selector)
     else:
-        is_ui = ui_test(kind, name, text)
+        is_ui = ui_test(kind, name, text) or (
+            kind == "javascript" and ("cy." in text or ".cy." in name)
+        )
         spans = hidden_spans(name, text, len(text))
         masked = masked_text(text, spans)
         suffix = PurePosixPath(name).suffix
