@@ -40,14 +40,14 @@ def test_mistakes_groups_stop_failures_and_retro_lines_without_a_check(
     (root / "features/b").mkdir(parents=True)
     (root / "features/a/PLAN.md").write_text(
         "# A\n\n## Verification\n\n"
-        "Retro: (1) Untyped lambda: failed in pyrefly → step: run pyrefly first. "
-        "(2) Missing fixture: broke tests → tests/test_a.py::test_fixture. "
-        "(3) One-off typo: fixed → None — rare.\n"
+        "Retro: (1) Untyped lambda in pyrefly → step: run pyrefly first. "
+        "(2) Missing fixture in tests → tests/test_a.py::test_fixture. "
+        "(3) One-off typo → None — rare.\n"
     )
     (root / "features/b/PLAN.md").write_text(
         "# B\n\n## Verification\n\n"
-        "Retro: (1) Untyped lambda: happened again → None — manual check. "
-        "(2) Missing fixture: happened again → None — manual.\n"
+        "Retro: (1) Untyped lambda in pyrefly → None — manual check. "
+        "(2) Missing fixture in tests → None — manual.\n"
     )
     result = subprocess.run(
         [sys.executable, ".hooks/hard-eng.py", "mistakes"],
@@ -63,6 +63,61 @@ def test_mistakes_groups_stop_failures_and_retro_lines_without_a_check(
     assert not any("missing fixture" in line for line in lines), lines
     assert not any("one-off typo" in line for line in lines), lines
     assert not any(CHECKED_ID.lower() in line.lower() for line in lines), lines
+
+
+def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
+    tmp_path: Path,
+) -> None:
+    root = _setup_repo(tmp_path)
+    (root / ".gitignore").write_text("features/scratch/\n")
+    failures.repeat_note(
+        root, "Failed gates: lint\na.py:1: error: bad return value\n"
+    )
+    (root / "app.py").write_text("x = 2\n")
+    failures.repeat_note(
+        root, "Failed gates: types\nb.py:2: error: wrong argument type\n"
+    )
+    (root / "app.py").write_text("x = 3\n")
+    failures.repeat_note(
+        root, "Failed gates: lint\nc.py:9: error: bad return value\n"
+    )
+    for folder in ("features/c", "features/d", "features/billing", "features/scratch"):
+        (root / folder).mkdir(parents=True)
+    (root / "features/c/PLAN.md").write_text(
+        "# C\n\n## Verification\n\n"
+        "Retro: Escaped bug: hotfix join missed landed branch.\n"
+        "Retro: fixed bar → tests/test_bar.py::test_bar; extra detail here\n"
+        "Retro: lowercase plan cause → None — manual.\n"
+    )
+    (root / "features/d/PLAN.md").write_text(
+        "# D\n\n## Verification\n\n"
+        "Retro: Escaped bug: owner approval parser looped.\n"
+        "Retro: extra detail here → None — manual.\n"
+    )
+    (root / "features/billing/plan.md").write_text(
+        "# Billing\n\n## Verification\n\n"
+        "Retro: lowercase plan cause → None — manual.\n"
+    )
+    (root / "features/scratch/PLAN.md").write_text(
+        "# Scratch\n\n## Verification\n\n"
+        "Retro: ignored scratch cause → None — manual.\n"
+        "Retro: ignored scratch cause → None — manual.\n"
+    )
+    result = subprocess.run(
+        [sys.executable, ".hooks/hard-eng.py", "mistakes"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    assert any("2" in line and "bad return value" in line for line in lines), lines
+    assert any("2" in line and "lowercase plan cause" in line for line in lines), lines
+    assert not any("gates" in line for line in lines), lines
+    assert not any("escaped bug" in line for line in lines), lines
+    assert not any("extra detail here" in line for line in lines), lines
+    assert not any("ignored scratch cause" in line for line in lines), lines
 
 
 def test_mistakes_help_succeeds() -> None:
