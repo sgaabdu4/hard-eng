@@ -10,8 +10,15 @@ from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
 from dart_test_report import dart_event_lines
-from gate_config import TEST_FOLDERS, Gate, Group, changed_files
-from gate_times import gate_budget, gate_key
+from gate_config import (
+    TEST_FOLDERS,
+    Gate,
+    Group,
+    changed_files,
+    config_groups,
+    parse_config,
+)
+from gate_times import SETTLED, gate_budget, gate_key
 from plan_order import (
     Branch,
     RegressionCandidate,
@@ -20,30 +27,22 @@ from plan_order import (
     read_history,
     regression_first,
 )
-from process_group import SETTLED, run_in_group
+from process_group import run_in_group
 from project_files import KEPT
 from regression_commands import (
     XCODE_RESULT_BUNDLE,
     build_run,
     git_env,
     overlay_entry,
-    poetry_venv,
     prepare_deps,
     safe_dest,
     setup_overlay_paths,
     supported_runner,
-    test_env,
 )
 from test_boundaries import splice_python_tests
 
 SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "dart", "swift"})
 JS_SUFFIXES = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"})
-
-_test_env = test_env
-_copy_if_regular = overlay_entry
-_prepare_deps = prepare_deps
-_setup_overlay_paths = setup_overlay_paths
-_poetry_venv = poetry_venv
 
 
 @dataclass(frozen=True)
@@ -113,10 +112,11 @@ def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
 
 
 def _full_groups(root: Path, groups: list[Group]) -> list[Group]:
-    cached = KEPT.get("references", {}).get(("config_groups", str(root)))
-    if isinstance(cached, list):
-        return cached
-    return groups
+    try:
+        text = (root / "hard-eng.gates.json").read_text()
+        return config_groups(parse_config(text, require_impact_review=False))
+    except (OSError, ValueError):
+        return groups
 
 
 def _owner_for(
@@ -137,34 +137,6 @@ def _owner_for(
     return None if best is None else (best[1], best[2])
 
 
-def _shard_owns_test(
-    root: Path, group: Group, gate: Gate, every: list[Group], test_path: str
-) -> bool:
-    part = gate.get("part")
-    if not part or not part.isdecimal():
-        return True
-    count = gate.get("shards")
-    if not isinstance(count, int):
-        return part == "1"
-    from shards import discover_files, shard_weights, split
-
-    base, sizes, ambiguous = discover_files(root, group, every)
-    if ambiguous or not sizes:
-        return part == "1"
-    pkg = group["path"]
-    rel = (
-        test_path
-        if pkg == "."
-        else PurePosixPath(test_path).relative_to(PurePosixPath(pkg)).as_posix()
-    )
-    rel_base = base.resolve().relative_to((root / pkg).resolve()).as_posix()
-    target = rel if rel_base == "." else rel.removeprefix(f"{rel_base}/")
-    if target not in sizes:
-        return part == "1"
-    assigned = split(shard_weights(root, group, base, sizes), count)[int(part) - 1]
-    return target in assigned
-
-
 def _gate_eligible(
     root: Path,
     group: Group,
@@ -175,10 +147,12 @@ def _gate_eligible(
 ) -> bool:
     if group.get("language") not in SUPPORTED_LANGUAGES:
         return False
+    if shard not in {None, "1", "rest"}:
+        return False
     part = gate.get("part")
     if shard == "rest" and part:
         return False
-    if shard is not None and shard.isdecimal() and part != shard:
+    if shard == "1" and part != "1":
         return False
     key = gate_key(group, gate, None)
     if key in failed or ran.get(key) is not False:
@@ -200,8 +174,7 @@ def _targets(
     candidates = regression_candidates(root, point)
     if not candidates:
         return []
-    full = _full_groups(root, groups)
-    full_tests = _all_test_groups(full)
+    full_tests = _all_test_groups(_full_groups(root, groups))
     by_key = {(g["path"], g.get("language"), gt["name"]): (g, gt) for g, gt in executed}
     failed = set(failed_gates)
     seen: set[tuple[str, str, str, str, str]] = set()
@@ -216,8 +189,6 @@ def _targets(
         if active is None or not _gate_eligible(
             root, active[0], active[1], failed, shard, ran
         ):
-            continue
-        if not _shard_owns_test(root, active[0], active[1], full, path):
             continue
         pre_fix = _parent_commit(root, fix_sha)
         if pre_fix is None:
@@ -241,7 +212,7 @@ def _is_test_input(rel: str) -> bool:
     if {"vendor", "node_modules"} & set(path.parts):
         return False
     return bool(
-        TEST_FOLDERS & set(path.parts[:-1])
+        any(p.lower() in TEST_FOLDERS or p.endswith("Tests") for p in path.parts[:-1])
         or path.name == "conftest.py"
         or path.name.startswith("test_")
         or path.name.endswith("Tests.swift")
@@ -330,41 +301,6 @@ def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) ->
     _splice_inline_targets(root, root_resolved, tree_resolved, items)
 
 
-def _build_run(
-    root: Path,
-    tree: Path,
-    group: Group,
-    gate: Gate,
-    test_path: str,
-    test_name: str,
-    node_target: str,
-) -> tuple[list[str], dict[str, str], Path] | None:
-    return build_run(
-        root,
-        tree,
-        group,
-        gate,
-        test_path,
-        test_name,
-        node_target,
-        poetry_venv_fn=_poetry_venv,
-    )
-
-
-def single_test_command(
-    root: Path,
-    tree: Path,
-    group: Group,
-    gate: Gate,
-    test_path: str,
-    test_name: str,
-    node_target: str,
-) -> tuple[list[str], dict[str, str]] | None:
-    """Build `(command, env)` for a single pre-fix test across Python, Bun, Flutter/Dart, or Swift."""
-    built = _build_run(root, tree, group, gate, test_path, test_name, node_target)
-    return None if built is None else (built[0], built[1])
-
-
 def _remove_worktree(root: Path, tree: Path) -> None:
     done = _git(root, "worktree", "remove", "--force", str(tree))
     if done.returncode != 0:
@@ -373,20 +309,25 @@ def _remove_worktree(root: Path, tree: Path) -> None:
 
 
 def _dart_json_verdict(output: str) -> str | None:
-    names: dict[int, str] = {}
+    loader_ids: set[int] = set()
     passed = failed = 0
     for event in dart_event_lines(output):
         kind = event.get("type")
         if kind == "testStart" and isinstance(t := event.get("test"), dict):
-            if isinstance(tid := t.get("id"), int):
-                names[tid] = str(t.get("name") or "")
+            if (
+                isinstance(tid := t.get("id"), int)
+                and t.get("line") is None
+                and t.get("root_line") is None
+                and not t.get("groupIDs")
+                and str(t.get("name") or "").startswith("loading ")
+            ):
+                loader_ids.add(tid)
         elif kind == "testDone":
             tid = event.get("testID")
-            name = names.get(tid, "") if isinstance(tid, int) else ""
             if (
                 event.get("hidden")
                 or event.get("skipped")
-                or name.startswith("loading ")
+                or (isinstance(tid, int) and tid in loader_ids)
             ):
                 continue
             result = event.get("result")
@@ -471,11 +412,14 @@ def _judge_outcome(
 
 
 def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str | None:
-    built = _build_run(
+    built = build_run(
         root, tree, item.group, item.gate, item.path, item.name, item.node
     )
     if built is None:
-        return None
+        return (
+            f"`{item.path}::{item.name}` could not build a pre-fix red test command "
+            f"at `{item.pre_fix[:12]}`"
+        )
     cmd, env, work_cwd = built
     is_xcode = item.group.get("language") == "swift" and "xcodebuild" in " ".join(cmd)
     bundle = work_cwd / XCODE_RESULT_BUNDLE
@@ -550,6 +494,10 @@ def _run_group(
                 problems.append(problem)
             return problems
         try:
+            if (tree / ".gitmodules").is_file():
+                from submodules import update_submodules
+
+                update_submodules(tree, root, git_env(), timeout)
             _overlay_tests(root, tree, pre_fix, items)
             prepared: set[tuple[str, str | None]] = set()
             for item in items:
@@ -562,6 +510,9 @@ def _run_group(
                     problems.append(problem)
         finally:
             _remove_worktree(root, tree)
+            from ship_actions import drop_derived_data
+
+            drop_derived_data(tree)
     return problems
 
 

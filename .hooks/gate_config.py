@@ -968,8 +968,6 @@ def checked_groups(
 ) -> list[Group]:
     validate_file_sizes(root, config.get("file_size_exceptions", {}), (listed, names))
     groups = config_groups(config)
-    if "references" in KEPT:
-        KEPT["references"][("config_groups", str(root))] = groups
     report_paths: set[Path] = set()
     count = sum(validate_group(root, group, report_paths) for group in groups)
     refuse_ignored_locks(

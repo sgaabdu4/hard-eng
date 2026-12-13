@@ -658,7 +658,12 @@ def judged(root: Path, changed: set[str], *, read_pins: bool = True) -> Judged:
 
 
 def first_change(
-    branch: Branch, path: str, files: frozenset[str], test_commits: dict[int, set[str]]
+    branch: Branch,
+    path: str,
+    files: frozenset[str],
+    test_commits: dict[int, set[str]],
+    *,
+    full: bool = True,
 ) -> int | None:
     """Index of the first commit changing any file in `files`, skipping inline-test-only commits to `path`."""
     other = files - {path}
@@ -669,6 +674,8 @@ def first_change(
             names = test_commits.get(index)
             if not names:
                 return index
+            if not full:
+                continue
             from test_boundaries import test_only_commit
 
             if not test_only_commit(branch.root, commit.sha, path, names):
@@ -682,6 +689,8 @@ def _late_ordered(
     row: OrderedRow,
     tests: dict[tuple[str, str], int | None],
     kind: str,
+    *,
+    full: bool = True,
 ) -> tuple[str | None, int | None]:
     path, name, node, files = row
     added = tests[(path, node)]
@@ -690,7 +699,7 @@ def _late_ordered(
         if where == path and idx is not None:
             base = item.split("[", 1)[0]
             by_commit.setdefault(idx, set()).update({base, base.rsplit("::", 1)[-1]})
-    changed_at = first_change(branch, path, files, by_commit)
+    changed_at = first_change(branch, path, files, by_commit, full=full)
     if changed_at is None or added is None:
         return None, None
     if added < changed_at:
@@ -739,7 +748,7 @@ def row_order_problems(
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     for row in rows:
-        problem, changed_at = _late_ordered(branch, plan, row, added, kind)
+        problem, changed_at = _late_ordered(branch, plan, row, added, kind, full=full)
         if problem:
             problems.append(problem)
         elif full and kind == "regression" and changed_at is not None:

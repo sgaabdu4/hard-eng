@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import itertools
+import math
 import re
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -20,10 +22,19 @@ PIN_FORM = (
 )
 
 RUST_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+RUST_OUTER_ATTR = re.compile(r"^\s*#\s*\[")
 RUST_NOISE = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
 JS_GROUPS = ("describe",)
 DART_GROUPS = ("group",)
 ALL_GROUPS = ("describe", "group")
+TEMPLATE_SUFFIXES = frozenset(
+    {".dart", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+)
+REGEX_PREV_CHARS = frozenset("([=,;:!?&|+-*~%^<>{}\n")
+REGEX_PREV_WORDS = frozenset(
+    {"return", "case", "throw", "typeof", "void", "delete", "in", "of", "new"}
+    | {"await", "yield", "else", "do"}
+)
 _MOD = r"(?:\.(?:only|skip|todo|each|concurrent|serial|failing|if|skipIf))*"
 _TITLE = r"(?:\"((?:\\.|[^\"\\\n])+)\"|'((?:\\.|[^'\\\n])+)'|`((?:\\.|[^`\\\n])+)`)"
 _SKIP = (
@@ -42,14 +53,97 @@ TITLE_TOKENS: dict[tuple[str, ...], re.Pattern[str]] = {
 }
 
 
+def _scan_regex_end(text: str, start: int) -> int | None:
+    i, n, in_class = start + 1, len(text), False
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            return None
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            return i + 1
+        i += 1
+    return None
+
+
+def _scan_quoted_end(text: str, start: int, quote: str) -> int:
+    i, n = start + 1, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return i + 1
+        i += 1
+    return n
+
+
+def _regex_allowed(text: str, pos: int) -> bool:
+    j = pos - 1
+    while j >= 0 and text[j] in " \t\r":
+        j -= 1
+    if j < 0 or text[j] in REGEX_PREV_CHARS:
+        return True
+    if text[j].isalnum() or text[j] in "_$":
+        start = j
+        while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "_$"):
+            start -= 1
+        return text[start : j + 1] in REGEX_PREV_WORDS
+    return False
+
+
+def _mask_js_regex(text: str) -> str:
+    """Replace JS/TS regex literals with spaces so braces inside `/\\}/` do not skew group depth."""
+    if "/" not in text:
+        return text
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in "\"'`":
+            end = _scan_quoted_end(text, i, ch)
+            out.append(text[i:end])
+            i = end
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+            out.append(text[i:end])
+            i = end
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            out.append(text[i:end])
+            i = end
+        elif ch == "/" and _regex_allowed(text, i):
+            end = _scan_regex_end(text, i)
+            if end is not None:
+                out.append(" " * (end - i))
+                i = end
+            else:
+                out.append(ch)
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def extract_test_titles(
     text: str, group_calls: tuple[str, ...] = ALL_GROUPS
 ) -> list[tuple[tuple[str, ...], str]]:
-    """Return `(enclosing_groups, literal_title)` for each JS/Dart test declaration, ignoring comments and string braces."""
+    """Return `(enclosing_groups, literal_title)` for each JS/Dart test declaration, ignoring comments, strings, and regex braces."""
+    scanned = text if group_calls == DART_GROUPS else _mask_js_regex(text)
     stack: list[tuple[int, str]] = []
     found: list[tuple[tuple[str, ...], str]] = []
     depth = 0
-    for match in TITLE_TOKENS[group_calls].finditer(text):
+    for match in TITLE_TOKENS[group_calls].finditer(scanned):
         brace, call = match.group(1), match.group(2)
         if not brace and not call:
             continue
@@ -78,14 +172,14 @@ def has_grouped_title(text: str, name: str) -> bool:
 
 def _find_py_func(
     tree: ast.Module, cls_name: str | None, func_name: str
-) -> list[ast.expr] | None:
+) -> tuple[list[ast.expr], list[ast.expr]] | None:
     for node in tree.body:
         if (
             cls_name is None
             and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name == func_name
         ):
-            return list(node.decorator_list)
+            return [], list(node.decorator_list)
         if (
             cls_name is not None
             and isinstance(node, ast.ClassDef)
@@ -96,8 +190,105 @@ def _find_py_func(
                     isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
                     and item.name == func_name
                 ):
-                    return [*node.decorator_list, *item.decorator_list]
+                    return list(node.decorator_list), list(item.decorator_list)
     return None
+
+
+def _is_call_named(node: ast.expr, leaf: str) -> ast.Call | None:
+    if not isinstance(node, ast.Call):
+        return None
+    func = node.func
+    if (isinstance(func, ast.Name) and func.id == leaf) or (
+        isinstance(func, ast.Attribute) and func.attr == leaf
+    ):
+        return node
+    return None
+
+
+def _parse_argnames(node: ast.expr) -> list[str] | None:
+    try:
+        val = ast.literal_eval(node)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(val, str):
+        return [part.strip() for part in val.split(",") if part.strip()]
+    if isinstance(val, (list, tuple)) and all(isinstance(x, str) for x in val):
+        return [x.strip() for x in val if x.strip()]
+    return None
+
+
+def _format_param_atom(node: ast.expr, arg_name: str, idx: int) -> str:
+    try:
+        val = ast.literal_eval(node)
+    except (ValueError, TypeError):
+        return f"{arg_name}{idx}"
+    if val is None or isinstance(val, (bool, int, float, str)):
+        return str(val)
+    if isinstance(val, bytes):
+        return val.decode(errors="replace")
+    return f"{arg_name}{idx}"
+
+
+def _entry_param_id(
+    elt: ast.expr, argnames: list[str], idx: int, explicit_id: str | None
+) -> str:
+    vals: list[ast.expr] | None = None
+    if (param_call := _is_call_named(elt, "param")) is not None:
+        for kw in param_call.keywords:
+            if kw.arg == "id":
+                try:
+                    cid = ast.literal_eval(kw.value)
+                except (ValueError, TypeError):
+                    cid = None
+                if isinstance(cid, str):
+                    return cid
+        vals = list(param_call.args)
+    if explicit_id is not None:
+        return explicit_id
+    if vals is None:
+        vals = (
+            list(elt.elts)
+            if len(argnames) > 1 and isinstance(elt, (ast.Tuple, ast.List))
+            else [elt]
+        )
+    if len(vals) == len(argnames):
+        return "-".join(
+            _format_param_atom(v, argnames[j], idx) for j, v in enumerate(vals)
+        )
+    return f"{argnames[0]}{idx}"
+
+
+def _parametrize_ids(dec: ast.expr) -> tuple[list[str] | None, bool]:
+    call = _is_call_named(dec, "parametrize")
+    if call is None:
+        return None, False
+    kw = {k.arg: k.value for k in call.keywords if k.arg is not None}
+    names_node = call.args[0] if len(call.args) >= 1 else kw.get("argnames")
+    vals_node = call.args[1] if len(call.args) >= 2 else kw.get("argvalues")
+    if names_node is None or vals_node is None:
+        return None, True
+    argnames = _parse_argnames(names_node)
+    if not argnames or not isinstance(vals_node, (ast.List, ast.Tuple)):
+        return None, True
+    explicit: list[str | None] | None = None
+    if (ids_node := kw.get("ids")) is not None:
+        try:
+            raw_ids = ast.literal_eval(ids_node)
+        except (ValueError, TypeError):
+            return None, True
+        if isinstance(raw_ids, (list, tuple)):
+            explicit = [None if x is None else str(x) for x in raw_ids]
+        else:
+            return None, True
+    return [
+        _entry_param_id(
+            elt,
+            argnames,
+            i,
+            explicit[i] if explicit is not None and i < len(explicit) else None,
+        )
+        for i, elt in enumerate(vals_node.elts)
+    ], True
 
 
 def has_py_test(source: str, raw_node: str) -> bool:
@@ -111,29 +302,59 @@ def has_py_test(source: str, raw_node: str) -> bool:
         tree = ast.parse(source)
     except SyntaxError:
         return False
-    decorators = _find_py_func(tree, cls_name, func_name)
-    if decorators is None:
+    found = _find_py_func(tree, cls_name, func_name)
+    if found is None:
         return False
     if not param_id:
         return True
+    cls_decs, func_decs = found
+    ordered = [*reversed(func_decs), *reversed(cls_decs)]
+    static_lists: list[list[str]] = []
+    has_dynamic = False
+    for dec in ordered:
+        ids, is_param = _parametrize_ids(dec)
+        if not is_param:
+            continue
+        if ids is None:
+            has_dynamic = True
+        else:
+            static_lists.append(ids)
+    if (
+        static_lists
+        and not has_dynamic
+        and math.prod(len(items) for items in static_lists) <= 10_000
+    ):
+        return any(
+            "-".join(combo) == param_id for combo in itertools.product(*static_lists)
+        )
     pattern = re.compile(rf"(?<!\w){re.escape(param_id)}(?!\w)")
     return any(
         pattern.search(seg)
-        for dec in decorators
+        for dec in ordered
         if (seg := ast.get_source_segment(source, dec))
     )
 
 
 def _strip_rust_tests(source: str) -> str:
     kept: list[str] = []
+    pending: list[str] = []
     in_test, saw_brace, depth = False, False, 0
     for line in source.splitlines():
         clean = RUST_NOISE.sub("", line)
         if not in_test:
-            if not (RUST_CFG_TEST.search(clean) or RUST_TEST_ATTR.match(clean)):
+            if RUST_CFG_TEST.search(clean) or RUST_TEST_ATTR.match(clean):
+                pending.clear()
+                in_test, saw_brace, depth = True, False, 0
+            elif RUST_OUTER_ATTR.match(clean) or (
+                pending and (not clean.strip() or clean.strip().startswith("///"))
+            ):
+                pending.append(line)
+                continue
+            else:
+                kept.extend(pending)
+                pending.clear()
                 kept.append(line)
                 continue
-            in_test, saw_brace, depth = True, False, 0
         if "{" in clean:
             saw_brace = True
         depth += clean.count("{") - clean.count("}")
@@ -141,6 +362,7 @@ def _strip_rust_tests(source: str) -> str:
             not saw_brace and clean.rstrip().endswith(";")
         ):
             in_test = False
+    kept.extend(pending)
     return "\n".join(kept).strip()
 
 
@@ -279,10 +501,66 @@ def _missing_test_imports(
     return added
 
 
+def _py_classes(tree: ast.Module) -> dict[str, ast.ClassDef]:
+    return {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+
+
+def _class_dec_lines(
+    cls_node: ast.ClassDef, lines: list[str]
+) -> tuple[int, int, list[str]]:
+    if not cls_node.decorator_list:
+        return cls_node.lineno - 1, cls_node.lineno - 1, []
+    start = min(d.lineno for d in cls_node.decorator_list) - 1
+    end = cls_node.lineno - 1
+    return start, end, lines[start:end]
+
+
+def _append_new_classes(
+    head_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
+    pre_classes: dict[str, ast.ClassDef],
+    head_classes: dict[str, ast.ClassDef],
+    head_lines: list[str],
+) -> list[str]:
+    by_cls: dict[str, list[str]] = {}
+    for (cls_name, _), (h_start, h_end, _) in head_nodes.items():
+        if cls_name is not None and cls_name not in pre_classes:
+            by_cls.setdefault(cls_name, []).append(
+                "".join(head_lines[h_start - 1 : h_end])
+            )
+    chunks: list[str] = []
+    for cls_name, methods in by_cls.items():
+        cls_node = head_classes[cls_name]
+        _, _, decs = _class_dec_lines(cls_node, head_lines)
+        header = "".join(decs) + head_lines[cls_node.lineno - 1]
+        chunks.append("\n" + header + "".join(methods))
+    return chunks
+
+
+def _class_decorator_edits(
+    head_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
+    pre_classes: dict[str, ast.ClassDef],
+    head_classes: dict[str, ast.ClassDef],
+    pre_lines: list[str],
+    head_lines: list[str],
+) -> tuple[list[tuple[int, int, list[str]]], list[ast.AST]]:
+    edits: list[tuple[int, int, list[str]]] = []
+    extra_nodes: list[ast.AST] = []
+    for cls_name in dict.fromkeys(k[0] for k in head_nodes if k[0] in head_classes):
+        if cls_name is None:
+            continue
+        head_cls = head_classes[cls_name]
+        extra_nodes.extend(head_cls.decorator_list)
+        if cls_name in pre_classes:
+            p_start, p_end, _ = _class_dec_lines(pre_classes[cls_name], pre_lines)
+            _, _, h_decs = _class_dec_lines(head_cls, head_lines)
+            edits.append((p_start, p_end, h_decs))
+    return edits, extra_nodes
+
+
 def splice_python_tests(
     pre_fix_source: str, head_source: str, nodes: set[str]
 ) -> str | None:
-    """Replace named tests in `pre_fix_source` with `head_source` bodies and carry their missing imports."""
+    """Replace named tests in `pre_fix_source` with `head_source` bodies, class decorators, and missing imports."""
     wanted = {n.split("[", 1)[0] for n in nodes}
     wanted |= {w.rsplit("::", 1)[-1] for w in wanted}
     try:
@@ -293,6 +571,7 @@ def splice_python_tests(
     if not head_nodes:
         return None
     pre_nodes = _py_test_nodes(pre_tree, wanted)
+    pre_classes, head_classes = _py_classes(pre_tree), _py_classes(head_tree)
     pre_lines = pre_fix_source.splitlines(keepends=True)
     head_lines = head_source.splitlines(keepends=True)
     replacements: list[tuple[int, int, list[str]]] = []
@@ -304,36 +583,59 @@ def splice_python_tests(
             replacements.append((p_start - 1, p_end, snippet))
         elif key[0] is None:
             appends.append("\n" + "".join(snippet))
+    cls_edits, cls_decs = _class_decorator_edits(
+        head_nodes, pre_classes, head_classes, pre_lines, head_lines
+    )
+    replacements.extend(cls_edits)
+    appends.extend(
+        _append_new_classes(head_nodes, pre_classes, head_classes, head_lines)
+    )
     for start, end, snippet in sorted(replacements, reverse=True):
         pre_lines[start:end] = snippet
     imports = _missing_test_imports(
-        pre_tree, head_tree, [entry[2] for entry in head_nodes.values()]
+        pre_tree, head_tree, [*(e[2] for e in head_nodes.values()), *cls_decs]
     )
     if imports:
-        insert_at = 0
-        for idx, line in enumerate(pre_lines):
-            if line.startswith("from __future__ import "):
-                insert_at = idx + 1
+        insert_at = max(
+            (
+                i + 1
+                for i, ln in enumerate(pre_lines)
+                if ln.startswith("from __future__ import ")
+            ),
+            default=0,
+        )
         pre_lines[insert_at:insert_at] = imports
     return "".join(pre_lines) + "".join(appends)
 
 
-def _test_leaf(name: str) -> str:
-    return name.replace(" › ", " > ").rsplit(" > ", 1)[-1]
+def _has_title_or_template(text: str, name: str, path: str) -> bool:
+    if has_grouped_title(text, name):
+        return True
+    if "${" not in text:
+        return False
+    from plan_tests import _group_path_found, _template_fits
+
+    file = Path(path)
+    return _group_path_found(text, name, file) or _template_fits(text, name, 0, file)
 
 
 def _first_blob_match(
     branch: Branch,
     path: str,
-    token: str,
+    token: str | None,
     matches: Callable[[str], bool],
 ) -> int | None:
     import plan_order
 
-    added_tok = plan_order._test_line(token)
+    added_tok = plan_order._test_line(token) if token is not None else None
     for index, commit in enumerate(branch.commits):
         touch = commit.files.get(path)
-        if touch is None or not added_tok(touch):
+        if touch is None:
+            continue
+        if added_tok is not None:
+            if not added_tok(touch):
+                continue
+        elif not any(line[:1] == "+" for line in touch.patch):
             continue
         after = plan_order._held(branch.root, commit.sha, path) or ""
         if not matches(after):
@@ -347,15 +649,11 @@ def _first_blob_match(
 def first_test_commit(
     branch: Branch, path: str, name: str, raw_node: str = ""
 ) -> int | None:
-    """First branch commit introducing `path::name` (handling full pytest node IDs and grouped JS/Dart titles)."""
+    """First branch commit introducing `path::name` (full pytest nodes, grouped titles, and interpolated templates)."""
     import plan_order
 
     if path.endswith(".py") and ("::" in raw_node or "[" in raw_node):
-        token = (
-            raw_node.split("[", 1)[1].rstrip("]")
-            if "[" in raw_node
-            else raw_node.rsplit("::", 1)[-1]
-        )
+        token = None if "[" in raw_node else raw_node.rsplit("::", 1)[-1]
         return _first_blob_match(
             branch, path, token, lambda s: has_py_test(s, raw_node)
         )
@@ -363,10 +661,14 @@ def first_test_commit(
         exact := plan_order.first(branch.commits, path, plan_order._test_line(name))
     ) is not None:
         return exact
-    if " > " not in name and " › " not in name:
+    if (
+        " > " not in name
+        and " › " not in name
+        and PurePosixPath(path).suffix.lower() not in TEMPLATE_SUFFIXES
+    ):
         return None
     return _first_blob_match(
-        branch, path, _test_leaf(name), lambda s: has_grouped_title(s, name)
+        branch, path, None, lambda s: _has_title_or_template(s, name, path)
     )
 
 
