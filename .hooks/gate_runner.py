@@ -711,7 +711,6 @@ def check(
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
-
     if shard == "merge":
         from shards import proven_shard
 
@@ -935,23 +934,24 @@ def main() -> int:
     checks.add_argument("--base", help="Git base; unknown impact runs all checks")
     checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
     add_scope_options(checks)
-    impacts = add_shard_option(
-        add_language_filters(
-            commands.add_parser(
-                "impact",
-                help="Print docs_only, tools, runner and apple for the change, for CI jobs",
+    if sys.argv[1:2] != ["check"]:
+        impacts = add_shard_option(
+            add_language_filters(
+                commands.add_parser(
+                    "impact",
+                    help="Print docs_only, tools, runner and apple for the change, for CI jobs",
+                )
             )
         )
-    )
-    impacts.add_argument("--base", required=True)
-    from deliver import DELIVER_COMMANDS, add_deliver_commands
+        impacts.add_argument("--base", required=True)
+        from deliver import add_deliver_commands
 
-    add_deliver_commands(commands.add_parser)
-    add_text_commands(commands.add_parser)
-    add_browser_command(commands.add_parser)
-    for event in ("session", "stop"):
-        hook = commands.add_parser(event, help=f"Handle a native {event} hook")
-        hook.add_argument("agent", choices=("claude", "codex", "agy"))
+        add_deliver_commands(commands.add_parser)
+        add_text_commands(commands.add_parser)
+        add_browser_command(commands.add_parser)
+        for event in ("session", "stop"):
+            hook = commands.add_parser(event, help=f"Handle a native {event} hook")
+            hook.add_argument("agent", choices=("claude", "codex", "agy"))
     args = parser.parse_args()
     if args.command == "check":
         return check_command(args)
@@ -965,6 +965,8 @@ def main() -> int:
         from update_runner import update_main
 
         return update_main(ROOT, args.command == "update-pr", args.apply, args.merge)
+    from deliver import DELIVER_COMMANDS
+
     if args.command in DELIVER_COMMANDS:
         return deliver(args)
     from agent_hooks import handle_event
