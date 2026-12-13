@@ -223,6 +223,7 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
         "<div role=status class=toast>Status toast</div>"
         "<details open><summary>More</summary><div class=body>Details</div></details>"
         "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track><div class=fill></div></div>"
+        "<progress class=native value=40 max=100></progress>"
         "<style media='(max-width: 10px)'>@keyframes grow{from{opacity:0}}</style>"
         "<script>const sheet = new CSSStyleSheet(); sheet.replaceSync('@keyframes wide{from{width:0}to{width:100px}}');"
         "document.adoptedStyleSheets = [sheet];</script>"
@@ -234,6 +235,7 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
         "@keyframes open{from{height:0}to{height:40px}}.body{animation:open 200ms ease-out}"
         "@keyframes fill{from{width:0}to{width:40%}}"
         ".track{width:200px;height:8px;background:#ccc}.fill{height:8px;background:#36c;animation:fill 300ms linear}"
+        ".native{width:200px;animation:fill 300ms linear}"
     )
     items = motion(tmp_path, site, browser, body, css)
     assert sorted((str(item["at"]), str(item["why"])) for item in items) == [
@@ -252,10 +254,12 @@ OVERLAYS = (
     "<div role=menu class=menu style=top:460px>Veiled menu<div class=sub style=opacity:0>Closed submenu</div></div>"
     "<div role=menu class=menu style=top:500px>Clipped menu<div class=sub style=clip-path:inset(100%)>Clipped submenu</div></div>"
     "<div role=menu class=menu style=top:540px>Wrapped menu<div style=clip-path:inset(100%)><div class=sub>Wrapped submenu</div></div></div>"
-    "<script>p1.showPopover();p2.showPopover();</script>"
+    "<div role=menu class=menu style=top:580px>Folded menu<div style=max-height:0;overflow:hidden><div class=sub>Folded submenu</div></div></div>"
+    "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
+    "<script>p1.showPopover();p2.showPopover();p3.showPopover();</script>"
 )
 OVERLAY_CSS = (
-    "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}"
+    "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}#p3{top:200px;left:560px}"
     ".soft{transition:opacity .2s ease-out,display .2s allow-discrete}@starting-style{.soft:popover-open{opacity:0}}"
     ".sub{transition:opacity .2s ease-out}"
     ".menu{position:absolute;top:300px;left:20px;background:#fff;border:1px solid #888}"
@@ -268,7 +272,9 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
 ) -> None:
     record = measure_html(tmp_path, site, browser, OVERLAYS, OVERLAY_CSS)
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
+        "Banner popover",
         "Clipped menu",
+        "Folded menu",
         "Placed menu",
         "Plain menu",
         "Plain popover",

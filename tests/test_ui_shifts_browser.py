@@ -13,7 +13,12 @@ ACCORDION = (
     "<button id=more>Show more</button><div id=extra class=banner hidden>Extra text</div>"
     "<p>Page text</p><script>more.onclick = () => { extra.hidden = false; };</script>"
 )
-BANNER = ".banner{height:80px;background:#eee}"
+FIXED = (
+    "<div id=note class=banner hidden>Note</div><article><p>Article text</p>"
+    "<button id=fab style=position:fixed;bottom:20px;right:20px>Add note</button></article>"
+    "<script>fab.onclick = () => { note.hidden = false; };</script>"
+)
+BANNER = ".banner{height:80px;background:#eee}article{background:#f6f6f6;height:300px}"
 
 
 def test_a_pressed_control_that_moves_in_the_shift_after_the_press_is_found(
@@ -33,6 +38,10 @@ def test_a_pressed_control_that_moves_in_the_shift_after_the_press_is_found(
         steps=[("click", "#more")],
     )
     assert found(opened, "pressed-shift") == []
+    fixed = measure_html(
+        tmp_path, site, browser, FIXED, BANNER, name="fixed", steps=[("click", "#fab")]
+    )
+    assert found(fixed, "pressed-shift") == []
 
 
 def test_content_visibility_auto_with_no_intrinsic_size_is_found(
