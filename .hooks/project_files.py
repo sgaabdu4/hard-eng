@@ -97,20 +97,18 @@ VERSION_MANIFESTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("target", "*", "build-dependencies"), TABLE),
     ),
 }
-READ_LOCKS = frozenset(
-    {
-        "Cargo.lock",
-        "bun.lock",
-        "go.sum",
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "poetry.lock",
-        "pubspec.lock",
-        "uv.lock",
-        "yarn.lock",
-    }
-)
-VERSION_READ_FILES = READ_LOCKS | frozenset(VERSION_MANIFESTS)
+READ_LOCKS = {
+    "Cargo.lock",
+    "bun.lock",
+    "go.sum",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "pubspec.lock",
+    "uv.lock",
+    "yarn.lock",
+}
+VERSION_READ_FILES = frozenset(VERSION_MANIFESTS) | READ_LOCKS
 DEPENDENCY_MANIFEST_FILES = (
     VERSION_READ_FILES
     | DEPENDENCY_LOCKS
