@@ -25,7 +25,7 @@ HOSTED_CONFIG_ENV = re.compile(
     r"\b(?:STAGING|PREVIEW|PROD|DEPLOYED|HOSTED)_\w*URL\b", re.IGNORECASE
 )
 CONFIG_TARGET_URL = re.compile(
-    r"""(?:['"]?(?:baseURL|baseUrl)['"]?\s*[:=]|\b(?:E2E|PLAYWRIGHT|CYPRESS|BASE|APP|SITE|TARGET)_\w*URL\b\s*[:=])\s*[^\n;]*?(https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['"`]|$))[^\s'"`]+)""",
+    r"""(?:['"]?(?:baseURL|baseUrl)['"]?\s*[:=]|\b(?:E2E|PLAYWRIGHT|CYPRESS|BASE|APP|SITE|TARGET)_\w*URL\b\s*[:=])\s*[^\n;,}]*?(https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['"`]|$))[^\s'"`]+)""",
     re.IGNORECASE,
 )
 SPEC_TARGET_URL = re.compile(
@@ -155,7 +155,9 @@ def config_test_dirs(name: str, text: str) -> set[str]:
     raw = [m[2] for m in CONFIG_TEST_DIR.finditer(code)] + [
         m[2] for m in CONFIG_SPEC_DIR.finditer(code)
     ]
-    return {_normalize_dir(base, item) for item in raw}
+    if raw:
+        return {_normalize_dir(base, item) for item in raw}
+    return {base} if base and base != "." else set()
 
 
 def _config_is_hosted(name: str, code: str) -> bool:
