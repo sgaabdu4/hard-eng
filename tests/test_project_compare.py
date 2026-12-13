@@ -15,6 +15,12 @@ from conftest import SOURCE, commit, git, init
 
 import project_compare
 
+
+@pytest.fixture(autouse=True)
+def isolate_xdg_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+
+
 FAKE_UPDATE = """import json, os, subprocess
 from pathlib import Path
 REPOSITORY = "https://github.com/example/hard-eng.git"
@@ -770,9 +776,7 @@ def check_runner_and_hidden_caches(
         monkeypatch.setenv(k, v)
     check_log.write_text("")
     out_r = tmp_path / "out-runner"
-    assert (
-        project_compare.main(cli_args(base, head, projects, out_r), source=source) == 0
-    )
+    assert run_cli(base, head, projects, out_r, source) == 0
     rb, rh = [json.loads(line) for line in check_log.read_text().splitlines()]
     th = Path(rh["tmpdir"]) / "hard-eng-tools"
     assert all(s.is_file() for s in r_sentinels)
@@ -793,9 +797,7 @@ def check_runner_and_hidden_caches(
     monkeypatch.setenv("TMPDIR", str(hidden_tmp))
     check_log.write_text("")
     out_h = tmp_path / "out-hidden"
-    assert (
-        project_compare.main(cli_args(base, head, projects, out_h), source=source) == 0
-    )
+    assert run_cli(base, head, projects, out_h, source) == 0
     h_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert len(h_recs) == 2
     assert all(
@@ -844,17 +846,13 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         host_tmp / "hard-eng-tools/shared/mise/data/ok",
         host_tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok",
         host_tmp / "hard-eng-tools/checkouts" / dh / "mise/data/ok",
+        tmp_path / "xdg-cache/uv/dep-only",
     ]
     for s in sentinels:
         s.parent.mkdir(parents=True, exist_ok=True)
         s.write_text("ok\n")
     monkeypatch.setenv("TMPDIR", str(host_tmp))
-    assert (
-        project_compare.main(
-            cli_args(base, head, projects, tmp_path / "out"), source=source
-        )
-        == 0
-    )
+    assert run_cli(base, head, projects, tmp_path / "out", source) == 0
     b, h = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert h["prev_removed"] and b["cwd"] != h["cwd"] and b["tmpdir"] != h["tmpdir"]
     assert b["legacy_seen"] and b["launcher_seen"]
@@ -868,8 +866,8 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         )
         assert r["no_proxy"] is None and r["uv_env"] is None
         assert r["virtual_env"] is None and r["git_tpl"] is None
-        assert r["uv_offline"] == "1" and r["uv_cache"] is None
-        assert not r["uv_from_mise"] and r["mise_data"] is None
+        assert r["uv_offline"] == "1" and r["uv_cache"] == str(t / "dep-uv-cache")
+        assert r["dep_uv_seen"] and not r["uv_from_mise"] and r["mise_data"] is None
         assert r["scanner_uv"] == str(t / "uv-cache")
         assert r["bun_cache"] == str(t / "bun/cache")
         assert r["pack_seen"] and r["uv_seen"] and r["bun_seen"]
@@ -905,12 +903,7 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
     install_log, check_log = tmp_path / "install.jsonl", tmp_path / "check.jsonl"
     monkeypatch.setenv("FAKE_INSTALL_LOG", str(install_log))
     monkeypatch.setenv("FAKE_CHECK_LOG", str(check_log))
-    assert (
-        project_compare.main(
-            cli_args(base, head, projects, tmp_path / "out"), source=source
-        )
-        == 0
-    )
+    assert run_cli(base, head, projects, tmp_path / "out", source) == 0
     installs = [json.loads(line) for line in install_log.read_text().splitlines()]
     checks = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert [e["label"] for e in installs] == ["base", "head"]
