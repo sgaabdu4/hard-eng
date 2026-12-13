@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
@@ -13,9 +12,7 @@ from ci_jobs import (
     IMPACT_TOKEN,
     JOB_BOUNDARY,
     PERMISSIONS,
-    STORE_SKIP,
     LanguageFilter,
-    already_grouped,
     bootstrap_bun,
     has_swift,
     language_groups,
@@ -45,8 +42,9 @@ NATIVE_DATA_DIR_ENV = (
     "format('{0}/hard-eng-tools/native/mise/data', runner.temp) }}\n"
 )
 PLAIN_BUN_IF = "        if: steps.impact.outputs.proven != 'true'\n"
-BUN_IF_LINE = re.compile(
-    r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n)        if: [^\n]*\n"
+SEED_BUN_IF = re.compile(
+    r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n)"
+    r"        if: steps\.impact\.outputs\.proven != 'true' \|\| [^\n]*\n"
 )
 OLD_BUN_IF = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n)        if: steps\.impact\.outputs\.proven != 'true'\n"
@@ -54,10 +52,26 @@ OLD_BUN_IF = re.compile(
 BARE_INSTALL_LINE = re.compile(
     r'(?m)^(          )(bun x --package="\$MISE_PACKAGE" mise --no-config install [^\n]+) &&$'
 )
+GUARDED_INSTALL_LINE = re.compile(
+    r'(?m)^(          )\{ \[ "\$MISE_CACHE_HIT" = true \] \|\| ([^;\n]+); \} &&$'
+)
 UNPREFIXED_EXEC_LINE = re.compile(
     r'(?m)^(          )(bun x --package="\$MISE_PACKAGE" mise --no-config exec )'
 )
-BASE_CACHE_CLAUSE = "steps.impact.outputs.base_cache == 'true'"
+MISE_INSTALL_EXEC_LINE = re.compile(
+    r'(?m)^(?P<indent> +)(?:\{ \[ "\$MISE_CACHE_HIT" = true \] \|\| )?'
+    r"(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
+    r"install (?P<tools>[^&;\n]+)(?:; \})? &&\n"
+    r"(?P=indent)MISE_FETCH_REMOTE_VERSIONS_CACHE=1h (?P=launcher) exec (?P=tools) -- "
+)
+MISE_CHECK_STEP = re.compile(
+    r'(?m)^          (?:\{ \[ "\$MISE_CACHE_HIT" = true \] \|\| )?'
+    r"(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
+    r"install (?P<tools>[\w@.+ -]+)(?:; \})? &&\n"
+    r"          MISE_FETCH_REMOTE_VERSIONS_CACHE=1h (?P=launcher) exec (?P=tools) -- "
+    r'uv run --no-project --with pyyaml python \.hooks/hard-eng\.py check --base "\$BASE_SHA"\n'
+)
+DYNAMIC_SDK_TOOLS = "          SDK_TOOLS: ${{ steps.impact.outputs.tools"
 MISE_TOKEN = "          GITHUB_TOKEN: ${{ github.token }}\n"
 ACTIONS_PERMISSION = (
     "  actions: read # Carry the merged PR's gate cache onto the base branch.\n"
@@ -77,7 +91,8 @@ def mise_store_kept() -> bool:
     )
 
 
-def _proven_selected(root: Path, base: str) -> tuple[list[Group], list[Group]]:
+def _proven_selected(root: Path, base: str) -> tuple[list[Group], list[Group], bool]:
+    from dependency_graph import DOCS_ROLES
     from gate_config import affected_groups, parse_config
 
     with redirect_stdout(sys.stderr), suppress(OSError, ValueError):
@@ -88,8 +103,14 @@ def _proven_selected(root: Path, base: str) -> tuple[list[Group], list[Group]]:
             *config["packages"],
             {"path": ".", "checks": config["shared"]},
         ]
-        return affected_groups(root, groups, base), groups
-    return [], []
+        selected = affected_groups(root, groups, base)
+        docs_only = (
+            bool(config["packages"])
+            and len(selected) == 1
+            and all(gate.get("role") in DOCS_ROLES for gate in selected[0]["checks"])
+        )
+        return selected, groups, docs_only
+    return [], [], False
 
 
 def proven_outputs(
@@ -98,36 +119,35 @@ def proven_outputs(
     shard: str | None,
     languages: LanguageFilter,
     carried: bool,
-    kept_store: bool,
     mise_kept: bool,
     is_shard: bool,
-    is_impact: bool,
+    skip_carry: bool,
 ) -> tuple[bool, str]:
     """Compute Swift apple flag and seed-tool outputs for a proven CI push."""
     lines: list[str] = []
     if carried:
         lines.append("base_cache=true")
     apple = False
-    if os.environ.get("GITHUB_EVENT_NAME") == "push" and (
-        not kept_store or not mise_kept
-    ):
-        selected, groups = _proven_selected(root, base)
-        apple = not kept_store and has_swift(selected)
-        if selected and not mise_kept and not is_shard and not is_impact:
+    if not is_shard and os.environ.get("GITHUB_EVENT_NAME") == "push":
+        selected, groups, docs_only = _proven_selected(root, base)
+        apple = has_swift(selected)
+        if selected and not mise_kept and not skip_carry:
             from ci_setup import impact_tools
-            from tool_setup import required_packages
+            from tool_setup import required_native_packages
 
-            needed = language_groups(selected, languages)
-            if shard is not None:
-                from shards import shard_groups
-
-                needed = shard_groups(needed, shard)
             with redirect_stdout(sys.stderr), suppress(OSError, ValueError):
+                needed = language_groups(selected, languages)
+                if shard is not None:
+                    from shards import shard_groups
+
+                    needed = shard_groups(needed, shard)
                 seed = impact_tools(root, needed, groups)
-                native = required_packages(root, needed, include_uv=False)
+                native = required_native_packages(root, needed)
                 if seed:
                     lines.append("tools=" + " ".join(seed))
-                    if bun := bootstrap_bun(seed):
+                    if docs_only:
+                        lines.append("seed_docs=true")
+                    elif bun := bootstrap_bun(seed):
                         lines.append(f"bun={bun}")
                 if native:
                     lines.append("native_tools=" + " ".join(native))
@@ -140,8 +160,21 @@ def strip_shard_seed(tests: str) -> str:
     for step in (NATIVE_CACHE_STEP, SEED_STEP):
         if (start := tests.find(step)) >= 0:
             tests = tests[:start] + tests[step_end(tests, start + len(step)) :]
-    tests = BUN_IF_LINE.sub(lambda match: match[1] + PLAIN_BUN_IF, tests, count=1)
+    tests = SEED_BUN_IF.sub(lambda match: match[1] + PLAIN_BUN_IF, tests, count=1)
     return tests.replace(NATIVE_DATA_DIR_ENV, "")
+
+
+def strip_local_stack_caches(tools: str) -> str:
+    """Remove gate-job mise/native caches and seed Bun guard from generated local-stack jobs."""
+    if (start := tools.find(MISE_CACHE_STEP)) >= 0:
+        tools = tools[:start] + tools[step_end(tools, start + len(MISE_CACHE_STEP)) :]
+    return strip_shard_seed(tools)
+
+
+def strip_step_cache_guards(step: str) -> str:
+    """Remove cache-hit env lines and install guard from a step template slice."""
+    step = step.replace(MISE_CACHE_HIT_ENV, "").replace(NATIVE_DATA_DIR_ENV, "")
+    return GUARDED_INSTALL_LINE.sub(r"\1\2 &&", step)
 
 
 def migrate_permissions(content: str) -> str:
@@ -177,68 +210,6 @@ def drop_tool_cache(content: str) -> str:
     return content[:start] + content[end:]
 
 
-def _save_condition_with_base_cache(
-    source: str, condition: str, style: str | None
-) -> str:
-    condition = condition.strip()
-    wrapped = condition.startswith("${{") and condition.endswith("}}")
-    inner = condition[3:-2].strip() if wrapped else condition
-    suffix = f" && {STORE_SKIP}"
-    has_store = inner.endswith(suffix)
-    core = inner[: -len(suffix)].strip() if has_store else inner
-    grouped = core if already_grouped(core) else f"({core})"
-    joined = f"({grouped} || {BASE_CACHE_CLAUSE})" + (suffix if has_store else "")
-    written = f"${{{{ {joined} }}}}" if wrapped else joined
-    tail = source[len(source.rstrip()) :]
-    return (json.dumps(written) if style else written) + tail
-
-
-def _migrate_save_conditions(text: str) -> str:
-    import yaml
-
-    save_name = SAVE_STEP.partition("name: ")[2].strip()
-    try:
-        root = yaml.compose(text)
-    except yaml.YAMLError:
-        return text
-    nodes: list[yaml.Node] = [root] if root else []
-    edits: list[tuple[int, int, str]] = []
-    while nodes:
-        node = nodes.pop()
-        if isinstance(node, yaml.SequenceNode):
-            nodes.extend(node.value)
-        elif isinstance(node, yaml.MappingNode):
-            nodes.extend(value for _, value in node.value)
-            pairs = {
-                key.value: (key, value)
-                for key, value in node.value
-                if isinstance(key, yaml.ScalarNode)
-            }
-            named = pairs.get("name")
-            found = pairs.get("if")
-            if (
-                named
-                and found
-                and isinstance(named[1], yaml.ScalarNode)
-                and named[1].value == save_name
-                and isinstance(found[1], yaml.ScalarNode)
-                and BASE_CACHE_CLAUSE not in found[1].value
-            ):
-                start, end = found[1].start_mark.index, found[1].end_mark.index
-                edits.append(
-                    (
-                        start,
-                        end,
-                        _save_condition_with_base_cache(
-                            text[start:end], found[1].value, found[1].style
-                        ),
-                    )
-                )
-    for start, end, value in sorted(edits, reverse=True):
-        text = text[:start] + value + text[end:]
-    return text
-
-
 def migrate_gate_record(template: str, content: str) -> str:
     """Give the first check run of a generated workflow the template's record of passed gates: restored before it, saved after it (also after a failure or a carried base cache), and shared from PR runs."""
     if RECORD_STEP not in template or CHECKS_STEP not in content:
@@ -264,12 +235,12 @@ def migrate_gate_record(template: str, content: str) -> str:
 
 def with_base_cache_sharing(template: str, content: str) -> str:
     """Add base-branch gate-cache sharing to workflows that already hold Restore and Save."""
-    content = with_store_skip(content)
-    if SHARE_STEP not in template or SHARE_STEP in content:
+    add_share = SHARE_STEP in template and SHARE_STEP not in content
+    content = with_store_skip(content, add_base_cache=add_share)
+    if not add_share:
         return content
     share = template.index(SHARE_STEP)
     share_step = template[share : step_end(template, share + len(SHARE_STEP))]
-    content = _migrate_save_conditions(content)
     position = 0
     while (found := content.find(SAVE_STEP, position)) >= 0:
         end = step_end(content, found + len(SAVE_STEP))
@@ -319,7 +290,7 @@ def _migrate_job(
         "        id: impact\n" not in job
         or SETUP_BUN not in job
         or CHECKS_STEP not in job
-        or "          SDK_TOOLS:" not in job
+        or DYNAMIC_SDK_TOOLS not in job
     ):
         return job
     is_shard = '--shard "$SHARD"' in job

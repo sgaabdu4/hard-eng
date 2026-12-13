@@ -13,6 +13,11 @@ BUN_STEP_VERSION = (
 UV_TOOLS = "'uv@" + TOOL_VERSIONS["uv"] + " python@3.12"
 
 
+def _template_bun_step(template: str) -> str:
+    start = template.index("      - uses: oven-sh/setup-bun@")
+    return template[start : template.index("      - name: ", start)]
+
+
 @pytest.mark.parametrize(
     "step",
     [
@@ -30,23 +35,15 @@ UV_TOOLS = "'uv@" + TOOL_VERSIONS["uv"] + " python@3.12"
 )
 def test_pnpm_setup_step_with_a_condition_migrates_as_one_step(step: str) -> None:
     template = WORKFLOW_TEMPLATE.read_text()
-    old = template.replace(
-        "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n"
-        "        if: steps.impact.outputs.proven != 'true'\n"
-        "        with:\n          " + BUN_STEP_VERSION,
-        step,
-    )
+    old = template.replace(_template_bun_step(template), step)
     assert old != template
     assert migrate_bun(SOURCE, old) == template
 
 
 def test_pnpm_bootstrap_migrates_to_the_template_bun_steps(tmp_path: Path) -> None:
     template = WORKFLOW_TEMPLATE.read_text()
-    bun_step = (
-        "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n"
-        "        if: steps.impact.outputs.proven != 'true'\n"
-        "        with:\n          " + BUN_STEP_VERSION
-    )
+    bun_step = _template_bun_step(template)
+    assert BUN_STEP_VERSION in bun_step
     pnpm_step = (
         "      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0\n"
         "        with:\n          version: latest\n          runtime: node@latest\n"

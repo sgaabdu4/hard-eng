@@ -82,7 +82,42 @@ def hard_eng_workflow(name: str, root: Path | None = None) -> bool:
     return detect_forge(root) == "gitlab"
 
 
-def step_hits(step: dict[str, object]) -> list[str]:
+def _valid_mise_cache_producer(job: dict[str, object]) -> bool:
+    steps = job.get("steps")
+    if not isinstance(steps, list):
+        return False
+    producers = [
+        step
+        for step in steps
+        if isinstance(step, dict) and step.get("id") == "mise-cache"
+    ]
+    if len(producers) != 1:
+        return False
+    step = producers[0]
+    params = step.get("with")
+    if not (
+        str(step.get("uses", "")).startswith(
+            ("actions/cache@", "actions/cache/restore@")
+        )
+        and isinstance(params, dict)
+        and str(params.get("path", "")).strip() == "${{ env.MISE_DATA_DIR }}/installs"
+        and "restore-keys" not in params
+        and not params.get("lookup-only")
+    ):
+        return False
+    key = str(params.get("key", ""))
+    return all(
+        token in key
+        for token in (
+            "runner.os",
+            "runner.arch",
+            "env.MISE_PACKAGE",
+            "steps.impact.outputs.tools",
+        )
+    )
+
+
+def step_hits(step: dict[str, object], *, valid_cache: bool = True) -> list[str]:
     hits = []
     for key in ("shell", "working-directory"):
         if key in step:
@@ -94,7 +129,8 @@ def step_hits(step: dict[str, object]) -> list[str]:
     hits += env_hits(step)
     env = step.get("env")
     has_cache_hit = (
-        isinstance(env, dict)
+        valid_cache
+        and isinstance(env, dict)
         and str(env.get("MISE_CACHE_HIT", "")).strip() == CACHE_HIT_VALUE
     )
     for line in str(step.get("run", "")).splitlines():
@@ -279,6 +315,7 @@ def step_findings(
 ) -> tuple[list[str], list[tuple[str, str, Place]]]:
     found: list[str] = []
     words: list[tuple[str, str, Place]] = []
+    valid_cache = _valid_mise_cache_producer(job)
     for index, step in check_steps(job):
         first = next(iter(str(step["run"]).strip().splitlines()), "").strip()
         place = (job_id, index, first)
@@ -286,7 +323,7 @@ def step_findings(
             (match[1], match[2], place)
             for match in LANGUAGE_FLAG.finditer(str(step["run"]))
         ]
-        if hits := step_hits(step):
+        if hits := step_hits(step, valid_cache=valid_cache):
             line = line_of(text, place, spans)
             found += [f"{name}:{line} {hit}: {FIX}" for hit in hits]
     return found, words
