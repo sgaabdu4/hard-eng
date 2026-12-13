@@ -202,7 +202,7 @@ def test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step(
     assert "before this PR was opened" in str(blocked.value)
 
 
-def push_repair_update(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+def push_repair_update(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
     """Put the installed revision and debt file on origin/main and push a pure same-revision repair on hard-eng/update."""
     import update_runner
 
@@ -239,33 +239,76 @@ def push_repair_update(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
         return set(names)
 
     monkeypatch.setattr(update, "update_wrote", accept_written)
-    return head
+    monkeypatch.setattr(
+        shipping, "origin_repository", Mock(return_value="fixture/project")
+    )
+    return base_sha, head
 
 
 def base_answers(
     base_conclusion: str,
-    *more: dict[str, str],
+    *more: dict[str, object],
     into: str = "main",
     task: str = "main",
     lint: str = "success",
     total: int = 2,
+    base_sha: str = "",
     head: str = "",
 ) -> Mock:
     """The update PR into `into` fails `ci`, with the `more` checks beside it; the task PR targets `task`; on the base tip `lint` ends with `lint` on the first page of runs, and `ci` ends with `base_conclusion` on the second page, which only a paged, slurped read gets; each page reports `total` runs."""
 
     def answer(_root: Path, *args: str) -> str:
         if args[:2] == ("pr", "view"):
-            return json.dumps({"baseRefName": task})
+            return json.dumps(
+                {
+                    "baseRefName": task,
+                    "headRefName": "feature/work",
+                    "isCrossRepository": False,
+                }
+            )
         if args[0] == "api":
-            if "/actions/runs" in args[-1]:
-                return json.dumps([{"total_count": 0, "workflow_runs": []}])
+            endpoint = args[-1]
+            if "/actions/runs" in endpoint:
+                return json.dumps(
+                    [
+                        {
+                            "total_count": 1,
+                            "workflow_runs": [
+                                {"id": 1, "head_branch": "main", "check_suite_id": 42}
+                            ],
+                        }
+                    ]
+                )
+            if head and f"/commits/{head}/check-runs" in endpoint:
+                update_runs: list[dict[str, object]] = [
+                    {
+                        "id": 100,
+                        "name": "ci",
+                        "head_sha": head,
+                        "status": "completed",
+                        "conclusion": "failure",
+                    },
+                    *({"head_sha": head, **entry} for entry in more),
+                ]
+                return json.dumps(
+                    [{"total_count": len(update_runs), "check_runs": update_runs}]
+                )
             run = {
                 "id": 2,
                 "name": "ci",
+                "head_sha": base_sha,
                 "status": "completed",
                 "conclusion": base_conclusion,
+                "check_suite": {"id": 42},
             }
-            other = {"id": 1, "name": "lint", "status": "completed", "conclusion": lint}
+            other = {
+                "id": 1,
+                "name": "lint",
+                "head_sha": base_sha,
+                "status": "completed",
+                "conclusion": lint,
+                "check_suite": {"id": 42},
+            }
             pages = [
                 {"total_count": total, "check_runs": [other]},
                 {"total_count": total, "check_runs": [run]},
@@ -273,8 +316,9 @@ def base_answers(
             slurped = "--paginate" in args and "--slurp" in args
             return json.dumps(pages if slurped else pages[0])
         failed = {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
-        pulls = json.loads(update_pull(failed, *more))
+        pulls = json.loads(update_pull(failed))
         pulls[0]["baseRefName"] = into
+        pulls[0]["headRefName"] = "hard-eng/update"
         if head:
             pulls[0]["headRefOid"] = head
         return json.dumps(pulls)
@@ -282,29 +326,40 @@ def base_answers(
     return Mock(side_effect=answer)
 
 
-SKIPPED_LINT = {"name": "lint", "status": "COMPLETED", "conclusion": "SKIPPED"}
-REFUSALS: dict[str, Callable[[pytest.MonkeyPatch, str], Mock]] = {
-    "the base passes": lambda monkeypatch, head: base_answers("success", head=head),
-    "the update PR targets another base": lambda monkeypatch, head: base_answers(
-        "failure", into="old", head=head
+SKIPPED_LINT: dict[str, object] = {
+    "id": 101,
+    "name": "lint",
+    "status": "completed",
+    "conclusion": "skipped",
+}
+REFUSALS: dict[str, Callable[[pytest.MonkeyPatch, str, str], Mock]] = {
+    "the base passes": lambda monkeypatch, base_sha, head: base_answers(
+        "success", base_sha=base_sha, head=head
     ),
-    "the task PR targets another base": lambda monkeypatch, head: base_answers(
-        "failure", task="release", head=head
+    "the update PR targets another base": lambda monkeypatch, base_sha, head: (
+        base_answers("failure", into="old", base_sha=base_sha, head=head)
     ),
-    "a required check is skipped": lambda monkeypatch, head: (
+    "the task PR targets another base": lambda monkeypatch, base_sha, head: (
+        base_answers("failure", task="release", base_sha=base_sha, head=head)
+    ),
+    "a required check is skipped": lambda monkeypatch, base_sha, head: (
         monkeypatch.setattr(
-            update_pr, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+            shipping, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
         )
-        or base_answers("failure", SKIPPED_LINT, head=head)
+        or base_answers("failure", SKIPPED_LINT, base_sha=base_sha, head=head)
     ),
-    "a required check is skipped and fails on the base": lambda monkeypatch, head: (
-        monkeypatch.setattr(
-            update_pr, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+    "a required check is skipped and fails on the base": (
+        lambda monkeypatch, base_sha, head: (
+            monkeypatch.setattr(
+                shipping, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+            )
+            or base_answers(
+                "failure", SKIPPED_LINT, lint="failure", base_sha=base_sha, head=head
+            )
         )
-        or base_answers("failure", SKIPPED_LINT, lint="failure", head=head)
     ),
-    "the base's runs fall short of their total": lambda monkeypatch, head: base_answers(
-        "failure", total=3, head=head
+    "the base's runs fall short of their total": lambda monkeypatch, base_sha, head: (
+        base_answers("failure", total=3, base_sha=base_sha, head=head)
     ),
 }
 
@@ -321,8 +376,8 @@ def test_shipping_goes_on_when_the_update_pr_fails_only_where_the_base_fails(
     capsys: pytest.CaptureFixture[str],
     stage: str,
 ) -> None:
-    head = push_repair_update(delivered_worktree[0], monkeypatch)
-    answer_with(monkeypatch, base_answers("failure", head=head))
+    base_sha, head = push_repair_update(delivered_worktree[0], monkeypatch)
+    answer_with(monkeypatch, base_answers("failure", base_sha=base_sha, head=head))
     newer = Mock(return_value=("c" * 40, "b" * 40))
     with pytest.raises(Reached):
         ship_with_marker(delivered_worktree, monkeypatch, stage, newer)
@@ -339,8 +394,8 @@ def test_shipping_still_refuses_when_the_update_pr_fails_a_check_the_base_passes
     stage: str,
     cause: str,
 ) -> None:
-    head = push_repair_update(delivered_worktree[0], monkeypatch)
-    answer_with(monkeypatch, REFUSALS[cause](monkeypatch, head))
+    base_sha, head = push_repair_update(delivered_worktree[0], monkeypatch)
+    answer_with(monkeypatch, REFUSALS[cause](monkeypatch, base_sha, head))
     newer = Mock(return_value=("c" * 40, "b" * 40))
     with pytest.raises(ValueError, match="Shipping stays blocked"):
         ship_with_marker(delivered_worktree, monkeypatch, stage, newer)

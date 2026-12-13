@@ -847,12 +847,60 @@ def release_lines_only(
             del new.gates[key]
 
 
+REGULAR_MODES = {"100644", "100755"}
+
+
+def git_blob_mode(root: Path, revision: str, path: str) -> str | None:
+    """The Git tree entry mode for `path` at `revision`, or None when absent."""
+    done = subprocess.run(
+        ["git", "ls-tree", "-z", revision, "--", path],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0 or not done.stdout:
+        return None
+    entry = done.stdout.split("\0", 1)[0]
+    header, sep, _ = entry.partition("\t")
+    parts = header.split()
+    return parts[0] if sep and len(parts) == 3 else None
+
+
+def verified_update_files(
+    root: Path,
+    base: str,
+    names: set[str],
+    found: tuple[str, str] | None = None,
+) -> tuple[str, str, set[str]] | None:
+    """The update and base revisions and deleted-reference cleanup paths when `names` holds only verified update files and pure deleted-reference cleanups; raises UNPROVEN if verification could not finish."""
+    from local_edits import setup_may_write
+    from source_trees import tell_unproven
+    from update import maybe_installed, update_since, update_wrote
+
+    resolved = found if found is not None else update_since(root, base)
+    if not names or resolved is None:
+        return None
+    own = {n for n in names if not (maybe_installed(n) or setup_may_write(n))}
+    dropped = deleted_path_edits(root, base, own, names) if own else set()
+    if own - dropped:
+        return None
+    rest = names - dropped
+    if not rest:
+        return None
+    try:
+        written = update_wrote(root, base, rest, resolved, whole=True, known=True)
+    except (ValueError, TypeError) as error:
+        tell_unproven(error)
+        return None
+    return (*resolved, dropped) if written == rest else None
+
+
 def update_alone(root: Path, base: str, names: set[str]) -> bool:
     """Whether these committed names are exactly what the verified update wrote, asked one time while `references` is kept; an install, which no earlier release can prove, by the paths setup may write. A proof that cannot finish stops the run, so no record rests on a guess."""
     from local_edits import setup_may_write
     from project_files import keep
-    from source_trees import tell_unproven
-    from update import UNPROVEN, maybe_installed, update_since, update_wrote
+    from update import UNPROVEN, maybe_installed, update_since
 
     if (found := update_since(root, base)) is None:
         if git_file(root, base, SOURCE_FILE) is not None:
@@ -860,16 +908,10 @@ def update_alone(root: Path, base: str, names: set[str]) -> bool:
         return all(maybe_installed(name) or setup_may_write(name) for name in names)
 
     def wrote() -> bool:
-        own = {n for n in names if not (maybe_installed(n) or setup_may_write(n))}
-        rest = names - deleted_path_edits(root, base, own, names) if own else names
         try:
-            written = update_wrote(root, base, rest, found, whole=True, known=True)
-        except (ValueError, TypeError) as error:
-            tell_unproven(error)
-            return False
+            return verified_update_files(root, base, names, found) is not None
         except UNPROVEN as error:
             raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
-        return written == rest
 
     key = ("update_alone", str(root), base, *found, *sorted(names))
     return keep("references", key, wrote)
@@ -900,7 +942,11 @@ def deleted_path_edits(
             return False
         return only_drops(old, new, {m.start(): m.end() for m in hit.finditer(old)})
 
-    return {f for f in own - gone if dropped(f)}
+    def same_regular_mode(path: str) -> bool:
+        before = git_blob_mode(root, base, path)
+        return before in REGULAR_MODES and git_blob_mode(root, "HEAD", path) == before
+
+    return {f for f in own - gone if same_regular_mode(f) and dropped(f)}
 
 
 def joiner_stops(text: str, at: int) -> list[int]:

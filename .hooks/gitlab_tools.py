@@ -161,18 +161,152 @@ def gitlab_mr_check_state(
     return "pending" if pending else "passing"
 
 
-def _sharded_hard_eng_failed(by_name: dict[str, dict[str, JsonValue]]) -> bool:
-    prereqs = [
-        job
-        for name, job in by_name.items()
-        if name in {"hard-eng-checks", "hard-eng-tests"}
-        or name.startswith("hard-eng-tests ")
-    ]
-    if not prereqs:
+_MANAGED_JOB_KEYS = {
+    "hard-eng-checks": frozenset(
+        (
+            "stage",
+            "image",
+            "tags",
+            "timeout",
+            "interruptible",
+            "variables",
+            "script",
+            "cache",
+            "artifacts",
+        )
+    ),
+    "hard-eng-tests": frozenset(
+        (
+            "stage",
+            "image",
+            "tags",
+            "timeout",
+            "interruptible",
+            "parallel",
+            "variables",
+            "script",
+            "cache",
+            "artifacts",
+        )
+    ),
+    "hard-eng": frozenset(
+        ("stage", "image", "tags", "timeout", "interruptible", "needs", "script")
+    ),
+}
+
+
+def _yaml_top_sections(text: str) -> dict[str, list[str]] | None:
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if line.startswith((" ", "\t")):
+            if current is None:
+                return None
+            sections[current].append(line)
+            continue
+        if not stripped.endswith(":"):
+            return None
+        key = stripped[:-1].strip()
+        if not key or key in sections:
+            return None
+        current = key
+        sections[key] = []
+    return sections
+
+
+def _managed_job_keys(lines: list[str]) -> tuple[dict[str, str], list[str]] | None:
+    keys: dict[str, str] = {}
+    needs: list[str] = []
+    current = ""
+    for line in lines:
+        if line.startswith("\t") or (
+            line.startswith(" ") and not line.startswith("  ")
+        ):
+            return None
+        if not line.startswith("   "):
+            name, sep, value = line[2:].partition(":")
+            key = name.strip()
+            if not sep or not key or key in keys:
+                return None
+            keys[key] = value.strip()
+            current = key
+            continue
+        if current == "needs":
+            if not line.startswith("    - ") or line.startswith("    -  "):
+                return None
+            item = line[6:].strip()
+            if not item or ":" in item:
+                return None
+            needs.append(item)
+    return keys, needs
+
+
+def gitlab_sharded_hard_eng_prereqs(tree: Path) -> frozenset[str] | None:
+    """Prerequisite job names for the managed sharded `hard-eng` aggregate job in `tree`, or None unless proven from a managed sharded `.gitlab-ci.yml` and `hard-eng.gates.json`."""
+    from gate_config import parse_config
+    from gitlab_ci import GITLAB_CI_FILE, GITLAB_MANAGED_MARKER
+    from shards import shard_count
+
+    ci_path = tree / GITLAB_CI_FILE
+    gates_path = tree / "hard-eng.gates.json"
+    if (
+        not ci_path.is_file()
+        or ci_path.is_symlink()
+        or not gates_path.is_file()
+        or gates_path.is_symlink()
+    ):
+        return None
+    text = ci_path.read_text()
+    if not text.startswith(GITLAB_MANAGED_MARKER):
+        return None
+    shards = shard_count(
+        parse_config(gates_path.read_text(), require_impact_review=False)
+    )
+    if shards < 2:
+        return None
+    sections = _yaml_top_sections(text)
+    if (
+        sections is None
+        or "default" in sections
+        or "include" in sections
+        or not set(_MANAGED_JOB_KEYS) <= set(sections)
+    ):
+        return None
+    parsed: dict[str, tuple[dict[str, str], list[str]]] = {}
+    for job_name, allowed in _MANAGED_JOB_KEYS.items():
+        info = _managed_job_keys(sections[job_name])
+        if info is None or not set(info[0]) <= allowed:
+            return None
+        parsed[job_name] = info
+    if parsed["hard-eng-tests"][0].get("parallel") != str(shards):
+        return None
+    merge_keys, merge_needs = parsed["hard-eng"]
+    if merge_keys.get("needs") != "" or merge_needs != [
+        "hard-eng-checks",
+        "hard-eng-tests",
+    ]:
+        return None
+    return frozenset(
+        {
+            "hard-eng-checks",
+            *(f"hard-eng-tests {i}/{shards}" for i in range(1, shards + 1)),
+        }
+    )
+
+
+def _sharded_prereqs_failed(
+    by_name: dict[str, dict[str, JsonValue]],
+    sharded_prereqs: frozenset[str] | None,
+) -> bool:
+    if not sharded_prereqs or not sharded_prereqs <= set(by_name):
         return False
+    prereqs = [by_name[name] for name in sharded_prereqs]
     if any(
         job.get("allow_failure") is True
-        or job.get("status") in GITLAB_SKIPPED | {"canceled"}
+        or job.get("status") not in {"success", "failed"}
         for job in prereqs
     ):
         return False
@@ -183,8 +317,9 @@ def gitlab_mr_failed_jobs(
     root: Path,
     mr: dict[str, JsonValue],
     required: list[str] | None = None,
+    sharded_prereqs: frozenset[str] | None = None,
 ) -> set[str] | None:
-    """Failed (not canceled) job names on the MR's newest non-canceled head pipeline; None when passing, pending, or any required job is missing, canceled, skipped, or allow_failure (excusing the sharded `hard-eng` aggregate only when a shard prerequisite failed)."""
+    """Failed (not canceled) job names on the MR's newest non-canceled head pipeline; None when passing, pending, or any required job is missing, canceled, skipped, or allow_failure (excusing a proven managed sharded `hard-eng` aggregate only when every prerequisite shard completed without skip/cancel and at least one failed)."""
     target = _mr_head_target(root, mr)
     if target is None:
         return None
@@ -198,13 +333,13 @@ def gitlab_mr_failed_jobs(
     req_set = set(required or [])
     if req_set and not req_set <= set(by_name):
         return None
-    sharded_failed = _sharded_hard_eng_failed(by_name)
+    sharded_failed = _sharded_prereqs_failed(by_name, sharded_prereqs)
     for name in req_set:
         job = by_name[name]
         status = job.get("status")
-        if job.get("allow_failure") is True or status == "canceled":
+        if job.get("allow_failure") is True:
             return None
-        if status in GITLAB_SKIPPED and not (
+        if status not in {"success", "failed"} and not (
             name == "hard-eng" and status == "skipped" and sharded_failed
         ):
             return None
@@ -248,7 +383,7 @@ def gitlab_base_failed_jobs(root: Path, base: str, tip: str) -> set[str]:
 
 def gitlab_blocked_mr(
     root: Path, task: str, base: str, update_branch: str
-) -> tuple[str, object, dict[str, JsonValue]] | None:
+) -> tuple[str, str, dict[str, JsonValue]] | None:
     """Open same-project update MR targeting `base` when `task` is a distinct same-project MR targeting `base`."""
     from forge import gitlab_mr, pr_address
 
@@ -285,7 +420,7 @@ def gitlab_blocked_mr(
         or task_mr.get("source_branch") == update_branch
     ):
         return None
-    return url, mr.get("sha"), mr
+    return url, _sha(mr.get("sha"), "update MR head"), mr
 
 
 def gitlab_create_or_update_mr(
