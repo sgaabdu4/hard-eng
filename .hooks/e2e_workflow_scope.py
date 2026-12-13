@@ -31,6 +31,8 @@ BROWSER_TEST_STEM = re.compile(
     r"(?:browser|ui|smoke)[-_]?(?:tests?|specs?)?|run[-_]smoke", re.IGNORECASE
 )
 PY_RUNNER_RE = re.compile(r"\b(?:pytest|unittest)\b", re.IGNORECASE)
+JS_PW_CMD_RE = re.compile(r"""(?:^|[\s/"'])playwright(?:\s|$)""", re.IGNORECASE)
+JS_CY_CMD_RE = re.compile(r"""(?:^|[\s/"'])cypress(?:\s|$)""", re.IGNORECASE)
 CONFIG_BASE_URL_VAL = re.compile(
     r"""['"]?(?:baseURL|baseUrl)['"]?\s*[:=]\s*([^;,}\n]+)""", re.IGNORECASE
 )
@@ -538,16 +540,16 @@ def _referenced_script_text(cmds: list[tuple[str, str]], texts: dict[str, str]) 
 def _default_configs_for_cmds(
     cmds: list[tuple[str, str]], texts: dict[str, str]
 ) -> list[str]:
-    joined = "\n".join(cmd for cmd, _ in cmds).lower()
-    want_pw = "playwright" in joined
-    want_cy = "cypress" in joined
+    joined = "\n".join(cmd for cmd, _ in cmds)
+    want_pw = bool(JS_PW_CMD_RE.search(joined))
+    want_cy = bool(JS_CY_CMD_RE.search(joined))
     if not (want_pw or want_cy):
         if PY_RUNNER_RE.search(joined):
             return []
-        ref_text = _referenced_script_text(cmds, texts).lower()
+        ref_text = _referenced_script_text(cmds, texts)
         if ref_text:
-            want_pw = "playwright" in ref_text
-            want_cy = "cypress" in ref_text
+            want_pw = bool(JS_PW_CMD_RE.search(ref_text))
+            want_cy = bool(JS_CY_CMD_RE.search(ref_text))
             if not (want_pw or want_cy):
                 return []
         else:
