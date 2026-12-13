@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ui_proof import Change, Described
 
 BEFORE_AFTER_LABEL = re.compile(
-    r"(?m)^[ \t]*(?:Before|After):[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*)?(?:!?\[|https?://|/uploads/|/-/project/)"
+    r"(?m)^[ \t]*(?:Before|After):[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*)?(?:!?\[[^\]\r\n]*\]\(|<?https?://|/uploads/|/-/project/)"
 )
 UI_APPEARANCE_UNCHANGED = re.compile(
     r"^UI appearance: unchanged(?:[ \t]*—[ \t]*(.*))?$", re.MULTILINE
