@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -312,12 +312,23 @@ def _prune_dart_plugins(home: Path, opened: set[str] | None, now: float) -> None
         note(f"removed stale dart plugin cache {entry}")
 
 
+def _prune_browser_namespaces(
+    home: Path | None, keep_checkouts: Iterable[Path]
+) -> None:
+    from browser_engine import remove_stale_namespaces
+
+    for entry in remove_stale_namespaces(home=home, keep_checkouts=keep_checkouts):
+        note(f"removed stale browser namespace {entry}")
+
+
 def prune_shared_caches(
     shared: Path | None = None,
     home: Path | None = None,
     opened: set[str] | None = None,
+    keep_checkouts: Iterable[Path] | None = None,
+    sweep_namespaces: bool = True,
 ) -> None:
-    """At most once a day, prune unlocked uv caches and stale Dart analyzer plugin caches."""
+    """At most once a day, prune unlocked uv caches, stale Dart analyzer plugin caches and stale browser namespaces."""
     from tool_setup import shared_tool_folder
 
     root = shared_tool_folder() if shared is None else shared
@@ -341,6 +352,9 @@ def prune_shared_caches(
         _prune_dart_plugins(
             user_home, open_paths() if opened is None else opened, time.time()
         )
+    if sweep_namespaces and keep_checkouts is not None:
+        with suppress(*ITEM_ERRORS):
+            _prune_browser_namespaces(home, keep_checkouts)
 
 
 def quiet_folders(target: Path) -> bool:

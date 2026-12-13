@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -713,7 +713,7 @@ def _holds_submodules(path: Path, git_dir: Path, run: Runner) -> bool:
     )
 
 
-def plan_tidy(
+def _plan_tidy(
     coordinator: Path,
     base: str,
     run: Runner = run_command,
@@ -721,17 +721,17 @@ def plan_tidy(
     used: frozenset[str] = frozenset(),
     pull_merged: PullMerged | None = None,
     images: bool = True,
-) -> Plan:
-    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, `pull_merged` tells whether the forge merged a pull request with that head, and the sweep that runs with no ship step plans no images."""
+) -> tuple[Plan, list[Path]]:
     from ship_actions import worktrees
 
     records = worktrees(coordinator)
+    recorded = [Path(record["worktree"]) for record in records]
     main = Path(records[0]["worktree"])
     here = Path.cwd().resolve()
     others = records[1:]
     actions: list[Action] = []
     kept: list[str] = []
-    stays = [Path(record["worktree"]) for record in records]
+    stays = list(recorded)
     pinned = set(used)
     busy = busy_folders(run) if others else []
     plain = not others or run(
@@ -788,13 +788,26 @@ def plan_tidy(
         )
     scratch.close()
     if not images:
-        return Plan(actions, kept)
+        return Plan(actions, kept), recorded
     try:
         image_actions, limits = image_plan(main, stays, pinned, base, run)
     except ValueError as error:
         image_actions: list[Action] = []
         limits = [f"images: not checked, because {error}"]
-    return Plan(actions + image_actions, kept + limits)
+    return Plan(actions + image_actions, kept + limits), recorded
+
+
+def plan_tidy(
+    coordinator: Path,
+    base: str,
+    run: Runner = run_command,
+    now: float | None = None,
+    used: frozenset[str] = frozenset(),
+    pull_merged: PullMerged | None = None,
+    images: bool = True,
+) -> Plan:
+    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, `pull_merged` tells whether the forge merged a pull request with that head, and the sweep that runs with no ship step plans no images."""
+    return _plan_tidy(coordinator, base, run, now, used, pull_merged, images)[0]
 
 
 def pins(root: Path) -> set[str]:
@@ -915,15 +928,47 @@ def apply_plan(plan: Plan, cwd: Path, run: Runner = run_command) -> list[str]:
     ]
 
 
+def _removed_worktrees(lines: list[str]) -> list[Path]:
+    prefix = "Cleanup removed merged worktree "
+    return [
+        Path(line.removeprefix(prefix)) for line in lines if line.startswith(prefix)
+    ]
+
+
+def _staying_worktrees(recorded: Iterable[Path], removed: Iterable[Path]) -> list[Path]:
+    dead = {path.resolve() for path in removed}
+    return [path for path in recorded if path.exists() and path.resolve() not in dead]
+
+
+def stale_namespace_lines(
+    keep: Iterable[Path],
+    removed: Iterable[Path],
+    commands: list[str] | None = None,
+) -> list[str]:
+    """Remove stale Hard Eng browser namespaces while keeping every staying checkout and live session."""
+    from browser_engine import remove_stale_namespaces
+
+    gone = remove_stale_namespaces(
+        keep_checkouts=keep,
+        dead_checkouts=removed,
+        commands=commands,
+    )
+    return [f"Cleanup removed stale browser namespace {path}" for path in gone]
+
+
 def tidy_worktrees(
     coordinator: Path, base: str, pull_merged: PullMerged | None = None
 ) -> int:
     """Remove the merged worktrees and print each removal and each kept item; returns how many went."""
-    plan = plan_tidy(coordinator, base, pull_merged=pull_merged, images=False)
+    plan, recorded = _plan_tidy(
+        coordinator, base, pull_merged=pull_merged, images=False
+    )
     lines = apply_plan(plan, coordinator)
-    for line in lines:
+    gone = _removed_worktrees(lines)
+    ns_lines = stale_namespace_lines(_staying_worktrees(recorded, gone), gone)
+    for line in [*lines, *ns_lines]:
         print(line, file=sys.stderr, flush=True)
-    return sum(line.startswith("Cleanup removed merged worktree ") for line in lines)
+    return len(gone)
 
 
 def tidy(
@@ -931,15 +976,19 @@ def tidy(
     base: str,
     used: set[str] | None = None,
     run: Runner | None = None,
+    removed: Iterable[Path] = (),
 ) -> None:
     run = run or run_command
-    plan = plan_tidy(coordinator, base, run, used=frozenset(used or ()))
-    for line in [*apply_plan(plan, coordinator, run), *old_browser_lines()]:
+    plan, recorded = _plan_tidy(coordinator, base, run, used=frozenset(used or ()))
+    lines = apply_plan(plan, coordinator, run)
+    gone = [*_removed_worktrees(lines), *removed]
+    browser_lines = old_browser_lines(_staying_worktrees(recorded, gone), gone)
+    for line in [*lines, *browser_lines]:
         print(line, flush=True)
 
 
-def old_browser_lines() -> list[str]:
-    """Remove the browser copies that the pinned shell replaced; with no list of running processes, keep them all."""
+def old_browser_lines(keep: Iterable[Path], removed: Iterable[Path]) -> list[str]:
+    """Remove the browser copies that the pinned shell replaced and stale Hard Eng namespaces; with no list of running processes, keep them all."""
     from browser_engine import agent_browser, remove_old_browsers, running_commands
     from tool_setup import shared_tool_folder
 
@@ -950,4 +999,5 @@ def old_browser_lines() -> list[str]:
         ]
     tool = agent_browser() or ""
     gone = remove_old_browsers(tool, shared_tool_folder(), commands)
-    return [f"Cleanup removed old browser copy {path}" for path in gone]
+    ns_lines = stale_namespace_lines(keep, removed, commands)
+    return [*(f"Cleanup removed old browser copy {path}" for path in gone), *ns_lines]

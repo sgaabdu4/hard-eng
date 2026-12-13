@@ -1,14 +1,17 @@
 """The pinned headless shell that every browser step runs on: its path, its checked install, its AppArmor sandbox profile, the removal of old browser copies, and the removal of a checkout's namespace folder after its last session."""
 
+import errno
 import hashlib
 import json
 import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
-from collections.abc import Iterable
+import time
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
@@ -31,6 +34,18 @@ NATIVE_ARCHES = {
 }
 SHIM_TARGET = re.compile(
     r'"(?:%(?:~dp0|dp0%)\\|\$basedir[/\\])([^"\r\n]+?)"\s+(?:%\*|\$args|"\$@")'
+)
+OWN_NAMESPACE = re.compile(r"^he-(?:[0-9a-f]{10}|test(?:-(\d+))?)$")
+NAMESPACE_IDLE_SECONDS = 24 * 60 * 60
+DEAD_SOCKET_ERRNOS = frozenset(
+    {
+        errno.ECONNREFUSED,
+        errno.ENOENT,
+        errno.ENAMETOOLONG,
+        errno.ENOTSOCK,
+        errno.EPROTOTYPE,
+        errno.EINVAL,
+    }
 )
 
 
@@ -397,4 +412,197 @@ def remove_old_browsers(
         remove_old_copies(version.parent, version.name, found, gone)
     for marker in markers.glob("browser-chrome-*"):
         marker.unlink(missing_ok=True)
+    return gone
+
+
+def checkout_namespace(folder: Path) -> str:
+    """The agent-browser namespace name that Hard Eng gives a checkout folder."""
+    return "he-" + hashlib.sha256(str(folder.resolve()).encode()).hexdigest()[:10]
+
+
+def checkout_namespaces(checkouts: Iterable[Path]) -> set[str]:
+    return {checkout_namespace(path / ".hard-eng/browser") for path in checkouts}
+
+
+def namespace_roots(
+    home: Path | None = None, env: Mapping[str, str] | None = None
+) -> list[Path]:
+    """Every agent-browser namespaces directory on this host; AGENT_BROWSER_SOCKET_DIR seals callers to that root."""
+    environ = os.environ if env is None else env
+    if sock := environ.get("AGENT_BROWSER_SOCKET_DIR", "").strip():
+        return [Path(sock) / "namespaces"]
+    roots: list[Path] = []
+    if xdg := environ.get("XDG_RUNTIME_DIR", "").strip():
+        roots.append(Path(xdg) / "agent-browser/namespaces")
+    roots.append((Path.home() if home is None else home) / ".agent-browser/namespaces")
+    return roots
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    from stale_updates import alive
+
+    return alive(pid)
+
+
+def _pid_file_live(path: Path) -> bool:
+    try:
+        raw = path.read_text().strip()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if not raw or not raw.isdigit():
+        return True
+    return _pid_alive(int(raw))
+
+
+def _socket_live(path: Path) -> bool:
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(0.2)
+        probe.connect(str(path))
+        return True
+    except (PermissionError, TimeoutError):
+        return True
+    except OSError as error:
+        return error.errno not in DEAD_SOCKET_ERRNOS
+    finally:
+        probe.close()
+
+
+def _lock_held(path: Path) -> bool:
+    try:
+        import fcntl
+    except ImportError:
+        return False
+    try:
+        with path.open("r") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    except BlockingIOError:
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
+def _run_dir_live(run_dir: Path) -> bool:
+    if run_dir.is_symlink():
+        return True
+    if not run_dir.is_dir():
+        return False
+    try:
+        with os.scandir(run_dir) as entries:
+            for entry in entries:
+                entry_path = Path(entry.path)
+                if entry.name.endswith(".pid") and _pid_file_live(entry_path):
+                    return True
+                if entry.name.endswith(".sock") and _socket_live(entry_path):
+                    return True
+                if entry.name.endswith(".lock") and _lock_held(entry_path):
+                    return True
+    except OSError:
+        return True
+    return False
+
+
+def _namespace_live(
+    space: Path,
+    match: re.Match[str],
+    commands: list[str],
+) -> bool:
+    if match[1] and _pid_alive(int(match[1])):
+        return True
+    if in_use(space, commands):
+        return True
+    return _run_dir_live(space / "run")
+
+
+def _namespace_stale(space: Path, cutoff: float) -> bool:
+    try:
+        if space.stat().st_mtime > cutoff:
+            return False
+        with os.scandir(space) as children:
+            for child in children:
+                if child.stat(follow_symlinks=False).st_mtime > cutoff:
+                    return False
+                if child.name == "run" and child.is_dir(follow_symlinks=False):
+                    with os.scandir(child.path) as nested:
+                        if any(
+                            item.stat(follow_symlinks=False).st_mtime > cutoff
+                            for item in nested
+                        ):
+                            return False
+    except OSError:
+        return False
+    return True
+
+
+def _should_remove_namespace(
+    space: Path,
+    match: re.Match[str],
+    *,
+    keep_ns: set[str],
+    dead_ns: set[str],
+    cutoff: float,
+) -> bool:
+    if space.name in keep_ns:
+        return False
+    if space.name in dead_ns or match[1]:
+        return True
+    return _namespace_stale(space, cutoff)
+
+
+def _namespace_candidates(roots: Iterable[Path]) -> list[tuple[Path, re.Match[str]]]:
+    found: list[tuple[Path, re.Match[str]]] = []
+    seen_roots: set[Path] = set()
+    for root in roots:
+        if root.is_symlink() or not root.is_dir():
+            continue
+        resolved = root.resolve()
+        if resolved in seen_roots:
+            continue
+        seen_roots.add(resolved)
+        with suppress(OSError):
+            for entry in sorted(root.iterdir()):
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                if match := OWN_NAMESPACE.fullmatch(entry.name):
+                    found.append((entry, match))
+    return found
+
+
+def remove_stale_namespaces(
+    *,
+    roots: Iterable[Path] | None = None,
+    home: Path | None = None,
+    keep_checkouts: Iterable[Path] = (),
+    dead_checkouts: Iterable[Path] = (),
+    commands: list[str] | None = None,
+) -> list[Path]:
+    """Remove Hard Eng `he-*` namespaces of removed checkouts, dead test workers or stale (>24h) idle leftovers; never remove live sessions, staying checkouts of this repository, recent namespaces, symlinks or non-Hard-Eng folders."""
+    scan_roots = namespace_roots(home=home) if roots is None else roots
+    candidates = _namespace_candidates(scan_roots)
+    if not candidates:
+        return []
+    found_commands = running_commands() if commands is None else commands
+    if found_commands is None:
+        return []
+    keep_ns = checkout_namespaces(keep_checkouts)
+    dead_ns = checkout_namespaces(dead_checkouts)
+    cutoff = time.time() - NAMESPACE_IDLE_SECONDS
+    gone: list[Path] = []
+    for space, match in candidates:
+        if _namespace_live(space, match, found_commands):
+            continue
+        if _should_remove_namespace(
+            space, match, keep_ns=keep_ns, dead_ns=dead_ns, cutoff=cutoff
+        ):
+            shutil.rmtree(space, ignore_errors=True)
+            if not space.exists():
+                gone.append(space)
     return gone
