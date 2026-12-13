@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-import ui_rules
+import ui_whole
 from test_ui_rules import theme_repo
 
 LINE = '<div className="card p-2" />'
@@ -24,11 +24,10 @@ def lost(
         f"{line}\n",
         extra={"src/app/overrides.css": overrides},
     )
-    return [
-        item
-        for item in ui_rules.ui_findings(root, {"src/Card.tsx": [(1, line)]})
-        if "unlayered" in item
-    ]
+    found = ui_whole.ui_findings_whole(
+        root, {"src/Card.tsx": f"{line}\n"}, ["src/**"], []
+    )
+    return [item for item in found if "unlayered" in item]
 
 
 def test_a_utility_that_an_unlayered_rule_overrides_is_refused(
