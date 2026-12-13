@@ -17,7 +17,8 @@ RULES_BYTES = 1_000
 RULES_HEAD = "Rules the changed plans cite, each with the file that holds its text:\n"
 NOT_EXTRA = (
     " The bundle names the rules that the changed plans cite. A part that one of these "
-    "rules requires is not extra work: judge it against the rule's text."
+    "rules requires is not extra work: judge it against the rule's text. Read each "
+    "cited rule's entry in the file named for it, and any file that entry links to."
 )
 OPEN_DIFF_BYTES = 32_000
 CLOSING_DIFF_BYTES = 20_000
@@ -124,23 +125,27 @@ def _plan_summary(name: str, text: str) -> str:
     return f"### {name}\n{body}"
 
 
-def cited_rules(plan_texts: list[tuple[str, str]]) -> list[str]:
-    """Each rule ID that the changed plan texts cite, once, in the order they first cite it."""
-    from requirement_registry import REQUIREMENT_ID
+def cited_rules(root: Path, plan_texts: list[tuple[str, str]]) -> list[str]:
+    """Each rule that the changed plan texts cite and the registry holds, not retired, once, in the order they first cite it."""
+    from requirement_registry import REQUIREMENT_ID, registry_entries
 
-    found = (rule for _, text in plan_texts for rule in REQUIREMENT_ID.findall(text))
-    return list(dict.fromkeys(found))
+    found = [rule for _, text in plan_texts for rule in REQUIREMENT_ID.findall(text)]
+    if not found:
+        return []
+    entries = registry_entries(root)[0]
+    held = (rule for rule in found if entries.get(rule, ("retired",))[0] != "retired")
+    return list(dict.fromkeys(held))
 
 
-def not_extra(plan_texts: list[tuple[str, str]]) -> str:
+def not_extra(root: Path, plan_texts: list[tuple[str, str]]) -> str:
     """The brief's line that a part a cited rule requires is not extra work, when the changed plans cite a rule."""
-    return NOT_EXTRA if cited_rules(plan_texts) else ""
+    return NOT_EXTRA if cited_rules(root, plan_texts) else ""
 
 
-def _rules_part(plan_texts: list[tuple[str, str]]) -> str:
+def _rules_part(root: Path, plan_texts: list[tuple[str, str]]) -> str:
     from requirement_registry import REQUIREMENT_FILES
 
-    if not (cited := cited_rules(plan_texts)):
+    if not (cited := cited_rules(root, plan_texts)):
         return ""
     places = (f"{rule}: {REQUIREMENT_FILES[rule.startswith('REQ-')]}" for rule in cited)
     text = RULES_HEAD + "\n".join(places)
@@ -222,7 +227,7 @@ def open_bundle(
         )
         sections.append(part)
         used += len(part.encode()) + 2
-    if rules := _rules_part(plan_texts):
+    if rules := _rules_part(root, plan_texts):
         sections.append(rules)
 
     diff_room = min(OPEN_DIFF_BYTES, max(0, budget - used))

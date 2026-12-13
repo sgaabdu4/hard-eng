@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-A reviewer no longer calls a rule-required change extra work. When the changed plans cite rule IDs (`HE-*` from Hard Eng's requirements, `REQ-*` from the project's), the open review bundle names each cited ID once with the file that holds its text. Outside the fenced bundle, the review brief adds one fixed line: a part that one of these rules requires is not extra work, so judge it against the rule. The IDs come from the changed plan texts that the bundle already reads, with no rule run and no stored state, and the brief adds bytes only when a plan cites an ID. The PR uses `Refs #1135`. Non-goals: a rule that no changed plan cites, closing review rounds, and the debt record, which the reported finding never reached because the branch's own new code raised it.
+A reviewer no longer calls a rule-required change extra work. When the changed plans cite rule IDs (`HE-*` from Hard Eng's requirements, `REQ-*` from the project's), the open review bundle names each cited ID once with the file that holds its text. An ID counts only when the requirement registry holds it and it is not retired, so a one-part word such as a codec name is not a rule. Outside the fenced bundle, the review brief adds one fixed line: a part that one of these rules requires is not extra work, so judge it against the rule. The IDs come from the changed plan texts that the bundle already reads, with no rule run and no stored state, and the brief adds bytes only when a plan cites an ID. The PR uses `Refs #1135`. Non-goals: a rule that no changed plan cites, closing review rounds, and the debt record, which the reported finding never reached because the branch's own new code raised it.
 Journeys: N/A — no user-facing journey; Hard Eng's review brief changes.
 
 ## Sources + coverage
@@ -26,7 +26,7 @@ Deliverables: None
 
 Owners: `.hooks/challenge_bundle.py` (`open_bundle`, the open review bundle, which already reads the changed plan texts), `.hooks/challenge.py` (`prompt_for`, the review brief, which holds the reviewer's instructions outside the fenced bundle), `.hooks/requirement_registry.py` (`REQUIREMENT_ID`, the rule ID form, and `REQUIREMENT_FILES`, the files that hold rule text).
 Same cause: `open_bundle` passes commits, changed plan parts and the diff, and nothing names the rules that the changed plans cite, so a reviewer sees a rule-required change, such as a shared part, as more than needed (#1135 item 9).
-Single source: the rule ID form stays `REQUIREMENT_ID`; the rule text files stay `REQUIREMENT_FILES`; the bundle stays `open_bundle`.
+Single source: the rule ID form stays `REQUIREMENT_ID`; the rule text files stay `REQUIREMENT_FILES`; the registered rules stay `registry_entries`; the bundle stays `open_bundle`.
 
 ## Decisions + authorization
 
@@ -62,6 +62,7 @@ Evidence: Pending
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
+Review declined: .hooks/challenge_bundle.py:137 .hooks/challenge_bundle.py:143 every open review scans the changed plan texts for cited rules twice :: the scan reads a few plan texts and the two rule files once each in a run that then waits minutes for a model; choosing the line from the rendered bundle would let fenced diff text, such as this branch's own tests, add an instruction
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
