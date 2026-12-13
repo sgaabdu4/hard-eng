@@ -110,6 +110,8 @@ INLINE_WRITE_DEST = re.compile(
     r"""writeFile(?:Sync)?\s*\(\s*["']([^"'\n]+)["'])"""
 )
 SHELL_BREAKS = frozenset({"&&", "||", ";", "|", "\n"})
+BLOCK_OPEN = frozenset({"if", "case", "while", "until", "for"})
+BLOCK_CLOSE = frozenset({"fi", "esac", "done"})
 READ_COMMANDS = frozenset(
     {"cat", "head", "tail", "sed", "awk", "nl", "less", "more", "grep", "rg"}
 )
@@ -186,21 +188,33 @@ def _shell_statements(command: str) -> list[list[tuple[str, list[str]]]]:
     return statements
 
 
+def _block_depth(head: str, depth: int) -> int:
+    if head in BLOCK_OPEN:
+        return depth + 1
+    if head in BLOCK_CLOSE:
+        return max(0, depth - 1)
+    return depth
+
+
 def _shell_segments(
     command: str, base: Path
 ) -> list[tuple[bool, int, Path, list[str]]]:
-    """`(proven, statement_index, cwd, tokens)` for each non-`cd` segment; only unconditional segments and a terminal `&&` chain with no `||` are proven by exit code 0."""
+    """`(proven, statement_index, cwd, tokens)` for each non-`cd` segment; only unconditional top-level segments and a terminal `&&` chain with no `||` are proven by exit code 0."""
     cwd = base.resolve()
     segments: list[tuple[bool, int, Path, list[str]]] = []
     statements = _shell_statements(command)
     last_index = len(statements) - 1
+    depth = 0
     for stmt_idx, stmt in enumerate(statements):
         has_or = any(op == "||" for op, _ in stmt)
         first_pipe = True
         for op, segment in stmt:
             if op in {"&&", "||"}:
                 first_pipe = False
-            proven = first_pipe or (stmt_idx == last_index and not has_or)
+            depth = _block_depth(segment[0], depth)
+            proven = depth == 0 and (
+                first_pipe or (stmt_idx == last_index and not has_or)
+            )
             if segment[:1] == ["cd"] and len(segment) >= 2:
                 if proven and (moved := _resolve_target(cwd, segment[1])):
                     cwd = moved
