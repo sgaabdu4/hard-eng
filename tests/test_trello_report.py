@@ -227,8 +227,10 @@ def test_configured_lists_with_brackets_match_in_probe_check_and_move(
         "testing": "Testing (Staging)",
         "done": "Done",
     }
-    configured = [{"id": f"l-{role}", "name": name} for role, name in bracketed.items()]
-    competing = [
+    configured: list[dict[str, object]] = [
+        {"id": f"l-{role}", "name": name} for role, name in bracketed.items()
+    ]
+    competing: list[dict[str, object]] = [
         {"id": "l-doing-qa", "name": "Doing [QA]"},
         {"id": "l-testing-prod", "name": "Testing (Prod)"},
     ]
