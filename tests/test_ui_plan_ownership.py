@@ -106,8 +106,16 @@ def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
 @pytest.mark.parametrize(
     ("scope", "owns"),
     [
-        ("1. [ ] src/components/Button.tsx keeps its label", True),
-        ("  - [x] src/components/Button.tsx keeps its label", True),
+        (
+            "## Acceptance + steps\n1. [ ] src/components/Button.tsx keeps its label",
+            True,
+        ),
+        (
+            "## Acceptance + steps\n  - [x] src/components/Button.tsx keeps its label",
+            True,
+        ),
+        ("1. [ ] Leave src/components/Button.tsx unchanged", False),
+        ("```note``` inline\nOwners: src/components/", True),
         ("```\nOwners: src/components/\n```", False),
         ("~~~\nOwners: src/components/\n~~~", False),
         ("~~~~markdown\n~~~text\nOwners: src/components/\n~~~\n~~~~", False),
@@ -115,6 +123,8 @@ def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
     ids=[
         "a-numbered-row",
         "an-indented-row",
+        "a-checkbox-outside-acceptance",
+        "an-inline-triple-backtick-span-before-owners",
         "a-fenced-example",
         "a-tilde-fenced-example",
         "a-fence-inside-a-longer-fence",

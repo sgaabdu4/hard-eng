@@ -69,6 +69,12 @@ def test_field_text_under_16_px_fails_on_a_phone(
     tmp_path: Path, site: str, browser: ModuleType, body: str, expected: list[int]
 ) -> None:
     assert counts(tmp_path, site, browser, body, "field-text") == expected
+    if expected[0]:
+        record = json.loads((tmp_path / ".hard-eng/browser/gap-390.json").read_text())
+        [finding] = [
+            item for item in record["findings"] if item["rule"] == "field-text"
+        ]
+        assert finding["px"] < 16
 
 
 TOGGLE = (
@@ -88,6 +94,15 @@ HEAD_CSS = "<style>.head{display:flex;justify-content:space-between;align-items:
 FOLDS = {
     "a-header-that-opens-only-from-its-chevron": (
         f"{HEAD_CSS}<section><div class=head><h2>Needs checking</h2>{CHEVRON}</div>{BODY}</section>{TOGGLE}",
+        [1, 1, 1],
+    ),
+    "a-nested-chevron-only-header-inside-an-open-fold-away": (
+        (
+            f"{HEAD_CSS}<section><div class='head outer'><h2>Settings</h2>{CHEVRON}</div>"
+            f"<div class=body><section><div class=head><h3>Alerts</h3>{CHEVRON}</div>{BODY}</section></div></section>"
+            f"{TOGGLE}<script>document.querySelector('.outer').addEventListener('click', () => "
+            "document.querySelector('.outer button').click());</script>"
+        ),
         [1, 1, 1],
     ),
     "a-whole-header-button": (
@@ -209,6 +224,12 @@ BUTTON_TITLE = (
     "<button style='width:300px' onclick=\"document.title = 'clicked'\">Delete</button></h2>"
     f"{CHEVRON}</div>{BODY}</section>{TOGGLE}"
 )
+LABEL_TITLE = (
+    f"{HEAD_CSS}<section><div class=head><h2>Needs checking "
+    "<label style='display:inline-block;width:300px'><input type=checkbox "
+    "onclick=\"document.title = 'clicked'\"> Auto-save</label></h2>"
+    f"{CHEVRON}</div>{BODY}</section>{TOGGLE}"
+)
 DIALOG = (
     FOLDS["a-header-that-opens-only-from-its-chevron"][0]
     + "<dialog id=ask style='width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0'>"
@@ -261,8 +282,12 @@ def test_the_probe_leaves_each_toggle_at_its_start_value(
 
 @pytest.mark.parametrize(
     "body",
-    [DIALOG, BUTTON_TITLE],
-    ids=["a-dialog-over-the-title", "a-button-in-the-title"],
+    [DIALOG, BUTTON_TITLE, LABEL_TITLE],
+    ids=[
+        "a-dialog-over-the-title",
+        "a-button-in-the-title",
+        "a-checkbox-label-in-the-title",
+    ],
 )
 def test_the_probe_taps_nothing_that_covers_the_title(
     tmp_path: Path, site: str, browser: ModuleType, body: str
