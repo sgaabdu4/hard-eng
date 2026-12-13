@@ -11,7 +11,7 @@ SHELL_PAGE = (
     "<!doctype html><html lang=en><title>Orders</title>"
     "<style>body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}"
     "main{padding:24px}h1,p{margin:0 0 16px}</style><body>"
-    "<main id=root MARK><p style=font-size:9px>Early shell</p></main>"
+    "<main id=root MARK><h1>Orders</h1><p style=font-size:9px>Early shell</p></main>"
     "<script>TAKE_OVER</script></body></html>"
 )
 TAKE_OVER = (
