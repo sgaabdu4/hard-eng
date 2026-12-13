@@ -189,9 +189,11 @@ def test_pre_update_complete_plan_checks_age_once_across_rules_and_shipping(
 
 
 def test_non_shipping_complete_plan_reuses_kept_gates_config_without_reopening(
-    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+    runner: ModuleType,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """In check and CI-owned pre-push, plan_stage reuses kept hard-eng.gates.json text without reopening it."""
+    """In check and CI-owned pre-push, plan_stage reuses kept hard-eng.gates.json policy without reopening or reparsing it."""
     import gate_config
     import project_files
     from plans import plan_stage
@@ -207,7 +209,9 @@ def test_non_shipping_complete_plan_reuses_kept_gates_config_without_reopening(
         )
     )
     reads = 0
+    parses = 0
     real_read_text = Path.read_text
+    real_parse = project_files.parse_project_text
 
     def count_gates_read(
         self: Path,
@@ -219,14 +223,36 @@ def test_non_shipping_complete_plan_reuses_kept_gates_config_without_reopening(
             reads += 1
         return real_read_text(self, encoding=encoding, errors=errors)
 
+    def count_parse(text: str, name: str) -> object:
+        nonlocal parses
+        if name == "hard-eng.gates.json":
+            parses += 1
+        return real_parse(text, name)
+
     monkeypatch.setattr(Path, "read_text", count_gates_read)
+    monkeypatch.setattr(shipping, "parse_project_text", count_parse)
     with project_files.keeping("references", "listings", "records"):
         gate_config.load_groups(root)
-        reads = 0
+        reads = parses = 0
         assert plan_stage(root, root / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
-    assert reads == 0
+    assert reads == 0 and parses == 0
     with project_files.keeping("references", "listings", "records"):
         assert shipping.load_policy(root, required=False) is None
-        reads = 0
+        reads = parses = 0
         assert plan_stage(root, root / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
-    assert reads == 0
+    assert reads == 0 and parses == 0
+    gates.write_text(
+        json.dumps(
+            {
+                "packages": [],
+                "shared": [{"name": "ok", "command": [sys.executable, "-c", "pass"]}],
+                "shipping": shipping_policy,
+            }
+        )
+    )
+    with project_files.keeping("references", "listings", "records"):
+        gate_config.load_groups(root)
+        reads = parses = 0
+        with pytest.raises(ValueError, match="one Delivery target"):
+            plan_stage(root, root / "PLAN.md", {"PLAN.md"}, "0" * 40)
+    assert reads == 0 and parses == 0
