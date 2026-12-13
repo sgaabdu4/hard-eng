@@ -299,22 +299,33 @@ def _dart_history_texts(
 ) -> dict[str, str | None]:
     from native_ui import _reconstruct_old_lines
 
-    cur = (root / name).read_text(errors="replace") if (root / name).is_file() else None
+    cur: str | None = (
+        (root / name).read_text(errors="replace") if (root / name).is_file() else None
+    )
     out: dict[str, str | None] = {}
     touching = [commit for commit in commits if name in commit.files]
-    for commit in reversed(touching):
-        out[commit.sha] = cur
-        if cur is not None:
-            prev = _reconstruct_old_lines(
-                "\n".join(commit.files[name].patch), cur.splitlines()
+    for idx in range(len(touching) - 1, -1, -1):
+        commit = touching[idx]
+        touch = commit.files[name]
+        out[commit.sha] = None if touch.status == "D" else cur
+        if idx == 0:
+            break
+        if touch.status == "D":
+            cur = "\n".join(
+                line[1:]
+                for line in touch.patch
+                if line.startswith("-") and not line.startswith("---")
             )
+        elif cur is not None:
+            prev = _reconstruct_old_lines("\n".join(touch.patch), cur.splitlines())
             cur = "\n".join(prev) if prev is not None else None
     return out
 
 
 def _screen_change(
-    root: Path, patterns: list[str], commits: Sequence[Commit] = ()
+    root: Path, patterns: list[str], commits: Sequence[Commit]
 ) -> Callable[[Commit], str | None]:
+    from flutter_screens import manifest_name_reader
     from ui_proof import Change, is_visible, matches
 
     dart_cache: dict[str, dict[str, str | None]] = {}
@@ -328,28 +339,13 @@ def _screen_change(
             )
         if not name.endswith(".dart"):
             return None
-        if not commits:
-            return (
-                (root / name).read_text(errors="replace")
-                if (root / name).is_file()
-                else None
-            )
         if name not in dart_cache:
             dart_cache[name] = _dart_history_texts(root, commits, name)
         return dart_cache[name].get(commit.sha)
 
-    def read_at(sha: str) -> Callable[[str], str | None]:
-        cache: dict[str, str | None] = {}
-
-        def load(rel: str) -> str | None:
-            if rel not in cache:
-                cache[rel] = _held(root, sha, rel)
-            return cache[rel]
-
-        return load
-
     def shown(commit: Commit) -> str | None:
-        reader = (root, read_at(commit.sha))
+        sha = commit.sha
+        reader = manifest_name_reader(root, lambda rel: _held(root, sha, rel))
         return next(
             (
                 name

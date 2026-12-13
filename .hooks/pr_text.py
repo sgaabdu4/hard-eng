@@ -758,17 +758,15 @@ def _ui_form_problems(
         [(name, patch) for name, patch, _ in raw_changes], read_plan
     )
 
-    manifest_cache: dict[str, str | None] = {}
+    from flutter_screens import manifest_name_reader
 
     def read_optional(path: str) -> str | None:
-        if path not in manifest_cache:
-            try:
-                manifest_cache[path] = read_plan(path)
-            except (KeyError, OSError, ValueError):
-                manifest_cache[path] = None
-        return manifest_cache[path]
+        try:
+            return read_plan(path)
+        except (KeyError, OSError, ValueError):
+            return None
 
-    reader = (root, read_optional) if root is not None else read_optional
+    reader = manifest_name_reader(root, read_optional) if root is not None else None
     changes = [
         Change(name, patch, source_texts.get(name), renamed=renamed, read=reader)
         for name, patch, renamed in raw_changes

@@ -14,11 +14,32 @@ GUIDELINES = (
 ARB_DIRECTORY = re.compile(r"(?m)^arb-dir:\s*(\S+)")
 ARB_TEMPLATE = re.compile(r"(?m)^template-arb-file:\s*(\S+)")
 FLUTTER_SDK = re.compile(r"sdk:\s*flutter")
-SourceReader = (
-    Path | tuple[Path, Callable[[str], str | None]] | Callable[[str], str | None]
-)
 _DART_STARTS = ("import ", "import'", 'import"', "export ", "export'", 'export"')
 _DART_QUOTES = ("'", '"', "r'", 'r"', "/*")
+
+
+def manifest_name_reader(
+    root: Path, fetch: Callable[[str], str | None] | None = None
+) -> Callable[[str], str | None]:
+    """Return a per-revision cached `pubspec_path -> package name` reader anchored at `root`."""
+    cache: dict[str, str | None] = {}
+
+    def load(rel: str) -> str | None:
+        if rel not in cache:
+            if fetch is None:
+                target = root / rel
+                raw = target.read_text(errors="replace") if target.is_file() else None
+            else:
+                raw = fetch(rel)
+            if raw is None:
+                cache[rel] = None
+            else:
+                from dart_pubspec import parse_pubspec_name
+
+                cache[rel] = parse_pubspec_name(root, raw)
+        return cache[rel]
+
+    return load
 
 
 def _hunk_new_start(raw: str) -> int | None:
@@ -32,7 +53,12 @@ def _is_dart_cont_uri(body: str) -> bool:
         ".dart'," in body or '.dart",' in body
     ):
         return False
-    tail = body.partition(")")[2].lstrip() if body.startswith(("if ", "if(")) else body
+    if body.startswith(("if ", "if(")) or (
+        ")" in body and "(" not in body.partition(")")[0]
+    ):
+        tail = body.partition(")")[2].lstrip()
+    else:
+        tail = body
     return tail.startswith(_DART_QUOTES)
 
 
@@ -60,7 +86,14 @@ def _step_directive_line(code: str, cond_parens: int) -> tuple[bool | None, int]
 
 
 def _in_directive_context(new_lines: list[str], idx: int) -> bool:
-    cond_parens = 0
+    cur = new_lines[idx].strip().split("//", 1)[0].rstrip()
+    cond_parens = (
+        1
+        if not cur.startswith(("if ", "if("))
+        and ")" in cur
+        and "(" not in cur.partition(")")[0]
+        else 0
+    )
     for pos in range(idx - 1, -1, -1):
         line = new_lines[pos].strip()
         if not line or line.startswith(("//", "/*", "*")):
@@ -72,49 +105,58 @@ def _in_directive_context(new_lines: list[str], idx: int) -> bool:
     return False
 
 
-def _skip_quoted(text: str, pos: int) -> int:
-    quote, raw_str, n = text[pos], pos > 0 and text[pos - 1] == "r", len(text)
+def _line_offset(text: str, line_idx: int) -> int | None:
+    pos = 0
+    for _ in range(line_idx):
+        nl = text.find("\n", pos)
+        if nl < 0:
+            return None
+        pos = nl + 1
+    return pos
+
+
+def _skip_quoted(text: str, pos: int, limit: int) -> int:
+    quote, raw_str = text[pos], pos > 0 and text[pos - 1] == "r"
     pos += 1
-    while pos < n and text[pos] != quote and text[pos] != "\n":
+    while pos < limit and text[pos] != quote and text[pos] != "\n":
         pos += 2 if not raw_str and text[pos] == "\\" else 1
     return pos + 1
 
 
-def _skip_triple(text: str, pos: int) -> tuple[int, bool]:
+def _skip_triple(text: str, pos: int, limit: int) -> tuple[int, bool]:
     triple = text[pos : pos + 3]
-    raw_str, n = pos > 0 and text[pos - 1] == "r", len(text)
+    raw_str = pos > 0 and text[pos - 1] == "r"
     pos += 3
-    while pos < n:
+    while pos < limit:
         if not raw_str and text[pos] == "\\":
             pos += 2
         elif text.startswith(triple, pos):
             return pos + 3, True
         else:
             pos += 1
-    return n, False
+    return limit, False
 
 
-def _in_dart_header(new_lines: list[str], idx: int) -> bool:
+def _in_dart_header(text: str, limit: int) -> bool:
     from source_scan import comment_end
 
-    prefix = "\n".join(new_lines[:idx]) + "\n"
-    pos, n, parens = 0, len(prefix), 0
-    while pos < n:
-        if prefix.startswith(("//", "/*"), pos):
-            is_block = prefix[pos + 1] == "*"
-            pos = comment_end(prefix, pos, ".dart")
-            if is_block and pos == n:
+    pos, parens = 0, 0
+    while pos < limit:
+        if text.startswith(("//", "/*"), pos):
+            is_block = text[pos + 1] == "*"
+            pos = comment_end(text, pos, ".dart")
+            if is_block and pos > limit:
                 return False
-        elif prefix.startswith(("'''", '"""'), pos):
-            pos, closed = _skip_triple(prefix, pos)
-            if not closed:
+        elif text.startswith(("'''", '"""'), pos):
+            pos, closed = _skip_triple(text, pos, limit)
+            if not closed or pos > limit:
                 return False
-        elif prefix[pos] in {"'", '"'}:
-            pos = _skip_quoted(prefix, pos)
-        elif prefix[pos] == "{" and parens == 0:
+        elif text[pos] in {"'", '"'}:
+            pos = _skip_quoted(text, pos, limit)
+        elif text[pos] == "{" and parens == 0:
             return False
         else:
-            parens += (prefix[pos] == "(") - (prefix[pos] == ")" and parens > 0)
+            parens += (text[pos] == "(") - (text[pos] == ")" and parens > 0)
             pos += 1
     return True
 
@@ -125,19 +167,22 @@ def _plus_is_directive(
     is_start = body.startswith(_DART_STARTS)
     if new_idx is None or (not is_start and not _is_dart_cont_uri(body)):
         return False
+    limit = _line_offset(text, new_idx)
+    if limit is None or not _in_dart_header(text, limit):
+        return False
+    if is_start:
+        return True
     if lines_box[0] is None:
         lines_box[0] = text.splitlines()
     new_lines = lines_box[0]
-    if not (0 <= new_idx < len(new_lines)) or not _in_dart_header(new_lines, new_idx):
-        return False
-    return is_start or _in_directive_context(new_lines, new_idx)
+    return new_idx < len(new_lines) and _in_directive_context(new_lines, new_idx)
 
 
 def dart_import_visible(
     patch: str,
     text: str,
     path: str,
-    read: SourceReader | None,
+    read: Callable[[str], str | None] | None,
     is_theme: Callable[[str], bool],
 ) -> tuple[bool, bool] | None:
     """Classify `(visible, dart_uri_only)` once when `patch` edits Dart import/export URI lines on both sides."""

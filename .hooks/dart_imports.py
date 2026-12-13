@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 _TOKEN_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|==|\S")
 _BODY_TOKEN_RE = re.compile(
@@ -29,9 +29,7 @@ _Token = tuple[str, str, int]
 _CondKey = tuple[str, str | None]
 _Combinator = tuple[str, tuple[str, ...]]
 _LibraryPrefix = tuple[tuple[tuple[str, ...], ...], str]
-_SourceReader = (
-    Path | tuple[Path, Callable[[str], str | None]] | Callable[[str], str | None]
-)
+_PackageReader = Callable[[str], str | None]
 _Owner = tuple[str, tuple[str, ...]]
 _DirectiveKey = tuple[
     str,
@@ -105,35 +103,13 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
     return None, name
 
 
-def _pubspec_name(text: str, source: _SourceReader) -> str | None:
-    from dart_pubspec import parse_pubspec_name
-
-    if isinstance(source, Path):
-        root = source
-    elif isinstance(source, tuple):
-        root = source[0]
-    else:
-        root = Path.cwd()
-    raw = parse_pubspec_name(root, text)
-    return raw if raw is not None and _PKG_NAME.match(raw) else None
-
-
-def _read_source(source: _SourceReader, rel: str) -> str | None:
-    if isinstance(source, Path):
-        target = source / rel
-        return target.read_text(errors="replace") if target.is_file() else None
-    if isinstance(source, tuple):
-        return source[1](rel)
-    return source(rel)
-
-
 def _lib_base_dirs(file_path: str) -> tuple[str, ...]:
     parts = PurePosixPath(file_path).parts
     lib_idx = max(idx for idx in range(len(parts) - 1) if parts[idx] == "lib")
     return parts[lib_idx + 1 : -1]
 
 
-def _owning_package(file_path: str, source: _SourceReader | None) -> _Owner | None:
+def _owning_package(file_path: str, source: _PackageReader | None) -> _Owner | None:
     if source is None:
         return None
     parts = PurePosixPath(file_path).parts
@@ -141,10 +117,9 @@ def _owning_package(file_path: str, source: _SourceReader | None) -> _Owner | No
         if parts[idx] != "lib":
             continue
         pubspec = "/".join((*parts[:idx], "pubspec.yaml"))
-        raw = _read_source(source, pubspec)
-        if raw is not None:
-            pkg = _pubspec_name(raw, source)
-            return (pkg, parts[idx + 1 : -1]) if pkg is not None else None
+        pkg = source(pubspec)
+        if pkg is not None:
+            return (pkg, parts[idx + 1 : -1]) if _PKG_NAME.match(pkg) else None
     return None
 
 
@@ -535,9 +510,9 @@ def _parse_dart_file(
     return library_prefix, directives, _body_tokens(source, spans, body_start)
 
 
-def _active_uris(
+def _active_side_slots(
     raw_removed: list[_Directive], raw_added: list[_Directive]
-) -> set[str]:
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
     removed_slots = Counter(
         (
             idx,
@@ -566,39 +541,62 @@ def _active_uris(
         for item in raw_added
         for idx, uri in enumerate(item.uris)
     )
-    return {slot[1] for slot in (removed_slots - added_slots)} | {
-        slot[1] for slot in (added_slots - removed_slots)
-    }
+    return (
+        [(slot[0], slot[1]) for slot in (removed_slots - added_slots)],
+        [(slot[0], slot[1]) for slot in (added_slots - removed_slots)],
+    )
+
+
+def _collect_side_uri_sets(
+    slots: list[tuple[int, str]], base_dirs: tuple[str, ...], multi_lib: bool
+) -> tuple[set[tuple[int, str]], set[tuple[int, str]], set[str], set[str], bool]:
+    rel_idx: set[tuple[int, str]] = set()
+    pkg_idx: set[tuple[int, str]] = set()
+    rel_sub: set[str] = set()
+    pkg_sub: set[str] = set()
+    escapes = False
+    for idx, uri in slots:
+        parts = _uri_parts(uri)
+        if parts is None:
+            continue
+        pkg, name = parts
+        if pkg is None:
+            resolved = _resolve_relative_in_lib(uri, base_dirs)
+            if resolved is not None:
+                rel_idx.add((idx, name))
+                rel_sub.add(resolved)
+            elif multi_lib:
+                escapes = True
+        else:
+            pkg_idx.add((idx, name))
+            pkg_sub.add(uri.removeprefix(f"package:{pkg}/"))
+    return rel_idx, pkg_idx, rel_sub, pkg_sub, escapes
 
 
 def _resolve_owner(
     raw_removed: list[_Directive],
     raw_added: list[_Directive],
     file_path: str,
-    source: _SourceReader | None,
+    source: _PackageReader | None,
 ) -> tuple[tuple[str, ...], _Owner | None]:
     base_dirs = _lib_base_dirs(file_path)
     multi_lib = PurePosixPath(file_path).parts[:-1].count("lib") > 1
-    rel_in_names: set[str] = set()
-    pkg_names: set[str] = set()
-    escapes = False
-    for uri in _active_uris(raw_removed, raw_added):
-        parts = _uri_parts(uri)
-        if parts is None:
-            continue
-        pkg, name = parts
-        if pkg is None:
-            if _resolve_relative_in_lib(uri, base_dirs) is not None:
-                rel_in_names.add(name)
-            elif multi_lib:
-                escapes = True
-        else:
-            pkg_names.add(name)
-    owner = (
-        _owning_package(file_path, source)
-        if (rel_in_names & pkg_names) or escapes
-        else None
+    rem_slots, add_slots = _active_side_slots(raw_removed, raw_added)
+    r_rel_i, r_pkg_i, r_rel_s, r_pkg_s, r_esc = _collect_side_uri_sets(
+        rem_slots, base_dirs, multi_lib
     )
+    a_rel_i, a_pkg_i, a_rel_s, a_pkg_s, a_esc = _collect_side_uri_sets(
+        add_slots, base_dirs, multi_lib
+    )
+    needs_owner = (
+        r_esc
+        or a_esc
+        or bool(r_rel_i & a_pkg_i)
+        or bool(r_pkg_i & a_rel_i)
+        or bool(r_rel_s & a_pkg_s)
+        or bool(r_pkg_s & a_rel_s)
+    )
+    owner = _owning_package(file_path, source) if needs_owner else None
     return (owner[1] if owner is not None else base_dirs), owner
 
 
@@ -620,7 +618,7 @@ def _directives_uri_only_rewrite(
     old_directives: list[_Directive],
     new_directives: list[_Directive],
     file_path: str,
-    source: _SourceReader | None,
+    source: _PackageReader | None,
 ) -> bool:
     if not old_directives or len(old_directives) != len(new_directives):
         return False
@@ -656,7 +654,7 @@ def dart_patch_check(
     patch: str,
     text: str,
     file_path: str,
-    source: _SourceReader | None,
+    source: _PackageReader | None,
     is_theme: Callable[[str], bool],
 ) -> tuple[bool, bool] | None:
     """Classify a unified Dart patch over `text` once: `(visible, dart_uri_only)`, or `None` when reconstruction fails."""

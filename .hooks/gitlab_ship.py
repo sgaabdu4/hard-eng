@@ -885,6 +885,7 @@ def gitlab_mr_text_problem(
                     read_before=_gitlab_before_reader(
                         root, host, project, pull.base_sha
                     ),
+                    root=root,
                 )
             )
     if problems:

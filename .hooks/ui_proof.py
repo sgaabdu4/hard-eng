@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol, cast
 
-from flutter_screens import SourceReader, dart_import_visible, guideline_problem
+from flutter_screens import dart_import_visible, guideline_problem
 from gate_config import JsonValue
 from native_ui import (
     ASSETS,
@@ -69,7 +69,7 @@ class Change:
     patch: str | None
     text: str | None = None
     renamed: bool = False
-    read: SourceReader | None = None
+    read: Callable[[str], str | None] | None = None
 
 
 def sha256(data: bytes) -> str:
@@ -723,8 +723,10 @@ def evidence_problem(
 def _classify_changes(
     root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
 ) -> tuple[list[Change], list[tuple[bool, bool]], list[str]]:
+    from flutter_screens import manifest_name_reader
     from gate_config import generated_sources
 
+    pkg_names = manifest_name_reader(root)
     changes = [
         Change(
             name,
@@ -735,7 +737,7 @@ def _classify_changes(
             if (root / name).is_file()
             else None,
             bool(item.get("previous_filename") or item.get("status") == "renamed"),
-            root,
+            pkg_names,
         )
         for item in files
         for name, is_new in ui_names(item, patterns)

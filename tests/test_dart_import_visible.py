@@ -351,6 +351,7 @@ def test_renamed_caller_outside_lib_theme_and_motion_exemption(tmp_path: Path) -
         "UI appearance: unchanged — moved screen.",
         ["lib/**"],
         contents.__getitem__,
+        root=tmp_path,
     )
     assert any("ux_reference says N/A" in item for item in pr_problems)
 
@@ -713,6 +714,7 @@ def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) ->
         "UI appearance: unchanged — moved widget in same package.",
         ["lib/**"],
         counting_read,
+        root=tmp_path,
     )
     assert pr_problems == []
     assert manifest_fetches == 1
@@ -757,7 +759,7 @@ def test_plan_order_resolves_package_at_commit_and_keeps_hunks(tmp_path: Path) -
     _git(repo, "commit", "-m", "rename package")
     commits = plan_order.read_history(repo, base, {rel_path})
     assert len(commits) == 1
-    assert plan_order._screen_change(repo, ["lib/**"])(commits[0]) is None
+    assert plan_order._screen_change(repo, ["lib/**"], commits)(commits[0]) is None
     assert plan_order._test_line("test_foo")(
         plan_order.Touch(
             "M", patch=["@@ -10,0 +11,1 @@ def test_foo():", "+def test_foo():"]

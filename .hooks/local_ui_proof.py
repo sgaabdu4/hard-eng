@@ -112,6 +112,9 @@ def _local_changes(root: Path, point: str, names: list[str]) -> list[Change]:
         )
         or ""
     )
+    from flutter_screens import manifest_name_reader
+
+    pkg_names = manifest_name_reader(root)
     patches = _parse_patches(raw)
     changes: list[Change] = []
     for name in names:
@@ -129,7 +132,7 @@ def _local_changes(root: Path, point: str, names: list[str]) -> list[Change]:
                 if text is not None
                 else None
             )
-        changes.append(Change(name, patch, text, read=root))
+        changes.append(Change(name, patch, text, read=pkg_names))
     return changes
 
 
