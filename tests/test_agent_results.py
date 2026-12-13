@@ -67,6 +67,23 @@ def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> N
     )
 
 
+@pytest.mark.parametrize(
+    "guide",
+    [
+        "ui-behaviors/drag.md",
+        "ui-behaviors/sortable-table.md",
+        "ui-behaviors/drag-and-drop.md",
+        "visual-design/apply-webgl-shaders.md",
+        "built-in-ai/summarizer.md",
+        "built-in-ai/language-model.md",
+    ],
+)
+def test_reading_one_embedded_guide_records_only_that_guide(guide: str) -> None:
+    rel = f".agents/skills/e2e/references/official/modern-web-guidance/{guide}"
+    text = (SOURCE / rel).read_text()
+    assert rule_files_read(returned(rel, text), SOURCE) == [rel]
+
+
 @pytest.mark.parametrize("returns", ["nothing", "a cut sentence", "the sentence"])
 def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
     tmp_path: Path, returns: str

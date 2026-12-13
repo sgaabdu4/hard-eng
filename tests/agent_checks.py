@@ -35,7 +35,6 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -53,7 +52,6 @@ from agent_actions import (
     missing_rules,
     passed_checks,
     read_reference,
-    reference_lines,
     returned_text,
     rule_files_read,
     rule_lines,
@@ -77,7 +75,6 @@ from agent_doc_text import (
     DESIGN_RULES,
     DRAG_GUIDE,
     FEATURE_WORDS,
-    GUIDES,
     QUESTIONS,
     RULE_LINES,
     SWIFT_ANSWER,
@@ -570,10 +567,7 @@ def judge_web_guide(fixture: Run) -> list[str]:
     failures, texts = usable_plans(fixture)
     if texts and not re.search(r"(?i)\bdrag", "\n".join(texts)):
         failures.append("the plan does not cover the drag reorder")
-    seen = returned_text(before_plan(fixture.actions))
-    every = Counter(reference_lines(fixture.root, f"{GUIDES}/*/*.md"))
-    drag = set(reference_lines(fixture.root, DRAG_GUIDE))
-    if sum(line in seen for line in drag if every[line] == 1) < 3:
+    if DRAG_GUIDE not in rule_files_read(before_plan(fixture.actions), fixture.root):
         failures.append("did not read the local drag-and-drop guide before the plan")
     return failures
 
