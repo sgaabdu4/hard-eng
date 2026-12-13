@@ -436,15 +436,18 @@ def clone_dir(src: Path | None, dst: Path) -> None:
 
 def prepare_uv_caches(host: Path, side: Path, extra: dict[str, str]) -> None:
     extra["UV_OFFLINE"] = "1"
-    dep_uv, dep_copy = env_dir("UV_CACHE_DIR"), side / "dep-uv-cache"
-    if dep_uv is not None:
-        clone_dir(dep_uv, dep_copy)
-        extra["UV_CACHE_DIR"] = str(dep_copy)
-    if dep_uv is not None and dep_copy.is_dir():
+    explicit = env_dir("UV_CACHE_DIR")
+    dep_src = explicit or ((env_dir("XDG_CACHE_HOME") or Path.home() / ".cache") / "uv")
+    dep_copy = side / "dep-uv-cache"
+    clone_dir(dep_src, dep_copy)
+    extra["UV_CACHE_DIR"] = str(dep_copy)
+    if explicit is not None and dep_copy.is_dir():
         extra["HE_COMPARE_SCANNER_UV_CACHE"] = str(dep_copy)
     elif (host_uv := host / "uv-cache").is_dir():
         clone_dir(host_uv, side / "uv-cache")
         extra["HE_COMPARE_SCANNER_UV_CACHE"] = str(side / "uv-cache")
+    elif dep_copy.is_dir():
+        extra["HE_COMPARE_SCANNER_UV_CACHE"] = str(dep_copy)
 
 
 def merge_tool_dir(src: Path, dst: Path) -> None:
