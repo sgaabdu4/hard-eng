@@ -486,7 +486,10 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     (tmp_path / "pages/shot.html").write_text(
-        "<!doctype html><html lang=en><title>Page</title><body><p>Hello</p></body>"
+        "<!doctype html><html lang=en><title>Page</title><body><section>"
+        "<div style='display:flex'><h2>Notes</h2>"
+        "<button aria-expanded=true aria-label=Collapse>v</button></div>"
+        "<div><p>Hello</p></div></section></body>"
     )
     init(tmp_path / "work")
     root = tmp_path / "work"
