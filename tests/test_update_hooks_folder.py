@@ -10,6 +10,7 @@ import change_size
 import ci_setup
 import debt
 import hook_chain
+import hook_launchers
 import pytest
 import update
 import update_runner
@@ -580,6 +581,7 @@ def test_an_update_that_chains_a_tracked_worktree_hook_stays_update_only(
 
 OLD_L, NEW_L = hook_chain.OLD_WORKTREE_LAUNCHER, hook_chain.WORKTREE_LAUNCHER
 OTHER, FIXTURE = "other-hooks/post-checkout", "tests/fixtures/post-checkout"
+FX_PRE = "tests/fixtures/pre-push"
 VALID_CASES = {
     "githooks-old-launcher": (".githooks", OLD_L),
     "githooks-chained": (".githooks", OWNER_MARKER),
@@ -591,7 +593,10 @@ TAMPER_CASES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "unrelated-file": ({}, {"fake/other.txt": "extra\n"}),
     "multiple-dirs": ({LAUNCHER: OLD_L, OTHER: OLD_L}, {OTHER: NEW_L}),
     "tampered": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L + "# tampered\n"}),
-    "fixture-hook": ({FIXTURE: OLD_L}, {FIXTURE: NEW_L}),
+    "fixture-hook": (
+        {FIXTURE: OLD_L, FX_PRE: hook_launchers.PYTHON_LAUNCHER},
+        {FIXTURE: NEW_L},
+    ),
     "crlf": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L.replace("\n", "\r\n")}),
 }
 
@@ -606,7 +611,7 @@ def clone_ci_update(
     project = installed_project(release, monkeypatch, hooks)
     for rel, text in before.items():
         (project / rel).parent.mkdir(parents=True, exist_ok=True)
-        track_owner_hook(project, rel, text, 0o755)
+        track_owner_hook(project, rel, text, 0o644 if rel == FX_PRE else 0o755)
     base = git(project, "rev-parse", "HEAD")
     release_now(release[0], monkeypatch, "a newer release")
     update.update(project)
