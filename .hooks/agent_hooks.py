@@ -900,7 +900,7 @@ def checked_changes(
     scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
-    from plan_parent import refused_plans, stop_stage
+    from plan_parent import ASKS_COMPLETE, judged_scope, stop_stage
     from plans import QUICK_PASS, SMALL_SIZE
     from process_group import (
         check_after_edits,
@@ -936,9 +936,9 @@ def checked_changes(
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
         returncode, output = run_check(root, base, building)
-        lower = returncode and not (shipping or building)
-        refused = refused_plans(output) if lower else set()
-        if refused and (building := stop_stage(root, refused, history=True)):
+        lower = returncode and not (shipping or building) and ASKS_COMPLETE in output
+        scope = judged_scope(root, base) if lower else set()
+        if lower and (building := stop_stage(root, scope, history=True)):
             returncode, output = run_check(root, base, building)
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)

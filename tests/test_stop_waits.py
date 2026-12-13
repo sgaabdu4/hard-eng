@@ -26,6 +26,7 @@ def stop(
     branch: str,
     edit_plan: bool = False,
     gate: str = "",
+    own_plan: str = "",
 ) -> JsonObject:
     """A branch adds the plan; then a helper made from it, the branch made again from its pushed copy, or the branch itself changes 200 code lines."""
     install_native_hooks(repository, gate)
@@ -51,6 +52,9 @@ def stop(
     (repository / "b.py").write_text("".join(f"value_{n} = {n}\n" for n in range(200)))
     if edit_plan:
         (repository / "PLAN.md").write_text(plan + "\nA helper note.\n")
+    if own_plan:
+        (repository / "features/own").mkdir(parents=True)
+        (repository / "features/own/PLAN.md").write_text(own_plan)
     return agent_hooks.completion(repository, payload, "claude")
 
 
@@ -89,6 +93,15 @@ def test_a_ready_plan_inherited_from_the_fork_point_counts_as_mid_build_at_stop(
     response = stop(repository, ready(), branch=branch, edit_plan=edit_plan)
     assert ("decision" not in response) is passes, response
     assert (REQUIRES_COMPLETE in str(response)) is not passes, response
+
+
+def test_an_inherited_plan_does_not_lower_the_stage_for_the_branch_own_plan(
+    repository: Path,
+) -> None:
+    own = ready(f"{UNNAMED}\n").replace("# Fixture command", "# Own command")
+    response = stop(repository, ready(), branch="helper", own_plan=own)
+    assert response["decision"] == "block", response
+    assert REQUIRES_COMPLETE in str(response["reason"]), response
 
 
 @pytest.mark.parametrize(
@@ -151,6 +164,10 @@ def test_a_stop_that_passes_reads_no_branch_history(
         ("waits on https://github.com/owner/repo/pull/7", True),
         ("update https://docs.gitlab.com/user/project/issues/", False),
         ("use the colour #fff", False),
+        (
+            "document `GET /issues/123` from [the guide](https://docs.gitlab.com/api/issues/)",
+            False,
+        ),
     ],
 )
 def test_an_open_line_names_an_outside_issue_only_with_its_number(

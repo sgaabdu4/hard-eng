@@ -349,18 +349,24 @@ def waits_outside(text: str) -> bool:
 
 def names_outside(line: str) -> bool:
     kinds = ("/issues/", "/pull/", "/merge_requests/")
-    return any(part[:1].isdigit() for part in line.split("#")[1:]) or (
-        "https://" in line
-        and any(part[:1].isdigit() for kind in kinds for part in line.split(kind)[1:])
+    links = line.replace("(", " ").replace(")", " ").replace("<", " ").split()
+    return any(part[:1].isdigit() for part in line.split("#")[1:]) or any(
+        part[:1].isdigit()
+        for link in links
+        if link.startswith("https://")
+        for kind in kinds
+        for part in link.split(kind)[1:]
     )
 
 
-def refused_plans(output: str) -> set[str]:
-    """The plans that a check refused for not being Complete, as it names them."""
+def judged_scope(root: Path, base: str) -> set[str]:
+    """The plans that the check judges against this base, picked as the check picks them."""
+    from change_size import judged_plans
+    from gate_config import changed_files
+
+    changed = changed_files(root, base) or set()
     return {
-        line.partition(": plan is ")[0].rpartition(" ")[2]
-        for line in output.splitlines()
-        if ": plan is " in line and ASKS_COMPLETE in line
+        str(path.relative_to(root)) for path in judged_plans(root, base, changed)[2]
     }
 
 
