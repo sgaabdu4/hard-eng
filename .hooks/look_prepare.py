@@ -92,7 +92,7 @@ def prepare(root: Path, argv: list[str]) -> int:
             "look prepare: give a real page for "
             + ", ".join(f"--route '{route}=<page>'" for route in unset)
         )
-    if reason := browser.sandbox_refusal([]):
+    if pages and (reason := browser.sandbox_refusal([])):
         raise ValueError(reason)
     for group, page in pages:
         url = page_url(args.url, page) if page else args.url
