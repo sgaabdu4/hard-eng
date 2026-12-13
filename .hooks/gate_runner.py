@@ -378,7 +378,6 @@ def shard_command(
     command: list[str],
     coverage: Path | None,
     timeout: float,
-    groups: list[Group] | None = None,
 ) -> tuple[list[str], Path | None]:
     """A shard gate runs its own files and skips the coverage minimum; others pass through."""
     if not gate.get("part"):
@@ -390,9 +389,14 @@ def shard_command(
         return command, coverage
     from shards import part_command
 
-    return part_command(
-        ROOT, group, gate, command, coverage, timeout, every_group(groups)
-    )
+    return part_command(ROOT, group, gate, command, coverage, timeout)
+
+
+def shard_reports(group: Group, gate: Gate) -> None:
+    if gate.get("part"):
+        from shards import keep_reports
+
+        keep_reports(ROOT, group, gate)
 
 
 def remembered_output(
@@ -521,7 +525,7 @@ def run_limited_gate(
             command, coverage_path, gate, groups or [group], directory, related_base
         )
         command, coverage_path = shard_command(
-            group, gate, command, coverage_path, timeout, groups
+            group, gate, command, coverage_path, timeout
         )
         uncut = command
         if gate_config.cached_role(gate):
@@ -570,10 +574,7 @@ def run_limited_gate(
                     )
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
-        if gate.get("part"):
-            from shards import keep_reports
-
-            keep_reports(ROOT, group, gate)
+        shard_reports(group, gate)
         unfixed = bool(
             scanner
             and report_path is not None
@@ -710,8 +711,10 @@ def check(
     static: bool = False,
     full: bool = False,
 ) -> int:
+    import change_size
     import plans
     from ci_setup import push_base, require_ci_base
+    from debt import checked_rules, judged_late, judging_job, refused_at_end
     from gate_config import load_groups, parse_config
     from gate_times import gate_budget
     from process_group import (
@@ -727,7 +730,6 @@ def check(
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
-    from debt import checked_rules, judged_late, judging_job, refused_at_end
 
     if shard == "merge":
         from shards import proven_shard
@@ -737,7 +739,6 @@ def check(
     elif proven_elsewhere(base, quick, languages if judging_job(shard) else None):
         _mark_shard(shard, True)
         return 0
-
     with check_lock(ROOT) as lock:
         installed = read_installed(lock, ROOT)
         narrowed = (
@@ -763,15 +764,12 @@ def check(
 
             groups = shard_groups(groups, shard)
         timeout = timeout or gate_budget(ROOT)
-        import change_size
-
         plan_stage, late = change_size.deferred_stage(
             ROOT, base, plan_stage, quick, verify_plan
         )
         part = shard_scope(shard) == "part"
-        if part:
-            rules: tuple[set[str], list[str]] = (set(), [])
-        else:
+        rules: tuple[set[str], list[str]] = (set(), [])
+        if not part:
             rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
             changed_file_rules(rules[0], quick, verify_plan)
         plans.validate_records(ROOT, base)
@@ -853,6 +851,12 @@ def pre_push() -> int:
 
     drop_git_location()
     return verify_push(ROOT)
+
+
+def deliver(args: "Namespace") -> int:
+    from deliver import deliver as run_command
+
+    return run_command(ROOT, args, adopt)
 
 
 @keeping("references")
@@ -943,7 +947,6 @@ def main() -> int:
     )
     impacts.add_argument("--base", required=True)
     from deliver import DELIVER_COMMANDS, add_deliver_commands
-    from deliver import deliver as run_deliver
 
     add_deliver_commands(commands.add_parser)
     add_text_commands(commands.add_parser)
@@ -965,7 +968,7 @@ def main() -> int:
 
         return update_main(ROOT, args.command == "update-pr", args.apply, args.merge)
     if args.command in DELIVER_COMMANDS:
-        return run_deliver(ROOT, args, adopt)
+        return deliver(args)
     from agent_hooks import handle_event
 
     return handle_event(ROOT, args.command, args.agent)

@@ -509,7 +509,6 @@ def part_command(
     command: list[str],
     coverage: Path | None,
     timeout: float,
-    every: list[Group] | None = None,
 ) -> tuple[list[str], Path | None]:
     """The command of one shard: the gate command and the files of that shard."""
     require_default_settings(root, group, gate, command)
@@ -517,7 +516,7 @@ def part_command(
         merge_reports(root, group, gate, command)
         return [], coverage
     require_no_path(root, group, gate, command)
-    base, sizes = discovered_files(root, group, command, every) or collected(
+    base, sizes = discovered_files(root, group, command) or collected(
         root, group, gate, command, timeout
     )
     names = split(shard_weights(root, group, base, sizes), gate["shards"])[
