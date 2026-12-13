@@ -6,11 +6,11 @@ from pathlib import PurePosixPath
 
 from e2e_ports import strip_comments
 
-PY_METHOD_TEARDOWNS = frozenset({"tearDown", "teardown_method"})
+PY_METHOD_TEARDOWNS = frozenset({"tearDown", "teardown_method", "asyncTearDown"})
 PY_CLASS_TEARDOWNS = frozenset({"tearDownClass", "teardown_class"})
 PY_MODULE_TEARDOWNS = frozenset({"teardown_module", "teardown_function"})
 PY_TEARDOWN_NAMES = PY_METHOD_TEARDOWNS | PY_CLASS_TEARDOWNS | PY_MODULE_TEARDOWNS
-PY_METHOD_SETUPS = frozenset({"setUp", "setup_method"})
+PY_METHOD_SETUPS = frozenset({"setUp", "setup_method", "asyncSetUp"})
 PY_CLASS_SETUPS = frozenset({"setUpClass", "setup_class"})
 PY_MODULE_SETUPS = frozenset({"setup_module", "setup_function"})
 PY_SETUP_NAMES = PY_METHOD_SETUPS | PY_CLASS_SETUPS
@@ -74,25 +74,38 @@ def _stmt_has_yield(stmt: ast.stmt) -> bool:
     return any(isinstance(node, (ast.Yield, ast.YieldFrom)) for node in ast.walk(stmt))
 
 
+def _is_direct_yield(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Expr) and isinstance(
+        stmt.value, (ast.Yield, ast.YieldFrom)
+    ):
+        return True
+    if isinstance(stmt, (ast.Try, ast.With, ast.AsyncWith)):
+        return any(_is_direct_yield(sub) for sub in stmt.body)
+    return False
+
+
 def _fixture_teardown_spans(
     node: ast.FunctionDef | ast.AsyncFunctionDef, offsets: object
 ) -> list[Span]:
     from clock_scope import Offsets
 
     assert isinstance(offsets, Offsets)
-    hit = next(
-        ((idx, stmt) for idx, stmt in enumerate(node.body) if _stmt_has_yield(stmt)),
-        None,
-    )
-    if hit is None:
+    hit_idx: int | None = None
+    for idx, stmt in enumerate(node.body):
+        if _is_direct_yield(stmt):
+            hit_idx = idx
+            break
+        if _stmt_has_yield(stmt):
+            return []
+    if hit_idx is None:
         return []
-    index, stmt = hit
+    stmt = node.body[hit_idx]
     spans: list[Span] = []
     if isinstance(stmt, ast.Try) and stmt.finalbody:
         spans.append(
             (offsets.span(stmt.finalbody[0])[0], offsets.span(stmt.finalbody[-1])[1])
         )
-    after = node.body[index + 1 :]
+    after = node.body[hit_idx + 1 :]
     if after:
         spans.append((offsets.span(after[0])[0], offsets.span(after[-1])[1]))
     return spans
@@ -422,13 +435,35 @@ def _resolve_fixture_teardowns(
     return found
 
 
+def _parametrize_arg_names(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> set[str]:
+    names: set[str] = set()
+    for dec in node.decorator_list:
+        if not (isinstance(dec, ast.Call) and _call_target_name(dec) == "parametrize"):
+            continue
+        first = dec.args[0] if dec.args else None
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            for part in first.value.split(","):
+                if clean := part.strip():
+                    names.add(clean)
+        elif isinstance(first, (ast.List, ast.Tuple)):
+            for elt in first.elts:
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                    names.add(elt.value.strip())
+    return names
+
+
 def _teardown_target_spans(
     node_name: str,
     class_methods: list[tuple[str, Span]] | None,
     module_targets: list[tuple[str, Span, bool]],
+    fixture_defs: frozenset[str] = frozenset(),
 ) -> list[Span]:
     if class_methods is None:
         excluded = PY_MODULE_SETUPS | PY_TEARDOWN_NAMES
+        if node_name == "teardown_function":
+            excluded = excluded | fixture_defs
         targets: list[Span] = []
         for mname, span, is_class in module_targets:
             if mname not in excluded and not (
@@ -474,6 +509,7 @@ class _PyCtx:
     offsets: object
     helpers: dict[HelperKey, tuple[Span, str]]
     fixtures: dict[str, PyFixture]
+    fixture_defs: frozenset[str]
     module_targets: list[tuple[str, Span, bool]]
     module_usefixtures: frozenset[str]
 
@@ -493,7 +529,9 @@ def _py_fn_pairs(
     fn_span = ctx.offsets.span(node)
     if node.name in PY_TEARDOWN_NAMES:
         td_text = ctx.code[fn_span[0] : fn_span[1]]
-        targets = _teardown_target_spans(node.name, class_methods, ctx.module_targets)
+        targets = _teardown_target_spans(
+            node.name, class_methods, ctx.module_targets, ctx.fixture_defs
+        )
         return [AlwaysPair(target, (fn_span,), td_text) for target in targets]
     scoped = _local_fn_helpers(node.body, ctx.code, ctx.offsets, ctx.helpers)
     pairs: list[AlwaysPair] = []
@@ -505,7 +543,7 @@ def _py_fn_pairs(
         ):
             pairs.append(AlwaysPair(target, rspans, chunk))
     reg_name = _fixture_registered_name(node)
-    active = set(used_fixtures(ctx.text, node))
+    active = set(used_fixtures(ctx.text, node)) - _parametrize_arg_names(node)
     if node.name not in active_map and reg_name not in active_map:
         active |= ctx.module_usefixtures | extra_usefixtures
         for fname, fx in active_map.items():
@@ -558,6 +596,28 @@ def _py_try_pair(node: ast.Try, code: str, offsets: object) -> AlwaysPair | None
     return AlwaysPair(try_span, (fin_span,), code[fin_span[0] : fin_span[1]])
 
 
+def _module_targets_and_fixtures(
+    tree: ast.Module, text: str, offsets: object
+) -> tuple[list[tuple[str, Span, bool]], frozenset[str]]:
+    from clock_scope import FIXTURE, FUNCTIONS, Offsets
+
+    assert isinstance(offsets, Offsets)
+    targets: list[tuple[str, Span, bool]] = []
+    fixture_defs: set[str] = set()
+    for item in tree.body:
+        if isinstance(item, (ast.ClassDef, *FUNCTIONS)):
+            targets.append(
+                (item.name, offsets.span(item), isinstance(item, ast.ClassDef))
+            )
+            if isinstance(item, FUNCTIONS):
+                marks = " ".join(
+                    ast.get_source_segment(text, d) or "" for d in item.decorator_list
+                )
+                if FIXTURE.search(marks):
+                    fixture_defs.add(item.name)
+    return targets, frozenset(fixture_defs)
+
+
 def py_always_pairs(
     name: str, text: str, code: str, texts: dict[str, str]
 ) -> list[AlwaysPair]:
@@ -569,18 +629,14 @@ def py_always_pairs(
     except (SyntaxError, ValueError):
         return []
     offsets = Offsets(text)
-    module_targets: list[tuple[str, Span, bool]] = []
-    for item in tree.body:
-        if isinstance(item, (ast.ClassDef, *FUNCTIONS)):
-            module_targets.append(
-                (item.name, offsets.span(item), isinstance(item, ast.ClassDef))
-            )
+    module_targets, fixture_defs = _module_targets_and_fixtures(tree, text, offsets)
     ctx = _PyCtx(
         text,
         code,
         offsets,
         _py_helpers(tree, code, offsets),
         {**_conftest_fixtures(name, texts), **_py_fixtures(text, code)},
+        fixture_defs,
         module_targets,
         _pytestmark_fixtures(tree.body),
     )

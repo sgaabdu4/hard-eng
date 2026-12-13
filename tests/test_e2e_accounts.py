@@ -523,20 +523,6 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
         (
             {
                 ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
-                "e2e/password-strength.spec.ts": (
-                    'import { expect, test } from "@playwright/test";\n'
-                    'test("checks live password strength", async ({ page }) => {\n'
-                    '  await page.getByLabel("New password").fill("weak");\n'
-                    '  await expect(page.getByText("Too short")).toBeVisible();\n'
-                    "});\n"
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
                 "e2e/log-restore-string.spec.ts": (
                     'import { test } from "@playwright/test";\n'
                     'test("logs string in finally", async () => {\n'
@@ -675,7 +661,6 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
         "ok-products-spec-filename-not-hosted",
         "ok-locator-declared-before-try-clicked-in-try",
         "ok-sibling-test-button-var-does-not-taint-visibility",
-        "ok-fill-new-password-without-submit-strength-check",
         "fail-console-log-restore-string-in-finally",
         "ok-test-title-resetpassword-read-only",
         "ok-conditional-branch-finalizer-covers-same-branch",

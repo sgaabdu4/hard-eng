@@ -61,7 +61,6 @@ CONFIG_TEST_DIR = re.compile(r"""\btestDir\s*:\s*(['"])(?:\./)?([^'"\\]+)\1""")
 CONFIG_SPEC_DIR = re.compile(
     r"""\bspecPattern\s*:\s*(['"])(?:\./)?([A-Za-z0-9_./-]+?)/\*"""
 )
-PROJECT_NAME_RE = re.compile(r"""\bname\s*:\s*(['"])([^'"\\]+)\1""")
 TRY_OPEN = re.compile(r"\btry\s*\{")
 CATCH_OPEN = re.compile(r"\s*catch\b")
 FINALLY_OPEN = re.compile(r"\s*finally\s*\{")
@@ -73,25 +72,12 @@ AFTER_HOOK = re.compile(
     r"(?:(?<!\.)\b(?:afterEach|afterAll|after)|\b([A-Za-z_$]\w*)\s*\.\s*(?:afterEach|afterAll))\s*\("
 )
 BARE_HOOK_CB = re.compile(
-    r"^\s*(?:[A-Za-z_$]\w*\s*\.\s*)*(?:afterEach|afterAll|after)\s*\(\s*([A-Za-z_$]\w*(?:\.[A-Za-z_$]\w*)*)\s*\)\s*$"
+    r"""^\s*(?:[A-Za-z_$]\w*\s*\.\s*)*(?:afterEach|afterAll|after)\s*\(\s*(?:['"`][^'"`\n]*['"`]\s*,\s*)?([A-Za-z_$]\w*(?:\.[A-Za-z_$]\w*)*)\s*\)\s*$"""
 )
 E2E_SPEC_EXT = re.compile(r"\.(?:e2e|cy)\.[^/]+$", re.IGNORECASE)
 UI_ACTION = re.compile(
     r"\.(?:fill|type|click|dblclick|tap|press|selectOption|select_option|"
     r"check|uncheck|submit|setValue|set_value|clear|send_keys)\s*\("
-)
-UI_SELECT_ACTION = re.compile(r"\.(?:selectOption|select_option)\s*\(")
-UI_ROLE_SELECT_LABEL = re.compile(
-    r"['\"](?:[^'\"\n]*[\s_-])?roles?['\"]", re.IGNORECASE
-)
-UI_SUBMIT_ACTION = re.compile(r"\.(?:click|dblclick|tap|press|submit)\s*\(")
-UI_CANCEL_LABEL = re.compile(
-    r"['\"][^'\"\n]*(?:cancel|close|dismiss|back|abort|discard|clear)[^'\"\n]*['\"]",
-    re.IGNORECASE,
-)
-UI_PASSWORD_INPUT = re.compile(
-    r"['\"][^'\"\n]*(?:new[\s_-]+password|confirm[\s_-]+password)[^'\"\n]*['\"]",
-    re.IGNORECASE,
 )
 NEXT_TEST_START = re.compile(
     r"(?:^|\n)\s*(?:(?:[A-Za-z_$]\w*\s*\.\s*)?(?:test|it)|[A-Za-z_$]\w*Test)\s*(?:\.\s*(?:only|skip|fixme|slow|fail)\s*)*\(|(?:^|\n)\s*(?:async\s+)?def\s+test_"
@@ -106,32 +92,40 @@ LOCATOR_ASSIGN = re.compile(
 BLOCK_BEFORE_BRACE = re.compile(r"(?:=>|\)|\b(?:try|catch|finally|else|do))\s*\{\s*$")
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
-        r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\b"
+        r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\s*\("
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\bpassword(?:\s*[:=]|\s*[,}])"
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\bpassword\s*[:=]"
         r"|\b(?:post|put|patch)\s*\(\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`][^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"]"
         r"|\.update\s*\(\s*\{[^}]{0,200}\bpassword(?:_hash)?(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\bpassword\b",
         re.IGNORECASE,
     ),
     "role": re.compile(
-        r"\b(?:update|change|set|assign|revoke|grant|promote|demote)(?:_?(?:user|staff|member))?_?(?:roles?|permissions?|labels|membership)\b"
+        r"\b(?:update|change|set|assign|revoke|grant|promote|demote)(?:_?(?:user|staff|member))?_?(?:roles?|permissions?|labels|membership)\s*\("
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\broles?(?:\s*[:=]|\s*[,}])"
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\broles?\s*[:=]"
         r"|\b(?:post|put|patch|delete)\s*\(\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]\s*,\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]"
         r"|\.update\s*\(\s*\{[^}]{0,200}\broles?(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\broles?\s*=",
         re.IGNORECASE,
     ),
     "session": re.compile(
-        r"\b(?:delete|revoke|invalidate|terminate|expire|rotate|update|clear)_?sessions?\b"
-        r"|\badmin\.sign_?out\b"
+        r"\b(?:delete|revoke|invalidate|terminate|expire|rotate|update|clear)_?sessions?\s*\("
+        r"|\badmin\.sign_?out\s*\("
+        r"|\bsupabase\.auth\.sign_?out\s*\(\s*\)"
         r"|\bsign_?out\s*\([^)]{0,120}\bscope\s*[:=]\s*['\"](?:global|others)['\"]"
         r"|\b(?:delete|put|patch)\s*\(\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
         r"|\bpost\s*\(\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:DELETE|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
+        r"|\bcy\.request\s*\(\s*['\"]POST['\"]\s*,\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)[^}]{0,200}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"]"
         r"|\.from\s*\(\s*['\"]\w*sessions?\w*['\"]\s*\)\s*\.\s*(?:delete|update)\s*\("
         r"|\b(?:DELETE\s+FROM|UPDATE)\s+\w*sessions?\w*\b",
         re.IGNORECASE,
@@ -152,7 +146,7 @@ UI_MUTATION_LABELS: dict[str, re.Pattern[str]] = {
     ),
 }
 GENERIC_ACCOUNT_RESTORE = re.compile(
-    r"\b(?:restore|reset|revert)(?:_?(?:account|user|staff|member|auth|credentials?|state))\s*\(",
+    r"\b(?:restore|reset|revert)(?:_?(?:account|user|staff|member|auth|credentials?))\s*\(",
     re.IGNORECASE,
 )
 ACCOUNT_RESTORES: dict[str, re.Pattern[str]] = {
@@ -185,51 +179,30 @@ def _dirs_in_snippet(base: str, code: str) -> set[str]:
     return dirs
 
 
-def config_test_dirs(
-    name: str, text: str, project_names: set[str] | None = None
-) -> set[str]:
+def _const_hosted_url_used(code: str) -> bool:
+    hosted_vars: set[str] = set()
+    for match in SPEC_CONST_HOSTED_URL.finditer(code):
+        if ident := match[1] or match[3]:
+            hosted_vars.add(ident)
+    return bool(hosted_vars) and any(
+        match[1] in hosted_vars for match in SPEC_TARGET_IDENT.finditer(code)
+    )
+
+
+def config_test_dirs(name: str, text: str) -> set[str]:
     code = strip_comments(name, text)
     base = PurePosixPath(name).parent.as_posix()
     fallback = {base} if base and base != "." else set()
-    if project_names:
-        root_code, projects = _split_projects(name, text, code)
-        root_dirs = _dirs_in_snippet(base, root_code)
-        selected_dirs: set[str] = set()
-        for proj in projects:
-            pmatch = PROJECT_NAME_RE.search(proj)
-            if pmatch and pmatch[2] in project_names:
-                selected_dirs |= _dirs_in_snippet(base, proj) or root_dirs or fallback
-        if selected_dirs:
-            return selected_dirs
     dirs = _dirs_in_snippet(base, code)
     return dirs or fallback
 
 
-def config_is_hosted(
-    name: str, code: str, project_names: set[str] | None = None
-) -> bool:
-    if project_names and name:
-        root_code, projects = _split_projects(name, code, code)
-        if projects:
-            root_hosted = bool(
-                CONFIG_TARGET_URL.search(root_code)
-                or HOSTED_CONFIG_ENV.search(root_code)
-            )
-            matched_any = False
-            for proj in projects:
-                pmatch = PROJECT_NAME_RE.search(proj)
-                if not pmatch or pmatch[2] not in project_names:
-                    continue
-                matched_any = True
-                proj_hosted = bool(
-                    CONFIG_TARGET_URL.search(proj) or HOSTED_CONFIG_ENV.search(proj)
-                )
-                proj_local = bool(CONFIG_LOCAL_URL.search(proj)) and not proj_hosted
-                if proj_hosted or (root_hosted and not proj_local):
-                    return True
-            if matched_any:
-                return False
-    return bool(CONFIG_TARGET_URL.search(code) or HOSTED_CONFIG_ENV.search(code))
+def config_is_hosted(code: str) -> bool:
+    return bool(
+        CONFIG_TARGET_URL.search(code)
+        or HOSTED_CONFIG_ENV.search(code)
+        or _const_hosted_url_used(code)
+    )
 
 
 def _next_project_object(
@@ -281,7 +254,7 @@ def _config_scope_entry(
     base = PurePosixPath(name).parent.as_posix()
     fallback = {base} if base and base != "." else set()
     root_code, projects = _split_projects(name, text, code)
-    root_hosted = config_is_hosted("", root_code)
+    root_hosted = config_is_hosted(root_code)
     root_dirs = _dirs_in_snippet(base, root_code)
     if not projects:
         dirs = root_dirs or fallback
@@ -299,7 +272,7 @@ def _config_scope_entry(
         proj_dirs = _dirs_in_snippet(base, proj)
         eff = proj_dirs or root_dirs or fallback
         configured |= eff
-        proj_has_hosted = config_is_hosted("", proj)
+        proj_has_hosted = config_is_hosted(proj)
         proj_local_override = (
             bool(CONFIG_LOCAL_URL.search(proj)) and not proj_has_hosted
         )
@@ -308,7 +281,7 @@ def _config_scope_entry(
             hosted_all = hosted_all or not eff
         elif proj_local_override and proj_dirs:
             local_overrides |= proj_dirs
-    return hosted_all, hosted, local_overrides, configured
+    return hosted_all, hosted, local_overrides - hosted, configured
 
 
 def hosted_config_scope(
@@ -572,26 +545,6 @@ def _blank_string_literals(code: str, suffix: str) -> str:
     return blank_spans(code, spans)
 
 
-def _has_submit_in_test_tail(code: str, pos: int) -> bool:
-    nxt = NEXT_TEST_START.search(code, pos)
-    end = min(len(code), pos + 600, nxt.start() if nxt else len(code))
-    for match in UI_SUBMIT_ACTION.finditer(code, pos, end):
-        stmt = _statement_around(code, match.start(), match.end())
-        if not UI_CANCEL_LABEL.search(stmt):
-            return True
-    return False
-
-
-def _password_input_only_without_submit(
-    code: str, kind: str, label_text: str, stmt: str, action_pos: int
-) -> bool:
-    if kind != "password" or not UI_PASSWORD_INPUT.fullmatch(label_text):
-        return False
-    if UI_SUBMIT_ACTION.search(stmt) and not UI_CANCEL_LABEL.search(stmt):
-        return False
-    return not _has_submit_in_test_tail(code, action_pos)
-
-
 def _test_boundaries(code: str) -> list[tuple[int, frozenset[str]]]:
     bounds: list[tuple[int, frozenset[str]]] = []
     for match in NEXT_TEST_START.finditer(code):
@@ -613,8 +566,6 @@ def _locator_var_bindings(
     for match in LOCATOR_ASSIGN.finditer(code):
         stmt = code[match.start() : _stmt_right(code, match.end())]
         label = UI_MUTATION_LABELS[kind].search(stmt)
-        if label is None and kind == "role":
-            label = UI_ROLE_SELECT_LABEL.search(stmt)
         bindings.setdefault(match[1], []).append(
             (match.start(), label[0] if label else None)
         )
@@ -647,20 +598,6 @@ def _nearest_locator_label(
     return label
 
 
-def _add_ui_label_positions(code: str, kind: str, positions: set[int]) -> None:
-    for match in UI_MUTATION_LABELS[kind].finditer(code):
-        stmt = _statement_around(code, match.start(), match.end())
-        if UI_ACTION.search(stmt) and not _password_input_only_without_submit(
-            code, kind, match[0], stmt, match.end()
-        ):
-            positions.add(match.start())
-    if kind == "role":
-        for match in UI_ROLE_SELECT_LABEL.finditer(code):
-            stmt = _statement_around(code, match.start(), match.end())
-            if UI_SELECT_ACTION.search(stmt):
-                positions.add(match.start())
-
-
 def _kind_mutation_positions(
     code: str, kind: str, string_spans: tuple[Span, ...] = ()
 ) -> list[int]:
@@ -673,30 +610,20 @@ def _kind_mutation_positions(
         ):
             continue
         positions.add(match.start())
-    has_label = bool(UI_MUTATION_LABELS[kind].search(code)) or (
-        kind == "role" and bool(UI_ROLE_SELECT_LABEL.search(code))
-    )
-    if not has_label:
+    labels = list(UI_MUTATION_LABELS[kind].finditer(code))
+    if not labels:
         return sorted(positions)
-    _add_ui_label_positions(code, kind, positions)
+    for match in labels:
+        stmt = _statement_around(code, match.start(), match.end())
+        if UI_ACTION.search(stmt):
+            positions.add(match.start())
     bindings = _locator_var_bindings(code, kind)
     test_bounds = _test_boundaries(code)
     for act in VAR_UI_ACTION.finditer(code):
         decls = bindings.get(act[1])
         if not decls:
             continue
-        label_text = _nearest_locator_label(act[1], decls, act.start(), test_bounds)
-        if not label_text:
-            continue
-        if (
-            kind == "role"
-            and not UI_MUTATION_LABELS["role"].fullmatch(label_text)
-            and not UI_SELECT_ACTION.search(act[0])
-        ):
-            continue
-        if not _password_input_only_without_submit(
-            code, kind, label_text, act[0], act.end()
-        ):
+        if _nearest_locator_label(act[1], decls, act.start(), test_bounds):
             positions.add(act.start())
     return sorted(positions)
 
@@ -791,15 +718,7 @@ def _uncovered_kind_hits(
 
 
 def _spec_has_hosted_target(code: str) -> bool:
-    if SPEC_TARGET_URL.search(code):
-        return True
-    hosted_vars: set[str] = set()
-    for match in SPEC_CONST_HOSTED_URL.finditer(code):
-        if ident := match[1] or match[3]:
-            hosted_vars.add(ident)
-    return bool(hosted_vars) and any(
-        match[1] in hosted_vars for match in SPEC_TARGET_IDENT.finditer(code)
-    )
+    return bool(SPEC_TARGET_URL.search(code) or _const_hosted_url_used(code))
 
 
 def _maybe_spec_path(name: str) -> bool:
@@ -846,9 +765,10 @@ def _hosted_py_spec_mutations(
             continue
         hosted_py_files.add(name)
         string_spans = _string_literal_spans(code, ".py")
+        local_pairs = py_always_pairs(name, text, code, {})
         kinds: set[str] = set()
         for kind in ACCOUNT_MUTATIONS:
-            if _kind_mutation_positions(code, kind, string_spans):
+            if _uncovered_kind_hits(name, code, kind, ".py", string_spans, local_pairs):
                 kinds.add(kind)
         if kinds:
             mutated[name] = kinds

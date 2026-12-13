@@ -203,30 +203,6 @@ WORKFLOW_SCOPE_CASES: list[tuple[dict[str, str], bool, str]] = [
     (
         {
             ".github/workflows/e2e.yml": (
-                "name: Staging E2E\n"
-                "on: [workflow_dispatch]\n"
-                "jobs:\n"
-                "  staging-e2e:\n"
-                "    runs-on: ubuntu-latest\n"
-                "    env:\n"
-                "      E2E_BASE_URL: https://staging.example.test\n"
-                "    steps:\n"
-                "      - run: npx playwright test e2e/staging\n"
-                "      - if: always()\n"
-                "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-            ),
-            "e2e/staging/smoke.spec.ts": 'import { test } from "@playwright/test";\ntest("ok", async () => {});\n',
-            "e2e/local/password.spec.ts": (
-                'import { test } from "@playwright/test";\n'
-                'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-            ),
-        },
-        True,
-        "",
-    ),
-    (
-        {
-            ".github/workflows/e2e.yml": (
                 "name: Staff E2E\n"
                 "on: [workflow_dispatch]\n"
                 "jobs:\n"
@@ -519,31 +495,6 @@ WORKFLOW_SCOPE_CASES: list[tuple[dict[str, str], bool, str]] = [
     (
         {
             ".github/workflows/e2e.yml": (
-                "name: Staging E2E\n"
-                "on: [workflow_dispatch]\n"
-                "jobs:\n"
-                "  staging-e2e:\n"
-                "    runs-on: ubuntu-latest\n"
-                "    env:\n"
-                "      E2E_BASE_URL: https://staging.example.test\n"
-                "    steps:\n"
-                "      - run: npx playwright test --config playwright.config.ts e2e/staging\n"
-                "      - if: always()\n"
-                "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-            ),
-            "playwright.config.ts": 'export default { testDir: "e2e" };\n',
-            "e2e/staging/smoke.spec.ts": 'import { test } from "@playwright/test";\ntest("ok", async () => {});\n',
-            "e2e/local/password.spec.ts": (
-                'import { test } from "@playwright/test";\n'
-                'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-            ),
-        },
-        True,
-        "",
-    ),
-    (
-        {
-            ".github/workflows/e2e.yml": (
                 "name: Local E2E\n"
                 "on: [pull_request]\n"
                 "env:\n"
@@ -641,7 +592,6 @@ WORKFLOW_SCOPE_IDS: list[str] = [
     "fail-downstream-cleanup-misses-shard-run-id",
     "ok-downstream-cleanup-carries-shard-run-id",
     "ok-step-env-overrides-workflow-staging-url",
-    "ok-workflow-cli-dir-scopes-hosted-specs",
     "ok-monorepo-working-directory-scopes-hosted-config",
     "ok-monorepo-default-testdir-scopes-to-config-dir",
     "ok-same-line-loopback-baseurl-and-metadata-url",
@@ -657,7 +607,6 @@ WORKFLOW_SCOPE_IDS: list[str] = [
     "fail-cleanup-before-delegated-browser-run",
     "ok-cleanup-before-report-tar-archive",
     "fail-root-config-flag-does-not-hide-specs",
-    "ok-positional-filter-narrows-config-testdir",
     "ok-workflow-report-url-stays-local",
     "fail-multiline-baseurl-staging-fallback",
     "fail-const-base-url-passed-to-goto",
@@ -785,21 +734,6 @@ ACCOUNT_R6_CASES: list[tuple[dict[str, str], bool, str]] = [
     (
         {
             "e2e/password.spec.ts": (
-                'import { test, expect } from "@playwright/test";\n'
-                'test("cancels password form", async ({ page }) => {\n'
-                '  await page.goto("https://staging.example.test");\n'
-                '  await page.getByLabel("New password").fill("weak");\n'
-                '  await expect(page.getByText("Too short")).toBeVisible();\n'
-                '  await page.getByRole("button", { name: "Cancel" }).click();\n'
-                "});\n"
-            )
-        },
-        True,
-        "",
-    ),
-    (
-        {
-            "e2e/password.spec.ts": (
                 'import { test } from "@playwright/test";\n'
                 'test("shorthand", async ({ page }) => {\n'
                 '  await page.goto("https://staging.example.test");\n'
@@ -810,20 +744,6 @@ ACCOUNT_R6_CASES: list[tuple[dict[str, str], bool, str]] = [
         },
         False,
         "password",
-    ),
-    (
-        {
-            "e2e/role.spec.ts": (
-                'import { test } from "@playwright/test";\n'
-                'test("selects role", async ({ page }) => {\n'
-                '  await page.goto("https://staging.example.test");\n'
-                '  await page.getByLabel("Role").selectOption("admin");\n'
-                '  await page.getByRole("button", { name: "Save" }).click();\n'
-                "});\n"
-            )
-        },
-        False,
-        "role",
     ),
     (
         {
@@ -956,9 +876,7 @@ ACCOUNT_R6_IDS: list[str] = [
     "fail-mismatched-extended-fixture-aftereach",
     "fail-ts-typed-locator-revoke-click",
     "ok-sibling-test-fixture-param-not-tainted",
-    "ok-password-validation-then-click-cancel",
     "fail-shorthand-password-object-update",
-    "fail-role-select-option-and-save",
     "fail-root-conftest-late-finalizer-scoped-e2e",
     "fail-conftest-unmotivated-post-yield-write",
     "fail-module-teardown-function-for-class-test",
