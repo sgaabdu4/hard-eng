@@ -39,7 +39,7 @@ from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, witho
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
-from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
+from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
 from python_setup import (
     leave_out_tests,
     require_import_contract,
@@ -363,10 +363,11 @@ def after_run(
         from shards import keep_reports
 
         keep_reports(ROOT, group, gate)
-    if rerun:
+    base = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
+    if rerun and base:
         from zone_rerun import rerun_behind_utc
 
-        rerun_behind_utc(ROOT, group, gate, command, timeout)
+        rerun_behind_utc(ROOT, group, gate, command, (timeout, base))
 
 
 def prepared_command(
@@ -541,13 +542,6 @@ def run_limited_gate(
                     )
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
-        after_run(
-            group,
-            gate,
-            command,
-            timeout,
-            tests and not (result.returncode or related_base),
-        )
         unfixed = bool(
             scanner
             and report_path is not None
@@ -565,6 +559,13 @@ def run_limited_gate(
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
+        after_run(
+            group,
+            gate,
+            command,
+            timeout,
+            tests and not (result.returncode or related_base),
+        )
         line = gate_status_line(
             (group, gate),
             (result.returncode, unfixed),

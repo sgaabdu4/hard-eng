@@ -203,14 +203,10 @@ def rerun_behind_utc(
     group: "Group",
     gate: "Gate",
     ran: list[str],
-    timeout: float,
+    limit: tuple[float, str],
 ) -> None:
-    """After a tests gate passes in `check` or CI, run its changed test files again at UTC-12; a result that changes fails with the zone and the files named. A run with no base runs nothing."""
-    from project_files import keep
-
-    base = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
-    if not base:
-        return
+    """After a tests gate passes in `check` or CI, run its changed test files against the base again at UTC-12; a result that changes fails with the zone and the files named."""
+    timeout, base = limit
     directory = root / group["path"]
     kind = gate.get("report", {}).get("type", "")
     files = changed_test_files(root, group, base, directory, kind)
