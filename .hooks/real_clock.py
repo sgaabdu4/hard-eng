@@ -85,7 +85,7 @@ POSITIONAL_SELECTOR_HEADER = (
     "class name or screen coordinates. Replace it; never suppress it."
 )
 SELECTOR_DIRECT_MARKS = (":nth-", "xpath=", "__", "._")
-XPATH_OPEN_MARKS = ("'//", '"//', "`//", "(//", ">> //")
+XPATH_OPEN_MARKS = ("'//", '"//', "`//", "(//", ">> //", ".//")
 SELECTOR_CALL_HINTS = (
     "locator",
     "frameLocator",
@@ -95,9 +95,10 @@ SELECTOR_CALL_HINTS = (
     "wait_for_selector",
     "find_element",
     "findElement",
-    "cssSelector",
+    "By.css",
     "By.xpath",
     "cy",
+    "contains",
     "closest",
     "matches",
     ".find",
@@ -620,7 +621,11 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
         else ("mouse" in text and "click" in text)
     )
     has_value = any(mark in text for mark in SELECTOR_DIRECT_MARKS) or (
-        "[" in text and any(mark in text for mark in XPATH_OPEN_MARKS)
+        "[" in text
+        and (
+            any(mark in text for mark in XPATH_OPEN_MARKS)
+            or ("evaluate" in text and "//" in text)
+        )
     )
     has_selector = has_value and any(hint in text for hint in SELECTOR_CALL_HINTS)
     if not has_click and not has_selector:
