@@ -162,6 +162,14 @@ def test_rendered_and_plain_pages_pass(files: dict[str, str]) -> None:
         pytest.param(
             {
                 "index.html": VITE.replace(
+                    "MOUNT", '<div id="root"></div><canvas id="chart"></canvas>'
+                )
+            },
+            id="bare-canvas-beside-the-mount",
+        ),
+        pytest.param(
+            {
+                "index.html": VITE.replace(
                     "MOUNT", '<div id="root"></div><div hidden><p>Fallback</p></div>'
                 )
             },
