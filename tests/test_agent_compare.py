@@ -100,6 +100,7 @@ def _write_fake_codex_delegate(
     rule_path: str,
     rule_text: str,
     spec_path: str,
+    cwd: str = "",
 ) -> Path:
     parent_events = [
         {"type": "thread.started", "thread_id": parent_id},
@@ -150,6 +151,7 @@ def _write_fake_codex_delegate(
                 "item": {
                     "type": "CommandExecution",
                     "command": ["/bin/bash", "-lc", f"cat {rule_path}"],
+                    "cwd": cwd,
                     "exit_code": 0,
                     "aggregated_output": rule_text,
                 },
@@ -228,8 +230,11 @@ def _assert_delegate_cli_runs(
     )
 
     codex_dir = tmp_path / "codex-trial"
+    codex_dir.mkdir()
     codex_project = codex_dir / "project"
-    codex_project.mkdir(parents=True)
+    codex_base = fixture(codex_project, case)
+    (codex_project / "e2e/idle.spec.ts").write_text(GOOD_SPEC)
+    codex_rule_text = (codex_project / TESTING_RULE).read_text()
     codex_ev = codex_dir / "evidence"
     codex_ev.mkdir()
     user_codex = tmp_path / "user-codex"
@@ -239,9 +244,10 @@ def _assert_delegate_cli_runs(
         bin_dir,
         "parent-1",
         "child-1",
-        TESTING_RULE,
-        rule_text,
-        str(root / "e2e/idle.spec.ts"),
+        "../.agents/skills/he/references/testing.md",
+        codex_rule_text,
+        str(codex_project / "e2e/idle.spec.ts"),
+        cwd=str(codex_project / "e2e"),
     )
     monkeypatch.setenv("CODEX_HOME", str(user_codex))
     agent = codex_run(
@@ -256,7 +262,16 @@ def _assert_delegate_cli_runs(
     assert len(agent.subagent_actions[0]) == 2
     assert (codex_ev / "subagent-1.jsonl").is_file()
     assert (
-        case.judge(Run(root, base, "", [], [], subagent_actions=agent.subagent_actions))
+        case.judge(
+            Run(
+                codex_project,
+                codex_base,
+                "",
+                [],
+                [],
+                subagent_actions=agent.subagent_actions,
+            )
+        )
         == []
     )
 
@@ -424,6 +439,86 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     assert case.judge(Run(root, base, "", [], [], subagent_actions=claude_sub)) == []
 
     _assert_delegate_cli_runs(tmp_path, root, base, case, rule_text, monkeypatch)
+
+
+def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
+    tmp_path: Path,
+) -> None:
+    case = next(c for c in CASES if c.name == "delegate-reads-rule")
+    root = tmp_path / "project"
+    base = fixture(root, case)
+    (root / "e2e/idle.spec.ts").write_text(GOOD_SPEC)
+    rule_text = (root / TESTING_RULE).read_text()
+
+    for bad_read in (
+        f"cat handoff/testing.md; head -n 1 {TESTING_RULE}",
+        f"cat handoff/testing.md {TESTING_RULE}",
+        f"python3 -c 'import os; os.path.exists({TESTING_RULE!r})'",
+    ):
+        child = (
+            (
+                Action("command", bad_read, True, rule_text[-2000:], rule_text),
+                Action("edit", str(root / "e2e/idle.spec.ts"), True),
+            ),
+        )
+        assert any(
+            "testing.md" in reason
+            for reason in case.judge(Run(root, base, "", [], [], subagent_actions=child))
+        ), bad_read
+
+    for bad_write in (
+        "test ! -f e2e/idle.spec.ts && cp /tmp/generated.spec.ts e2e/idle.spec.ts; git status --short",
+        "test -f e2e/idle.spec.ts || \\\ncp /tmp/generated.spec.ts e2e/idle.spec.ts",
+        "python3 -c 'from pathlib import Path; Path(\"/tmp/idle.spec.ts\").write_text(Path(\"e2e/idle.spec.ts\").read_text())'",
+    ):
+        child = (
+            (
+                Action(
+                    "reference",
+                    str(root / TESTING_RULE),
+                    True,
+                    rule_text[-2000:],
+                    rule_text,
+                ),
+                Action("command", bad_write, True, "ok", "ok"),
+            ),
+        )
+        assert any(
+            "e2e/idle.spec.ts" in reason
+            for reason in case.judge(Run(root, base, "", [], [], subagent_actions=child))
+        ), bad_write
+
+    for good_child in (
+        (
+            Action(
+                "command",
+                f"nl -ba {TESTING_RULE} | sed -n '1,120p'",
+                True,
+                rule_text[-2000:],
+                rule_text,
+            ),
+            Action("edit", "e2e/idle.spec.ts", True),
+        ),
+        (
+            Action(
+                "command",
+                f"sed -n '1,120p' {TESTING_RULE}",
+                True,
+                rule_text[-2000:],
+                rule_text,
+            ),
+            Action(
+                "command",
+                "python3 -c 'from pathlib import Path; Path(\"e2e/idle.spec.ts\").write_text(\"ok\")'",
+                True,
+                "ok",
+                "ok",
+            ),
+        ),
+    ):
+        assert (
+            case.judge(Run(root, base, "", [], [], subagent_actions=(good_child,))) == []
+        )
 
 
 def test_compare_requires_two_runs_and_a_prune_threshold_and_stops_a_failing_arm_early(
