@@ -136,7 +136,7 @@ def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
     command = _leftovers_command(root)
     if not command:
         return [
-            "hard-eng.gates.json: e2e.leftovers is missing; declare the command that prints 0 when no tagged E2E leftovers remain"
+            "hard-eng.gates.json: e2e.leftovers is missing; declare the command that prints 0 when no tagged E2E rows or changed accounts remain"
         ]
     env = dict(os.environ)
     if run_id:
@@ -160,7 +160,7 @@ def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
     if isinstance(parsed, int):
         if parsed == 0:
             return []
-        return [f"e2e leftovers remain: {parsed} tagged rows"]
+        return [f"e2e leftovers remain: {parsed} tagged rows or changed accounts"]
     nonzero = [(table, count) for table, count in parsed if count > 0]
     if not nonzero:
         return []
