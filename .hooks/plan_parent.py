@@ -351,7 +351,7 @@ def names_outside(line: str) -> bool:
     kinds = ("/issues/", "/pull/", "/merge_requests/")
     links = line.translate(str.maketrans("()<>`", "     ")).split()
     return any(part[:1].isdigit() for part in line.split("#")[1:]) or any(
-        part[:1].isdigit()
+        part.partition("#")[0].partition("?")[0].rstrip("/.,;:").isdigit()
         for link in links
         if link.startswith("https://")
         for kind in kinds
