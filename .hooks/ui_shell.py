@@ -13,7 +13,6 @@ BLANK_ENTRY = (
     "when it takes over"
 )
 SERVER_OUTLET = re.compile(r"\s*(?:ssr-outlet|app-html)\s*")
-FLUTTER_LOADER = re.compile(r"(?:^|/)flutter(?:_bootstrap)?\.js(?:$|\?)")
 UNSHOWN = frozenset(
     {"head", "title", "script", "style", "template", "noscript", "canvas"}
 )
@@ -106,6 +105,8 @@ def attributes(text: str) -> dict[str, str]:
 
 def entry_facts(text: str) -> tuple[bool, bool, int]:
     """What a page shows before its code runs: text or a drawn element outside the head, scripts, styles, templates and hidden markup, or a server outlet comment; whether a script loads an app; and the line of its body tag."""
+    from ui_whole import is_loader_attrs
+
     app = shown = False
     body_line = 1
     open_tags: list[tuple[str, bool]] = []
@@ -113,9 +114,10 @@ def entry_facts(text: str) -> tuple[bool, bool, int]:
         quiet = any(hidden for _, hidden in open_tags)
         if (raw := token["raw"]) is not None:
             values = attributes(token["raw_attrs"])
-            app |= raw.lower() == "script" and (
-                values.get("type") == "module"
-                or bool(FLUTTER_LOADER.search(values.get("src", "")))
+            app |= (
+                raw.lower() == "script"
+                and not any(name == "template" for name, _ in open_tags)
+                and is_loader_attrs(values)
             )
         elif token["comment"] is not None:
             shown |= bool(SERVER_OUTLET.fullmatch(token["comment"])) and not quiet

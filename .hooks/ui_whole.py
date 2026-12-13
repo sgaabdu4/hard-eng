@@ -50,6 +50,7 @@ NATIVE_SUFFIXES = (".dart", ".swift")
 COPIED_FOLDERS = frozenset(
     {"public", "dist", "build", "out", ".output", "node_modules"}
 )
+JS_TYPES = frozenset({"", "text/javascript", "application/javascript", "module"})
 NAMED_DART_COLOUR = re.compile(r"Colors\.\w+")
 DART_RAW = re.compile(DART_COLOUR.pattern + r"|\bColor(?:\.new)?\(\s*0[xX]")
 SYSTEM_COLOURS = "red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white"
@@ -435,6 +436,10 @@ def compared_token_file(name: str, text: str, ui_paths: list[str]) -> bool:
     )
 
 
+def _tag_boundary(low: str, pos: int) -> bool:
+    return pos == len(low) or low[pos] in " \t\r\n/>"
+
+
 def _tag_end(text: str, pos: int) -> int:
     quote = ""
     while pos < len(text):
@@ -459,12 +464,24 @@ def _attr_value(tag: str, pos: int) -> tuple[str, int]:
             (tag[pos + 1 :], len(tag)) if end == -1 else (tag[pos + 1 : end], end + 1)
         )
     start = pos
-    while pos < len(tag) and tag[pos] not in " \t\r\n/>":
+    while pos < len(tag) and tag[pos] not in " \t\r\n>":
         pos += 1
     return tag[start:pos], pos
 
 
+def is_loader_attrs(values: dict[str, str]) -> bool:
+    """Whether a script tag's attributes load a JS module or Flutter web app."""
+    kind = values.get("type", "").strip().lower().partition(";")[0].strip()
+    if kind == "module":
+        return True
+    if kind not in JS_TYPES:
+        return False
+    src = values.get("src", "").partition("?")[0].rsplit("/", 1)[-1].lower()
+    return src in ("flutter.js", "flutter_bootstrap.js")
+
+
 def _is_loader_tag(tag: str) -> bool:
+    values: dict[str, str] = {}
     pos, size = 0, len(tag)
     while pos < size:
         while pos < size and tag[pos] in " \t\r\n/":
@@ -478,45 +495,39 @@ def _is_loader_tag(tag: str) -> bool:
         value = ""
         if pos < size and tag[pos] == "=":
             value, pos = _attr_value(tag, pos + 1)
-        if name == "type" and value == "module":
-            return True
-        if name == "src" and value.partition("?")[0].rsplit("/", 1)[-1] in (
-            "flutter.js",
-            "flutter_bootstrap.js",
-        ):
-            return True
-    return False
+        if name:
+            values[name] = value
+    return is_loader_attrs(values)
+
+
+def _advance_html_tag(low: str, start: int, templates: int) -> tuple[int, int]:
+    if low.startswith("<!--", start):
+        end = low.find("-->", start + 4)
+        return (len(low), templates) if end == -1 else (end + 3, templates)
+    if low.startswith("<template", start) and _tag_boundary(low, start + 9):
+        end = _tag_end(low, start + 9)
+        return (len(low), templates) if end == -1 else (end + 1, templates + 1)
+    if low.startswith("</template", start) and _tag_boundary(low, start + 10):
+        return start + 10, max(0, templates - 1)
+    if low.startswith("<style", start) and _tag_boundary(low, start + 6):
+        close = low.find("</style", start + 6)
+        return (len(low), templates) if close == -1 else (close + 7, templates)
+    return start + 1, templates
 
 
 def _has_app_script(text: str) -> bool:
-    low, pos = text.lower(), 0
+    low, pos, templates = text.lower(), 0, 0
     while (start := low.find("<", pos)) != -1:
-        if low.startswith("<!--", start):
-            end = low.find("-->", start + 4)
-            if end == -1:
-                return False
-            pos = end + 3
-        elif low.startswith("<script", start) and (
-            start + 7 == len(low) or low[start + 7] in " \t\r\n/>"
-        ):
+        if low.startswith("<script", start) and _tag_boundary(low, start + 7):
             end = _tag_end(low, start + 7)
             if end == -1:
                 return False
-            if _is_loader_tag(low[start + 7 : end]):
+            if not templates and _is_loader_tag(low[start + 7 : end]):
                 return True
             close = low.find("</script", end + 1)
-            if close == -1:
-                return False
-            pos = close + 8
-        elif low.startswith("<style", start) and (
-            start + 6 == len(low) or low[start + 6] in " \t\r\n/>"
-        ):
-            close = low.find("</style", start + 6)
-            if close == -1:
-                return False
-            pos = close + 7
+            pos = len(low) if close == -1 else close + 8
         else:
-            pos = start + 1
+            pos, templates = _advance_html_tag(low, start, templates)
     return False
 
 

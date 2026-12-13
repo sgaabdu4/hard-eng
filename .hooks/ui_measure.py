@@ -841,33 +841,34 @@ GEOMETRY_JS
 TELLS_JSFN
 VIEW_JS
 const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
-return JSON.stringify({ found, measured, folds: (() => { FOLDS_JS return foldCandidates().length > 0; })() });
+return JSON.stringify({ found, measured, folds: FOLDS_EXPR });
 })()"""
 
 
 def measure_script(
-    actions: Sequence[tuple[int, str]] = (), scale: dict[str, list[float]] | None = None
+    actions: Sequence[tuple[int, str]] = (),
+    scale: dict[str, list[float]] | None = None,
+    check_folds: bool = False,
 ) -> str:
-    script = MEASURE_SCRIPT.replace("MEMO_JS", MEMO_JS).replace(
-        "LIMITS_JSON", json.dumps(LIMITS)
-    )
-    script = script.replace("ACTIONS_JSON", json.dumps(list(actions)))
-    script = script.replace("PART_SIDES_JSON", json.dumps(list(SIDES)))
-    script = script.replace("COLOUR_JSFN", COLOUR_JS)
-    script = script.replace("SHOWN_JSFN", SHOWN_JS)
-    script = script.replace("DECORATED_JSFN", DECORATED_JS)
-    from browser import CANDIDATES_JS, HIDE_JS
+    from browser import FOLD_CHECK_JS, HIDE_JS
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
     from ui_rows import row_script
     from ui_tells import TELLS_JS
     from ui_view import view_script
 
-    script = script.replace("HIDE_JSFN", HIDE_JS).replace("FOLDS_JS", CANDIDATES_JS)
+    script = MEASURE_SCRIPT.replace("MEMO_JS", MEMO_JS).replace("ROW_JS", row_script())
+    script = script.replace("LIMITS_JSON", json.dumps(LIMITS))
+    script = script.replace("ACTIONS_JSON", json.dumps(list(actions)))
+    script = script.replace("PART_SIDES_JSON", json.dumps(list(SIDES)))
+    script = script.replace("COLOUR_JSFN", COLOUR_JS).replace("SHOWN_JSFN", SHOWN_JS)
+    script = script.replace("HIDE_JSFN", HIDE_JS).replace(
+        "DECORATED_JSFN", DECORATED_JS
+    )
     script = script.replace("TELLS_JSFN", TELLS_JS).replace("VIEW_JS", view_script())
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
-    script = script.replace("ROW_JS", row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
     script = script.replace("GEOMETRY_JS", geometry_script(scale or {}))
+    script = script.replace("FOLDS_EXPR", FOLD_CHECK_JS if check_folds else "false")
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
 
 
