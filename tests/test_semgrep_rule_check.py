@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import debt
@@ -37,12 +38,12 @@ REUSED_TEXT = """rules:
 """
 
 
-def load_log(rules: Path, root: Path, *flags: str) -> str:
-    """What Semgrep prints when it loads one rule file and scans one empty file."""
+def load_log(rules: Path | Sequence[Path], root: Path, *flags: str) -> str:
+    """What Semgrep prints when it loads one or more rule files and scans one empty file."""
     (root / "empty.py").write_text("")
-    command = managed_command(
-        ["semgrep", "scan", "--config", str(rules), "--metrics=off"]
-    )
+    paths = [rules] if isinstance(rules, Path) else list(rules)
+    configs = [arg for path in paths for arg in ("--config", str(path))]
+    command = managed_command(["semgrep", "scan", *configs, "--metrics=off"])
     result = subprocess.run(
         [*command, *flags, "--json", "--output", "report.json", "empty.py"],
         cwd=root,
@@ -142,27 +143,42 @@ def test_the_shipped_rule_files_are_the_four_known_ones() -> None:
 
 
 @pytest.mark.scan
-@pytest.mark.parametrize("rules", SHIPPED_RULES, ids=lambda path: path.name)
 def test_semgrep_checks_each_shipped_rule_file_with_its_own_engine(
-    tmp_path: Path, rules: Path
+    tmp_path: Path,
 ) -> None:
-    reports.validate_scanner_log("semgrep", io.StringIO(load_log(rules, tmp_path)))
+    total_rules = sum(
+        len(yaml.safe_load(path.read_text())["rules"]) for path in SHIPPED_RULES
+    )
+    log = load_log(SHIPPED_RULES, tmp_path)
+    assert f"with {total_rules} Code rules" in log
+    reports.validate_scanner_log("semgrep", io.StringIO(log))
 
 
 @pytest.mark.scan
-@pytest.mark.parametrize("language", [*LANGUAGE_FILES, "generic"])
 def test_each_filtered_rule_copy_passes_semgreps_own_rule_check(
-    tmp_path: Path, language: str
+    tmp_path: Path,
 ) -> None:
-    present = Present(
-        frozenset() if language == "generic" else frozenset({language}),
-        frozenset({".sql", ".prisma", ".js"}) if language == "generic" else frozenset(),
-    )
-    copy = tmp_path / "filtered.yaml"
-    text = filtered_rules(RULES.read_text(), present)
-    assert text != RULES.read_text()
-    copy.write_text(text)
-    reports.validate_scanner_log("semgrep", io.StringIO(load_log(copy, tmp_path)))
+    original = RULES.read_text()
+    copies: list[Path] = []
+    total_rules = 0
+    for language in (*LANGUAGE_FILES, "generic"):
+        present = Present(
+            frozenset() if language == "generic" else frozenset({language}),
+            frozenset({".sql", ".prisma", ".js"})
+            if language == "generic"
+            else frozenset(),
+        )
+        copy_dir = tmp_path / language
+        copy_dir.mkdir()
+        copy = copy_dir / "filtered.yaml"
+        text = filtered_rules(original, present)
+        assert text != original
+        total_rules += len(yaml.safe_load(text)["rules"])
+        copy.write_text(text)
+        copies.append(copy)
+    log = load_log(copies, tmp_path)
+    assert f"with {total_rules} Code rules" in log
+    reports.validate_scanner_log("semgrep", io.StringIO(log))
 
 
 @pytest.mark.scan
