@@ -54,6 +54,7 @@ class UiEvidence:
     drift: str | None = None
     look: str | None = None
     saved_sign_ins: tuple[str, ...] = ()
+    unread_plans: tuple[str, ...] = ()
 
 
 def saved_sign_ins(evidence: Path) -> tuple[str, ...]:
@@ -220,9 +221,11 @@ def ui_evidence(
     point = partial(branch_base, root, base_branch, head)
     new_findings = old_finder(root, evidence, point)
     groups: tuple[RouteGroup, ...] = ()
+    unread_plans: tuple[str, ...] = ()
     if not is_native(list(dict.fromkeys((*visible, *candidates))), root):
         from ui_drift import library_file, screens_problem
 
+        unread_plans = tuple(name for name, routes in plan_routes.items() if not routes)
         library = library_file(root, visible) if plan_routes else None
         groups = _route_groups(
             root,
@@ -235,7 +238,12 @@ def ui_evidence(
             new_findings,
         )
         if any(group.problem for group in groups):
-            return UiEvidence(head, groups, saved_sign_ins=saved_sign_ins(evidence))
+            return UiEvidence(
+                head,
+                groups,
+                saved_sign_ins=saved_sign_ins(evidence),
+                unread_plans=unread_plans,
+            )
         routes = sorted({route for group in plan_routes.values() for route in group})
         screens = [(list(group.clean), group.plans) for group in groups]
         if drift := screens_problem(
@@ -246,7 +254,7 @@ def ui_evidence(
             routes if plan_routes else None,
             allow_dirty=dirty_ui,
         ) or regress_problem(root, evidence, screens, active, point):
-            return UiEvidence(head, groups, drift=drift)
+            return UiEvidence(head, groups, drift=drift, unread_plans=unread_plans)
     scopes = [*plan_routes.values(), *(routes for _, routes in unchanged)]
     listed = [route for scope in scopes for route in scope] if all(scopes) else []
     look = _local_look_problem(
@@ -267,7 +275,7 @@ def ui_evidence(
             new_findings,
         ),
     )
-    return UiEvidence(head, groups, look=look)
+    return UiEvidence(head, groups, look=look, unread_plans=unread_plans)
 
 
 def needs_problem(root: Path, base: str | None, context: VisibleContext) -> str | None:

@@ -42,8 +42,7 @@ PAGE_WRITE = re.compile(
     r"innerHTML|textContent|createElement|\.style\b|className|classList"
 )
 SURFACE_LINE = re.compile(r"(?m)^Surface: *\w+ — (.*)")
-SURFACE_ITEM = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
-ROUTE_TOKEN = re.compile(r"/[^\s,]*")
+SURFACE_ITEM = re.compile(r"[,;]\s*(?:and\s+)?|\s+and\s+")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
@@ -676,12 +675,24 @@ def look_problem(
     )
 
 
+def _leading_route(item: str) -> str | None:
+    text = item.strip()
+    if not text:
+        return None
+    if text.startswith("`"):
+        head, sep, _ = text[1:].partition("`")
+        text = head.strip() if sep else text.lstrip("`").strip()
+    token = text.split(maxsplit=1)[0].rstrip(".,;:)") if text else ""
+    return token if token.startswith("/") else None
+
+
 def surface_routes(plan_text: str) -> list[str]:
     """The route at the start of each item of the plan's `Surface: Existing — /a, `/b` panel and /c, rendered by ...` line, or an empty list."""
     found = SURFACE_LINE.search(reference_section(plan_text))
-    tail = found[1].partition("rendered by")[0].replace("`", "") if found else ""
-    items = SURFACE_ITEM.split(tail)
-    return [route[0] for item in items if (route := ROUTE_TOKEN.match(item.strip()))]
+    tail = found[1].partition("rendered by")[0] if found else ""
+    return [
+        route for item in SURFACE_ITEM.split(tail) if (route := _leading_route(item))
+    ]
 
 
 def evidence_problem(
