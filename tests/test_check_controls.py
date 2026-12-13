@@ -83,6 +83,11 @@ def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
     assert "ran-pkg" in capsys.readouterr().out
 
     monkeypatch.setattr(update, "check_scaffold_update", _always_true)
+    assert runner.check(base=head, verify_plan=False, full=False) == 0
+    assert "ran-pkg" not in capsys.readouterr().out
+    assert runner.check(base=head, verify_plan=False, full=True) == 0
+    assert "ran-pkg" in capsys.readouterr().out
+
     monkeypatch.setattr(runner, "judged_update", _always_true)
     audited: list[str | None] = []
 
@@ -238,11 +243,6 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     assert "ran-install" in cli.stdout and "ran-codegen" in cli.stdout
     assert "ran-types" in cli.stdout and "ran-lint" not in cli.stdout
 
-    warm = process_group.select_gate(
-        [{"path": ".", "language": "python", "checks": shared_gates}], "types"
-    )
-    assert [c["name"] for c in warm[0]["checks"]] == ["install", "codegen", "types"]
-
     (tmp_path / "api").mkdir()
     (tmp_path / "package.json").write_text('{"name":"root"}\n')
     config: dict[str, object] = {
@@ -322,8 +322,8 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     assert runner.check(base="HEAD", gate="pkg/types", verify_plan=False) == 0
     out = capsys.readouterr().out
     assert "ran-root-install" in out and "ran-pkg-install" in out
-    assert "ran-pkg-types" in out and "ran-pkg-lint" not in out
-    assert "ran-root-codegen" not in out and "ran-root-types" not in out
+    assert "ran-root-codegen" in out and "ran-pkg-types" in out
+    assert "ran-pkg-lint" not in out and "ran-root-types" not in out
     assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
     assert not process_group.state_path(tmp_path, process_group.INSTALLED_FILE).exists()
 
@@ -336,6 +336,10 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     out = capsys.readouterr().out
     assert "ran-unrelated" in out and "ran-root-install" not in out
     assert "ran-root-codegen" not in out
+
+    assert runner.check(base="HEAD", gate="install", verify_plan=False) == 0
+    out = capsys.readouterr().out
+    assert "ran-root-install" in out and "ran-root-codegen" not in out
 
     with pytest.raises(ValueError, match=r"python:\./types.*javascript:\./types"):
         runner.check(base="HEAD", gate="./types", verify_plan=False)
@@ -400,12 +404,13 @@ def test_check_gate_preserves_base_for_secrets_history(
 def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nested Dart lockfiles stay selected for root Dart analysis, and a failed targeted codegen invalidates saved install state."""
+    """Nested Dart lockfiles stay for analysis (not format), workspace/shared selectors stay distinct, uv workspace shared gates keep root sync, and failed targeted codegen invalidates even stale-at-start install marks."""
     root_dart: Group = {
         "path": ".",
         "language": "dart",
         "checks": [
             cast(Gate, gate("pub", "pass", role="lockfiles")),
+            cast(Gate, gate("format", "pass", role="format")),
             cast(Gate, gate("types-lint", "pass", role="types")),
         ],
     }
@@ -417,19 +422,75 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
             cast(Gate, gate("tests", "pass", role="tests")),
         ],
     }
-    chosen = process_group.select_gate([root_dart, child_dart], "./types-lint")
-    assert [(g["path"], [c["name"] for c in g["checks"]]) for g in chosen] == [
-        (".", ["pub", "types-lint"]),
-        ("packages/core", ["pub"]),
+    assert [
+        (g["path"], [c["name"] for c in g["checks"]])
+        for g in process_group.select_gate([root_dart, child_dart], "./types-lint")
+    ] == [(".", ["pub", "types-lint"]), ("packages/core", ["pub"])]
+    assert [
+        (g["path"], [c["name"] for c in g["checks"]])
+        for g in process_group.select_gate([root_dart, child_dart], "./format")
+    ] == [(".", ["pub", "format"])]
+
+    ws_groups: list[Group] = [
+        {
+            "path": ".",
+            "depends_on": [],
+            "checks": [
+                {
+                    "name": "sync",
+                    "role": "lockfiles",
+                    "command": ["uv", "sync", "--all-packages"],
+                },
+                {"name": "vulnerabilities", "command": ["osv-scanner"]},
+            ],
+        },
+        {"path": "packages/docs", "language": "python", "checks": []},
+        {
+            "path": "packages/api",
+            "language": "python",
+            "checks": [
+                {"name": "api-sync", "role": "lockfiles", "command": ["uv", "sync"]}
+            ],
+        },
+        {
+            "path": ".",
+            "checks": [
+                {"name": "vulnerabilities", "command": ["osv-scanner"]},
+                {
+                    "name": "docs",
+                    "command": ["uv", "run", "--project", "./packages/docs", "mkdocs"],
+                },
+                {
+                    "name": "sphinx",
+                    "command": ["uv", "run", "sphinx-build", "packages/docs", "out"],
+                },
+            ],
+        },
     ]
+    with pytest.raises(
+        ValueError, match=r"workspace:\./vulnerabilities.*shared:\./vulnerabilities"
+    ):
+        process_group.select_gate(ws_groups, "./vulnerabilities")
+    assert [
+        (g["path"], [c["name"] for c in g["checks"]])
+        for g in process_group.select_gate(ws_groups, "docs")
+    ] == [(".", ["sync"]), (".", ["docs"])]
+    assert [
+        (g["path"], [c["name"] for c in g["checks"]])
+        for g in process_group.select_gate(ws_groups, "sphinx")
+    ] == [(".", ["sync"]), ("packages/api", ["api-sync"]), (".", ["sphinx"])]
 
     configure(
         tmp_path,
         [
-            gate("install", "print('install')", role="lockfiles"),
+            gate(
+                "install",
+                "import pathlib; pathlib.Path('.venv').mkdir(exist_ok=True)",
+                role="lockfiles",
+            ),
             gate(
                 "codegen",
-                "import os, sys; sys.exit(os.path.exists('bad'))",
+                "import os, pathlib, sys; pathlib.Path('gen.out').write_text('x'); sys.exit(os.path.exists('bad'))",
                 role="generated",
             ),
             gate("lint", "print('lint')", role="lint"),
@@ -438,8 +499,12 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
     assert runner.check(quick=True) == 0
     installed_file = process_group.state_path(tmp_path, process_group.INSTALLED_FILE)
     assert json.loads(installed_file.read_text())
-    (tmp_path / "bad").touch()
+    (tmp_path / "gen.out").unlink()
     monkeypatch.setattr(gate_config, "validate_required_checks", _no_requirements)
+    assert runner.check(base="HEAD", gate="lint", verify_plan=False) == 0
+    assert (tmp_path / "gen.out").exists()
+    (tmp_path / ".venv").rmdir()
+    (tmp_path / "bad").touch()
     assert runner.check(base="HEAD", gate="codegen", verify_plan=False) == 1
     assert json.loads(installed_file.read_text()) == {}
 
