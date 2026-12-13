@@ -91,7 +91,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          tools="uv@0.13.13 python@3.12"
+          tools="uv@0.13.14 python@3.12"
           if [ "$TARGET" = scaffold-flutter ]; then tools="$tools flutter@latest"; fi
           {
             echo "MISE_DATA_DIR=${MISE_DATA_DIR:-$RUNNER_TEMP/hard-eng-tools/mise/data}"
