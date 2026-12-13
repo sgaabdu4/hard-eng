@@ -899,7 +899,7 @@ def install(root: Path, previous: Path | None = None) -> None:
     )
     print(
         "Codex: if hooks are disabled for this launch, start with `codex --enable hooks`; trust the project to load .codex configuration, then review new or changed hooks with /hooks. Hook-trust bypass alone does not trust the project.\n"
-        "MCP entries still need host loading and authentication. In T3 Code, check `t3_mcp_servers_read` and register missing project servers with `t3_mcp_server_update` (`projectId`) so one OAuth sign-in covers all providers. In Codex, inspect `codex mcp list`; use `codex mcp login <name>` for an unauthenticated OAuth server, then verify a real call in the task."
+        "MCP entries still need host loading and authentication. In T3 Code, check `t3_mcp_servers_read` and register missing project servers with `t3_mcp_server_update` (`projectId`) using secret placeholders only (never plaintext secrets) so one OAuth sign-in covers all providers. In Codex, inspect `codex mcp list`; use `codex mcp login <name>` for an unauthenticated OAuth server, then verify a real call in the task."
     )
     print(
         "Then run: python3 .hooks/hard-eng.py check. Existing code fails? Before the install "
