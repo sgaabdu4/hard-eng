@@ -1,5 +1,6 @@
 """A measure finding names each element it compares, the values and the limit, so no one reads the Hard Eng source to learn why a rule fired."""
 
+import json
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -304,20 +305,13 @@ def test_clean_aligned_and_spaced_pages_compute_no_selector(
         )
 
     css = TABLE_CSS + LIST_CSS + LEAD_CSS + CARD_CSS
-    reads_small, rec_small = name_reads_record(
+    reads_small, _ = name_reads_record(
         tmp_path, site, browser, monkeypatch, page(2), css, name="small"
     )
-    reads_large, rec_large = name_reads_record(
+    reads_large, _ = name_reads_record(
         tmp_path, site, browser, monkeypatch, page(12), css, name="large"
     )
-    parts_small = cast(
-        list[object], cast(dict[str, object], rec_small["measured"])["parts"]
-    )
-    parts_large = cast(
-        list[object], cast(dict[str, object], rec_large["measured"])["parts"]
-    )
-    assert reads_small == len(parts_small)
-    assert reads_large == len(parts_large) == reads_small
+    assert reads_small == 0 and reads_large == 0
 
 
 SPACING_CASES = {
@@ -389,8 +383,10 @@ def test_drift_problem_names_both_elements_selectors_values_and_limit(
     [problem] = ui_drift.drift_problem([first, second])
     assert "\n" not in problem
     assert (
-        'one-1280.png and two-1280.png draw the same part (Orders 0 `li[name="order-row"]` '
-        'and People 0 `li[name="team-row"]`) with padding 12 against 18 (limit 1 px) at 1280 px;'
+        "one-1280.png and two-1280.png draw the same part "
+        "(Orders 0 `html > body:nth-child(2) > main:nth-child(1) > ul:nth-child(1) > li:nth-child(1)` "
+        "and People 0 `html > body:nth-child(2) > main:nth-child(1) > ul:nth-child(1) > li:nth-child(1)`) "
+        "with padding 12 against 18 (limit 1 px) at 1280 px;"
     ) in problem
     key = ["main", "div", "section", 0, 1, 0, "SPAN", True, 16]
     mixed = [
@@ -448,9 +444,10 @@ def test_drift_problem_names_both_elements_selectors_values_and_limit(
         },
     ]
     [mixed_line] = ui_drift.drift_problem(mixed)
-    assert "padding 8 against 16 (Orders `div` and People `div`)" in mixed_line
-    assert "gap 4 against 12 (Summary `div` and Totals `div`)" in mixed_line
-    assert "(limit 1 px)" in mixed_line
+    assert (
+        "(Orders `div` and People `div`) with padding 8 against 16 and "
+        "(Summary `div` and Totals `div`) with gap 4 against 12 (limit 1 px)"
+    ) in mixed_line
 
 
 def test_paired_findings_preserve_dedup_precision_and_disambiguate_identical_siblings(
@@ -485,8 +482,8 @@ def test_paired_findings_preserve_dedup_precision_and_disambiguate_identical_sib
     lo, hi = cast(list[float], gap_hit["values"])
     assert round(hi - lo, 6) > cast(float, gap_hit["limit"])
     same_text = (
-        '<section><div class=p>Closed</div><div class="p wide">Open</div>'
-        "<div class=p>Open</div></section>"
+        "<section><div class=p>Closed</div><div class=p>Open</div></section>"
+        '<section><div class=p>Closed</div><div class="p wide">Open</div></section>'
     )
     same_css = (
         ".p{padding:12px;border:1px solid #ccc;margin-bottom:8px}.wide{padding:16px}"
@@ -496,7 +493,9 @@ def test_paired_findings_preserve_dedup_precision_and_disambiguate_identical_sib
         "part-drift",
     )
     sels = cast(list[str], drift_hit["selectors"])
-    assert len(sels) == 2 and ":nth-child(" in sels[1] and sels[0] != sels[1]
+    assert (
+        len(sels) == 2 and all(":nth-child(" in s for s in sels) and sels[0] != sels[1]
+    )
     mixed_align = (
         "<table><tr><th>Name</th><th>Total</th></tr>"
         "<tr><td>Ann</td><td>Total</td></tr></table>"
@@ -543,6 +542,12 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
         + '<div style="width:80px;height:20px;background:#eee"></div>'
         + '<div style="width:80px;height:20px;background:#eee"></div>'
         + "</div>"
+        + '<div style="height:24px">Solo banner</div>'
+        + '<div style="height:0">Solo banner</div>'
+        + '<input type="checkbox" name="members[alice@example.com]" '
+        + 'style="clip-path:inset(50%);width:10px;height:10px">'
+        + '<div><span style="display:inline-flex;padding:4px;background:#eee">Badge A</span>'
+        + '<span style="display:inline-flex;padding:4px;background:#eee">Badge B</span></div>'
         + '<div style="display:none"><p>Hidden child</p></div>'
         + '<div style="visibility:hidden">Invisible</div>'
         + '<div style="opacity:0">Transparent</div>'
@@ -571,6 +576,15 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
     assert ("Pushed one", "uneven-gap: auto margin") in by_why
     assert ("Pushed two", "uneven-gap: auto margin") in by_why
     assert ("div", "part-drift: empty repeated part") in by_why
+    assert ("Badge A", "part-drift: inline element") in by_why
+    solo = [item for item in skipped if item["at"] == "Solo banner"]
+    assert len(solo) == 1 and ":nth-child(" in solo[0]["selector"]
+    assert "alice@example.com" not in json.dumps(record)
+    assert any(
+        item["why"] == "clipped out" and ":nth-child(" in item["selector"]
+        for item in skipped
+        if item["at"] == "input"
+    )
     ats = {item["at"] for item in skipped}
     assert ats.isdisjoint(
         {"Hidden child", "Invisible", "Transparent", "Inert wrapper", "Inert block"}
@@ -595,7 +609,11 @@ def test_drift_problem_disambiguates_same_label_flex_and_grid_rows(
         return measure_html(tmp_path, site, browser, body, css, name=name)
 
     [problem] = ui_drift.drift_problem([page("one", 8, 4), page("two", 16, 12)])
-    assert "padding 8 against 16 (Open `" in problem
-    assert "gap 4 against 12 (Open `" in problem
-    assert ":nth-child(" in problem
-    assert "draw the same part with " in problem
+    assert (
+        "(Open `html > body:nth-child(2) > main:nth-child(1) > section:nth-child(1) > div:nth-child(1)` and "
+        "Open `html > body:nth-child(2) > main:nth-child(1) > section:nth-child(1) > div:nth-child(1)`) "
+        "with padding 8 against 16 and "
+        "(Open `html > body:nth-child(2) > main:nth-child(1) > section:nth-child(2) > div:nth-child(1)` and "
+        "Open `html > body:nth-child(2) > main:nth-child(1) > section:nth-child(2) > div:nth-child(1)`) "
+        "with gap 4 against 12 (limit 1 px)"
+    ) in problem
