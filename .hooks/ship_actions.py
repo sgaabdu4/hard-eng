@@ -102,15 +102,8 @@ def remote_base(root: Path, branch: str | None) -> str | None:
         raise ValueError("Cannot resolve the current remote base")
     revision = advertised[0]
     if not known(root, revision):
-        git(
-            root,
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "origin",
-            revision,
-            timeout=FETCH_TIMEOUT,
-        )
+        fetch = ("fetch", "--no-tags", "--no-write-fetch-head", "origin", revision)
+        git(root, *fetch, timeout=FETCH_TIMEOUT)
     return revision
 
 
@@ -174,34 +167,28 @@ def within_root(source: Path, root_resolved: Path) -> bool:
 
 
 def _local_files(root: Path) -> tuple[list[tuple[str, bool]], bool]:
-    ignored = git(
-        root,
-        "ls-files",
-        "-z",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-        "--directory",
-    )
+    flags = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    ignored = git(root, *flags, "--directory")
     hooks_dir = git(
         root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"
     ).strip()
     has_hook = os.access(f"{hooks_dir}/post-checkout", os.X_OK)
     if not ignored:
         return [], has_hook
-    hooks, root_str = os.path.realpath(hooks_dir), str(root)
-    found: list[tuple[str, bool]] = []
+    hooks, root_str, found = (
+        os.path.realpath(hooks_dir),
+        str(root),
+        list[tuple[str, bool]](),
+    )
     for name in filter(None, ignored.split("\0")):
         source, base = f"{root_str}/{name}", name.rsplit("/", 1)[-1]
+        is_dart = name.endswith(".dart")
         if name in LOCAL_FILES or (
-            base.startswith(".env")
-            and not name.endswith(".dart")
-            and os.path.isfile(source)
+            base.startswith(".env") and not is_dart and os.path.isfile(source)
         ):
             found.append((name, False))
         elif (
-            (name.endswith(".dart") or base in NATIVE_CONFIG_FILES)
-            and os.path.isfile(source)
+            (is_dart or base in NATIVE_CONFIG_FILES) and os.path.isfile(source)
         ) or os.path.realpath(source) == hooks:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
             found.append((name, True))
@@ -344,6 +331,19 @@ def _main_roots(root: Path, cache: list[set[Path]]) -> set[Path]:
     return cache[0]
 
 
+def _dart_symlinks(checkout: Path) -> set[str]:
+    found, prefix, stack = set[str](), f"{checkout}{os.sep}", [str(checkout)]
+    while stack:
+        with os.scandir(stack.pop()) as entries:
+            for entry in entries:
+                if entry.name != ".git":
+                    if entry.is_symlink() and entry.name.endswith(".dart"):
+                        found.add(entry.path.removeprefix(prefix).replace("\\", "/"))
+                    elif entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+    return found
+
+
 def _strip_legacy_dart_links(
     root: Path,
     checkout: Path,
@@ -353,17 +353,15 @@ def _strip_legacy_dart_links(
 ) -> dict[str, Path]:
     linked = has_hook and os.path.isfile(f"{root}/.git")
     dart = {n for n, c in wanted if c and n.endswith(".dart")}
-    links = {n for n in dart if (checkout / n).is_symlink()}
-    if linked:
-        args = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--")
-        snap = git(checkout, *args, "*.dart")
-        links |= {n for n in snap.split("\0") if n and (checkout / n).is_symlink()}
+    links = {n for n in dart if (checkout / n).is_symlink()} | (
+        _dart_symlinks(checkout) if linked else set()
+    )
     pre = [
         n
         for n in dart
         if linked and (checkout / n).is_file() and not (checkout / n).is_symlink()
     ]
-    if not links and not pre:
+    if not (links or pre):
         return {}
     main = _main_roots(root, cache)
     roots = {root, root.resolve()} | main
@@ -412,7 +410,8 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
     dart = {
         n
         for n, _ in wanted
-        if n.endswith(".dart") and not n.rsplit("/", 1)[-1].startswith(".env")
+        if n.endswith(".dart")
+        and (n in extra or not n.rsplit("/", 1)[-1].startswith(".env"))
     }
     mains: dict[Path, LocalizationOutput] = {}
     missing = {

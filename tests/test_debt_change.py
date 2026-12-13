@@ -15,7 +15,7 @@ import env_config
 import pytest
 import update
 import update_pr
-from conftest import add_origin, commit, git
+from conftest import add_origin, commit, default_policy, git
 from gate_config import Gate, Group
 from release_history import StaleRelease
 from test_debt_schedule import (
@@ -388,12 +388,7 @@ def _setup_deploy_predebt(project: Path) -> None:
         json.dumps(
             {
                 "version": 1,
-                "shipping": {
-                    "base": "main",
-                    "checks": ["hard-eng"],
-                    "ui_paths": [],
-                    "delivery": [],
-                },
+                "shipping": default_policy(),
                 "shared": [LINT["checks"][0]],
                 "packages": [],
             }

@@ -869,14 +869,25 @@ def checked_rules(
     if quick:
         require_shrink(root, base, full=False)
         return validate_rules(root, base, screens, full=False, stage=stage), []
-    refused = shrink_problems(root, base, True)
-    if WAITING_ASK in refused:
-        raise ValueError("\n".join(refused))
+    current = load_record(root)
+    if current is not None and current.pending:
+        refused = shrink_problems(root, base, True)
+        if WAITING_ASK in refused:
+            raise ValueError("\n".join(refused))
+        try:
+            changed = validate_rules(root, base, screens, full=True, stage=stage)
+        except RuleFindings as found:
+            return found.changed, [*refused, str(found)]
+        return changed, refused
+    rule_errors: list[str] = []
     try:
         changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
-        return found.changed, [*refused, str(found)]
-    return changed, refused
+        changed, rule_errors = found.changed, [str(found)]
+    refused = shrink_problems(root, base, True)
+    if WAITING_ASK in refused:
+        raise ValueError("\n".join(refused))
+    return changed, [*refused, *rule_errors]
 
 
 def refused_at_end(refused: list[str]) -> bool:
