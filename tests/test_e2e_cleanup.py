@@ -83,32 +83,8 @@ def test_hosted_e2e_job_without_leftovers_config_or_step_fails(
 def test_hosted_e2e_job_with_leftovers_and_cleanup_step_and_local_e2e_pass(
     tmp_path: Path,
 ) -> None:
-    root = tmp_path / "hosted-ok"
-    init(root)
-    (root / "README.md").write_text("app\n")
-    (root / "hard-eng.gates.json").write_text(
-        json.dumps(
-            {
-                "packages": [],
-                "shared": [],
-                "e2e": {"leftovers": ["python3", "scripts/leftovers.py"]},
-            }
-        )
-    )
-    wf = root / ".github/workflows/e2e.yml"
-    wf.parent.mkdir(parents=True)
-    wf.write_text(
-        "name: Staging E2E\n"
-        "on: [workflow_dispatch]\n"
-        "jobs:\n"
-        "  staging-e2e:\n"
-        "    runs-on: ubuntu-latest\n"
-        "    env:\n"
-        "      E2E_BASE_URL: https://staging.example.test\n"
-        "    steps:\n"
-        "      - run: npx playwright test\n"
-        "      - if: always()\n"
-        "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+    root = _repo_with_files(
+        tmp_path / "hosted-ok", {".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW}
     )
     validate_whole_project(root)
 
