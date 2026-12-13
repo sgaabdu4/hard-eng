@@ -4,17 +4,23 @@ Status: Draft
 
 ## Outcome + scope
 
-Three page faults that code can see passed every screen check. A form field with text under 16 px makes iOS Safari zoom the page on focus (#1017). A fold-away section whose header opens only from its small chevron makes users hunt for a small target (#994). A scroll area inside another scroll area on the same axis, or a scroll range that the window or a clipping box cuts with no way to scroll it in, hides content that no capture shows (#1088, comment of 11 Dec 2026). Now `browser measure` and `browser capture` report each as a finding, with no model call. Non-goals: the "full data state" capture of #1088 and the Ready-stage base measure of #925, which has its own plan.
+Three page faults that code can see passed every screen check. A form field with text under 16 px makes iOS Safari zoom the page on focus (#1017). A fold-away section whose header opens only from its small chevron makes users hunt for a small target (#994). A scroll area inside another scroll area on the same axis, or a scroll range that the window or a clipping box cuts with no way to scroll it in, hides content that no capture shows (#1088, comment of 11 Dec 2026). Now `browser measure` and `browser capture` report each as a finding, with no model call. The batch also closes four UI items of #1135: a folder in plan prose owned every file under it (item 4), measure and look disagreed on an empty panel (item 11), a utility class that replaced an inline style could lose to an unlayered rule (item 12), and builders relabelled extra PR pictures to pass look (item 13). Non-goals: the "full data state" capture of #1088 and the Ready-stage base measure of #925, which has its own plan.
 Journeys: N/A — no product user journey; these are agent tool commands and page measures.
 
 ## Sources + coverage
 
-Sources: hard-eng issues #1017, #994 and #1088 with its two comments, read in full (saved in the scratch folder); the coordinator's batch message of 12 Dec 2026 and its follow-ups, read in full; the coordinator's shared builder rules of 12 Dec 2026, read in full
+Sources: hard-eng issues #1017, #994 and #1088 with its two comments, read in full (saved in the scratch folder); the coordinator's batch message of 12 Dec 2026 and its follow-ups, read in full; the coordinator's shared builder rules of 12 Dec 2026, read in full; hard-eng issue #1135 items 4, 11, 12 and 13 and the coordinator's #1135 triage notes, read in full
 Deliverables: None
 
 - #1017 Suggestion, a `field-text` finding for `input`, `select` and `textarea` with a computed font size under 16 px at a phone width: In scope — A text field, a select and a text area under 16 px at 390 px fail; a 16 px field, a checkbox and any field at 768 px pass
-- #994 Suggestion, for each control with `aria-expanded` whose header row holds visible text outside the control, tap the centre of that text and read `aria-expanded`; no change is a finding: In scope — A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, and a title inside a link pass
-- #994 Suggestion, tap only in a fresh page copy or undo the change, so the capture does not move: In scope — Logic: the tap runs after the picture and undoes each change it makes, and runs only when the measure reports a candidate header
+- #994 Suggestion, for each control with `aria-expanded` whose header row holds visible text outside the control, tap the centre of that text and read `aria-expanded`; no change is a finding: In scope — A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, a title inside a link and a tree row pass
+- #994 Suggestion, tap only in a fresh page copy or undo the change, so the capture does not move: In scope — A title that changes the address finds nothing, and each record keeps the captured route
+- #994 Suggestion, the tap must not slow a capture: In scope — Logic: the tap runs after the picture and the route read, undoes each change it makes, stops when the page changes in another way, probes at most 12 toggles, and runs only when the page holds an `aria-expanded` control
+- #1135 item 4, a folder path in plan prose owns every file under it: In scope — A folder named in plan prose owns no screen file, and the refusal names the plan line that owns the files
+- #1135 item 11, give look the measure rule for empty states and add one empty-panel fixture that both must pass: In scope — An empty panel that passes measure is the empty-state pattern that look is told to pass, with the measure's word limit
+- #1135 item 12, a static check that each moved class still wins on its element by strength and load order: In scope — An added spacing utility that an unlayered one-class rule on the same element overrides is refused; a rule inside `@layer` and a rule for another property pass
+- #1135 item 12, or captures of every route that renders a changed file: Out — the static check above covers the fault with no capture; the coordinator asked for one fixture and one check
+- #1135 item 13, a named label for extra evidence that the look-record check does not require: In scope — An `Evidence:` picture counts in no pair, and the unpaired refusal and he-ship checks name that label
 - #994 Suggestion, test both forms at every captured width: In scope — Logic: the browser tests run each form at 390, 768 and 1280 px
 - #1088 title case, a scroll box that shows less than one row: Done — develop already holds the `short-scroll-box` rule (72d921d1c, 4c250f620) and `tests/test_ui_scroll_box.py`
 - #1088 comment of 9 Dec 2026, rows that open a detail pane with no cue: Done — develop already holds the `row-cue` rule (97205d822) and `tests/test_ui_row_cue.py`
@@ -27,8 +33,8 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/ui_faults.py`: the page fault rules in the shared element pass; the field-text rule joins them. `.hooks/ui_rows.py`: the scroll-box rule; the two scroll-range rules join it. `.hooks/ui_fold.py` (new): the fold-away candidate list and the tap probe. `.hooks/browser.py`: `shoot_page` runs the probe after the picture, before the record is written. `.hooks/capture_fresh.py`: `TAKING_FILES` names the new module.
-Same cause: N/A — new rules; no existing rule judges field text size, a header that does not toggle, or a scroll range that cannot come into view.
+Owners: `.hooks/ui_faults.py`: the page fault rules in the shared element pass; the field-text rule joins them. `.hooks/ui_rows.py`: the scroll-box rule; the two scroll-range rules join it. `.hooks/ui_fold.py` (new): the fold-away candidate list and the tap probe. `.hooks/browser.py`: `shoot_page` runs the probe after the picture, before the record is written. `.hooks/capture_fresh.py`: `TAKING_FILES` names the new module. `.hooks/ui_plan_owner.py`: which plan lines own screen files. `.hooks/look.py`: the look prompt, which now states the empty-state pattern with the measure's `secondary_words` limit. `.hooks/ui_css_imports.py`: the CSS build order of an app; the lost-utility check joins it, and `ui_audit_rules.audit_findings` calls it. `.hooks/ship_evidence.py` and `.agents/skills/he-ship/references/checks.md`: the PR picture labels.
+Same cause: #1135 item 4 — every scope line of a plan, prose included, owned the files its path tokens named, so a folder in prose owned every file under it; only `Owners:`, `Surface:`, `Controls:` and checkbox rows own files now, fixed in `.hooks/ui_plan_owner.py`. The other rules are new; no existing rule judges field text size, a header that does not toggle, a scroll range that cannot come into view, or a utility that an unlayered rule overrides.
 Single source: rule owners reach `FINDING_RULES`; the field selector is `FIELDS` in `ui_faults.py`; scroll areas are found once in the `ui_rows.py` walk.
 
 ## Decisions + authorization
@@ -41,10 +47,16 @@ Decision: the phone width for #1017 is a window under 768 px, so the 390 px capt
 ## Acceptance + steps
 
 - [ ] A text field, a select and a text area under 16 px at 390 px fail; a 16 px field, a checkbox and any field at 768 px pass → `tests/test_ui_measure_gaps.py`
-- [ ] A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, and a title inside a link pass → `tests/test_ui_measure_gaps.py`
+- [ ] A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, a title inside a link and a tree row pass → `tests/test_ui_measure_gaps.py`
+- [ ] A title that changes the address finds nothing, and each record keeps the captured route → `tests/test_ui_measure_gaps.py`
+- [ ] A folder named in plan prose owns no screen file, and the refusal names the plan line that owns the files → `tests/test_ui_plan_ownership.py`
+- [ ] An empty panel that passes measure is the empty-state pattern that look is told to pass, with the measure's word limit → `tests/test_ui_measure_gaps.py`
+- [ ] An added spacing utility that an unlayered one-class rule on the same element overrides is refused; a rule inside `@layer` and a rule for another property pass → `tests/test_ui_lost_utility.py`
+- [ ] An `Evidence:` picture counts in no pair, and the unpaired refusal and he-ship checks name that label → `tests/test_shipping_ui_evidence.py`
+- [x] Regression: A folder named in plan prose owns no screen file, and the refusal names the plan line that owns the files → `tests/test_ui_plan_ownership.py::test_a_folder_in_plan_prose_owns_no_screen_file` (fails before the fix in `.hooks/ui_plan_owner.py`)
 - [ ] A vertical scroll area inside a vertical scroll area fails, naming both boxes and the viewport; a horizontal one inside a vertical one passes → `tests/test_ui_measure_gaps.py`
 - [ ] A scroll area whose lower part the window cuts with no scrolling parent fails, naming the box, the hidden height and the viewport; a list whose last item comes into view passes → `tests/test_ui_measure_gaps.py`
-- [ ] Logic: the tap runs after the picture and undoes each change it makes, and runs only when the measure reports a candidate header → N/A — code reading and the browser tests
+- [ ] Logic: the tap runs after the picture and the route read, undoes each change it makes, stops when the page changes in another way, probes at most 12 toggles, and runs only when the page holds an `aria-expanded` control → N/A — code reading and the browser tests
 - [ ] Logic: the browser tests run each form at 390, 768 and 1280 px → N/A — the test file above
 - [ ] Logic: the scroll rules read geometry only and never scroll → N/A — code reading
 - [ ] Limits: the field and scroll rules live outside `ui_measure.py`, and the tap probe in its own module → N/A — line counts under Verification
