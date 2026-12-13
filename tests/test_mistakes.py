@@ -78,7 +78,7 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
         root,
         f"Failed gates: lint, types\n{CHECKED_ID}: low coverage\n"
         "F401 [*] `os` imported but unused\n --> a.py:1:8\nFound 1 error.\n"
-        "First lines of the other failing gates:\n"
+        "First lines of the other failing gates; run the check again for all:\n"
         "a.py:1: error: bad return value\nb.py:2: error: undefined name foo\n",
     )
     (root / "app.py").write_text("x = 2\n")
@@ -86,7 +86,7 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
         root,
         "Failed gates: lint, format\n"
         "F841 [*] Local variable `x` is assigned to but never used\n --> b.py:4:5\nFound 1 error.\n"
-        "First lines of the other failing gates:\n"
+        "First lines of the other failing gates; run the check again for all:\n"
         "c.py:2: error: wrong argument type\nd.py:5: error: undefined name foo\n",
     )
     (root / "app.py").write_text("x = 3\n")
