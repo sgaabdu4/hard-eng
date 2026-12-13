@@ -665,6 +665,7 @@ def _checks(
         suite for run in runs if isinstance(suite := run.get("check_suite_id"), int)
     }
     waiting: PendingCheck | None = None
+    failed: FailedCheck | None = None
     for name, candidates in by_name.items():
         run: dict[str, JsonValue] = (
             newest_run(_from_push(candidates, suites)) if candidates else {}
@@ -687,7 +688,12 @@ def _checks(
                 root, repository, run, policy["ci_seconds"], explain
             )
             continue
-        _finished_check(run, name, policy["ci_seconds"])
+        try:
+            _finished_check(run, name, policy["ci_seconds"])
+        except FailedCheck as error:
+            failed = failed or error
+    if failed:
+        raise failed
     if waiting:
         raise waiting
 
