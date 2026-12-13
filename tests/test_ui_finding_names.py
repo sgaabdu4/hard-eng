@@ -5,6 +5,7 @@ from types import ModuleType
 from typing import cast
 
 import pytest
+import ui_drift
 from measure_pages import (
     REPRO_SCALE,
     found,
@@ -334,3 +335,69 @@ def test_paired_spacing_findings_name_both_elements_selectors_values_and_limit(
         assert (item["at"], item["selector"]) == ("Three", 'li[name="item-3"]')
         assert (item["with"], item["with_selector"]) == ("One", 'li[name="item-1"]')
         assert item["values"] == [12, 12, 18] and item["pair"] == [12, 18]
+
+
+def test_drift_problem_names_both_elements_selectors_values_and_limit(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = (
+        ".row{display:flex;align-items:center;gap:8px;border-bottom:1px solid #ddd;padding:%dpx}"
+        "ul{list-style:none;margin:0;padding:0}"
+    )
+
+    def page(name: str, attr: str, label: str, pad: int) -> dict[str, object]:
+        rows = "".join(
+            f'<li name="{attr}" class=row><span>{label} {n}</span><span>Open</span></li>'
+            for n in range(3)
+        )
+        return measure_html(
+            tmp_path, site, browser, f"<ul>{rows}</ul>", css % pad, name=name
+        )
+
+    first = page("one", "order-row", "Orders", 12)
+    second = page("two", "team-row", "People", 18)
+    [problem] = ui_drift.drift_problem([first, second])
+    assert "\n" not in problem
+    assert (
+        'one-1280.png and two-1280.png draw the same part (Orders 0 `li[name="order-row"]` '
+        'and People 0 `li[name="team-row"]`) with padding 12 against 18 (limit 1 px) at 1280 px;'
+    ) in problem
+    legacy = [
+        {
+            "image": "a-1280.png",
+            "width": 1280,
+            "measured": {
+                "parts": [
+                    {
+                        "key": ["main", "li", "ul", 0, 1, 0, "SPAN", True, 16],
+                        "at": "Alpha",
+                        "padding": [8, 8, 8, 8],
+                        "gap": 8,
+                        "radius": 0,
+                        "offset": 0,
+                    }
+                ]
+            },
+        },
+        {
+            "image": "b-1280.png",
+            "width": 1280,
+            "measured": {
+                "parts": [
+                    {
+                        "key": ["main", "li", "ul", 0, 1, 0, "SPAN", True, 16],
+                        "at": "Beta",
+                        "padding": [16, 16, 16, 16],
+                        "gap": 8,
+                        "radius": 0,
+                        "offset": 0,
+                    }
+                ]
+            },
+        },
+    ]
+    [legacy_problem] = ui_drift.drift_problem(legacy)
+    assert (
+        "(Alpha `li` and Beta `li`) with padding 8 against 16 (limit 1 px)"
+        in legacy_problem
+    )
