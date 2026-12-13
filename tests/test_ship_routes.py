@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import challenge
+import gitlab_ship
 import push_text
 import pytest
 import ship_actions
@@ -208,10 +209,20 @@ def test_a_version_only_hotfix_is_judged_against_its_target(
     shipment = _ship(
         monkeypatch, fixture, _route_pull(fixture, "hotfix/bump", "main", 1)
     )
-    assert (shipment.plan, shipment.method) == (None, "merge")
+    assert (shipment.plan, shipment.method, shipment.hotfix_target) == (
+        None,
+        "merge",
+        "main",
+    )
     ship_actions.pass_review(shipment)
     record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
     assert record["result"] == "passed"
+    pull = shipping._pull(fixture.root, *shipping._pr_url(_PR_URL))
+    policy = shipping.load_policy(fixture.root, required=True)
+    assert policy is not None
+    assert gitlab_ship._resolve_gitlab_scope(
+        fixture.root, None, pull, policy, True
+    ) == (None, "Merge")
 
 
 def test_a_hotfix_over_the_commit_limit_is_refused(

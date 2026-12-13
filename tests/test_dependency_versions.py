@@ -218,6 +218,24 @@ def test_a_version_only_bump_needs_no_plan_at_push(
     assert push_check(runner, root, monkeypatch, base=base.strip()) == 0
 
 
+def pass_review(root: Path, head: str) -> None:
+    ship_actions.pass_review(
+        Shipment(
+            root=root,
+            plan=None,
+            pr_url="https://github.com/fixture/project/pull/1",
+            repository="fixture/project",
+            remote="origin",
+            remote_url="",
+            branch="feature",
+            head_sha=head,
+            base="main",
+            merged_sha=None,
+            delivery_target="Merge",
+        )
+    )
+
+
 @pytest.mark.parametrize(
     ("edits", "takes"),
     [
@@ -239,21 +257,7 @@ def test_ship_takes_a_version_only_bump_with_no_plan_or_review(
             ship_scope.delivery_scope(root, None, [], True)
         return
     assert ship_scope.delivery_scope(root, None, [], True) == (None, "Merge")
-    ship_actions.pass_review(
-        Shipment(
-            root=root,
-            plan=None,
-            pr_url="https://github.com/fixture/project/pull/1",
-            repository="fixture/project",
-            remote="origin",
-            remote_url="",
-            branch="feature",
-            head_sha=head,
-            base="main",
-            merged_sha=None,
-            delivery_target="Merge",
-        )
-    )
+    pass_review(root, head)
     record = json.loads((root / ".git/hard-eng/ship/1.json").read_text())
     assert (record["head"], record["result"]) == (head, "passed")
     assert ship_status.reviewed(root, head)
@@ -303,11 +307,14 @@ def npm_entry(
     digest: str = "AAAA",
     name: str = "left-pad",
     tarball: str | None = None,
+    scheme: str = "https",
+    path: str | None = None,
 ) -> str:
+    url = f"{scheme}://{host}/{path or name}/-/{name}-{tarball or version}.tgz"
     return (
         f'    "node_modules/{name}": {{\n'
         f'      "version": "{version}",\n'
-        f'      "resolved": "https://{host}/{name}/-/{name}-{tarball or version}.tgz",\n'
+        f'      "resolved": "{url}",\n'
         f'      "integrity": "sha512-{digest}=="\n'
         "    }"
     )
@@ -335,44 +342,101 @@ def bun_lock(version: str, registry: str = "", digest: str = "AAAA") -> str:
     )
 
 
-def cargo_lock(version: str, checksum: str, other: str = "c") -> str:
+# Cargo.lock and go.sum are not protected: only a change past the small limit reaches the waiver.
+MOVED = range(11)
+CRATES = "registry+https://github.com/rust-lang/crates.io-index"
+FILES = "files.pythonhosted.org"
+
+
+def cargo_lock(
+    version: str, checksum: str, other: str = "c", source: str = CRATES
+) -> str:
+    moved = [
+        cargo_package(f"crate-{index}", version, checksum, source) for index in MOVED
+    ]
     return "version = 4\n\n" + "\n".join(
-        (
-            cargo_package("anyhow", version, checksum),
-            cargo_package("log", "0.4.22", other),
-        )
+        (*moved, cargo_package("log", "0.4.22", other, CRATES))
     )
 
 
-def cargo_package(name: str, version: str, checksum: str) -> str:
+def cargo_package(name: str, version: str, checksum: str, source: str) -> str:
     return (
         f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
-        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
-        f'checksum = "{checksum * 64}"\n'
+        f'source = "{source}"\nchecksum = "{checksum * 64}"\n'
     )
 
 
-def uv_lock(version: str, index: str = "pypi.org", digest: str = "a") -> str:
-    """A real uv entry: the file URL folders, size and upload time move with each release."""
+def uv_lock(
+    version: str,
+    index: str = "pypi.org",
+    digest: str = "a",
+    floor: str = ">=0",
+    hosts: tuple[str, str] = (FILES, FILES),
+) -> str:
+    """A real uv entry: the file URL folders, size and upload time move with each release; the floor may be a bare number."""
     folder, size, day = ("3d/fe", 19093, 22) if digest == "a" else ("31/dd", 19114, 23)
-    file = f"https://files.pythonhosted.org/packages/{folder}/{digest * 60}/httpx-{version}"
+    sdist, wheel = (
+        f"https://{host}/packages/{folder}/{digest * 60}/httpx-{version}"
+        for host in hosts
+    )
     stamp = f'size = {size}, upload-time = "2026-11-{day}T08:57:28.481Z"'
     return (
-        'version = 1\n\n[[package]]\nname = "httpx"\n'
+        "version = 1\n\n[package.metadata]\n"
+        f'requires-dist = [{{ name = "httpx", specifier = "{floor}" }}]\n'
+        '\n[[package]]\nname = "httpx"\n'
         f'version = "{version}"\n'
         f'source = {{ registry = "https://{index}/simple" }}\n'
-        f'sdist = {{ url = "{file}.tar.gz", hash = "sha256:{digest * 64}", {stamp} }}\n'
+        f'sdist = {{ url = "{sdist}.tar.gz", hash = "sha256:{digest * 64}", {stamp} }}\n'
         "wheels = [\n"
-        f'    {{ url = "{file}-py3-none-any.whl", hash = "sha256:{digest * 64}", {stamp} }},\n'
+        f'    {{ url = "{wheel}-py3-none-any.whl", hash = "sha256:{digest * 64}", {stamp} }},\n'
         "]\n"
     )
 
 
+def poetry_lock(version: str, digest: str, content: str) -> str:
+    return (
+        "# This file is automatically @generated by Poetry 1.8.3 and should not be changed by hand.\n\n"
+        f'[[package]]\nname = "httpx"\nversion = "{version}"\noptional = false\n'
+        'python-versions = ">=3.8"\nfiles = [\n'
+        f'    {{file = "httpx-{version}-py3-none-any.whl", hash = "sha256:{digest * 64}"}},\n'
+        f'    {{file = "httpx-{version}.tar.gz", hash = "sha256:{digest * 64}"}},\n'
+        "]\n\n[metadata]\n"
+        f'lock-version = "2.0"\npython-versions = "^3.11"\ncontent-hash = "{content * 64}"\n'
+    )
+
+
+def pnpm_lock(
+    version: str, digest: str = "AAAA", host: str = "registry.npmjs.org"
+) -> str:
+    tarball = f"https://{host}/left-pad/-/left-pad-{version}.tgz"
+    return (
+        "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n"
+        f"      left-pad:\n        specifier: ^1.3.0\n        version: {version}\n\n"
+        f"packages:\n\n  left-pad@{version}:\n"
+        f"    resolution: {{integrity: sha512-{digest}==, tarball: {tarball}}}\n"
+    )
+
+
+def yarn_lock(
+    version: str, digest: str = "a", host: str = "registry.yarnpkg.com"
+) -> str:
+    return (
+        "# yarn lockfile v1\n\n\nleft-pad@^1.3.0:\n"
+        f'  version "{version}"\n'
+        f'  resolved "https://{host}/left-pad/-/left-pad-{version}.tgz#{digest * 40}"\n'
+        f"  integrity sha512-{digest.upper() * 4}==\n"
+    )
+
+
+def deno_lock(version: str) -> str:
+    return json.dumps(
+        {"version": "4", "specifiers": {"npm:left-pad@1": version}}, indent=2
+    )
+
+
 def go_sum(version: str, digest: str, other: str = "C") -> str:
-    lines = [
-        ("github.com/pkg/errors", version, digest),
-        ("golang.org/x/sync", "v0.8.0", other),
-    ]
+    lines = [(f"example.com/module{index}", version, digest) for index in MOVED]
+    lines.append(("golang.org/x/sync", "v0.8.0", other))
     return "".join(
         f"{module} {tag}{suffix} h1:{hash_ * 43}=\n"
         for module, tag, hash_ in lines
@@ -380,19 +444,13 @@ def go_sum(version: str, digest: str, other: str = "C") -> str:
     )
 
 
-def podfile_lock(version: str, checksum: str) -> str:
-    return (
-        f"PODS:\n  - Alamofire ({version})\n\nDEPENDENCIES:\n  - Alamofire (~> 5.9)\n\n"
-        f"SPEC CHECKSUMS:\n  Alamofire: {checksum * 40}\n\n"
-        f"PODFILE CHECKSUM: {'e' * 40}\n\nCOCOAPODS: 1.15.2\n"
-    )
-
-
-def pubspec_lock(version: str, digest: str) -> str:
+def pubspec_lock(
+    version: str, digest: str, url: str = "https://pub.dev", source: str = "hosted"
+) -> str:
     return (
         'packages:\n  http:\n    dependency: "direct main"\n    description:\n'
         f'      name: http\n      sha256: "{digest * 64}"\n'
-        '      url: "https://pub.dev"\n    source: hosted\n'
+        f'      url: "{url}"\n    source: {source}\n'
         f'    version: "{version}"\nsdks:\n  dart: ">=3.5.0 <4.0.0"\n'
     )
 
@@ -402,8 +460,20 @@ LOCK_BUMPS: dict[str, tuple[str, str, str]] = {
     "bun": ("bun.lock", bun_lock("1.3.0"), bun_lock("1.3.1", digest="BBBB")),
     "cargo": ("Cargo.lock", cargo_lock("1.0.86", "a"), cargo_lock("1.0.89", "b")),
     "uv": ("uv.lock", uv_lock("0.28.0"), uv_lock("0.28.1", digest="b")),
+    "uv floor from a bare number": (
+        "uv.lock",
+        uv_lock("0.28.0"),
+        uv_lock("0.28.1", digest="b", floor=">=0.28.1"),
+    ),
     "pub": ("pubspec.lock", pubspec_lock("1.2.1", "a"), pubspec_lock("1.2.2", "b")),
     "go": ("go.sum", go_sum("v0.9.1", "A"), go_sum("v0.9.2", "B")),
+    "pnpm": ("pnpm-lock.yaml", pnpm_lock("1.3.0"), pnpm_lock("1.3.1", "BBBB")),
+    "yarn": ("yarn.lock", yarn_lock("1.3.0"), yarn_lock("1.3.1", "b")),
+    "poetry, with its content hash": (
+        "poetry.lock",
+        poetry_lock("0.28.0", "a", "c"),
+        poetry_lock("0.28.1", "b", "d"),
+    ),
 }
 LOCK_MISSES: dict[str, tuple[str, str, str]] = {
     "npm source at the same version": (
@@ -469,10 +539,80 @@ LOCK_MISSES: dict[str, tuple[str, str, str]] = {
         go_sum("v0.9.1", "A"),
         go_sum("v0.9.2", "B", other="D"),
     ),
-    "podfile checksum away from its version": (
-        "Podfile.lock",
-        podfile_lock("5.9.0", "a"),
-        podfile_lock("5.9.1", "b"),
+    "npm package removed": (
+        "package-lock.json",
+        npm_locks(npm_entry("1.3.0"), npm_entry("3.0.1", name="is-odd")),
+        npm_lock("1.3.0"),
+    ),
+    "npm scheme with a bump": (
+        "package-lock.json",
+        npm_lock("1.3.0"),
+        npm_locks(npm_entry("1.3.1", digest="BBBB", scheme="http")),
+    ),
+    "npm address host with a bump": (
+        "package-lock.json",
+        npm_locks(npm_entry("1.3.0", host="127.0.0.1")),
+        npm_locks(npm_entry("1.3.1", host="198.51.100.2", digest="BBBB")),
+    ),
+    "npm hyphenated host with a bump": (
+        "package-lock.json",
+        npm_locks(npm_entry("1.3.0", host="cdn1.0-good.example")),
+        npm_locks(npm_entry("1.3.1", host="cdn1.0-evil.example", digest="BBBB")),
+    ),
+    "npm registry path with a bump": (
+        "package-lock.json",
+        npm_lock("1.3.0"),
+        npm_locks(npm_entry("1.3.1", digest="BBBB", path="@evil/left-pad")),
+    ),
+    "uv sdist host with a bump": (
+        "uv.lock",
+        uv_lock("0.28.0"),
+        uv_lock("0.28.1", digest="b", hosts=("files.example.invalid", FILES)),
+    ),
+    "uv wheel host with a bump": (
+        "uv.lock",
+        uv_lock("0.28.0"),
+        uv_lock("0.28.1", digest="b", hosts=(FILES, "files.example.invalid")),
+    ),
+    "bun registry beside a bump": (
+        "bun.lock",
+        bun_lock("1.3.0", registry="https://registry.npmjs.org/"),
+        bun_lock("1.3.1", registry="https://registry.example.invalid/", digest="BBBB"),
+    ),
+    "pnpm tarball host with a bump": (
+        "pnpm-lock.yaml",
+        pnpm_lock("1.3.0"),
+        pnpm_lock("1.3.1", "BBBB", host="registry.example.invalid"),
+    ),
+    "yarn host with a bump": (
+        "yarn.lock",
+        yarn_lock("1.3.0"),
+        yarn_lock("1.3.1", "b", host="registry.example.invalid"),
+    ),
+    "cargo source with a bump": (
+        "Cargo.lock",
+        cargo_lock("1.0.86", "a"),
+        cargo_lock("1.0.89", "b", source="git+https://example.invalid/anyhow"),
+    ),
+    "pub url with a bump": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "a"),
+        pubspec_lock("1.2.2", "b", url="https://pub.example.invalid"),
+    ),
+    "pub source with a bump": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "a"),
+        pubspec_lock("1.2.2", "b", source="git"),
+    ),
+    "poetry content hash at the same version": (
+        "poetry.lock",
+        poetry_lock("0.28.0", "a", "c"),
+        poetry_lock("0.28.0", "a", "d"),
+    ),
+    "a lock the rule does not read": (
+        "deno.lock",
+        deno_lock("1.3.0"),
+        deno_lock("1.3.1"),
     ),
 }
 
@@ -505,6 +645,28 @@ def test_a_lock_change_beyond_versions_needs_a_plan(
     root, base = lock_change(tmp_path, *LOCK_MISSES[kind])
     with pytest.raises(ValueError, match="applicable PLAN.md"):
         plans.validate_plans(root, base=base)
+
+
+def test_ship_keeps_the_plan_and_review_for_a_lock_source_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, _ = lock_change(tmp_path, *LOCK_MISSES["npm source at the same version"])
+    git(root, "switch", "-qc", "feature")
+    head = commit(root, "source").strip()
+    with pytest.raises(ShippingError, match="a big change needs a plan"):
+        ship_scope.delivery_scope(root, None, [], True)
+    assert not ship_status.reviewed(root, head)
+    with pytest.raises(ValueError, match="review"):
+        pass_review(root, head)
+
+
+def test_an_unread_lock_says_it_always_needs_a_plan(tmp_path: Path) -> None:
+    root, base = lock_change(tmp_path, *LOCK_MISSES["a lock the rule does not read"])
+    assert change_size.size_verdict(root, point=base.strip()) == (
+        False,
+        "it changes deno.lock, which always needs a plan",
+    )
 
 
 def test_a_bump_pushes_with_no_challenge_record(
