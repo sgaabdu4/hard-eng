@@ -700,7 +700,7 @@ def state_path(root: Path, name: str) -> Path:
 @contextmanager
 def check_lock_file(root: Path) -> Generator[tuple[IO[str], bool]]:
     """Open this checkout's check lock and try to take it; the flag says another check holds it. Opening leaves the lock's change time alone."""
-    with state_path(root, "hard-eng-check.lock").open("a") as lock:
+    with open(state_path(root, "hard-eng-check.lock"), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
