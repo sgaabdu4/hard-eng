@@ -58,6 +58,10 @@ Review declined: .hooks/ship_scope.py:445 .hooks/plans.py:246 features/hotfix-de
 
 Review declined: .hooks/ship_scope.py:459 .hooks/ship_actions.py:874 .hooks/merge_guard.py:103 a refused `ship ready` leaves an earlier passed record for the same head, which the merge guard still accepts :: every ready refusal keeps the earlier record today, such as a new review thread or a failed check, and the record proves only that this same head passed ship ready once; a change to that rule belongs to the ship record, not to the hotfix check.
 
+Review fixed: round on the CI Semgrep fix, .hooks/ship_scope.py:453 the develop snapshot took the raw process environment, which CI's Semgrep reads as tainted subprocess input: it now takes `snapshot_environment`, as the other snapshot callers do; .hooks/ship_scope.py:434 the join's fetch copied `shipping._fetch_remote_base`: that helper now fetches more branches in its one call, and the join uses it.
+
+Review declined: .hooks/ship_scope.py:440 features/hotfix-develop-rules/PLAN.md:35 develop renames a file and edits the line the hotfix changes, so the conflict shows at the new path and the notice skips it :: the notice is advice only and refuses nothing; the join's own merge stops at that conflict and names the path, and matching renames would add rename detection to a rare case.
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.
