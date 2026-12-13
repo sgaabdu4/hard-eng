@@ -9,7 +9,8 @@ from e2e_ports import strip_comments
 PY_METHOD_TEARDOWNS = frozenset({"tearDown", "teardown_method", "asyncTearDown"})
 PY_CLASS_TEARDOWNS = frozenset({"tearDownClass", "teardown_class"})
 PY_MODULE_TEARDOWNS = frozenset({"teardown_module", "teardown_function"})
-UNITTEST_TEARDOWN_NAMES = frozenset({"tearDown", "tearDownClass", "asyncTearDown"})
+UNITTEST_TEARDOWN_NAMES = frozenset({"tearDown", "tearDownClass"})
+ASYNC_UNITTEST_TEARDOWN_NAMES = frozenset({"asyncTearDown"})
 PY_TEARDOWN_NAMES = PY_METHOD_TEARDOWNS | PY_CLASS_TEARDOWNS | PY_MODULE_TEARDOWNS
 PY_METHOD_SETUPS = frozenset({"setUp", "setup_method", "asyncSetUp"})
 PY_CLASS_SETUPS = frozenset({"setUpClass", "setup_class"})
@@ -380,27 +381,6 @@ def _fixture_from_node(
     )
 
 
-def py_yield_teardown_spans(text: str) -> tuple[Span, ...]:
-    """Return teardown spans after `yield` in `@pytest.fixture` functions."""
-    from clock_scope import FIXTURE, FUNCTIONS, Offsets
-
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
-        return ()
-    offsets = Offsets(text)
-    spans: list[Span] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, FUNCTIONS):
-            continue
-        marks = " ".join(
-            ast.get_source_segment(text, item) or "" for item in node.decorator_list
-        )
-        if FIXTURE.search(marks):
-            spans.extend(_fixture_teardown_spans(node, offsets))
-    return tuple(spans)
-
-
 def _py_fixtures(text: str, code: str) -> dict[str, PyFixture]:
     from clock_scope import FUNCTIONS, Offsets
 
@@ -552,13 +532,22 @@ class _PyCtx:
     module_usefixtures: frozenset[str]
 
 
-def _is_unittest_class(cls: ast.ClassDef) -> bool:
+def _unittest_class_kind(cls: ast.ClassDef) -> tuple[bool, bool]:
+    is_ut = False
+    is_async = False
     for base in cls.bases:
-        if isinstance(base, ast.Name) and "TestCase" in base.id:
-            return True
-        if isinstance(base, ast.Attribute) and "TestCase" in base.attr:
-            return True
-    return False
+        bname = (
+            base.id
+            if isinstance(base, ast.Name)
+            else base.attr
+            if isinstance(base, ast.Attribute)
+            else ""
+        )
+        if "TestCase" in bname:
+            is_ut = True
+        if "Async" in bname:
+            is_async = True
+    return is_ut, is_async
 
 
 def _fixture_pairs_for_fn(
@@ -603,6 +592,7 @@ def _py_fn_pairs(
     extra_usefixtures: frozenset[str] = frozenset(),
     *,
     is_unittest_cls: bool = False,
+    is_async_unittest_cls: bool = False,
 ) -> list[AlwaysPair]:
     from clock_scope import Offsets
 
@@ -610,7 +600,9 @@ def _py_fn_pairs(
     active_map = ctx.fixtures if fixtures is None else fixtures
     fn_span = ctx.offsets.span(node)
     if node.name in PY_TEARDOWN_NAMES:
-        if node.name in UNITTEST_TEARDOWN_NAMES and not is_unittest_cls:
+        if (node.name in UNITTEST_TEARDOWN_NAMES and not is_unittest_cls) or (
+            node.name in ASYNC_UNITTEST_TEARDOWN_NAMES and not is_async_unittest_cls
+        ):
             return []
         td_text = ctx.code[fn_span[0] : fn_span[1]]
         targets = _teardown_target_spans(
@@ -639,7 +631,7 @@ def _py_class_pairs(cls: ast.ClassDef, ctx: _PyCtx) -> list[AlwaysPair]:
     methods: list[tuple[str, Span]] = []
     class_fixtures: dict[str, PyFixture] = {}
     class_marks = _pytestmark_fixtures(cls.body)
-    is_unittest = _is_unittest_class(cls)
+    is_unittest, is_async_unittest = _unittest_class_kind(cls)
     for item in cls.body:
         if isinstance(item, FUNCTIONS):
             methods.append((item.name, ctx.offsets.span(item)))
@@ -661,6 +653,7 @@ def _py_class_pairs(cls: ast.ClassDef, ctx: _PyCtx) -> list[AlwaysPair]:
                     merged,
                     class_marks,
                     is_unittest_cls=is_unittest,
+                    is_async_unittest_cls=is_async_unittest,
                 )
             )
     return pairs
