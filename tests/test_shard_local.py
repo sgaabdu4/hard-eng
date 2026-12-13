@@ -106,14 +106,22 @@ def test_only_a_merge_inside_the_workflow_skips_the_workflow_check(
     monkeypatch.setattr(gate_config, "load_groups", load_groups)
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert runner.check(base="0" * 40, plan_stage="Complete", shard="merge") == 0
-    assert options == [{"dependents": True, "workflow_checked": True}]
+    assert options == [
+        {"dependents": True, "workflow_checked": True, "all_groups": False}
+    ]
     options.clear()
     monkeypatch.delenv("GITHUB_ACTIONS")
     assert runner.check(base="0" * 40, plan_stage="Complete", shard="merge") == 0
-    assert options == [{"dependents": True, "workflow_checked": False}]
+    assert options == [
+        {"dependents": True, "workflow_checked": False, "all_groups": False}
+    ]
     options.clear()
     assert runner.check(base="0" * 40, plan_stage="Complete", shard="rest") == 0
-    assert options[0] == {"dependents": True, "workflow_checked": False}
+    assert options[0] == {
+        "dependents": True,
+        "workflow_checked": False,
+        "all_groups": False,
+    }
 
 
 @pytest.mark.parametrize(("actions", "provided"), [("true", False), ("", True)])
