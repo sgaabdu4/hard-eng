@@ -89,6 +89,8 @@ Evidence: Each Regression test failed before its fix commit (efb8b31ea, then 063
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
+Review declined: .hooks/agent_hooks.py:897 .hooks/plan_parent.py:390 .hooks/plans.py:830 tests/test_plan_parent.py:126 a helper that adds a new Ready parent with its first Complete step keeps the inherited plan's Complete refusal :: the Stop then asks for Complete, as develop does today; the second run lowers the stage only when every plan the check picks qualifies
+Review declined: .hooks/rule_files.py:306 `the final 2 steps remain manual` fails as a countdown :: the same limit of a text form as the round-four declines; the phrase in a code span passes
 Review declined: .hooks/rule_files.py:296 a bullet `- Token budget: 16,000` in an API settings list fails :: a deterministic form cannot tell an API setting from a prompt allocation; the check skips code spans, so write the setting as `Token budget: 16,000`, as the Wording passes row says
 Review declined: .hooks/rule_files.py:305 `Once you have 5 messages remaining in the queue` fails :: the same limit of a text form; a count in a code span passes, and four rounds of narrower forms each drew a new near miss
 Review declined: .hooks/process_group.py:456 .hooks/agent_hooks.py:433 a tracked folder moved during a check keeps its files' change times :: a folder move while a check runs is rare, and Stop records no pass on this path, so the next Stop, with the lock free, checks the change in full
