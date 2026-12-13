@@ -712,7 +712,7 @@ def _ui_form_problems(
     *,
     gitlab: tuple[str, str | None] | None = None,
     read_before: Callable[[str], Sequence[str | None] | str | None] | None = None,
-    root: Path | None = None,
+    root: Path,
 ) -> list[str]:
     from look import block_problem
     from ship_evidence import (
@@ -758,20 +758,17 @@ def _ui_form_problems(
         [(name, patch) for name, patch, _ in raw_changes], read_plan
     )
 
-    from flutter_screens import manifest_name_reader
-
     def read_optional(path: str) -> str | None:
         try:
             return read_plan(path)
         except (KeyError, OSError, ValueError):
             return None
 
-    reader = manifest_name_reader(root, read_optional) if root is not None else None
     changes = [
-        Change(name, patch, source_texts.get(name), renamed=renamed, read=reader)
+        Change(name, patch, source_texts.get(name), renamed=renamed)
         for name, patch, renamed in raw_changes
     ]
-    visible = visible_files(changes)
+    visible = visible_files(changes, root, read_optional)
     if not visible:
         return problems
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))

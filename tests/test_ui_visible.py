@@ -236,9 +236,9 @@ def test_multiline_block_comment_interior_edit_in_appkit_view_is_not_visible() -
     assert is_visible(Change("Sources/App/ToolbarView.swift", code_patch, source))
 
 
-def test_removing_last_swift_ui_symbol_remains_visible_in_ui_proof_and_pr_text() -> (
-    None
-):
+def test_removing_last_swift_ui_symbol_remains_visible_in_ui_proof_and_pr_text(
+    tmp_path: Path,
+) -> None:
     import pr_text
     from test_ui_quality import NO_UX
 
@@ -287,6 +287,7 @@ def test_removing_last_swift_ui_symbol_remains_visible_in_ui_proof_and_pr_text()
         "UI appearance: unchanged — removed unused helper.",
         ["Sources/**"],
         contents.__getitem__,
+        root=tmp_path,
     )
     assert any("ux_reference says N/A" in item for item in problems)
 

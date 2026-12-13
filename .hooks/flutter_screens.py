@@ -2,8 +2,12 @@
 
 import json
 import re
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from dart_imports import DartPending
 
 GUIDELINES = (
     "textContrastGuideline",
@@ -18,28 +22,59 @@ _DART_STARTS = ("import ", "import'", 'import"', "export ", "export'", 'export"'
 _DART_QUOTES = ("'", '"', "r'", 'r"', "/*")
 
 
-def manifest_name_reader(
-    root: Path, fetch: Callable[[str], str | None] | None = None
-) -> Callable[[str], str | None]:
-    """Return a per-revision cached `pubspec_path -> package name` reader anchored at `root`."""
-    cache: dict[str, str | None] = {}
+def load_manifest_names(
+    root: Path,
+    paths: Iterable[str],
+    fetch: Callable[[str], str | None] | None = None,
+) -> dict[str, str | None]:
+    """Read and parse each distinct pubspec path once for a revision."""
+    raws = [
+        (
+            rel,
+            (
+                (root / rel).read_text(errors="replace")
+                if (root / rel).is_file()
+                else None
+            )
+            if fetch is None
+            else fetch(rel),
+        )
+        for rel in dict.fromkeys(paths)
+    ]
+    if not any(raw is not None for _, raw in raws):
+        return {rel: None for rel, _ in raws}
+    from dart_pubspec import parse_pubspec_name
 
-    def load(rel: str) -> str | None:
-        if rel not in cache:
-            if fetch is None:
-                target = root / rel
-                raw = target.read_text(errors="replace") if target.is_file() else None
-            else:
-                raw = fetch(rel)
-            if raw is None:
-                cache[rel] = None
-            else:
-                from dart_pubspec import parse_pubspec_name
+    return {
+        rel: (None if raw is None else parse_pubspec_name(root, raw))
+        for rel, raw in raws
+    }
 
-                cache[rel] = parse_pubspec_name(root, raw)
-        return cache[rel]
 
-    return load
+def resolve_dart_pending(
+    root: Path | None,
+    staged: Sequence["tuple[bool, bool] | DartPending"],
+    is_theme: Callable[[str], bool],
+    fetch: Callable[[str], str | None] | None = None,
+) -> list[tuple[bool, bool]]:
+    """Finish deferred Dart checks by gathering and parsing required manifests once."""
+    out: list[tuple[bool, bool] | DartPending] = list(staged)
+    pending = [
+        (idx, item) for idx, item in enumerate(out) if not isinstance(item, tuple)
+    ]
+    if pending:
+        from dart_imports import finish_dart_pending
+
+        names = (
+            load_manifest_names(
+                root, (pub for _, item in pending for pub in item.pubspecs), fetch
+            )
+            if root is not None
+            else None
+        )
+        for idx, item in pending:
+            out[idx] = finish_dart_pending(item, names, is_theme)
+    return [item for item in out if isinstance(item, tuple)]
 
 
 def _hunk_new_start(raw: str) -> int | None:
@@ -105,60 +140,76 @@ def _in_directive_context(new_lines: list[str], idx: int) -> bool:
     return False
 
 
-def _line_offset(text: str, line_idx: int) -> int | None:
-    pos = 0
-    for _ in range(line_idx):
-        nl = text.find("\n", pos)
-        if nl < 0:
-            return None
-        pos = nl + 1
-    return pos
-
-
-def _skip_quoted(text: str, pos: int, limit: int) -> int:
+def _skip_quoted(text: str, pos: int, length: int) -> int:
     quote, raw_str = text[pos], pos > 0 and text[pos - 1] == "r"
     pos += 1
-    while pos < limit and text[pos] != quote and text[pos] != "\n":
-        pos += 2 if not raw_str and text[pos] == "\\" else 1
-    return pos + 1
+    while pos < length and text[pos] != quote and text[pos] != "\n":
+        if (
+            not raw_str
+            and text[pos] == "\\"
+            and pos + 1 < length
+            and text[pos + 1] != "\n"
+        ):
+            pos += 2
+        else:
+            pos += 1
+    return pos + 1 if pos < length and text[pos] == quote else pos
 
 
-def _skip_triple(text: str, pos: int, limit: int) -> tuple[int, bool]:
+def _skip_triple(text: str, pos: int, length: int) -> tuple[int, bool]:
     triple = text[pos : pos + 3]
     raw_str = pos > 0 and text[pos - 1] == "r"
     pos += 3
-    while pos < limit:
+    while pos < length:
         if not raw_str and text[pos] == "\\":
             pos += 2
         elif text.startswith(triple, pos):
             return pos + 3, True
         else:
             pos += 1
-    return limit, False
+    return length, False
 
 
-def _in_dart_header(text: str, limit: int) -> bool:
-    from source_scan import comment_end
+def _skip_header_span(
+    text: str, pos: int, length: int, line: int, target_line: int
+) -> tuple[int, int] | None:
+    if text.startswith("//", pos):
+        nl = text.find("\n", pos)
+        return (-1, line) if nl < 0 else (nl + 1, line + 1)
+    if text.startswith("/*", pos):
+        from source_scan import comment_end
 
-    pos, parens = 0, 0
-    while pos < limit:
-        if text.startswith(("//", "/*"), pos):
-            is_block = text[pos + 1] == "*"
-            pos = comment_end(text, pos, ".dart")
-            if is_block and pos > limit:
+        end = comment_end(text, pos, ".dart")
+        nxt = line + text.count("\n", pos, end)
+        return (-1, line) if nxt >= target_line else (end, nxt)
+    if text.startswith(("'''", '"""'), pos):
+        end, closed = _skip_triple(text, pos, length)
+        nxt = line + text.count("\n", pos, end)
+        return (end, nxt) if closed and nxt < target_line else (-1, line)
+    if text[pos] in {"'", '"'}:
+        return _skip_quoted(text, pos, length), line
+    return None
+
+
+def _in_dart_header(text: str, target_line: int) -> bool:
+    pos, line, parens, length = 0, 0, 0, len(text)
+    while pos < length and line < target_line:
+        if (
+            span := _skip_header_span(text, pos, length, line, target_line)
+        ) is not None:
+            pos, line = span
+            if pos < 0:
                 return False
-        elif text.startswith(("'''", '"""'), pos):
-            pos, closed = _skip_triple(text, pos, limit)
-            if not closed or pos > limit:
-                return False
-        elif text[pos] in {"'", '"'}:
-            pos = _skip_quoted(text, pos, limit)
-        elif text[pos] == "{" and parens == 0:
+            continue
+        ch = text[pos]
+        if ch == "\n":
+            line += 1
+        elif ch == "{" and parens == 0:
             return False
         else:
-            parens += (text[pos] == "(") - (text[pos] == ")" and parens > 0)
-            pos += 1
-    return True
+            parens += (ch == "(") - (ch == ")" and parens > 0)
+        pos += 1
+    return line == target_line
 
 
 def _plus_is_directive(
@@ -167,8 +218,7 @@ def _plus_is_directive(
     is_start = body.startswith(_DART_STARTS)
     if new_idx is None or (not is_start and not _is_dart_cont_uri(body)):
         return False
-    limit = _line_offset(text, new_idx)
-    if limit is None or not _in_dart_header(text, limit):
+    if not _in_dart_header(text, new_idx):
         return False
     if is_start:
         return True
@@ -180,12 +230,15 @@ def _plus_is_directive(
 
 def dart_import_visible(
     patch: str,
-    text: str,
-    path: str,
-    read: Callable[[str], str | None] | None,
+    text: str | None,
+    path: PurePosixPath,
+    renamed: bool,
     is_theme: Callable[[str], bool],
-) -> tuple[bool, bool] | None:
+    defer_manifests: bool = False,
+) -> "tuple[bool, bool] | DartPending | None":
     """Classify `(visible, dart_uri_only)` once when `patch` edits Dart import/export URI lines on both sides."""
+    if text is None or renamed or "lib" not in path.parts:
+        return None
     lines_box: list[list[str] | None] = [None]
     new_idx: int | None = None
     has_minus = has_plus = False
@@ -211,7 +264,13 @@ def dart_import_visible(
         if has_minus and has_plus:
             from dart_imports import dart_patch_check
 
-            return dart_patch_check(patch, text, path, read, is_theme)
+            return dart_patch_check(
+                patch,
+                text,
+                path.as_posix(),
+                is_theme,
+                defer_manifests=defer_manifests,
+            )
     return None
 
 

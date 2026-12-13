@@ -112,9 +112,6 @@ def _local_changes(root: Path, point: str, names: list[str]) -> list[Change]:
         )
         or ""
     )
-    from flutter_screens import manifest_name_reader
-
-    pkg_names = manifest_name_reader(root)
     patches = _parse_patches(raw)
     changes: list[Change] = []
     for name in names:
@@ -132,7 +129,7 @@ def _local_changes(root: Path, point: str, names: list[str]) -> list[Change]:
                 if text is not None
                 else None
             )
-        changes.append(Change(name, patch, text, read=pkg_names))
+        changes.append(Change(name, patch, text))
     return changes
 
 
@@ -172,7 +169,9 @@ def _dirty_ui_paths(root: Path, patterns: list[str], visible: list[str]) -> list
     visible_set = set(visible)
     extra = [item for item in candidates if item not in visible_set]
     extra_visible = (
-        set(visible_files(_local_changes(root, "HEAD", extra))) if extra else set()
+        set(visible_files(_local_changes(root, "HEAD", extra), root))
+        if extra
+        else set()
     )
     return [item for item in candidates if item in visible_set or item in extra_visible]
 
@@ -430,7 +429,7 @@ def local_visible_context(
         point = default_branch_point(root) or "HEAD"
     from gate_config import generated_sources
 
-    visible = visible_files(_local_changes(root, point, candidates))
+    visible = visible_files(_local_changes(root, point, candidates), root)
     visible = [name for name in visible if name not in generated_sources(root, visible)]
     return (
         (head, base_branch, patterns, changed, visible, candidates) if visible else None

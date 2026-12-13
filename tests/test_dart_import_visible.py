@@ -575,7 +575,7 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
 
 
 def test_wrapped_copy_theme_defer_and_relative_no_pubspec_open(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delitem(sys.modules, "dart_imports", raising=False)
     old_wrapped = (
@@ -617,13 +617,19 @@ def test_wrapped_copy_theme_defer_and_relative_no_pubspec_open(
 
     old_rel_move = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
     new_rel_move = "import 'shared/app_switch.dart';\n" + WIDGET_BODY
-    assert not is_visible(
-        Change(
-            "lib/features/settings/settings_screen.dart",
-            _patch(old_rel_move, new_rel_move),
-            new_rel_move,
-            read=count_read,
+    assert (
+        ui_proof.visible_files(
+            [
+                Change(
+                    "lib/features/settings/settings_screen.dart",
+                    _patch(old_rel_move, new_rel_move),
+                    new_rel_move,
+                )
+            ],
+            tmp_path,
+            count_read,
         )
+        == []
     )
     assert pubspec_reads == 0
 
@@ -768,7 +774,7 @@ def test_plan_order_resolves_package_at_commit_and_keeps_hunks(tmp_path: Path) -
 
 
 def test_multiline_cond_triple_quote_and_narrow_manifest_reads(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rel_path = "lib/features/settings/settings_screen.dart"
     old_cond = (
@@ -805,22 +811,29 @@ def test_multiline_cond_triple_quote_and_narrow_manifest_reads(
         + WIDGET_BODY
     )
     new_pkg_cond = old_pkg_cond.replace("'web/a.dart'", "'core/a.dart'")
-    assert not is_visible(
-        Change(
-            rel_path, _patch(old_pkg_cond, new_pkg_cond), new_pkg_cond, read=spy_read
+    assert (
+        ui_proof.visible_files(
+            [Change(rel_path, _patch(old_pkg_cond, new_pkg_cond), new_pkg_cond)],
+            tmp_path,
+            spy_read,
         )
+        == []
     )
     assert reads == 0
 
     old_esc = "import '../../../other/lib/a.dart';\n" + WIDGET_BODY
     new_in = "import '../shared/a.dart';\n" + WIDGET_BODY
-    assert is_visible(Change(rel_path, _patch(old_esc, new_in), new_in, read=spy_read))
+    assert ui_proof.visible_files(
+        [Change(rel_path, _patch(old_esc, new_in), new_in)], tmp_path, spy_read
+    ) == [rel_path]
     assert reads == 0
 
     new_pkg_esc = "import 'package:app/shared/a.dart';\n" + WIDGET_BODY
-    assert is_visible(
-        Change(rel_path, _patch(old_esc, new_pkg_esc), new_pkg_esc, read=spy_read)
-    )
+    assert ui_proof.visible_files(
+        [Change(rel_path, _patch(old_esc, new_pkg_esc), new_pkg_esc)],
+        tmp_path,
+        spy_read,
+    ) == [rel_path]
     assert reads == 0
 
 
