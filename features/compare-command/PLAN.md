@@ -1,6 +1,6 @@
 # A resumable real-project comparison command
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -48,23 +48,23 @@ Authority: Autonomous — coordinator build brief of 2026-12-13 instructing buil
 
 ## Acceptance + steps
 
-- [ ] Logic: given a base, a head and a project list outside the checkout, the command runs both sides from each project's base branch tip on a separate hard-eng/update branch and writes one result per project, named by the base tree, the head tree and the project's base commit (#1054; old replay.sh) → `tests/test_project_compare.py::test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit`
-- [ ] Logic: each Hard Eng tree is built once per tree hash, also for two commits with the same tree, and the revision a project has installed is built as its previous tree (#1054) → `tests/test_project_compare.py::test_a_tree_is_built_once_per_tree_hash`
-- [ ] Logic: under Missing-revision handling, a missing --base or --head (or its skill submodule pin) stops up front with its name and fetches nothing, while a single project's missing installed revision (or pin) lands only that project in not run → `tests/test_project_compare.py::test_missing_revisions_stop_on_cli_refs_and_mark_project_not_run`
-- [ ] Logic: under Fixed table buckets and precedence, each project lands in one row of the fixed table (not run > new failure > new pass > text only > same), parsing both PASS/FAIL <gate> (...) @ <path> and FAIL <gate>: ... @ <path> (#1054) → `tests/test_project_compare.py::test_each_project_lands_in_one_row_of_the_fixed_table`
-- [ ] Logic: a second run starts at the first project with no result; a partial result does not count; a project whose head moved runs again (#1054) → `tests/test_project_compare.py::test_a_second_run_starts_at_the_first_missing_result`
-- [ ] Logic: the done record is written last, only when every project has a result, with the count of each row (#1054) → `tests/test_project_compare.py::test_the_done_record_is_written_last_with_each_row_count`
-- [ ] Logic: trees and results are written under a temporary name and renamed into place with no lock and no queue, so leftover temp writes never count as completed trees or results (#1054) → `tests/test_project_compare.py::test_temp_writes_rename_into_place_with_no_lock_or_queue`
-- [ ] Logic: a list or an output folder inside the checkout is refused, and a run on a sealed fixture list leaves git status --porcelain clean with no real project names, paths or SHAs in tracked files (#1054; common brief) → `tests/test_project_compare.py::test_a_list_or_output_inside_the_checkout_is_refused`
-- [ ] Logic: each side runs in a sealed copy with no remote, local origin/<base>, stub gh, codex, claude, agy and glab first on PATH, no GitHub token, dead proxy env, and its own temporary folder removed after the side (coordinator brief; old replay.sh) → `tests/test_project_compare.py::test_each_side_runs_in_a_sealed_copy_that_is_removed_after`
-- [ ] Logic: each side installs with its own built tree in a child process, rewrites .hooks/hard-eng-source.json revision to the real commit SHA, and runs check --base offline with local-mirror sitecustomize.py and dead proxy env (coordinator brief; old replay.sh and sitecustomize.py) → `tests/test_project_compare.py::test_each_side_installs_and_checks_offline_with_its_own_tree`
-- [ ] Logic: project_compare.py sits at the repository root beside hook_work.py, projects do not install it, and no .hooks file changes; the command is a single root script under 1,000 lines with no .hooks file changes (#1054 triage; coordinator brief) → `tests/test_project_compare.py::test_no_shipped_hook_file_is_the_project_compare_command`
-- [ ] Logic: no always-loaded rule or skill text changes (#1054 triage) → N/A — verified by `git diff --stat origin/develop -- .hooks AGENTS.md AGENTS.override.md CLAUDE.md .claude/rules .agents/skills` in Verification
+- [x] Logic: given a base, a head and a project list outside the checkout, the command runs both sides from each project's base branch tip on a separate hard-eng/update branch and writes one result per project, named by the base tree, the head tree and the project's base commit (#1054; old replay.sh) → `tests/test_project_compare.py::test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit`
+- [x] Logic: each Hard Eng tree is built once per tree hash, also for two commits with the same tree, and the revision a project has installed is built as its previous tree (#1054) → `tests/test_project_compare.py::test_a_tree_is_built_once_per_tree_hash`
+- [x] Logic: under Missing-revision handling, a missing --base or --head (or its skill submodule pin) stops up front with its name and fetches nothing, while a single project's missing installed revision (or pin) lands only that project in not run → `tests/test_project_compare.py::test_missing_revisions_stop_on_cli_refs_and_mark_project_not_run`
+- [x] Logic: under Fixed table buckets and precedence, each project lands in one row of the fixed table (not run > new failure > new pass > text only > same), parsing both PASS/FAIL <gate> (...) @ <path> and FAIL <gate>: ... @ <path> (#1054) → `tests/test_project_compare.py::test_each_project_lands_in_one_row_of_the_fixed_table`
+- [x] Logic: a second run starts at the first project with no result; a partial result does not count; a project whose head moved runs again (#1054) → `tests/test_project_compare.py::test_a_second_run_starts_at_the_first_missing_result`
+- [x] Logic: the done record is written last, only when every project has a result, with the count of each row (#1054) → `tests/test_project_compare.py::test_the_done_record_is_written_last_with_each_row_count`
+- [x] Logic: trees and results are written under a temporary name and renamed into place with no lock and no queue, so leftover temp writes never count as completed trees or results (#1054) → `tests/test_project_compare.py::test_temp_writes_rename_into_place_with_no_lock_or_queue`
+- [x] Logic: a list or an output folder inside the checkout is refused, and a run on a sealed fixture list leaves git status --porcelain clean with no real project names, paths or SHAs in tracked files (#1054; common brief) → `tests/test_project_compare.py::test_a_list_or_output_inside_the_checkout_is_refused`
+- [x] Logic: each side runs in a sealed copy with no remote, local origin/<base>, stub gh, codex, claude, agy and glab first on PATH, no GitHub token, dead proxy env, and its own temporary folder removed after the side (coordinator brief; old replay.sh) → `tests/test_project_compare.py::test_each_side_runs_in_a_sealed_copy_that_is_removed_after`
+- [x] Logic: each side installs with its own built tree in a child process, rewrites .hooks/hard-eng-source.json revision to the real commit SHA, and runs check --base offline with local-mirror sitecustomize.py and dead proxy env (coordinator brief; old replay.sh and sitecustomize.py) → `tests/test_project_compare.py::test_each_side_installs_and_checks_offline_with_its_own_tree`
+- [x] Logic: project_compare.py sits at the repository root beside hook_work.py, projects do not install it, and no .hooks file changes; the command is a single root script under 1,000 lines with no .hooks file changes (#1054 triage; coordinator brief) → `tests/test_project_compare.py::test_no_shipped_hook_file_is_the_project_compare_command`
+- [x] Logic: no always-loaded rule or skill text changes (#1054 triage) → N/A — verified by `git diff --stat origin/develop -- .hooks AGENTS.md AGENTS.override.md CLAUDE.md .claude/rules .agents/skills` in Verification
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base `origin/develop` `9f287dfd55921aaac11e71445c1a631b03db784f` passed required GitHub CI checks `hard-eng` (all 12 test shards and `hard-eng-checks`) and `canary` (`completed / success`); local `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Ready` passes on the Ready plan commit.
+Evidence: Base `origin/develop` `9f287dfd55921aaac11e71445c1a631b03db784f` (rebased onto `ced3b5187`) passed required GitHub CI checks `hard-eng` (all 12 test shards and `hard-eng-checks`) and `canary` (`completed / success`); local `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Ready` passed on the Ready plan commit.
 Execution: One builder on `feature/project-compare` from `origin/develop` `9f287dfd5`: commit Ready plan first, commit failing tests in `tests/test_project_compare.py`, implement `project_compare.py` and register it in `hard-eng.gates.json` (proving with a sealed fixture list and clean `git status --porcelain`; no full-fleet real run on this busy Mac), run focused pytest, `ruff check`, `ruff format --check`, `pyrefly check`, `check --base origin/develop --plan-stage Complete`, and `challenge --local` (one first round plus one closing round on fixes), then open PR into `develop`.
 
 ## Risks + recovery
@@ -78,9 +78,9 @@ N/A — command-line tool with no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
-Retro: Pending
+Result: Passed
+Evidence: Rebased on `origin/develop` `ced3b5187` (code commit `976360d93`). Red tests before code: `uv run --no-sync pytest -q -p no:cacheprovider tests/test_project_compare.py` failed at collection with `ModuleNotFoundError: No module named 'project_compare'` (exit 2). Green focused tests: `uv run --no-sync --with pytest-xdist pytest -q -p no:cacheprovider -n 4 --cov=project_compare --cov-report=term-missing tests/test_project_compare.py tests/test_gate_hygiene.py tests/test_gate_tools.py tests/test_hook_work.py::test_no_shipped_hook_file_is_the_hook_work_command` passed 138 tests in 43.94s (85% coverage on `project_compare.py`, 869 lines; `tests/test_project_compare.py`, 789 lines). Static: `ruff format --check`, `ruff check` (including complexity and annotations), `pyrefly check --check-unannotated-defs=true --min-severity info` (0 diagnostics), `vulture` (0 findings), and `semgrep scan --error --strict --config p/python --config .agents/skills/he/semgrep/performance.yaml project_compare.py tests/test_project_compare.py` (163 rules, 0 findings, 100% parsed). Diff boundary: `git diff --stat origin/develop -- .hooks AGENTS.md AGENTS.override.md CLAUDE.md .claude/rules .agents/skills` returned empty. No full-fleet real run on this busy Mac; proved with sealed fixture list.
+Retro: Initial `tests/test_project_compare.py` reached 1,033 lines → extracted `cli_args` helper to stay under 1,000 lines (`HE-FILE-LENGTH`). Class-based `TypedDict` triggered `vulture` unused-variable hits → switched to functional `TypedDict(...)` (`vulture` gate). Importing `.hooks/update.py` in a sealed copy without `__pycache__/` in `.git/info/exclude` dirtied `git status --porcelain` → `prepare_sealed_copy` appends `__pycache__/` to `.git/info/exclude`, proved by `tests/test_project_compare.py::test_each_side_installs_and_checks_offline_with_its_own_tree`. Background `git maintenance` left `.git/objects/maintenance.lock` inside cached trees during parallel pytest → disabled `gc.auto=0` and `maintenance.auto=false` in `build_tree` and `GITCONFIG_BODY`, proved by `tests/test_project_compare.py::test_temp_writes_rename_into_place_with_no_lock_or_queue`.
 E2E: N/A — no user journey; command-line tool proved by focused fixture tests.
 Real service: N/A — sealed copies run offline and call no outside service.
 AI calls: N/A — no AI call.
