@@ -415,6 +415,8 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
             cast(Gate, gate("pub", "pass", role="lockfiles")),
             cast(Gate, gate("format", "pass", role="format")),
             cast(Gate, gate("freshness", "pass", role="freshness")),
+            cast(Gate, gate("tests", "pass", role="tests")),
+            cast(Gate, gate("performance", "pass", role="performance")),
             cast(Gate, gate("types-lint", "pass", role="types")),
         ],
     }
@@ -430,7 +432,7 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
         (g["path"], [c["name"] for c in g["checks"]])
         for g in process_group.select_gate([root_dart, child_dart], "./types-lint")
     ] == [(".", ["pub", "types-lint"]), ("packages/core", ["pub"])]
-    for root_only in ("./format", "./freshness"):
+    for root_only in ("./format", "./freshness", "./tests", "./performance"):
         assert [
             (g["path"], [c["name"] for c in g["checks"]])
             for g in process_group.select_gate([root_dart, child_dart], root_only)
@@ -440,15 +442,22 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
         {
             "path": ".",
             "language": "javascript",
+            "depends_on": [],
             "checks": [
                 cast(Gate, gate("install", "pass", role="lockfiles")),
                 cast(Gate, gate("codegen", "pass", role="generated")),
             ],
         },
         {
-            "path": "packages/web",
+            "path": "packages/client",
             "language": "javascript",
             "depends_on": ["."],
+            "checks": [],
+        },
+        {
+            "path": "packages/web",
+            "language": "javascript",
+            "depends_on": ["packages/client"],
             "checks": [cast(Gate, gate("types", "pass", role="types"))],
         },
     ]
@@ -497,6 +506,7 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
                     "name": "standalone-docs",
                     "command": [
                         "uv",
+                        "--quiet",
                         "run",
                         "--project",
                         "./packages/standalone",

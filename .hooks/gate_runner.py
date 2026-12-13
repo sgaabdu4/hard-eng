@@ -447,7 +447,6 @@ def run_limited_gate(
         from process_group import (
             gate_status_line,
             judge_scanner_log,
-            prepare_reports,
             remembered_output,
         )
         from reports import (
@@ -457,6 +456,7 @@ def run_limited_gate(
             related_command,
             scanner_result,
         )
+        from suite_filters import prepare_reports
 
         report = gate.get("report", {})
         kind = report.get("type", "")
