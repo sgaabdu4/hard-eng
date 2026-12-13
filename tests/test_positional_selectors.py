@@ -54,7 +54,7 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         '    page.locator("//table//tr[2]/td").click()\n'
         '    page.locator("(//button)[1]").click()\n'
         '    page.goto("https://example.com/items[1]")\n'
-        '    page.locator("xpath=//section[@data-testid=\'orders\']").click()\n'
+        "    page.locator(\"xpath=//section[@data-testid='orders']\").click()\n"
         '    # page.locator("//div[1]")\n'
     )
     found = _hits("tests/e2e/test_orders.py", ui_py)
@@ -70,11 +70,11 @@ def test_hashed_css_module_selectors_fail_and_bem_classes_pass() -> None:
     ui_tsx = (
         'import { render } from "@testing-library/react";\n'
         'test("card", () => {\n'
-        '  const { container } = render(<div />);\n'
+        "  const { container } = render(<div />);\n"
         '  container.querySelector(".Button_root__a1b2c");\n'
         '  container.querySelector("div > ._card_9f8e7_14");\n'
         '  container.querySelector(".dd-hero__actions a");\n'
-        '  container.querySelector("[data-testid=\'submit\']");\n'
+        "  container.querySelector(\"[data-testid='submit']\");\n"
         '  const mutmut = "shop.price.x_discount__mutmut_1";\n'
         "  void mutmut;\n"
         "});\n"
@@ -100,7 +100,9 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
     )
     ts_found = _hits("tests/e2e/login.spec.ts", ui_ts)
     assert len(ts_found) == 1
-    assert ts_found[0].startswith("tests/e2e/login.spec.ts:3 uses a positional selector")
+    assert ts_found[0].startswith(
+        "tests/e2e/login.spec.ts:3 uses a positional selector"
+    )
     assert "mouse.click" in ts_found[0]
 
     ui_dart = (
@@ -180,6 +182,10 @@ def test_whole_blocks_formats_positional_selector_findings_and_respects_debt(
     )
     after_debt = whole_project.whole_blocks(root)
     assert not any("Positional selectors in tests:" in block for block in after_debt)
-    added = {"tests/e2e/nav.spec.ts": [(3, '  await page.locator("nav li:nth-child(2)").click();')]}
+    added = {
+        "tests/e2e/nav.spec.ts": [
+            (3, '  await page.locator("nav li:nth-child(2)").click();')
+        ]
+    }
     with_new_line = whole_project.whole_blocks(root, added=added)
     assert any("Positional selectors in tests:" in block for block in with_new_line)
