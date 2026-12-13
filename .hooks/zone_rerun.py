@@ -52,8 +52,9 @@ JEST_OPTIONS = {
     "--outputFile": True,
     "--testResultsProcessor": True,
 }
-PYTEST_CONFIG_OPTIONS = frozenset(
-    {"-c", "--config-file", "-o", "--override-ini", "--rootdir", "--confcutdir"}
+PYTEST_CONFIG_OPTIONS = frozenset({"-c", "--config-file", "--rootdir", "--confcutdir"})
+PYTEST_COLLECTION_OVERRIDES = frozenset(
+    {"addopts", "testpaths", "python_files", "norecursedirs"}
 )
 PYTEST_VALUE_OPTIONS = frozenset(
     {
@@ -66,6 +67,8 @@ PYTEST_VALUE_OPTIONS = frozenset(
         "--rsyncdir",
         "--junitxml",
         "--junit-xml",
+        "-o",
+        "--override-ini",
         "-n",
         "--numprocesses",
         "--dist",
@@ -153,16 +156,20 @@ def without(words: list[str], options: dict[str, bool], dotted: str = "") -> lis
     return kept
 
 
-def _moves_pytest_config(args: list[str]) -> bool:
-    """Whether pytest arguments or `PYTEST_ADDOPTS` move or override its config or test discovery."""
-    if os.environ.get("PYTEST_ADDOPTS"):
-        return True
-    for word in args:
+def _moves_pytest_config(args: list[str], has_targets: bool = False) -> bool:
+    """Whether pytest arguments move its config or override its test discovery."""
+    from shards import override_given
+
+    blocked = {"addopts"} if has_targets else PYTEST_COLLECTION_OVERRIDES
+    for index, word in enumerate(args):
         if word == "--":
             break
         if word.split("=", 1)[0] in PYTEST_CONFIG_OPTIONS or (
-            word.startswith(("-c", "-o")) and not word.startswith("--")
+            word.startswith("-c") and not word.startswith("--")
         ):
+            return True
+        override = override_given(args, index)
+        if override is not None and override[1].partition("=")[0].strip() in blocked:
             return True
     return False
 
@@ -227,26 +234,30 @@ def pytest_rerun(
     ran: list[str], files: list[str], directory: Path, report: Path
 ) -> Narrowed | None:
     """The gate command with its own test paths replaced by the changed files and its JUnit file sent away, with coverage off; None when pytest cannot take the files safely."""
-    from shards import named_path, pytest_addopts, runner_arguments, uses_coverage
+    import shlex
+
+    from shards import pytest_addopts, runner_arguments, uses_coverage
 
     try:
         args = runner_arguments(ran)
+        env_opts = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
     except ValueError:
         return None
     addopts = pytest_addopts(directory)[1]
-    if (
-        named_path(directory, addopts)
-        or _moves_pytest_config(args)
-        or _moves_pytest_config(addopts)
+    positional = pytest_positional_indexes(args, directory)
+    if any(
+        _moves_pytest_config(group, bool(positional))
+        for group in (args, addopts, env_opts)
+    ) or any(
+        pytest_positional_indexes(group, directory) for group in (addopts, env_opts)
     ):
         return None
-    positional = pytest_positional_indexes(args, directory)
     prefix = ran[: len(ran) - len(args)]
     kept = [
         *prefix,
         *without(
             [word for index, word in enumerate(args) if index not in positional],
-            {"--junitxml": True, "--junit-xml": True},
+            {"--junitxml": True, "--junit-xml": True, "--basetemp": True},
         ),
     ]
     chosen = pytest_selection(args, positional, files, directory)
