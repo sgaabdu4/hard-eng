@@ -48,32 +48,43 @@ def outline(text: str) -> Node:
     stack: list[tuple[int, Node]] = [(-1, root)]
     block: tuple[int, Node] | None = None
     owner: tuple[int, Node] | None = None
-    for raw in text.split("\n"):
-        line = raw.split(" #")[0].rstrip()
-        stripped = line.lstrip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        depth = len(line) - len(stripped)
+    for depth, stripped in content_lines(text):
         if block and depth > block[0]:
             block[1][VALUE] = f"{block[1][VALUE]} {stripped}".strip()
             continue
-        block = None
         item = stripped.startswith("- ")
         owner = None if owner and not item and depth <= owner[0] else owner
         unwind(stack, depth, owner if item else None)
-        parent = stack[-1][1]
         if item:
-            add_item(stack, parent, depth, stripped[2:].strip())
+            block = None
+            add_item(stack, stack[-1][1], depth, stripped[2:].strip())
             continue
-        key, value = split_key(stripped)
-        node: Node = {VALUE: value.strip()}
-        if value.strip() in BLOCK_MARKS:
-            node[VALUE], block = "", (depth, node)
-        parent[unquoted(key)] = node
-        stack.append((depth, node))
-        if not value.strip():
-            owner = (depth, node)
+        block, opened = add_key(stack, depth, stripped)
+        owner = opened or owner
     return root
+
+
+def content_lines(text: str) -> list[tuple[int, str]]:
+    """The indent and text of each line that holds more than a comment."""
+    lines = [raw.split(" #")[0].rstrip() for raw in text.split("\n")]
+    return [
+        (len(line) - len(line.lstrip()), line.lstrip())
+        for line in lines
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def add_key(
+    stack: list[tuple[int, Node]], depth: int, text: str
+) -> tuple[tuple[int, Node] | None, tuple[int, Node] | None]:
+    """Add a `key: value` line under the open node; return the block it starts and, for a key with no value, the owner of the `- ` items at its indent."""
+    key, value = split_key(text)
+    value = value.strip()
+    node: Node = {VALUE: "" if value in BLOCK_MARKS else value}
+    stack[-1][1][unquoted(key)] = node
+    opened = (depth, node)
+    stack.append(opened)
+    return (opened if value in BLOCK_MARKS else None), (None if value else opened)
 
 
 def unwind(
