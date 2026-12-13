@@ -673,7 +673,7 @@ def committed_names(root: Path, base: str) -> set[str]:
 
 
 def _classify_first_record(root: Path, base: str) -> str:
-    from env_config import env_json_files
+    from env_config import ENV_DIR, env_json_files
     from plans import is_plan_path
 
     names = committed_names(root, base)
@@ -684,7 +684,13 @@ def _classify_first_record(root: Path, base: str) -> str:
     env_files = set(env_json_files(sorted(names)))
     if not env_files:
         return "other"
-    rest = names - env_files - {n for n in names if is_plan_path(Path(n))}
+    prefix = f"{ENV_DIR}/"
+    schemas = {
+        n
+        for n in names
+        if n.startswith(prefix) and "/" not in n[len(prefix) :] and n.endswith(".json")
+    }
+    rest = names - env_files - schemas - {n for n in names if is_plan_path(Path(n))}
     return "env" if rest and update_alone(root, base, rest) else "other"
 
 

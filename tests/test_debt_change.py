@@ -531,6 +531,16 @@ def _assert_non_env_companion_refused(
     }
     (project / debt.DEBT_FILE).write_text(json.dumps(forged_schema))
     commit(project, "env + schema + forged counted record")
+    assert debt.judged_update(project, main) is True
+    with pytest.raises(ValueError, match="starts with one schedule"):
+        debt.require_shrink(project, main)
+    with mock.patch.object(debt_change, "committed_base", return_value=""):
+        assert debt.judged_update(project, main) is True
+        with pytest.raises(ValueError, match="starts with one schedule"):
+            debt.require_shrink(project, main)
+    (project / "lib").mkdir(exist_ok=True)
+    (project / "lib/smuggle.dart").write_text("void main() {}\n")
+    commit(project, "smuggle code + forged 2-commit history")
     with pytest.raises(ValueError, match=ALONE):
         debt.require_shrink(project, main)
     git(project, "reset", "--hard", "-q", f"{env_tip}~1")
