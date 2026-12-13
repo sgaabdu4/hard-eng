@@ -280,12 +280,11 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
     assert spliced is not None and "def make_cart" in spliced
 
 
-def test_r7_shell_pytest_bun_xcode_swift_cocoapods_and_no_partial(
+def test_r7_shell_pytest_and_no_partial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import process_group
     import regression_commands
-    import regression_red
     import shard_discovery
 
     assert not hasattr(process_group, "PARTIAL")
@@ -294,11 +293,6 @@ def test_r7_shell_pytest_bun_xcode_swift_cocoapods_and_no_partial(
     for d in (root, work):
         (d / "config").mkdir(parents=True)
         (d / "tests").mkdir(parents=True)
-        (d / "web/tests").mkdir(parents=True)
-        (d / "App.xcodeproj").mkdir(parents=True)
-        (d / "ios").mkdir(parents=True)
-        (d / "spm/Tests/AppTests").mkdir(parents=True)
-        (d / "spm/Tests/OtherTests").mkdir(parents=True)
     (work / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\naddopts = "-p no:cacheprovider"\n'
     )
@@ -394,6 +388,19 @@ def test_r7_shell_pytest_bun_xcode_swift_cocoapods_and_no_partial(
     )
     assert path_built is not None
     assert path_built[1]["_HARD_ENG_LIVE_VENV"] == str((root / ".venv").resolve())
+
+
+def test_r7_bun_xcode_swift_and_cocoapods(tmp_path: Path) -> None:
+    import regression_commands
+    import regression_red
+
+    root, work = tmp_path / "r7b", tmp_path / "w7b"
+    for d in (root, work):
+        (d / "web/tests").mkdir(parents=True)
+        (d / "App.xcodeproj").mkdir(parents=True)
+        (d / "ios").mkdir(parents=True)
+        (d / "spm/Tests/AppTests").mkdir(parents=True)
+        (d / "spm/Tests/OtherTests").mkdir(parents=True)
 
     (root / "web/package.json").write_text(
         '{"scripts": {"test": "APP_CONFIG=\\"$PWD/tests/config.json\\" bun test"}}'
