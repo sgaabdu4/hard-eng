@@ -618,7 +618,7 @@ def prompt_for(
     declined = [*declined_in(texts), *decided_in(texts)]
     if closing_scope(root, reviews, revision):
         return closing_prompt(root, (point, revision), reviews[0], declined)
-    prompt = PROMPT.format(point=point, revision=revision) + not_extra(texts)
+    prompt = PROMPT.format(point=point, revision=revision) + not_extra(root, texts)
     last = point
     nonce = os.urandom(8).hex()
     fence = f"FENCE {nonce}"

@@ -410,6 +410,13 @@ def test_a_host_hand_in_of_a_cut_diff_needs_the_line_that_it_read_each_cut_file(
     assert record_of(branch)["outcome"] == "clean"
 
 
+HE, REQ = "HE", "REQ"
+SHARED_RULE = f"{HE}-UI-SOURCE"
+TOTALS_RULE = f"{REQ}-TOTALS-SHARED"
+REGISTRIES = {
+    HE: ".agents/skills/he/references/requirements.md",
+    REQ: "docs/requirements.md",
+}
 TOTAL_PLAN = (
     "# Shared total\n\nStatus: Ready\n\n"
     "## Outcome + scope\nBoth screens show one shared total.\n\n"
@@ -417,22 +424,33 @@ TOTAL_PLAN = (
     "## Acceptance + steps\n- [x] Both screens use the shared total → `tests/test_total.py::test_shared`\n"
 )
 CITED_ROWS = (
-    "- HE-UI-SOURCE, one source for each part: In scope — one shared total\n"
-    "- REQ-TOTALS-SHARED, the totals agree: In scope — one shared total, as HE-UI-SOURCE asks"
+    f"- {SHARED_RULE}, one source for each part: In scope — one shared total\n"
+    f"- {TOTALS_RULE}, the totals agree: In scope — one shared total, as {SHARED_RULE} asks"
 )
 RULES_PART = (
     "Rules the changed plans cite, each with the file that holds its text:\n"
-    "HE-UI-SOURCE: .agents/skills/he/references/requirements.md\n"
-    "REQ-TOTALS-SHARED: docs/requirements.md\n\n"
+    f"{SHARED_RULE}: {REGISTRIES[HE]}\n"
+    f"{TOTALS_RULE}: {REGISTRIES[REQ]}\n\n"
 )
 NOT_EXTRA = "A part that one of these rules requires is not extra work"
 
 
-def shared_part_branch(branch: Path, rows: str) -> None:
-    """A base with two copies of one total, and a branch that moves them into a shared part under a plan with `rows`."""
+def shared_part_branch(
+    branch: Path, rows: str, rules: tuple[str, ...] = (SHARED_RULE, TOTALS_RULE)
+) -> None:
+    """A base with two copies of one total and a registry of `rules`, and a branch that moves the copies into a shared part under a plan with `rows`."""
     git(branch, "checkout", "-q", "main")
     for screen in ("a_screen.py", "b_screen.py"):
         (branch / screen).write_text("def total(xs):\n    return sum(xs)\n")
+    for prefix, name in REGISTRIES.items():
+        (branch / name).parent.mkdir(parents=True, exist_ok=True)
+        (branch / name).write_text(
+            "".join(
+                f"## {rule} — A rule\n\nThe rule's text.\n\nProof: guidance\n\n"
+                for rule in rules
+                if rule.startswith(f"{prefix}-")
+            )
+        )
     commit(branch, "two copies of one total")
     git(branch, "checkout", "-q", "feature")
     git(branch, "merge", "-q", "--ff-only", "main")
@@ -468,11 +486,17 @@ def test_the_brief_names_each_rule_the_changed_plans_cite_once_with_where_its_te
     assert "+def total(xs):" in fenced
     assert RULES_PART in fenced
     assert NOT_EXTRA in brief
+    assert "Read each cited rule's entry in the file named for it" in brief
     assert NOT_EXTRA not in fenced
 
 
 @pytest.mark.parametrize(
-    "rows", ["- One source for each part: In scope — one total", None]
+    "rows",
+    [
+        "- One source for each part: In scope — one total",
+        f"- {HE}-AAC playback, a codec and no rule: In scope — one total",
+        None,
+    ],
 )
 def test_the_brief_names_no_rules_when_no_changed_plan_cites_one(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: str | None
@@ -485,10 +509,9 @@ def test_the_brief_names_no_rules_when_no_changed_plan_cites_one(
 
 
 def test_the_cited_rules_part_keeps_to_its_own_cap(branch: Path) -> None:
-    many = "\n".join(
-        f"- HE-RULE-{index:04}, a rule: In scope — a part" for index in range(300)
-    )
-    shared_part_branch(branch, many)
+    held = tuple(f"{HE}-RULE-{index:04}" for index in range(300))
+    many = "\n".join(f"- {rule}, a rule: In scope — a part" for rule in held)
+    shared_part_branch(branch, many, held)
     cut_change(branch)
     commit(branch, "a diff that is cut")
     span = (git(branch, "merge-base", "HEAD", "main"), git(branch, "rev-parse", "HEAD"))
@@ -502,5 +525,5 @@ def test_the_cited_rules_part_keeps_to_its_own_cap(branch: Path) -> None:
     rules = cited.split("\n\nRules the changed plans cite", 1)[1]
     rules = rules.split("\n\nPrepared diff", 1)[0]
     assert len(rules.encode()) < challenge_bundle.RULES_BYTES
-    assert "HE-RULE-0000: .agents/skills/he/references/requirements.md" in rules
+    assert f"{held[0]}: {REGISTRIES[HE]}" in rules
     assert cited.split("Prepared diff", 1)[1] == uncited.split("Prepared diff", 1)[1]
