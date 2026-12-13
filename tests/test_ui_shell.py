@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import init
 from test_ui_loading import record_debt, ui_project
 from ui_shell import BLANK_ENTRY, shell_findings
 from whole_project import validate_whole_project, whole_blocks
@@ -219,16 +218,18 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
     ]
 
 
-def test_a_project_with_no_html_file_loads_no_shell_patterns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"public/404.html": EMPTY_REACT}],
+    ids=["no-html-file", "only-a-public-page"],
+)
+def test_a_project_with_no_html_entry_loads_no_shell_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict[str, str]
 ) -> None:
     from ui_whole import ui_findings_whole
 
-    root = tmp_path / "app"
-    init(root)
-    texts = {"lib/main.dart": "void main() {}\n"}
-    (root / "lib").mkdir()
-    (root / "lib/main.dart").write_text(texts["lib/main.dart"])
+    texts = {"lib/main.dart": "void main() {}\n", **extra}
+    root = ui_project(tmp_path, texts)
     monkeypatch.setitem(sys.modules, "ui_shell", None)
     assert not any(
         BLANK_ENTRY in item for item in ui_findings_whole(root, texts, ["lib/**"], [])
