@@ -8,9 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FINDING = re.compile(
-    r"(?i)fail|error|would reformat:|\.[a-z]\w*[:(]#|(?-i:^[A-Z]+#[: ])"
-)
+FINDING = re.compile(r"(?i)fail|error|\.[a-z]\w*[:(]#|(?-i:^[A-Z]+# )")
 EXIT_CODE_OR_SPACE_OR_DIGIT = re.compile(r"(?i)exit code|exit=|[\d\s]")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
@@ -69,7 +67,7 @@ def repeat_note(root: Path, output: str) -> str:
     if count and state and state == last:
         return ""
     count += 1
-    seen[key] = (count, state, joined[:2000])
+    seen[key] = (count, state, joined)
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(dict(list(seen.items())[-100:])))
     if count < 2:
