@@ -704,6 +704,7 @@ def whole_kinds(
     added: dict[str, list[tuple[int, str]]] | None = None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
     base: str | None = None,
+    renames: dict[str, str] | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
     from doc_checks import DOC_HEADER, SKILL_HEADER, doc_hits, skill_hits
@@ -749,7 +750,7 @@ def whole_kinds(
                 *long_reference_hits(root, texts, changed, base),
             ],
         ),
-        (DOC_HEADER, doc_hits(root, names, texts, changed, removed)),
+        (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
         (SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
@@ -816,9 +817,10 @@ def whole_blocks(
     added: dict[str, list[tuple[int, str]]] | None = None,
     base: str | None = None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
+    renames: dict[str, str] | None = None,
 ) -> list[str]:
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
-    kinds = whole_kinds(root, changed, added, removed, base)
+    kinds = whole_kinds(root, changed, added, removed, base, renames)
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 

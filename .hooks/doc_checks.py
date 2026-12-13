@@ -76,6 +76,7 @@ UV_VALUE_FLAGS = frozenset(
         "--refresh-package",
     }
 )
+PYTHON_VALUE_FLAGS = frozenset({"-W", "-X", "-Q", "--check-hash-based-pycs"})
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 INCLUDES = (["include"], ["-include"], ["sinclude"])
 BUILT_IN = frozenset({("npm run", "env")})
@@ -338,7 +339,7 @@ def removed_name_hits(
     bare = {path for path in gone if "/" not in path}
     shared = bare & {name.rsplit("/", 1)[-1] for name in listed} if bare else set[str]()
     for doc in docs:
-        for number, line in doc_lines(texts[doc]):
+        for number, line in enumerate(texts[doc].splitlines(), 1):
             targets = link_targets(line)
             linked = {
                 path.rstrip("/")
@@ -431,6 +432,7 @@ def doc_hits(
     texts: dict[str, str],
     changed: set[str] | None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
+    renames: dict[str, str] | None = None,
 ) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
     gone = removed_paths(root, changed) if changed else set()
@@ -438,7 +440,7 @@ def doc_hits(
     if removed:
         from doc_symbols import removed_symbol_hits
 
-        symbol_hits = removed_symbol_hits(texts, docs, removed)
+        symbol_hits = removed_symbol_hits(texts, docs, removed, renames)
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
@@ -494,13 +496,13 @@ def hard_eng_commands() -> frozenset[str]:
     return DIRECT_HARD_ENG_COMMANDS | DELIVER_COMMANDS | frozenset(subparsers.choices)
 
 
-def _skip_uv_flags(words: list[str], index: int) -> int:
+def _skip_flags(words: list[str], index: int, value_flags: frozenset[str]) -> int:
     while index < len(words) and words[index].startswith("-"):
         flag = words[index]
         index += 1
         if flag == "--":
             break
-        if flag in UV_VALUE_FLAGS and "=" not in flag and index < len(words):
+        if flag in value_flags and "=" not in flag and index < len(words):
             index += 1
     return index
 
@@ -508,11 +510,9 @@ def _skip_uv_flags(words: list[str], index: int) -> int:
 def _hard_eng_arg(words: list[str]) -> list[str]:
     if not words:
         return []
-    index = _skip_uv_flags(words, 2) if words[:2] == ["uv", "run"] else 0
+    index = _skip_flags(words, 2, UV_VALUE_FLAGS) if words[:2] == ["uv", "run"] else 0
     if index < len(words) and PurePosixPath(words[index]).name.startswith("python"):
-        index += 1
-        while index < len(words) and words[index].startswith("-"):
-            index += 1
+        index = _skip_flags(words, index + 1, PYTHON_VALUE_FLAGS)
     if index < len(words) and (
         words[index] == "hard-eng.py" or words[index].endswith("/hard-eng.py")
     ):
@@ -565,9 +565,9 @@ def _make_targets(text: str) -> set[str] | None:
 
 
 def _hard_eng_hit(
-    doc: str, number: int, name: str, texts: dict[str, str]
+    doc: str, number: int, name: str, commands: frozenset[str]
 ) -> str | None:
-    if ".hooks/hard-eng.py" not in texts or name in hard_eng_commands():
+    if name in commands:
         return None
     return (
         f"{doc}:{number} names `hard-eng.py {name}`; "
@@ -592,10 +592,18 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
         for name in texts
         if posixpath.basename(name) in MAKEFILES or name.endswith("package.json")
     ]
+    he_commands = (
+        hard_eng_commands()
+        if ".hooks/hard-eng.py" in texts
+        and any(command == "hard-eng.py" for _, _, command, _ in named)
+        else None
+    )
     hits = []
     for doc, number, command, name in named:
         if command == "hard-eng.py":
-            if hit := _hard_eng_hit(doc, number, name, texts):
+            if he_commands is not None and (
+                hit := _hard_eng_hit(doc, number, name, he_commands)
+            ):
                 hits.append(hit)
             continue
         folder = posixpath.dirname(doc)
