@@ -378,6 +378,7 @@ def shard_command(
     command: list[str],
     coverage: Path | None,
     timeout: float,
+    groups: list[Group] | None = None,
 ) -> tuple[list[str], Path | None]:
     """A shard gate runs its own files and skips the coverage minimum; others pass through."""
     if not gate.get("part"):
@@ -389,7 +390,9 @@ def shard_command(
         return command, coverage
     from shards import part_command
 
-    return part_command(ROOT, group, gate, command, coverage, timeout)
+    return part_command(
+        ROOT, group, gate, command, coverage, timeout, every_group(groups)
+    )
 
 
 def remembered_output(
@@ -518,7 +521,7 @@ def run_limited_gate(
             command, coverage_path, gate, groups or [group], directory, related_base
         )
         command, coverage_path = shard_command(
-            group, gate, command, coverage_path, timeout
+            group, gate, command, coverage_path, timeout, groups
         )
         uncut = command
         if gate_config.cached_role(gate):
@@ -852,12 +855,6 @@ def pre_push() -> int:
     return verify_push(ROOT)
 
 
-def deliver(args: "Namespace") -> int:
-    from deliver import deliver as run_command
-
-    return run_command(ROOT, args, adopt)
-
-
 @keeping("references")
 def adopt(
     update: bool = False,
@@ -946,6 +943,7 @@ def main() -> int:
     )
     impacts.add_argument("--base", required=True)
     from deliver import DELIVER_COMMANDS, add_deliver_commands
+    from deliver import deliver as run_deliver
 
     add_deliver_commands(commands.add_parser)
     add_text_commands(commands.add_parser)
@@ -967,7 +965,7 @@ def main() -> int:
 
         return update_main(ROOT, args.command == "update-pr", args.apply, args.merge)
     if args.command in DELIVER_COMMANDS:
-        return deliver(args)
+        return run_deliver(ROOT, args, adopt)
     from agent_hooks import handle_event
 
     return handle_event(ROOT, args.command, args.agent)

@@ -364,7 +364,7 @@ def test_an_empty_shard_starts_no_pytest(
     runner: ModuleType, shard_project: Path
 ) -> None:
     assert run_part(runner, "4", 4) is False
-    assert log_lines(shard_project) == ["collect"]
+    assert log_lines(shard_project) == []
     kept = shard_project / "coverage/shards/4"
     assert [path.name for path in kept.iterdir()] == ["shard-files.txt"]
     assert (kept / "shard-files.txt").read_text() == ""
@@ -932,6 +932,7 @@ def test_a_verbose_setting_in_the_pytest_settings_leaves_the_shard_files_exact(
 def test_a_listing_that_names_no_file_is_refused(
     runner: ModuleType, shard_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    add_to_settings(shard_project, 'norecursedirs = ["extra"]\n')
     assert run_command(runner, [sys.executable, "-c", "pass", "pytest"]) is True
     assert "pytest could not list the tests of this shard" in capsys.readouterr().out
 

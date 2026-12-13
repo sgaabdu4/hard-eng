@@ -211,3 +211,67 @@ def test_a_numeric_shard_skips_rule_and_settings_checks_while_rest_runs_them(
     assert bool(seen_changed) is (expected_screens is not None)
     assert bool(seen_settings) is expected_settings
     assert bool(seen_provision) is expected_provision
+
+
+def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguous(
+    shard_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shards
+
+    group = pytest_group(".", [shard_gate(2)])
+    child = pytest_group("tests/child", [shard_gate(None)])
+    every = [group, child]
+    base_cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        f"--ignore={shard_project / 'tests/child'}",
+        "--junitxml=j.xml",
+    ]
+    old_base, old_sizes = shards.collected(
+        shard_project, group, group["checks"][0], base_cmd, 300
+    )
+    assert log_lines(shard_project) == ["collect"]
+    old_split = shards.split(
+        shards.shard_weights(shard_project, group, old_base, old_sizes), 2
+    )
+
+    def forbid_collect(*_args: object) -> tuple[Path, dict[str, int]]:
+        raise AssertionError("unambiguous shard must not run pytest --collect-only")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shards, "collected", forbid_collect)
+        new_split = []
+        for part in ("1", "2"):
+            chosen = shards.shard_groups(every, part)[0]
+            run_cmd, _ = shards.part_command(
+                shard_project, chosen, chosen["checks"][0], base_cmd, None, 300, every
+            )
+            listed = (
+                shard_project / "coverage/shards" / part / "shard-files.txt"
+            ).read_text()
+            new_split.append(listed.splitlines())
+            assert run_cmd[-len(listed.splitlines()) :] == [
+                str(old_base / name) for name in listed.splitlines()
+            ]
+    assert new_split == old_split
+    assert log_lines(shard_project) == []
+
+    chosen_1 = shards.shard_groups(every, "1")[0]
+    fallback_cases: list[tuple[list[str], str, str]] = [
+        ([*base_cmd, "-k", "test_it"], "", ""),
+        (base_cmd, 'norecursedirs = ["extra"]\n', ""),
+        (base_cmd, "", 'collect_ignore = ["tests/check_c.py"]\n'),
+        ([*base_cmd, "-o", "python_files=test_*.py"], "", ""),
+    ]
+    orig_pyproject = (shard_project / "pyproject.toml").read_text()
+    orig_conftest = (shard_project / "conftest.py").read_text()
+    for cmd, extra_toml, extra_conftest in fallback_cases:
+        (shard_project / "pyproject.toml").write_text(orig_pyproject + extra_toml)
+        (shard_project / "conftest.py").write_text(orig_conftest + extra_conftest)
+        shards.part_command(
+            shard_project, chosen_1, chosen_1["checks"][0], cmd, None, 300, every
+        )
+        assert log_lines(shard_project) == ["collect"]
+    (shard_project / "pyproject.toml").write_text(orig_pyproject)
+    (shard_project / "conftest.py").write_text(orig_conftest)
