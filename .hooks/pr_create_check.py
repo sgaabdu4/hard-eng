@@ -14,6 +14,7 @@ PASS_FORM = (
     "`python3 .hooks/hard-eng.py pr-text --body-file <file> --base <base>`."
 )
 DRAFT = "drop the draft flag and open it ready; `ship` refuses a draft PR."
+FAR_FILES = 100
 PR_TOOL = re.compile(r"pull_request_(?:create|update)$")
 CREATE_BODY = ("--body", "-b", "--body-file", "-F", "--fill", "-f", "--fill-first")
 CREATE_BODY += ("--fill-verbose", "--template", "-T", "--editor", "-e", "--web", "-w")
@@ -74,14 +75,57 @@ def _this_repository(root: Path, named: str) -> bool:
     return slug.endswith("/" + "/".join(named.lower().split("/")[-2:]))
 
 
-def _repository(arguments: list[str], flags: list[int]) -> str | None:
+def _value(
+    arguments: list[str], flags: list[int], names: tuple[str, str]
+) -> str | None:
     for index in flags:
         word = arguments[index]
-        if word in ("--repo", "-R") and index + 1 < len(arguments):
+        if word in names and index + 1 < len(arguments):
             return arguments[index + 1]
-        if (flag := _flag(word, ("--repo", "-R"))) is not None:
+        if (flag := _flag(word, names)) is not None:
             return word.removeprefix(flag).removeprefix("=")
     return None
+
+
+def _lines(cwd: str, *arguments: str) -> list[str] | None:
+    done = subprocess.run(
+        ["git", *arguments], cwd=cwd, capture_output=True, text=True, check=False
+    )
+    return None if done.returncode else done.stdout.splitlines()
+
+
+def base_problem(
+    root: Path, cwd: str, base: str | None, head: str | None
+) -> str | None:
+    """#1135: a new PR into a base far behind the branch's shipping base lists that base's work as its own; the local origin refs measure both, with no fetch."""
+    from forge import release_branch
+    from shipping import ShippingError, load_policy
+
+    if head:
+        return None
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return None
+    target = base or release_branch(root)
+    if policy is None or target in ("", policy["base"]):
+        return None
+    own_base = policy["base"]
+    if _lines(cwd, "symbolic-ref", "--short", "-q", "HEAD") == [own_base]:
+        return None
+    counts = [
+        _lines(cwd, "diff", "--name-only", f"refs/remotes/origin/{name}...HEAD")
+        for name in (target, own_base)
+    ]
+    if counts[0] is None or counts[1] is None:
+        return None
+    listed, own = len(counts[0]), len(counts[1])
+    if listed - own < FAR_FILES:
+        return None
+    return (
+        f"this PR into {target} lists {listed} files, but the branch changes {own} "
+        f"files against {own_base}; open it into {own_base} (`--base {own_base}`)."
+    )
 
 
 def _body_file(arguments: list[str], flags: list[int], create: bool) -> str | None:
@@ -156,7 +200,7 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         return None
     arguments = shlex.split(command.replace("\\\n", ""))[3:]
     flags = _flag_positions(arguments)
-    named = _repository(arguments, flags)
+    named = _value(arguments, flags, ("--repo", "-R"))
     if named is not None and not _this_repository(root, named):
         return None
     if segments[0][2] == "create" and any(
@@ -172,10 +216,15 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         body = (Path(cwd) / path).read_text()
     except (OSError, UnicodeDecodeError):
         return f"the body file {path} cannot be read now. {PASS_FORM}"
-    return _body_problem(body)
+    if (problem := _body_problem(body)) or segments[0][2] != "create":
+        return problem
+    base = _value(arguments, flags, ("--base", "-B"))
+    return base_problem(root, cwd, base, _value(arguments, flags, ("--head", "-H")))
 
 
-def pr_tool_problem(tool: str, tool_input: JsonObject, root: Path) -> str | None:
+def pr_tool_problem(
+    tool: str, tool_input: JsonObject, root: Path, cwd: str | None
+) -> str | None:
     """Why a host's PR create or update tool call is refused; None when it sets no body and no draft, or names another repository."""
     body = tool_input.get("body")
     draft = tool_input.get("draft") is True
@@ -186,7 +235,17 @@ def pr_tool_problem(tool: str, tool_input: JsonObject, root: Path) -> str | None
         return None
     if draft:
         return DRAFT
-    return _body_problem(body) if isinstance(body, str) else None
+    if not isinstance(body, str) or (problem := _body_problem(body)):
+        return problem if isinstance(body, str) else None
+    base, head = tool_input.get("base"), tool_input.get("head")
+    if cwd is None or not tool.endswith("create"):
+        return None
+    return base_problem(
+        root,
+        cwd,
+        base if isinstance(base, str) else None,
+        head if isinstance(head, str) else None,
+    )
 
 
 def _body_problem(body: str) -> str | None:
