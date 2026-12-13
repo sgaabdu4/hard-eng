@@ -41,6 +41,8 @@ PY_TEARDOWN_NAMES = frozenset(
         "teardown_function",
     }
 )
+PY_SETUP_NAMES = frozenset({"setUp", "setUpClass", "setup_method", "setup_class"})
+PY_CLEANUP_CALLS = frozenset({"addfinalizer", "addCleanup"})
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
         r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\b"
@@ -192,8 +194,8 @@ def _js_after_hook_pairs(
 
 
 def _js_always_scopes(
-    name: str, text: str
-) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], tuple[int, int]]]]:
+    name: str, text: str, code: str
+) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], str]]]:
     from source_scan import blank_spans, scan
 
     suffix = PurePosixPath(name).suffix.lower()
@@ -204,58 +206,217 @@ def _js_always_scopes(
     for match in DESCRIBE_CALL.finditer(flat):
         if (end := _closing_delim(flat, match.end() - 1, "(", ")")) is not None:
             describes.append((match.start(), end + 1))
-    pairs: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    span_pairs: list[tuple[tuple[int, int], tuple[int, int]]] = []
     for match in TRY_OPEN.finditer(flat):
         if (pair := _try_finally_at(flat, match.end() - 1)) is not None:
-            pairs.append(pair)
-    pairs += _js_after_hook_pairs(flat, describes, len(text))
-    return [restore for _, restore in pairs], pairs
+            span_pairs.append(pair)
+    span_pairs += _js_after_hook_pairs(flat, describes, len(text))
+    always = [restore for _, restore in span_pairs]
+    pairs = [(scope, code[r[0] : r[1]]) for scope, r in span_pairs]
+    return always, pairs
 
 
-def _py_node_pairs(
-    node: ast.AST, offsets: object
-) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+def _stmt_has_yield(stmt: ast.stmt) -> bool:
+    return any(isinstance(node, (ast.Yield, ast.YieldFrom)) for node in ast.walk(stmt))
+
+
+def _fixture_teardown_spans(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, offsets: object
+) -> list[tuple[int, int]]:
     from clock_scope import Offsets
 
     assert isinstance(offsets, Offsets)
-    if isinstance(node, ast.Try) and node.body and node.finalbody:
-        try_span = (offsets.span(node.body[0])[0], offsets.span(node.body[-1])[1])
-        fin_span = (
-            offsets.span(node.finalbody[0])[0],
-            offsets.span(node.finalbody[-1])[1],
+    spans: list[tuple[int, int]] = []
+    for index, stmt in enumerate(node.body):
+        if not _stmt_has_yield(stmt):
+            continue
+        if isinstance(stmt, ast.Try) and stmt.finalbody:
+            spans.append(
+                (
+                    offsets.span(stmt.finalbody[0])[0],
+                    offsets.span(stmt.finalbody[-1])[1],
+                )
+            )
+        after = node.body[index + 1 :]
+        if after:
+            spans.append((offsets.span(after[0])[0], offsets.span(after[-1])[1]))
+        break
+    return spans
+
+
+def _call_target_name(node: ast.Call) -> str:
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    return ""
+
+
+def _callback_names(call: ast.Call) -> list[str]:
+    names: list[str] = []
+    for arg in call.args:
+        if isinstance(arg, ast.Name):
+            names.append(arg.id)
+        elif isinstance(arg, ast.Attribute):
+            names.append(arg.attr)
+    return names
+
+
+def _cleanup_calls_in(
+    body: list[ast.stmt],
+    text: str,
+    offsets: object,
+    helpers: dict[str, tuple[tuple[int, int], str]],
+) -> tuple[list[tuple[int, int]], list[str]]:
+    from clock_scope import Offsets
+
+    assert isinstance(offsets, Offsets)
+    always: list[tuple[int, int]] = []
+    chunks: list[str] = []
+    for stmt in body:
+        for sub in ast.walk(stmt):
+            if not (
+                isinstance(sub, ast.Call) and _call_target_name(sub) in PY_CLEANUP_CALLS
+            ):
+                continue
+            call_span = offsets.span(stmt)
+            always.append(call_span)
+            chunks.append(text[call_span[0] : call_span[1]])
+            for cb in _callback_names(sub):
+                if cb in helpers:
+                    helper_span, helper_text = helpers[cb]
+                    always.append(helper_span)
+                    chunks.append(helper_text)
+    return always, chunks
+
+
+def _py_helpers(
+    tree: ast.Module, code: str, offsets: object
+) -> dict[str, tuple[tuple[int, int], str]]:
+    from clock_scope import FUNCTIONS, Offsets
+
+    assert isinstance(offsets, Offsets)
+    found: dict[str, tuple[tuple[int, int], str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, FUNCTIONS):
+            span = offsets.span(node)
+            found[node.name] = (span, code[span[0] : span[1]])
+    return found
+
+
+def _py_yield_fixtures(
+    text: str, code: str
+) -> tuple[dict[str, tuple[str, bool]], list[tuple[int, int]]]:
+    from clock_scope import AUTOUSE, FIXTURE, FUNCTIONS, Offsets
+
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return {}, []
+    offsets = Offsets(text)
+    helpers = _py_helpers(tree, code, offsets)
+    found: dict[str, tuple[str, bool]] = {}
+    always: list[tuple[int, int]] = []
+    for node in tree.body:
+        if not isinstance(node, FUNCTIONS):
+            continue
+        marks = " ".join(
+            ast.get_source_segment(text, item) or "" for item in node.decorator_list
         )
-        return [(try_span, fin_span)]
-    if isinstance(node, ast.ClassDef):
-        cls_span = offsets.span(node)
-        return [
-            (cls_span, offsets.span(item))
-            for item in node.body
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and item.name in PY_TEARDOWN_NAMES
-        ]
-    return []
+        if not FIXTURE.search(marks):
+            continue
+        td_spans = _fixture_teardown_spans(node, offsets)
+        call_always, call_chunks = _cleanup_calls_in(node.body, code, offsets, helpers)
+        td_text = "\n".join([*(code[s:e] for s, e in td_spans), *call_chunks])
+        if td_text:
+            found[node.name] = (td_text, bool(AUTOUSE.search(marks)))
+            always += td_spans + call_always
+    return found, always
+
+
+def _conftest_fixtures(name: str, texts: dict[str, str]) -> dict[str, tuple[str, bool]]:
+    found: dict[str, tuple[str, bool]] = {}
+    for parent in reversed(list(PurePosixPath(name).parents)):
+        rel = (
+            "conftest.py" if str(parent) == "." else f"{parent.as_posix()}/conftest.py"
+        )
+        if (raw := texts.get(rel)) is not None:
+            fixtures, _ = _py_yield_fixtures(raw, strip_comments(rel, raw))
+            found.update(fixtures)
+    return found
+
+
+def _py_fn_pairs(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    scope: tuple[int, int],
+    text: str,
+    code: str,
+    offsets: object,
+    helpers: dict[str, tuple[tuple[int, int], str]],
+    fixtures: dict[str, tuple[str, bool]],
+) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], str]]]:
+    from clock_scope import Offsets, used_fixtures
+
+    assert isinstance(offsets, Offsets)
+    always: list[tuple[int, int]] = []
+    pairs: list[tuple[tuple[int, int], str]] = []
+    fn_span = offsets.span(node)
+    if node.name in PY_TEARDOWN_NAMES:
+        always.append(fn_span)
+        pairs.append((scope, code[fn_span[0] : fn_span[1]]))
+        return always, pairs
+    call_always, call_chunks = _cleanup_calls_in(node.body, code, offsets, helpers)
+    target_scope = scope if node.name in PY_SETUP_NAMES else fn_span
+    always += call_always
+    for chunk in call_chunks:
+        pairs.append((target_scope, chunk))
+    used = set(used_fixtures(text, node))
+    for fname, (td_text, is_autouse) in fixtures.items():
+        if is_autouse or fname in used:
+            pairs.append((fn_span, td_text))
+    return always, pairs
 
 
 def _py_always_scopes(
-    text: str,
-) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], tuple[int, int]]]]:
-    from clock_scope import Offsets
+    name: str, text: str, code: str, texts: dict[str, str]
+) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], str]]]:
+    from clock_scope import FUNCTIONS, Offsets
 
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return [], []
     offsets = Offsets(text)
-    pairs: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    helpers = _py_helpers(tree, code, offsets)
+    local_fixtures, always = _py_yield_fixtures(text, code)
+    fixtures = {**_conftest_fixtures(name, texts), **local_fixtures}
+    pairs: list[tuple[tuple[int, int], str]] = []
     for node in ast.walk(tree):
-        pairs += _py_node_pairs(node, offsets)
+        if isinstance(node, ast.Try) and node.body and node.finalbody:
+            try_span = (offsets.span(node.body[0])[0], offsets.span(node.body[-1])[1])
+            fin_span = (
+                offsets.span(node.finalbody[0])[0],
+                offsets.span(node.finalbody[-1])[1],
+            )
+            always.append(fin_span)
+            pairs.append((try_span, code[fin_span[0] : fin_span[1]]))
+        elif isinstance(node, ast.ClassDef):
+            cls_span = offsets.span(node)
+            for item in node.body:
+                if isinstance(item, FUNCTIONS):
+                    item_always, item_pairs = _py_fn_pairs(
+                        item, cls_span, text, code, offsets, helpers, fixtures
+                    )
+                    always += item_always
+                    pairs += item_pairs
     for item in tree.body:
-        if (
-            isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and item.name in PY_TEARDOWN_NAMES
-        ):
-            pairs.append(((0, len(text)), offsets.span(item)))
-    return [restore for _, restore in pairs], pairs
+        if isinstance(item, FUNCTIONS):
+            item_always, item_pairs = _py_fn_pairs(
+                item, (0, len(text)), text, code, offsets, helpers, fixtures
+            )
+            always += item_always
+            pairs += item_pairs
+    return always, pairs
 
 
 def _restores_kind(block: str, kind: str) -> bool:
@@ -271,7 +432,7 @@ def _is_mutation_covered(
     pos: int,
     kind: str,
     always: list[tuple[int, int]],
-    pairs: list[tuple[tuple[int, int], tuple[int, int]]],
+    pairs: list[tuple[tuple[int, int], str]],
 ) -> bool:
     if any(start <= pos < end for start, end in always):
         return True
@@ -280,9 +441,8 @@ def _is_mutation_covered(
     if EXPECT_LINE.match(code[line_start : len(code) if line_end < 0 else line_end]):
         return True
     return any(
-        scope[0] <= pos < scope[1]
-        and _restores_kind(code[restore[0] : restore[1]], kind)
-        for scope, restore in pairs
+        scope[0] <= pos < scope[1] and _restores_kind(restore_text, kind)
+        for scope, restore_text in pairs
     )
 
 
@@ -292,7 +452,7 @@ def _uncovered_kind_hits(
     kind: str,
     pattern: re.Pattern[str],
     always: list[tuple[int, int]],
-    pairs: list[tuple[tuple[int, int], tuple[int, int]]],
+    pairs: list[tuple[tuple[int, int], str]],
 ) -> list[str]:
     seen: set[int] = set()
     hits: list[str] = []
@@ -322,9 +482,9 @@ def hosted_spec_hits(texts: dict[str, str], repo_hosted: bool) -> list[str]:
         if not any(pattern.search(code) for pattern in ACCOUNT_MUTATIONS.values()):
             continue
         always, pairs = (
-            _py_always_scopes(text)
+            _py_always_scopes(name, text, code, texts)
             if name.endswith(".py")
-            else _js_always_scopes(name, text)
+            else _js_always_scopes(name, text, code)
         )
         for kind, pattern in ACCOUNT_MUTATIONS.items():
             hits += _uncovered_kind_hits(name, code, kind, pattern, always, pairs)
