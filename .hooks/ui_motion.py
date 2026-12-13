@@ -10,7 +10,11 @@ MOTION_RULES = {
     "pressed-shift": "States",
     "hidden-size": "States",
 }
-KEYFRAMES_JS = r"""const seconds = (v) => (v.endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000);
+MOTION_JS = r"""{
+const MO = MOTION_JSON;
+const LAYOUT = /^(width|height|top|left|right|bottom|margin|padding|min-|max-)/;
+const ENTERS = "[role=dialog],[role=alertdialog],[role=menu],[role=tooltip],[role=alert],[role=status],[popover],dialog";
+const seconds = (v) => (v.endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000);
 const frameProps = new Map();
 let unreadSheets = false;
 const applies = (media) => !media || !media.mediaText || matchMedia(media.mediaText).matches;
@@ -23,12 +27,6 @@ const readFrames = (rules) => {
   }
 };
 for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) if (!sheet.disabled && applies(sheet.media)) readSheet(sheet);
-"""
-MOTION_JS = r"""{
-const MO = MOTION_JSON;
-const LAYOUT = /^(width|height|top|left|right|bottom|margin|padding|min-|max-)/;
-const ENTERS = "[role=dialog],[role=alertdialog],[role=menu],[role=tooltip],[role=alert],[role=status],[popover],dialog";
-KEYFRAMES_JS
 const listOf = (v) => v.match(/[a-z-]+(?:\([^)]*\))?/g) || [];
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
 let moves = false;
@@ -134,6 +132,4 @@ if (area && right - left >= MO.min_region_px && bottom - top >= MO.min_region_px
 
 def motion_script() -> str:
     """The motion rules and the empty share of a page, after the shared element pass."""
-    return MOTION_JS.replace("MOTION_JSON", json.dumps(MOTION_LIMITS)).replace(
-        "KEYFRAMES_JS", KEYFRAMES_JS
-    )
+    return MOTION_JS.replace("MOTION_JSON", json.dumps(MOTION_LIMITS))
