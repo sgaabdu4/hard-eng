@@ -153,16 +153,17 @@ def _leading_word(raw: str) -> str:
 
 
 def _dart_declared(line: str) -> list[str]:
-    if "=" in line:
-        head = line.partition("=")[0].split()
-        word = _leading_word(head[-1]) if head else ""
-        if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
-            return [word]
-    if "(" in line:
-        head = line.partition("(")[0].split()
-        word = _leading_word(head[-1]) if head else ""
-        if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
-            return [word]
+    eq_pos, paren_pos = line.find("="), line.find("(")
+    if eq_pos != -1 and (paren_pos == -1 or eq_pos < paren_pos):
+        sep = "="
+    elif paren_pos != -1:
+        sep = "("
+    else:
+        return []
+    head = line.partition(sep)[0].split()
+    word = _leading_word(head[-1]) if head else ""
+    if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
+        return [word]
     return []
 
 
@@ -297,7 +298,7 @@ def _toml_inline_keys(line: str) -> list[str] | None:
     if present is None:
         return None
     found: list[str] = []
-    for key in sorted(present):
+    for key in present:
         leaf = key.rsplit(".", 1)[-1]
         if _is_ident(leaf):
             found.append(key)
@@ -315,7 +316,7 @@ def _toml_keys(line: str) -> list[str]:
         left, _, right = stripped.partition("=")
         if (
             not right.startswith("=")
-            and "{" in right
+            and right.lstrip().startswith("{")
             and (inline := _toml_inline_keys(stripped))
         ):
             return inline
@@ -416,7 +417,12 @@ def _filter_still_present(
                 path.lower().endswith(".toml")
                 and (present := _toml_present_keys(text)) is not None
             ):
-                remaining_dotted.difference_update(present)
+                remaining_dotted = {
+                    item
+                    for item in remaining_dotted
+                    if item not in present
+                    and not any(key.endswith("." + item) for key in present)
+                }
             elif "." in text:
                 remaining_dotted = {
                     item
