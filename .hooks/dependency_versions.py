@@ -121,14 +121,16 @@ def changed_only_versions(root: Path, base: str, name: str) -> bool:
     old = base_blob(root, base, name)
     if old is None or not path.is_file():
         return False
-    if not pinned and file in DEPENDENCY_LOCKS:
-        return True
     try:
         before, after = old.decode(), path.read_text()
         if pinned:
             from dependency_bump import MARIONETTE
 
             return MARIONETTE.sub(MASK, before) == MARIONETTE.sub(MASK, after)
+        if file in DEPENDENCY_LOCKS:
+            from lock_lines import lock_versions_only
+
+            return lock_versions_only(file, before, after)
         return file in VERSION_MANIFESTS and shape(file, before) == shape(file, after)
     except ValueError:
         return False
@@ -146,7 +148,7 @@ def pins_only(root: Path, base: str, name: str) -> bool:
 
 
 def versions_only(root: Path, base: str, changed: set[str]) -> bool:
-    """Each changed file is a skill submodule pointer that moved, a pin file that moved only tool pins, or a file that changed only versions; a lock file may change freely."""
+    """Each changed file is a skill submodule pointer that moved, a pin file that moved only tool pins, or a file that changed only versions; a lock file changes only versions and the URLs and hashes of packages whose version moved."""
     return all(
         pointer_moved(root, base, name)
         if name.startswith(SKILL_SUBMODULES)
