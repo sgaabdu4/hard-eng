@@ -2,7 +2,6 @@
 
 import json
 import tomllib
-from pathlib import Path
 
 from gate_config import JsonObject
 from mcp_sync import (
@@ -106,7 +105,13 @@ def _table_entry_block(
     in_section = False
     key_forms = (server, toml_string(server), f"'{server}'")
     matched: list[tuple[int, str]] = []
+    depth = 0
     for idx, raw in enumerate(lines):
+        if depth > 0:
+            matched.append((idx + 1, raw))
+            delta, _ = _delimiter_line_delta(raw, True, "{[", "}]")
+            depth = max(0, depth + delta)
+            continue
         stripped = raw.strip()
         if stripped.startswith("["):
             if in_section:
@@ -120,6 +125,8 @@ def _table_entry_block(
                 rest = stripped[len(form) :].lstrip()
                 if rest.startswith(("=", ".")):
                     matched.append((idx + 1, raw))
+                    delta, _ = _delimiter_line_delta(rest, True, "{[", "}]")
+                    depth = max(0, delta)
                 break
     return (matched[0][0], matched) if matched else None
 
@@ -187,7 +194,9 @@ def _json_server_block(
     return start + 1, block
 
 
-def _bracket_line_delta(segment: str, is_toml: bool) -> tuple[int, bool]:
+def _delimiter_line_delta(
+    segment: str, is_toml: bool, open_chars: str, close_chars: str
+) -> tuple[int, bool]:
     delta = 0
     seen = False
     pos = 0
@@ -199,10 +208,10 @@ def _bracket_line_delta(segment: str, is_toml: bool) -> tuple[int, bool]:
             continue
         if is_toml and ch == "#":
             break
-        if ch == "[":
+        if ch in open_chars:
             delta += 1
             seen = True
-        elif ch == "]":
+        elif ch in close_chars:
             delta -= 1
         pos += 1
     return delta, seen
@@ -217,7 +226,7 @@ def _bracket_span(
     for idx in range(start_idx, len(block)):
         line_no, raw = block[idx]
         segment = raw[col:] if idx == start_idx else raw
-        delta, line_seen = _bracket_line_delta(segment, is_toml)
+        delta, line_seen = _delimiter_line_delta(segment, is_toml, "[", "]")
         depth += delta
         seen = seen or line_seen
         span.append(line_no)
@@ -226,20 +235,29 @@ def _bracket_span(
     return span
 
 
-def _field_span(block: list[tuple[int, str]], is_toml: bool, key: str) -> list[int]:
-    toml_forms = (key, f'"{key}"', f"'{key}'")
+def _toml_field_sep(raw: str, stripped: str, key: str, server: str) -> int:
+    key_forms = (key, f'"{key}"', f"'{key}'")
+    srv_forms = (server, toml_string(server), f"'{server}'")
+    forms = (*key_forms, *(f"{sf}.{kf}" for sf in srv_forms for kf in key_forms))
+    for form in forms:
+        if stripped.startswith(form):
+            rest = stripped[len(form) :].lstrip()
+            if rest.startswith("="):
+                return raw.find("=", len(raw) - len(stripped) + len(form))
+            return -1
+    return -1
+
+
+def _field_span(
+    block: list[tuple[int, str]], is_toml: bool, key: str, server: str
+) -> list[int]:
     for idx, (line_no, raw) in enumerate(block):
         stripped = raw.lstrip()
-        sep_col = -1
         if is_toml:
-            for form in toml_forms:
-                if stripped.startswith(form):
-                    rest = stripped[len(form) :].lstrip()
-                    if rest.startswith("="):
-                        sep_col = raw.find("=", len(raw) - len(stripped) + len(form))
-                    break
+            sep_col = _toml_field_sep(raw, stripped, key, server)
         else:
             token = f'"{key}"'
+            sep_col = -1
             if (at := raw.find(token)) >= 0:
                 rest = raw[at + len(token) :].lstrip()
                 if rest.startswith(":"):
@@ -260,62 +278,36 @@ def _target_lines(name: str, text: str, server: str, entry: JsonObject) -> list[
         if is_toml
         else _json_server_block(lines, server)
     )
-    keys = (
-        ("command", "args", "cwd")
-        if entry.get("command")
-        else ("url", "serverUrl", "type")
-    )
-    found: list[int] = []
-    for key in keys:
-        found.extend(_field_span(block, is_toml, key))
-    if found:
-        return sorted(set(found))
-    if block:
-        return sorted({ln for ln, _ in block})
-    return [header]
+    primary = ("command",) if entry.get("command") else ("url", "serverUrl")
+    extras = ("args", "cwd") if entry.get("command") else ("type",)
+    primary_lines: list[int] = []
+    for key in primary:
+        primary_lines.extend(_field_span(block, is_toml, key, server))
+    if not primary_lines:
+        return sorted({ln for ln, _ in block}) if block else [header]
+    found = list(primary_lines)
+    for key in extras:
+        found.extend(_field_span(block, is_toml, key, server))
+    return sorted(set(found))
 
 
 def _server_line(name: str, text: str, server: str, entry: JsonObject) -> int:
     return _target_lines(name, text, server, entry)[0]
 
 
-def _resolve_alias_text(
-    root: Path, texts: dict[str, str], names: set[str], name: str
-) -> tuple[str, str] | None:
-    if name in texts:
-        return name, texts[name]
-    if name not in names:
-        return None
-    path = root / name
-    if not path.is_symlink():
-        return None
-    try:
-        target = path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
-    if target in texts:
-        return target, texts[target]
-    return None
-
-
 def _parsed_mcp_sources(
-    root: Path, texts: dict[str, str], names: list[str]
+    texts: dict[str, str],
 ) -> tuple[list[McpOccurrence], set[str]]:
-    name_set = set(names)
     sources: list[McpOccurrence] = []
-    seen_pairs: set[tuple[str, str]] = set()
     present_providers: set[str] = set()
     candidates = [(file, provider) for provider, file in PROVIDER_FILES.items()] + [
-        (file, "agy") for file in sorted(name_set) if is_plugin_mcp_path(file)
+        (file, "agy") for file in sorted(texts) if is_plugin_mcp_path(file)
     ]
-    for logical, provider in candidates:
-        resolved = _resolve_alias_text(root, texts, name_set, logical)
-        if resolved is None:
+    for fname, provider in candidates:
+        if fname not in texts:
             continue
-        actual, content = resolved
-        if (provider, actual) in seen_pairs:
-            continue
-        is_toml = logical.endswith(".toml")
+        content = texts[fname]
+        is_toml = fname.endswith(".toml")
         try:
             loaded = tomllib.loads(content) if is_toml else json.loads(content)
         except ValueError:
@@ -327,8 +319,7 @@ def _parsed_mcp_sources(
         )
         if not isinstance(servers, dict):
             continue
-        seen_pairs.add((provider, actual))
-        sources.append((actual, provider, content, servers))
+        sources.append((fname, provider, content, servers))
         present_providers.add(provider)
     return sources, present_providers
 
@@ -412,27 +403,29 @@ def _target_mismatch_hits(occurrences: dict[str, list[McpOccurrence]]) -> list[s
 
 
 def _eligible_missing_sources(
-    items: list[McpOccurrence], providers_with: set[str], target_provider: str
+    items: list[McpOccurrence],
+    providers_with: set[str],
+    target_provider: str,
+    has_standalone_agy: bool,
 ) -> list[tuple[str, str, JsonObject]]:
     source_items = (
         [item for item in items if item[1] == "claude"]
-        if target_provider == "agy" and "claude" in providers_with
+        if target_provider == "agy"
+        and has_standalone_agy
+        and "claude" in providers_with
         else items
     )
-    seen_fnames: set[str] = set()
-    eligible: list[tuple[str, str, JsonObject]] = []
-    for fname, provider, content, entry in source_items:
-        if fname not in seen_fnames and _compatible_for_provider(
-            provider, target_provider, entry
-        ):
-            seen_fnames.add(fname)
-            eligible.append((fname, content, entry))
-    return eligible
+    return [
+        (fname, content, entry)
+        for fname, provider, content, entry in source_items
+        if _compatible_for_provider(provider, target_provider, entry)
+    ]
 
 
 def _missing_provider_hits(
     occurrences: dict[str, list[McpOccurrence]],
     present_providers: set[str],
+    has_standalone_agy: bool,
 ) -> list[str]:
     hits: list[str] = []
     for server in sorted(occurrences):
@@ -444,7 +437,9 @@ def _missing_provider_hits(
                 or target_provider in providers_with
             ):
                 continue
-            eligible = _eligible_missing_sources(items, providers_with, target_provider)
+            eligible = _eligible_missing_sources(
+                items, providers_with, target_provider, has_standalone_agy
+            )
             if not eligible:
                 continue
             target_file = PROVIDER_FILES[target_provider]
@@ -465,13 +460,17 @@ def _missing_provider_hits(
     return hits
 
 
-def mcp_drift_hits(root: Path, texts: dict[str, str], names: list[str]) -> list[str]:
+def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
     """Detect target/version mismatches and missing compatible MCP entries across present providers."""
-    sources, present_providers = _parsed_mcp_sources(root, texts, names)
+    sources, present_providers = _parsed_mcp_sources(texts)
     if len(sources) < 2:
         return []
     occurrences = _collect_mcp_occurrences(sources)
     hits = _target_mismatch_hits(occurrences)
     if len(present_providers) >= 2:
-        hits.extend(_missing_provider_hits(occurrences, present_providers))
+        hits.extend(
+            _missing_provider_hits(
+                occurrences, present_providers, ".agents/mcp_config.json" in texts
+            )
+        )
     return hits

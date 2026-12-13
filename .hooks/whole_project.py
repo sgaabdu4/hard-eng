@@ -605,29 +605,8 @@ def whole_scan(changed: set[str] | None) -> bool:
     return changed is None or is_ci_env() or bool(os.environ.get("CI"))
 
 
-def _mcp_alias_changed(
-    root: Path, texts: dict[str, str], names: list[str], changed: set[str]
-) -> bool:
-    root_resolved = root.resolve()
-    for logical in (".mcp.json", ".codex/config.toml", ".agents/mcp_config.json"):
-        if logical in texts or logical not in names:
-            continue
-        path = root / logical
-        if not path.is_symlink():
-            continue
-        try:
-            target = path.resolve().relative_to(root_resolved).as_posix()
-        except ValueError:
-            continue
-        if target in changed:
-            return True
-    return False
-
-
 def _mcp_drift_needed(
-    root: Path,
     texts: dict[str, str],
-    names: list[str],
     changed: set[str] | None,
     scan_all: bool,
     has_plugins: bool,
@@ -639,24 +618,11 @@ def _mcp_drift_needed(
             or ".codex/config.toml" in changed
             or ".agents/mcp_config.json" in changed
             or any(
-                "/mcp_config.json" in name
+                name[-16:] == "/mcp_config.json"
                 and name[:16] == ".agents/plugins/"
+                and len(name) > 32
                 and name.count("/") == 3
                 for name in changed
-            )
-            or (
-                (
-                    (".mcp.json" not in texts and ".mcp.json" in names)
-                    or (
-                        ".codex/config.toml" not in texts
-                        and ".codex/config.toml" in names
-                    )
-                    or (
-                        ".agents/mcp_config.json" not in texts
-                        and ".agents/mcp_config.json" in names
-                    )
-                )
-                and _mcp_alias_changed(root, texts, names, changed)
             )
         )
     )
@@ -664,16 +630,14 @@ def _mcp_drift_needed(
         ".mcp.json" in texts
         or ".codex/config.toml" in texts
         or ".agents/mcp_config.json" in texts
-        or ".mcp.json" in names
-        or ".codex/config.toml" in names
-        or ".agents/mcp_config.json" in names
         or (
             has_plugins
             and any(
-                "/mcp_config.json" in name
+                name[-16:] == "/mcp_config.json"
                 and name[:16] == ".agents/plugins/"
+                and len(name) > 32
                 and name.count("/") == 3
-                for name in names
+                for name in texts
             )
         )
     )
@@ -769,10 +733,10 @@ def whole_kinds(
 
         if plugin_hits := agy_plugin_hits(root, texts):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
-    if _mcp_drift_needed(root, texts, names, changed, scan_all, has_plugins):
+    if _mcp_drift_needed(texts, changed, scan_all, has_plugins):
         from mcp_drift import MCP_DRIFT_HEADER, mcp_drift_hits
 
-        if drift_hits := mcp_drift_hits(root, texts, names):
+        if drift_hits := mcp_drift_hits(texts):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")

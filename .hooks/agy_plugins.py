@@ -167,6 +167,19 @@ def _command_errors(
     return hits
 
 
+def valid_oauth_client_id(oauth: JsonObject) -> bool:
+    if "clientId" not in oauth:
+        return True
+    client_id = oauth["clientId"]
+    return isinstance(client_id, str) and bool(client_id.strip())
+
+
+def valid_agy_oauth(value: JsonValue) -> JsonObject | None:
+    if not isinstance(value, dict) or not value or not valid_oauth_client_id(value):
+        return None
+    return dict(value)
+
+
 def _agy_oauth_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]:
     hits: list[str] = []
     if "authProviderType" in entry and entry["authProviderType"] != AGY_AUTH_PROVIDER:
@@ -176,12 +189,7 @@ def _agy_oauth_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]
         )
     if "oauth" in entry:
         oauth = entry["oauth"]
-        if not isinstance(oauth, dict) or (
-            "clientId" in oauth
-            and (
-                not isinstance(oauth["clientId"], str) or not oauth["clientId"].strip()
-            )
-        ):
+        if not isinstance(oauth, dict) or not valid_oauth_client_id(oauth):
             hits.append(
                 f'{rel_cfg} server `{server}` sets invalid "oauth.clientId"; '
                 "Antigravity requires a non-empty string"
@@ -333,7 +341,7 @@ def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
 
 
 def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
-    from mcp_sync import string_dict, valid_agy_oauth
+    from mcp_sync import string_dict
 
     if settings.get("headersHelper"):
         return None
@@ -447,12 +455,11 @@ def _mirrored_for_plugin(
     from mcp_setup import retired_server
     from mcp_sync import entries_disagree
 
-    if service in claude_servers and not retired_server(
-        service, claude_servers[service]
+    if (
+        service in claude_servers
+        and not retired_server(service, claude_servers[service])
+        and (mirrored := agy_server_from_claude(claude_servers[service])) is not None
     ):
-        mirrored = agy_server_from_claude(claude_servers[service])
-        if mirrored is None:
-            return None
         codex_entry = codex_servers.get(service)
         if codex_entry is not None and not retired_server(service, codex_entry):
             if (
@@ -483,12 +490,7 @@ def _plugin_fill_candidate(
         return detected[service]
     if service in agy_defined:
         return None
-    if service in peer_launchers:
-        mirrored = _mirrored_for_plugin(service, claude_servers, codex_servers)
-        if mirrored is not None and mirrored.get("command") == peer_launchers[service]:
-            return mirrored
-        return None
-    if service in pending:
+    if service in pending and service not in peer_launchers:
         return None
     return _mirrored_for_plugin(service, claude_servers, codex_servers)
 
@@ -635,24 +637,10 @@ def is_git_ignored(root: Path, name: str) -> bool:
     return not _git_tracked(root, name)
 
 
-def resolved_config_path(root: Path, name: str) -> str:
+def is_symlink_destination(root: Path, name: str) -> bool:
     path = root / name
-    if not path.is_symlink():
-        return name
-    resolved = path.resolve()
-    root_resolved = root.resolve()
-    if not resolved.is_relative_to(root_resolved):
-        return name
-    target = resolved.relative_to(root_resolved).as_posix()
-    if target != name and _git_tracked(root, name) and _git_tracked(root, target):
-        return target
-    return name
-
-
-def shared_config_destinations(root: Path) -> set[str]:
-    counts: dict[str, int] = {}
-    for name in (".mcp.json", ".codex/config.toml", ".agents/mcp_config.json"):
-        if (root / name).exists() or (root / name).is_symlink():
-            dest = resolved_config_path(root, name)
-            counts[dest] = counts.get(dest, 0) + 1
-    return {dest for dest, count in counts.items() if count > 1}
+    while path != root:
+        if path.is_symlink():
+            return True
+        path = path.parent
+    return False

@@ -9,7 +9,6 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from gate_config import JsonObject, JsonValue, json_file
 from project_files import read_project_file
 
-AGY_AUTH_PROVIDER = "google_credentials"
 PROVIDER_FILES = {
     "claude": ".mcp.json",
     "codex": ".codex/config.toml",
@@ -84,15 +83,9 @@ def timeout_seconds(value: JsonValue) -> int | None:
     return value if isinstance(value, int) else math.ceil(value)
 
 
-def valid_agy_oauth(value: JsonValue) -> JsonObject | None:
-    if not isinstance(value, dict) or not value:
-        return None
-    if "clientId" in value and nonempty_str(value["clientId"]) is None:
-        return None
-    return dict(value)
-
-
 def _valid_claude_oauth(value: JsonValue) -> JsonObject | None:
+    from agy_plugins import valid_agy_oauth
+
     valid = valid_agy_oauth(value)
     if valid is None or not (valid.keys() <= CLAUDE_OAUTH_KEYS):
         return None
@@ -211,7 +204,7 @@ def append_codex_table(codex_config: str, server: str, settings: JsonObject) -> 
             f"Cannot append Codex MCP server `{server}` to `.codex/config.toml` without producing invalid TOML"
         )
     before = codex_config[:close].rstrip()
-    sep = "" if before.endswith("{") else ", "
+    sep = " " if before.endswith(("{", ",")) else ", "
     entry = f"{toml_string(server)} = {toml_value(settings)}"
     updated = f"{before}{sep}{entry} {codex_config[close:]}"
     tomllib.loads(updated)
@@ -279,6 +272,8 @@ def peer_transport_target(settings: JsonObject) -> tuple[str, str] | None:
 
 
 def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
+    from agy_plugins import AGY_AUTH_PROVIDER
+
     if (
         not isinstance(settings, dict)
         or is_disabled_entry(settings)
@@ -315,6 +310,8 @@ def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
 
 
 def codex_server_from_peer(settings: JsonValue) -> JsonObject | None:
+    from agy_plugins import AGY_AUTH_PROVIDER
+
     if (
         not isinstance(settings, dict)
         or is_disabled_entry(settings)
@@ -405,15 +402,12 @@ def _agreed_candidate(
 
 
 def _mirror_into_codex(
-    root: Path,
     changes: dict[str, str],
     skip: set[str],
     codex_config: str,
     codex_existing: JsonObject,
     sources: list[JsonObject],
 ) -> str:
-    from agy_plugins import resolved_config_path
-
     added = codex_config
     seen = set(codex_existing) | skip
     candidates = sorted({key for source in sources for key in source} - seen)
@@ -423,7 +417,7 @@ def _mirror_into_codex(
         ) is not None:
             added = append_codex_table(added, server, mirrored)
     if added != codex_config:
-        changes[resolved_config_path(root, ".codex/config.toml")] = added
+        changes[".codex/config.toml"] = added
     return added
 
 
@@ -435,8 +429,6 @@ def _mirror_into_claude(
     claude_existing: JsonObject,
     sources: list[JsonObject],
 ) -> set[str]:
-    from agy_plugins import resolved_config_path
-
     before = json.dumps(claude_current)
     seen = set(claude_existing) | skip
     added: set[str] = set()
@@ -448,9 +440,7 @@ def _mirror_into_claude(
             claude_existing[server] = mirrored
             added.add(server)
     if json.dumps(claude_current) != before:
-        changes[resolved_config_path(root, ".mcp.json")] = json_file(
-            root, claude_current
-        )
+        changes[".mcp.json"] = json_file(root, claude_current)
     return added
 
 
@@ -464,16 +454,11 @@ def mirror_peer_mcp_configs(
     claude_existing: JsonObject,
     codex_config: str,
 ) -> tuple[str, set[str]]:
-    from agy_plugins import (
-        is_git_ignored,
-        resolved_config_path,
-        shared_config_destinations,
-    )
+    from agy_plugins import is_git_ignored, is_symlink_destination
     from supabase_setup import reject_unsafe_supabase_mcp
 
     claude_ignored = is_git_ignored(root, ".mcp.json")
     codex_ignored = is_git_ignored(root, ".codex/config.toml")
-    shared_dests = shared_config_destinations(root)
     tracked_claude = {} if claude_ignored else claude_snapshot
     tracked_codex = {} if codex_ignored else codex_snapshot
     agy_maps = _read_agy_server_maps(root)
@@ -481,12 +466,8 @@ def mirror_peer_mcp_configs(
         reject_unsafe_supabase_mcp(
             agy_map, ".agents/mcp_config.json", require_migration="supabase" in skip
         )
-    if (
-        not codex_ignored
-        and resolved_config_path(root, ".codex/config.toml") not in shared_dests
-    ):
+    if not codex_ignored and not is_symlink_destination(root, ".codex/config.toml"):
         codex_config = _mirror_into_codex(
-            root,
             changes,
             skip,
             codex_config,
@@ -494,10 +475,7 @@ def mirror_peer_mcp_configs(
             [tracked_claude, *agy_maps],
         )
     mirrored_claude: set[str] = set()
-    if (
-        not claude_ignored
-        and resolved_config_path(root, ".mcp.json") not in shared_dests
-    ):
+    if not claude_ignored and not is_symlink_destination(root, ".mcp.json"):
         mirrored_claude = _mirror_into_claude(
             root,
             changes,
@@ -571,21 +549,24 @@ def _scrub_header_value(arg: str) -> str | None:
     return None
 
 
+def _redact_header_arg(val: str) -> str:
+    if ":" in val and not val.partition(":")[2].startswith("//"):
+        hdr, _, _ = val.partition(":")
+        return f"{hdr}: <redacted>"
+    return "<redacted>"
+
+
 def _scrub_arg(arg: str, prev_secret_flag: bool, prev_header_flag: bool) -> str:
     from secret_text import is_secret_value, key_words
 
     if prev_secret_flag:
         return "<redacted>"
     if prev_header_flag:
-        if (scrubbed := _scrub_header_value(arg)) is not None:
-            return scrubbed
-        return "<redacted>" if is_secret_value(arg) else arg
+        return _redact_header_arg(arg)
     if "=" in arg:
         key, _, val = arg.partition("=")
         if key.lower() in HEADER_FLAGS:
-            if (scrubbed := _scrub_header_value(val)) is not None:
-                return f"{key}={scrubbed}"
-            return f"{key}=<redacted>" if is_secret_value(val) else arg
+            return f"{key}={_redact_header_arg(val)}"
         if (set(key_words(key.lstrip("-"))) & SECRET_FLAG_WORDS) or is_secret_value(
             val, (key,)
         ):
