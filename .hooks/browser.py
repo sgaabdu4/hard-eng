@@ -792,44 +792,9 @@ def capture_widths(
 
 
 def capture(root: Path, argv: list[str]) -> int:
-    from browser_states import keep_replay, page_line, pages_of
-    from process_group import exit_when_stopped
+    from browser_states import run_capture
 
-    exit_when_stopped()
-    parser = argparse.ArgumentParser(prog="hard-eng.py browser capture")
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("url", nargs="?")
-    source.add_argument("--states")
-    source.add_argument("--again")
-    parser.add_argument("--session", required=True)
-    parser.add_argument("--state")
-    parser.add_argument("--ring", action="append", default=[])
-    parser.add_argument("--name")
-    args = parser.parse_args(argv)
-    pages = pages_of(args)
-    if args.state:
-        args.state = str(Path(args.state).resolve())
-    tool, folder = ensure_tool(), output_folder(root)
-    limit_sessions(tool, folder, args.session)
-    found = False
-    try:
-        for index, page in enumerate(pages):
-            args.name, args.url, args.steps = page
-            if index:
-                run_tool(tool, folder, args.session, "close")
-            try:
-                images = capture_widths(tool, root, folder, args)
-            except ValueError:
-                refuse_dead_local_server(args.url)
-                raise
-            keep_replay(images, page)
-            print("\n".join(str(image) for image in images), flush=True)
-            line, page_found = page_line(page.name, images)
-            print(line, file=sys.stderr, flush=True)
-            found = found or page_found
-    finally:
-        run_tool(tool, folder, args.session, "close")
-    return 1 if found else 0
+    return run_capture(root, argv)
 
 
 def measure(root: Path, argv: list[str]) -> int:
@@ -852,6 +817,50 @@ def measure(root: Path, argv: list[str]) -> int:
     if found:
         print(line, file=sys.stderr)
     return 0
+
+
+def drag(root: Path, argv: list[str]) -> int:
+    """Drag one item of the open page to another with real mouse steps, and judge every frame of it."""
+    from ui_drag_probe import READ_JS, drag_faults, log_script, path
+
+    parser = argparse.ArgumentParser(prog="hard-eng.py browser drag")
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--item", required=True)
+    parser.add_argument("--to", required=True)
+    parser.add_argument("--handle")
+    args = parser.parse_args(argv)
+    tool, folder = ensure_tool(), output_folder(root)
+    limit_sessions(tool, folder, args.session)
+    session = args.session
+
+    def step(*arguments: str) -> str:
+        return require(run_tool(tool, folder, session, *arguments))
+
+    script = log_script(args.item, args.to, args.handle)
+    reply = json.loads(json.loads(step("eval", script)))
+    if "missing" in reply:
+        raise ValueError(f"no element on the open page matches {reply['missing']}")
+    if "offscreen" in reply:
+        raise ValueError(
+            f"{reply['offscreen']} is off screen or at its edge, where auto-scroll "
+            "moves the list; drag between items in the middle of the screen"
+        )
+    start = [str(round(value)) for value in reply["from"]]
+    step("mouse", "move", *start)
+    step("mouse", "down")
+    for x, y in path(reply["from"], reply["to"]):
+        step("mouse", "move", str(x), str(y))
+    step("mouse", "up")
+    step("wait", "800")
+    log = json.loads(json.loads(step("eval", READ_JS)))
+    faults = drag_faults(log)
+    record = folder / f"{args.name}-drag.json"
+    record.write_text(json.dumps({"faults": faults, "start": log["start"]}, indent=2))
+    print(record)
+    for fault in faults:
+        print(f"drag: {fault}", file=sys.stderr)
+    return 1 if faults else 0
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -925,8 +934,6 @@ def dispatch(root: Path, argv: list[str]) -> int:
     if argv[:1] == ["measure"]:
         return measure(root, argv[1:])
     if argv[:1] == ["drag"]:
-        from ui_drag_probe import drag
-
         return drag(root, argv[1:])
     if reason := refusal(argv):
         print(reason, file=sys.stderr)
