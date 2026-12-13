@@ -52,6 +52,38 @@ JEST_OPTIONS = {
     "--outputFile": True,
     "--testResultsProcessor": True,
 }
+PYTEST_CONFIG_OPTIONS = frozenset(
+    {"-c", "--config-file", "-o", "--override-ini", "--rootdir", "--confcutdir"}
+)
+PYTEST_VALUE_OPTIONS = frozenset(
+    {
+        "--cov",
+        "--cov-report",
+        "--cov-config",
+        "--cov-fail-under",
+        "--cov-context",
+        "--basetemp",
+        "--rsyncdir",
+        "--junitxml",
+        "--junit-xml",
+        "-n",
+        "--numprocesses",
+        "--dist",
+        "-p",
+        "-r",
+        "--tb",
+        "--capture",
+        "--show-capture",
+        "--maxfail",
+        "--durations",
+        "--durations-min",
+        "--import-mode",
+        "--junit-prefix",
+        "--log-file",
+        "-W",
+        "--pythonwarnings",
+    }
+)
 Narrowed = tuple[list[str], Path]
 
 
@@ -121,29 +153,74 @@ def without(words: list[str], options: dict[str, bool], dotted: str = "") -> lis
     return kept
 
 
-def pytest_selection(ran: list[str], files: list[str], directory: Path) -> list[str]:
+def _moves_pytest_config(args: list[str]) -> bool:
+    """Whether pytest arguments or `PYTEST_ADDOPTS` move or override its config or test discovery."""
+    if os.environ.get("PYTEST_ADDOPTS"):
+        return True
+    for word in args:
+        if word == "--":
+            break
+        if word.split("=", 1)[0] in PYTEST_CONFIG_OPTIONS or (
+            word.startswith(("-c", "-o")) and not word.startswith("--")
+        ):
+            return True
+    return False
+
+
+def pytest_positional_indexes(args: list[str], directory: Path) -> set[int]:
+    """Indexes in pytest arguments that are positional test paths, not values of a preceding option."""
+    from shards import named_path
+
+    found: set[int] = set()
+    skip = False
+    after_end = False
+    for index, word in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if not after_end and word == "--":
+            after_end = True
+            continue
+        if not after_end and word.startswith("-"):
+            skip = (
+                "=" not in word
+                and word in PYTEST_VALUE_OPTIONS
+                and index + 1 < len(args)
+                and not args[index + 1].startswith("-")
+            )
+            continue
+        if named_path(directory, [word]):
+            found.add(index)
+    return found
+
+
+def pytest_selection(
+    args: list[str], positional: set[int], files: list[str], directory: Path
+) -> list[str]:
     """The changed files that the first run collected: under the paths the command names, else among the files its testpaths hold, and outside Hard Eng's `--ignore=` splits; a file named on the command line runs even under `--ignore`."""
-    from shards import discover_test_files, named_path
+    from shards import discover_test_files
 
     starts = [
-        (directory / word.split("::")[0]).resolve()
-        for word in ran
-        if named_path(directory, [word])
+        (directory / args[index].split("::")[0]).resolve()
+        for index in sorted(positional)
     ]
     if not starts:
         base, sizes = discover_test_files(directory, {"path": ".", "checks": []})
         starts = [(base / name).resolve() for name in sizes]
+    options = args[: args.index("--")] if "--" in args else args
     ignored = [
         (directory / word.removeprefix("--ignore=")).resolve()
-        for word in ran
+        for word in options
         if word.startswith("--ignore=")
     ]
-    return [
-        name
-        for name in files
-        if any((path := (directory / name).resolve()).is_relative_to(s) for s in starts)
-        and not any(path.is_relative_to(skipped) for skipped in ignored)
-    ]
+    chosen: list[str] = []
+    for name in files:
+        path = (directory / name).resolve()
+        if any(path.is_relative_to(start) for start in starts) and not any(
+            path.is_relative_to(skipped) for skipped in ignored
+        ):
+            chosen.append(name)
+    return chosen
 
 
 def pytest_rerun(
@@ -156,17 +233,23 @@ def pytest_rerun(
         args = runner_arguments(ran)
     except ValueError:
         return None
-    if named_path(directory, pytest_addopts(directory)[1]):
+    addopts = pytest_addopts(directory)[1]
+    if (
+        named_path(directory, addopts)
+        or _moves_pytest_config(args)
+        or _moves_pytest_config(addopts)
+    ):
         return None
+    positional = pytest_positional_indexes(args, directory)
     prefix = ran[: len(ran) - len(args)]
     kept = [
         *prefix,
         *without(
-            [word for word in args if named_path(directory, [word]) is None],
-            {"--junitxml": True},
+            [word for index, word in enumerate(args) if index not in positional],
+            {"--junitxml": True, "--junit-xml": True},
         ),
     ]
-    chosen = pytest_selection(args, files, directory)
+    chosen = pytest_selection(args, positional, files, directory)
     if not chosen:
         return [], directory
     return [
