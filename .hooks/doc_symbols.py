@@ -5,7 +5,6 @@ from pathlib import Path, PurePosixPath
 
 from plans import _is_test as is_test_path
 from removed_tests import defined_names
-from rule_files import prose_lines
 from source_scan import JAVASCRIPT
 
 CLI_FLAG = re.compile(r"(?<![A-Za-z0-9_-])(--[a-z][a-z0-9-]{2,})(?![A-Za-z0-9_-])")
@@ -133,7 +132,7 @@ def removed_symbol_hits(
     removed: dict[str, list[tuple[int, str]]],
 ) -> list[str]:
     """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources."""
-    from doc_checks import shown_text
+    from doc_checks import doc_lines
 
     flags, names = _extract_candidates(removed)
     if not flags and not names:
@@ -143,7 +142,7 @@ def removed_symbol_hits(
         return []
     hits: list[str] = []
     for doc in docs:
-        for number, line in prose_lines(shown_text(texts[doc])):
+        for number, line in doc_lines(texts[doc]):
             for item in _doc_matches(line, gone_flags, gone_names):
                 hits.append(
                     f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
