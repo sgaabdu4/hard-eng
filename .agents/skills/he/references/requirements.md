@@ -40,6 +40,8 @@ Proof: check
 
 A source file holds no comment block longer than one line, and no comment holds a `TODO`, `FIXME`, `HACK` or `XXX` marker (the same words inside a string do not count). The changed-file check judges every changed source file. The full check judges every tracked source file and every new one that Git does not ignore, old code too, and the change that installs Hard Eng gets no exemption. Only generated output and `.agents/` are exempt. Fix each case at its cause, then remove the comment; never suppress it.
 
+In the full check, an added one-line comment that states a prose constraint (`do not remove`, `do not change`, `keep in sync`, `must match`, `must stay`) also fails; prove the constraint with a type, test or lint, then delete the comment.
+
 Proof: check
 
 ## HE-NO-SWITCH-OFF
