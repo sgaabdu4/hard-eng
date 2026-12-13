@@ -493,19 +493,57 @@ def _render_flow_mapping(lines: list[str]) -> str:
     return "{\n" + "\n".join(rendered) + "\n}"
 
 
-def _alias_span(text: str, colon: int, parent_flow: bool) -> tuple[int, str]:
-    nl = text.find("\n", colon)
+def _span_comments(
+    text: str, colon: int, start: int, end: int
+) -> tuple[int, str, list[str], str]:
+    between = text[colon + 1 : start]
+    head_line, _, rest_between = between.partition("\n")
+    head_comment = head_line[head_line.index("#") :].strip() if "#" in head_line else ""
+    pre_comments = _standalone_comments(rest_between)
+    nl = text.find("\n", end)
     line_end = nl if nl >= 0 else len(text)
-    if not parent_flow:
-        rest = text[colon + 1 : line_end]
-        comment = (" " + rest[rest.index("#") :].strip()) if "#" in rest else ""
-        return line_end, comment
+    after = text[end:line_end]
+    tail_comment = after[after.index("#") :].strip() if "#" in after else ""
+    return line_end, head_comment, pre_comments, tail_comment
+
+
+def _alias_span(text: str, colon: int) -> tuple[int, int]:
     cursor = colon + 1
-    while cursor < line_end and text[cursor] in " \t":
-        cursor += 1
-    while cursor < line_end and text[cursor] not in ",}] \t#":
-        cursor += 1
-    return cursor, ""
+    length = len(text)
+    while cursor < length:
+        if text[cursor] in " \t\n":
+            cursor += 1
+        elif text[cursor] == "#":
+            nl = text.find("\n", cursor)
+            cursor = nl + 1 if nl >= 0 else length
+        else:
+            break
+    star = token_end = cursor
+    while token_end < length and text[token_end] not in ",}] \t\n#":
+        token_end += 1
+    return star, token_end
+
+
+def _block_edit(
+    text: str,
+    colon: int,
+    start: int,
+    end: int,
+    anchor: str,
+    entries: list[str],
+    indent: str,
+) -> tuple[int, int, str]:
+    line_end, head_comment, pre_comments, tail_comment = _span_comments(
+        text, colon, start, end
+    )
+    header_parts = [part for part in (anchor, head_comment) if part]
+    if "\n" not in text[colon + 1 : end] and tail_comment:
+        header_parts.append(tail_comment)
+        tail_comment = ""
+    header = (" " + " ".join(header_parts)) if header_parts else ""
+    body_lines = [*pre_comments, *entries, *([tail_comment] if tail_comment else [])]
+    body = "\n".join(f"{indent}{line}" for line in body_lines)
+    return colon + 1, line_end, f"{header}\n{body}"
 
 
 def _mapping_occurrences(
@@ -546,17 +584,28 @@ def _relocate_anchor_edit(
     step: int,
 ) -> tuple[int, int, str]:
     colon = text.index(":", alias_key.end_mark.index)
-    end, comment = _alias_span(text, colon, bool(alias_parent.flow_style))
-    prefix = f" {anchor}" if anchor else ""
-    if value.flow_style:
-        raw = text[_mapping_body_start(text, value) : value.end_mark.index]
-        return colon + 1, end, f"{prefix} {raw}{comment}"
+    star, token_end = _alias_span(text, colon)
+    prefix = f"{anchor} " if anchor else ""
     existing = _mapping_lines(text, value)
     if alias_parent.flow_style:
-        return colon + 1, end, f"{prefix} {_render_flow_mapping(existing)}"
+        raw = (
+            text[_mapping_body_start(text, value) : value.end_mark.index]
+            if value.flow_style
+            else _render_flow_mapping(existing)
+        )
+        return star, token_end, f"{prefix}{raw}"
     indent = " " * (alias_key.start_mark.column + step)
-    body = "\n".join(f"{indent}{line}" for line in existing)
-    return colon + 1, end, f"{prefix}{comment}\n{body}"
+    if value.flow_style and not existing:
+        end, head_comment, pre_comments, tail_comment = _span_comments(
+            text, colon, star, token_end
+        )
+        tail = f" {tail_comment}" if tail_comment else ""
+        if "\n" not in text[colon + 1 : star] and not head_comment:
+            return colon + 1, end, f" {prefix}{{}}{tail}"
+        header = f" {head_comment}" if head_comment else ""
+        pre = "".join(f"\n{indent}{line}" for line in pre_comments)
+        return colon + 1, end, f"{header}{pre}\n{indent}{prefix}{{}}{tail}"
+    return _block_edit(text, colon, star, token_end, anchor, existing, indent)
 
 
 def _strip_anchor_edit(
@@ -569,34 +618,6 @@ def _strip_anchor_edit(
     return start, pos + len(anchor), ""
 
 
-def _flow_permission_edit(
-    text: str,
-    key: yaml.ScalarNode,
-    value: yaml.MappingNode,
-    entries: list[str],
-    child_indent: str,
-    keep_anchor: str,
-) -> tuple[int, int, str]:
-    colon = text.index(":", key.end_mark.index)
-    nl = text.find("\n", value.end_mark.index)
-    end_no_eol = nl if nl >= 0 else len(text)
-    between = text[colon + 1 : _mapping_body_start(text, value)]
-    head_line, _, rest_between = between.partition("\n")
-    head_comment = head_line[head_line.index("#") :].strip() if "#" in head_line else ""
-    pre_comments = _standalone_comments(rest_between)
-    after = text[value.end_mark.index : end_no_eol]
-    after_comment = after[after.index("#") :].strip() if "#" in after else ""
-    same_line = value.start_mark.line == value.end_mark.line == key.start_mark.line
-    header_parts = [part for part in (keep_anchor, head_comment) if part]
-    if same_line and after_comment:
-        header_parts.append(after_comment)
-        after_comment = ""
-    header = (" " + " ".join(header_parts)) if header_parts else ""
-    body_lines = [*pre_comments, *entries, *([after_comment] if after_comment else [])]
-    body = "\n".join(f"{child_indent}{line}" for line in body_lines)
-    return colon + 1, end_no_eol, f"{header}\n{body}"
-
-
 def _permission_edits(
     text: str,
     key: yaml.ScalarNode,
@@ -607,14 +628,12 @@ def _permission_edits(
     keep_anchor: str,
 ) -> list[tuple[int, int, str]]:
     colon = text.index(":", key.end_mark.index)
-    is_alias = value.start_mark.index < key.end_mark.index
-    if is_alias:
-        end, comment = _alias_span(text, colon, parent_flow)
+    if value.start_mark.index < key.end_mark.index:
+        star, token_end = _alias_span(text, colon)
         entries = [*_mapping_lines(text, value), *(line for _, line in missing)]
         if parent_flow:
-            return [(colon + 1, end, f" {_render_flow_mapping(entries)}")]
-        body = "\n".join(f"{child_indent}{line}" for line in entries)
-        return [(colon + 1, end, f"{comment}\n{body}")]
+            return [(star, token_end, _render_flow_mapping(entries))]
+        return [_block_edit(text, colon, star, token_end, "", entries, child_indent)]
     if not value.flow_style and value.value:
         edits: list[tuple[int, int, str]] = []
         anchor = _find_anchor(text[colon + 1 : _mapping_body_start(text, value)])
@@ -639,29 +658,77 @@ def _permission_edits(
             _mapping_body_start(text, value) if keep_anchor else value.start_mark.index
         )
         return [(replace_start, value.end_mark.index, rendered)]
-    return [_flow_permission_edit(text, key, value, entries, child_indent, keep_anchor)]
+    return [
+        _block_edit(
+            text,
+            colon,
+            _mapping_body_start(text, value),
+            value.end_mark.index,
+            keep_anchor,
+            entries,
+            child_indent,
+        )
+    ]
+
+
+def _last_flow_char(segment: str) -> str:
+    in_quote = ""
+    last = ""
+    index = 0
+    while index < len(segment):
+        ch = segment[index]
+        if in_quote:
+            if ch == "\\" and in_quote == '"':
+                index += 1
+            elif ch == in_quote:
+                in_quote = ""
+            last = ch
+        elif ch in {"'", '"'}:
+            in_quote = last = ch
+        elif ch == "#" and (index == 0 or segment[index - 1] in " \t\n"):
+            nl = segment.find("\n", index)
+            index = nl if nl >= 0 else len(segment)
+        elif ch not in " \t\r\n":
+            last = ch
+        index += 1
+    return last
+
+
+def _flow_insert_point(text: str, job_node: yaml.MappingNode) -> tuple[int, str]:
+    close = job_node.end_mark.index - 1
+    body_start = _mapping_body_start(text, job_node)
+    sep = "" if _last_flow_char(text[body_start + 1 : close]) in {"", ","} else ","
+    at = close
+    while at > body_start + 1 and text[at - 1] in " \t":
+        at -= 1
+    if at > body_start + 1 and text[at - 1] == "\n":
+        return close, f"{sep} " if sep else ""
+    return at, f"{sep} " if sep else " "
 
 
 def _insert_job_permissions_edit(
     text: str,
     job_key: yaml.Node,
     job_node: yaml.MappingNode,
-    uses_val: yaml.Node,
     top_val: yaml.MappingNode,
     missing: list[tuple[str, str]],
 ) -> tuple[int, int, str]:
     entries = [*_mapping_lines(text, top_val), *(line for _, line in missing)]
     if job_node.flow_style:
-        at = job_node.value[-1][1].end_mark.index
-        return at, at, f", permissions: {_render_flow_mapping(entries)}"
-    prop_col = job_node.value[0][0].start_mark.column
+        at, prefix = _flow_insert_point(text, job_node)
+        return at, at, f"{prefix}permissions: {_render_flow_mapping(entries)}"
+    first_key = job_node.value[0][0]
+    prop_col = first_key.start_mark.column
     step = max(prop_col - job_key.start_mark.column, 2)
     prop_indent = " " * prop_col
     child_indent = " " * (prop_col + step)
     block = f"{prop_indent}permissions:\n" + "".join(
         f"{child_indent}{line}\n" for line in entries
     )
-    nl = text.find("\n", uses_val.end_mark.index)
+    if first_key.start_mark.index >= job_node.start_mark.index:
+        at = text.rfind("\n", 0, first_key.start_mark.index) + 1
+        return at, at, block
+    nl = text.find("\n", job_key.end_mark.index)
     return (nl + 1, nl + 1, block) if nl >= 0 else (len(text), len(text), "\n" + block)
 
 
@@ -759,7 +826,6 @@ def _top_caller_edits(
     root: yaml.MappingNode,
     jk: yaml.Node,
     jn: yaml.MappingNode,
-    uses_val: yaml.Node,
     top_perms: tuple[yaml.ScalarNode, yaml.MappingNode],
     required: tuple[tuple[str, str], ...],
     shared_top: bool,
@@ -771,7 +837,7 @@ def _top_caller_edits(
     if not (missing := _missing_scopes(val, required)):
         return []
     if shared_top:
-        return [_insert_job_permissions_edit(text, jk, jn, uses_val, val, missing)]
+        return [_insert_job_permissions_edit(text, jk, jn, val, missing)]
     if key.start_mark.index in seen_keys:
         return []
     seen_keys.add(key.start_mark.index)
@@ -812,42 +878,34 @@ def _caller_edits(
         if top_perms is not None and isinstance(top_perms[1], yaml.MappingNode)
         else None
     )
-    occurrences = _mapping_occurrences(root)
+    occ = _mapping_occurrences(root)
     job_rows = [
         (jk, jn, _mapping_pairs(jn))
         for jk, jn in jobs.value
         if isinstance(jn, yaml.MappingNode)
     ]
-    caller_job_ids = {id(jn) for _, jn, jp in job_rows if _is_hard_eng_caller(jp)}
-    shared_top = any(
-        id(jn) not in caller_job_ids and "permissions" not in jp
-        for _, jn, jp in job_rows
+    callers = {id(jn) for _, jn, jp in job_rows if _is_hard_eng_caller(jp)}
+    shared = any(
+        id(jn) not in callers and "permissions" not in jp for _, jn, jp in job_rows
     ) or (
         top_map is not None
         and any(
-            ok.start_mark.index != top_map[0].start_mark.index
-            and id(op) not in caller_job_ids
-            for ok, _, op in occurrences.get(id(top_map[1]), [])
+            ok.start_mark.index != top_map[0].start_mark.index and id(op) not in callers
+            for ok, _, op in occ.get(id(top_map[1]), [])
         )
     )
     edits: list[tuple[int, int, str]] = []
-    seen_keys: set[int] = set()
-    updated_anchors: set[int] = set()
+    seen_jobs: set[int] = set()
+    seen: set[int] = set()
+    updated: set[int] = set()
     for jk, jn, jp in job_rows:
-        if id(jn) not in caller_job_ids:
+        if id(jn) not in callers or id(jn) in seen_jobs:
             continue
+        seen_jobs.add(id(jn))
         if (job_perms := jp.get("permissions")) is not None:
             edits.extend(
                 _job_caller_edits(
-                    text,
-                    jk,
-                    jn,
-                    job_perms,
-                    required,
-                    occurrences,
-                    caller_job_ids,
-                    top_step,
-                    updated_anchors,
+                    text, jk, jn, job_perms, required, occ, callers, top_step, updated
                 )
             )
         elif top_map is not None:
@@ -857,16 +915,61 @@ def _caller_edits(
                     root,
                     jk,
                     jn,
-                    jp["uses"][1],
                     top_map,
                     required,
-                    shared_top,
+                    shared,
                     top_step,
-                    seen_keys,
-                    updated_anchors,
+                    seen,
+                    updated,
                 )
             )
     return edits
+
+
+def is_caller_permission_migration(before: str, after: str) -> bool:
+    """Whether a planned sibling workflow change actually migrated Hard Eng caller permissions."""
+    from ci_setup import migrate_tool_environment
+
+    return (
+        CALLER_WORKFLOW in before
+        and after != before
+        and migrate_tool_environment(before) != after
+    )
+
+
+def migrated_callers(root: Path, base: str, names: list[str]) -> set[str]:
+    """Regular sibling workflows whose diff from `base` migrates Hard Eng caller permissions."""
+    from debt import git_file
+    from update import contained
+
+    return {
+        name
+        for name in names
+        if not (target := root / name).is_symlink()
+        and target.is_file()
+        and contained(root, target)
+        and is_caller_permission_migration(
+            git_file(root, base, name) or "", target.read_text(errors="replace")
+        )
+    }
+
+
+def is_caller_workflow(root: Path, base: str, name: str) -> bool:
+    """Whether `name` is a sibling workflow invoking hard-eng.yml at `base` or HEAD."""
+    from debt import git_file
+    from update import is_sibling_workflow
+
+    if not is_sibling_workflow(name):
+        return False
+    target = root / name
+    head = (
+        target.read_text(errors="replace")
+        if target.is_file() and not target.is_symlink()
+        else ""
+    )
+    return (
+        CALLER_WORKFLOW in (git_file(root, base, name) or "") or CALLER_WORKFLOW in head
+    )
 
 
 def migrate_caller_permissions(

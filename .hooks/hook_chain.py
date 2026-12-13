@@ -330,8 +330,8 @@ def _base_hooks_path(root: Path, base: str, folder: str) -> str | None:
 
 def matches_planned(path: Path, want: str | None) -> bool:
     if want is None:
-        return not path.exists()
-    if not path.is_file() or path.read_bytes() != want.encode():
+        return not path.exists() and not path.is_symlink()
+    if path.is_symlink() or not path.is_file() or path.read_bytes() != want.encode():
         return False
     ok = os.name == "nt" or want != WORKTREE_LAUNCHER or path.stat().st_mode & 0o111
     return bool(ok)
