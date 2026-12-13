@@ -46,6 +46,7 @@ from shipping import (
     git,
     load_policy,
     newest_run,
+    raise_first,
     require_checkout,
 )
 
@@ -436,10 +437,7 @@ def gitlab_checks(
             failed = failed or error
             continue
         waiting = waiting or pending
-    if failed is not None:
-        raise failed
-    if waiting is not None:
-        raise waiting
+    raise_first(failed, waiting)
 
 
 def _stage_gitlab_checks(

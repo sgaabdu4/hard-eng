@@ -240,6 +240,8 @@ def _after_failed(
     """The later base commits to judge after a failed check on the PR head's tree; the failure stands when the head did not pass that check."""
     if not proven:
         raise failed
+    if failed.running is not None:
+        return []
     root, commit, base, remote = where
     ahead = _later(root, commit, base, remote)
     if ahead and time.monotonic() < deadline:
@@ -288,7 +290,7 @@ def wait_for_delivered_checks(
             return _judge(root, check, commit, merged, base)
         except FailedCheck as failed:
             proven = head_passed() if proven is None else proven
-            pending = failed
+            pending = failed.running or failed
             ahead = _after_failed(
                 failed, proven, (root, commit, base, remote), deadline
             )
