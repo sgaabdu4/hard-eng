@@ -34,15 +34,15 @@ Authority: Autonomous — the coordinator's message of 2026-12-13: "Build #1257 
 
 ## Acceptance + steps
 
-- [ ] Regression: a lock change whose registry, source or URL changes at the same version, whose hash changes at the same version, that adds or removes a package line, or that is a binary lock, needs a plan → `tests/test_dependency_versions.py::test_a_lock_change_beyond_versions_needs_a_plan`, fixing `.hooks/dependency_versions.py`
+- [ ] Regression: a lock change whose registry, source or URL changes at the same version, whose hash changes at the same version, that adds or removes a package line, or that is a binary lock, needs a plan → `tests/test_dependency_versions.py::test_a_lock_change_beyond_versions_needs_a_plan`, `tests/test_dependency_versions.py::test_a_bump_that_adds_removes_or_touches_more_still_needs_a_plan`, fixing `.hooks/dependency_versions.py`
 - [ ] Logic: a lock change that only moves versions, with the URLs, integrity and checksum lines of those packages, still needs no plan → `tests/test_dependency_versions.py::test_a_lock_bump_with_its_urls_and_hashes_needs_no_plan`
 - [ ] Regression: a version-only hotfix into the default branch ships with no plan while an earlier hotfix still waits to join the shipping branch → `tests/test_ship_routes.py::test_a_version_only_hotfix_is_judged_against_its_target`, fixing `.hooks/ship_scope.py` and `.hooks/ship_actions.py`
 - [ ] Logic: no hook gains work → N/A — counted, not a test: `hook_work.py --base origin/develop`; result in Verification
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On develop b7fa64771 with the new tests: the 8 lock refusal cases (npm source and hash at the same version, npm source with a bump, bun registry, Cargo checksum, uv index and pub hash at the same version, an added npm package) and the binary lock case pass the waiver and fail the test (9 failed); the 5 real bump shapes (npm, bun, Cargo, uv, pub, each with its URLs and hashes) pass. The hotfix case fails with "a big change needs a plan: it adds, deletes or renames the file fixed.txt", the earlier hotfix that develop lacks.
 Execution: One builder, this session; each fix starts with its failing test on b7fa64771; focused tests, ruff, ruff format, pyrefly and Semgrep `performance.yaml` on the changed hooks; then, together, `hook_work.py --base origin/develop`, `challenge --local` until the review is clean, and `check --base origin/develop --plan-stage Complete`.
 
 ## Risks + recovery
