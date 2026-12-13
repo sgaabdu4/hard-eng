@@ -17,6 +17,8 @@ from conftest import commit, git
 from gate_config import Gate, Group
 from test_plan_order import PLAN, ROW, plan, write
 
+RAN_ROOT = {"./tests": False}
+
 
 def _fix_plan(row: str) -> str:
     text = plan().replace(
@@ -83,13 +85,15 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
         "def total(x: int) -> int:\n    return x * 2\n",
     )
     groups = [_python_group()]
-    problems = regression_red.regression_red_problems(repository, base, groups)
+    problems = regression_red.regression_red_problems(
+        repository, base, groups, ran=RAN_ROOT
+    )
     assert problems == [
         f"`tests/test_calc.py::test_tax` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
     assert (
         regression_red.regression_red_problems(
-            repository, base, groups, failed_gates=["./tests"]
+            repository, base, groups, failed_gates=["./tests"], ran={"./tests": True}
         )
         == []
     )
@@ -100,6 +104,7 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
             [_python_group(part="1")],
             failed_gates=["./tests@shard"],
             shard="1",
+            ran={"./tests@shard": True},
         )
         == []
     )
@@ -181,7 +186,9 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
         )
 
     monkeypatch.setattr(regression_red, "run_in_group", spy_run)
-    param_problems = regression_red.regression_red_problems(repository, base, groups)
+    param_problems = regression_red.regression_red_problems(
+        repository, base, groups, ran=RAN_ROOT
+    )
     assert param_problems == [
         f"`tests/test_calc.py::test_total` passes on the code before the fix at `{param_pre[:12]}`; it does not reproduce the bug."
     ]
@@ -198,12 +205,12 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
     (repository / "tests/fixture.txt").symlink_to("../src/secret.txt")
     base, _ = _setup_calc_fix(
         repository,
-        "import os\nfrom conftest import BASE_FACTOR\nfrom src.calc import total\n"
-        "from vendor.lib import V\n\n"
+        "import os\nfrom pathlib import Path\n"
+        "from conftest import BASE_FACTOR\nfrom src.calc import total\n\n"
         "def test_tax() -> None:\n"
         "    assert os.environ.get('TZ') == 'Pacific/Kiritimati'\n"
         "    assert BASE_FACTOR == 2\n"
-        "    assert V == 'old'\n"
+        "    assert Path('tests/untracked_data.txt').read_text().strip() == 'branch'\n"
         "    assert total(10) == 11\n",
         "def total(x: int) -> int:\n    return x + 1\n",
     )
@@ -212,10 +219,54 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
     (repository / "tests/fixture.txt").unlink()
     write(repository, "tests/fixture.txt", "replaced\n")
     commit(repository, "update root conftest, vendor, and replace symlink fixture")
+    write(repository, "tests/untracked_data.txt", "branch\n")
+
+    head_run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-o",
+            "addopts=",
+            "-q",
+            "tests/test_calc.py::test_tax",
+        ],
+        cwd=repository,
+        env={**regression_red._test_env(), "PYTHONPATH": str(repository)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert head_run.returncode == 0, head_run.stdout + head_run.stderr
 
     hook = repository / ".git/hooks/post-checkout"
     hook.write_text("#!/bin/sh\necho hooked > .post-checkout-ran\n")
     hook.chmod(hook.stat().st_mode | stat.S_IXUSR)
+
+    vendor_seen: list[str] = []
+    real_run = regression_red.run_in_group
+
+    def inspect_run(
+        cmd: list[str],
+        *,
+        timeout: float | None,
+        cwd: Path | str | None = None,
+        env: dict[str, str] | None = None,
+        stdout: int | IO[str] | None = None,
+        stderr: int | IO[str] | None = None,
+        errors: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if cwd is not None and (Path(cwd) / "vendor/lib.py").is_file():
+            vendor_seen.append((Path(cwd) / "vendor/lib.py").read_text())
+        return real_run(
+            cmd,
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+            stdout=stdout,
+            stderr=stderr,
+            errors=errors,
+        )
 
     reads: list[set[str]] = []
     real_history = plan_order.read_history
@@ -227,17 +278,26 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
         return real_history(root, point, paths)
 
     monkeypatch.setattr(plan_order, "read_history", counted_history)
+    monkeypatch.setattr(regression_red, "run_in_group", inspect_run)
     with project_files.keeping("references"):
         plan_order.order_problem(repository, base)
         assert len(reads) == 1
         assert (
-            regression_red.regression_red_problems(repository, base, [_python_group()])
+            regression_red.regression_red_problems(
+                repository, base, [_python_group()], ran=RAN_ROOT
+            )
             == []
         )
         assert len(reads) == 1
+    assert vendor_seen == ["V = 'old'\n"]
     assert (repository / "src/secret.txt").read_text() == "keep\n"
     assert len(_worktrees(repository)) == 1
+    (repository / "tests/untracked_data.txt").unlink()
+    monkeypatch.setattr(regression_red, "run_in_group", real_run)
+    _assert_helper_and_runner_failures(repository, base)
 
+
+def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
     git(repository, "switch", "-q", "-c", "fix-under-tests", base)
     write(repository, "tests/helper.py", "def value() -> int:\n    return 0\n")
     base2 = commit(repository, "buggy test helper")
@@ -256,7 +316,9 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
     write(repository, "tests/helper.py", "def value() -> int:\n    return 1\n")
     commit(repository, "fix helper")
     assert (
-        regression_red.regression_red_problems(repository, base2, [_python_group()])
+        regression_red.regression_red_problems(
+            repository, base2, [_python_group()], ran=RAN_ROOT
+        )
         == []
     )
 
@@ -264,7 +326,9 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
     fake_pytest.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
     fake_pytest.chmod(fake_pytest.stat().st_mode | stat.S_IXUSR)
     bad_runner = [_python_group(cmd=[str(fake_pytest)])]
-    incomplete = regression_red.regression_red_problems(repository, base2, bad_runner)
+    incomplete = regression_red.regression_red_problems(
+        repository, base2, bad_runner, ran=RAN_ROOT
+    )
     assert len(incomplete) == 1 and "did not run and fail" in incomplete[0]
 
     write(
@@ -273,7 +337,9 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
         "from nonexistent_module_xyz import nope\ndef test_helper_value() -> None:\n    assert nope\n",
     )
     commit(repository, "broken collection import")
-    coll = regression_red.regression_red_problems(repository, base2, [_python_group()])
+    coll = regression_red.regression_red_problems(
+        repository, base2, [_python_group()], ran=RAN_ROOT
+    )
     assert len(coll) == 1 and "did not run and fail" in coll[0]
     assert len(_worktrees(repository)) == 1
 
@@ -551,7 +617,9 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
             },
         )
     ]
-    assert regression_red.regression_red_problems(repository, base, groups) == [
+    assert regression_red.regression_red_problems(
+        repository, base, groups, ran=RAN_ROOT
+    ) == [
         f"`tests/calc.test.ts::cart > adds tax` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
     write(
@@ -564,7 +632,10 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
         "});\n",
     )
     commit(repository, "real bun workspace regression test")
-    assert regression_red.regression_red_problems(repository, base, groups) == []
+    assert (
+        regression_red.regression_red_problems(repository, base, groups, ran=RAN_ROOT)
+        == []
+    )
     assert len(_worktrees(repository)) == 1
 
 
@@ -708,6 +779,8 @@ def test_a_pin_row_triggers_no_pre_fix_red_run(
 
     monkeypatch.setattr(regression_red, "_run_group", forbidden)
     assert (
-        regression_red.regression_red_problems(repository, base, [_python_group()])
+        regression_red.regression_red_problems(
+            repository, base, [_python_group()], ran=RAN_ROOT
+        )
         == []
     )
