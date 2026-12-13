@@ -369,19 +369,10 @@ def _deleted_debt(root: Path, target: str) -> bool:
     return changed is None or DEBT_FILE in changed
 
 
-def _has_remote(root: Path) -> bool:
-    from plans import _git_output
-
-    try:
-        return bool(_git_output(root, "remote").strip())
-    except subprocess.CalledProcessError:
-        return False
-
-
 def _foreign_mark_cleared(
     root: Path, target: str, mark_branch: str, found: tuple[str, Record] | None
 ) -> bool:
-    """Only a merge from the branch that owns the mark, after that branch cleared it, may clear the base's foreign mark."""
+    """Only a merge from the remote branch that owns the mark, after that branch cleared it, may clear the base's foreign mark."""
     from forge import release_branch
     from ship_record import _remote_tip
 
@@ -390,13 +381,8 @@ def _foreign_mark_cleared(
     ):
         tip_rec = base_record(root, tip)
         return tip_rec is None or not foreign(root, target, tip_rec)
-    if found is None:
+    if found is None or (owner := _remote_tip(root, mark_branch)) is None:
         return False
-    owner = _remote_tip(root, mark_branch)
-    if owner is None:
-        if _has_remote(root):
-            return False
-        owner = f"refs/heads/{mark_branch}"
     if not ancestor(root, found[0], owner):
         return False
     meet = _merge_base(root, target, found[0])
