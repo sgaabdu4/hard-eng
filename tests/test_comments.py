@@ -14,6 +14,7 @@ from shipping import ShippingPolicy
 from switch_off_forms import (
     ASSERTS,
     COMMENT_BLOCKS,
+    DART_SKIP_ARG_REFUSAL,
     JS_CHAINED_FORMS,
     JS_CONDITIONAL_CALLERS,
     JS_CONDITIONAL_FORMS,
@@ -25,6 +26,7 @@ from switch_off_forms import (
     RUFF_FORMS,
     SWITCHES,
     TEST_FLAGS,
+    TS_SKIP_REFUSALS,
 )
 from whole_project import validate_whole_project
 
@@ -398,10 +400,7 @@ def test_a_skip_name_used_as_a_value_is_refused_only_in_a_test_file(
         "const b = todos.map(it => it.to" + "do);\n"
     )
     validate_suppressions(root, "HEAD")
-    for name, text in (
-        ("src/list.test.ts", "const run = flag ? it.sk" + "ip : it;\n"),
-        ("src/list.ts", "it.sk" + "ip('x', () => {});\n"),
-    ):
+    for name, text in TS_SKIP_REFUSALS:
         (root / name).write_text(text)
         with pytest.raises(ValueError, match=f"{name}:1 adds") as error:
             validate_suppressions(root, "HEAD")
@@ -441,8 +440,9 @@ def test_skip_argument_counts_only_in_test_files(tmp_path: Path) -> None:
         (root / name).write_text(text)
     validate_suppressions(root, "HEAD")
     (root / "test").mkdir()
-    (root / "test/page_test.dart").write_text("test('t', () {}, ski" + "p: offset);\n")
-    with pytest.raises(ValueError, match="test/page_test.dart:1 adds 'ski" + "p:'"):
+    dart_name, dart_text = DART_SKIP_ARG_REFUSAL
+    (root / dart_name).write_text(dart_text)
+    with pytest.raises(ValueError, match=f"{dart_name}:1 adds 'ski" + "p:'"):
         validate_suppressions(root, "HEAD")
 
 

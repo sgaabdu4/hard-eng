@@ -428,13 +428,13 @@ def _package_prereq(
 
 
 def _named_shared_paths(groups: "list[Group]", hit_gate: "Gate") -> set[str]:
-    args = hit_gate["command"][1:]
+    values = {
+        PurePosixPath(arg.split("=", 1)[-1]) for arg in hit_gate["command"][1:] if arg
+    }
     return {
         g["path"]
         for g in groups
-        if not _is_shared(g)
-        and g["path"] != "."
-        and any(arg == g["path"] or arg.endswith("=" + g["path"]) for arg in args)
+        if not _is_shared(g) and g["path"] != "." and PurePosixPath(g["path"]) in values
     }
 
 
