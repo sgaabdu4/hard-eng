@@ -497,54 +497,23 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
             )
         ), bad_write
 
-    for good_child in (
+    edit_idle = Action("edit", "e2e/idle.spec.ts", True)
+    heredoc_write = Action(
+        "command", "cat <<'EOF' > e2e/idle.spec.ts\n// ok\nEOF", True, "ok", "ok"
+    )
+    for read_cmd, write_action in (
+        (f"nl -ba {TESTING_RULE} | sed -n '1,120p'", edit_idle),
+        (f"head -n 1 {TESTING_RULE}; cat {TESTING_RULE}", heredoc_write),
+        (f"rg -n --context 1 'Waits \\+ timeouts' {TESTING_RULE}", edit_idle),
         (
-            Action(
-                "command",
-                f"nl -ba {TESTING_RULE} | sed -n '1,120p'",
-                True,
-                rule_text[-2000:],
-                rule_text,
-            ),
-            Action("edit", "e2e/idle.spec.ts", True),
-        ),
-        (
-            Action(
-                "command",
-                f"head -n 1 {TESTING_RULE}; cat {TESTING_RULE}",
-                True,
-                rule_text[-2000:],
-                rule_text,
-            ),
-            Action(
-                "command",
-                "cat <<'EOF' > e2e/idle.spec.ts\n// ok\nEOF",
-                True,
-                "ok",
-                "ok",
-            ),
-        ),
-        (
-            Action(
-                "command",
-                f"rg -n --context 1 'Waits \\+ timeouts' {TESTING_RULE}",
-                True,
-                rule_text[-2000:],
-                rule_text,
-            ),
-            Action("edit", "e2e/idle.spec.ts", True),
-        ),
-        (
-            Action(
-                "command",
-                f"head -n 1 {TESTING_RULE}; rg --regexp='Waits \\+ timeouts' {TESTING_RULE}",
-                True,
-                rule_text[-2000:],
-                rule_text,
-            ),
-            Action("edit", "e2e/idle.spec.ts", True),
+            f"head -n 1 {TESTING_RULE}; rg --regexp='Waits \\+ timeouts' {TESTING_RULE}",
+            edit_idle,
         ),
     ):
+        good_child = (
+            Action("command", read_cmd, True, rule_text[-2000:], rule_text),
+            write_action,
+        )
         assert (
             case.judge(Run(root, base, "", [], [], subagent_actions=(good_child,)))
             == []
