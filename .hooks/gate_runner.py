@@ -734,15 +734,12 @@ def check(
                 all_groups=gate is not None,
                 reach=reach,
             )
-            picked = quick_groups(
-                ROOT,
-                language_groups(every, languages, reach),
-                quick,
-                installed,
-                static,
-                ci_owned,
+            lg = language_groups(every, languages, reach)
+            groups = process_group.select_gate(
+                quick_groups(ROOT, lg, quick, installed, static, ci_owned, reach),
+                gate,
+                shard,
             )
-            groups = process_group.select_gate(picked, gate, shard)
             timeout = timeout or gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
@@ -867,9 +864,9 @@ def adopt(
         groups = load_groups(ROOT)
         update = update or judged is not None
         reach = generator_reach(groups) if (judged and chosen.only) else None
-        run = update_run(ROOT, groups, judged, chosen, reach) if update else groups
-        timeout = gate_times.gate_budget(ROOT)
-        provision_tools(ROOT, run, timeout)
+        r = reach or None
+        run = update_run(ROOT, groups, judged, chosen, r) if update else groups
+        provision_tools(ROOT, run, timeout := gate_times.gate_budget(ROOT))
         RECORDING.set()
         try:
             settled_run(

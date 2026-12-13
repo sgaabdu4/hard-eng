@@ -10,8 +10,8 @@ from contextlib import redirect_stdout, suppress
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from dependency_graph import ancestor_prereqs, generator_reach
-from gate_config import LANGUAGES, GateConfig, Group
+from dependency_graph import add_generator_tools, ancestor_prereqs, generator_reach
+from gate_config import LANGUAGES, Gate, GateConfig, Group
 
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
 CHECK_BASE_COMMAND = re.compile(
@@ -179,19 +179,20 @@ def language_groups(
         return language not in skip and (not only or language in only)
 
     paths = [(g["path"], PurePosixPath(g["path"])) for g in groups if chosen(g)]
-    result: list[Group] = []
-    for group in groups:
+    kept: dict[int, list[Gate]] = {}
+    for i, group in enumerate(groups):
         if chosen(group):
-            result.append(group)
+            kept[i] = group["checks"]
         elif only and (
             below := [
                 kp for kp, p in paths if PurePosixPath(group["path"]) in p.parents
             ]
         ):
-            reach = (generator_reach(groups) or {}) if reach is None else reach
+            reach = generator_reach(groups) if reach is None else reach
             gen = any(group["path"] in reach.get(kp, ()) for kp in below)
             if prereqs := ancestor_prereqs(group["checks"], {"lockfiles"}, gen):
-                result.append({**group, "checks": prereqs})
+                kept[i] = prereqs
+    result = add_generator_tools(groups, kept, reach, expand=bool(only))
     names = ", ".join(g["path"] for g in result) or "none"
     print(f"Language filter: checking {names}")
     return result
