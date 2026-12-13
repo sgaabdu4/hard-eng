@@ -436,13 +436,13 @@ def test_a_new_flutter_web_entry_shows_the_starter_screen_before_the_code_runs(
     tmp_path: Path,
 ) -> None:
     """HE-UI-SOURCE early shell: `flutter create` writes a web entry with an empty body; the starter adds its screen and removes it on Flutter's first frame."""
-    from ui_shell import shell_findings
+    from ui_whole import shell_entry_findings
 
     (tmp_path / "web").mkdir()
     (tmp_path / "web/index.html").write_text(FLUTTER_ENTRY)
-    assert shell_findings({"web/index.html": FLUTTER_ENTRY}) != []
+    assert shell_entry_findings({"web/index.html": FLUTTER_ENTRY}) != []
     new_project.add_early_shell(tmp_path, "flutter")
     text = (tmp_path / "web/index.html").read_text()
-    assert shell_findings({"web/index.html": text}) == []
+    assert shell_entry_findings({"web/index.html": text}) == []
     assert "flutter-first-frame" in text
     assert text.index("data-early-shell") < text.index(new_project.FLUTTER_BOOT)

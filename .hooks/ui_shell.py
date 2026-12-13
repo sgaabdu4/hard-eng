@@ -143,16 +143,12 @@ def entry_facts(text: str) -> tuple[bool, bool, int]:
     return app, shown, body_line
 
 
-def shell_findings(texts: dict[str, str]) -> list[str]:
-    """One finding for each HTML entry of an app that shows nothing before its code runs (`entry_facts`); the caller passes no test files, and `ui_whole.html_entry` names the files read."""
-    from ui_whole import html_entry
-
+def shell_findings(texts: dict[str, str], entries: list[str]) -> list[str]:
+    """One finding for each selected HTML entry of an app that shows nothing before its code runs (`entry_facts`); `ui_whole.shell_entry_findings` selects the entries once."""
     found: list[str] = []
-    for name, text in texts.items():
-        if not html_entry(name):
-            continue
+    for name in entries:
         path = PurePosixPath(name)
-        app, shown, body_line = entry_facts(text)
+        app, shown, body_line = entry_facts(texts[name])
         if app and not shown and not prerendered(texts, path.parent):
             found.append(f"{name}:{body_line}: {BLANK_ENTRY}")
     return found
