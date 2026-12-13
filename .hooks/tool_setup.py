@@ -1,6 +1,5 @@
 """Provision current native tools before concurrent gate execution."""
 
-import fcntl
 import importlib.util
 import json
 import os
@@ -512,6 +511,13 @@ def temporary_root() -> Path:
     return VISIBLE_TEMP if hidden else root
 
 
+def _flock(handle: IO[str], exclusive: bool = False, nonblocking: bool = False) -> None:
+    import fcntl
+
+    mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    fcntl.flock(handle, mode | (fcntl.LOCK_NB if nonblocking else 0))
+
+
 def checkout_storage(shared: Path) -> Path:
     """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
     snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
@@ -521,7 +527,7 @@ def checkout_storage(shared: Path) -> Path:
         storage.mkdir(parents=True, exist_ok=True)
         prune_tool_versions(storage)
         lock = (storage / "use.lock").open("a")
-        fcntl.flock(lock, fcntl.LOCK_SH)
+        _flock(lock)
         HELD.append(lock)
         prune_checkouts(shared / "checkouts", checkout)
     return storage
@@ -535,7 +541,7 @@ def prune_tool_versions(storage: Path) -> None:
     pinned = set(TOOL_VERSIONS.values())
     with (storage / "use.lock").open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _flock(lock, exclusive=True, nonblocking=True)
         except BlockingIOError:
             return
         for tool in installs.iterdir():
@@ -583,7 +589,7 @@ def prune_checkouts(checkouts: Path, current: Path | None = None) -> None:
             continue
         with lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _flock(lock, exclusive=True, nonblocking=True)
             except BlockingIOError:
                 continue
             shutil.rmtree(path, ignore_errors=True)
@@ -604,7 +610,7 @@ def held_launcher(launchers: Path) -> Generator[Path | None]:
             return
         launchers.mkdir(parents=True, exist_ok=True)
         with (launchers / f"{launcher.name}.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH)
+            _flock(lock)
             if (launcher / MISE_BINARY).is_file():
                 yield launcher
                 return
@@ -691,7 +697,7 @@ def use_installed_tools(
             return False
         storage.mkdir(parents=True, exist_ok=True)
         with (storage / "install.lock").open("a") as install:
-            fcntl.flock(install, fcntl.LOCK_SH)
+            _flock(install)
             return _resolve_offline(
                 batch, launcher / MISE_BINARY, storage, environment, timeout
             )
@@ -717,9 +723,9 @@ def broken_tools(
             # The executable sits in <installs>/<tool>/<version link>/bin.
             version = Path(executable).parents[1].resolve().name
             if name == "agent-browser":
-                from browser_engine import resolve_native_browser
+                from browser_engine import native_browser_within
 
-                executable = resolve_native_browser(executable)
+                executable = native_browser_within(executable, resolved_data)
             try:
                 probes[tool] = (
                     name,
@@ -797,7 +803,7 @@ def provision_pinned(
     ) as mise:
         storage.mkdir(parents=True, exist_ok=True)
         with (storage / "install.lock").open("a") as install:
-            fcntl.flock(install, fcntl.LOCK_EX)
+            _flock(install, exclusive=True)
             _install_and_export(
                 batch, storage, environment, mise, timeout, try_offline=try_offline
             )
@@ -930,14 +936,10 @@ def mise_launcher(
     version = TOOL_VERSIONS["mise"]
     installation = launchers / version
     with (launchers / f"{version}.lock").open("a") as use:
-        fcntl.flock(use, fcntl.LOCK_SH)
+        _flock(use)
         with (launchers / "install.lock").open("a") as install:
             try:
-                fcntl.flock(
-                    install,
-                    fcntl.LOCK_EX
-                    | (fcntl.LOCK_NB if (installation / MISE_BINARY).is_file() else 0),
-                )
+                _flock(install, True, (installation / MISE_BINARY).is_file())
             except BlockingIOError:
                 pass
             else:
@@ -992,7 +994,7 @@ def prune_launchers(launchers: Path, current: str) -> None:
     for path in unneeded_versions(versions, {current}):
         with (launchers / f"{path.name}.lock").open("a") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _flock(lock, exclusive=True, nonblocking=True)
             except BlockingIOError:
                 continue
             shutil.rmtree(path, ignore_errors=True)

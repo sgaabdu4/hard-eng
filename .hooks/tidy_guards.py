@@ -278,7 +278,7 @@ def _prune_uv_dir(cache_dir: Path, explicit: bool) -> None:
         note(f"pruned uv cache {cache_dir}")
 
 
-def _entry_stale(entry: Path, cutoff: float) -> bool:
+def entry_stale(entry: Path, cutoff: float) -> bool:
     try:
         if entry.stat().st_mtime > cutoff:
             return False
@@ -306,18 +306,16 @@ def _prune_dart_plugins(home: Path, opened: set[str] | None, now: float) -> None
     for entry in plugins.iterdir():
         if entry.is_symlink() or not entry.is_dir():
             continue
-        if inside(entry, opened) or not _entry_stale(entry, cutoff):
+        if inside(entry, opened) or not entry_stale(entry, cutoff):
             continue
         shutil.rmtree(entry, ignore_errors=True)
         note(f"removed stale dart plugin cache {entry}")
 
 
-def _prune_browser_namespaces(
-    home: Path | None, keep_checkouts: Iterable[Path]
-) -> None:
+def _prune_browser_namespaces(keep_checkouts: Iterable[Path]) -> None:
     from browser_engine import remove_stale_namespaces
 
-    for entry in remove_stale_namespaces(home=home, keep_checkouts=keep_checkouts):
+    for entry in remove_stale_namespaces(keep_checkouts):
         note(f"removed stale browser namespace {entry}")
 
 
@@ -354,7 +352,7 @@ def prune_shared_caches(
         )
     if sweep_namespaces and keep_checkouts is not None:
         with suppress(*ITEM_ERRORS):
-            _prune_browser_namespaces(home, keep_checkouts)
+            _prune_browser_namespaces(keep_checkouts)
 
 
 def quiet_folders(target: Path) -> bool:

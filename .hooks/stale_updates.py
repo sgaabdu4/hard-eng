@@ -737,9 +737,7 @@ class Tidy:
                 self.trim_target(record)
             except ITEM_ERRORS as error:
                 note(f"kept build folder of {record.get('worktree')}: {error}")
-        return [
-            path for record in records if (path := Path(record["worktree"])).exists()
-        ]
+        return [Path(record["worktree"]) for record in records]
 
     def remove_worktrees(self) -> bool:
         """Merged, clean, idle worktrees go first, so their branches can follow in the same run."""
@@ -749,10 +747,11 @@ class Tidy:
         with suppress(FileNotFoundError):
             if not self.forced and not idle(stamp.stat().st_mtime):
                 return False
-        if count := tidy_worktrees(self.root, self.tip, self.worktree_pr_merged):
+        count = tidy_worktrees(self.root, self.tip, self.worktree_pr_merged)
+        if count:
             self.removed["worktrees"] += count
         stamp.touch()
-        return True
+        return bool(count)
 
     def run(self) -> None:
         swept = self.remove_worktrees()
