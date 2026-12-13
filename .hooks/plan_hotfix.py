@@ -19,6 +19,7 @@ HOTFIX_LINES = 200
 HEAD_BYTES = 2048
 QUOTED = re.compile(r'"[^"\n]*\w[^"\n]*"|“[^”\n]*\w[^”\n]*”')
 STEPS = "\n## Acceptance + steps\n"
+UNQUOTED = ("git", "-c", "core.quotePath=false")
 
 
 def header(text: str) -> str:
@@ -64,7 +65,7 @@ def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
     if not names:
         return 0, 0
     done = subprocess.run(
-        ["git", "diff", "--numstat", "--no-renames", *span, "--", *names],
+        [*UNQUOTED, "diff", "--numstat", "--no-renames", *span, "--", *names],
         cwd=root,
         capture_output=True,
         text=True,
@@ -84,11 +85,11 @@ def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
 
 
 def stacked_start(root: Path, point: str, own: set[str]) -> str | None:
-    """#1135: after the hotfix plan's first commit, a commit that adds a plan other than the hotfix's and its follow-up starts work stacked on the hotfix."""
+    """#1135: after the hotfix plan's first commit, a commit that adds or changes a plan other than the hotfix's and its follow-up starts work stacked on the hotfix."""
     commits = f"{point}..HEAD"
     log = subprocess.run(
-        ["git", "log", "--reverse", "--no-renames", "--format=%x00%H", "--name-status"]
-        + [commits],
+        [*UNQUOTED, "log", "--reverse", "--no-renames", "--format=%x00%H"]
+        + ["--name-status", commits],
         cwd=root,
         capture_output=True,
         text=True,
@@ -99,7 +100,7 @@ def stacked_start(root: Path, point: str, own: set[str]) -> str | None:
         commit, *entries = [line for line in block.splitlines() if line]
         names = [entry.split("\t", 1) for entry in entries]
         if started and any(
-            state == "A" and name not in own and is_plan_path(Path(name))
+            state in {"A", "M"} and name not in own and is_plan_path(Path(name))
             for state, name in names
         ):
             return commit
@@ -116,7 +117,7 @@ def own_span(
         return [point], changed
     span = [point, f"{start}^"]
     listed = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", *span],
+        [*UNQUOTED, "diff", "--name-only", "--no-renames", *span],
         cwd=root,
         capture_output=True,
         text=True,
