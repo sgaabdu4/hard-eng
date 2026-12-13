@@ -603,7 +603,9 @@ def test_failed_gate_prints_exact_rerun_command(
     """#1135 item 17: failing gates print quoted rerun commands on exit, exception, debt failure, and shard/merge scope."""
     failing = gate("types", "raise SystemExit(1)", role="types")
     configure(tmp_path, [failing])
+    monkeypatch.delitem(sys.modules, "failed_gates", raising=False)
     assert runner.check(base="HEAD") == 1
+    assert "failed_gates" not in sys.modules
     out = capsys.readouterr().out
     assert "FAIL types" in out
     assert "python3 .hooks/hard-eng.py check --gate ./types --base HEAD" in out
