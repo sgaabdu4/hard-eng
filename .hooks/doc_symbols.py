@@ -152,15 +152,32 @@ def _leading_word(raw: str) -> str:
     return raw[:end]
 
 
+def _top_level_assign(line: str) -> int:
+    depth = 0
+    limit = len(line)
+    for idx, ch in enumerate(line):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif (
+            ch == "="
+            and depth == 0
+            and (idx == 0 or line[idx - 1] not in "=!<>")
+            and (idx + 1 == limit or line[idx + 1] not in "=>")
+        ):
+            return idx
+    return -1
+
+
 def _dart_declared(line: str) -> list[str]:
-    eq_pos, paren_pos = line.find("="), line.find("(")
-    if eq_pos != -1 and (paren_pos == -1 or eq_pos < paren_pos):
-        sep = "="
-    elif paren_pos != -1:
-        sep = "("
+    assign_pos = _top_level_assign(line)
+    if assign_pos != -1:
+        head = line[:assign_pos].split()
+    elif "(" in line:
+        head = line.partition("(")[0].split()
     else:
         return []
-    head = line.partition(sep)[0].split()
     word = _leading_word(head[-1]) if head else ""
     if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
         return [word]
@@ -293,39 +310,44 @@ def _toml_parts(raw: str) -> list[str]:
     return parts if parts and all(_is_toml_segment(part) for part in parts) else []
 
 
-def _toml_inline_keys(line: str) -> list[str] | None:
+def _toml_inline_keys(line: str) -> tuple[list[str], list[str]] | None:
     present = _toml_present_keys(line)
     if present is None:
         return None
-    found: list[str] = []
+    exact: list[str] = []
+    scoped: list[str] = []
     for key in present:
         leaf = key.rsplit(".", 1)[-1]
         if _is_ident(leaf):
-            found.append(key)
             if "." in key:
-                found.append(leaf)
-    return found
+                scoped.append(key)
+                exact.append(leaf)
+            else:
+                exact.append(key)
+    return exact, scoped
 
 
-def _toml_keys(line: str) -> list[str]:
+def _toml_keys(line: str) -> tuple[list[str], list[str]]:
     stripped = line.lstrip()
     if stripped.startswith("["):
         inner, close, _ = stripped.lstrip("[").partition("]")
         parts = _toml_parts(inner) if close else []
     elif "=" in stripped:
         left, _, right = stripped.partition("=")
+        rhs = right.lstrip()
         if (
             not right.startswith("=")
-            and right.lstrip().startswith("{")
+            and rhs.startswith(("{", "["))
+            and "{" in rhs
             and (inline := _toml_inline_keys(stripped))
         ):
             return inline
         parts = _toml_parts(left.strip()) if not right.startswith("=") else []
     else:
-        return []
+        return [], []
     if not parts or not _is_ident(parts[-1]):
-        return []
-    return [".".join(parts), parts[-1]] if len(parts) > 1 else [parts[0]]
+        return [], []
+    return ([".".join(parts), parts[-1]] if len(parts) > 1 else [parts[0]]), []
 
 
 def _yaml_keys(line: str) -> list[str]:
@@ -362,22 +384,23 @@ def _toml_present_keys(text: str) -> set[str] | None:
     return present
 
 
-def _config_keys(suffix: str, line: str) -> list[str]:
+def _config_keys(suffix: str, line: str) -> tuple[list[str], list[str]]:
     if suffix in {".json", ".jsonc"}:
-        return _json_keys(line)
+        return _json_keys(line), []
     if suffix == ".toml":
         return _toml_keys(line)
     if suffix in {".yml", ".yaml"}:
-        return _yaml_keys(line)
-    return []
+        return _yaml_keys(line), []
+    return [], []
 
 
 def _extract_candidates(
     removed: dict[str, list[tuple[int, str]]],
     renames: dict[str, str] | None = None,
-) -> tuple[set[str], set[str]]:
+) -> tuple[set[str], set[str], set[str]]:
     flags: set[str] = set()
     names: set[str] = set()
+    scoped: set[str] = set()
     for path, lines in removed.items():
         source_path = renames.get(path, path) if renames else path
         if not _is_source_or_config(source_path):
@@ -389,18 +412,54 @@ def _extract_candidates(
             if suffix not in STYLE_SUFFIXES and "--" in line:
                 flags.update(_cli_flags(line))
             names.update(_exported_names(suffix, line, is_init))
-            names.update(_config_keys(suffix, line))
-    return flags, names
+            cfg_exact, cfg_scoped = _config_keys(suffix, line)
+            names.update(cfg_exact)
+            scoped.update(cfg_scoped)
+    return flags, names, scoped
+
+
+def _drop_dotted(
+    path: str, text: str, exact: set[str], scoped: set[str]
+) -> tuple[set[str], set[str]]:
+    if (
+        path.lower().endswith(".toml")
+        and (present := _toml_present_keys(text)) is not None
+    ):
+        exact.difference_update(present)
+        scoped = {
+            item
+            for item in scoped
+            if item not in present
+            and not any(key.endswith("." + item) for key in present)
+        }
+    elif "." in text:
+        exact = {
+            item
+            for item in exact
+            if not _contains_bounded(text, item, include_dot=True)
+        }
+        scoped = {
+            item
+            for item in scoped
+            if not _contains_bounded(text, item, include_dot=True)
+        }
+    return exact, scoped
 
 
 def _filter_still_present(
-    texts: dict[str, str], flags: set[str], names: set[str]
+    texts: dict[str, str], flags: set[str], names: set[str], scoped: set[str]
 ) -> tuple[set[str], set[str]]:
     remaining_flags = set(flags)
     remaining_plain = {name for name in names if "." not in name}
     remaining_dotted = {name for name in names if "." in name}
+    remaining_scoped = set(scoped)
     for path, text in texts.items():
-        if not remaining_flags and not remaining_plain and not remaining_dotted:
+        if (
+            not remaining_flags
+            and not remaining_plain
+            and not remaining_dotted
+            and not remaining_scoped
+        ):
             break
         if not _is_source_or_config(path):
             continue
@@ -412,24 +471,11 @@ def _filter_still_present(
             remaining_plain = {
                 name for name in remaining_plain if not _contains_bounded(text, name)
             }
-        if remaining_dotted:
-            if (
-                path.lower().endswith(".toml")
-                and (present := _toml_present_keys(text)) is not None
-            ):
-                remaining_dotted = {
-                    item
-                    for item in remaining_dotted
-                    if item not in present
-                    and not any(key.endswith("." + item) for key in present)
-                }
-            elif "." in text:
-                remaining_dotted = {
-                    item
-                    for item in remaining_dotted
-                    if not _contains_bounded(text, item, include_dot=True)
-                }
-    return remaining_flags, remaining_plain | remaining_dotted
+        if remaining_dotted or remaining_scoped:
+            remaining_dotted, remaining_scoped = _drop_dotted(
+                path, text, remaining_dotted, remaining_scoped
+            )
+    return remaining_flags, remaining_plain | remaining_dotted | remaining_scoped
 
 
 def _strip_script_prefix(span: str) -> str:
@@ -473,10 +519,10 @@ def removed_symbol_hits(
     """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources."""
     from doc_checks import doc_lines
 
-    flags, names = _extract_candidates(removed, renames)
-    if not flags and not names:
+    flags, names, scoped = _extract_candidates(removed, renames)
+    if not flags and not names and not scoped:
         return []
-    gone_flags, gone_names = _filter_still_present(texts, flags, names)
+    gone_flags, gone_names = _filter_still_present(texts, flags, names, scoped)
     if not gone_flags and not gone_names:
         return []
     hits: list[str] = []
