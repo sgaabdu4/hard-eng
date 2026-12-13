@@ -195,6 +195,17 @@ def test_a_click_selector_with_a_signed_href_keeps_only_a_hash_and_keeps_states_
         ),
     )
     assert "hexsecret1" not in hex_img.with_suffix(".json").read_text()
+    hex_key_img = tmp_path / "g-390.png"
+    hex_key_img.with_suffix(".json").write_text(json.dumps({"image": hex_key_img.name}))
+    keep_replay(
+        [hex_key_img],
+        Page(
+            "g",
+            "https://app.example.com/invites",
+            [["click", r"a[href*=tok\65 n=hexsecret2]"]],
+        ),
+    )
+    assert "hexsecret2" not in hex_key_img.with_suffix(".json").read_text()
 
 
 def test_again_refuses_a_record_with_no_replay(
