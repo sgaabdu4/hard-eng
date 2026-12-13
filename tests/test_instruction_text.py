@@ -1,6 +1,7 @@
 """HE-LEAN-RULE-FILES: an added line of an instruction file holds no form that current models over-apply."""
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -359,7 +360,7 @@ def test_a_new_long_rule_line_in_a_skill_reference_fails_while_old_long_lines_pa
 
 
 def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """HE-LEAN-RULE-FILES: removed fenced lines do not offset newly added prose lines over 600 chars."""
     old_fenced = "code " * 130
@@ -404,10 +405,20 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
     validate_rules(root, prose_base, full=True)
 
     guide.write_text(f"# Guide\n\n{new_prose}\n")
-    renamed = root / ".agents/skills/s/references/moved.md"
+    renamed = root / ".agents/skills/s/references/référence.md"
     git(root, "mv", str(guide.relative_to(root)), str(renamed.relative_to(root)))
     (root / ".agents/skills/s/SKILL.md").write_text(
-        "---\nname: s\ndescription: S skill.\n---\n\nSee [moved](references/moved.md).\n"
+        "---\nname: s\ndescription: S skill.\n---\n\nSee [moved](references/r%C3%A9f%C3%A9rence.md).\n"
     )
     renamed.write_text(f"# Guide\n\n{new_prose.replace('rule ', 'edited ', 1)}\n")
+    git_calls: list[list[str]] = []
+    real_run: Callable[..., object] = subprocess.run
+
+    def spy_run(cmd: object, *args: object, **kwargs: object) -> object:
+        if isinstance(cmd, list) and cmd and str(cmd[0]) == "git":
+            git_calls.append([str(part) for part in cmd])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy_run)
     validate_rules(root, prose_base, full=True)
+    assert not any("show" in cmd for cmd in git_calls), git_calls

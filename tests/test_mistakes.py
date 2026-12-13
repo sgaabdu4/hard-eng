@@ -26,6 +26,18 @@ def _setup_repo(tmp_path: Path) -> Path:
     return root
 
 
+def _run_mistakes(root: Path) -> list[str]:
+    result = subprocess.run(
+        [sys.executable, ".hooks/hard-eng.py", "mistakes"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
 def test_mistakes_groups_stop_failures_and_retro_lines_without_a_check(
     tmp_path: Path,
 ) -> None:
@@ -49,15 +61,7 @@ def test_mistakes_groups_stop_failures_and_retro_lines_without_a_check(
         "Retro: (1) Untyped lambda in pyrefly → None — manual check. "
         "(2) Missing fixture in tests → None — manual.\n"
     )
-    result = subprocess.run(
-        [sys.executable, ".hooks/hard-eng.py", "mistakes"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    lines = _run_mistakes(root)
     assert any("2" in line and "stale mock" in line for line in lines), lines
     assert any("2" in line and "untyped lambda" in line for line in lines), lines
     assert not any("missing fixture" in line for line in lines), lines
@@ -70,25 +74,30 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
 ) -> None:
     root = _setup_repo(tmp_path)
     (root / ".gitignore").write_text("features/scratch/\n")
-    failures.repeat_note(root, "Failed gates: lint\na.py:1: error: bad return value\n")
+    failures.repeat_note(
+        root,
+        f"Failed gates: lint\n{CHECKED_ID}: low coverage\na.py:1: error: bad return value\nb.py:2: error: undefined name foo\n",
+    )
     (root / "app.py").write_text("x = 2\n")
     failures.repeat_note(
-        root, "Failed gates: types\nb.py:2: error: wrong argument type\n"
+        root,
+        "Failed gates: types\nc.py:2: error: wrong argument type\nd.py:5: error: undefined name foo\n",
     )
     (root / "app.py").write_text("x = 3\n")
-    failures.repeat_note(root, "Failed gates: lint\nc.py:9: error: bad return value\n")
+    failures.repeat_note(root, "Failed gates: lint\ne.py:9: error: bad return value\n")
     for folder in ("features/c", "features/d", "features/billing", "features/scratch"):
         (root / folder).mkdir(parents=True)
     (root / "features/c/PLAN.md").write_text(
         "# C\n\n## Verification\n\n"
         "Retro: Escaped bug: hotfix join missed landed branch.\n"
-        "Retro: fixed bar → tests/test_bar.py::test_bar; extra detail here\n"
+        "Retro: fixed bar; second detail before arrow → tests/test_bar.py::test_bar; trailing note\n"
         "Retro: lowercase plan cause → None — manual.\n"
     )
     (root / "features/d/PLAN.md").write_text(
         "# D\n\n## Verification\n\n"
         "Retro: Escaped bug: owner approval parser looped.\n"
-        "Retro: extra detail here → None — manual.\n"
+        "Retro: fixed bar → None — manual.\n"
+        "Retro: trailing note → None — manual.\n"
     )
     (root / "features/billing/plan.md").write_text(
         "# Billing\n\n## Verification\n\nRetro: lowercase plan cause → None — manual.\n"
@@ -98,20 +107,14 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
         "Retro: ignored scratch cause → None — manual.\n"
         "Retro: ignored scratch cause → None — manual.\n"
     )
-    result = subprocess.run(
-        [sys.executable, ".hooks/hard-eng.py", "mistakes"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    lines = _run_mistakes(root)
     assert any("2" in line and "bad return value" in line for line in lines), lines
+    assert any("2" in line and "undefined name foo" in line for line in lines), lines
     assert any("2" in line and "lowercase plan cause" in line for line in lines), lines
     assert not any("gates" in line for line in lines), lines
     assert not any("escaped bug" in line for line in lines), lines
-    assert not any("extra detail here" in line for line in lines), lines
+    assert not any("fixed bar" in line for line in lines), lines
+    assert not any("trailing note" in line for line in lines), lines
     assert not any("ignored scratch cause" in line for line in lines), lines
 
 
