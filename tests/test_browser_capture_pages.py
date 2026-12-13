@@ -117,7 +117,8 @@ def test_a_capture_waits_for_an_image_that_the_page_adds_after_its_load(
     tmp_path: Path, site: str, browser: ModuleType, body: str
 ) -> None:
     page(tmp_path, "late.html", body)
-    assert capture(browser, tmp_path, f"{site}/late.html", "late") == 0
+    code = capture(browser, tmp_path, f"{site}/late.html", "late")
+    assert code == findings_code(tmp_path / ".hard-eng/browser", "late")
     for image in kept(tmp_path, "late"):
         _, _, rows, step = decode(image)
         assert is_red(rows, step, 30, 130)

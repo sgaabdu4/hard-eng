@@ -923,14 +923,16 @@ def test_signin_keeps_password_off_command_line(
     (tmp_path / ".env.test").write_text(f"export HE_TEST_PASSWORD='{SECRET_WORD}'\n")
     monkeypatch.setenv("HE_TEST_USER", "admin@example.com")
     monkeypatch.delenv("HE_TEST_PASSWORD", raising=False)
+    import process_group
+
     arguments: list[list[str]] = []
-    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    run: Callable[..., subprocess.CompletedProcess[str]] = process_group.run_in_group
 
     def spy(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         arguments.append(list(command))
         return run(command, **options)
 
-    monkeypatch.setattr(browser.subprocess, "run", spy)
+    monkeypatch.setattr(process_group, "run_in_group", spy)
     name = session()
     assert (
         browser.browser_command(tmp_path, ["signin", "admin", "--session", name]) == 0
