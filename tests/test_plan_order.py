@@ -627,18 +627,9 @@ def test_a_regression_test_added_with_the_fix_fails(repository: Path) -> None:
         order_problem(repository, base)
 
 
-def test_a_regression_test_added_before_the_fix_passes(
-    repository: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _count_history(monkeypatch: pytest.MonkeyPatch) -> list[set[str]]:
     import plan_order
 
-    base = git(repository, "rev-parse", "HEAD")
-    write(repository, PLAN, fix_plan())
-    commit(repository, "plan first")
-    write(repository, TEST, "def test_tax():\n    assert True\n")
-    commit(repository, "failing test")
-    write(repository, FIX, "TOTAL = 1\n")
-    commit(repository, "fix")
     reads: list[set[str]] = []
     real = plan_order.read_history
 
@@ -647,6 +638,20 @@ def test_a_regression_test_added_before_the_fix_passes(
         return real(root, point, paths)
 
     monkeypatch.setattr(plan_order, "read_history", counted)
+    return reads
+
+
+def test_a_regression_test_added_before_the_fix_passes(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan first")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "failing test")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "fix")
+    reads = _count_history(monkeypatch)
     order_problem(repository, base)
     assert len(reads) == 1
     assert {PLAN, TEST, FIX} <= reads[0]
@@ -786,19 +791,34 @@ def pin_plan(row: str = PIN) -> str:
 
 
 def test_a_pin_row_without_a_test_or_file_fails(repository: Path) -> None:
-    base = git(repository, "rev-parse", "HEAD")
+    write(repository, FIX, "TOTAL = 0\n")
+    base = commit(repository, "start")
     for row in (
         f"- [ ] Pin: preserve total → `{TEST}::test_tax_pin`",
         f"- [ ] Pin: preserve total in `{FIX}`",
+        f"- [ ] Pin: run `uv run pytest` → `{TEST}::test_tax_pin`",
     ):
         write(repository, PLAN, pin_plan(row))
         commit(repository, "pin plan")
         with pytest.raises(ValueError, match=f"{PLAN}: .*`- \\[ \\] Pin:`"):
             order_problem(repository, base)
 
+    git(repository, "switch", "-q", "-c", "pin-deleted-file", base)
+    write(repository, PLAN, pin_plan())
+    commit(repository, "plan")
+    write(repository, TEST, "def test_tax_pin():\n    assert True\n")
+    commit(repository, "pin before delete")
+    (repository / FIX).unlink()
+    commit(repository, "refactor deletes file")
+    order_problem(repository, base)
 
-def test_a_pin_test_added_with_or_after_the_refactor_fails(repository: Path) -> None:
-    base = git(repository, "rev-parse", "HEAD")
+
+def test_a_pin_test_added_with_or_after_the_refactor_fails(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(repository, FIX, "TOTAL = 0\n")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    base = commit(repository, "start")
     write(repository, PLAN, pin_plan())
     commit(repository, "plan first")
     write(repository, FIX, "TOTAL = 1\n")
@@ -808,9 +828,19 @@ def test_a_pin_test_added_with_or_after_the_refactor_fails(repository: Path) -> 
         ValueError, match=f"pin first — `{TEST}::test_tax_pin`.*{together[:12]}"
     ):
         order_problem(repository, base)
+    monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(repository))
+    reads = _count_history(monkeypatch)
+    order_problem(repository, base)
+    assert all(FIX not in read for read in reads)
+    monkeypatch.delenv("HARD_ENG_ONE_COMMIT")
+
     git(repository, "switch", "-q", "-c", "pin-later", base)
-    write(repository, PLAN, pin_plan())
-    commit(repository, "plan first")
+    write(
+        repository,
+        PLAN,
+        pin_plan(f"- [ ] Pin: normalized; `./{FIX}` → `./{TEST}::test_tax_pin`"),
+    )
+    commit(repository, "plan with dot-slash")
     write(repository, FIX, "TOTAL = 1\n")
     commit(repository, "refactor")
     write(repository, TEST, "def test_tax_pin():\n    assert True\n")
@@ -818,12 +848,44 @@ def test_a_pin_test_added_with_or_after_the_refactor_fails(repository: Path) -> 
     with pytest.raises(ValueError, match="pin first"):
         order_problem(repository, base)
 
+    git(repository, "switch", "-q", "-c", "pin-rust-combined", base)
+    rust_pin = "- [ ] Pin: rust total → `src/lib.rs` → `src/lib.rs::test_pin`"
+    write(repository, PLAN, pin_plan(rust_pin))
+    commit(repository, "plan rust")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_pin() {}\n}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests)
+    commit(repository, "refactor and pin in same commit")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 2;\n" + tests)
+    commit(repository, "later edit")
+    with pytest.raises(ValueError, match="pin first — `src/lib.rs::test_pin`"):
+        order_problem(repository, base)
+
+    git(repository, "switch", "-q", "-c", "pin-grouped", base)
+    grouped = (
+        "- [ ] Pin: grouped; `src/cart.ts` → `tests/cart.test.ts::cart > adds tax`"
+    )
+    write(repository, "src/cart.ts", "export const x = 0;\n")
+    base_ts = commit(repository, "ts base")
+    write(repository, PLAN, pin_plan(grouped))
+    commit(repository, "ts plan")
+    write(repository, "src/cart.ts", "export const x = 1;\n")
+    commit(repository, "ts refactor")
+    write(
+        repository,
+        "tests/cart.test.ts",
+        'describe("cart", () => {\n  test("adds tax", () => {});\n});\n',
+    )
+    commit(repository, "grouped pin after refactor")
+    with pytest.raises(
+        ValueError, match="pin first — `tests/cart.test.ts::cart > adds tax`"
+    ):
+        order_problem(repository, base_ts)
+
 
 def test_a_pin_test_added_before_the_refactor_passes(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import plan_order
-
+    write(repository, FIX, "TOTAL = 0\n")
     write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
     base = commit(repository, "crate")
     write(repository, PLAN, pin_plan())
@@ -832,14 +894,7 @@ def test_a_pin_test_added_before_the_refactor_passes(
     commit(repository, "pin test")
     write(repository, FIX, "TOTAL = 1\n")
     commit(repository, "refactor")
-    reads: list[set[str]] = []
-    real = plan_order.read_history
-
-    def counted(root: Path, point: str, paths: set[str]) -> list[plan_order.Commit]:
-        reads.append(paths)
-        return real(root, point, paths)
-
-    monkeypatch.setattr(plan_order, "read_history", counted)
+    reads = _count_history(monkeypatch)
     order_problem(repository, base)
     assert len(reads) == 1
     assert {PLAN, TEST, FIX} <= reads[0]
