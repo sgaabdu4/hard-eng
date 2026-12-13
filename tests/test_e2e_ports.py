@@ -342,6 +342,117 @@ from whole_project import validate_whole_project
             },
             True,
         ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { command: "npm run dev", env: { PORT: "4173" } },\n'
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e-start.ts": (
+                    'import { spawn } from "node:child_process";\n'
+                    'spawn("vite", ["--port", "4173"]);\n'
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { cwd: "apps/staff", command: "npm run dev" },\n'
+                    "};\n"
+                ),
+                "apps/staff/package.json": '{"scripts": {"dev": "next dev -p 4173"}}\n',
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { command: "npm run dev -- -p 4173" },\n'
+                    "};\n"
+                ),
+                "package.json": '{"scripts": {"dev": "next dev"}}\n',
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  use: { baseURL: process.env.SERVER_MODE === "preview" ? "http://localhost:4173" : "http://localhost:3000" },\n'
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port =\n"
+                    "  process.env.CI\n"
+                    "    ? 4173\n"
+                    "    : 3000;\n"
+                    "export default {\n"
+                    "  webServer: { command: `PORT=${port} next start`, port },\n"
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e-teardown.sh": (
+                    "#!/usr/bin/env bash\n"
+                    "cleanup() {\n"
+                    '  local pid=$(lsof -ti :"${PORT}")\n'
+                    '  kill "$pid"\n'
+                    "}\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e-teardown.sh": (
+                    '#!/usr/bin/env bash\nkill "$(\n  lsof -ti :3000\n)"\n'
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  testDir: "browser-tests",\n'
+                    "  use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` },\n"
+                    "};\n"
+                ),
+                "browser-tests/smoke.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'import { execSync } from "node:child_process";\n'
+                    'test.afterAll(() => { execSync("pkill -f next"); });\n'
+                ),
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e-teardown.sh": (
+                    "#!/usr/bin/env bash\n"
+                    'echo "Never use pkill; stopping own server"\n'
+                    'kill "$SERVER_PID"\n'
+                )
+            },
+            True,
+        ),
     ],
     ids=[
         "fail-unrelated-api-url-hides-fixed-const",
@@ -376,6 +487,16 @@ from whole_project import validate_whole_project
         "fail-pnpm-run-without-double-dash-forwards-port",
         "ok-local-lsof-in-diag-does-not-taint-global-pid",
         "ok-metadata-port-alongside-env-baseurl",
+        "fail-webserver-env-fixed-port",
+        "fail-spawn-array-port-flag",
+        "fail-webserver-cwd-package-script",
+        "fail-webserver-command-forwarded-port-flag",
+        "fail-ternary-fixed-localhost-base-urls",
+        "fail-multiline-ternary-const-port",
+        "fail-local-pid-lsof-brace-expansion-kill",
+        "fail-multiline-subshell-lsof-kill",
+        "fail-configured-testdir-pkill-in-afterall",
+        "ok-diagnostic-echo-mentioning-pkill",
     ],
 )
 def test_e2e_ports_round1_review_cases(
