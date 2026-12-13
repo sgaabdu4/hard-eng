@@ -54,7 +54,11 @@ JWT_CANDIDATE_RE = re.compile(
 HOME_PATH_RE = re.compile(r"(?:/Users/|/home/|C:\\Users\\)[^\s'\"`,;)]+")
 URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>)\]]+")
 REL_URL_QUERY_RE = re.compile(r"(?<![A-Za-z0-9:/])/[A-Za-z0-9._~/%-]+\?[^\s'\"<>)\]]+")
+SENSITIVE_PATH_SEG_RE = re.compile(
+    r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)([^/?#\s'\"<>)\]]+)"
+)
 ISSUE_REF_RE = re.compile(r"#([1-9][0-9]*)\b")
+DEFERRED_IDS_RE = re.compile(r"\((#[1-9][0-9]*(?:\s*,\s*#[1-9][0-9]*)*)\)\s*,?\s*$")
 NIGHTLY_DEFER_RE = re.compile(
     r"(?im)^Nightly E2E:\s*N/A — user, this session:\s*(\S.*)$"
 )
@@ -344,6 +348,7 @@ def load_nightly_config(root: Path) -> NightlyConfig | None:
 
 
 def _scrub_plain(text: str) -> str:
+    text = SENSITIVE_PATH_SEG_RE.sub(r"\1[redacted-secret]", text)
     for pat in SECRET_PATS:
         text = pat.sub("[redacted-secret]", text)
     text = JWT_CANDIDATE_RE.sub(
@@ -806,13 +811,17 @@ def _evaluate_recorded(
         url, status = str(e.get("url") or ""), e.get("status")
         if not url or not _is_int(status):
             raise ValueError("Recorded response needs nonempty url and integer status")
-        hdrs = _parse_recorded_headers(e.get("headers") or {})
         if not (orig := str(e.get("origin") or default_origin or "").strip()):
             raise ValueError(
                 "Recorded response requires an entry 'origin' or --origin flag"
             )
-        if e.get("serves_cors") is not True or _origin_of(url) == _origin_of(orig):
+        if (
+            e.get("serves_cors") is not True
+            or e.get("headers") is None
+            or _origin_of(url) == _origin_of(orig)
+        ):
             continue
+        hdrs = _parse_recorded_headers(e["headers"])
         route = r if isinstance(r := e.get("route"), str) else None
         if hit := evaluate_cors_response(
             url, orig, cast(int, status), hdrs, route=route
@@ -881,7 +890,10 @@ def repair_first_problem(
     if open_ids & branch_closing_issues(root, base, texts):
         return None
     deferred_ids = {
-        int(n) for d, m in quoted for n in ISSUE_REF_RE.findall(d[: m.start()])
+        int(n)
+        for d, m in quoted
+        if (dm := DEFERRED_IDS_RE.search(d[: m.start()]))
+        for n in ISSUE_REF_RE.findall(dm.group(1))
     }
     uncovered = sorted(open_ids - deferred_ids)
     if quoted and not uncovered:

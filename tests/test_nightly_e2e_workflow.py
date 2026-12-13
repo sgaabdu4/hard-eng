@@ -490,7 +490,7 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
     plan_path = root / "PLAN.md"
     plan_path.write_text(
         ready_plan(plan_document())
-        + '\nNightly E2E: N/A — user, this session: defer #42, "Defer #42, fix #99 first."\n'
+        + '\nNightly E2E: N/A — user, this session: defer (#42), "Defer #42, fix #99 first."\n'
     )
     commit(root, "Start feature with partial deferral")
     with pytest.raises(ValueError, match="#99"):
