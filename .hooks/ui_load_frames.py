@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
-from ui_requests import BLANK_JS, HOLD_KEY, settle_script
+from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
 
 BLOCK_SCRIPTS = ("network", "route", "**", "--abort", "--resource-type", "script")
 FAIL_DATA = ("network", "route", "**", "--abort", "--resource-type", "xhr,fetch")
@@ -205,7 +205,7 @@ def state_pages(
     url: str,
     places: dict[int, tuple[Path, str, str]],
 ) -> dict[int, dict[str, StatePage | None]]:
-    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, or never moves past the held page, is None and not measured."""
+    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never moves past the held page or leaves while it is measured is None."""
     pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in places}
     step(*FAIL_DATA)
     for state, setup in (("error", ()), ("empty", EMPTY_ON)):
@@ -213,8 +213,11 @@ def state_pages(
             step("set", "viewport", str(width), "900")
             opened = state_open(step, url, setup, state if setup else "")
             page = past_held(step, opened, held)
-            reached = page is not None and page[1] == landed
-            pages[width][state] = (page[0], measure()) if page and reached else None
+            pages[width][state] = None
+            if page is not None and page[1] == landed:
+                found = measure()
+                if json.loads(step("eval", PLACE_JS)) == landed:
+                    pages[width][state] = (page[0], found)
         if not setup:
             step("network", "unroute", "**")
     return pages

@@ -110,6 +110,7 @@ const painted = (el) => {
 };
 const blank = !body || (!body.innerText.trim() && !body.querySelector("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea") && ![...body.querySelectorAll("*")].some((el) => el.localName.includes("-") || painted(el)));"""
 
+PLACE_JS = 'location.origin + location.pathname + (/^#!?\\//.test(location.hash) ? location.hash : "")'
 SETTLE_SCRIPT = """(async () => {
 const LIMITS = LIMITS_JSON;
 const shifts = [];
@@ -131,8 +132,7 @@ const limited = busy();
 if (observer) observer.disconnect();
 BLANK_JS
 const page = performance.getEntriesByType("navigation")[0];
-const route = /^#!?\\//.test(location.hash) ? location.hash : "";
-return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, location.origin + location.pathname + route, limited]);
+return JSON.stringify([page ? page.responseStatus || 0 : 0, blank, PLACE_JS, limited]);
 })()"""
 
 
@@ -142,6 +142,7 @@ def settle_script() -> str:
         SETTLE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
         .replace("BLANK_JS", BLANK_JS)
         .replace("MARK_JSON", json.dumps(EARLY_SHELL))
+        .replace("PLACE_JS", PLACE_JS)
     )
 
 
