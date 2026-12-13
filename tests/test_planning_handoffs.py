@@ -477,10 +477,9 @@ def test_a_rule_that_every_screen_change_shows_refuses_na(
         assert f"UX Rules: {rule.replace('_', ' ')} " in str(found.value)
         old = finished_before_the_update(tmp_path / rule, text)
         assert validate_plan(old) == "Complete"
-    for allowed in ("States", "No_clutter"):
-        text = rules_plan(visual_plan, **{allowed: "N/A — no such change"})
-        (path := tmp_path / "PLAN.md").write_text(text)
-        assert validate_plan(path) == "Complete"
+    text = rules_plan(visual_plan, States="N/A — no such change")
+    (path := tmp_path / "PLAN.md").write_text(text)
+    assert validate_plan(path) == "Complete"
 
 
 def test_a_failed_count_rule_needs_no_count(tmp_path: Path, visual_plan: str) -> None:

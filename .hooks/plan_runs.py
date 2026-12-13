@@ -330,6 +330,33 @@ ALWAYS_USABILITY_RULES = {
 }
 
 
+def _ux_verdict_errors(
+    given: dict[str, list[tuple[str, str]]],
+    rules: dict[str, list[str]],
+    age: Callable[[], bool] | None,
+) -> list[str]:
+    rule_errors: list[str] = []
+    na_rules: list[str] = []
+    for label, ((verdict, text),) in given.items():
+        if verdict == "Fail":
+            rule_errors.append(
+                f"UX Rules: {label} is Fail; fix the design, inspect it again and judge it again before it is shown"
+            )
+        elif verdict == "Pass" and (absent := uncounted(text, rules[label])):
+            example = ", ".join(f"3 {unit}" for unit in rules[label])
+            rule_errors.append(
+                f"UX Rules: {label} needs a number before the word {', '.join(absent)}; write the line like `- {label}: Pass — {example}`"
+            )
+        elif verdict == "N/A" and label in ALWAYS_USABILITY_RULES:
+            na_rules.append(label)
+    if na_rules and (age is None or age()):
+        rule_errors += [
+            f"UX Rules: {label} applies to every screen change; judge Pass or Fail, or set `Status: Draft` with a Blocker"
+            for label in na_rules
+        ]
+    return rule_errors
+
+
 def ux_rules(content: str, age: Callable[[], bool] | None = None) -> None:
     """Each Usability rule gets one Pass, Fail or N/A line; a Fail or an N/A on a rule that every screen change shows cannot pass."""
     if plans.NOT_APPLICABLE_WITH_REASON.fullmatch(content.strip()):
@@ -370,26 +397,7 @@ def ux_rules(content: str, age: Callable[[], bool] | None = None) -> None:
                 else ""
             )
         )
-    rule_errors: list[str] = []
-    na_rules: list[str] = []
-    for label, ((verdict, text),) in given.items():
-        if verdict == "Fail":
-            rule_errors.append(
-                f"UX Rules: {label} is Fail; fix the design, inspect it again and judge it again before it is shown"
-            )
-        elif verdict == "Pass" and (absent := uncounted(text, rules[label])):
-            example = ", ".join(f"3 {unit}" for unit in rules[label])
-            rule_errors.append(
-                f"UX Rules: {label} needs a number before the word {', '.join(absent)}; write the line like `- {label}: Pass — {example}`"
-            )
-        elif verdict == "N/A" and label in ALWAYS_USABILITY_RULES:
-            na_rules.append(label)
-    if na_rules and (age is None or age()):
-        rule_errors += [
-            f"UX Rules: {label} applies to every screen change; judge Pass or Fail, or set `Status: Draft` with a Blocker"
-            for label in na_rules
-        ]
-    if rule_errors:
+    if rule_errors := _ux_verdict_errors(given, rules, age):
         raise ValueError("; ".join(rule_errors))
 
 
