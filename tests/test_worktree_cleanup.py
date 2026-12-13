@@ -11,8 +11,10 @@ from pathlib import Path
 
 import browser_engine
 import pytest
+import ship_actions
 import worktree_cleanup
-from conftest import commit, git, init
+from conftest import OLD, add_origin, commit, git, init
+from shipping import Shipment
 from tool_setup import SHELL_VERSION
 from worktree_cleanup import Ran, apply_plan, plan_tidy, stop_stack, tidy
 from worktree_repos import (
@@ -584,3 +586,115 @@ def test_the_unattended_sweep_plans_no_image_removal(tmp_path: Path) -> None:
     ]
     sweep = plan_tidy(main, "main", docker.run, now=NOW, images=False)
     assert [action.what for action in sweep.actions] == [f"merged worktree {task}"]
+
+
+def _make_ns_dir(root: Path, name: str, *, age_old: bool = False) -> Path:
+    folder = root / name
+    (folder / "run").mkdir(parents=True)
+    if age_old:
+        os.utime(folder / "run", (OLD, OLD))
+        os.utime(folder, (OLD, OLD))
+    return folder
+
+
+def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
+    tmp_path: Path,
+    own_browsers: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del own_browsers
+    main, task, base = _merged_task(tmp_path)
+    idle(task, OLD)
+    stay = worktree(main, "stay")
+    (stay / "wip.txt").write_text("wip\n")
+    ns_root = tmp_path / "sock/namespaces"
+    monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", str(tmp_path / "sock"))
+    monkeypatch.setattr(browser_engine, "running_commands", list)
+
+    main_ns = _make_ns_dir(
+        ns_root,
+        browser_engine.checkout_namespace(main / ".hard-eng/browser"),
+        age_old=True,
+    )
+    stay_ns = _make_ns_dir(
+        ns_root,
+        browser_engine.checkout_namespace(stay / ".hard-eng/browser"),
+        age_old=True,
+    )
+    task_ns = _make_ns_dir(
+        ns_root, browser_engine.checkout_namespace(task / ".hard-eng/browser")
+    )
+    stale_ns = _make_ns_dir(ns_root, "he-dead000002", age_old=True)
+
+    docker = FakeDocker()
+    docker.busy = [tmp_path / "elsewhere"]
+    tidy(main, base, run=docker.run)
+    out = capsys.readouterr().out
+    assert main_ns.is_dir() and stay_ns.is_dir()
+    assert not task_ns.exists() and not stale_ns.exists()
+    assert f"Cleanup removed stale browser namespace {task_ns}" in out
+    assert f"Cleanup removed stale browser namespace {stale_ns}" in out
+
+    task2 = worktree(main, "task2")
+    base2 = land_by_rebase(main, "task2")
+    idle(task2, OLD)
+    task2_ns = _make_ns_dir(
+        ns_root, browser_engine.checkout_namespace(task2 / ".hard-eng/browser")
+    )
+    real_worktrees = ship_actions.worktrees
+    calls: list[Path] = []
+
+    def spy_worktrees(root: Path) -> list[dict[str, str]]:
+        calls.append(root)
+        return real_worktrees(root)
+
+    monkeypatch.setattr(ship_actions, "worktrees", spy_worktrees)
+    assert worktree_cleanup.tidy_worktrees(main, base2) == 1
+    assert calls == [main]
+    assert not task2_ns.exists()
+    assert main_ns.is_dir() and stay_ns.is_dir()
+
+
+def test_ship_cleanup_immediately_removes_task_worktree_recent_namespace(
+    tmp_path: Path,
+    own_browsers: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del own_browsers
+    root, task = tmp_path / "checkout", tmp_path / "task"
+    init(root)
+    (root / "app.txt").write_text("base\n")
+    commit(root, "baseline")
+    remote = add_origin(root)
+    git(root, "worktree", "add", "-qb", "feature/ship", str(task))
+    git(task, "push", "-q", "origin", "feature/ship")
+    ns_root = tmp_path / "sock/namespaces"
+    monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", str(tmp_path / "sock"))
+    monkeypatch.setattr(browser_engine, "running_commands", list)
+    root_ns = _make_ns_dir(
+        ns_root,
+        browser_engine.checkout_namespace(root / ".hard-eng/browser"),
+        age_old=True,
+    )
+    task_ns = _make_ns_dir(
+        ns_root, browser_engine.checkout_namespace(task / ".hard-eng/browser")
+    )
+    shipment = Shipment(
+        root=task,
+        plan=task / "PLAN.md",
+        pr_url="https://github.com/fixture/project/pull/1",
+        repository="fixture/project",
+        remote="origin",
+        remote_url=str(remote),
+        branch="feature/ship",
+        head_sha=git(task, "rev-parse", "HEAD").strip(),
+        base="main",
+        merged_sha=git(root, "rev-parse", "HEAD").strip(),
+        delivery_target="Merge",
+        pr_number=1,
+    )
+    ship_actions.cleanup(root, shipment)
+    assert not task.exists()
+    assert not task_ns.exists()
+    assert root_ns.is_dir()
