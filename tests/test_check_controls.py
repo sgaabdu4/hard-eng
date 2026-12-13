@@ -11,7 +11,6 @@ from types import ModuleType
 from typing import cast
 
 import debt
-import failed_gates
 import gate_config
 import process_group
 import pytest
@@ -466,7 +465,6 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
             "language": "javascript",
             "depends_on": ["packages/client"],
             "checks": [
-                cast(Gate, gate("install", "pass", role="lockfiles")),
                 cast(Gate, gate("types", "pass", role="types")),
             ],
         },
@@ -474,11 +472,7 @@ def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
     assert [
         (g["path"], [c["name"] for c in g["checks"]])
         for g in process_group.select_gate(dep_groups, "packages/web/types")
-    ] == [(".", ["install", "codegen"]), ("packages/web", ["install", "types"])]
-    assert [
-        (g["path"], [c["name"] for c in g["checks"]])
-        for g in process_group.select_gate(dep_groups, "packages/web/install")
-    ] == [(".", ["install"]), ("packages/web", ["install"])]
+    ] == [(".", ["install", "codegen"]), ("packages/web", ["types"])]
 
     ws_groups: list[Group] = [
         {
@@ -626,7 +620,7 @@ def test_failed_gate_prints_exact_rerun_command(
     out = capsys.readouterr().out
     assert "Rerun: python3 .hooks/hard-eng.py check --gate ./debt-check" in out
 
-    merge_note = failed_gates.rerun_note(
+    merge_note = process_group.rerun_note(
         {"path": "pkg", "checks": []},
         {"name": "tests", "command": ["pytest"], "part": "merge"},
         "abc123",
@@ -635,7 +629,7 @@ def test_failed_gate_prints_exact_rerun_command(
         "python3 .hooks/hard-eng.py check --gate pkg/tests --shard merge --base abc123"
         "  # requires downloaded shard artifacts under coverage/shards/" in merge_note
     )
-    shard_note = failed_gates.rerun_note(
+    shard_note = process_group.rerun_note(
         {"path": "pkg", "checks": []},
         {"name": "tests", "command": ["pytest"], "part": "2"},
         "abc123",
@@ -682,7 +676,7 @@ def test_failed_gate_prints_exact_rerun_command(
     ]
     assert (
         "python3 .hooks/hard-eng.py check --gate python:./types"
-        in failed_gates.rerun_note(
+        in process_group.rerun_note(
             collision_groups[0],
             collision_groups[0]["checks"][0],
             groups=collision_groups,

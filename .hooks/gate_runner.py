@@ -229,15 +229,13 @@ def run_gate(
     """Run a gate under its own limit and record how long a pass took."""
     import gate_memory
     from gate_schedule import STATIC_RUN, gate_memory_bytes
-    from process_group import install_key, note_install
+    from process_group import emit_rerun, install_key, note_install
 
     if STATIC_RUN.previewing():
         failed = run_limited_gate(
             group, gate, timeout, output_lock, groups, related_base
         )
         if failed:
-            from failed_gates import emit_rerun
-
             target: Gate = {**gate, "name": gate["name"].removesuffix("-preview")}
             emit_rerun(output_lock, group, target, all_groups or groups, static=True)
         return failed
@@ -278,8 +276,6 @@ def run_gate(
         settle(failed)
     note_install(install_key(group), gate.get("role"), failed)
     if failed:
-        from failed_gates import emit_rerun
-
         FAILED_GATES.append(key)
         emit_rerun(
             output_lock,
@@ -651,7 +647,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     all_groups = gate_config.config_groups(config)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
-        from failed_gates import emit_rerun
+        from process_group import emit_rerun
 
         FAILED_GATES.append(gate_times.gate_key(group, gate, related))
         emit_rerun(output_lock, group, gate, all_groups)
@@ -708,7 +704,10 @@ def check(
         elif not gate and proven_elsewhere(
             base, quick, languages if judging_job(shard) else None, full
         ):
-            process_group.mark_shard(ROOT, shard, True)
+            if shard:
+                from shards import mark_shard
+
+                mark_shard(ROOT, shard, True)
             return 0
         with check_lock(ROOT) as lock:
             installed = process_group.read_installed(lock, ROOT)
@@ -778,12 +777,14 @@ def check(
                 (failed, plan_stage, FAILED_GATES, late, rules[1]),
                 (quick, static, shard, gate, groups),
             )
-            process_group.mark_shard(ROOT, shard, False)
+            if shard:
+                from shards import mark_shard
+
+                mark_shard(ROOT, shard, False)
             return int(failed)
     except Exception as error:
-        from failed_gates import ci_repro_note
-
-        ci_repro_note(ROOT, base, True, shard, FAILED_GATES, [str(error)])
+        if is_ci_env():
+            process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
         raise
 
 

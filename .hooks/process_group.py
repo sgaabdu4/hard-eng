@@ -9,11 +9,11 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 
-from project_files import clean_tree
+from project_files import KEPT, clean_tree, is_ci_env
 
 if TYPE_CHECKING:
     from gate_config import Gate, Group, Report
@@ -32,12 +32,10 @@ MAIN_STARTING = threading.Event()
 DEFERRED_STOP = threading.Event()
 INSTALLS: dict[str, bool] = {}
 GIT_ENV_STRIP = frozenset(
-    {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
-    | {"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
-    | {"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS"}
-    | {"GIT_ICASE_PATHSPECS", "GIT_IMPLICIT_WORK_TREE", "GIT_PREFIX"}
-    | {"GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE"}
-    | {"GIT_NO_REPLACE_OBJECTS"}
+    "GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY "
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS "
+    "GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS GIT_IMPLICIT_WORK_TREE GIT_PREFIX "
+    "GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS".split()
 )
 INSTALLED_FILE = "hard-eng-installed"
 PASSED_FILE = "hard-eng-passed"
@@ -354,22 +352,11 @@ def _is_shared(group: "Group") -> bool:
 
 PROJECT_FLAGS = {"--project", "--directory", "--cwd", "-C"}
 LAUNCHER_SUBCOMMANDS = {"run", "x", "exec"}
-LAUNCHER_VALUE_FLAGS = {
-    "--with",
-    "--with-editable",
-    "--with-requirements",
-    "--python",
-    "-p",
-    "--group",
-    "--only-group",
-    "--extra",
-    "--package",
-    "--upgrade-package",
-    "--refresh-package",
-    "--from",
-    "--env-file",
-    "--config-file",
-}
+LAUNCHER_VALUE_FLAGS = frozenset(
+    "--with --with-editable --with-requirements --python -p --group --only-group "
+    "--extra --package --upgrade-package --refresh-package --from --env-file "
+    "--config-file".split()
+)
 NESTED_DART_ROLES = {"types", "dead-code-duplicates", "dead-code", "build", "generated"}
 
 
@@ -396,13 +383,22 @@ def _shared_project_path(hit_gate: "Gate") -> PurePosixPath:
 
 
 def _transitive_deps(groups: "list[Group]", hit_group: "Group") -> set[str]:
-    from dependency_graph import reachable
-
     direct = hit_group.get("depends_on", ())
     if not direct:
         return set()
-    reach = reachable([g for g in groups if not _is_shared(g) and "depends_on" in g])
-    return set(direct).union(*(reach.get(dep, ()) for dep in direct))
+    edges: dict[str, set[str]] = {}
+    for group in groups:
+        if "depends_on" in group:
+            edges.setdefault(group["path"], set()).update(group["depends_on"])
+    seen: set[str] = set()
+    pending = list(direct)
+    while pending:
+        dep = pending.pop()
+        if dep in seen:
+            continue
+        seen.add(dep)
+        pending.extend(edges.get(dep, ()) - seen)
+    return seen
 
 
 def _shared_owner(
@@ -421,7 +417,7 @@ def _shared_owner(
             for c in g["checks"]
         )
     ]
-    return max(found, key=lambda p: len(p.parts)) if found else None
+    return max(found, key=lambda p: len(p.parts), default=None)
 
 
 def _package_prereq(
@@ -530,21 +526,96 @@ def finish_check(
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
     failed |= not quick and ci_duties(root, base)
-    if failed:
-        from failed_gates import ci_repro_note
-
-        ci_repro_note(root, base, failed, shard, failed_gates, [*late, *rules])
+    if failed and is_ci_env():
+        ci_repro_note(root, base, shard, failed_gates, [*late, *rules])
     ran = sum(len(group["checks"]) for group in groups)
     plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran)
     record_pass(lock, root, start, failed, groups)
     return failed
 
 
-def mark_shard(root: Path, shard: str | None, proven: bool) -> None:
-    if shard:
-        from shards import mark_shard as _mark_shard
+CHECK_CMD = "python3 .hooks/hard-eng.py check"
+MERGE_TAIL = "  # requires downloaded shard artifacts under coverage/shards/"
 
-        _mark_shard(root, shard, proven)
+
+def _shard_tail(shard: object, base_arg: str, default: str) -> str:
+    if shard == "merge":
+        return f" --shard merge{base_arg}{MERGE_TAIL}"
+    if isinstance(shard, str) and shard.isdecimal():
+        return f" --shard {shard}{base_arg}"
+    return f"{base_arg}{default}"
+
+
+def emit_rerun(
+    output_lock: AbstractContextManager[object],
+    group: "Group",
+    gate: "Gate",
+    groups: "Sequence[Group] | None" = None,
+    note: str | None = None,
+    *,
+    static: bool = False,
+) -> None:
+    line = rerun_note(group, gate, groups=groups, static=static).lstrip("\n")
+    with output_lock:
+        print(line, flush=True)
+        if note:
+            print(note, flush=True)
+
+
+def rerun_note(
+    group: "Group",
+    gate: "Gate",
+    base: str = "",
+    groups: "Sequence[Group] | None" = None,
+    *,
+    static: bool = False,
+) -> str:
+    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments."""
+    import shlex
+
+    ref = KEPT.get("references", {}).get(("freshness base",))
+    ok = isinstance(ref, tuple) and len(ref) == 2 and isinstance(ref[1], str)
+    resolved = base or (ref[1] if ok else "")
+    suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
+    target = shlex.quote(gate_selector(group, gate, groups))
+    part = gate.get("part")
+    mode = " --static" if static and not part else ""
+    return f"\nRerun: {CHECK_CMD}{mode} --gate {target}{_shard_tail(part, suffix, '')}"
+
+
+def ci_repro_note(
+    root: Path,
+    base: str | None,
+    shard: str | None,
+    failed_gates: Sequence[str],
+    refused: Sequence[str],
+) -> None:
+    """In CI, print one line with the resolved base SHA, rule set, and exact local repro command on failure."""
+    if not (ref := base):
+        from plans import default_branch_point
+
+        ref = default_branch_point(root)
+    resolved = ref or "none"
+    if ref:
+        cmd = ["git", "rev-parse", "--verify", "-q", ref + "^{commit}"]
+        done = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+        if done.returncode == 0 and done.stdout.strip():
+            resolved = done.stdout.strip()
+    base_arg = f" --base {resolved}" if resolved != "none" else ""
+    keys = sorted(
+        {
+            t
+            for s in refused
+            for w in s.split()
+            if (t := w.strip("()[]{}.,:;"))[:3] == "HE-" and len(t) > 3
+        }
+    ) + sorted(set(failed_gates))
+    rules = f"full ({', '.join(keys)})" if keys else "full"
+    tail = _shard_tail(shard, base_arg, " --full")
+    print(
+        f"Hard Eng CI repro: base={resolved}; rules={rules}; local: {CHECK_CMD}{tail}",
+        flush=True,
+    )
 
 
 def complete_log(log: TextIO) -> bool:
