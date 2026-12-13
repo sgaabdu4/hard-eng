@@ -479,11 +479,39 @@ def _is_skill_reference(root: Path, name: str) -> bool:
     return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
 
 
+def _removed_long_prose(
+    root: Path, base: str | None, name: str, removed_lines: list[tuple[int, str]]
+) -> int:
+    long_removed = [
+        (number, line)
+        for number, line in removed_lines
+        if len(line) > REFERENCE_LINE_CHARS
+    ]
+    if not long_removed or not base:
+        return 0
+    import subprocess
+
+    from project_files import GIT_LISTING
+
+    shown = subprocess.run(
+        [*GIT_LISTING, "show", f"{base}:{name}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if shown.returncode != 0:
+        return 0
+    old_prose = {number for number, _ in prose_lines(shown.stdout)}
+    return sum(1 for number, _ in long_removed if number in old_prose)
+
+
 def long_reference_hits(
     root: Path,
     texts: dict[str, str],
     added: dict[str, list[tuple[int, str]]] | None,
     removed: dict[str, list[tuple[int, str]]] | None,
+    base: str | None = None,
 ) -> list[str]:
     """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
     if not added:
@@ -512,10 +540,8 @@ def long_reference_hits(
         ]
         if not long_added:
             continue
-        removed_long = sum(
-            1
-            for _, line in (removed or {}).get(name, ())
-            if len(line) > REFERENCE_LINE_CHARS
+        removed_long = _removed_long_prose(
+            root, base, name, (removed or {}).get(name, [])
         )
         if len(long_added) > removed_long:
             hits += [
