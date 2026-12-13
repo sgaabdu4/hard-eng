@@ -14,6 +14,7 @@ JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", "
 SHELL_SUFFIXES = frozenset({".sh", ".bash", ".zsh"})
 SCRIPT_SUFFIXES = JS_SUFFIXES | SHELL_SUFFIXES | {".py"}
 E2E_FOLDERS = frozenset({"e2e", "playwright", "cypress"})
+UNIT_TEST_DIRS = frozenset({"tests", "__tests__"})
 E2E_CONFIG_NAME = re.compile(
     r"^(?:playwright|cypress)(?:\.[A-Za-z0-9_-]+)?\.config\.[^/]+$", re.IGNORECASE
 )
@@ -36,6 +37,7 @@ LOCAL_VAR_URL = re.compile(
     re.IGNORECASE,
 )
 PORT_PROP = re.compile(r"""(?<![\w$])(['"]?)port\1\s*:\s*([^,\n};]+)""")
+SHORTHAND_PORT_PROP = re.compile(r"(?<=[{,\s])port(?=\s*[,}])")
 POS_PORT_LITERAL = re.compile(r"^['\"]?([1-9]\d{1,4})['\"]?$")
 COND_PORT_LITERAL = re.compile(
     r"\?\s*['\"]?([1-9]\d{1,4})['\"]?\s*:\s*['\"]?([1-9]\d{1,4})['\"]?"
@@ -84,18 +86,18 @@ SHORT_PORT_CMD = re.compile(
 KILL_BY_NAME = re.compile(
     r"\b(?:pkill|killall)\b"
     r"|\btaskkill\b[^\n;|&]*/im\b"
-    r"|\bpgrep\b[^\n;&]*(?<!\|)\|(?!\|)[^\n;&]*\bkill\b"
+    r"|\bpgrep\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b"
     r"|\bkill\b[^\n;|&]*(?:\$\(|`)[^\n;|&]*\b(?:pgrep|pidof)\b"
-    r"|\bps\b[^\n;&]*(?<!\|)\|(?!\|)[^\n;&]*\bgrep\b[^\n;&]*(?<!\|)\|(?!\|)[^\n;&]*\bkill\b",
+    r"|\bps\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bgrep\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b",
     re.IGNORECASE,
 )
 KILL_BY_PORT = re.compile(
     r"\bfuser\b[^\n;|&]*(?:-k\b|--kill\b)"
-    r"|\blsof\b[^\n;&]*(?<!\|)\|(?!\|)[^\n;&]*\bkill\b"
+    r"|\blsof\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b"
     r"|\bkill\b[^\n;|&]*(?:\$\(|`)[^\n;|&]*\b(?:lsof|ss|netstat|fuser)\b"
     r"|\bkill-port\b"
     r"|\bkillPort\s*\("
-    r"|\b(?:ss|netstat)\b[^\n;&]*(?<!\|)\|(?!\|)[^\n;&]*\bkill\b",
+    r"|\b(?:ss|netstat)\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b",
     re.IGNORECASE,
 )
 PORT_LOOKUP_ASSIGN = re.compile(
@@ -114,7 +116,9 @@ MULTILINE_NAME_LOOKUP = re.compile(
     r"\b([A-Za-z_$]\w*)\s*=\s*['\"]?\$\([^)]{0,160}\b(?:pgrep|pidof)\b",
     re.IGNORECASE,
 )
-PLAIN_VAR_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_$]\w*)=")
+PLAIN_VAR_ASSIGN = re.compile(
+    r"""^\s*(?:export\s+)?([A-Za-z_$]\w*)=(?!['"]?['"]?(?:\s|$|[;#]))\S"""
+)
 KILL_STMT = re.compile(
     r"\b(?:kill|taskkill)\b[^\n;&|]*|(?:process|os)\.kill\s*\([^)\n]*\)",
     re.IGNORECASE,
@@ -123,9 +127,12 @@ IDENT_RE = re.compile(r"[A-Za-z_$]\w*")
 DELEGATED_SCRIPT = re.compile(
     r"\b(?:(?:npm|pnpm|yarn|bun)\s+run|(?:pnpm|yarn|bun))\s+([A-Za-z0-9:_-]+)\b"
 )
+DELEGATED_WITH_ARGS = re.compile(
+    r"\b(?:(?:npm|pnpm|yarn|bun)\s+run|(?:pnpm|yarn|bun))\s+([A-Za-z0-9:_-]+)\s+--\s+([^;&|\n]+)"
+)
 CONTINUATION_END = frozenset({"|", "?", ":", "=", ",", "(", "+", "\\"})
-SCRIPT_TOKEN = re.compile(
-    r"""['"]?([./A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]+)['"]?"""
+SCRIPT_RUNNERS = frozenset(
+    {"sh", "bash", "zsh", "node", "tsx", "ts-node", "bun", "deno"}
 )
 
 
@@ -167,9 +174,11 @@ def is_e2e_config(path: PurePosixPath) -> bool:
 def _is_e2e_script(path: PurePosixPath) -> bool:
     if path.suffix.lower() not in SCRIPT_SUFFIXES or SPEC_NAME.search(path.name):
         return False
-    if E2E_SCRIPT_STEM.search(path.stem):
+    if any(part.lower() in E2E_FOLDERS for part in path.parts[:-1]):
         return True
-    return any(part.lower() in E2E_FOLDERS for part in path.parts[:-1])
+    if any(part.lower() in UNIT_TEST_DIRS for part in path.parts[:-1]):
+        return False
+    return bool(E2E_SCRIPT_STEM.search(path.stem))
 
 
 def _is_e2e_teardown_file(path: PurePosixPath) -> bool:
@@ -272,11 +281,12 @@ def _port_prop_literal(
     return None if literal is None else literal[1]
 
 
-def _record_line_hit(seen_lines: set[int], line: int, message: str) -> str | None:
-    if line in seen_lines:
-        return None
-    seen_lines.add(line)
-    return message
+def _add_line_hit(
+    hits: list[str], seen_lines: set[int], line: int, message: str
+) -> None:
+    if line not in seen_lines:
+        seen_lines.add(line)
+        hits.append(message)
 
 
 def _const_port_use_hits(
@@ -285,51 +295,55 @@ def _const_port_use_hits(
     consts: dict[str, tuple[int, str]],
     seen_lines: set[int],
 ) -> list[str]:
-    url_hits = [
-        hit
-        for match in LOCAL_VAR_URL.finditer(code)
-        if match[1] in consts
-        and not _has_env_guard(code, match.start())
-        and (
-            hit := _record_line_hit(
+    hits: list[str] = []
+    for match in LOCAL_VAR_URL.finditer(code):
+        if match[1] in consts and not _has_env_guard(code, match.start()):
+            line = line_of(code, match.start())
+            _add_line_hit(
+                hits,
                 seen_lines,
-                line := line_of(code, match.start()),
+                line,
                 f"{name}:{line} hard-codes localhost port {consts[match[1]][1]} via `{match[1]}`; read the port from an env var or a free-port helper",
             )
-        )
-    ]
-    cmd_hits = [
-        hit
-        for match in CONST_PORT_USE.finditer(code)
-        if (ident := match[1] or match[2]) in consts
-        and (
-            hit := _record_line_hit(
+    for match in CONST_PORT_USE.finditer(code):
+        ident = match[1] or match[2]
+        if ident in consts:
+            line = line_of(code, match.start())
+            _add_line_hit(
+                hits,
                 seen_lines,
-                line := line_of(code, match.start()),
+                line,
                 f"{name}:{line} hard-codes server port {consts[ident][1]} via `{ident}`; read the port from an env var or a free-port helper",
             )
-        )
-    ]
-    return url_hits + cmd_hits
+    return hits
 
 
 def _js_port_prop_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
-    consts = {
-        match[1]: (line_of(code, match.start()), match[2])
-        for match in CONST_NUM_PORT.finditer(code)
-    }
-    hits = [
-        hit
-        for match in PORT_PROP.finditer(code)
-        if (port := _port_prop_literal(code, match, consts))
-        and (
-            hit := _record_line_hit(
+    consts: dict[str, tuple[int, str]] = {}
+    for match in CONST_NUM_PORT.finditer(code):
+        consts[match[1]] = (line_of(code, match.start()), match[2])
+    hits: list[str] = []
+    for match in PORT_PROP.finditer(code):
+        if port := _port_prop_literal(code, match, consts):
+            line = line_of(code, match.start())
+            _add_line_hit(
+                hits,
                 seen_lines,
-                line := line_of(code, match.start()),
+                line,
                 f"{name}:{line} hard-codes server port {port}; read the port from an env var or a free-port helper",
             )
-        )
-    ]
+    if "port" in consts:
+        for match in SHORTHAND_PORT_PROP.finditer(code):
+            if not _inside_free_port_call(code, match.start()) and not _has_env_guard(
+                code, match.start()
+            ):
+                line = line_of(code, match.start())
+                _add_line_hit(
+                    hits,
+                    seen_lines,
+                    line,
+                    f"{name}:{line} hard-codes server port {consts['port'][1]} via `port`; read the port from an env var or a free-port helper",
+                )
     return hits + (
         _const_port_use_hits(name, code, consts, seen_lines) if consts else []
     )
@@ -348,50 +362,44 @@ def _fixed_command_port(line: str) -> str | None:
 
 
 def _command_port_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
-    return [
-        hit
-        for line_no, line in enumerate(code.splitlines(), 1)
-        if line_no not in seen_lines
-        and (port := _fixed_command_port(line))
-        and (
-            hit := _record_line_hit(
+    hits: list[str] = []
+    for line_no, line in enumerate(code.splitlines(), 1):
+        if line_no not in seen_lines and (port := _fixed_command_port(line)):
+            _add_line_hit(
+                hits,
                 seen_lines,
                 line_no,
                 f"{name}:{line_no} hard-codes server port {port}; read the port from an env var or a free-port helper",
             )
-        )
-    ]
+    return hits
 
 
 def _bind_listen_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
-    return [
-        hit
-        for match in FIXED_BIND_LISTEN.finditer(code)
-        if (port := match[1] or match[2])
-        and (
-            hit := _record_line_hit(
+    hits: list[str] = []
+    for match in FIXED_BIND_LISTEN.finditer(code):
+        if port := match[1] or match[2]:
+            line = line_of(code, match.start())
+            _add_line_hit(
+                hits,
                 seen_lines,
-                line := line_of(code, match.start()),
+                line,
                 f"{name}:{line} hard-codes server port {port}; read the port from an env var or a free-port helper",
             )
-        )
-    ]
+    return hits
 
 
 def _port_hits_in_text(name: str, code: str, *, is_js: bool) -> list[str]:
     seen_lines: set[int] = set()
-    hits = [
-        hit
-        for match in LOCAL_PORT_URL.finditer(code)
-        if not _has_env_guard(code, match.start())
-        and (
-            hit := _record_line_hit(
+    hits: list[str] = []
+    for match in LOCAL_PORT_URL.finditer(code):
+        if not _has_env_guard(code, match.start()):
+            line = line_of(code, match.start())
+            _add_line_hit(
+                hits,
                 seen_lines,
-                line := line_of(code, match.start()),
+                line,
                 f"{name}:{line} hard-codes localhost port {match[1]}; read the port or base URL from an env var or a free-port helper",
             )
-        )
-    ]
     if is_js:
         hits += _js_port_prop_hits(name, code, seen_lines)
     hits += _bind_listen_hits(name, code, seen_lines)
@@ -426,19 +434,31 @@ RESERVED_TAINT_NAMES = frozenset({"kill", "taskkill", "process", "os"})
 
 
 def _multiline_taint_map(code: str) -> dict[int, list[tuple[str, str]]]:
-    entries = [
-        (line_of(code, m.end()), m[1], "port")
-        for m in MULTILINE_PORT_LOOKUP.finditer(code)
-        if m[1] not in RESERVED_TAINT_NAMES
-    ] + [
-        (line_of(code, m.end()), m[1], "process name")
-        for m in MULTILINE_NAME_LOOKUP.finditer(code)
-        if m[1] not in RESERVED_TAINT_NAMES
-    ]
     grouped: dict[int, list[tuple[str, str]]] = {}
-    for line_no, var, kind in entries:
-        grouped.setdefault(line_no, []).append((var, kind))
+    for pattern, kind in (
+        (MULTILINE_PORT_LOOKUP, "port"),
+        (MULTILINE_NAME_LOOKUP, "process name"),
+    ):
+        for match in pattern.finditer(code):
+            if match[1] not in RESERVED_TAINT_NAMES:
+                grouped.setdefault(line_of(code, match.end()), []).append(
+                    (match[1], kind)
+                )
     return grouped
+
+
+def _file_lookup_taints(code: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for pattern, kind in (
+        (PORT_LOOKUP_ASSIGN, "port"),
+        (MULTILINE_PORT_LOOKUP, "port"),
+        (NAME_LOOKUP_ASSIGN, "process name"),
+        (MULTILINE_NAME_LOOKUP, "process name"),
+    ):
+        for match in pattern.finditer(code):
+            if match[1] not in RESERVED_TAINT_NAMES:
+                found[match[1]] = kind
+    return found
 
 
 def _update_tainted_vars(
@@ -463,31 +483,44 @@ def _update_tainted_vars(
         tainted.pop(plain[1], None)
 
 
-def _line_kill_hit(
-    name: str,
-    line_no: int,
-    line: str,
-    tainted: dict[str, str],
-    multiline_taints: dict[int, list[tuple[str, str]]],
-) -> str | None:
-    _update_tainted_vars(line_no, line, tainted, multiline_taints)
-    if KILL_BY_PORT.search(line):
-        return f"{name}:{line_no} kills servers by port; stop only the PID or process group started by this run"
-    if KILL_BY_NAME.search(line):
-        return f"{name}:{line_no} kills servers by process name; stop only the PID or process group started by this run"
-    if kind := _tainted_kill_kind(line, tainted):
-        return f"{name}:{line_no} kills servers by {kind}; stop only the PID or process group started by this run"
-    return None
+def _direct_kill_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
+    hits: list[str] = []
+    for match in KILL_BY_PORT.finditer(code):
+        line = line_of(code, match.start())
+        _add_line_hit(
+            hits,
+            seen_lines,
+            line,
+            f"{name}:{line} kills servers by port; stop only the PID or process group started by this run",
+        )
+    for match in KILL_BY_NAME.finditer(code):
+        line = line_of(code, match.start())
+        _add_line_hit(
+            hits,
+            seen_lines,
+            line,
+            f"{name}:{line} kills servers by process name; stop only the PID or process group started by this run",
+        )
+    return hits
 
 
 def _teardown_kill_hits(name: str, code: str) -> list[str]:
-    tainted: dict[str, str] = {}
+    seen_lines: set[int] = set()
+    hits = _direct_kill_hits(name, code, seen_lines)
+    tainted = _file_lookup_taints(code)
+    if not tainted:
+        return hits
     multiline_taints = _multiline_taint_map(code)
-    return [
-        hit
-        for line_no, line in enumerate(code.splitlines(), 1)
-        if (hit := _line_kill_hit(name, line_no, line, tainted, multiline_taints))
-    ]
+    for line_no, line in enumerate(code.splitlines(), 1):
+        _update_tainted_vars(line_no, line, tainted, multiline_taints)
+        if line_no not in seen_lines and (kind := _tainted_kill_kind(line, tainted)):
+            _add_line_hit(
+                hits,
+                seen_lines,
+                line_no,
+                f"{name}:{line_no} kills servers by {kind}; stop only the PID or process group started by this run",
+            )
+    return hits
 
 
 def _package_script_hits(name: str, lines: list[str], key: str, cmd: str) -> list[str]:
@@ -518,33 +551,44 @@ def _collect_script_keys(
     if key not in scripts or key in seen:
         return set()
     next_seen = seen | {key}
-    children = {ref for ref in DELEGATED_SCRIPT.findall(scripts[key]) if ref in scripts}
-    nested = {
-        found
-        for child in children
-        for found in _collect_script_keys(scripts, child, next_seen)
-    }
-    return {key} | nested
+    collected = {key}
+    for ref in DELEGATED_SCRIPT.findall(scripts[key]):
+        if ref in scripts:
+            collected |= _collect_script_keys(scripts, ref, next_seen)
+    return collected
 
 
-def _package_e2e_scripts(text: str) -> list[tuple[str, str]]:
+def _manifest_scripts(text: str) -> dict[str, str]:
     try:
         manifest = json.loads(text)
     except ValueError:
-        return []
+        return {}
     scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
     if not isinstance(scripts, dict):
+        return {}
+    str_scripts: dict[str, str] = {}
+    for key, cmd in scripts.items():
+        if isinstance(key, str) and isinstance(cmd, str):
+            str_scripts[key] = cmd
+    return str_scripts
+
+
+def _package_e2e_scripts(text: str) -> list[tuple[str, str]]:
+    str_scripts = _manifest_scripts(text)
+    if not str_scripts:
         return []
-    str_scripts = {
-        key: cmd
-        for key, cmd in scripts.items()
-        if isinstance(key, str) and isinstance(cmd, str)
-    }
-    seeds = [key for key in str_scripts if E2E_SCRIPT_KEY.search(key)]
-    selected = {
-        found for seed in seeds for found in _collect_script_keys(str_scripts, seed)
-    }
-    return [(key, cmd) for key, cmd in str_scripts.items() if key in selected]
+    selected: set[str] = set()
+    for key in str_scripts:
+        if E2E_SCRIPT_KEY.search(key):
+            selected |= _collect_script_keys(str_scripts, key)
+    entries: list[tuple[str, str]] = []
+    for key, cmd in str_scripts.items():
+        if key in selected:
+            entries.append((key, cmd))
+            for child, extra in DELEGATED_WITH_ARGS.findall(cmd):
+                if child in str_scripts:
+                    entries.append((key, f"{str_scripts[child]} {extra.strip()}"))
+    return entries
 
 
 TARGET_SUFFIXES = ("", ".ts", ".js", ".mjs", ".cjs", ".mts", ".cts", ".sh", ".py")
@@ -564,24 +608,62 @@ def _resolve_repo_target(base_dir: str, raw: str, texts: dict[str, str]) -> str 
     )
 
 
+def _is_script_target(resolved: str) -> bool:
+    path = PurePosixPath(resolved)
+    return (
+        path.suffix.lower() in SCRIPT_SUFFIXES
+        and not SPEC_NAME.search(path.name)
+        and not is_e2e_config(path)
+        and path.name != "hard-eng.py"
+    )
+
+
+def _segment_script_operand(tokens: list[str]) -> str | None:
+    from workflow_shell import skip_launcher_prefix
+
+    args = skip_launcher_prefix(tokens)
+    if not args:
+        return None
+    head = PurePosixPath(args[0]).name.lower()
+    if head in SCRIPT_RUNNERS or head.startswith("python"):
+        rest = args[1:]
+        if head in {"bun", "deno"} and rest and rest[0] == "run":
+            rest = rest[1:]
+        if head in {"sh", "bash", "zsh"} and "-c" in rest:
+            return None
+        if head.startswith("python") and "-m" in rest:
+            return None
+        return next((tok for tok in rest if not tok.startswith("-")), None)
+    if "/" in args[0] or PurePosixPath(args[0]).suffix.lower() in SCRIPT_SUFFIXES:
+        return args[0]
+    return None
+
+
 def _package_targets(base: str, text: str, texts: dict[str, str]) -> set[str]:
-    cmds = " ".join(cmd for _, cmd in _package_e2e_scripts(text))
-    return {
-        resolved
-        for token in SCRIPT_TOKEN.findall(cmds)
-        if (resolved := _resolve_repo_target(base, token, texts))
-    }
+    from workflow_shell import split_shell_segments
+
+    found: set[str] = set()
+    for _, cmd in _package_e2e_scripts(text):
+        for seg in split_shell_segments(cmd):
+            operand = _segment_script_operand(seg.tokens)
+            if (
+                operand
+                and (resolved := _resolve_repo_target(base, operand, texts))
+                and _is_script_target(resolved)
+            ):
+                found.add(resolved)
+    return found
 
 
 def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> set[str]:
     from coverage_sources import PLAYWRIGHT_GLOBAL
 
     code = strip_comments(name, text)
-    return {
-        resolved
-        for match in PLAYWRIGHT_GLOBAL.finditer(code)
-        if (resolved := _resolve_repo_target(base, match[2], texts))
-    }
+    found: set[str] = set()
+    for match in PLAYWRIGHT_GLOBAL.finditer(code):
+        if resolved := _resolve_repo_target(base, match[2], texts):
+            found.add(resolved)
+    return found
 
 
 def _file_targets(name: str, text: str, texts: dict[str, str]) -> set[str]:
@@ -597,11 +679,10 @@ def _file_targets(name: str, text: str, texts: dict[str, str]) -> set[str]:
 
 
 def _referenced_e2e_files(texts: dict[str, str]) -> set[str]:
-    return {
-        target
-        for name, text in texts.items()
-        for target in _file_targets(name, text, texts)
-    }
+    found: set[str] = set()
+    for name, text in texts.items():
+        found |= _file_targets(name, text, texts)
+    return found
 
 
 def _package_e2e_hits(name: str, text: str) -> list[str]:
@@ -609,11 +690,10 @@ def _package_e2e_hits(name: str, text: str) -> list[str]:
     if not entries:
         return []
     lines = text.splitlines()
-    return [
-        hit
-        for key, cmd in entries
-        for hit in _package_script_hits(name, lines, key, cmd)
-    ]
+    hits: list[str] = []
+    for key, cmd in entries:
+        hits.extend(_package_script_hits(name, lines, key, cmd))
+    return hits
 
 
 def _file_port_and_teardown_hits(
@@ -641,8 +721,7 @@ def _file_port_and_teardown_hits(
 def e2e_port_hits(texts: dict[str, str]) -> list[str]:
     """Fail when an E2E config or script hard-codes a localhost port or kills servers by port or name."""
     referenced = _referenced_e2e_files(texts)
-    return [
-        hit
-        for name, text in sorted(texts.items())
-        for hit in _file_port_and_teardown_hits(name, text, referenced)
-    ]
+    hits: list[str] = []
+    for name, text in sorted(texts.items()):
+        hits.extend(_file_port_and_teardown_hits(name, text, referenced))
+    return hits
