@@ -922,3 +922,169 @@ def test_hosted_e2e_account_restore_valid_forms_and_near_misses(
         )
         findings = check_leftovers(root, run_id="100")
         assert findings == ["e2e leftovers remain: staff_passwords: 1"]
+
+
+@pytest.mark.parametrize(
+    ("files", "should_pass", "match"),
+    [
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_yield.py": (
+                    "import pytest\n"
+                    "@pytest.fixture\n"
+                    "def staff_password():\n"
+                    "    yield\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "def test_change(staff_password) -> None:\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/conftest.py": (
+                    "import pytest\n"
+                    "@pytest.fixture(autouse=True)\n"
+                    "def restore_staff():\n"
+                    "    yield\n"
+                    '    auth.update_password("staff", "orig")\n'
+                ),
+                "e2e/test_conftest.py": (
+                    "def test_change() -> None:\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/conftest.py": (
+                    "import pytest\n"
+                    "@pytest.fixture\n"
+                    "def role_guard():\n"
+                    "    yield\n"
+                    '    update_role("staff", "member")\n'
+                ),
+                "e2e/test_conftest_param.py": (
+                    "def test_role(role_guard) -> None:\n"
+                    '    update_role("staff", "admin")\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_finalizer.py": (
+                    "def _restore() -> None:\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "def test_change(request) -> None:\n"
+                    "    request.addfinalizer(_restore)\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_addcleanup.py": (
+                    "import unittest\n"
+                    "class StaffCase(unittest.TestCase):\n"
+                    "    def test_change(self) -> None:\n"
+                    '        self.addCleanup(auth.update_password, "staff", "orig")\n'
+                    '        auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_unused_fixture.py": (
+                    "import pytest\n"
+                    "@pytest.fixture\n"
+                    "def staff_password():\n"
+                    "    yield\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "def test_change() -> None:\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_setup_only_yield.py": (
+                    "import pytest\n"
+                    "@pytest.fixture\n"
+                    "def staff_password():\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "    yield\n"
+                    "    page.close()\n"
+                    "def test_change(staff_password) -> None:\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_unrelated_finalizer.py": (
+                    "def test_change(request) -> None:\n"
+                    "    request.addfinalizer(page.close)\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_unrelated_addcleanup.py": (
+                    "import unittest\n"
+                    "class StaffCase(unittest.TestCase):\n"
+                    "    def test_change(self) -> None:\n"
+                    "        self.addCleanup(page.close)\n"
+                    '        auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+    ],
+    ids=[
+        "ok-yield-fixture",
+        "ok-conftest-autouse",
+        "ok-conftest-param",
+        "ok-request-addfinalizer",
+        "ok-unittest-addcleanup",
+        "miss-unused-yield-fixture",
+        "miss-setup-only-yield-fixture",
+        "miss-unrelated-finalizer",
+        "miss-unrelated-addcleanup",
+    ],
+)
+def test_hosted_python_e2e_accepts_pytest_yield_finalizer_addcleanup_and_conftest(
+    tmp_path: Path, files: dict[str, str], should_pass: bool, match: str
+) -> None:
+    root = _repo_with_files(tmp_path / "py-teardown", files)
+    if should_pass:
+        validate_whole_project(root)
+    else:
+        with pytest.raises(ValueError, match=match):
+            validate_whole_project(root)
