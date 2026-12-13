@@ -455,6 +455,9 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
         f"cat handoff/testing.md {TESTING_RULE}",
         f"rg -n --glob 'handoff/testing.md' 'Waits \\+ timeouts'; head -n 1 {TESTING_RULE}",
         f"head -n 1 {TESTING_RULE} | sed 'r handoff/testing.md'",
+        f"head -n 1 {TESTING_RULE} | sed -ne'r handoff/testing.md' -ep",
+        f"sed -ne'r handoff/testing.md' -ep {TESTING_RULE}",
+        f"head -n 1 {TESTING_RULE} | sed -n '1,120p' handoff/testing.md",
         f"python3 -c 'import os; os.path.exists({TESTING_RULE!r})'",
     ):
         child = (
