@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from .board import CARD_NUMBER as NUMBER
-from .board import TAG, Event, Snapshot, asks, questions_in
+from .board import TAG, Event, Snapshot, asks, questions_in, tags_in
 from .config import Config
 from .shapes import Obj, parse_time, stamp, text
 
@@ -258,7 +258,7 @@ def buried(ctx: Context, view: View) -> list[Item]:
     ours = view.last_ours
     if not ours or view.role == "done":
         return []
-    tagged = {name.lower() for name in TAG.findall(ours.text)}
+    tagged = {name.lower() for name in tags_in(ours.text)}
     testers = label_people(ctx, view) if view.role == "testing" else set()
     hidden: dict[str, Event] = {}
     for event, person in our_questions(ctx, view):
@@ -277,7 +277,7 @@ def bad_tags(ctx: Context, view: View) -> list[Item]:
     known = {name.lower() for name in ctx.snapshot.members.values()} | SPECIAL_TAGS
     return [
         item(view, ours.date, ours.author, f"@{name}")
-        for name in dict.fromkeys(TAG.findall(ours.text))
+        for name in dict.fromkeys(tags_in(ours.text))
         if name.lower() not in known
     ]
 

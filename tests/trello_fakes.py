@@ -255,8 +255,6 @@ class FakeTrello:
             card = next(c for c in self.cards if c["id"] == detail.group(1))
             return self.card_with_desc(card)
         if method == "PUT" and detail and "desc" in form:
-            card = next(c for c in self.cards if c["id"] == detail.group(1))
-            card["desc"] = form["desc"]
             self.descriptions[detail.group(1)] = form["desc"]
         if method == "PUT" and detail and "idList" in form:
             self.moved(detail.group(1), form["idList"])

@@ -448,6 +448,7 @@ def test_new_review_edge_cases_for_duplicates_and_description_questions(
         (200, {}, "[]"),
         (200, {}, '[{"id":"l-todo","name":"To do"}]'),
         (200, {}, '{"id":"card-fail","shortUrl":"https://trello.com/c/card-fail"}'),
+        (200, {}, '[{"id":"act-create-fail"}]'),
         (500, {}, "comment failed"),
     ]
     partial = project.run(
@@ -464,3 +465,147 @@ def test_new_review_edge_cases_for_duplicates_and_description_questions(
     assert "https://trello.com/c/card-fail" in str(partial.payload["error"])
     created_card = [c for c in project.fake.writes if c.path == "/cards"][-1]
     assert created_card.form.get("desc", "") == ""
+    assert "act-create-fail" in project.mods.state.posted_ids(project.state)
+
+
+def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
+    project: Project, tmp_path: Path
+) -> None:
+    project.fake.members.append({"id": "m-pat", "username": "pat"})
+    project.fake.labels.append({"id": "lb-pat", "name": "Needs Pat"})
+    config = CONFIG | {"needsLabels": {"sam": "Needs Sam", "pat": "Needs Pat"}}
+    (project.main / "trello.json").write_text(json.dumps(config))
+    project.fake.cards = [
+        make_card(
+            12,
+            "#12 Fix checkout total",
+            "l-doing",
+            id="c12-open",
+            shortLink="sl12open",
+            desc="Ref https://docs.example/#contact",
+        ),
+        make_card(
+            12,
+            "#12 Old archived checkout",
+            "l-done",
+            id="c12-old",
+            shortLink="sl12old",
+            closed=True,
+            dateLastActivity=ago(24 * 60),
+        ),
+    ]
+    assert project.run("check").code == 0
+    run = ("--run", project.run_id)
+    desc = tmp_path / "desc.txt"
+    note = tmp_path / "note.txt"
+
+    dup = project.run("new", "todo", "Fix checkout total", *run)
+    assert dup.code == 1
+    assert "--not-duplicate-of sl12open" in str(dup.payload["error"])
+    assert (
+        project.run(
+            "new",
+            "todo",
+            "Fix checkout total",
+            "--not-duplicate-of",
+            "12",
+            "--reason",
+            "Different task",
+            *run,
+        ).code
+        == 1
+    )
+    ok_override = project.run(
+        "new",
+        "todo",
+        "Fix checkout total",
+        "--not-duplicate-of",
+        "sl12open",
+        "--reason",
+        "Different task",
+        *run,
+    )
+    assert ok_override.code == 0, ok_override.text
+
+    desc.write_text("Contact section https://docs.example/#contact")
+    assert (
+        project.run(
+            "new",
+            "todo",
+            "Completely separate footer update",
+            "--description-file",
+            str(desc),
+            *run,
+        ).code
+        == 0
+    )
+
+    desc.write_text(
+        "**Sam, did you check [the order page](https://example.com/orders)?**"
+    )
+    assert (
+        project.run(
+            "new",
+            "todo",
+            "Bold link question",
+            "--description-file",
+            str(desc),
+            *run,
+        ).code
+        == 1
+    )
+
+    desc.write_text("## Sam's notes\nShould we remove the old button?")
+    assert (
+        project.run(
+            "new",
+            "todo",
+            "Heading before question",
+            "--description-file",
+            str(desc),
+            *run,
+        ).code
+        == 0
+    )
+
+    desc.write_text("Can Sam confirm the receipt?")
+    note.write_text(
+        "@sam Receipt ready. [View Pat's clip](https://www.youtube.com/@pat?feature=shared)"
+    )
+    assert (
+        project.run(
+            "new",
+            "todo",
+            "Link supplies only question mark",
+            "--description-file",
+            str(desc),
+            "--comment",
+            str(note),
+            *run,
+        ).code
+        == 1
+    )
+
+    note.write_text(
+        "@sam Can you confirm? [View Pat's clip](https://www.youtube.com/@pat?feature=shared)"
+    )
+    linked = project.run(
+        "new",
+        "todo",
+        "Link tag ignored in comment",
+        "--description-file",
+        str(desc),
+        "--comment",
+        str(note),
+        *run,
+    )
+    assert linked.code == 0, linked.text
+    assert linked.payload["addedLabels"] == ["Needs Sam"]
+    assert linked.payload["addedMembers"] == ["sam"]
+    project.finish()
+    checked = project.run("check")
+    assert checked.code == 0, checked.text
+    labels = checked.payload["labels"]
+    assert isinstance(labels, list)
+    assert [row["author"] for row in labels if isinstance(row, dict)] == ["sam"]
+    assert checked.payload["badTags"] == []

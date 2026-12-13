@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 
 from .api import Client, TrelloError, redact
-from .config import LINK, Config
+from .config import BULLET_BREAK, LINK, PARAGRAPH_BREAK, Config
 from .shapes import Json, Obj, obj, objs, parse_time, text
 
 CARD_FIELDS = (
@@ -16,9 +16,9 @@ RECENT_ARCHIVE = timedelta(days=30)
 CARD_NUMBER = re.compile(r"^\s*#(\d+)")
 WORD = re.compile(r"[^\W_]+")
 QUESTION_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\S))+\?")
-PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
-BULLET_BREAK = re.compile(r"\n\s*(?:[-*]|\d+\.)\s+")
-TRAILING_PUNCT = ".,;:!?)\"'`]"
+HEADING_LINE = re.compile(r"^\s*#{1,6}(?:\s|$)")
+MD_LINK = re.compile(r"\[([^\]\n]*)\]\(https?://[^\s)]+\)")
+TRAILING_PUNCT = ".,;:!?)\"'`]*~"
 STOP_WORDS = frozenset(
     {
         "a",
@@ -56,7 +56,11 @@ CLOSING = (
 
 
 def asks(text: str) -> bool:
-    return bool(QUESTION.search(text.replace(CLOSING, "")))
+    return bool(QUESTION.search(strip_links(text.replace(CLOSING, ""))))
+
+
+def tags_in(value: str) -> list[str]:
+    return TAG.findall(strip_links(value))
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,7 @@ def questions_in(
             continue
         if not asks(event.text) and event.id not in also:
             continue
-        asked = {name.lower() for name in TAG.findall(event.text)} & members
+        asked = {name.lower() for name in tags_in(event.text)} & members
         for person in sorted(asked - {event.author.lower()}):
             replied = any(
                 e.kind == "comment" and e.author.lower() == person
@@ -196,9 +200,12 @@ def card_ref(card: Obj, ambiguous: frozenset[str]) -> tuple[str, str]:
 
 
 def strip_links(value: str) -> str:
+    without_md = MD_LINK.sub(r"\1", value)
     return LINK.sub(
-        lambda found: found.group(0)[len(found.group(0).rstrip(TRAILING_PUNCT)) :],
-        value,
+        lambda found: found.group(0)[
+            len(found.group(0).rstrip(TRAILING_PUNCT + "_")) :
+        ],
+        without_md,
     )
 
 
@@ -211,19 +218,16 @@ def source_links(*pieces: str) -> set[str]:
             except ValueError:
                 continue
             path = parts.path.rstrip("/")
-            if not parts.netloc or not (path or parts.query or parts.fragment):
+            if not parts.netloc or not (path or parts.query):
                 continue
-            found.add(
-                urllib.parse.urlunsplit(
-                    (
-                        parts.scheme.lower(),
-                        parts.netloc.lower(),
-                        path,
-                        parts.query,
-                        parts.fragment,
-                    )
-                )
+            parts_out: tuple[str, str, str, str, str] = (
+                parts.scheme.lower(),
+                parts.netloc.lower(),
+                path,
+                parts.query,
+                parts.fragment,
             )
+            found.add(urllib.parse.urlunsplit(parts_out))
     return found
 
 
@@ -255,20 +259,30 @@ def is_duplicate_candidate(card: Obj, now: datetime) -> bool:
         return False
 
 
-def matches_card_ref(card: Obj, ref: str) -> bool:
+def find_card(cards: list[Obj], ref: str) -> Obj | None:
     wanted = ref.strip().removeprefix("#")
-    return bool(wanted) and wanted in (text(card.get("shortLink")), card_number(card))
+    if not wanted:
+        return None
+    found = [
+        card
+        for card in cards
+        if wanted in (text(card.get("shortLink")), card_number(card))
+    ]
+    if len(found) > 1:
+        links = " and ".join(text(card.get("shortLink")) for card in found)
+        raise TrelloError(f"Card {ref} matches two cards: {links}; use a shortLink")
+    return found[0] if found else None
 
 
-def resolve_ignored(candidates: list[Obj], refs: list[str]) -> frozenset[str]:
+def resolve_ignored(
+    cards: list[Obj], candidates: list[Obj], refs: list[str]
+) -> frozenset[str]:
+    eligible = {text(card.get("id")) for card in candidates}
     ignored: set[str] = set()
     for ref in refs:
-        found = [card for card in candidates if matches_card_ref(card, ref)]
-        if len(found) > 1:
-            links = " and ".join(text(card.get("shortLink")) for card in found)
-            raise TrelloError(f"Card {ref} matches two cards: {links}; use a shortLink")
-        if found:
-            ignored.add(text(found[0].get("id")))
+        found = find_card(cards, ref)
+        if found is not None and (card_id := text(found.get("id"))) in eligible:
+            ignored.add(card_id)
     return frozenset(ignored)
 
 
@@ -291,12 +305,29 @@ def find_duplicate(
     return None
 
 
+def split_headings(block: str) -> list[str]:
+    segments: list[str] = []
+    current: list[str] = []
+    for line in block.splitlines():
+        if HEADING_LINE.match(line):
+            if current:
+                segments.append("\n".join(current))
+                current = []
+            segments.append(line)
+        else:
+            current.append(line)
+    if current:
+        segments.append("\n".join(current))
+    return segments
+
+
 def question_sentences(details: str) -> list[str]:
     found: list[str] = []
     for block in PARAGRAPH_BREAK.split(strip_links(details)):
-        for item in BULLET_BREAK.split("\n" + block):
-            collapsed = " ".join(item.split())
-            found.extend(QUESTION_SENTENCE.findall(collapsed))
+        for segment in split_headings(block):
+            for item in BULLET_BREAK.split("\n" + segment):
+                collapsed = " ".join(item.split())
+                found.extend(QUESTION_SENTENCE.findall(collapsed))
     return found
 
 

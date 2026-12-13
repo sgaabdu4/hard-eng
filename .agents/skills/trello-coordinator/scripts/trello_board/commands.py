@@ -78,20 +78,12 @@ def fetch_account(client: Client) -> str:
 
 
 def resolve_card(session: Session, ref: str) -> Obj:
-    wanted = ref.removeprefix("#")
-    found: list[Obj] = []
-    for card in board.fetch_cards(session.client, session.config.board):
-        number = report.NUMBER.match(text(card.get("name")))
-        if wanted == text(card.get("shortLink")) or (
-            number and wanted == number.group(1)
-        ):
-            found.append(card)
-    if len(found) > 1:
-        links = " and ".join(text(card.get("shortLink")) for card in found)
-        raise TrelloError(f"Card {ref} matches two cards: {links}; use a shortLink")
-    if not found:
+    found = board.find_card(
+        board.fetch_cards(session.client, session.config.board), ref
+    )
+    if found is None:
         raise TrelloError(f"Card {ref} is not on the board")
-    return found[0]
+    return found
 
 
 def refuse_foreign_links(
@@ -314,7 +306,7 @@ def asked_people(
     """The people a comment asks and the id of each one's needs label; a label the board lacks fails before any write."""
     if not always and not board.asks(body):
         return [], {}
-    asked = list(dict.fromkeys(name.lower() for name in board.TAG.findall(body)))
+    asked = list(dict.fromkeys(name.lower() for name in board.tags_in(body)))
     wanted = [n for p, n in session.config.needs.items() if p.lower() in asked]
     if not wanted:
         return asked, {}
@@ -411,7 +403,7 @@ def check_new_comment(
     session: Session, details: str, body: str
 ) -> tuple[list[str], dict[str, str]]:
     sentences = board.question_sentences(details)
-    asked_desc = (
+    asked_desc: list[str] = (
         board.description_questions(sentences, member_ids(session), session.own)
         if sentences
         else []
@@ -423,7 +415,7 @@ def check_new_comment(
                 "a question; use comment after new instead"
             )
         return [], {}
-    tagged = {name.lower() for name in board.TAG.findall(board.strip_links(body))}
+    tagged = {name.lower() for name in board.tags_in(body)}
     missing = [name for name in asked_desc if name not in tagged]
     if missing or not board.asks(body):
         named = missing or asked_desc
@@ -448,9 +440,9 @@ def finish_new_with_comment(
 ) -> Obj:
     posted_id = card_id or "new-card"
     try:
+        log_newest_change(session, card_id)
         action_id = post_comment(session, posted_id, comment_body, [])
         session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
-        log_newest_change(session, card_id)
         labels, people = ask_people(session, {"id": posted_id}, *asked)
     except TrelloError as error:
         where = f" ({url})" if url else ""
@@ -482,9 +474,9 @@ def new(session: Session, args: argparse.Namespace) -> Obj:
     refuse_foreign_links(session, title, details, comment_body, cards=cards)
     now = state.utc_now()
     candidates = [card for card in cards if board.is_duplicate_candidate(card, now)]
-    ignored_ids = board.resolve_ignored(candidates, raw_ignored)
+    ignored_ids = board.resolve_ignored(cards, candidates, raw_ignored)
     if found := board.find_duplicate(candidates, title, details, ignored_ids):
-        ref, shown = board.card_ref(found, board.ambiguous_numbers(candidates))
+        ref, shown = board.card_ref(found, board.ambiguous_numbers(cards))
         raise TrelloError(
             f"card {shown} looks the same: comment there, or pass "
             f"--not-duplicate-of {ref} with the reason."
@@ -547,7 +539,7 @@ def testing_comment(session: Session, args: argparse.Namespace) -> str:
     for piece in pieces:
         session.config.refuse_private(piece)
     refuse_wall(body)
-    tagged = {name.lower() for name in board.TAG.findall(body)}
+    tagged = {name.lower() for name in board.tags_in(body)}
     if not tagged & set(member_ids(session)):
         raise TrelloError("The testing comment must tag at least one board member")
     return body

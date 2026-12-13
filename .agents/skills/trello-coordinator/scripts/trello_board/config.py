@@ -51,6 +51,8 @@ SKIP_LINE = re.compile(r"^(?:!\[|```|https?://)")
 LINK = re.compile(r"https?://\S+")
 BOLD_LEAD = re.compile(r"^(?:#+\s+)?(?:@\w+\s+)*\*\*.+\*\*")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
+BULLET_BREAK = re.compile(r"\n\s*(?:[-*]|\d+\.)\s+")
 JARGON = re.compile(
     r"\b(?:PR|PRs|CI|API|repo|(?i:pull request|repository|worktree|merged?|deploy(?:ed|s)?|staging|backend|frontend|endpoint|refactor(?:ed)?))\b"
 )
@@ -95,11 +97,11 @@ def refuse_wall(body: str) -> None:
         )
     if len(prose) > 2 and not BOLD_LEAD.match(prose[0]):
         raise TrelloError("Start a comment of more than two lines with a bold line")
-    for block in re.split(r"\n\s*\n", body):
+    for block in PARAGRAPH_BREAK.split(body):
         kept = [
             line for line in block.splitlines() if not SKIP_LINE.match(line.strip())
         ]
-        items = re.split(r"\n\s*(?:[-*]|\d+\.)\s+", "\n" + "\n".join(kept))
+        items = BULLET_BREAK.split("\n" + "\n".join(kept))
         for item in items:
             sentences = [s for s in SENTENCE_END.split(" ".join(item.split())) if s]
             if len(sentences) > 3:
