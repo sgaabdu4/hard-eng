@@ -904,8 +904,8 @@ def test_gitlab_delivered_refuses_a_skipped_job_after_a_failed_one_on_the_merge_
     _lint_first(monkeypatch, "hard-eng")
     inner = forge.glab
 
-    def with_lint(root: Path, *args: str, **limits: object) -> str:
-        answer = json.loads(inner(root, *args, **limits))
+    def with_lint(root: Path, *args: str, hostname: str | None = None) -> str:
+        answer = json.loads(inner(root, *args, hostname=hostname))
         if not args[-1].split("?")[0].endswith("/jobs"):
             return json.dumps(answer)
         lint = "failed" if "/pipelines/601/" in args[-1] else "success"
