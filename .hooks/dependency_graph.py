@@ -376,9 +376,8 @@ def started_tool(command: list[str]) -> str:
     if name in {"sh", "bash"} and command[1:2] == ["-c"] and command[2:3]:
         import shlex
 
-        lexer = shlex.shlex(command[2], posix=True)
-        lexer.whitespace_split = True
-        lexer.commenters = "#"
+        script = command[2].replace("\\\r\n", "").replace("\\\n", "")
+        lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
         try:
             first = next(iter(lexer), name)
         except ValueError:

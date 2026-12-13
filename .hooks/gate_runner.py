@@ -909,15 +909,21 @@ def check_command(args: "Namespace") -> int:
     )
 
 
+def _direct(name: str, argv: list[str]) -> int:
+    if name == "problem":
+        from failures import problem_command
+
+        return problem_command(ROOT, argv)
+    from fold import fold_command
+
+    return fold_command(ROOT, argv)
+
+
 def main() -> int:
     import argparse
 
     if sys.argv[1:2] in (["problem"], ["fold"]):
-        from importlib import import_module
-
-        mod = "failures" if sys.argv[1] == "problem" else "fold"
-        fn = getattr(import_module(mod), f"{sys.argv[1]}_command")
-        return int(fn(ROOT, sys.argv[2:]))
+        return _direct(sys.argv[1], sys.argv[2:])
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",
         "--help",
@@ -926,23 +932,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(apply=False, merge=True)
     commands = parser.add_subparsers(dest="command", required=True)
-    checks = add_shard_option(
-        add_language_filters(
-            commands.add_parser("check", help="Run applicable native checks")
-        )
-    )
+    checks = commands.add_parser("check", help="Run applicable native checks")
+    add_shard_option(add_language_filters(checks))
     checks.add_argument("--base", help="Git base; unknown impact runs all checks")
     checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
     add_scope_options(checks)
     if sys.argv[1:2] != ["check"]:
-        impacts = add_shard_option(
-            add_language_filters(
-                commands.add_parser(
-                    "impact",
-                    help="Print docs_only, tools, runner and apple for the change, for CI jobs",
-                )
-            )
+        impacts = commands.add_parser(
+            "impact",
+            help="Print docs_only, tools, runner and apple for the change, for CI jobs",
         )
+        add_shard_option(add_language_filters(impacts))
         impacts.add_argument("--base", required=True)
         from deliver import add_deliver_commands
 
