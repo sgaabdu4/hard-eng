@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+import flutter_screens
 import native_ui
 import pytest
 import ui_proof
@@ -106,7 +107,7 @@ NON_VISIBLE_CASES: dict[str, tuple[str, str, str]] = {
         "import 'package:app/core/widgets/app_switch.dart';\n\n" + WIDGET_BODY,
     ),
     "export-barrel-move": (
-        "lib/core/widgets.dart",
+        "lib/core/theme/widgets.dart",
         "export 'src/shared/widgets/app_switch.dart' show AppSwitch;\n",
         "export 'core/widgets/app_switch.dart' show AppSwitch;\n",
     ),
@@ -265,7 +266,7 @@ def _evaluate_flutter_change(
     if extra_item:
         item.update(extra_item)
     _, visible = ui_proof.visible_changes(root, [item], ["lib/**"])
-    return visible, native_ui.guideline_problem(root, visible)
+    return visible, flutter_screens.guideline_problem(root, visible)
 
 
 @pytest.mark.parametrize(
