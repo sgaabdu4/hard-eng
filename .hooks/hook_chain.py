@@ -313,23 +313,22 @@ def _base_hooks_path(root: Path, base: str, folder: str) -> str | None:
     wanted = {pre, *({".husky/_/h"} if folder == ".husky" else set())}
     specs = [f":(literal){p}" for p in sorted(wanted)]
     out = _git_out(root, "ls-tree", "-r", "-z", base, "--", *specs) or ""
+    modes = {"100644", "100755"} if folder == ".husky" else {"100755"}
     tracked = {
         path
         for entry in out.split("\0")
         if (parts := entry.partition("\t"))[1]
-        and parts[0].partition(" ")[0] in {"100644", "100755"}
+        and parts[0].partition(" ")[0] in modes
         and (path := parts[2]) in wanted
     }
     blob = _git_out(root, "show", f"{base}:{pre}") if pre in tracked else ""
     husky = {hl.SHELL_LAUNCHER, hl.HUSKY_CHAINED_LAUNCHER}
     if ".husky/_/h" in tracked or (folder == ".husky" and blob in husky):
         return ".husky/_"
-    own = husky | {hl.PYTHON_LAUNCHER, hl.CHAINED_LAUNCHER}
-    return folder if blob in own else None
+    return folder if blob in husky | {hl.PYTHON_LAUNCHER, hl.CHAINED_LAUNCHER} else None
 
 
 def matches_planned(path: Path, want: str | None) -> bool:
-    """Whether `path` matches planned setup bytes, plus execute mode on non-Husky worktree launchers."""
     if want is None:
         return not path.exists()
     if not path.is_file() or path.read_bytes() != want.encode():
@@ -339,7 +338,6 @@ def matches_planned(path: Path, want: str | None) -> bool:
 
 
 def tracked_hooks_path(root: Path, base: str, names: set[str]) -> str | None:
-    """When hooks point inside `.git/` or outside the repo, infer one tracked hooks folder from `names` and `base`."""
     folders = {
         n.rpartition("/")[0]
         for n in names
@@ -361,12 +359,12 @@ def tracked_hooks_path(root: Path, base: str, names: set[str]) -> str | None:
 
 
 def hooks_path_env(hooks_path: str) -> dict[str, str]:
-    env = dict(os.environ)
-    count = int(env.get("GIT_CONFIG_COUNT") or "0")
-    return env | {
-        "GIT_CONFIG_COUNT": str(count + 1),
-        f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
-        f"GIT_CONFIG_VALUE_{count}": hooks_path,
+    c = int(os.environ.get("GIT_CONFIG_COUNT") or "0")
+    return {
+        **os.environ,
+        "GIT_CONFIG_COUNT": str(c + 1),
+        f"GIT_CONFIG_KEY_{c}": "core.hooksPath",
+        f"GIT_CONFIG_VALUE_{c}": hooks_path,
     }
 
 

@@ -580,7 +580,8 @@ def test_an_update_that_chains_a_tracked_worktree_hook_stays_update_only(
 
 
 OLD_L, NEW_L = hook_chain.OLD_WORKTREE_LAUNCHER, hook_chain.WORKTREE_LAUNCHER
-OTHER, FIXTURE = "other-hooks/post-checkout", "tests/fixtures/post-checkout"
+PRE_L = hook_launchers.PYTHON_LAUNCHER
+OTHER, FX = "other-hooks/post-checkout", "tests/fixtures/post-checkout"
 FX_PRE = "tests/fixtures/pre-push"
 VALID_CASES = {
     "githooks-old-launcher": (".githooks", OLD_L),
@@ -593,10 +594,7 @@ TAMPER_CASES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "unrelated-file": ({}, {"fake/other.txt": "extra\n"}),
     "multiple-dirs": ({LAUNCHER: OLD_L, OTHER: OLD_L}, {OTHER: NEW_L}),
     "tampered": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L + "# tampered\n"}),
-    "fixture-hook": (
-        {FIXTURE: OLD_L, FX_PRE: hook_launchers.PYTHON_LAUNCHER},
-        {FIXTURE: NEW_L},
-    ),
+    "fixture-hook": ({FX: OLD_L, FX_PRE: PRE_L}, {FX: NEW_L}),
     "crlf": ({LAUNCHER: OLD_L}, {LAUNCHER: NEW_L.replace("\n", "\r\n")}),
 }
 
