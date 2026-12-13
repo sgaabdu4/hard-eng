@@ -1,6 +1,6 @@
 # Delivered after a failed base run, local PR text checks, and a second test zone
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -29,7 +29,7 @@ Deliverables: None
 - #1040 comment, bounded output from every command and room left for modules: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the issue comment parks both: the first changes every command's output, the second would print a line for each changed file at each turn
 - #1051 a second run of changed test files in a far time zone: In scope — Regression: a changed test that reads a fixed instant as a local date fails the second run
 - #1051 a pinned clock passes both runs, changed files only: In scope — Logic: a test with a pinned clock and zone passes both runs, and an unchanged test file does not run again
-- #1051 never in a fast hook: In scope — Logic: quick checks and pre-push start no second run, and a change with no changed test file starts none
+- #1051 never in a fast hook: In scope — Logic: quick checks and pre-push start no second run and load no zone module, and a change with no changed test file starts none
 - #1051 Node, Python and Dart read `TZ`: In scope — Logic: the second run passes the files to pytest, the Node runners and the Dart runners, and skips a command it cannot narrow with one printed line
 - #1051 time it inside `check`: In scope — Logic: `check` prints the second run's time under its own name
 - #1051 comment, the second run adds CI time: In scope — Logic: each changed test file runs again once, in the CI shard that holds it
@@ -56,25 +56,25 @@ Decision: #1040 needs no change; a probe on c6239c58c proves it (Verification). 
 
 ## Acceptance + steps
 
-- [ ] Regression: a GitLab merge commit whose required job failed, whose tree equals the MR head's tree that passed it, gives way to a later base commit that passed → `.hooks/delivered_wait.py` → `tests/test_delivered_superseded.py::test_gitlab_delivered_judges_the_later_commit_when_the_merge_commit_job_failed_on_the_head_tree` fails before the change: "required check is not successful"
-- [ ] Logic: GitHub does the same for a failed required check → `tests/test_delivered_superseded.py::test_delivered_judges_the_later_commit_when_the_merge_commit_check_failed_on_the_head_tree`
-- [ ] Logic: after a failed merge-commit run, a later commit after a revert of the merge is refused → `tests/test_delivered_superseded.py::test_delivered_refuses_a_later_commit_after_a_revert_when_the_merge_commit_check_failed`
-- [ ] Logic: a failed check that the PR's content can explain still fails at once → `tests/test_delivered_superseded.py::test_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ` (the head failed, the head never ran the check, the trees differ)
-- [ ] Regression: a body file with local Before and After pictures that exist passes `pr-text` → `.hooks/ship_evidence.py` → `tests/test_pr_text_local.py::test_a_local_picture_path_counts_in_a_body_file_not_sent_yet` fails before the change: only an uploaded link counts; a path that does not exist fails, and the remote check still refuses a local path
-- [ ] Logic: a create command counts a local picture only when it names that file with `--attach` → `tests/test_pr_create_check.py::test_a_create_command_counts_a_local_picture_only_with_attach`
-- [ ] Regression: the PR-create hook and the PR tool path refuse a screen change with no pictures, as CI does → `.hooks/pr_create_check.py` → `tests/test_pr_create_check.py::test_the_create_hook_refuses_a_screen_change_without_pictures` fails before the change: the hook runs only the text rules; the hook and `pr-text` give one answer for one body and file set
-- [ ] Regression: a `glab mr create` or `glab mr update` with a failing description is refused, and one with a passing description goes on → `.hooks/command_guard.py` → `tests/test_pr_create_check.py::test_a_glab_mr_write_with_a_failing_description_is_refused` fails before the change: no `glab` command reaches the PR text check
-- [ ] Regression: an unchanged-screen body refuses a `Before:` or `After:` line only when a picture or link follows it → `.hooks/ship_evidence.py` → `tests/test_shipping_ui_evidence.py::test_bold_diagram_labels_are_no_ui_evidence_labels` fails before the change: a `Before:` label over a diagram is refused (the old `("{}:", False)` case flips; a label with a picture after it stays refused)
-- [ ] Regression: each missing-picture fault has its own message, with a hint for a PR that does not exist yet → `.hooks/ship_evidence.py` → `tests/test_shipping_ui_evidence.py::test_each_missing_picture_fault_has_its_own_message` fails before the change: one message covers three faults
-- [ ] Logic: other commands load no PR text module, and `hook_work.py` counts are not higher → `tests/test_pr_create_check.py::test_other_commands_load_no_pr_text_module` (`git submodule update` and `glab mr list` too)
+- [x] Regression: a GitLab merge commit whose required job failed, whose tree equals the MR head's tree that passed it, gives way to a later base commit that passed → `.hooks/delivered_wait.py` → `tests/test_delivered_superseded.py::test_gitlab_delivered_judges_the_later_commit_when_the_merge_commit_job_failed_on_the_head_tree` fails before the change: "required check is not successful"
+- [x] Logic: GitHub does the same for a failed required check → `tests/test_delivered_superseded.py::test_delivered_judges_the_later_commit_when_the_merge_commit_check_failed_on_the_head_tree`
+- [x] Logic: after a failed merge-commit run, a later commit after a revert of the merge is refused → `tests/test_delivered_superseded.py::test_delivered_refuses_a_later_commit_after_a_revert_when_the_merge_commit_check_failed`
+- [x] Logic: a failed check that the PR's content can explain still fails at once → `tests/test_delivered_superseded.py::test_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ` (the head failed, the head never ran the check, the trees differ)
+- [x] Regression: a body file with local Before and After pictures that exist passes `pr-text` → `.hooks/ship_evidence.py` → `tests/test_pr_text_local.py::test_a_local_picture_path_counts_in_a_body_file_not_sent_yet` fails before the change: only an uploaded link counts; a path that does not exist fails, and the remote check still refuses a local path
+- [x] Logic: a create command counts a local picture only when it names that file with `--attach` → `tests/test_pr_create_check.py::test_a_create_command_counts_a_local_picture_only_with_attach`
+- [x] Regression: the PR-create hook and the PR tool path refuse a screen change with no pictures, as CI does → `.hooks/pr_create_check.py` → `tests/test_pr_create_check.py::test_the_create_hook_refuses_a_screen_change_without_pictures` fails before the change: the hook runs only the text rules; the hook and `pr-text` give one answer for one body and file set
+- [x] Regression: a `glab mr create` or `glab mr update` with a failing description is refused, and one with a passing description goes on → `.hooks/command_guard.py` → `tests/test_pr_create_check.py::test_a_glab_mr_write_with_a_failing_description_is_refused` fails before the change: no `glab` command reaches the PR text check
+- [x] Regression: an unchanged-screen body refuses a `Before:` or `After:` line only when a picture or link follows it → `.hooks/ship_evidence.py` → `tests/test_shipping_ui_evidence.py::test_bold_diagram_labels_are_no_ui_evidence_labels` fails before the change: a `Before:` label over a diagram is refused (the old `("{}:", False)` case flips; a label with a picture after it stays refused)
+- [x] Regression: each missing-picture fault has its own message, with a hint for a PR that does not exist yet → `.hooks/ship_evidence.py` → `tests/test_shipping_ui_evidence.py::test_each_missing_picture_fault_has_its_own_message` fails before the change: one message covers three faults
+- [x] Logic: other commands load no PR text module, and `hook_work.py` counts are not higher → `tests/test_pr_create_check.py::test_other_commands_load_no_pr_text_module` (`git submodule update` and `glab mr list` too)
 - [x] already fixed on develop: the quick check refuses a changed skill file over the size Codex reads and prints the room left on a pass (#1040; a project's own skill files too) → `tests/test_instruction_text.py::test_a_changed_skill_file_over_the_codex_size_fails_and_one_under_it_prints_its_room` passes on develop.
-- [ ] Regression: a changed test that reads a fixed instant as a local date fails the second run → `.hooks/gate_runner.py` → `tests/test_gitleaks_env.py::test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails` fails before the change: the tests gate runs once, in UTC+14
-- [ ] Logic: a test with a pinned clock and zone passes both runs, and an unchanged test file does not run again → `tests/test_gitleaks_env.py::test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails`
-- [ ] Logic: quick checks and pre-push start no second run, and a change with no changed test file starts none → `tests/test_gitleaks_env.py::test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests`
-- [ ] Logic: the second run passes the files to pytest, the Node runners and the Dart runners, and skips a command it cannot narrow with one printed line → `tests/test_gitleaks_env.py::test_the_second_zone_run_narrows_each_runner_or_says_it_skips`
-- [ ] Logic: `check` prints the second run's time under its own name → `tests/test_gitleaks_env.py::test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails`
-- [ ] Logic: each changed test file runs again once, in the CI shard that holds it → `tests/test_gitleaks_env.py::test_the_second_zone_run_takes_only_the_shard_s_own_changed_files`
-- [ ] Logic: ruff, ruff format, pyrefly and Semgrep `performance.yaml` pass on the changed hook files, and `hook_work.py --base origin/develop` reads "counts head <= base: yes" for each entry → N/A — static gate runs and a measured run, recorded in Verification
+- [x] Regression: a changed test that reads a fixed instant as a local date fails the second run → `.hooks/gate_runner.py` → `tests/test_gitleaks_env.py::test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails` fails before the change: the tests gate runs once, in UTC+14
+- [x] Logic: a test with a pinned clock and zone passes both runs, and an unchanged test file does not run again → `tests/test_gitleaks_env.py::test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails`
+- [x] Logic: quick checks and pre-push start no second run and load no zone module, and a change with no changed test file starts none → `tests/test_gitleaks_env.py::test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests`
+- [x] Logic: the second run passes the files to pytest, the Node runners and the Dart runners, and skips a command it cannot narrow with one printed line → `tests/test_gitleaks_env.py::test_the_second_zone_run_narrows_each_runner_or_says_it_skips`
+- [x] Logic: `check` prints the second run's time under its own name → `tests/test_gitleaks_env.py::test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails`
+- [x] Logic: each changed test file runs again once, in the CI shard that holds it → `tests/test_gitleaks_env.py::test_the_second_zone_run_takes_only_the_shard_s_own_changed_files`
+- [x] Logic: ruff, ruff format, pyrefly and Semgrep `performance.yaml` pass on the changed hook files, and `hook_work.py --base origin/develop` reads "counts head <= base: yes" for each entry → N/A — static gate runs and a measured run, recorded in Verification
 
 ## Baseline + execution
 
@@ -94,12 +94,17 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: #1040 probe on c6239c58c: an untracked 36,002-byte `.agents/skills/he/references/size-probe-1040.md` made `check --quick` exit 1 with "A changed skill file is over the size that Codex reads whole"; the file was removed.
+Result: Passed
+Evidence: Each failing-test commit, run alone on its parent's code, failed: #1019 3 fail with "required check is not successful" (the revert test: "Regex pattern did not match"); #1051 4 fail ("assert False is True" from `run_gate`, "No module named 'zone_rerun'"); #1000 7301bbafb "assert 1 == 0" from `pr_text_command`, aa8afe040 2 fail "Unchanged UI requires one comparison note", ec5742990 4 fail on the old single message, 519ef2103 and acfd13279 "assert None is not None", 7c75341aa 6 fail "assert False"; d35cdb1f6 "assert 'True\n' == 'False\n'" (importing the gate runner loaded the zone module). At the head, `tests/test_delivered_superseded.py` 87 pass with the #1019 tests; `tests/test_gitleaks_env.py` 23 pass; the 11 files that read the create hook, PR text and merge guard modules 735 pass; the other 99 reader files pass 1,828, 2,279 and 826 in three parts, and the failures in two parts came from edits made during those runs: the 3 zone tests pass on rerun, and `tests/test_shards.py` with `tests/test_runner.py` pass 228 of 229 on rerun. The one left, `tests/test_shards.py::test_a_worker_count_in_the_pytest_settings_leaves_the_shard_files_exact`, needs pytest-xdist, which only `check` supplies; it fails the same way on c6239c58c under plain pytest. Real runs of the second zone run (AGENTS.override.md, code that copies how a tool behaves), 5 inputs, 5 agree: a project for each of `bun test`, Vitest behind `npm run test`, Jest behind `npm run test`, `dart test` and `flutter test`, each with a changed test that reads the local date, a changed test that pins the zone and an unchanged test that writes a marker. In each, the first run at UTC+14 passed and the narrowed command ran only the changed files; `rerun_behind_utc` refused the date-reading test at UTC-12 and passed the pinned one. Stated limit: `npm test` without `run` is not read by the shared package-script reader, so it gets the one skip line. The create hook, best of 15 with compiled modules: base 55-63 ms, head 57-65 ms, the same modules load. Ruff, ruff format, pyrefly and Semgrep `performance.yaml` (0 findings on 8 changed hook files) pass. `hook_work.py --base origin/develop` on an installed project: session and guard read "counts head <= base: yes" at 3efd34e3b; pre-push first read "no" (2 more imports, 24 more regex compiles) from the zone module loaded at the gate runner's top, and after f9e2284c5 reads "counts head <= base: yes" with imports, file opens and regex compiles equal to base; CPU is inside the control band in each entry; stop found nothing to check. #1040 probe on c6239c58c: an untracked 36,002-byte `.agents/skills/he/references/size-probe-1040.md` made `check --quick` exit 1 with "A changed skill file is over the size that Codex reads whole"; the file was removed.
 E2E: N/A — the checks read local files and recorded forge answers.
 Real service: N/A — forge calls are recorded in the tests.
 AI calls: N/A — no AI or paid-media call.
-Retro: Pending — the build runs it
+Retro: Complete
+- The first hook work run showed pre-push loading the new zone module from the top of the gate runner; it now loads after a passing full tests run, with a test that failed first. Lazy loading is the existing rule; no new rule.
+- Parallel pytest runs that shared the numbered temp folder deleted each other's folders (2,209 setup errors); each run now gets its own `--basetemp`, saved as a lasting lesson.
+- The plan form check refused a coverage row marked not applicable and an "already fixed" row without its matching acceptance form; both fixed in the plan.
+- The create hook first cost about 70 ms from imports and git calls on every create; it now reads the policy only for a project with screen paths.
+- The second zone run was first proved only by its built commands; real runs of the five runners now agree, and `npm test` without `run` is a stated limit.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
