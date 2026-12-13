@@ -625,7 +625,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     stale_spy = mock.Mock(wraps=debt_update.stale_env_record)
     monkeypatch.setattr(debt_update, "stale_env_record", stale_spy)
     monkeypatch.setattr(update_pr, "scan_update", fake_scan)
-    monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=None))
+    monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=(None, None)))
     monkeypatch.setattr(
         update_runner,
         "update_base",
