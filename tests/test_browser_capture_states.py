@@ -101,15 +101,18 @@ def test_a_wait_takes_milliseconds_as_a_number_and_name_needs_a_url(
 @pytest.mark.parametrize(
     "url", ["https://user:pass@example.com/", "https://example.com/?token=abc123"]
 )
-def test_a_url_with_a_password_or_a_secret_keeps_no_replay(
+def test_a_url_with_a_password_or_a_secret_keeps_its_steps_but_no_url(
     tmp_path: Path, url: str
 ) -> None:
-    from browser_states import Page, keep_replay
+    from browser_states import Page, keep_replay, replay_page
 
     image = tmp_path / "a-390.png"
-    image.with_suffix(".json").write_text("{}")
-    keep_replay([image], Page("a", url, []))
-    assert json.loads(image.with_suffix(".json").read_text()) == {}
+    record = image.with_suffix(".json")
+    record.write_text(json.dumps({"image": image.name}))
+    keep_replay([image], Page("a", url, STEPS))
+    assert json.loads(record.read_text())["replay"] == {"steps": STEPS}
+    with pytest.raises(TypeError, match="no replay"):
+        replay_page(str(record))
 
 
 def test_again_refuses_a_record_with_no_replay(
