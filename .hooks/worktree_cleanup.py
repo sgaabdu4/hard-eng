@@ -168,28 +168,35 @@ OUTPUT_FOLDERS = {
 }
 
 
-def placed_by_hard_eng(root: Path, checkout: Path) -> set[str]:
-    """Status lines for what link_local_files put in this worktree."""
+def _local_status(root: Path, checkout: Path) -> tuple[set[str], set[str]]:
     from ship_actions import local_files, within_root
 
     placed: set[str] = set()
+    copied_files: set[str] = set()
     resolved: Path | None = None
     for name, copied in local_files(root):
         path, source = checkout / name, root / name
         if copied:
-            if not path.is_symlink() and (
-                path.is_dir()
-                or (
-                    path.is_file()
+            if not path.is_symlink() and path.is_dir():
+                placed.add(f"!! {name}")
+            else:
+                copied_files.add(f"!! {name}")
+                if (
+                    not path.is_symlink()
+                    and path.is_file()
                     and source.is_file()
                     and within_root(source, (resolved := resolved or root.resolve()))
                     and path.read_bytes() == source.read_bytes()
-                )
-            ):
-                placed.add(f"!! {name}")
+                ):
+                    placed.add(f"!! {name}")
         elif path.resolve() == source.resolve():
             placed.add(f"!! {name}")
-    return placed
+    return placed, copied_files
+
+
+def placed_by_hard_eng(root: Path, checkout: Path) -> set[str]:
+    """Status lines for what link_local_files put in this worktree."""
+    return _local_status(root, checkout)[0]
 
 
 def changed_copies(root: Path, checkout: Path, folder: str) -> list[str]:
@@ -297,7 +304,7 @@ def checkout_work(target: Path) -> list[str]:
     from ship_actions import worktrees
 
     main = Path(worktrees(target)[0]["worktree"])
-    own = placed_by_hard_eng(main, target)
+    own, copied_files = _local_status(main, target)
     status = status_lines(
         git(
             target,
@@ -316,9 +323,12 @@ def checkout_work(target: Path) -> list[str]:
         line[3:]
         for line in status
         if line not in own | STACK_STATE | {PROOF_FOLDER}
+        and not (line.startswith("?? ") and f"!! {line[3:]}" in own)
         and not line.startswith(folders)
         and not (
-            line.startswith(IGNORED) and loose_ignored(main, target, line[3:], reports)
+            line.startswith(IGNORED)
+            and line not in copied_files
+            and loose_ignored(main, target, line[3:], reports)
         )
     ]
     if PROOF_FOLDER in status:
