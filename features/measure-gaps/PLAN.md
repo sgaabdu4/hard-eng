@@ -46,16 +46,16 @@ Decision: the phone width for #1017 is a window under 768 px, so the 390 px capt
 
 ## Acceptance + steps
 
-- [ ] A text field, a select and a text area under 16 px at 390 px fail; a 16 px field, a checkbox and any field at 768 px pass → `tests/test_ui_measure_gaps.py`
-- [ ] A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, a title inside a link and a tree row pass → `tests/test_ui_measure_gaps.py`
-- [ ] A title that changes the address finds nothing, and each record keeps the captured route → `tests/test_ui_measure_gaps.py`
-- [ ] A folder named in plan prose owns no screen file, and the refusal names the plan line that owns the files → `tests/test_ui_plan_ownership.py`
-- [ ] An empty panel that passes measure is the empty-state pattern that look is told to pass, with the measure's word limit → `tests/test_ui_measure_gaps.py`
-- [ ] An added spacing utility that an unlayered one-class rule on the same element overrides is refused; a rule inside `@layer` and a rule for another property pass → `tests/test_ui_lost_utility.py`
-- [ ] An `Evidence:` picture counts in no pair, and the unpaired refusal and he-ship checks name that label → `tests/test_shipping_ui_evidence.py`
+- [ ] A text field, a select and a text area under 16 px at 390 px fail; a 16 px field, a checkbox and any field at 768 px pass → `tests/test_ui_measure_gaps.py::test_field_text_under_16_px_fails_on_a_phone`
+- [ ] A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, a title inside a link and a tree row pass → `tests/test_ui_measure_gaps.py::test_a_fold_away_header_must_open_from_its_title`
+- [ ] A title that changes the address finds nothing, and each record keeps the captured route → `tests/test_ui_measure_gaps.py::test_a_title_that_changes_the_address_keeps_the_captured_route`
+- [ ] A folder named in plan prose owns no screen file, and the refusal names the plan line that owns the files → `tests/test_ui_plan_ownership.py::test_the_refusal_names_the_plan_line_that_owns_the_files`
+- [ ] An empty panel that passes measure is the empty-state pattern that look is told to pass, with the measure's word limit → `tests/test_ui_measure_gaps.py::test_an_empty_panel_that_passes_measure_is_the_pattern_look_passes`
+- [ ] An added spacing utility that an unlayered one-class rule on the same element overrides is refused; a rule inside `@layer` and a rule for another property pass → `tests/test_ui_lost_utility.py::test_a_utility_that_still_wins_is_kept`
+- [ ] An `Evidence:` picture counts in no pair, and the unpaired refusal and he-ship checks name that label → `tests/test_shipping_ui_evidence.py::test_an_evidence_picture_counts_in_no_pair_and_the_refusal_names_its_label`
 - [x] Regression: A folder named in plan prose owns no screen file, and the refusal names the plan line that owns the files → `tests/test_ui_plan_ownership.py::test_a_folder_in_plan_prose_owns_no_screen_file` (fails before the fix in `.hooks/ui_plan_owner.py`)
-- [ ] A vertical scroll area inside a vertical scroll area fails, naming both boxes and the viewport; a horizontal one inside a vertical one passes → `tests/test_ui_measure_gaps.py`
-- [ ] A scroll area whose lower part the window cuts with no scrolling parent fails, naming the box, the hidden height and the viewport; a list whose last item comes into view passes → `tests/test_ui_measure_gaps.py`
+- [ ] A vertical scroll area inside a vertical scroll area fails, naming both boxes and the viewport; a horizontal one inside a vertical one passes → `tests/test_ui_measure_gaps.py::test_a_scroll_range_must_be_able_to_come_into_view`
+- [ ] A scroll area whose lower part the window cuts with no scrolling parent fails, naming the box, the hidden height and the viewport; a list whose last item comes into view passes → `tests/test_ui_measure_gaps.py::test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window`
 - [ ] Logic: the tap runs after the picture and the route read, undoes each change it makes, stops when the page changes in another way, probes at most 12 toggles, and runs only when the page holds an `aria-expanded` control → N/A — code reading and the browser tests
 - [ ] Logic: the browser tests run each form at 390, 768 and 1280 px → N/A — the test file above
 - [ ] Logic: the scroll rules read geometry only and never scroll → N/A — code reading
@@ -64,8 +64,8 @@ Decision: the phone width for #1017 is a window under 768 px, so the 390 px capt
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Before each fix its new tests failed on develop 20d054fd6. The gap tests: 7 failed, 9 near misses passed (3 field text, nested scroll, chevron-only header, cut scroll area and its names). The ownership tests: 2 failed, 3 passed. The empty-panel test failed because the look prompt held no empty-state rule, while measure found nothing on the panel. The lost-utility test failed with 0 findings, and its 2 near misses passed. The Evidence-label test failed on the old refusal text.
 Execution: one builder, on the #1241 head; #1017, then the scroll rules, then #994.
 
 ## Risks + recovery
