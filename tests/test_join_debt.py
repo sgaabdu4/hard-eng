@@ -352,6 +352,13 @@ def test_join_still_refuses_new_findings_and_debt_growth_and_code_edits(
             )
 
 
+def assert_feature_counts(root: Path) -> None:
+    with pytest.raises(ValueError, match="at most 12 lines"):
+        debt.require_shrink(root, "origin/develop", full=True)
+    assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
+    assert schedules(root) == [(14, 1)]
+
+
 def test_ordinary_feature_pr_merging_main_still_counts_and_shrinks_debt(
     project: Path,
 ) -> None:
@@ -360,11 +367,7 @@ def test_ordinary_feature_pr_merging_main_still_counts_and_shrinks_debt(
     (project / "feature.py").write_text("value = 1\n")
     commit(project, "own feature commit")
     git(project, "merge", "-q", "--no-ff", "--no-edit", "origin/main")
-
-    with pytest.raises(ValueError, match="at most 12 lines"):
-        debt.require_shrink(project, "origin/develop", full=True)
-    assert debt.record(project, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
-    assert schedules(project) == [(14, 1)]
+    assert_feature_counts(project)
     assert debt.judge(project, GROUP, LINT, True, ONE_LINT) is True
     commit(project, "count feature")
 
@@ -375,10 +378,7 @@ def test_ordinary_feature_pr_merging_main_still_counts_and_shrinks_debt(
     git(project, "switch", "-qc", "feature/after-join", "origin/develop")
     (project / "after.py").write_text("value = 2\n")
     commit(project, "feature after join")
-    with pytest.raises(ValueError, match="at most 12 lines"):
-        debt.require_shrink(project, "origin/develop", full=True)
-    assert debt.record(project, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
-    assert schedules(project) == [(14, 1)]
+    assert_feature_counts(project)
 
 
 def test_join_preserves_foreign_waiting_mark_on_direct_pr(
