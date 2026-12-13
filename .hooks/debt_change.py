@@ -658,51 +658,35 @@ def committed_names(root: Path, base: str) -> set[str]:
     from plans import _git_output
     from project_files import keep
 
-    return keep(
-        "references",
-        ("committed_names", str(root), base),
-        lambda: (
-            set(
-                _git_output(
-                    root, "diff", "--name-only", "--no-renames", base, "HEAD", "--"
-                ).splitlines()
-            )
-            - {DEBT_FILE}
-        ),
-    )
+    def read() -> set[str]:
+        diff = _git_output(
+            root, "diff", "--name-only", "--no-renames", base, "HEAD", "--"
+        )
+        return set(diff.splitlines()) - {DEBT_FILE}
 
-
-def _classify_first_record(root: Path, base: str) -> str:
-    from env_config import ENV_DIR, env_json_files
-    from plans import is_plan_path
-
-    names = committed_names(root, base)
-    if not names or update_alone(root, base, names):
-        return "sole"
-    if not update_change(root, base) or git_file(root, base, SOURCE_FILE) is None:
-        return "other"
-    env_files = set(env_json_files(sorted(names)))
-    if not env_files:
-        return "other"
-    prefix = f"{ENV_DIR}/"
-    schemas = {
-        n
-        for n in names
-        if n.startswith(prefix) and "/" not in n[len(prefix) :] and n.endswith(".json")
-    }
-    rest = names - env_files - schemas - {n for n in names if is_plan_path(Path(n))}
-    return "env" if rest and update_alone(root, base, rest) else "other"
+    return keep("references", ("committed_names", str(root), base), read)
 
 
 def first_record_kind(root: Path, base: str) -> str:
     """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
     from project_files import keep
 
-    return keep(
-        "references",
-        ("first_record_kind", str(root), base),
-        lambda: _classify_first_record(root, base),
-    )
+    def classify() -> str:
+        from env_config import env_json_files
+        from plans import is_plan_path
+
+        names = committed_names(root, base)
+        if not names or update_alone(root, base, names):
+            return "sole"
+        if not update_change(root, base) or git_file(root, base, SOURCE_FILE) is None:
+            return "other"
+        env_files = set(env_json_files(sorted(names)))
+        if not env_files:
+            return "other"
+        rest = names - env_files - {n for n in names if is_plan_path(Path(n))}
+        return "env" if rest and update_alone(root, base, rest) else "other"
+
+    return keep("references", ("first_record_kind", str(root), base), classify)
 
 
 def _clean_env_fix(root: Path, record: Record, *, check_disk: bool = True) -> bool:
@@ -721,38 +705,35 @@ def first_record_update(root: Path, base: str) -> bool:
     return kind == "sole" or (kind == "env" and own_record(root, base) is None)
 
 
-def _committed_records(root: Path, commits: list[str]) -> list[Record]:
-    records: list[Record] = []
-    for sha in commits:
-        if raw := git_file(root, sha, DEBT_FILE):
-            try:
-                rec = parse(json.loads(raw))
-            except (ValueError, KeyError, TypeError):
-                continue
-            if not rec.pending:
-                records.append(rec)
-    return records
+def _parse_record(raw: str | None) -> Record | None:
+    if not raw:
+        return None
+    try:
+        return parse(json.loads(raw))
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _integration_tip(root: Path, base: str, current: Record) -> str | None:
-    ship_base = committed_base(root, base)
-    if not ship_base:
+    if not (ship_base := committed_base(root, base)):
         return None
     ref = f"origin/{ship_base}"
-    raw = git_file(root, ref, DEBT_FILE)
-    if not raw or ancestor(root, ref, base):
+    if (
+        ancestor(root, ref, base)
+        or (held := _parse_record(git_file(root, ref, DEBT_FILE))) is None
+    ):
         return None
     from debt import growth
 
-    try:
-        held = parse(json.loads(raw))
-    except (ValueError, KeyError, TypeError):
-        return None
-    return None if held.pending or growth(current, held) else ref
+    same = len(current.schedules) == len(held.schedules) and all(
+        t == w and p >= m
+        for (t, p), (w, m) in zip(current.schedules, held.schedules, strict=True)
+    )
+    return ref if same and not (held.pending or growth(current, held)) else None
 
 
 def _counted_history(root: Path, base: str, current: Record) -> bool:
-    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record matching `current`'s counted schedule(s)."""
+    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record and matching schedules for `current`."""
     from plans import _git_output
 
     if not current.schedules or any(not total for total, _ in current.schedules):
@@ -765,34 +746,25 @@ def _counted_history(root: Path, base: str, current: Record) -> bool:
         ).splitlines()
     except subprocess.CalledProcessError:
         return False
-    records = _committed_records(root, commits)
-    if not records or records[0].schedules != [(records[0].lines(), 0)]:
+    parsed = (_parse_record(git_file(root, sha, DEBT_FILE)) for sha in commits)
+    first = next((rec for rec in parsed if rec and not rec.pending), None)
+    if first is None or first.schedules != [(first.lines(), 0)]:
         return False
-    first = records[0]
     if len(commits) < 2 and current.text() == first.text():
         return False
-    if current.schedules[0][0] != first.lines() or current.schedules[0][1] < 1:
-        return False
-    starts = {total for rec in records for total, prs in rec.schedules if prs == 0}
-    return all(total in starts for total, _ in current.schedules)
+    return current.schedules[0][0] == first.lines() and current.schedules[0][1] >= 1
 
 
 def beside_other_work(
     root: Path, base: str | None, before: Record | None, updating: bool, new: Record
 ) -> bool:
     """A first record that holds lines, written in a change that holds other work beside the update; a scan that finds nothing writes no record, so the check has nothing to refuse."""
-    if not (
-        base is not None
-        and before is None
-        and updating
-        and new.lines()
-        and git_file(root, base, SOURCE_FILE)
-    ):
+    if base is None or before is not None or not updating or not new.lines():
+        return False
+    if not git_file(root, base, SOURCE_FILE):
         return False
     kind = first_record_kind(root, base)
-    if kind == "sole":
-        return False
-    return not (kind == "env" and _clean_env_fix(root, new))
+    return kind != "sole" and not (kind == "env" and _clean_env_fix(root, new))
 
 
 def new_file_problems(
@@ -803,13 +775,12 @@ def new_file_problems(
         return []
     kind = first_record_kind(root, base)
     if current.pending or current.schedules == [(current.lines(), 0)]:
-        if git_file(root, base, SOURCE_FILE) is None or kind == "sole":
-            return []
-        if (
+        clean_env = (
             kind == "env"
             and not current.pending
             and _clean_env_fix(root, current, check_disk=full)
-        ):
+        )
+        if git_file(root, base, SOURCE_FILE) is None or kind == "sole" or clean_env:
             return []
         return [UPDATE_ALONE]
     if kind == "other" and _counted_history(root, base, current):
@@ -818,11 +789,13 @@ def new_file_problems(
         return [
             f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
         ]
-    if kind == "other":
-        return [UPDATE_ALONE]
-    return [
-        f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
-    ]
+    return (
+        [UPDATE_ALONE]
+        if kind == "other"
+        else [
+            f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
+        ]
+    )
 
 
 def dependency_bump(root: Path, base: str) -> bool:
@@ -957,13 +930,58 @@ def only_drops(old: str, new: str, ends: dict[int, int]) -> bool:
     return len(new) in reach.get(len(old), set())
 
 
+def local_base_branch(root: Path) -> str:
+    """The local branch that `default_branch_point` took the base from; empty when it is not a local branch."""
+    from plans import _git_output, release_references
+
+    for reference in release_references(root):
+        try:
+            _git_output(root, "merge-base", "HEAD", reference)
+        except (subprocess.CalledProcessError, OSError):
+            continue
+        try:
+            _git_output(root, "rev-parse", "--verify", "-q", f"refs/heads/{reference}")
+        except (subprocess.CalledProcessError, OSError):
+            return ""
+        return reference
+    return ""
+
+
+def lone_install_step(root: Path, base: str) -> str:
+    """The step that lets `adopt` pass when a local base branch that no remote holds is the install commit."""
+    from plans import _git_output
+
+    if (
+        _git_output(root, "rev-parse", "HEAD").strip() != base
+        or git_file(root, "HEAD~1", SOURCE_FILE) is not None
+        or not (target := local_base_branch(root))
+        or _git_output(root, "for-each-ref", f"refs/remotes/*/{target}").strip()
+    ):
+        return ""
+    start = f"; the base branch `{target}` is not on a remote yet, so the install commit is the base"
+    if _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]:
+        undo = "git reset --soft HEAD~1"
+    elif _git_output(root, "branch", "--show-current").strip() == target:
+        undo = "git update-ref -d HEAD"
+    else:
+        moved = _git_output(root, "branch", "--show-current").strip()
+        after = (
+            f"; after the commit move your branch with `git branch -f {moved} {target}`"
+            if moved
+            else ""
+        )
+        return f"{start} and holds only the install commit: switch to `{target}`, then run `adopt` again for the next step{after}"
+    return f"{start}: run `{undo}`, then `adopt`, then commit the install and the debt file together"
+
+
 def refuse_new_debt(root: Path, base: str | None) -> str | None:
     """HE-DEBT-SHRINK-ONLY: only a change that installs or updates Hard Eng can add the debt file."""
     from plans import default_branch_point
 
-    given = base is not None
-    base = base or default_branch_point(root)
-    target = join_target(root, base)
+    given, target = (
+        base is not None,
+        join_target(root, base or default_branch_point(root)),
+    )
     if (
         target is not None
         and git_file(root, target, DEBT_FILE) is None
@@ -971,8 +989,6 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
         and not update_change(root, target)
         and merged_record(root, target) is None
     ):
-        from debt_update import lone_install_step
-
         raise ValueError(
             f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng, or a merge that brings a record, can add {DEBT_FILE}; repair the findings that `check` prints instead"
             + ("" if given else lone_install_step(root, target))

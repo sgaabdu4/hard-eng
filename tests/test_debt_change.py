@@ -140,6 +140,11 @@ def test_a_release_pr_that_brings_the_first_record_to_main_passes(
     worked(project, 9, [(10, 1)], "pr1")
     git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     debt.require_shrink(project, main)
+    for bad in ([(10, 1), (10, 0)], [(10, 0)], [(20, 1)]):
+        worked(project, 9, bad, f"bad-{bad[0][0]}-{len(bad)}")
+        with pytest.raises(ValueError, match=ALONE):
+            debt.require_shrink(project, main)
+    git(project, "reset", "--hard", "-q", "refs/remotes/origin/integration")
     worked(project, 10, [(10, 1)], "too-many")
     git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     with pytest.raises(ValueError, match="at most 9 lines; it holds 10"):
@@ -543,23 +548,19 @@ def _assert_non_env_companion_refused(
     }
     (project / debt.DEBT_FILE).write_text(json.dumps(forged_schema))
     commit(project, "env + schema + forged counted record")
-    assert debt.judged_update(project, main) is True
-    with pytest.raises(ValueError, match="starts with one schedule"):
-        debt.require_shrink(project, main)
-    with mock.patch.object(debt_change, "committed_base", return_value=""):
-        assert debt.judged_update(project, main) is True
-        with pytest.raises(ValueError, match="starts with one schedule"):
+    assert debt.judged_update(project, main) is False
+    for extra in (None, "lib/smuggle.dart"):
+        if extra is not None:
+            (project / extra).parent.mkdir(exist_ok=True)
+            (project / extra).write_text("void main() {}\n")
+            commit(project, "smuggle code + forged 2-commit history")
+        with pytest.raises(ValueError, match=ALONE):
             debt.require_shrink(project, main)
-    (project / "lib").mkdir(exist_ok=True)
-    (project / "lib/smuggle.dart").write_text("void main() {}\n")
-    commit(project, "smuggle code + forged 2-commit history")
-    with pytest.raises(ValueError, match=ALONE):
-        debt.require_shrink(project, main)
-    with (
-        mock.patch.object(debt_change, "committed_base", return_value=""),
-        pytest.raises(ValueError, match=ALONE),
-    ):
-        debt.require_shrink(project, main)
+        with (
+            mock.patch.object(debt_change, "committed_base", return_value=""),
+            pytest.raises(ValueError, match=ALONE),
+        ):
+            debt.require_shrink(project, main)
     git(project, "reset", "--hard", "-q", f"{env_tip}~1")
     plan = project / "features/plan-only/PLAN.md"
     plan.parent.mkdir(parents=True)
@@ -616,10 +617,17 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
         (tree / debt.DEBT_FILE).write_text(json.dumps(refreshed))
         return True
 
+    import update_runner
+
     stale_spy = mock.Mock(wraps=debt_update.stale_env_record)
     monkeypatch.setattr(debt_update, "stale_env_record", stale_spy)
     monkeypatch.setattr(update_pr, "scan_update", fake_scan)
-    monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=(None, False)))
+    monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=None))
+    monkeypatch.setattr(
+        update_runner,
+        "update_base",
+        mock.Mock(side_effect=AssertionError("re-resolved update_base")),
+    )
     monkeypatch.setattr(
         update_pr, "replaceable_remote", mock.Mock(return_value=("", False))
     )
@@ -654,10 +662,12 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
             diff_calls += 1
         return real_git(root, *args)
 
+    load_spy = mock.Mock(wraps=debt.load_record)
     env_spy = mock.Mock(wraps=env_config.validate_env_files)
     list_spy = mock.Mock(wraps=whole_project.listed_names)
     text_spy = mock.Mock(wraps=whole_project.text_files)
     monkeypatch.setattr(plans, "_git_output", count_diff)
+    monkeypatch.setattr(debt, "load_record", load_spy)
     monkeypatch.setattr(env_config, "validate_env_files", env_spy)
     monkeypatch.setattr(whole_project, "listed_names", list_spy)
     monkeypatch.setattr(whole_project, "text_files", text_spy)
@@ -667,6 +677,7 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
         assert refused == []
         assert debt.sole_update(project, main) is False
     assert diff_calls == 1
+    assert load_spy.call_count == 1
     assert env_spy.call_count == 1
     assert list_spy.call_count == 1
     assert text_spy.call_count == 1

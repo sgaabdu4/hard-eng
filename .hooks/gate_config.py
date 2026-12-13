@@ -13,6 +13,8 @@ from dependency_graph import (
     expand_dependents,
     impact_inputs,
     is_workflow,
+    order_generated,
+    reachable,
     readers_above,
     shared_for,
 )
@@ -577,8 +579,10 @@ def affected_groups(
 def selected_services(
     root: Path, packages: list[Group], selected: set[str]
 ) -> list[Group]:
-    """Keep ancestor dependency checks and the lockfiles a Dart analyzer reads."""
+    """Keep ancestor dependency and generator checks and the lockfiles a Dart analyzer reads."""
     affected = []
+    has_gen = any(c.get("role") == "generated" for g in packages for c in g["checks"])
+    reach = reachable([g for g in packages if "depends_on" in g]) if has_gen else {}
     dart = {
         (root / g["path"]).resolve() for g in packages if g.get("language") == "dart"
     }
@@ -587,15 +591,18 @@ def selected_services(
         here = (root / group["path"]).resolve()
         holds = any(path.is_relative_to(here) for path in chosen)
         nested = here in dart and any(here.is_relative_to(p) for p in chosen & dart)
+        gen = holds and any(group["path"] in reach.get(p, ()) for p in selected)
         roles = (
             {"lockfiles", "vulnerabilities", "freshness"} if holds else {"lockfiles"}
         )
+        if gen:
+            roles.add("generated")
         services = [gate for gate in group["checks"] if gate.get("role") in roles]
         if group["path"] in selected:
             affected.append(group)
         elif (holds or nested) and services:
             affected.append({**group, "checks": services})
-    return affected
+    return order_generated(affected, reach) if has_gen else affected
 
 
 def validate_performance(group: Group) -> None:
@@ -980,15 +987,9 @@ def checked_groups(
             root, groups, base, prove_update=True, dependents=dependents
         )
     )
-    if (
-        all_groups
-        or base is None
-        or not any(
-            gate.get("role") == "freshness"
-            for group in selected
-            for gate in group["checks"]
-        )
-    ):
+    if all_groups or base is None:
+        return selected
+    if not any(c.get("role") == "freshness" for g in selected for c in g["checks"]):
         return selected
     from update_gates import without_freshness_for_update
 

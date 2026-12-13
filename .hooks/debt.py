@@ -871,7 +871,7 @@ def checked_rules(
         return validate_rules(root, base, screens, full=False, stage=stage), []
     current = load_record(root)
     if current is not None and current.pending:
-        refused = shrink_problems(root, base, True)
+        refused = shrink_problems(root, base, True, current=current, loaded=True)
         if WAITING_ASK in refused:
             raise ValueError("\n".join(refused))
         try:
@@ -884,9 +884,7 @@ def checked_rules(
         changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
         changed, rule_errors = found.changed, [str(found)]
-    refused = shrink_problems(root, base, True)
-    if WAITING_ASK in refused:
-        raise ValueError("\n".join(refused))
+    refused = shrink_problems(root, base, True, current=current, loaded=True)
     return changed, [*refused, *rule_errors]
 
 
@@ -943,7 +941,14 @@ def update_problems(
     ]
 
 
-def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
+def shrink_problems(
+    root: Path,
+    base: str | None,
+    full: bool,
+    *,
+    current: Record | None = None,
+    loaded: bool = False,
+) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
     from debt_change import (
         dropped_foreign_mark,
@@ -953,7 +958,8 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         refuse_new_debt,
     )
 
-    current = load_record(root)
+    if not loaded:
+        current = load_record(root)
     if current is None:
         return dropped_foreign_mark(root, base, None, full)
     try:
