@@ -255,6 +255,40 @@ def _shell_segments(
     return segments
 
 
+def _safe_sed_filter(segment: list[str]) -> bool:
+    scripts: list[str] = []
+    take_expr = False
+    for tok in segment[1:]:
+        if take_expr:
+            scripts.append(tok)
+            take_expr = False
+        elif tok in {"-f", "--file"} or tok.startswith(("--file=", "-f")):
+            return False
+        elif tok in {"-e", "--expression"}:
+            take_expr = True
+        elif tok.startswith("--expression="):
+            scripts.append(tok.partition("=")[2])
+        elif tok.startswith("-e") and len(tok) > 2:
+            scripts.append(tok[2:])
+        elif not tok.startswith("-") and not scripts:
+            scripts.append(tok)
+    return bool(scripts) and all(
+        all(ch in "0123456789,$;p " for ch in script) for script in scripts
+    )
+
+
+def _safe_pipe_stage(segment: list[str]) -> bool:
+    head = Path(segment[0]).name
+    if head == "sed":
+        return _safe_sed_filter(segment)
+    if head == "awk":
+        return False
+    return not any(
+        tok in {"-f", "--file"} or tok.startswith(("--file=", "-f"))
+        for tok in segment[1:]
+    )
+
+
 def _read_file_args(segment: list[str]) -> list[str]:
     head = Path(segment[0]).name
     value_flags = VALUE_FLAGS.get(head, frozenset())
@@ -269,7 +303,12 @@ def _read_file_args(segment: list[str]) -> list[str]:
             continue
         if tok.startswith("-"):
             skip_next = tok in value_flags
-            has_expr = has_expr or tok in EXPR_FLAGS
+            has_expr = (
+                has_expr
+                or tok in EXPR_FLAGS
+                or tok.startswith(("--regexp=", "--expression=", "--file="))
+                or (tok.startswith(("-e", "-f")) and len(tok) > 2)
+            )
             continue
         args.append(tok)
     if head in PATTERN_READERS and not has_expr and args:
@@ -284,6 +323,8 @@ def _command_reads_only_installed(command: str, base: Path, targets: set[Path]) 
     saw_target = False
     for proven, piped, cwd, segment in segments:
         if not proven or Path(segment[0]).name not in READ_COMMANDS:
+            return False
+        if piped and not _safe_pipe_stage(segment):
             return False
         file_args = _read_file_args(segment)
         if not piped and not file_args:
