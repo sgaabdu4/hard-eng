@@ -11,12 +11,18 @@ from source_scan import split_outside
 SECTION = "Sources + coverage"
 STATUSES = ("In scope", "Later", "Proposal", "Open")
 DECIDERS = ("user", "client")
+OWNER_FORMS = (
+    "For a choice by the task owner or coordinator, write a `Proposal` row that "
+    "ends `; yes — user|client, <place of the standing authority>`, or `Later — "
+    'coordinator — Authority: "<quote>" (<place>)` when AGENTS.md, '
+    "AGENTS.override.md or docs/adr/*.md holds the quote"
+)
 FORMS = (
     "`- <item>: In scope — <exact words from the Acceptance + steps line that "
     "names and proves it>`, `- <item>: Later — user|client, <place of the "
     "decision>`, `- <item>: Proposal — <your own rule, limit or exclusion>; yes — "
     "user|client, <place of the answer>` or `- <item>: Open — <question for the "
-    "client or the user>`"
+    f"client or the user>`. {OWNER_FORMS}"
 )
 ROWS = (
     "one row for each person or role, team, screen, rule and requested outcome "
@@ -84,7 +90,7 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
             "when the work is for the user, then a comma and the place of the "
             "decision. A name can follow the word in brackets: `client (head "
             "teacher), call minute 18`. Your own exclusion is a "
-            "`Proposal` row, never a decision of the client"
+            f"`Proposal` row, never a decision of the client. {OWNER_FORMS}"
         )
     elif status == "Open" and not asked(blockers, rest):
         return (
