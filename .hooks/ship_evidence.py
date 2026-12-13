@@ -261,6 +261,46 @@ def kept_captures(root: Path, head: str) -> Path | None:
     return folder if folder.is_dir() else None
 
 
+MERGE_ROUTE = (
+    "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
+    "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
+    "(`browser capture` for a web screen, native screenshots for a native one), then run "
+    "`{look_cmd}`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone with a capture of the base branch from before the merge, then run delivered again. "
+    "When the screen has findings in parts that the PR did not change, fix the screen on the base branch through a normal PR; "
+    "then in a clean checkout of the base branch at or after that fix, run `browser capture` and `{look_cmd}`, "
+    "put the After images and the `Look review:` block in the merged PR's body, and run delivered again. "
+    "{closing}"
+)
+
+
+def merge_route(commit: str, has_plan: bool) -> str:
+    """The delivered fallback instructions: include `--plan` only when the PR has a committed plan that delivered verifies."""
+    look_cmd = (
+        "look --plan <plan file> <After images>" if has_plan else "look <After images>"
+    )
+    closing = (
+        "Any finding on a picture changed by the PR or the follow-up still refuses."
+        if has_plan
+        else "Delivered then judges the whole screen at that later commit, and a finding there still refuses."
+    )
+    return MERGE_ROUTE.format(commit=commit[:12], look_cmd=look_cmd, closing=closing)
+
+
+def merge_first_parent(root: Path, merged: str, head_sha: str) -> str | None:
+    """The first parent of `merged` when it is a merge commit whose second parent is `head_sha`, matching `look_passes.merged_point`."""
+    import subprocess
+
+    done = subprocess.run(
+        ["git", "rev-list", "-n", "1", "--parents", merged],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    parts = done.stdout.strip().split()
+    return parts[1] if done.returncode == 0 and parts[2:3] == [head_sha] else None
+
+
 def merged_problem(
     root: Path,
     pull: Described,
@@ -269,9 +309,11 @@ def merged_problem(
     judged_at: Callable[[str], str | None],
     after_urls: list[str],
     downloaded: dict[str, bytes] | None = None,
+    *,
+    has_plan: bool = False,
 ) -> str | None:
     """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit; else the head's problem, the route and what each commit lacked."""
-    from ui_proof import MERGE_ROUTE, _download_all, sha256
+    from ui_proof import _download_all, sha256
 
     notes: list[str] = []
     at_merge = judged_at(merged)
@@ -291,7 +333,7 @@ def merged_problem(
         if at_later is None:
             return None
         notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
-    route = MERGE_ROUTE.format(commit=merged[:12])
+    route = merge_route(merged, has_plan)
     return " ".join([f"{problem}. {route}", *notes, *refused])
 
 
