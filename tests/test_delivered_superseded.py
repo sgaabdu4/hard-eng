@@ -873,32 +873,62 @@ def test_gitlab_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ
     assert clock.slept == []
 
 
+BEHIND_A_FAILURE = [
+    ({"conclusion": "skipped"}, "skipped", shipping.ShippingError, "was skipped", 0),
+    (_RUNNING, "running", shipping.PendingCheck, "has not completed", 180),
+]
+
+
+@pytest.mark.parametrize(
+    ("state", "_job", "refusal", "words", "slept"),
+    BEHIND_A_FAILURE,
+    ids=["skipped", "running"],
+)
 def test_delivered_refuses_a_skipped_check_after_a_failed_one_on_the_merge_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    state: dict[str, object],
+    _job: str,
+    refusal: type[shipping.ShippingError],
+    words: str,
+    slept: int,
 ) -> None:
     fixture, fake, (later,) = _world(tmp_path, monkeypatch, {})
     _lint_first(monkeypatch, "build")
     fake.runs[fixture.head] = [_base_run(7, 11, conclusion="failure")]
     fake.checks[fixture.head] = [
         _build(fixture.head, 11, name="lint", conclusion="failure"),
-        _build(fixture.head, 11, conclusion="skipped"),
+        _build(fixture.head, 11, **state),
     ]
     head = _pr_head(fixture, fake, "success")
     for sha, suite in ((head, 5), (later, 12)):
         fake.checks[sha] = [_build(sha, suite, name="lint"), _build(sha, suite)]
-    with pytest.raises(shipping.ShippingError, match="required check was skipped"):
+    with pytest.raises(refusal, match=f"required check {words}"):
         _verify(fixture)
-    assert clock.slept == []
+    assert sum(clock.slept) == slept
 
 
+@pytest.mark.parametrize(
+    ("_state", "job", "refusal", "words", "slept"),
+    BEHIND_A_FAILURE,
+    ids=["skipped", "running"],
+)
 def test_gitlab_delivered_refuses_a_skipped_job_after_a_failed_one_on_the_merge_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    _state: dict[str, object],
+    job: str,
+    refusal: type[shipping.ShippingError],
+    words: str,
+    slept: int,
 ) -> None:
     repo, merged, _later = _gitlab_world(
         tmp_path,
         monkeypatch,
         [(601, "failed")],
-        {601: ["skipped"]},
+        {601: [job]},
         ("success", "{}^{{tree}}"),
     )
     _lint_first(monkeypatch, "hard-eng")
@@ -913,6 +943,6 @@ def test_gitlab_delivered_refuses_a_skipped_job_after_a_failed_one_on_the_merge_
         return json.dumps(answer + extra)
 
     monkeypatch.setattr(forge, "glab", with_lint)
-    with pytest.raises(shipping.ShippingError, match="required check was skipped"):
+    with pytest.raises(refusal, match=f"required check {words}"):
         _gitlab_delivered(repo, merged)
-    assert clock.slept == []
+    assert sum(clock.slept) == slept
