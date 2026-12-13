@@ -203,21 +203,26 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
     files = {
         "README.md": (
             "# Tool\n"
-            "Standalone example uses `privateAlias`, `test_db.legacy_timeout` and `server.legacy_timeout`.\n"
-            "Old table `server.pool`, old key `db.legacy_timeout`, Dart `requestTimeout`, "
+            "Standalone example uses `privateAlias`, `test_db.legacy_timeout`, `server.legacy_timeout` and `limits.request_timeout`.\n"
+            "Old table `server.pool`, old key `db.legacy_timeout`, Dart `requestTimeout` and `buildLabel()`, "
             "compact `escaped_legacy` and inline `inline_srv.old_opt`.\n"
         ),
         "src/app.ts": (
             'import {\n  helper as privateAlias,\n  keptImport,\n} from "./internal";\n'
             "export const ok = keptImport;\n"
         ),
-        "lib/config.dart": "const Duration requestTimeout = Duration(seconds: 30);\n",
+        "lib/config.dart": (
+            "const Duration requestTimeout = Duration(seconds: 30);\n"
+            "String buildLabel({String prefix = 'app'}) => prefix;\n"
+        ),
         "compact.json": '{"quote":"\\"", "escaped_legacy":30, "keep_json":1}\n',
         "settings.toml": (
             "db.legacy_timeout = 30\n"
             "test_db.legacy_timeout = 60\n"
             "server.legacy_timeout = 30\n"
             "inline_srv = { old_opt = 30, keep_alive = true }\n\n"
+            "[app]\n"
+            "limits = { request_timeout = 30, max_connections = 20 }\n\n"
             "[server.pool]\nsize = 4\n\n"
             "[worker.pool]\nsize = 4\n"
         ),
@@ -235,6 +240,8 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
         "test_db.legacy_timeout = 60\n"
         "server = { legacy_timeout = 30 }\n"
         "inline_srv = { keep_alive = true }\n\n"
+        "[app]\n"
+        "limits = { request_timeout = 30, max_connections = 50 }\n\n"
         "[worker.pool]\nsize = 4\n"
     )
     message = branch_refusal(root, base)
@@ -242,17 +249,19 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
         "`server.pool` was removed by this branch but a core doc still names it at README.md:3",
         "`db.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
         "`requestTimeout` was removed by this branch but a core doc still names it at README.md:3",
+        "`buildLabel` was removed by this branch but a core doc still names it at README.md:3",
         "`escaped_legacy` was removed by this branch but a core doc still names it at README.md:3",
         "`inline_srv.old_opt` was removed by this branch but a core doc still names it at README.md:3",
     ):
         assert expected in message, message
     assert "`privateAlias`" not in message, message
     assert "`server.legacy_timeout`" not in message, message
+    assert "`limits.request_timeout`" not in message, message
     assert "README.md:2" not in message, message
 
     (root / "README.md").write_text(
         "# Tool\n"
-        "Standalone example uses `privateAlias`, `test_db.legacy_timeout` and `server.legacy_timeout`.\n"
+        "Standalone example uses `privateAlias`, `test_db.legacy_timeout`, `server.legacy_timeout` and `limits.request_timeout`.\n"
     )
     validate_rules(root, base, True, True)
 

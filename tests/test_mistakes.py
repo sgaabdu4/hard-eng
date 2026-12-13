@@ -139,11 +139,37 @@ def test_mistakes_counts_repeated_formatter_only_gate_failures(tmp_path: Path) -
         "app.py:1: error: unused import\n"
         "Failed gates: format, lint\n"
     )
+    other_a = (
+        "Would reformat: one.py\n"
+        "1 file would be reformatted, 1 file already formatted\n"
+        "Failed gates: format\n"
+    )
+    other_b = (
+        "Would reformat: two.py\n"
+        "1 file would be reformatted, 1 file already formatted\n"
+        "Failed gates: format\n"
+    )
+    ruff_f401 = (
+        "Failed gates: lint\n"
+        "F401 [*] `os` imported but unused\n"
+        " --> a.py:1:8\n"
+        "Found 1 error.\n"
+    )
     failures.repeat_note(root, format_only)
     (root / "app.py").write_text("x = 2\n")
     failures.repeat_note(root, format_and_lint)
+    (root / "app.py").write_text("x = 3\n")
+    failures.repeat_note(root, other_a)
+    (root / "app.py").write_text("x = 4\n")
+    failures.repeat_note(root, other_b)
+    (root / "app.py").write_text("x = 5\n")
+    failures.repeat_note(root, ruff_f401)
+    (root / "app.py").write_text("x = 6\n")
+    failures.repeat_note(root, ruff_f401)
     lines = _run_mistakes(root)
-    assert any("2" in line and "reformat" in line for line in lines), lines
+    assert any("2" in line and "would reformat: app.py" in line for line in lines), lines
+    assert any("2" in line and "imported but unused" in line for line in lines), lines
+    assert not any("reformatted" in line for line in lines), lines
 
 
 def test_mistakes_help_succeeds() -> None:
