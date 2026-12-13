@@ -41,9 +41,8 @@ CATALOG_FOLDERS = frozenset(("l10n", "locales", "i18n", "messages"))
 PAGE_WRITE = re.compile(
     r"innerHTML|textContent|createElement|\.style\b|className|classList"
 )
-SURFACE_ROUTES = re.compile(
-    r"(?m)^Surface: *\w+ — (/[^\s,]*(?:(?:,\s*(?:and\s+)?|\s+and\s+)/[^\s,]*)*)"
-)
+SURFACE_LINE = re.compile(r"(?m)^Surface: *\w+ — (.*)")
+SURFACE_ITEM = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
 ROUTE_TOKEN = re.compile(r"/[^\s,]*")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
@@ -678,9 +677,11 @@ def look_problem(
 
 
 def surface_routes(plan_text: str) -> list[str]:
-    """Every route that the plan's `Surface: Existing — /a, /b and /c, rendered by ...` line names, or an empty list."""
-    found = SURFACE_ROUTES.search(reference_section(plan_text))
-    return ROUTE_TOKEN.findall(found[1]) if found else []
+    """The route at the start of each item of the plan's `Surface: Existing — /a, `/b` panel and /c, rendered by ...` line, or an empty list."""
+    found = SURFACE_LINE.search(reference_section(plan_text))
+    tail = found[1].partition("rendered by")[0].replace("`", "") if found else ""
+    items = SURFACE_ITEM.split(tail)
+    return [route[0] for item in items if (route := ROUTE_TOKEN.match(item.strip()))]
 
 
 def evidence_problem(
