@@ -349,7 +349,7 @@ def waits_outside(text: str) -> bool:
 
 def names_outside(line: str) -> bool:
     kinds = ("/issues/", "/pull/", "/merge_requests/")
-    links = line.replace("(", " ").replace(")", " ").replace("<", " ").split()
+    links = line.translate(str.maketrans("()<>`", "     ")).split()
     return any(part[:1].isdigit() for part in line.split("#")[1:]) or any(
         part[:1].isdigit()
         for link in links

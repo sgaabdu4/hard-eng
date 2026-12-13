@@ -162,6 +162,7 @@ def test_a_stop_that_passes_reads_no_branch_history(
         ("waits on #12", True),
         ("waits on https://gitlab.com/group/project/-/issues/12", True),
         ("waits on https://github.com/owner/repo/pull/7", True),
+        ("waits on `https://github.com/owner/repo/issues/123`", True),
         ("update https://docs.gitlab.com/user/project/issues/", False),
         ("use the colour #fff", False),
         (
