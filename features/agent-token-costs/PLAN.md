@@ -1,6 +1,6 @@
 # Agent token costs: the Stop hook stops refusing plans it should not judge, a Draft plan shows its Ready errors, and the old-model harness items are settled
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -56,17 +56,17 @@ Authority: Autonomous — the coordinator's task message: "For each: confirm it 
 
 ## Acceptance + steps
 
-- [ ] Regression: A Ready plan whose open acceptance lines each name an outside issue or PR counts as mid-build at Stop, so Stop runs the Ready check; a plan with an open line that names none still asks for Complete → `tests/test_stop_waits.py::test_a_ready_plan_that_waits_on_an_outside_issue_counts_as_mid_build_at_stop` (fails before the fix in `.hooks/plans.py`, `.hooks/plan_parent.py`, `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
-- [ ] Regression: A Ready plan that the branch's creation commit already held, unchanged, counts as mid-build at Stop; once the branch changes it, or on the branch that added it, also when that branch is made again from its pushed copy, it still asks for Complete → `tests/test_stop_waits.py::test_a_ready_plan_inherited_from_the_fork_point_counts_as_mid_build_at_stop` (fails before the fix in `.hooks/plans.py`, `.hooks/plan_parent.py`, `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
-- [ ] Regression: A plan that the branch's creation commit already held, unchanged, is judged at its own stage at Stop, so an inherited Draft plan passes at Draft; the branch's own Draft plan still blocks, also when the branch is made again from its pushed copy → `tests/test_stop_waits.py::test_a_draft_plan_inherited_from_the_fork_point_is_judged_at_draft_at_stop` (fails before the fix in `.hooks/plans.py`, `.hooks/plan_parent.py`, `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
-- [ ] Regression: A Stop that passes today reads no branch history, so that path starts no new git process; the history is read only after the Complete check fails on a plan's stage → `tests/test_stop_waits.py::test_a_stop_that_passes_reads_no_branch_history` (fails before the fix in `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
-- [ ] Logic: A plan that the branch inherited still runs the code checks at Stop, so a failing gate blocks under an inherited Draft or Ready plan → `tests/test_stop_waits.py::test_an_inherited_plan_still_runs_the_code_checks_at_stop`
-- [ ] Logic: Settled on develop: a recorded session with no changes passes Stop with no check → `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module`
-- [ ] Regression: A Stop passes with a notice while a check that started after the last edit holds the lock; one that started before the last edit still blocks, at each Stop → `tests/test_stop_waits.py::test_a_stop_passes_while_a_check_that_started_after_the_last_edit_holds_the_lock` (fails before the fix in `.hooks/agent_hooks.py` and `.hooks/process_group.py`)
-- [ ] Regression: check fails added instruction lines in each refused form, now also a token budget or a countdown, and near misses pass → `tests/test_instruction_text.py::test_forms_fail` and `tests/test_instruction_text.py::test_near_misses_pass` (fails before the fix in `.hooks/rule_files.py`)
-- [ ] Logic: Settled on develop: gate lines and challenge reviewer runs name their elapsed time and limit → `tests/test_time_signal.py::test_a_challenge_reviewer_run_names_its_limit`
-- [ ] Logic: Settled on develop: problem add and problem close, and the Stop hook and check show open problems → `tests/test_problems.py::test_the_stop_hook_shows_open_problems_for_each_agent`
-- [ ] Logic: hook_work on an installed project shows head at or under base for each entry → N/A — a measure; result in Verification
+- [x] Regression: A Ready plan whose open acceptance lines each name an outside issue or PR counts as mid-build at Stop, so Stop runs the Ready check; a plan with an open line that names none still asks for Complete → `tests/test_stop_waits.py::test_a_ready_plan_that_waits_on_an_outside_issue_counts_as_mid_build_at_stop` (fails before the fix in `.hooks/plans.py`, `.hooks/plan_parent.py`, `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
+- [x] Regression: A Ready plan that the branch's creation commit already held, unchanged, counts as mid-build at Stop; once the branch changes it, or on the branch that added it, also when that branch is made again from its pushed copy, it still asks for Complete → `tests/test_stop_waits.py::test_a_ready_plan_inherited_from_the_fork_point_counts_as_mid_build_at_stop` (fails before the fix in `.hooks/plans.py`, `.hooks/plan_parent.py`, `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
+- [x] Regression: A plan that the branch's creation commit already held, unchanged, is judged at its own stage at Stop, so an inherited Draft plan passes at Draft; the branch's own Draft plan still blocks, also when the branch is made again from its pushed copy → `tests/test_stop_waits.py::test_a_draft_plan_inherited_from_the_fork_point_is_judged_at_draft_at_stop` (fails before the fix in `.hooks/plans.py`, `.hooks/plan_parent.py`, `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
+- [x] Regression: A Stop that passes today reads no branch history, so that path starts no new git process; the history is read only after the Complete check fails on a plan's stage → `tests/test_stop_waits.py::test_a_stop_that_passes_reads_no_branch_history` (fails before the fix in `.hooks/plan_waits.py` and `.hooks/agent_hooks.py`)
+- [x] Logic: A plan that the branch inherited still runs the code checks at Stop, so a failing gate blocks under an inherited Draft or Ready plan → `tests/test_stop_waits.py::test_an_inherited_plan_still_runs_the_code_checks_at_stop`
+- [x] Logic: Settled on develop: a recorded session with no changes passes Stop with no check → `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module`
+- [x] Regression: A Stop passes with a notice while a check that started after the last edit holds the lock; one that started before the last edit still blocks, at each Stop → `tests/test_stop_waits.py::test_a_stop_passes_while_a_check_that_started_after_the_last_edit_holds_the_lock` (fails before the fix in `.hooks/agent_hooks.py` and `.hooks/process_group.py`)
+- [x] Regression: check fails added instruction lines in each refused form, now also a token budget or a countdown, and near misses pass → `tests/test_instruction_text.py::test_forms_fail` and `tests/test_instruction_text.py::test_near_misses_pass` (fails before the fix in `.hooks/rule_files.py`)
+- [x] Logic: Settled on develop: gate lines and challenge reviewer runs name their elapsed time and limit → `tests/test_time_signal.py::test_a_challenge_reviewer_run_names_its_limit`
+- [x] Logic: Settled on develop: problem add and problem close, and the Stop hook and check show open problems → `tests/test_problems.py::test_the_stop_hook_shows_open_problems_for_each_agent`
+- [x] Logic: hook_work on an installed project shows head at or under base for each entry → N/A — a measure; result in Verification
 
 ## Baseline + execution
 
@@ -84,8 +84,8 @@ N/A — Hard Eng internals; no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Each Regression test failed before its fix commit (efb8b31ea, then 063ce0b7b for the made-again branch, the gate and the no-history cases). Focused runs after the last fixes: `tests/test_stop_waits.py` and `tests/test_instruction_text.py` 160 passed; `tests/test_stop_waits.py` and `tests/test_plan_parent.py` 79 passed; earlier `test_stop_checks`, `test_stop_reuse`, `test_plans`, `test_plan_coverage`, `test_skill_links` 430 passed, and `test_agent_hooks`, `test_debt`, `test_runner` 299 passed after one lock-test repair. ruff, ruff format, pyrefly and Semgrep `performance.yaml` clean on the changed files. `hook_work.py --base origin/develop` at 3fabe245b: pre-push, session and guard each "counts head <= base: yes", CPU inside the control band; the stop entry found nothing to check, so `test_a_stop_that_passes_reads_no_branch_history` and `test_a_draft_parent_whose_steps_go_on_reads_no_branch_history` prove that a passing Stop starts no new git process. `challenge` rounds: 19, 6, 8 and 5 points, each fixed or declined below, then clean at 44e996596.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
@@ -104,3 +104,4 @@ Review declined: .hooks/rule_files.py:294 .hooks/rule_files.py:301 `Keep the res
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
+Retro: (1) the Stop hook refused "plan is Draft" while the second reader was pending → None, the coordinator starts the reader and the Blockers line names the wait. (2) four review rounds narrowed the budget and countdown text forms, each fix drawing a near miss → None, the forms are now exact phrases and the rest are declined; a text form cannot tell an API setting from a prompt. (3) my #1094 part duplicated PR #1209 → None, the coordinator caught it; the plan rows point to #1209.
