@@ -27,7 +27,7 @@ Deliverables: None
 - Issue #1215, reuse the full check's debt filter, no second filter: In scope — The quick check passes recorded env config findings and refuses new ones
 - Issue #1013, refuse not applicable for the Usability rules that apply to every screen change: In scope — A rule that every screen change shows refuses a not-applicable line
 - Issue #1013, point to Draft with a Blocker: In scope — A rule that every screen change shows refuses a not-applicable line
-- Issue #1013, which rules apply to every screen change: Proposal — No clutter, Hierarchy, Alignment, Spacing, Design system, Craft, Accessibility and Widths, the rules that any picture of a screen shows; Mistake-proof, Least effort, Observe, Undo, Messages, States, Time, Audit and Performance may stay not applicable, because a change can have no such journey, state or load; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Issue #1013, which rules apply to every screen change: Proposal — Hierarchy, Alignment, Spacing, Design system, Craft, Accessibility and Widths, the rules that any picture of a screen shows; No clutter, Mistake-proof, Least effort, Observe, Undo, Messages, States, Time, Audit and Performance may stay not applicable, because a change can add no element and have no such journey, state or load; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - Issue #946, a route after a description: In scope — A Surface line gives every route after a description and inside backticks
 - Issue #946, routes in backticks: In scope — A Surface line gives every route after a description and inside backticks
 - Issue #946, near misses, a single plain route and words with no route: In scope — A Surface line gives every route after a description and inside backticks
@@ -52,14 +52,14 @@ Authority: Autonomous — the coordinator's batch message: "Plan first (features
 - [ ] A Later row with no decider names the Proposal and coordinator forms → `tests/test_plan_coverage.py::test_a_later_row_with_no_decider_names_the_proposal_and_coordinator_forms`
 - [ ] An edited Complete plan with no Delivery target fails the plan check → `tests/test_shipping_plan.py::test_an_edited_complete_plan_with_no_delivery_target_fails_the_plan_check`
 - [ ] The quick check passes recorded env config findings and refuses new ones → `tests/test_env_config.py::test_the_quick_check_passes_recorded_env_config_findings_and_refuses_new_ones`
-- [ ] A rule that every screen change shows refuses a not-applicable line → `tests/test_plans.py::test_a_rule_that_every_screen_change_shows_refuses_na`
+- [ ] A rule that every screen change shows refuses a not-applicable line → `tests/test_planning_handoffs.py::test_a_rule_that_every_screen_change_shows_refuses_na`
 - [ ] A Surface line gives every route after a description and inside backticks → `tests/test_ui_capture_match.py::test_a_surface_line_gives_every_route_after_a_description_and_inside_backticks`
 - [ ] Look prepare stops on a Surface line that names no route → `tests/test_look_prepare.py::test_look_prepare_stops_on_a_surface_line_that_names_no_route`
 - [ ] Logic: each fix is one commit after the red tests, and hook work counts do not grow → N/A — no test proves commit order or hook cost; the commit list and `hook_work.py` against develop prove it
 - [ ] Regression: the Later message hides the coordinator forms; `tests/test_plan_coverage.py::test_a_later_row_with_no_decider_names_the_proposal_and_coordinator_forms` fails before the fix in `.hooks/plan_coverage.py` and passes after it
 - [ ] Regression: a plan with no Delivery target passes Complete; `tests/test_shipping_plan.py::test_an_edited_complete_plan_with_no_delivery_target_fails_the_plan_check` fails before the fix in `.hooks/plans.py` and passes after it
 - [ ] Regression: the quick check refuses recorded env findings; `tests/test_env_config.py::test_the_quick_check_passes_recorded_env_config_findings_and_refuses_new_ones` fails before the fix in `.hooks/env_config.py` and passes after it
-- [ ] Regression: a rule that every screen shows passes as not applicable; `tests/test_plans.py::test_a_rule_that_every_screen_change_shows_refuses_na` fails before the fix in `.hooks/plans.py` and passes after it
+- [ ] Regression: a rule that every screen shows passes as not applicable; `tests/test_planning_handoffs.py::test_a_rule_that_every_screen_change_shows_refuses_na` fails before the fix in `.hooks/plans.py` and passes after it
 - [ ] Regression: the Surface reader drops routes; `tests/test_ui_capture_match.py::test_a_surface_line_gives_every_route_after_a_description_and_inside_backticks` fails before the fix in `.hooks/ui_proof.py` and passes after it
 - [ ] Regression: look prepare captures `/` for a Surface line with no route; `tests/test_look_prepare.py::test_look_prepare_stops_on_a_surface_line_that_names_no_route` fails before the fix in `.hooks/look_prepare.py` and passes after it
 
