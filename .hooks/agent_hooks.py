@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
@@ -416,6 +417,17 @@ def session_state(root: Path, payload: JsonObject) -> Path | None:
     return root / ".hard-eng/sessions" / (identifier + ".json")
 
 
+def live_siblings(state: Path) -> list[str]:
+    """Refresh this session's state time, then list the other states written in the last 30 minutes; no file opened."""
+    with suppress(OSError), os.scandir(state.parent) as entries:
+        os.utime(state)
+        late, found = time.time() - 1800, [e for e in entries if e.name[-5:] == ".json"]
+        return [
+            e.path for e in found if e.path != str(state) and e.stat().st_mtime > late
+        ]
+    return []
+
+
 def untracked(root: Path) -> list[str]:
     return subprocess.check_output(
         [*GIT_LISTING, "ls-files", "-z", "--others", "--exclude-standard"],
@@ -510,7 +522,8 @@ def record_session(root: Path, payload: JsonObject) -> bool:
         state.parent.mkdir(parents=True, exist_ok=True)
         others = None if tree[1] else background(lambda: untracked(root), failures)
         dirty = dirty_files(root, tree[0], others) if others else {}
-        state.write_text(json.dumps({"base": tree[0], "dirty": dirty}))
+        saved = {"base": tree[0], "dirty": dirty, "started": time.time()}
+        state.write_text(json.dumps(saved))
     except failures:
         return False
     return True
@@ -535,6 +548,10 @@ def session_context(root: Path, payload: JsonObject) -> str:
 
     if note := restore_note(root):
         messages.append(note)
+    if (state := session_state(root, payload)) and live_siblings(state):
+        from shared_checkout import START_WARNING
+
+        messages.append(START_WARNING)
     messages.append(gates())
     if scan is not None:
         try:
@@ -807,13 +824,19 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
 
     if (output := paused_turn(payload)) == {}:
         return output
+    later: set[str] = set()
     if output is None:
         seen: list[tuple[str, list[str]]] = []
-        output = checked_session(root, payload, agent, seen)
+        output = checked_session(root, payload, agent, seen, later)
         output = with_turn_problems(payload, output, root, seen[0] if seen else None)
-    if not (note := problem_note(root)):
+    note = (problem_note(root) or "").rstrip("\n")
+    if later:
+        from shared_checkout import later_note
+
+        note = f"{later_note(later)}\n{note}".rstrip("\n")
+    if not note:
         return output
-    note, shown = note.rstrip("\n"), output.get("systemMessage")
+    shown = output.get("systemMessage")
     return {**output, "systemMessage": f"{shown}\n{note}" if shown else note}
 
 
@@ -822,6 +845,7 @@ def checked_session(
     payload: JsonObject,
     agent: str | None,
     seen: list[tuple[str, list[str]]],
+    later: set[str],
 ) -> JsonObject:
     from plans import planning_feedback, planning_only
     from project_files import background
@@ -842,6 +866,11 @@ def checked_session(
         base, head = session_scope(root, base, recorded)
         current = dirty_files(root, base, others)
         names = [name for name, digest in current.items() if before.get(name) != digest]
+        if recorded and state and (siblings := live_siblings(state)):
+            from shared_checkout import later_files
+
+            later |= later_files(state, siblings, names, set(others()) - set(before))
+            names = [name for name in names if name not in later]
         seen.append((base, names))
         notice, unfinished = planning_feedback(root, set(names))
         if unfinished:
