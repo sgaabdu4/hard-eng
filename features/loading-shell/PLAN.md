@@ -1,6 +1,6 @@
 # Loading states: the early shell
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -40,18 +40,18 @@ Authority: Autonomous — coordinator's common builder brief of 12 Dec 2026: "Yo
 
 ## Acceptance + steps
 
-- [ ] Logic: An HTML entry that shows nothing before the code runs fails, one red and one fixed fixture per web kind: React with `#root`, Vue and Svelte with `#app`, Flutter web; a static shell passes (#1201 Rule 3, Check 2) → `tests/test_ui_shell.py::test_an_entry_that_shows_nothing_fails`
-- [ ] Logic: A server outlet comment, a known prerender tool, a Next.js app with no HTML entry, a `public/` or test page and a plain HTML page with no app script pass (#1201 Rule 3: server-rendered routes already meet it) → `tests/test_ui_shell.py::test_rendered_and_plain_pages_pass`
-- [ ] Logic: Hidden markup (nested too), an empty custom-element mount, a prerender tool only in a workspace root above the app's own package and an authored entry under `static/` do not count as a shell, an entry with no `<body>` tag is read, and a commented-out loader or one moved to `data-src` is no app entry (first and second review rounds) → `tests/test_ui_shell.py::test_hidden_markup_and_other_packages_do_not_count_as_a_shell` + `tests/test_ui_shell.py::test_rendered_and_plain_pages_pass`
-- [ ] Logic: A new Vite or Flutter project shows its starter screen in the HTML entry before the code runs, and the app removes it when it takes over (first review round: a project that Hard Eng creates must pass its own rule) → `tests/test_new_project.py::test_a_new_vite_project_meets_the_whole_project_ui_rule_once_ui_paths_are_set` + `tests/test_new_project.py::test_a_new_flutter_web_entry_shows_the_starter_screen_before_the_code_runs`
-- [ ] Logic: The whole-project UI check reports the finding through one call, and old shell findings are recorded and an added one still fails (owner rule: an update never changes what blocks a PR) → `tests/test_ui_shell.py::test_old_shell_findings_are_recorded_and_an_added_one_still_fails`
-- [ ] Capture and measure wait while the early shell is on the page: a page whose app removes the mark after a delay is captured and measured as the app (#1201 comment) → `tests/test_ui_shell_browser.py::test_capture_waits_for_the_app` + `tests/test_ui_shell_browser.py::test_measure_waits_for_the_app`
-- [ ] A page that keeps its early shell past the settle limit keeps no image, and a page with no mark does not wait (#1201 comment) → `tests/test_ui_shell_browser.py::test_a_page_that_keeps_its_shell_keeps_no_image`
-- [ ] Logic: No client or project name, local path or project revision appears in code, tests, plans or PR text → N/A — no test proves an absence; a search of the branch diff and the PR text for the name of each local installed project finds none, and `pr-text` passes
+- [x] Logic: An HTML entry that shows nothing before the code runs fails, one red and one fixed fixture per web kind: React with `#root`, Vue and Svelte with `#app`, Flutter web; a static shell passes (#1201 Rule 3, Check 2) → `tests/test_ui_shell.py::test_an_entry_that_shows_nothing_fails`
+- [x] Logic: A server outlet comment, a known prerender tool, a Next.js app with no HTML entry, a `public/` or build-output page and a plain HTML page with no app script pass (#1201 Rule 3: server-rendered routes already meet it) → `tests/test_ui_shell.py::test_rendered_and_plain_pages_pass`
+- [x] Logic: Hidden markup (nested too), an empty custom-element mount, a prerender tool only in a workspace root above the app's own package and an authored entry under `static/` do not count as a shell, an entry with no `<body>` tag is read, and a commented-out loader or one moved to `data-src` is no app entry (first and second review rounds) → `tests/test_ui_shell.py::test_hidden_markup_and_other_packages_do_not_count_as_a_shell` + `tests/test_ui_shell.py::test_rendered_and_plain_pages_pass`
+- [x] Logic: A new Vite or Flutter project shows its starter screen in the HTML entry before the code runs, and the app removes it when it takes over (first review round: a project that Hard Eng creates must pass its own rule) → `tests/test_new_project.py::test_a_new_vite_project_meets_the_whole_project_ui_rule_once_ui_paths_are_set` + `tests/test_new_project.py::test_a_new_flutter_web_entry_shows_the_starter_screen_before_the_code_runs`
+- [x] Logic: The whole-project UI check reports the finding through one call, and old shell findings are recorded and an added one still fails (owner rule: an update never changes what blocks a PR) → `tests/test_ui_shell.py::test_old_shell_findings_are_recorded_and_an_added_one_still_fails`
+- [x] Capture and measure wait while the early shell is on the page: a page whose app removes the mark after a delay is captured and measured as the app (#1201 comment) → `tests/test_ui_shell_browser.py::test_capture_waits_for_the_app` + `tests/test_ui_shell_browser.py::test_measure_waits_for_the_app`
+- [x] A page that keeps its early shell past the settle limit keeps no image, and a page with no mark does not wait (#1201 comment) → `tests/test_ui_shell_browser.py::test_a_page_that_keeps_its_shell_keeps_no_image`
+- [x] Logic: No client or project name, local path or project revision appears in code, tests, plans or PR text → N/A — no test proves an absence; a search of the branch diff and the PR text for the name of each local installed project finds none, and `pr-text` passes
 
 ## Baseline + execution
 
-Result: Pending
+Result: Passed
 Evidence: branch `fix/loading-shell` from c6239c58c; a read-only scan of the 32 local installed checkouts with UI paths found 14 HTML entries that show nothing (3 separate apps; the rest are copies of one) and 3 Flutter web entries (2 separate apps), all empty bodies.
 Execution: one builder (this session); each code-defect review runs through `challenge`.
 
@@ -70,11 +70,12 @@ N/A — no screen change; Hard Eng is a command-line gate.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 2026-12-13 on this branch. Red first: the tests were committed before each fix; on those commits the source tests failed on import, then 8 and 3 new rows failed, and the browser tests failed on the app row, the kept-shell row and the late take-over row (each run in a throwaway checkout). Green at a8af586a3: `tests/test_ui_shell.py` and `tests/test_new_project.py` 48 passed; `tests/test_ui_shell_browser.py` 5 passed; the reader tests of the changed files (`test_browser.py`, `test_new_project.py`, `test_skill_links.py`, `test_agent_doc_cases.py`, `test_ui_text_rows.py` and the shell tests) 193 passed; the 49 test files that reach the whole-project check 2154 passed in three groups at 264fe4b03. Real copies: the rule names 17 HTML entries in 5 separate apps of the 32 local installed checkouts, each with an empty body; the parser rewrite names the same 17. Semgrep `performance.yaml` on the 4 changed hook files: 0 findings. `hook_work.py --base origin/develop`: counts head <= base: yes for pre-push, session and guard; CPU inside the control band for pre-push and guard, not for session while the Mac ran other jobs (load average over 200), with equal counts; the stop hook had nothing to check. ruff, ruff format and pyrefly: clean on every changed file. Privacy: the diff, commit messages and PR text name no local installed project and hold no local path (only the generic words "capture" and "decimate" match). Independent review: round 1 (11 items: 9 fixed, 2 declined), round 2 (4 items: 3 fixed, 1 declined), round 3 clean at a8af586a3.
 E2E: N/A — no user journey; the browser tests drive local test pages.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
+Retro: (1) My first wait read the wait script's reply as JSON twice → None — the first browser run showed it and the fix came before the first commit of code. (2) The first review found that a project Hard Eng creates would fail the new rule → `tests/test_new_project.py::test_a_new_vite_project_meets_the_whole_project_ui_rule_once_ui_paths_are_set` and `::test_a_new_flutter_web_entry_shows_the_starter_screen_before_the_code_runs`; the owner is Code Review's review method, which found it. (3) Pattern matching of HTML missed nested hidden markup, `data-src` loaders and entries with no body tag → `tests/test_ui_shell.py::test_hidden_markup_and_other_packages_do_not_count_as_a_shell`; the standard HTML parser replaced the patterns. (4) A measure row without the mark failed only under load, because the app took over before measure read it → None — the measure test now checks only the marked page; the capture rows still prove that a page with no mark does not wait. (5) Two long test runs hit the 30-minute background limit → None — later runs used a two-hour limit and three groups.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
