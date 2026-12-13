@@ -302,7 +302,10 @@ def test_an_open_details_and_a_control_only_screen_readers_reach_are_still_measu
 def test_only_the_open_modal_is_measured(
     tmp_path: Path, site: str, browser: ModuleType, modal: str
 ) -> None:
-    limit_page(tmp_path, ENTRY + BEHIND + modal.format(inner=SHORT_BUTTON))
+    limit_page(
+        tmp_path,
+        ("" if modal == BOXLESS else ENTRY) + BEHIND + modal.format(inner=SHORT_BUTTON),
+    )
     found = capture(browser, tmp_path, site, "limit")
     for width in WIDTHS:
         assert found[width] == Counter({"tap-size": 1}), (width, found[width])
