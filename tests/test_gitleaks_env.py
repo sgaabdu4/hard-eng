@@ -410,6 +410,7 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
     for name in (
         "test/unit/a_test.dart",
         "test/perf/c_test.dart",
+        "test/unit/b_test.dart",
         "src/a.test.ts",
         "scripts/b.test.ts",
         "tests/a.test.ts",

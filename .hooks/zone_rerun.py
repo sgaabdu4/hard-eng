@@ -1,5 +1,6 @@
 """A changed test that passed at UTC+14 runs again at UTC-12, so a test that reads the local date fails at every hour of the day, not only after 10:00 UTC."""
 
+import fnmatch
 import os
 import re
 import sys
@@ -16,10 +17,14 @@ ZONE = "Etc/GMT+12"
 NO_TESTS_COLLECTED = 5
 TEST_NAMES = {
     "python-tests": re.compile(r"\.py$"),
-    "lcov-tests": re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$"),
+    "lcov-tests": re.compile(
+        r"(\.(test|spec)|_test)\.[cm]?[jt]sx?$|(^|/)__tests__/.+\.[cm]?[jt]sx?$"
+    ),
     "dart-tests": re.compile(r"^test/.*_test\.dart$"),
 }
 BUN_COVERAGE_ON = re.compile(r"(?m)^\s*coverage\s*=\s*true")
+PACKAGE_MANIFESTS = ("pyproject.toml", "package.json", "pubspec.yaml", "deno.json")
+DART_COVERAGE = ["dart", "run", "coverage:test_with_coverage"]
 DART_OPTIONS = {
     "--coverage": False,
     "--coverage-path": True,
@@ -67,7 +72,38 @@ def changed_test_files(
         and pattern.search(name[len(prefix) :])
         and _is_test(PurePosixPath(name))
         and (directory / name[len(prefix) :]).is_file()
+        and not nested_package(directory, name[len(prefix) :])
     )
+
+
+def nested_package(directory: Path, name: str) -> bool:
+    """Whether a folder between the group and the file holds its own package manifest, so another group owns the file."""
+    parts = PurePosixPath(name).parts[:-1]
+    return any(
+        (directory.joinpath(*parts[: depth + 1]) / manifest).is_file()
+        for depth in range(len(parts))
+        for manifest in PACKAGE_MANIFESTS
+    )
+
+
+def under_named(named: list[str], paths: list[str], folder: Path) -> list[str] | None:
+    """The paths that a command's own path words select, as a folder, a file or a glob; None when a word is none of those."""
+    kept: set[str] = set()
+    for word in named:
+        clean = os.path.normpath(word)
+        if any(mark in word for mark in "*?["):
+            kept.update(path for path in paths if fnmatch.fnmatch(path, clean))
+        elif (folder / clean).is_dir():
+            kept.update(
+                path
+                for path in paths
+                if clean == "." or path == clean or path.startswith(f"{clean}/")
+            )
+        elif (folder / clean).is_file():
+            kept.update(path for path in paths if path == clean)
+        else:
+            return None
+    return [path for path in paths if path in kept] if named else paths
 
 
 def without(words: list[str], options: dict[str, bool], dotted: str = "") -> list[str]:
@@ -99,7 +135,7 @@ def pytest_rerun(
         return None
     kept = without(
         [word for word in ran if named_path(directory, [word]) is None],
-        {"--junitxml": False},
+        {"--junitxml": True},
     )
     return [
         *kept,
@@ -110,13 +146,19 @@ def pytest_rerun(
 
 
 def dart_rerun(ran: list[str], files: list[str], directory: Path) -> Narrowed | None:
-    """`dart test` and `flutter test` with their coverage and report options dropped; a path or a separate option value in the command is too unclear to narrow."""
+    """`dart test`, setup's coverage wrapper around it, and `flutter test`, with their coverage and report options dropped and the changed files under the paths the command names; a separate option value is too unclear to narrow."""
+    if ran[:3] == DART_COVERAGE:
+        ran = ["dart", "test", *(ran[ran.index("--") + 1 :] if "--" in ran else [])]
     if ran[:2] not in (["dart", "test"], ["flutter", "test"]):
         return None
     rest = without(ran[2:], DART_OPTIONS)
-    if any(not word.startswith("-") for word in rest):
+    options = [word for word in rest if word.startswith("-")]
+    chosen = under_named([w for w in rest if not w.startswith("-")], files, directory)
+    if chosen is None:
         return None
-    return [*ran[:2], *rest, "--reporter=expanded", *files], directory
+    return (
+        [*ran[:2], *options, "--reporter=expanded", *chosen] if chosen else []
+    ), directory
 
 
 def javascript_rerun(
@@ -139,8 +181,13 @@ def javascript_rerun(
         if bunfig.is_file() and BUN_COVERAGE_ON.search(bunfig.read_text()):
             return None
         rest = without(words[2:], BUN_OPTIONS)
-        wanted = [f"./{name}" for name in paths]
-        command = [*words[:2], *rest, *wanted]
+        chosen = under_named([w for w in rest if not w.startswith("-")], paths, folder)
+        if chosen is None:
+            return None
+        rest = [word for word in rest if word.startswith("-")]
+        command: list[str] = (
+            [*words[:2], *rest, *[f"./{name}" for name in chosen]] if chosen else []
+        )
     elif runner in {"vitest", "jest"}:
         binary = next(
             (
@@ -164,7 +211,8 @@ def javascript_rerun(
                 "--runTestsByPath",
             ]
         )
-        command = [str(binary), *rest, *extra, *paths]
+        named = [str(folder / name) for name in paths] if runner == "vitest" else paths
+        command = [str(binary), *rest, *extra, *named]
         rest = [word for word in rest if word != "run"]
     else:
         return None
@@ -223,6 +271,8 @@ def rerun_behind_utc(
                 flush=True,
             )
             return
+        if not narrowed[0]:
+            return
         from gitleaks_scan import run_gate_command
         from temp_budget import budget_bytes
 
@@ -236,7 +286,13 @@ def rerun_behind_utc(
             log.seek(0)
             text = log.read()
     elapsed = time.monotonic() - started
-    if result.returncode in (0, NO_TESTS_COLLECTED):
+    if result.returncode == NO_TESTS_COLLECTED and kind == "python-tests":
+        print(
+            f"ZONE-RERUN {name} collected no test in {len(files)} changed file(s) at TZ={ZONE}; elapsed {elapsed:.3f}s",
+            flush=True,
+        )
+        return
+    if result.returncode == 0:
         print(
             f"ZONE-RERUN {name} passed at TZ={ZONE} (UTC-12) for {len(files)} changed test file(s); elapsed {elapsed:.3f}s",
             flush=True,
