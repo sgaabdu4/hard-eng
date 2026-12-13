@@ -26,8 +26,7 @@ GEOMETRY_RULES = (
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const firstChars = (text) => Array.from(text.slice(0, 60)).slice(0, 30).join("");
-const selectorOf = (el) => el.tagName.toLowerCase() + (el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
-const skipSelector = (el) => el.tagName.toLowerCase() + (el.hasAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
+const selectorOf = (el) => { const n = el.getAttribute("name"); return el.tagName.toLowerCase() + (n ? `[name="${n}"]` : ""); };
 const shownOf = memo(shown);
 const visible = (el) => !decorated(el) && shownOf(el);
 const tapBox = (el) => {
@@ -51,19 +50,43 @@ const gist = (el) => {
   }
   return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
-const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "BR", "WBR", "OPTION", "OPTGROUP", "COL", "COLGROUP", "SOURCE", "TRACK", "PARAM", "AREA", "HR"]);
-const els = [], skipped = [], seenSkipped = new Set();
+const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "BR", "WBR", "OPTION", "OPTGROUP", "COL", "COLGROUP", "SOURCE", "TRACK", "PARAM", "AREA", "DEFS", "TITLE", "DESC", "METADATA", "LINEARGRADIENT", "RADIALGRADIENT", "STOP", "PATTERN", "CLIPPATH", "MASK", "FILTER", "SYMBOL", "MARKER", "ANIMATE", "ANIMATETRANSFORM", "SET", "VIEW"]);
+const els = [], skipped = [], skippedByEl = new Map(), skipCollision = new Map();
+const pairPx = (a, b, limit, start = 1) => {
+  for (const scale of start === 1 ? [1, 10, 100] : [10, 100]) {
+    const x = Math.round(a * scale) / scale, y = Math.round(b * scale) / scale;
+    if (Math.abs(y - x) > limit) return [x, y];
+  }
+  return [a, b];
+};
+const pairSelectors = (a, b) => {
+  const sa = selectorOf(a), sb = selectorOf(b);
+  return a !== b && sa === sb && gist(a) === gist(b) ? [pathOf(a), pathOf(b)] : [sa, sb];
+};
 const noteSkip = (el, why) => {
-  if (skipped.length >= 40) return;
-  const item = { at: gist(el), selector: skipSelector(el), why };
-  const key = JSON.stringify(item);
-  if (!seenSkipped.has(key)) { seenSkipped.add(key); skipped.push(item); }
+  const existing = skippedByEl.get(el);
+  if (existing) {
+    if (!existing.reasons.includes(why)) {
+      existing.reasons.push(why);
+      existing.item.why = existing.reasons.join("; ");
+    }
+    return;
+  }
+  const at = gist(el), sel = selectorOf(el), item = { at, selector: sel, why }, key = at + "\0" + sel;
+  const prior = skipCollision.get(key);
+  if (prior) {
+    if (prior.item.selector === sel) prior.item.selector = pathOf(prior.el);
+    item.selector = pathOf(el);
+  } else skipCollision.set(key, { el, item });
+  skippedByEl.set(el, { el, item, reasons: [why] });
+  skipped.push(item);
 };
 const skipReason = (el) => {
-  if (NON_BOX.has(el.tagName) || framed.has(el) || (modal && !modal.contains(el))) return "";
-  if (el.namespaceURI !== "http://www.w3.org/1999/xhtml" && el.tagName !== "svg") return "";
+  const tag = el.tagName.toUpperCase();
+  if (NON_BOX.has(tag) || framed.has(el) || (modal && !modal.contains(el))) return "";
+  if (el.namespaceURI === "http://www.w3.org/2000/svg" && /^fe/i.test(el.localName)) return "";
   const s = getComputedStyle(el);
-  if (s.display === "none" || s.visibility === "hidden" || +s.opacity <= 0) return "";
+  if (s.display === "none" || s.visibility === "hidden" || +s.opacity <= 0 || el.closest("[inert]")) return "";
   if (s.display === "contents") {
     let p = el.parentElement;
     while (p && getComputedStyle(p).display === "contents") p = p.parentElement;
@@ -81,7 +104,7 @@ const skipReason = (el) => {
 };
 for (const el of document.body.querySelectorAll("*")) {
   if (shownOf(el)) els.push(el);
-  else if (skipped.length < 40) {
+  else {
     const why = skipReason(el);
     if (why) noteSkip(el, why);
   }
@@ -218,8 +241,8 @@ const fullBleed = (el) => {
   return spans(b, VIEWPORT) || (c !== document.body && spans(b, insideBorder(c)));
 };
 const once = new Set();
-const report = (item) => {
-  const key = JSON.stringify(item);
+const report = (item, keyItem = item) => {
+  const key = JSON.stringify(keyItem);
   if (!once.has(key)) { once.add(key); found.push(item); }
 };
 """

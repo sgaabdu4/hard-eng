@@ -60,23 +60,13 @@ def slot_drift(own: Slots, other: Slots) -> list[tuple[str, int, float, float]]:
     return hits
 
 
-def length_text(hits: Sequence[tuple[str, int, float, float]]) -> str:
-    """Each drifted length once; a padding that drifts on fewer than four sides names them, so two values of one element are not read as two parts."""
-    grouped: dict[tuple[str, float, float], list[int]] = {}
-    for kind, index, a, b in hits:
-        grouped.setdefault((kind, a, b), []).append(index)
-    texts = []
-    for (kind, a, b), indexes in grouped.items():
-        sides = ""
-        if kind == "padding" and len(indexes) < 4:
-            from ui_spacing import SIDES
+def _sides_text(kind: str, indexes: Sequence[int]) -> str:
+    if kind != "padding" or len(indexes) >= 4:
+        return ""
+    from ui_spacing import SIDES
 
-            names = [SIDES[index] for index in indexes]
-            sides = " " + (
-                f"{', '.join(names[:-1])} and {names[-1]}" if names[1:] else names[0]
-            )
-        texts.append(f"{kind}{sides} {a:g} against {b:g}")
-    return " and ".join(texts)
+    names = [SIDES[index] for index in indexes]
+    return " " + (f"{', '.join(names[:-1])} and {names[-1]}" if names[1:] else names[0])
 
 
 def part_for(
@@ -90,13 +80,41 @@ def part_for(
 def _part_label(part: Mapping[str, object]) -> str:
     at = part.get("at")
     selector = part.get("selector")
-    if not selector and isinstance(key := part.get("key"), list) and len(key) > 1:
-        selector = key[1]
     return f"{at} `{selector}`" if selector else str(at)
 
 
+def _drift_line(
+    first: str,
+    second: str,
+    width: object,
+    first_parts: Sequence[Mapping[str, object]],
+    second_parts: Sequence[Mapping[str, object]],
+    hits: Sequence[tuple[str, int, float, float]],
+) -> str:
+    grouped: dict[tuple[str, float, float, str, str], list[int]] = {}
+    for kind, index, a, b in hits:
+        pair = (
+            _part_label(part_for(first_parts, kind, index, a)),
+            _part_label(part_for(second_parts, kind, index, b)),
+        )
+        grouped.setdefault((kind, a, b, *pair), []).append(index)
+    pairs = {(fl, sl) for _, _, _, fl, sl in grouped}
+    same = len(pairs) == 1
+    texts = [
+        f"{kind}{_sides_text(kind, indexes)} {a:g} against {b:g}"
+        + ("" if same else f" ({fl} and {sl})")
+        for (kind, a, b, fl, sl), indexes in grouped.items()
+    ]
+    who = f" ({' and '.join(next(iter(pairs)))})" if same else ""
+    return (
+        f"{first} and {second} draw the same part{who} with {' and '.join(texts)} "
+        f"(limit {TOLERANCE_PX} px) at {width} px; "
+        "use one part on both screens, or give one of them a different region, structure, border or background"
+    )
+
+
 def drift_problem(records: Sequence[Mapping[str, object]]) -> list[str]:
-    """One line for each part that two records at one width draw with lengths where neither record's set lies within 1px of the other's, by width and part, naming the first two images that differ, both elements and selectors, each such length once, and the 1 px limit; parts match when region, tag and role, list container, lead size (a first child with no text, or a picture before the first text), line count, control count, child tags (a run of one tag counts once), an own border or background and the largest shown text size match, and siblings that differ inside one record or a list with fewer cells are not drift."""
+    """One line for each part that two records at one width draw with lengths where neither record's set lies within 1px of the other's, by width and part, naming the first two images that differ, both elements and selectors for each drifted measurement, each such length once, and the 1 px limit; parts match when region, tag and role, list container, lead size (a first child with no text, or a picture before the first text), line count, control count, child tags (a run of one tag counts once), an own border or background and the largest shown text size match, and siblings that differ inside one record or a list with fewer cells are not drift."""
     seen: dict[tuple[object, str], dict[str, list[Mapping[str, object]]]] = {}
     for record in records:
         for part in measured_parts(record):
@@ -110,14 +128,10 @@ def drift_problem(records: Sequence[Mapping[str, object]]) -> list[str]:
             for second in images[index + 1 :]:
                 if not (hits := slot_drift(slots[first], slots[second])):
                     continue
-                name, side, x, y = hits[0]
-                first_label = _part_label(part_for(pictures[first], name, side, x))
-                second_label = _part_label(part_for(pictures[second], name, side, y))
-                lengths = length_text(hits)
                 lines.append(
-                    f"{first} and {second} draw the same part ({first_label} and {second_label}) "
-                    f"with {lengths} (limit {TOLERANCE_PX} px) at {width} px; "
-                    "use one part on both screens, or give one of them a different region, structure, border or background"
+                    _drift_line(
+                        first, second, width, pictures[first], pictures[second], hits
+                    )
                 )
                 break
             else:

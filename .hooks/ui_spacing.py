@@ -158,12 +158,13 @@ for (const [parent, own] of kids) {
       if (i < run.length && partShape(run[i]) === partShape(run[start])) continue;
       const kind = run.slice(start, i), gaps = kind.length > 2 && unevenGaps(kind);
       if (gaps) {
-        const autoEl = kind.find((el) => SIDE_NAMES.some((side) => autoSide(el, side)));
-        if (autoEl) noteSkip(autoEl, "uneven-gap: auto margin");
+        const autos = kind.filter((el) => SIDE_NAMES.some((side) => autoSide(el, side)));
+        if (autos.length) { for (const el of autos) noteSkip(el, "uneven-gap: auto margin"); }
         else {
           let lo = 0, hi = 0;
           for (let k = 1; k < gaps.length; k++) { if (gaps[k] < gaps[lo]) lo = k; if (gaps[k] > gaps[hi]) hi = k; }
-          report({ rule: "uneven-gap", at: gist(kind[hi + 1]), selector: selectorOf(kind[hi + 1]), with: gist(kind[lo + 1]), with_selector: selectorOf(kind[lo + 1]), axis, gaps: gaps.map((g) => Math.round(g)), values: [Math.round(gaps[lo]), Math.round(gaps[hi])], limit: LIMITS.scale_px });
+          const at = gist(kind[0]), roundedGaps = gaps.map((g) => Math.round(g));
+          report({ rule: "uneven-gap", at, elements: [gist(kind[lo + 1]), gist(kind[hi + 1])], selectors: pairSelectors(kind[lo + 1], kind[hi + 1]), axis, gaps: roundedGaps, values: pairPx(gaps[lo], gaps[hi], LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "uneven-gap", at, axis, gaps: roundedGaps });
         }
       }
       start = i;
@@ -244,16 +245,16 @@ const largestText = (el) => {
 };
 for (const group of repeated) {
   for (const el of group) {
+    if (inline(info.get(el).s)) continue;
     if (screenParts.length >= 60) { noteSkip(el, "part-drift: 60-part capture limit"); continue; }
-    if (inline(info.get(el).s)) { noteSkip(el, "part-drift: inline element"); continue; }
     const lead = kids.get(el)[0], lines = linesOf(el), controls = el.querySelectorAll(PART_CONTROLS).length;
-    if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) continue;
+    if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) { noteSkip(el, "part-drift: empty repeated part"); continue; }
     const key = [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : pictureLead(el), lines, controls, kids.get(el).map((c) => c.tagName).filter((tag, i, all) => tag !== all[i - 1]).join(), box.has(el), largestText(el)];
     const padding = PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))), gap = rounded(PART_VALUES[4].of(el)), radius = rounded(PART_VALUES[5].of(el));
     const sign = JSON.stringify([key, padding, gap, radius, rounded(PART_VALUES[6].of(el))]);
     if (seenParts.has(sign)) continue;
     seenParts.add(sign);
-    screenParts.push({ key, at: gist(el), selector: skipSelector(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
+    screenParts.push({ key, at: gist(el), selector: selectorOf(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
   }
 }
 const atRowEdge = (part, parts, side) => {
@@ -268,24 +269,25 @@ const byRowEdge = (parts, spec) => {
   const edge = parts.filter((part) => spec.of(part) <= LIMITS.scale_px && atRowEdge(part, parts, spec.side));
   return [edge, parts.filter((part) => !edge.includes(part))];
 };
-const minMax = (items) => {
-  let lo = items[0], hi = items[0];
-  for (const item of items) { if (item.v < lo.v) lo = item; if (item.v > hi.v) hi = item; }
-  return [lo, hi];
-};
 const driftOf = (parts, exact) => {
   const best = new Map();
   for (const spec of PART_VALUES) {
     const read = exact && spec.exact ? spec.exact : spec.of;
-    const paired = (set) => set.map((el) => ({ el, v: read(el) })).filter((x) => x.v !== null);
-    const all = paired(parts);
-    if (all.length < 2) continue;
-    const [allLo, allHi] = minMax(all);
-    if (allHi.v - allLo.v <= LIMITS.scale_px) continue;
-    for (const items of spec.edge ? byRowEdge(parts, spec).map(paired) : [all]) {
-      if (items.length < 2) continue;
-      const [lo, hi] = minMax(items), spread = hi.v - lo.v;
-      if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: items.map((x) => Math.round(x.v)), lo, hi });
+    let lo = Infinity, hi = -Infinity, count = 0;
+    for (const el of parts) { const v = read(el); if (v !== null) { count++; if (v < lo) lo = v; if (v > hi) hi = v; } }
+    if (count < 2 || hi - lo <= LIMITS.scale_px) continue;
+    for (const set of spec.edge ? byRowEdge(parts, spec) : [parts]) {
+      let sLo = Infinity, sHi = -Infinity, loEl = null, hiEl = null;
+      const vals = [];
+      for (const el of set) {
+        const v = read(el);
+        if (v === null) continue;
+        vals.push(Math.round(v));
+        if (v < sLo) { sLo = v; loEl = el; }
+        if (v > sHi) { sHi = v; hiEl = el; }
+      }
+      const spread = vals.length > 1 ? sHi - sLo : 0;
+      if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: vals, lo: sLo, hi: sHi, loEl, hiEl });
     }
   }
   return best;
@@ -300,7 +302,10 @@ for (const group of repeated) {
     for (const part of built) byShape.set(kindOf(part), [...(byShape.get(kindOf(part)) || []), part]);
     for (const parts of byShape.values()) {
       if (parts.length < 2) continue;
-      for (const [what, hit] of driftOf(parts, true)) report({ rule: "part-drift", at: gist(hit.hi.el), selector: selectorOf(hit.hi.el), with: gist(hit.lo.el), with_selector: selectorOf(hit.lo.el), what, ...(hit.side ? { side: hit.side } : {}), values: hit.values, pair: [Math.round(hit.lo.v), Math.round(hit.hi.v)], limit: LIMITS.scale_px });
+      for (const [what, hit] of driftOf(parts, true)) {
+        const at = gist(parts[0]), sideObj = hit.side ? { side: hit.side } : {};
+        report({ rule: "part-drift", at, elements: [gist(hit.loEl), gist(hit.hiEl)], selectors: pairSelectors(hit.loEl, hit.hiEl), what, ...sideObj, values: hit.values, pair: pairPx(hit.lo, hit.hi, LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "part-drift", at, what, ...sideObj, values: hit.values });
+      }
     }
   }
 }
