@@ -1,15 +1,16 @@
-"""Pin order, inline test boundaries, grouped titles, paths with spaces, and snapshot caching (#1106)."""
+"""Pin order, inline test boundaries, grouped titles, paths with spaces, and pre-push isolation (#1106)."""
 
+import sys
 from pathlib import Path
 
 import change_size
 import plan_order
 import pytest
 from conftest import commit, git
-from test_plan_order import FIX, PLAN, TEST, pin_plan, write
+from test_plan_order import FIX, PLAN, TEST, fix_plan, pin_plan, write
 
 
-def test_snapshot_cache_does_not_hide_late_pin_from_full_check(
+def test_push_cache_does_not_hide_late_pin_and_mutation_still_enforces(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(repository, FIX, "TOTAL = 0\n")
@@ -22,7 +23,12 @@ def test_snapshot_cache_does_not_hide_late_pin_from_full_check(
     commit(repository, "late pin test")
 
     monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(repository))
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/pin")
     change_size.judged_stage(repository, base, "Ready", quick=False)
+
+    monkeypatch.delenv("HARD_ENG_PUSH_REF")
+    with pytest.raises(ValueError, match=f"pin first — `{TEST}::test_tax_pin`"):
+        change_size.judged_stage(repository, base, "Ready", quick=False)
 
     monkeypatch.delenv("HARD_ENG_ONE_COMMIT")
     with pytest.raises(ValueError, match=f"pin first — `{TEST}::test_tax_pin`"):
@@ -71,29 +77,29 @@ def test_inline_rust_and_python_test_boundaries(repository: Path) -> None:
     with pytest.raises(ValueError, match="pin first — `src/lib.rs::test_pin`"):
         plan_order.order_problem(repository, base)
 
-    git(repository, "switch", "-q", "-c", "rust-import-in-test-mod", base)
+    git(repository, "switch", "-q", "-c", "rust-tokio-and-import", base)
     write(repository, PLAN, pin_plan(rust_pin))
-    commit(repository, "plan rust import")
+    commit(repository, "plan rust tokio")
     write(
         repository,
         "src/lib.rs",
         "pub fn tax(x: u32) -> u32 {\n    x\n}\n\n"
         "pub fn other() -> u32 {\n    0\n}\n\n"
+        "#[tokio::test]\nasync fn test_pin() { assert_eq!(tax(1), 1); }\n\n"
         "#[cfg(test)]\nmod tests {\n    use super::{other, tax};\n\n"
-        "    #[test]\n    fn test_old() { assert_eq!(other(), 0); }\n"
-        "    #[test]\n    fn test_pin() { assert_eq!(tax(1), 1); }\n}\n",
+        "    #[test]\n    fn test_old() { assert_eq!(other(), 0); }\n}\n",
     )
-    commit(repository, "replace test module import and add pin")
+    commit(repository, "add tokio test and update test import")
     write(
         repository,
         "src/lib.rs",
         "pub fn tax(x: u32) -> u32 {\n    x * 1\n}\n\n"
         "pub fn other() -> u32 {\n    0\n}\n\n"
+        "#[tokio::test]\nasync fn test_pin() { assert_eq!(tax(1), 1); }\n\n"
         "#[cfg(test)]\nmod tests {\n    use super::{other, tax};\n\n"
-        "    #[test]\n    fn test_old() { assert_eq!(other(), 0); }\n"
-        "    #[test]\n    fn test_pin() { assert_eq!(tax(1), 1); }\n}\n",
+        "    #[test]\n    fn test_old() { assert_eq!(other(), 0); }\n}\n",
     )
-    commit(repository, "rust refactor after pin")
+    commit(repository, "rust refactor after tokio pin")
     plan_order.order_problem(repository, base)
 
     git(repository, "switch", "-q", "-c", "py-inline-import", base)
@@ -121,7 +127,7 @@ def test_inline_rust_and_python_test_boundaries(repository: Path) -> None:
     plan_order.order_problem(repository, base)
 
 
-def test_grouped_titles_spaces_and_no_extra_git_log_on_passing_pin(
+def test_grouped_concurrent_braces_spaces_and_no_before_update_on_pin(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(repository, "src/cart.ts", "export const x = 0;\n")
@@ -144,9 +150,18 @@ def test_grouped_titles_spaces_and_no_extra_git_log_on_passing_pin(
         repository,
         "tests/cart.test.ts",
         'describe("guest", () => {\n  test("shows total", () => {});\n});\n'
-        'describe("member", () => {\n  test("shows total", () => {});\n});\n',
+        'describe("member", () => {\n'
+        '  test("parses }", () => { expect("}").toBe("}"); });\n'
+        '  test.concurrent("shows total", () => {});\n'
+        "});\n",
     )
-    commit(repository, "late member test")
+    commit(repository, "late concurrent member test after brace literal")
+
+    def forbid_before_update(self: plan_order.Branch, index: int) -> bool:
+        del self, index
+        raise AssertionError("Pin must never call before_update git log")
+
+    monkeypatch.setattr(plan_order.Branch, "before_update", forbid_before_update)
     with pytest.raises(
         ValueError, match="pin first — `tests/cart.test.ts::member > shows total`"
     ):
@@ -175,10 +190,77 @@ def test_grouped_titles_spaces_and_no_extra_git_log_on_passing_pin(
     commit(repository, "pin before refactor")
     write(repository, FIX, "TOTAL = 1\n")
     commit(repository, "refactor after pin")
-
-    def forbid_before_update(self: plan_order.Branch, index: int) -> bool:
-        del self, index
-        raise AssertionError("passing Pin must not call before_update git log")
-
-    monkeypatch.setattr(plan_order.Branch, "before_update", forbid_before_update)
     plan_order.order_problem(repository, base)
+
+
+def test_full_pytest_identity_for_param_and_class_and_push_skips_blob_reads(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(repository, FIX, "TOTAL = 0\n")
+    write(
+        repository,
+        TEST,
+        "import pytest\n\n"
+        "@pytest.mark.parametrize('x', [pytest.param(1, id='one')])\n"
+        "def test_total(x: int) -> None:\n    assert x == 1\n\n"
+        "class TestA:\n    def test_tax(self) -> None:\n        assert True\n",
+    )
+    base = commit(repository, "existing param and TestA")
+
+    param_row = f"- [ ] Regression: zero param; `{FIX}` → `{TEST}::test_total[zero]`"
+    write(repository, PLAN, fix_plan(param_row))
+    commit(repository, "plan param")
+    write(
+        repository,
+        TEST,
+        "import pytest\n\n"
+        "@pytest.mark.parametrize('x', [pytest.param(1, id='one'), pytest.param(0, id='zero')])\n"
+        "def test_total(x: int) -> None:\n    assert x == 1\n\n"
+        "class TestA:\n    def test_tax(self) -> None:\n        assert True\n",
+    )
+    commit(repository, "add zero param before fix")
+    write(repository, FIX, "TOTAL = 1\n")
+    fix_sha = commit(repository, "fix zero")
+    candidates = plan_order.regression_candidates(repository, base)
+    assert [(c.path, c.node, c.fix_sha) for c in candidates] == [
+        (TEST, "test_total[zero]", fix_sha)
+    ]
+
+    git(repository, "switch", "-q", "-c", "other-class-late", base)
+    cls_pin = f"- [ ] Pin: TestB; `{FIX}` → `{TEST}::TestB::test_tax`"
+    write(repository, PLAN, pin_plan(cls_pin))
+    commit(repository, "plan TestB")
+    write(repository, FIX, "TOTAL = 2\n")
+    commit(repository, "refactor before TestB")
+    write(
+        repository,
+        TEST,
+        "class TestA:\n    def test_tax(self) -> None:\n        assert True\n\n"
+        "class TestB:\n    def test_tax(self) -> None:\n        assert True\n",
+    )
+    commit(repository, "late TestB::test_tax")
+    with pytest.raises(ValueError, match=f"pin first — `{TEST}::TestB::test_tax`"):
+        plan_order.order_problem(repository, base)
+
+    git(repository, "switch", "-q", "-c", "push-no-grouped-blobs", base)
+    write(repository, "src/cart.ts", "export const x = 0;\n")
+    ts_base = commit(repository, "ts base")
+    reg_row = "- [ ] Regression: grouped; `src/cart.ts` → `tests/cart.test.ts::cart > adds tax`"
+    write(repository, PLAN, fix_plan(reg_row))
+    commit(repository, "plan grouped reg")
+    write(
+        repository,
+        "tests/cart.test.ts",
+        'describe("cart", () => {\n  test("adds tax", () => {});\n});\n',
+    )
+    commit(repository, "grouped test")
+    write(repository, "src/cart.ts", "export const x = 1;\n")
+    commit(repository, "grouped fix")
+    saved = sys.modules.pop("test_boundaries", None)
+    try:
+        monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/reg")
+        plan_order.order_problem(repository, ts_base)
+        assert "test_boundaries" not in sys.modules
+    finally:
+        if saved is not None:
+            sys.modules["test_boundaries"] = saved

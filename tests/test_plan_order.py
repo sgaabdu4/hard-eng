@@ -828,11 +828,11 @@ def test_a_pin_test_added_with_or_after_the_refactor_fails(
         ValueError, match=f"pin first — `{TEST}::test_tax_pin`.*{together[:12]}"
     ):
         order_problem(repository, base)
-    monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(repository))
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/pin")
     reads = _count_history(monkeypatch)
     order_problem(repository, base)
     assert all(FIX not in read for read in reads)
-    monkeypatch.delenv("HARD_ENG_ONE_COMMIT")
+    monkeypatch.delenv("HARD_ENG_PUSH_REF")
 
     git(repository, "switch", "-q", "-c", "pin-later", base)
     write(
