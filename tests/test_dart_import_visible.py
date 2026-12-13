@@ -2,6 +2,7 @@
 
 import difflib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -117,6 +118,13 @@ NON_VISIBLE_CASES: dict[str, tuple[str, str, str]] = {
         "import 'package:app/src/shared/theme/app_colors.dart';\n\n" + WIDGET_BODY,
         "import 'package:flutter/material.dart';\n"
         "import 'package:app/core/theme/app_colors.dart';\n\n" + WIDGET_BODY,
+    ),
+    "partial-move-shared-old-uri": (
+        "lib/features/settings/settings_screen.dart",
+        "import 'src/widgets.dart' show AppSwitch;\n"
+        "export 'src/widgets.dart' show LegacySwitch;\n\n" + WIDGET_BODY,
+        "import 'core/widgets.dart' show AppSwitch;\n"
+        "export 'src/widgets.dart' show LegacySwitch;\n\n" + WIDGET_BODY,
     ),
 }
 
@@ -354,17 +362,49 @@ def test_renamed_caller_outside_lib_theme_and_motion_exemption(tmp_path: Path) -
     swiper_root = tmp_path / "swiper"
     (swiper_root / "lib").mkdir(parents=True)
     (swiper_root / "lib/home.dart").write_text(new_swiper)
-    motion = ui_proof.ship_problem(
+    import dart_imports
+
+    swiper_calls = 0
+    real_strict = dart_imports._reconstruct_strict_old_lines
+
+    def count_swiper(patch: str, new_lines: list[str]) -> list[str] | None:
+        nonlocal swiper_calls
+        swiper_calls += 1
+        return real_strict(patch, new_lines)
+
+    old_swift = "/*\n old note\n */\nstruct Demo {}\n"
+    new_swift = "/*\n withAnimation\n */\nstruct Demo {}\n"
+    (swiper_root / "Sources").mkdir()
+    (swiper_root / "Sources/Demo.swift").write_text(new_swift)
+    orig_strict = dart_imports._reconstruct_strict_old_lines
+    dart_imports._reconstruct_strict_old_lines = count_swiper
+    try:
+        motion = ui_proof.ship_problem(
+            swiper_root,
+            "a" * 40,
+            "UI appearance: unchanged — moved swiper widget.",
+            [{"filename": "lib/home.dart", "patch": swiper_patch}],
+            ["lib/**"],
+            f"## ux_reference\n{NO_UX}\n",
+            [],
+            "main",
+        )
+    finally:
+        dart_imports._reconstruct_strict_old_lines = orig_strict
+    assert motion is None
+    assert swiper_calls == 1
+
+    swift_motion = ui_proof.ship_problem(
         swiper_root,
         "a" * 40,
-        "UI appearance: unchanged — moved swiper widget.",
-        [{"filename": "lib/home.dart", "patch": swiper_patch}],
-        ["lib/**"],
+        "UI appearance: unchanged — Swift comment note.",
+        [{"filename": "Sources/Demo.swift", "patch": _patch(old_swift, new_swift)}],
+        ["Sources/**"],
         f"## ux_reference\n{NO_UX}\n",
         [],
         "main",
     )
-    assert motion is None
+    assert swift_motion is not None and "drag, swipe or animation" in swift_motion
 
 
 def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
@@ -377,6 +417,23 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
     )
     assert is_visible(
         Change("lib/features/settings/settings_screen.dart", hunkless, new)
+    )
+
+    comment_new = "/// See 'controls.dart'\n" + WIDGET_BODY
+    assert not is_visible(
+        Change(
+            "lib/features/settings/settings_screen.dart",
+            "-/// See 'widgets.dart'\n+/// See 'controls.dart'",
+            comment_new,
+        )
+    )
+    block_comment_new = "/* import 'b.dart'; */\n" + WIDGET_BODY
+    assert not is_visible(
+        Change(
+            "lib/features/settings/settings_screen.dart",
+            "-/* import 'a.dart'; */\n+/* import 'b.dart'; */",
+            block_comment_new,
+        )
     )
 
     edited_new = new.replace("const AppSwitch()", "const AppSwitch(enabled: false)")
@@ -400,6 +457,24 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
             old_code.replace(
                 "const AppSwitch()",
                 "const Text('An important security update is ready')",
+            ),
+        ),
+        (
+            old_code.replace(
+                "const AppSwitch()", "const SelectableText('settings.dart')"
+            ),
+            old_code.replace(
+                "const AppSwitch()", "const SelectableText('preferences.dart')"
+            ),
+        ),
+        (
+            old_code.replace(
+                "const AppSwitch()",
+                "if (showHelp) const Text('settings.dart')",
+            ),
+            old_code.replace(
+                "const AppSwitch()",
+                "if (showHelp) const Text('preferences.dart')",
             ),
         ),
     ):
@@ -439,3 +514,98 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
         )
     )
     assert calls == 1
+
+    calls = 0
+    old_extracted = "import 'package:app/src/app_switch.dart';\n" + WIDGET_BODY
+    new_extracted = "import 'package:app/core/app_switch.dart';\nint helper() => 1;\n"
+    assert is_visible(
+        Change(
+            "lib/features/settings/settings_screen.dart",
+            _patch(old_extracted, new_extracted),
+            new_extracted,
+        )
+    )
+    assert calls == 1
+
+
+def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) -> None:
+    import plan_order
+    import pr_text
+    from test_ui_quality import NO_UX
+
+    rel_path = "lib/features/settings/settings_screen.dart"
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    same_pkg_patch = _patch(old_rel, new_pkg)
+    visible, problem = _evaluate_flutter_change(
+        tmp_path / "same_pkg", rel_path, same_pkg_patch, new_pkg
+    )
+    assert visible == []
+    assert problem is None
+
+    rev_patch = _patch(
+        new_pkg, "import '../../shared/app_switch.dart';\n" + WIDGET_BODY
+    )
+    visible_rev, problem_rev = _evaluate_flutter_change(
+        tmp_path / "same_pkg_rev",
+        rel_path,
+        rev_patch,
+        "import '../../shared/app_switch.dart';\n" + WIDGET_BODY,
+    )
+    assert visible_rev == []
+    assert problem_rev is None
+
+    escaping_old = "import '../../../other/lib/app_switch.dart';\n" + WIDGET_BODY
+    visible_esc, problem_esc = _evaluate_flutter_change(
+        tmp_path / "escape_lib",
+        rel_path,
+        _patch(escaping_old, new_pkg),
+        new_pkg,
+    )
+    assert visible_esc == [rel_path]
+    assert problem_esc is not None and "meetsGuideline" in problem_esc
+
+    contents = {
+        "pubspec.yaml": "name: app\n",
+        rel_path: new_pkg,
+        "features/x/PLAN.md": f"## ux_reference\n{NO_UX}\n",
+    }
+    pr_problems = pr_text._ui_form_problems(
+        [
+            {"filename": rel_path, "status": "modified", "patch": same_pkg_patch},
+            {"filename": "features/x/PLAN.md", "status": "modified"},
+        ],
+        "UI appearance: unchanged — moved widget in same package.",
+        ["lib/**"],
+        contents.__getitem__,
+    )
+    assert pr_problems == []
+
+    repo = tmp_path / "repo"
+    (repo / "lib/features/settings").mkdir(parents=True)
+    (repo / "pubspec.yaml").write_text(
+        "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"
+    )
+    screen = repo / rel_path
+    screen.write_text(old_rel)
+
+    def run_git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+        )
+
+    run_git("init", "-b", "main")
+    run_git("config", "user.name", "Test")
+    run_git("config", "user.email", "test@example.com")
+    run_git("add", ".")
+    run_git("commit", "-m", "base")
+    base = run_git("rev-parse", "HEAD").stdout.strip()
+    screen.write_text(new_pkg)
+    run_git("add", rel_path)
+    run_git("commit", "-m", "move widget import")
+    commits = plan_order.read_history(repo, base, {rel_path})
+    assert len(commits) == 1
+    assert plan_order._screen_change(repo, ["lib/**"])(commits[0]) is None
+    assert plan_order._test_line("test_foo")(
+        plan_order.Touch("M", ["@@ -10,0 +11,1 @@ def test_foo():", "+def test_foo():"])
+    )
