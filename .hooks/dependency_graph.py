@@ -311,6 +311,12 @@ def reachable(packages: list[Group]) -> dict[str, set[str]]:
     return _reachable_edges(_package_edges(packages))
 
 
+def generator_reach(groups: list[Group]) -> dict[str, set[str]]:
+    if not any(c.get("role") == "generated" for g in groups for c in g["checks"]):
+        return {}
+    return reachable([g for g in groups if "depends_on" in g])
+
+
 def reachable_from(packages: list[Group], direct: Sequence[str]) -> set[str]:
     return _walk_edges(_package_edges(packages), direct) if direct else set()
 

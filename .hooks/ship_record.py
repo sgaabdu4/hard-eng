@@ -356,3 +356,63 @@ def common_directory(root: Path) -> Path:
     return Path(
         git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     ).resolve()
+
+
+def _parse_hooks_val(root: Path, val: str) -> str | None:
+    if "\\" in val or ('"' in val and ("#" in val or ";" in val)):
+        return None
+    val = val.split("#", 1)[0].split(";", 1)[0].strip()
+    val = val[1:-1] if len(val) >= 2 and val[0] == val[-1] == '"' else val
+    if not val:
+        return None
+    exp = os.path.expanduser(val)
+    if val.startswith("~") and exp.startswith("~"):
+        return None
+    p = Path(exp)
+    return str(p if p.is_absolute() else root / p)
+
+
+def _worktree_hooks(root: Path, cfg: Path) -> tuple[bool, str | None]:
+    text = cfg.read_text(errors="replace")
+    low = text.lower()
+    if "include" in low:
+        return False, None
+    if "hookspath" not in low:
+        return True, None
+    in_core, found = False, None
+    for line in (r.strip() for r in text.splitlines()):
+        if not line or line[0] in "#;":
+            continue
+        if line[0] == "[":
+            head = line.split("#", 1)[0].split(";", 1)[0].strip()
+            if not head.endswith("]"):
+                return False, None
+            in_core = head[1:-1].strip().lower() == "core"
+        elif in_core:
+            key, sep, val = line.partition("=")
+            if key.strip().lower() == "hookspath":
+                if not sep or (parsed := _parse_hooks_val(root, val)) is None:
+                    return False, None
+                found = parsed
+    return True, found
+
+
+def root_hooks_dir(root: Path, checkout: Path, ch_hooks: str) -> str | None:
+    try:
+        dot = root / ".git"
+        if dot.is_dir():
+            gd = dot
+        else:
+            line = dot.read_text().strip()
+            if not line.startswith("gitdir: "):
+                return None
+            raw = Path(line.removeprefix("gitdir: "))
+            gd = raw if raw.is_absolute() else (root / raw).resolve()
+        if (cfg := gd / "config.worktree").is_file():
+            ok, override = _worktree_hooks(root, cfg)
+            if not ok or override is not None:
+                return override
+    except OSError:
+        return None
+    hp, cr = Path(ch_hooks).resolve(), checkout.resolve()
+    return str(root / hp.relative_to(cr)) if hp.is_relative_to(cr) else ch_hooks

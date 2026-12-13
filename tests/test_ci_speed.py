@@ -781,3 +781,98 @@ def test_a_parallel_coverage_reader_starts_after_the_tests_of_its_package(
     }
     app: Group = {"path": "app", "language": "dart", "checks": [tests, gate]}
     assert gate_schedule.waits((app, tests), (app, gate), {})
+
+
+def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ci_jobs
+    import dependency_graph
+
+    build: Gate = {"name": "build-gen", "role": "build", "command": ["./build-gen"]}
+    gen: Gate = {
+        "name": "generate",
+        "role": "generated",
+        "parallel": True,
+        "command": ["./gen"],
+    }
+    lint: Gate = {
+        "name": "lint",
+        "role": "lint",
+        "parallel": True,
+        "command": ["dart", "analyze"],
+    }
+    tests: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "parallel": True,
+        "command": ["dart", "test"],
+    }
+    app: Group = {
+        "path": "mobile/app",
+        "language": "dart",
+        "depends_on": ["mobile"],
+        "checks": [tests],
+    }
+    mobile: Group = {
+        "path": "mobile",
+        "language": "python",
+        "depends_on": [],
+        "checks": [build, gen, lint],
+    }
+    pkg_b: Group = {
+        "path": "packages/b",
+        "language": "dart",
+        "depends_on": ["packages/a"],
+        "checks": [tests],
+    }
+    pkg_a: Group = {
+        "path": "packages/a",
+        "language": "dart",
+        "depends_on": [],
+        "checks": [gen],
+    }
+    reach = dependency_graph.reachable([app, mobile, pkg_b, pkg_a])
+    ordered = gate_schedule.gate_order(
+        [(app, tests), (mobile, build), (mobile, gen)], reach
+    )
+    assert [f"{g['path']}/{c['name']}" for g, c in ordered] == [
+        "mobile/build-gen",
+        "mobile/generate",
+        "mobile/app/tests",
+    ]
+    sib_build: Gate = {"name": "b-build", "role": "build", "command": ["./b"]}
+    sib_order = gate_schedule.gate_order([(pkg_b, sib_build), (pkg_a, gen)], reach)
+    assert [f"{g['path']}/{c['name']}" for g, c in sib_order] == [
+        "packages/b/b-build",
+        "packages/a/generate",
+    ]
+    assert gate_schedule.waits((mobile, gen), (app, tests), reach)
+    assert not gate_schedule.waits((mobile, gen), (mobile, lint), reach)
+    assert not gate_schedule.waits((pkg_a, gen), (pkg_b, tests), reach)
+    calls = 0
+
+    def drop_lint(_g: Group, c: Gate) -> bool:
+        nonlocal calls
+        calls += 1
+        return c["name"] == "lint"
+
+    kept, left = gate_schedule.leave_out([mobile], drop_lint)
+    assert calls == 3 and [c["name"] for _, c in left] == ["lint"]
+    assert [c["name"] for c in kept[0]["checks"]] == ["build-gen", "generate"]
+    spy = dependency_graph.reachable
+    hits = 0
+
+    def counted(pkgs: list[Group]) -> dict[str, set[str]]:
+        nonlocal hits
+        hits += 1
+        return spy(pkgs)
+
+    monkeypatch.setattr(dependency_graph, "reachable", counted)
+    pre = dependency_graph.generator_reach([app, mobile])
+    filtered = ci_jobs.language_groups(
+        [app, mobile], ci_jobs.LanguageFilter(("dart",), ()), pre
+    )
+    assert hits == 1
+    assert [g["path"] for g in filtered] == ["mobile/app", "mobile"]
+    assert [c["name"] for c in filtered[1]["checks"]] == ["generate"]

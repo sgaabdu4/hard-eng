@@ -254,3 +254,27 @@ def test_skipped_brace_truncate_and_fail_closed_brace_herestrings() -> None:
     assert (
         mise_token_hits(".github/workflows/ci.yml", brace_literal_hs_drops_clear) == []
     )
+
+
+def test_inline_comments_after_shell_operators_do_not_hide_next_command() -> None:
+    from workflow_shell import logical_shell_lines
+
+    heredoc_comment = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          echo ready;# use <<EOF for the config\n"
+        "          mise install\n",
+    )
+    subst_comment = workflow(
+        "ubuntu-latest",
+        "      - run: |\n          echo ready;# $(open\n          mise install\n",
+    )
+    cont_comment = workflow(
+        "ubuntu-latest",
+        "      - run: |\n          echo ready &&# comment\n          mise install\n",
+    )
+    for bad in (heredoc_comment, subst_comment, cont_comment):
+        assert len(mise_token_hits(".github/workflows/ci.yml", bad)) == 1
+    assert [
+        t for _, t, _ in logical_shell_lines("echo ready &&# comment\nmise install")
+    ] == ["echo ready && mise install"]

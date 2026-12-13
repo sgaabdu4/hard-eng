@@ -96,8 +96,10 @@ def mise_store_kept() -> bool:
     )
 
 
-def _proven_selected(root: Path, base: str) -> tuple[list[Group], list[Group], bool]:
-    from dependency_graph import DOCS_ROLES
+def _proven_selected(
+    root: Path, base: str, languages: LanguageFilter
+) -> tuple[list[Group], list[Group], bool, dict[str, set[str]] | None]:
+    from dependency_graph import DOCS_ROLES, generator_reach
     from gate_config import affected_groups, parse_config
 
     with redirect_stdout(sys.stderr), suppress(OSError, ValueError):
@@ -108,14 +110,15 @@ def _proven_selected(root: Path, base: str) -> tuple[list[Group], list[Group], b
             *config["packages"],
             {"path": ".", "checks": config["shared"]},
         ]
-        selected = affected_groups(root, groups, base)
+        reach = generator_reach(groups) if languages.only else None
+        selected = affected_groups(root, groups, base, reach=reach)
         docs_only = (
             bool(config["packages"])
             and len(selected) == 1
             and all(gate.get("role") in DOCS_ROLES for gate in selected[0]["checks"])
         )
-        return selected, groups, docs_only
-    return [], [], False
+        return selected, groups, docs_only, reach
+    return [], [], False, None
 
 
 def proven_outputs(
@@ -134,14 +137,14 @@ def proven_outputs(
         lines.append("base_cache=true")
     apple = False
     if not is_shard and os.environ.get("GITHUB_EVENT_NAME") == "push":
-        selected, groups, docs_only = _proven_selected(root, base)
+        selected, groups, docs_only, reach = _proven_selected(root, base, languages)
         apple = has_swift(selected)
         if selected and not mise_kept and not skip_carry:
             from ci_setup import impact_tools
             from tool_setup import required_native_packages
 
             with redirect_stdout(sys.stderr), suppress(OSError, ValueError):
-                needed = language_groups(selected, languages, groups)
+                needed = language_groups(selected, languages, reach)
                 if shard is not None:
                     from shards import shard_groups
 

@@ -179,7 +179,9 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
             index, word_open = index + 2, True
             continue
         if char == "#" and not word_open:
-            break
+            nl = line.find("\n", index)
+            index, word_open = (len(line) if nl < 0 else nl + 1), False
+            continue
         if line[index : index + 3] == "<<<":
             index, word_open = index + 3, False
             continue
@@ -194,61 +196,62 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
                 found.append((delim, strip_tabs))
             word_open = False
             continue
-        word_open = not char.isspace()
+        word_open = not (char.isspace() or _is_shell_op_at(line, index))
         index += 1
     return found
 
 
 def _unclosed_cmd_subst_depth(line: str) -> int:
-    in_double = False
-    index = 0
+    in_double, word_open, index = False, False, 0
     while index < len(line):
         char = line[index]
         if char == "'" and not in_double:
-            index = _consume_quoted(line, index, "'", [])
+            index, word_open = _consume_quoted(line, index, "'", []), True
             continue
         if char == "\\" and index + 1 < len(line):
-            index += 2
+            index, word_open = index + 2, True
             continue
         if char == '"':
-            in_double = not in_double
-        elif (
-            char == "#" and not in_double and (index == 0 or line[index - 1].isspace())
-        ):
+            in_double, word_open = not in_double, True
+        elif char == "#" and not in_double and not word_open:
             nl = line.find("\n", index)
-            index = len(line) if nl < 0 else nl + 1
+            index, word_open = (len(line) if nl < 0 else nl + 1), False
             continue
         elif char == "$" and line[index : index + 2] == "$(":
             index, closed = _scan_cmd_subst_end(line, index + 2)
             if not closed:
                 return 1
+            word_open = True
             continue
+        elif not in_double:
+            word_open = not (char.isspace() or _is_shell_op_at(line, index))
         index += 1
     return 0
 
 
 def _op_continuation_cut(line: str) -> tuple[int, str] | None:
-    index, last_op, cut = 0, "", len(line)
+    index, last_op, cut, word_open = 0, "", len(line), False
     while index < len(line):
         char = line[index]
         if char in {"'", '"'}:
-            index, last_op = _consume_quoted(line, index, char, []), ""
+            index, last_op, word_open = _consume_quoted(line, index, char, []), "", True
         elif char == "\\" and index + 1 < len(line):
-            index, last_op = index + 2, ""
-        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            index, last_op, word_open = index + 2, "", True
+        elif char == "#" and not word_open:
             cut = index
             break
         elif char.isspace():
-            index += 1
+            index, word_open = index + 1, False
         elif char == "$" and line[index : index + 2] == "$(":
             index, _ = _scan_cmd_subst_end(line, index + 2)
-            last_op = ""
+            last_op, word_open = "", True
         elif char in {"|", "&"} and (index == 0 or line[index - 1] != ">"):
             op = _read_shell_op(line, index)
             last_op = op if op in CONT_OPS else ""
-            index += len(op)
+            index, word_open = index + len(op), False
         else:
             last_op = ""
+            word_open = not _is_shell_op_at(line, index)
             index += 1
     return (cut, last_op) if last_op in CONT_OPS else None
 
