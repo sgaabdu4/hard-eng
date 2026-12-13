@@ -1,6 +1,6 @@
 # Fix join deadlock on HE-DEBT-SHRINK-ONLY (#1286)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -30,29 +30,29 @@ Single source: `ship_record.join_tip` is the single join-graph detector shared b
 
 Blockers: None
 Handoff: Approval
-Authority: Autonomous — coordinator task authorizes planning, red tests, implementation, local verification, and local commits on `fix/join-debt-1286`, holding locally without pushing or opening a PR.
+Authority: Autonomous — coordinator task authorizes planning, red tests, implementation, local verification, push of `fix/join-debt-1286`, and opening the PR targeting `develop` (without merging or watching).
 
 ## Acceptance + steps
 
-- [ ] Sync-branch join into a base without a debt file keeps schedules and drops already-fixed lines via adopt → `tests/test_join_debt.py::test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_lines`
-- [ ] Sync-branch join into a base with an existing debt file combines records without counting a PR → `tests/test_join_debt.py::test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a_pr`
-- [ ] Direct PR from main to develop passes in CI when develop already fixed recorded lines → `tests/test_join_debt.py::test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop`
-- [ ] Pure joins still refuse new findings, debt growth, schedule edits, and code edits without review → `tests/test_join_debt.py::test_join_still_refuses_new_findings_and_debt_growth_and_code_edits`
-- [ ] Ordinary feature PRs that merge main still count prs + 1 and enforce tenth shrink → `tests/test_join_debt.py::test_ordinary_feature_pr_merging_main_still_counts_and_shrinks_debt`
-- [ ] Direct join PR carrying a foreign waiting mark keeps it cleanly and refuses tampering → `tests/test_join_debt.py::test_join_preserves_foreign_waiting_mark_on_direct_pr`
-- [ ] Regression: sync-branch join deadlocks on tenth shrink and `joins_cleanly` fails on debt-only adopt; `tests/test_join_debt.py::test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_lines` fails before the fix in `.hooks/ship_record.py`, `.hooks/debt_change.py`, and `.hooks/debt.py` and passes after it
-- [ ] Regression: direct main-to-develop PR fails on lines already fixed on develop; `tests/test_join_debt.py::test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop` fails before the fix in `.hooks/forge.py`, `.hooks/debt_change.py`, `.hooks/debt.py`, `.hooks/debt_update.py`, and `.hooks/debt_rules.py` and passes after it
+- [x] Sync-branch join into a base without a debt file keeps schedules and drops already-fixed lines via adopt → `tests/test_join_debt.py::test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_lines`
+- [x] Sync-branch join into a base with an existing debt file combines records without counting a PR → `tests/test_join_debt.py::test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a_pr`
+- [x] Direct PR from main to develop passes in CI when develop already fixed recorded lines → `tests/test_join_debt.py::test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop`
+- [x] Pure joins still refuse new findings, debt growth, schedule edits, and code edits without review → `tests/test_join_debt.py::test_join_still_refuses_new_findings_and_debt_growth_and_code_edits`
+- [x] Ordinary feature PRs that merge main still count prs + 1 and enforce tenth shrink → `tests/test_join_debt.py::test_ordinary_feature_pr_merging_main_still_counts_and_shrinks_debt`
+- [x] Direct join PR carrying a foreign waiting mark keeps it cleanly and refuses tampering → `tests/test_join_debt.py::test_join_preserves_foreign_waiting_mark_on_direct_pr`
+- [x] Regression: sync-branch join deadlocks on tenth shrink and `joins_cleanly` fails on debt-only adopt; `tests/test_join_debt.py::test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_lines` fails before the fix in `.hooks/ship_record.py`, `.hooks/debt_change.py`, and `.hooks/debt.py` and passes after it
+- [x] Regression: direct main-to-develop PR fails on lines already fixed on develop; `tests/test_join_debt.py::test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop` fails before the fix in `.hooks/forge.py`, `.hooks/debt_change.py`, `.hooks/debt.py`, `.hooks/debt_update.py`, and `.hooks/debt_rules.py` and passes after it
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base `origin/develop` `f3cd5438299fc42fbbd5603e4549d6bf7ba5d9f6` has passing `Hard Eng` and `Canary` GitHub Actions push runs (`gh run list --commit f3cd5438299fc42fbbd5603e4549d6bf7ba5d9f6`). Local baseline debt and join suites (`test_debt_change.py`, `test_debt_update.py`, `test_debt_hop.py`, `test_debt_schedule.py`, `test_ship_routes.py`, `test_join_merge.py`) passed all 201 tests (`env -u GIT_EDITOR uv run pytest`).
-Execution: Single builder; commit order is (1) this Ready plan, (2) red regression tests in `tests/test_join_debt.py` verified failing, (3) minimal root-cause fix across the six hook files (keeping every file <= 1,000 lines), (4) Complete plan after focused pytest, `check --base origin/develop --plan-stage Complete`, `hook_work.py`, and `challenge --local`.
+Evidence: Base `origin/develop` `f3cd5438299fc42fbbd5603e4549d6bf7ba5d9f6` has passing `Hard Eng` and `Canary` GitHub Actions push runs (`gh run list --commit f3cd5438299fc42fbbd5603e4549d6bf7ba5d9f6`); later rebased cleanly onto `origin/develop` `14bd107bd`. Local baseline debt and join suites (`test_debt_change.py`, `test_debt_update.py`, `test_debt_hop.py`, `test_debt_schedule.py`, `test_ship_routes.py`, `test_join_merge.py`) passed all 201 tests (`env -u GIT_EDITOR uv run pytest`). Red regression tests (`8ff62d170`) failed 13/15 cases on both deadlock paths before the fix.
+Execution: Single builder; commit order is (1) Ready plan, (2) red regression tests in `tests/test_join_debt.py` verified failing, (3) minimal root-cause fix across the six hook files (keeping every file <= 1,000 lines), (4) review-fix commits addressing all findings from `challenge --local`, (5) Complete plan with final Complete check, `hook_work.py`, and closing `challenge --local`.
 
 ## Risks + recovery
 
 - A loose join detector could waive `HE-DEBT-SHRINK-ONLY` on feature PRs. Recovery: `join_tip` requires zero non-merge commits outside `origin/<default>`, `join_problems` enforces zero debt growth, exact joined schedules, and no fabricated waiting mark before the ordinary PR fast path, `direct_join` applies only to verified CI direct-PR or landed push merges, and `joins_cleanly` still requires independent review for any edited merge; revert the fix commit if needed.
-- Adding hook work on non-join paths would regress Stop or pre-push speed. Recovery: join checks run only on the non-fast-path failure or fixed-line branches; verify with `hook_work.py` (`counts head <= base: yes`).
+- Adding hook work on non-join paths would regress Stop or pre-push speed. Recovery: join checks run only on the non-fast-path failure or fixed-line branches; verified with `hook_work.py` (`counts head <= base: yes`).
 
 ## ux_reference
 
@@ -60,12 +60,12 @@ N/A — no visible UI change; Hard Eng hook and debt logic only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — build not started.
+Result: Passed
+Evidence: Focused debt, join, ship-routes, hotfix-join, and hook-text pytest suites on rebased `03cd2769d`: 311 passed (including 18 tests in `tests/test_join_debt.py`). Line counts all <= 1,000 (`.hooks/debt.py` 989, `.hooks/debt_change.py` 825, `.hooks/debt_update.py` 402, `.hooks/debt_rules.py` 316, `.hooks/ship_record.py` 250, `.hooks/forge.py` 536). `hook_work.py --base origin/develop` (`14bd107` vs `03cd276`) on an installed project passed every measured entry (`pre-push`, `session`, `guard`: `counts head <= base: yes; CPU difference inside the control band: yes`; `stop` counts identical). Local `check --base origin/develop --plan-stage Complete` (all 20 local gates) and closing `challenge --local` run on this Complete plan; full pytest, performance, and security gates run in CI on the PR.
 E2E: N/A — Hard Eng CLI and hook rules with no user journey; verified via real git repository tests, `check`, and `hook_work.py`.
 Real service: N/A — no outside service called.
 AI calls: N/A — no AI call added or changed.
-Retro: Pending — written before Status: Complete.
+Retro: (1) Escaped bug on develop, sync-branch and direct default-branch joins deadlocked on `HE-DEBT-SHRINK-ONLY` → `tests/test_join_debt.py::test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_lines`, `tests/test_join_debt.py::test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop`. (2) Mechanical `./duplicates` failure in test assertions → extracted `assert_feature_counts` helper in `tests/test_join_debt.py`. (3) Independent review caught 14 round-1 and 2 round-2 edge cases (schedule rollback before fast path, deleted foreign waiting mark, independent/reset schedules, landed direct-PR push CI, GitLab fork base, local dirty checkout, fabricated pending mark, unrecordable `next-frame-call` in join judge, `kept_mark` extra git calls, `CI_DEFAULT_BRANCH` outside GitLab) → fixed at each owner and covered by `tests/test_join_debt.py` (18 cases).
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
