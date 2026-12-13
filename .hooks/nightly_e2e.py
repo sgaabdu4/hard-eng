@@ -66,7 +66,9 @@ SLASH_COLLAPSE_RE = re.compile(r"/{2,}")
 SECRET_PATS = (
     re.compile(r"(?i)\b(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]+"),
     re.compile(r"(?i)\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"),
-    re.compile(secret_text.SECRET_WEBHOOK_URL_RE.pattern.removeprefix("^"), re.I),
+    re.compile(
+        secret_text.SECRET_WEBHOOK_URL_RE.pattern.removeprefix("^"), re.IGNORECASE
+    ),
     re.compile(f"(?:{secret_text.SECRET_VALUE_RE.pattern})[A-Za-z0-9_.+/=-]*"),
     re.compile(
         r"\b" + secret_text.GOOGLE_API_KEY_RE.pattern.lstrip("^").rstrip("$") + r"\b"
@@ -384,7 +386,9 @@ def scrub_url(url: str) -> str:
             or EMAIL_RE.search(v)
         )
         pairs.append((k, "[redacted]" if hide else scrub_text(v)))
-    return urlunsplit((u.scheme.lower(), netloc, u.path, urlencode(pairs), ""))
+    return urlunsplit(
+        (u.scheme.lower(), netloc, scrub_text(u.path), urlencode(pairs), "")
+    )
 
 
 def scrub_text(text: str) -> str:
@@ -392,18 +396,11 @@ def scrub_text(text: str) -> str:
     for pat in SECRET_PATS:
         text = pat.sub("[redacted-secret]", text)
     text = JWT_CANDIDATE_RE.sub(
-        lambda m: (
-            "[redacted-secret]" if secret_text.is_jwt_token(m.group()) else m.group()
-        ),
-        text,
+        lambda m: "[redacted-secret]" if secret_text.is_jwt_token(m[0]) else m[0], text
     )
     text = EMAIL_RE.sub("[redacted-email]", text)
     text = PHONE_RE.sub(
-        lambda m: (
-            "[redacted-phone]"
-            if sum(c.isdigit() for c in m.group()) >= 9
-            else m.group()
-        ),
+        lambda m: "[redacted-phone]" if sum(c.isdigit() for c in m[0]) >= 9 else m[0],
         text,
     )
     return HOME_PATH_RE.sub("[redacted-path]", text)
@@ -440,11 +437,7 @@ def format_issue_title(f: Finding) -> str:
 def _format_cors_headers(status: int | None, headers: Mapping[str, str]) -> str:
     low = {k.lower(): scrub_text(v.strip()) for k, v in headers.items() if v.strip()}
     shown = [f"{k}: {low[k]}" for k in CORS_HEADERS if k in low]
-    if (
-        status is not None
-        and 400 <= status <= 599
-        and "access-control-allow-origin" not in low
-    ):
+    if status is not None and 400 <= status <= 599 and ACAO not in low:
         shown.append("Access-Control-Allow-Origin missing")
     return ", ".join(shown) if shown else "none"
 
@@ -733,9 +726,7 @@ def validate_nightly_workflow(
     wf = config["workflow"]
     if text is None:
         if not (wf_path := root / wf).is_file():
-            return [
-                f"{wf}: missing; run `python3 .hooks/hard-eng.py nightly-e2e render-workflow --write`"
-            ]
+            return [f"{wf}: missing; run nightly-e2e render-workflow --write"]
         text = wf_path.read_text(encoding="utf-8")
     try:
         parsed = yaml.safe_load(text)
@@ -749,7 +740,7 @@ def validate_nightly_workflow(
         issues.append(f"{wf}: missing `on.schedule` cron trigger")
     if UNPINNED_CHECKOUT_RE.search(text):
         issues.append(f"{wf}: pin actions/checkout to a 40-char SHA")
-    if "permissions" not in parsed:
+    if parsed.get("permissions") != {}:
         issues.append(f"{wf}: declare top-level `permissions: {{}}`")
     jobs = parsed.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
@@ -764,14 +755,17 @@ def validate_nightly_workflow(
     return issues
 
 
+def _first_err_line(err: BaseException) -> str:
+    return " ".join(str(err).strip().splitlines()[:1]) or type(err).__name__
+
+
 def session_nightly_notice(root: Path, config: NightlyConfig) -> str:
     """Return a concise SessionStart notice listing open nightly-E2E issues when configured."""
     label = config["label"]
     try:
         open_issues = list_open_nightly_issues(root, label)
     except (OSError, ValueError, subprocess.SubprocessError) as err:
-        first = " ".join(str(err).strip().splitlines()[:1]) or type(err).__name__
-        return f"Nightly E2E: could not check open `{label}` issues ({first}); inspect open issues before starting new feature work."
+        return f"Nightly E2E: could not check open `{label}` issues ({_first_err_line(err)}); inspect open issues before starting new feature work."
     if not open_issues:
         return ""
     preview = ", ".join(f"#{i.number} ({i.title[:50]})" for i in open_issues[:5])
@@ -808,7 +802,11 @@ def repair_first_problem(
     if stage == "Draft" or not config["repair_first"] or ci_no_tok:
         return None
     label = config["label"]
-    if not (open_issues := list_open_nightly_issues(root, label)):
+    try:
+        open_issues = list_open_nightly_issues(root, label)
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        return f"Nightly E2E repair-first gate: could not check open `{label}` issues ({_first_err_line(err)}); check connectivity or record an explicit user deferral"
+    if not open_issues:
         return None
     texts = [
         p.read_text(encoding="utf-8", errors="replace")
@@ -864,8 +862,6 @@ def _finding_from_json(raw: object) -> tuple[Finding, bool]:
         raw.get("cors_headers"),
         raw.get("console_errors"),
     )
-    c_hdrs = {str(k): str(v) for k, v in hdrs.items()} if isinstance(hdrs, dict) else {}
-    c_errs = [str(e) for e in errs] if isinstance(errs, list) else []
     shot = raw.get("screenshot")
     f = Finding(
         route,
@@ -873,8 +869,8 @@ def _finding_from_json(raw: object) -> tuple[Finding, bool]:
         str(raw.get("url") or route),
         str(raw.get("detail") or f"{kind} on {route}"),
         cast(int, st) if _is_int(st) else None,
-        c_hdrs,
-        c_errs,
+        {str(k): str(v) for k, v in hdrs.items()} if isinstance(hdrs, dict) else {},
+        [str(e) for e in errs] if isinstance(errs, list) else [],
         str(raw.get("network_summary") or ""),
         shot if isinstance(shot, str) else None,
         "infra" if raw.get("category") == "infra" else "product",
@@ -913,6 +909,8 @@ def _cmd_cors_check(root: Path, args: Namespace) -> int:
         )
     elif args.url:
         u = urlsplit(args.url)
+        if u.scheme != "https" or not u.netloc:
+            raise ValueError("--url must be an https:// URL")
         base = f"{u.scheme}://{u.netloc}"
         path = (u.path or "/") + (f"?{u.query}" if u.query else "")
         hit = probe_cors_error_endpoint(
@@ -954,8 +952,10 @@ def _cmd_file_issues(root: Path, args: Namespace) -> int:
         if not skip and not _is_infra(f)
     ]
     res = file_nightly_issues(root, cfg, confirmed, dry_run=bool(args.dry_run))
-    msg = f"Nightly E2E issues: {len(res.filed)} filed, {len(res.skipped_duplicates)} duplicate(s) skipped, {len(res.deferred_by_cap)} deferred by HE-SEND-LIMIT cap (max {cfg['max_issues_per_run']})."
-    print(msg)
+    cap = cfg["max_issues_per_run"]
+    print(
+        f"Nightly E2E issues: {len(res.filed)} filed, {len(res.skipped_duplicates)} duplicate(s) skipped, {len(res.deferred_by_cap)} deferred by HE-SEND-LIMIT cap (max {cap})."
+    )
     for fp, url in res.filed:
         print(f"  {fp} -> {url}")
     return 0
@@ -991,9 +991,8 @@ def nightly_e2e_command(root: Path, args: Namespace) -> int:
     if (cfg := load_nightly_config(root)) is None:
         print("Nightly E2E: disabled (not configured in hard-eng.gates.json).")
         return 0
-    note = session_nightly_notice(root, cfg)
-    print(
-        note
-        or f"Nightly E2E: enabled ({cfg['url']}, label `{cfg['label']}`, 0 open issues)."
+    fallback = (
+        f"Nightly E2E: enabled ({cfg['url']}, label `{cfg['label']}`, 0 open issues)."
     )
+    print(session_nightly_notice(root, cfg) or fallback)
     return 0

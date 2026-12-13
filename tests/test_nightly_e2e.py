@@ -365,6 +365,9 @@ def test_scrubbed_evidence_strips_secrets_pii_and_keeps_confirmed_screenshot() -
     assert "[redacted-secret]" in scrub_text(f"Authorization: Bearer {fake_jwt}")
     assert scrub_url("") == ""
     assert "[redacted-email]" in scrub_url("/relative/path?u=user@example.com")
+    assert "alice@example.com" not in scrub_url(
+        "https://staging.example.test/users/alice@example.com/profile"
+    )
     no_status = Finding(
         route="/ok",
         kind="layout-overflow",
@@ -758,8 +761,19 @@ def _assert_inproc_workflow_cli(
         assert validate_nightly_workflow(root, cfg)
         assert validate_nightly_workflow(root, cfg, ":\n  - [bad")
         assert validate_nightly_workflow(root, cfg, "- list-not-map\n")
-        unpinned = "on:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n"
+        unpinned = "on:\n  schedule:\n    - cron: '0 3 * * *'\npermissions: write-all\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n"
         assert len(validate_nightly_workflow(root, cfg, unpinned)) == 3
+        with pytest.raises(ValueError, match="https://"):
+            nightly_e2e_command(
+                root,
+                Namespace(
+                    action="cors-check",
+                    responses=None,
+                    url="http://staging.example.test/api",
+                    origin=None,
+                    out=None,
+                ),
+            )
     finally:
         os.environ["PATH"] = old_path
 
@@ -807,6 +821,8 @@ def _assert_repair_gate_edge_states(
     degraded = agent_hooks.gate_status(root)
     assert "Gates: ok." in degraded
     assert "could not check open" in degraded
+    with pytest.raises(ValueError, match="could not check open"):
+        plans.validate_plans(root, "HEAD", "Ready")
 
     empty_bin = tmp_path / "empty-bin"
     _write_stub_forge(empty_bin, "gh", [])
