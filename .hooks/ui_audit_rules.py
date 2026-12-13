@@ -974,10 +974,6 @@ def audit_findings(
     css_entries: list[str] | None,
     texts: dict[str, str],
 ) -> list[str]:
-    from ui_css_imports import lost_utility_findings
-
-    return (
-        design_hits(root, candidates, texts)
-        + weight_findings(root, candidates, css_entries)
-        + lost_utility_findings(root, candidates, css_entries)
+    return design_hits(root, candidates, texts) + weight_findings(
+        root, candidates, css_entries
     )
