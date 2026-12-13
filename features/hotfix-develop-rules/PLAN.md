@@ -1,6 +1,6 @@
 # A hotfix meets develop's plan rules before it merges
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,16 +31,16 @@ Hosts: ship runs in every host.
 
 ## Acceptance + steps
 
-- [ ] A hotfix whose plan fails develop's plan rules is refused at ship ready with the plan's problem → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, in `.hooks/ship_scope.py`
-- [ ] A hotfix whose file conflicts with develop passes ship ready and prints the conflicted file → `tests/test_hotfix_join.py::test_a_hotfix_that_meets_the_base_branch_plan_rules_passes_and_names_a_conflict`, for a code file and for a test file that both branches add to
-- [ ] A develop branch with no Hard Eng plan check refuses the hotfix → `tests/test_hotfix_join.py::test_a_base_branch_with_no_plan_check_refuses_the_hotfix`
-- [ ] An earlier hotfix plan that waits for its join does not refuse this hotfix → `tests/test_hotfix_join.py::test_an_earlier_hotfix_that_waits_for_its_join_does_not_refuse_this_one`
-- [ ] Regression: a hotfix plan with no Regression row passes ship ready and fails only in the join → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, fixed in `.hooks/ship_scope.py`
+- [x] A hotfix whose plan fails develop's plan rules is refused at ship ready with the plan's problem → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, in `.hooks/ship_scope.py`
+- [x] A hotfix whose file conflicts with develop passes ship ready and prints the conflicted file → `tests/test_hotfix_join.py::test_a_hotfix_that_meets_the_base_branch_plan_rules_passes_and_names_a_conflict`, for a code file and for a test file that both branches add to
+- [x] A develop branch with no Hard Eng plan check refuses the hotfix → `tests/test_hotfix_join.py::test_a_base_branch_with_no_plan_check_refuses_the_hotfix`
+- [x] An earlier hotfix plan that waits for its join does not refuse this hotfix → `tests/test_hotfix_join.py::test_an_earlier_hotfix_that_waits_for_its_join_does_not_refuse_this_one`
+- [x] Regression: a hotfix plan with no Regression row passes ship ready and fails only in the join → `tests/test_hotfix_join.py::test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused`, fixed in `.hooks/ship_scope.py`
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: on origin/develop c6239c58c `ship ready` passed a hotfix whose plan named a fix with no Regression row, and printed no conflict (2 failed); the trial-tree design then refused a hotfix whose test conflicted in a shared test file ("acceptance names tests that do not exist"), and an earlier hotfix plan that waits for its join refused the next hotfix ("plan is Ready; this check requires Complete"). Replays of landed hotfixes with develop's code of their time: #1200 refused for its missing Regression row, #1220 and #1236 pass; on a judged trial merge #1220 counted 307, 336 or 298 lines by conflict side, so the trial only names conflicts.
 Execution: one builder on `fix/hotfix-develop-rules` beside #1237, in its own worktree: the failing test, then the fix, then the reviews; hook work keeps counts head <= base; the PR into develop says `Closes #1221` after `pr-text` passes, and the coordinator merges it.
 
 ## Risks + recovery
@@ -60,12 +60,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: at ccf29ca1b the 11 test files that reach the hotfix route or ship passed (735); ruff, ruff format and the gate's pyrefly clean on the changed files; Semgrep `performance.yaml` on `.hooks/ship_scope.py` gave 0 findings; hook work against origin/develop read "counts head <= base: yes" for pre-push, session and guard; review rounds answered above, the closing round clean.
 E2E: N/A — a ship step, proved by the ship tests above.
 Real service: N/A — the tests fake the GitHub calls; the fetch is the only git network call.
 AI calls: N/A — no AI or paid-media call.
-Retro: Pending
+Retro: Escaped bug: `ship ready` judged a hotfix only with the default branch's code, and no test judged a hotfix with develop's rules; the new tests fail if a develop-only plan failure passes, if a conflict refuses or goes unnamed, or if an earlier hotfix that waits for its join refuses the next one. Lasting lesson, kept in this plan: a judged trial merge mixes develop's drift into a conflicted file, so a hotfix is judged on its own checkout.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
