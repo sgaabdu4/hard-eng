@@ -785,6 +785,8 @@ def build_update(root: Path, base: str, repair: bool) -> str:
         landed = built_commit(candidate, tip)
     if landed is None or not isinstance(revision, str):
         return outcome
+    from local_edits import refuse_untracked_overlap
+
     refuse_untracked_overlap(root, tip, landed, revision, repair)
     # Work committed or checked out on the branch during the build stays.
     if branch_worktree(root) or not set_update_branch(root, landed, expected):
@@ -793,45 +795,6 @@ def build_update(root: Path, base: str, repair: bool) -> str:
             f"rerun `python3 .hooks/hard-eng.py update` once that work is finished."
         )
     return ready_message(revision)
-
-
-def refuse_untracked_overlap(
-    root: Path, tip: str, landed: str, revision: str, repair: bool
-) -> None:
-    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them."""
-    from update import local_state
-
-    changed = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", tip, landed],
-        cwd=root,
-        text=True,
-    )
-    names = list(filter(None, changed.split("\0")))
-    if not names:
-        return
-    parents = {
-        str(parent)
-        for name in names
-        for parent in Path(name).parents
-        if parent != Path(".")
-        and ((root / parent).is_symlink() or (root / parent).is_file())
-    }
-    found = [
-        line[3:].strip('"')
-        for line in local_state(root, [*names, *sorted(parents)])
-        if line.startswith(("?? ", "!! "))
-    ]
-    if found:
-        from hook_chain import SETUP_COMMAND
-
-        error = ValueError(
-            "The update would replace local files that Git does not track: "
-            + ", ".join(found)
-            + f"; move or rename them, then rerun setup to retry: {SETUP_COMMAND}"
-        )
-        if not repair:
-            remember_failure(root, update_attempt(tip, revision), error)
-        raise error
 
 
 def current_commits(root: Path, tip: str) -> list[tuple[str, str, list[str]]] | None:

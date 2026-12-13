@@ -622,7 +622,7 @@ STACK_SKILLS = {
 def scaffold_changes(
     root: Path, previous: Path | None, unused: set[str], replace: bool = False
 ) -> dict[str, str]:
-    from local_edits import MERGED_SKILL, differs, merge_local_edits
+    from local_edits import resolve_scaffold_edit
     from update import retired_parent, scaffold_files, without_skills
 
     changes = {
@@ -631,17 +631,8 @@ def scaffold_changes(
     }
     for name, content in list(changes.items()):
         target = root / name
-        if retired_parent(root, name) or not target.exists():
-            continue
-        if not replace and target.read_text() != content:
-            old = previous / name if previous is not None else None
-            if old is None or not old.is_file():
-                raise differs(root, name)
-            if target.read_bytes() == old.read_bytes():
-                continue
-            if not name.startswith(MERGED_SKILL):
-                raise differs(root, name)
-            changes[name] = merge_local_edits(name, target, old, content)
+        if not replace and not retired_parent(root, name) and target.exists():
+            changes[name] = resolve_scaffold_edit(root, name, target, previous, content)
     return changes
 
 

@@ -105,6 +105,66 @@ def merge_local_edits(name: str, target: Path, old: Path, content: str) -> str:
     return merged.stdout
 
 
+def resolve_scaffold_edit(
+    root: Path,
+    name: str,
+    target: Path,
+    previous: Path | None,
+    content: str,
+) -> str:
+    """Keep upstream content when unchanged, merge local edits for MERGED_SKILL, else refuse."""
+    if target.read_text() == content:
+        return content
+    old = previous / name if previous is not None else None
+    if old is None or not old.is_file():
+        raise differs(root, name)
+    if target.read_bytes() == old.read_bytes():
+        return content
+    if not name.startswith(MERGED_SKILL):
+        raise differs(root, name)
+    return merge_local_edits(name, target, old, content)
+
+
+def refuse_untracked_overlap(
+    root: Path, tip: str, landed: str, revision: str, repair: bool
+) -> None:
+    """The candidate never held this checkout's ignored or untracked files, so a pull could replace them."""
+    from update import local_state
+
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", tip, landed],
+        cwd=root,
+        text=True,
+    )
+    names = list(filter(None, changed.split("\0")))
+    if not names:
+        return
+    parents = {
+        str(parent)
+        for name in names
+        for parent in Path(name).parents
+        if parent != Path(".")
+        and ((root / parent).is_symlink() or (root / parent).is_file())
+    }
+    found = [
+        line[3:].strip('"')
+        for line in local_state(root, [*names, *sorted(parents)])
+        if line.startswith(("?? ", "!! "))
+    ]
+    if found:
+        from hook_chain import SETUP_COMMAND
+        from update_runner import remember_failure, update_attempt
+
+        error = ValueError(
+            "The update would replace local files that Git does not track: "
+            + ", ".join(found)
+            + f"; move or rename them, then rerun setup to retry: {SETUP_COMMAND}"
+        )
+        if not repair:
+            remember_failure(root, update_attempt(tip, revision), error)
+        raise error
+
+
 SETUP_WRITABLE_NAMES = frozenset(
     {
         "hard-eng.gates.json",
