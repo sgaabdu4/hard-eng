@@ -608,6 +608,11 @@ def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
     idle(task, OLD)
     stay = worktree(main, "stay")
     (stay / "wip.txt").write_text("wip\n")
+    locked_off = worktree(main, "locked-off")
+    git(main, "worktree", "lock", str(locked_off))
+    import shutil
+
+    shutil.rmtree(locked_off)
     ns_root = tmp_path / "sock/namespaces"
     monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", str(tmp_path / "sock"))
     monkeypatch.setattr(browser_engine, "running_commands", list)
@@ -622,6 +627,11 @@ def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
         browser_engine.checkout_namespace(stay / ".hard-eng/browser"),
         age_old=True,
     )
+    locked_ns = _make_ns_dir(
+        ns_root,
+        browser_engine.checkout_namespace(locked_off / ".hard-eng/browser"),
+        age_old=True,
+    )
     task_ns = _make_ns_dir(
         ns_root, browser_engine.checkout_namespace(task / ".hard-eng/browser")
     )
@@ -631,10 +641,18 @@ def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
     docker.busy = [tmp_path / "elsewhere"]
     tidy(main, base, run=docker.run)
     out = capsys.readouterr().out
-    assert main_ns.is_dir() and stay_ns.is_dir()
+    assert main_ns.is_dir() and stay_ns.is_dir() and locked_ns.is_dir()
     assert not task_ns.exists() and not stale_ns.exists()
     assert f"Cleanup removed stale browser namespace {task_ns}" in out
     assert f"Cleanup removed stale browser namespace {stale_ns}" in out
+
+    ps_calls: list[int] = []
+    monkeypatch.setattr(
+        browser_engine, "running_commands", lambda: ps_calls.append(1) or []
+    )
+    _make_ns_dir(ns_root, "he-dead000003", age_old=True)
+    assert worktree_cleanup.tidy_worktrees(main, base) == 0
+    assert ps_calls == []
 
     task2 = worktree(main, "task2")
     base2 = land_by_rebase(main, "task2")
@@ -653,7 +671,7 @@ def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
     assert worktree_cleanup.tidy_worktrees(main, base2) == 1
     assert calls.count(main) == 1
     assert not task2_ns.exists()
-    assert main_ns.is_dir() and stay_ns.is_dir()
+    assert main_ns.is_dir() and stay_ns.is_dir() and locked_ns.is_dir()
 
 
 def test_ship_cleanup_immediately_removes_task_worktree_recent_namespace(
@@ -680,20 +698,23 @@ def test_ship_cleanup_immediately_removes_task_worktree_recent_namespace(
     task_ns = _make_ns_dir(
         ns_root, browser_engine.checkout_namespace(task / ".hard-eng/browser")
     )
-    shipment = Shipment(
-        root=task,
-        plan=task / "PLAN.md",
-        pr_url="https://github.com/fixture/project/pull/1",
-        repository="fixture/project",
-        remote="origin",
-        remote_url=str(remote),
-        branch="feature/ship",
-        head_sha=git(task, "rev-parse", "HEAD").strip(),
-        base="main",
-        merged_sha=git(root, "rev-parse", "HEAD").strip(),
-        delivery_target="Merge",
+    head = git(task, "rev-parse", "HEAD").strip()
+    ship_actions.cleanup(
+        root,
+        Shipment(
+            task,
+            task / "PLAN.md",
+            "https://github.com/org/repo/pull/9",
+            "org/repo",
+            "origin",
+            str(remote),
+            "feature/ship",
+            head,
+            "main",
+            head,
+            "Merge",
+        ),
     )
-    ship_actions.cleanup(root, shipment)
     assert not task.exists()
     assert not task_ns.exists()
     assert root_ns.is_dir()

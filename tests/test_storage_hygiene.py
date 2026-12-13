@@ -726,6 +726,7 @@ def test_prune_shared_caches_sweeps_stale_browser_namespaces_and_isolates_lsof(
     for folder in (stale_legacy, kept_existing, kept_live, kept_user):
         os.utime(folder / "run", (OLD, OLD))
         os.utime(folder, (OLD, OLD))
+    monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("AGENT_BROWSER_SOCKET_DIR", raising=False)
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     monkeypatch.setattr(browser_engine, "running_commands", list)
@@ -781,22 +782,14 @@ def test_tidy_run_sweeps_namespaces_once_without_extra_worktree_listings(
     real_sweep = browser_engine.remove_stale_namespaces
 
     def spy_sweep(
+        keep_checkouts: Iterable[Path],
         *,
-        roots: Iterable[Path] | None = None,
-        home: Path | None = None,
-        keep_checkouts: Iterable[Path] = (),
         dead_checkouts: Iterable[Path] = (),
         commands: list[str] | None = None,
     ) -> list[Path]:
         keep_list, dead_list = list(keep_checkouts), list(dead_checkouts)
         sweep_calls.append((keep_list, dead_list))
-        return real_sweep(
-            roots=roots,
-            home=home,
-            keep_checkouts=keep_list,
-            dead_checkouts=dead_list,
-            commands=commands,
-        )
+        return real_sweep(keep_list, dead_checkouts=dead_list, commands=commands)
 
     wt_calls: list[Path] = []
     real_worktrees = ship_actions.worktrees
@@ -810,6 +803,7 @@ def test_tidy_run_sweeps_namespaces_once_without_extra_worktree_listings(
 
     stale_updates.Tidy.open(primary, Counter()).run()
     assert len(sweep_calls) == 1
+    assert sweep_calls[0][0] == [primary]
     assert len(wt_calls) == 3
 
     sweep_calls.clear()
@@ -817,6 +811,12 @@ def test_tidy_run_sweeps_namespaces_once_without_extra_worktree_listings(
     stale_updates.Tidy.open(primary, Counter()).run()
     assert sweep_calls == []
     assert len(wt_calls) == 2
+
+    (primary / ".git" / stale_updates.WORKTREE_STAMP).unlink()
+    wt_calls.clear()
+    stale_updates.Tidy.open(primary, Counter()).run()
+    assert sweep_calls == []
+    assert len(wt_calls) == 3
 
     (shared / tidy_guards.CACHE_PRUNE_STAMP).unlink()
     wt_calls.clear()
