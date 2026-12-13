@@ -228,10 +228,12 @@ def _block_depth(head: str, depth: int) -> int:
     return depth
 
 
-def _shell_segments(command: str, base: Path) -> list[tuple[bool, Path, list[str]]]:
-    """`(proven, cwd, tokens)` for each non-`cd` segment; only unconditional top-level segments and a terminal `&&` chain with no `||` are proven by exit code 0."""
+def _shell_segments(
+    command: str, base: Path
+) -> list[tuple[bool, bool, Path, list[str]]]:
+    """`(proven, piped, cwd, tokens)` for each non-`cd` segment; only unconditional top-level segments and a terminal `&&` chain with no `||` are proven by exit code 0."""
     cwd = base.resolve()
-    segments: list[tuple[bool, Path, list[str]]] = []
+    segments: list[tuple[bool, bool, Path, list[str]]] = []
     statements = _shell_statements(command)
     last_index = len(statements) - 1
     depth = 0
@@ -249,7 +251,7 @@ def _shell_segments(command: str, base: Path) -> list[tuple[bool, Path, list[str
                 if proven and (moved := _resolve_target(cwd, segment[1])):
                     cwd = moved
             else:
-                segments.append((proven, cwd, segment))
+                segments.append((proven, op == "|", cwd, segment))
     return segments
 
 
@@ -280,10 +282,13 @@ def _command_reads_only_installed(command: str, base: Path, targets: set[Path]) 
     if not segments:
         return False
     saw_target = False
-    for proven, cwd, segment in segments:
+    for proven, piped, cwd, segment in segments:
         if not proven or Path(segment[0]).name not in READ_COMMANDS:
             return False
-        for arg in _read_file_args(segment):
+        file_args = _read_file_args(segment)
+        if not piped and not file_args:
+            return False
+        for arg in file_args:
             resolved = _resolve_target(cwd, arg)
             if resolved not in targets:
                 return False
@@ -321,7 +326,7 @@ def _action_base(action: Action, root: Path) -> Path:
 def _command_writes_spec(command: str, base: Path, spec: Path) -> bool:
     return any(
         proven and _segment_writes(segment, cwd, spec)
-        for proven, cwd, segment in _shell_segments(command, base)
+        for proven, _, cwd, segment in _shell_segments(command, base)
     )
 
 
