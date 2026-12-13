@@ -104,11 +104,6 @@ INSTALLED_TESTING_PATHS = (
     ".agents/skills/he/references/testing.md",
     ".claude/skills/he/references/testing.md",
 )
-INLINE_WRITE_DEST = re.compile(
-    r"""(?:Path\s*\(\s*["']([^"'\n]+)["']\s*\)\.write_(?:text|bytes)\s*\(|"""
-    r"""open\s*\(\s*["']([^"'\n]+)["']\s*,\s*(?:mode\s*=\s*)?["'][wax]|"""
-    r"""writeFile(?:Sync)?\s*\(\s*["']([^"'\n]+)["'])"""
-)
 SHELL_BREAKS = frozenset({"&&", "||", ";", "|", "\n"})
 BLOCK_OPEN = frozenset({"if", "case", "while", "until", "for"})
 BLOCK_CLOSE = frozenset({"fi", "esac", "done"})
@@ -116,14 +111,51 @@ READ_COMMANDS = frozenset(
     {"cat", "head", "tail", "sed", "awk", "nl", "less", "more", "grep", "rg"}
 )
 PATTERN_READERS = frozenset({"sed", "awk", "grep", "rg"})
+EXPR_FLAGS = frozenset({"-e", "-f", "--regexp", "--expression", "--file"})
 VALUE_FLAGS: dict[str, frozenset[str]] = {
-    "head": frozenset({"-n", "-c"}),
-    "tail": frozenset({"-n", "-c"}),
+    "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
+    "tail": frozenset({"-n", "-c", "--lines", "--bytes"}),
     "nl": frozenset({"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"}),
-    "sed": frozenset({"-e", "-f"}),
-    "awk": frozenset({"-f", "-F", "-v"}),
-    "grep": frozenset({"-e", "-f", "-m", "-A", "-B", "-C"}),
-    "rg": frozenset({"-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T"}),
+    "sed": frozenset({"-e", "-f", "--expression", "--file"}),
+    "awk": frozenset({"-f", "-F", "-v", "--file"}),
+    "grep": frozenset(
+        {
+            "-e",
+            "-f",
+            "-m",
+            "-A",
+            "-B",
+            "-C",
+            "--regexp",
+            "--file",
+            "--max-count",
+            "--after-context",
+            "--before-context",
+            "--context",
+        }
+    ),
+    "rg": frozenset(
+        {
+            "-e",
+            "-f",
+            "-m",
+            "-A",
+            "-B",
+            "-C",
+            "-g",
+            "-t",
+            "-T",
+            "--regexp",
+            "--file",
+            "--max-count",
+            "--after-context",
+            "--before-context",
+            "--context",
+            "--glob",
+            "--type",
+            "--type-not",
+        }
+    ),
 }
 
 
@@ -196,12 +228,10 @@ def _block_depth(head: str, depth: int) -> int:
     return depth
 
 
-def _shell_segments(
-    command: str, base: Path
-) -> list[tuple[bool, int, Path, list[str]]]:
-    """`(proven, statement_index, cwd, tokens)` for each non-`cd` segment; only unconditional top-level segments and a terminal `&&` chain with no `||` are proven by exit code 0."""
+def _shell_segments(command: str, base: Path) -> list[tuple[bool, Path, list[str]]]:
+    """`(proven, cwd, tokens)` for each non-`cd` segment; only unconditional top-level segments and a terminal `&&` chain with no `||` are proven by exit code 0."""
     cwd = base.resolve()
-    segments: list[tuple[bool, int, Path, list[str]]] = []
+    segments: list[tuple[bool, Path, list[str]]] = []
     statements = _shell_statements(command)
     last_index = len(statements) - 1
     depth = 0
@@ -219,7 +249,7 @@ def _shell_segments(
                 if proven and (moved := _resolve_target(cwd, segment[1])):
                     cwd = moved
             else:
-                segments.append((proven, stmt_idx, cwd, segment))
+                segments.append((proven, cwd, segment))
     return segments
 
 
@@ -237,7 +267,7 @@ def _read_file_args(segment: list[str]) -> list[str]:
             continue
         if tok.startswith("-"):
             skip_next = tok in value_flags
-            has_expr = has_expr or tok in {"-e", "-f"}
+            has_expr = has_expr or tok in EXPR_FLAGS
             continue
         args.append(tok)
     if head in PATTERN_READERS and not has_expr and args:
@@ -247,10 +277,10 @@ def _read_file_args(segment: list[str]) -> list[str]:
 
 def _command_reads_only_installed(command: str, base: Path, targets: set[Path]) -> bool:
     segments = _shell_segments(command, base)
-    if not segments or len({stmt_idx for _, stmt_idx, _, _ in segments}) != 1:
+    if not segments:
         return False
     saw_target = False
-    for proven, _, cwd, segment in segments:
+    for proven, cwd, segment in segments:
         if not proven or Path(segment[0]).name not in READ_COMMANDS:
             return False
         for arg in _read_file_args(segment):
@@ -281,11 +311,7 @@ def _segment_writes(segment: list[str], cwd: Path, spec: Path) -> bool:
         return any(_resolve_target(cwd, arg) == spec for arg in args)
     if head in {"cp", "mv"} and len(args) >= 2:
         return _resolve_target(cwd, args[-1]) == spec
-    joined = " ".join(segment)
-    return any(
-        _resolve_target(cwd, next(group for group in match.groups() if group)) == spec
-        for match in INLINE_WRITE_DEST.finditer(joined)
-    )
+    return False
 
 
 def _action_base(action: Action, root: Path) -> Path:
@@ -295,7 +321,7 @@ def _action_base(action: Action, root: Path) -> Path:
 def _command_writes_spec(command: str, base: Path, spec: Path) -> bool:
     return any(
         proven and _segment_writes(segment, cwd, spec)
-        for proven, _, cwd, segment in _shell_segments(command, base)
+        for proven, cwd, segment in _shell_segments(command, base)
     )
 
 

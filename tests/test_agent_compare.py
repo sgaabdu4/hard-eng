@@ -514,7 +514,13 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
                 rule_text[-2000:],
                 rule_text,
             ),
-            Action("command", "cat <<'EOF' > e2e/idle.spec.ts\n// ok\nEOF", True, "ok", "ok"),
+            Action(
+                "command",
+                "cat <<'EOF' > e2e/idle.spec.ts\n// ok\nEOF",
+                True,
+                "ok",
+                "ok",
+            ),
         ),
         (
             Action(
