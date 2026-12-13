@@ -373,23 +373,54 @@ def _remote_text(root: Path, owner: str, repo: str, ref: str, name: str) -> str 
         return None
 
 
+def _github_base(
+    root: Path, owner: str, repo: str, base_sha: str, head_sha: str
+) -> str:
+    from pr_text import _merge_base_ref
+
+    done = subprocess.run(
+        ["git", "merge-base", base_sha, head_sha],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode == 0 and (found := done.stdout.strip()):
+        return found
+    return _merge_base_ref(root, owner, repo, base_sha, head_sha) or base_sha
+
+
+def _before_reader(
+    read: Callable[[str, str], str | None],
+    base_sha: str | None,
+    resolve_base: Callable[[], str | None] | None,
+) -> Callable[[str], str | None] | None:
+    if not base_sha:
+        return None
+    resolved: list[str] = []
+
+    def _read_before(old_name: str) -> str | None:
+        if not resolved:
+            resolved.append((resolve_base() if resolve_base else None) or base_sha)
+        return read(resolved[0], old_name)
+
+    return _read_before
+
+
 def plan_in(
     root: Path,
     base_sha: str | None,
     head_sha: str,
     files: list[dict[str, JsonValue]],
     read_remote: Callable[[str, str], str | None] | None = None,
+    resolve_base: Callable[[], str | None] | None = None,
 ) -> str | None:
     """The one plan that the PR adds, else the first plan that it adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
     from plan_tests import plan_item_unchanged, plan_text_unchanged
     from plans import is_plan_path
 
     read = _plan_reader(root, read_remote)
-
-    def _read_before(old_name: str) -> str | None:
-        return read(base_sha, old_name) if base_sha else None
-
-    read_before = _read_before if base_sha else None
+    read_before = _before_reader(read, base_sha, resolve_base)
     listed = [
         (cast(str, item["filename"]), item)
         for item in files
@@ -398,8 +429,8 @@ def plan_in(
     ]
     edited = [name for name, item in listed if item.get("status") == "modified"]
     added = [name for name, item in listed if item.get("status") == "added"]
-    if base_sha and edited and added:
-        sources = [read(base_sha, name) for name in edited]
+    if read_before is not None and edited and added:
+        sources = [read_before(name) for name in edited]
 
         def _carried(name: str) -> bool:
             after = read(head_sha, name)
@@ -416,6 +447,8 @@ def plan_in(
     if len(added) == 1:
         return added[0]
     for name, item in listed:
+        if item.get("status") in {"added", "copied"}:
+            return name
         after = read(head_sha, name)
         if after is None or not plan_item_unchanged(item, after, read_before):
             return name
@@ -443,13 +476,20 @@ def delivered_files(
     if not (policy["ui_paths"] or unplanned):
         return []
     files = changed_files(root, *identity)
+    base_sha = pull.base_sha
+    resolve_base = (
+        (lambda: _github_base(root, identity[0], identity[1], base_sha, pull.head_sha))
+        if base_sha
+        else None
+    )
     if unplanned and (
         named := plan_in(
             root,
-            pull.base_sha,
+            base_sha,
             pull.head_sha,
             files,
             lambda ref, name: _remote_text(root, identity[0], identity[1], ref, name),
+            resolve_base,
         )
     ):
         raise ShippingError(
