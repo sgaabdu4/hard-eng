@@ -42,7 +42,7 @@ def without_freshness_for_update(
 ) -> list[Group]:
     """The Hard Eng update branch, judged from the default branch as CI does, skips freshness."""
     from plans import default_branch_point
-    from update import installed_update_paths
+    from update import installed_update_paths, is_sibling_workflow
 
     point = default_branch_point(root)
     judged = base
@@ -54,7 +54,10 @@ def without_freshness_for_update(
         return groups
     names = changed_files(root, judged)
     manifests = set(LANGUAGES) | {name for v in LOCKFILES.values() for name in v}
-    if names is None or any(Path(name).name in manifests for name in names - installed):
+    if names is None or any(
+        Path(name).name in manifests or is_sibling_workflow(name)
+        for name in names - installed
+    ):
         return groups
     print("Hard Eng update matches its verified release; skipping freshness.")
     return [

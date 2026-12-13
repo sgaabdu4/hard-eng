@@ -414,116 +414,386 @@ def required_caller_permissions(content: str) -> tuple[tuple[str, str], ...]:
             declared.update(
                 scope
                 for scope, level in mapping.items()
-                if isinstance(scope, str) and level in {"read", "write"}
+                if isinstance(scope, str) and level == "read"
             )
     return tuple(
         (scope, line) for scope, line in CALLER_PERMISSION_LINES if scope in declared
     )
 
 
-def _flow_entry_text(text: str, key: yaml.Node, value: yaml.Node, limit: int) -> str:
-    entry = (
-        f"{text[key.start_mark.index : key.end_mark.index]}: "
-        f"{text[value.start_mark.index : value.end_mark.index]}"
-    )
+def _standalone_comments(segment: str) -> list[str]:
+    return [
+        stripped
+        for line in segment.splitlines()
+        if (stripped := line.strip()).startswith("#")
+    ]
+
+
+def _find_anchor(segment: str) -> str:
+    for line in segment.splitlines():
+        for word in line.partition("#")[0].split():
+            if word.startswith("&"):
+                return word
+    return ""
+
+
+def _mapping_body_start(text: str, value: yaml.MappingNode) -> int:
+    if value.flow_style:
+        return text.index("{", value.start_mark.index)
+    return value.value[0][0].start_mark.index if value.value else value.start_mark.index
+
+
+def _mapping_lines(text: str, value: yaml.MappingNode) -> list[str]:
+    lines: list[str] = []
+    body_start = _mapping_body_start(text, value)
+    if not value.flow_style:
+        cursor = body_start
+        for index, (entry_key, entry_val) in enumerate(value.value):
+            if index > 0:
+                lines.extend(
+                    _standalone_comments(text[cursor : entry_key.start_mark.index])
+                )
+            nl = text.find("\n", entry_val.end_mark.index)
+            line_end = nl if nl >= 0 else len(text)
+            lines.append(text[entry_key.start_mark.index : line_end].rstrip())
+            cursor = line_end + 1 if nl >= 0 else len(text)
+        return lines
+    cursor = body_start + 1
+    close = value.end_mark.index - 1
+    for index, (entry_key, entry_val) in enumerate(value.value):
+        lines.extend(_standalone_comments(text[cursor : entry_key.start_mark.index]))
+        entry = (
+            f"{text[entry_key.start_mark.index : entry_key.end_mark.index]}: "
+            f"{text[entry_val.start_mark.index : entry_val.end_mark.index]}"
+        )
+        next_bound = (
+            value.value[index + 1][0].start_mark.index
+            if index + 1 < len(value.value)
+            else close
+        )
+        nl = text.find("\n", entry_val.end_mark.index)
+        line_end = min(next_bound, nl) if nl >= 0 else next_bound
+        inline = text[entry_val.end_mark.index : line_end]
+        if "#" in inline:
+            entry += " " + inline[inline.index("#") :].strip()
+        lines.append(entry)
+        cursor = line_end + 1 if (nl >= 0 and nl <= next_bound) else line_end
+    lines.extend(_standalone_comments(text[cursor:close]))
+    return lines
+
+
+def _render_flow_mapping(lines: list[str]) -> str:
+    rendered: list[str] = []
+    for line in lines:
+        if line.startswith("#"):
+            rendered.append(f"  {line}")
+        else:
+            before, sep, comment = line.partition(" #")
+            rendered.append(f"  {before},{sep}{comment}" if sep else f"  {line},")
+    return "{\n" + "\n".join(rendered) + "\n}"
+
+
+def _alias_span(text: str, colon: int, parent_flow: bool) -> tuple[int, str]:
+    nl = text.find("\n", colon)
+    line_end = nl if nl >= 0 else len(text)
+    if not parent_flow:
+        rest = text[colon + 1 : line_end]
+        comment = (" " + rest[rest.index("#") :].strip()) if "#" in rest else ""
+        return line_end, comment
+    cursor = colon + 1
+    while cursor < line_end and text[cursor] in " \t":
+        cursor += 1
+    while cursor < line_end and text[cursor] not in ",}] \t#":
+        cursor += 1
+    return cursor, ""
+
+
+def _mapping_occurrences(
+    root: yaml.Node,
+) -> dict[int, list[tuple[yaml.ScalarNode, yaml.MappingNode, yaml.MappingNode]]]:
+    import yaml
+
+    found: dict[
+        int, list[tuple[yaml.ScalarNode, yaml.MappingNode, yaml.MappingNode]]
+    ] = {}
+    visited: set[int] = set()
+
+    def walk(node: yaml.Node) -> None:
+        if id(node) in visited:
+            return
+        visited.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                walk(item)
+        elif isinstance(node, yaml.MappingNode):
+            for key, val in node.value:
+                if isinstance(key, yaml.ScalarNode) and isinstance(
+                    val, yaml.MappingNode
+                ):
+                    found.setdefault(id(val), []).append((key, val, node))
+                walk(val)
+
+    walk(root)
+    return found
+
+
+def _relocate_anchor_edit(
+    text: str,
+    alias_key: yaml.ScalarNode,
+    alias_parent: yaml.MappingNode,
+    value: yaml.MappingNode,
+    anchor: str,
+    step: int,
+) -> tuple[int, int, str]:
+    colon = text.index(":", alias_key.end_mark.index)
+    end, comment = _alias_span(text, colon, bool(alias_parent.flow_style))
+    prefix = f" {anchor}" if anchor else ""
+    if value.flow_style:
+        raw = text[_mapping_body_start(text, value) : value.end_mark.index]
+        return colon + 1, end, f"{prefix} {raw}{comment}"
+    existing = _mapping_lines(text, value)
+    if alias_parent.flow_style:
+        return colon + 1, end, f"{prefix} {_render_flow_mapping(existing)}"
+    indent = " " * (alias_key.start_mark.column + step)
+    body = "\n".join(f"{indent}{line}" for line in existing)
+    return colon + 1, end, f"{prefix}{comment}\n{body}"
+
+
+def _strip_anchor_edit(
+    text: str, colon: int, value: yaml.MappingNode, anchor: str
+) -> tuple[int, int, str] | None:
+    pos = text.find(anchor, colon + 1, _mapping_body_start(text, value))
+    if pos < 0:
+        return None
+    start = pos - 1 if pos > colon + 1 and text[pos - 1] == " " else pos
+    return start, pos + len(anchor), ""
+
+
+def _flow_permission_edit(
+    text: str,
+    key: yaml.ScalarNode,
+    value: yaml.MappingNode,
+    entries: list[str],
+    child_indent: str,
+    keep_anchor: str,
+) -> tuple[int, int, str]:
+    colon = text.index(":", key.end_mark.index)
     nl = text.find("\n", value.end_mark.index)
-    tail_end = min(limit, nl) if nl >= 0 else limit
-    tail = text[value.end_mark.index : tail_end]
-    if "#" in tail:
-        entry += " " + tail[tail.index("#") :].rstrip("\r")
-    return entry
+    end_no_eol = nl if nl >= 0 else len(text)
+    between = text[colon + 1 : _mapping_body_start(text, value)]
+    head_line, _, rest_between = between.partition("\n")
+    head_comment = head_line[head_line.index("#") :].strip() if "#" in head_line else ""
+    pre_comments = _standalone_comments(rest_between)
+    after = text[value.end_mark.index : end_no_eol]
+    after_comment = after[after.index("#") :].strip() if "#" in after else ""
+    same_line = value.start_mark.line == value.end_mark.line == key.start_mark.line
+    header_parts = [part for part in (keep_anchor, head_comment) if part]
+    if same_line and after_comment:
+        header_parts.append(after_comment)
+        after_comment = ""
+    header = (" " + " ".join(header_parts)) if header_parts else ""
+    body_lines = [*pre_comments, *entries, *([after_comment] if after_comment else [])]
+    body = "\n".join(f"{child_indent}{line}" for line in body_lines)
+    return colon + 1, end_no_eol, f"{header}\n{body}"
 
 
-def _flow_comment_suffix(
-    text: str, colon: int, value: yaml.MappingNode, end_no_eol: int
-) -> str:
-    head = text[colon + 1 : value.start_mark.index].split("\n", 1)[0].rstrip("\r")
-    tail = text[value.end_mark.index : end_no_eol].rstrip("\r")
-    parts = [part[part.index("#") :] for part in (head, tail) if "#" in part]
-    return (" " + " ".join(parts)) if parts else ""
-
-
-def _permission_edit(
+def _permission_edits(
     text: str,
     key: yaml.ScalarNode,
     value: yaml.MappingNode,
     missing: list[tuple[str, str]],
     child_indent: str,
     parent_flow: bool,
-    eol: str,
-) -> tuple[int, int, str]:
+    keep_anchor: str,
+) -> list[tuple[int, int, str]]:
+    colon = text.index(":", key.end_mark.index)
+    is_alias = value.start_mark.index < key.end_mark.index
+    if is_alias:
+        end, comment = _alias_span(text, colon, parent_flow)
+        entries = [*_mapping_lines(text, value), *(line for _, line in missing)]
+        if parent_flow:
+            return [(colon + 1, end, f" {_render_flow_mapping(entries)}")]
+        body = "\n".join(f"{child_indent}{line}" for line in entries)
+        return [(colon + 1, end, f"{comment}\n{body}")]
     if not value.flow_style and value.value:
+        edits: list[tuple[int, int, str]] = []
+        anchor = _find_anchor(text[colon + 1 : _mapping_body_start(text, value)])
+        if (
+            anchor
+            and not keep_anchor
+            and (dropped := _strip_anchor_edit(text, colon, value, anchor))
+        ):
+            edits.append(dropped)
         last_key, last_val = value.value[-1]
         indent = " " * last_key.start_mark.column
         nl = text.find("\n", last_val.end_mark.index)
-        added = "".join(f"{indent}{line}{eol}" for _, line in missing)
-        return (
-            (nl + 1, nl + 1, added) if nl >= 0 else (len(text), len(text), eol + added)
+        added = "".join(f"{indent}{line}\n" for _, line in missing)
+        edits.append(
+            (nl + 1, nl + 1, added) if nl >= 0 else (len(text), len(text), "\n" + added)
         )
+        return edits
+    entries = [*_mapping_lines(text, value), *(line for _, line in missing)]
     if parent_flow:
-        bare = ", ".join(f"{scope}: read" for scope, _ in missing)
-        if not value.value:
-            return value.start_mark.index, value.end_mark.index, f"{{ {bare} }}"
-        at = value.value[-1][1].end_mark.index
-        return at, at, f", {bare}"
-    colon = text.index(":", key.end_mark.index)
-    nl = text.find("\n", value.end_mark.index)
-    end_no_eol = (
-        nl - 1 if nl > 0 and text[nl - 1] == "\r" else nl if nl >= 0 else len(text)
-    )
-    entries = [
-        _flow_entry_text(
-            text,
-            entry_key,
-            entry_val,
-            value.value[index + 1][0].start_mark.index
-            if index + 1 < len(value.value)
-            else value.end_mark.index,
+        rendered = _render_flow_mapping(entries)
+        replace_start = (
+            _mapping_body_start(text, value) if keep_anchor else value.start_mark.index
         )
-        for index, (entry_key, entry_val) in enumerate(value.value)
-    ]
-    entries.extend(line for _, line in missing)
-    comment = _flow_comment_suffix(text, colon, value, end_no_eol)
-    block = comment + eol + eol.join(f"{child_indent}{line}" for line in entries)
-    return colon + 1, end_no_eol, block
+        return [(replace_start, value.end_mark.index, rendered)]
+    return [_flow_permission_edit(text, key, value, entries, child_indent, keep_anchor)]
 
 
-def _job_permission_target(
+def _insert_job_permissions_edit(
+    text: str,
     job_key: yaml.Node,
     job_node: yaml.MappingNode,
-    top_perms: tuple[yaml.ScalarNode, yaml.Node] | None,
-    top_step: int,
-    root_flow: bool,
-) -> tuple[yaml.ScalarNode, yaml.MappingNode, str, bool] | None:
+    uses_val: yaml.Node,
+    top_val: yaml.MappingNode,
+    missing: list[tuple[str, str]],
+) -> tuple[int, int, str]:
+    entries = [*_mapping_lines(text, top_val), *(line for _, line in missing)]
+    if job_node.flow_style:
+        at = job_node.value[-1][1].end_mark.index
+        return at, at, f", permissions: {_render_flow_mapping(entries)}"
+    prop_col = job_node.value[0][0].start_mark.column
+    step = max(prop_col - job_key.start_mark.column, 2)
+    prop_indent = " " * prop_col
+    child_indent = " " * (prop_col + step)
+    block = f"{prop_indent}permissions:\n" + "".join(
+        f"{child_indent}{line}\n" for line in entries
+    )
+    nl = text.find("\n", uses_val.end_mark.index)
+    return (nl + 1, nl + 1, block) if nl >= 0 else (len(text), len(text), "\n" + block)
+
+
+def _missing_scopes(
+    value: yaml.MappingNode, required: tuple[tuple[str, str], ...]
+) -> list[tuple[str, str]]:
     import yaml
 
-    pairs = _mapping_pairs(job_node)
+    existing = {
+        entry_key.value
+        for entry_key, _ in value.value
+        if isinstance(entry_key, yaml.ScalarNode)
+    }
+    return [(scope, line) for scope, line in required if scope not in existing]
+
+
+def _is_hard_eng_caller(pairs: dict[str, tuple[yaml.ScalarNode, yaml.Node]]) -> bool:
+    import yaml
+
     uses = pairs.get("uses")
-    if (
-        uses is None
-        or not isinstance(uses[1], yaml.ScalarNode)
-        or uses[1].value != CALLER_WORKFLOW
-    ):
-        return None
-    if (job_perms := pairs.get("permissions")) is not None:
-        key, val = job_perms
-        step = max(key.start_mark.column - job_key.start_mark.column, 2)
-        indent = " " * (key.start_mark.column + step)
-        parent_flow = bool(job_node.flow_style)
-    elif top_perms is not None:
-        key, val = top_perms
-        indent = " " * (key.start_mark.column + max(top_step, 2))
-        parent_flow = root_flow
-    else:
-        return None
-    if isinstance(val, yaml.MappingNode) and val.start_mark.index >= key.end_mark.index:
-        return key, val, indent, parent_flow
-    return None
+    return (
+        uses is not None
+        and isinstance(uses[1], yaml.ScalarNode)
+        and uses[1].value == CALLER_WORKFLOW
+    )
 
 
-def _caller_targets(
+def _anchor_policy(
+    text: str,
+    key: yaml.ScalarNode,
+    val: yaml.MappingNode,
+    occurrences: dict[
+        int, list[tuple[yaml.ScalarNode, yaml.MappingNode, yaml.MappingNode]]
+    ],
+    caller_job_ids: set[int],
+    top_step: int,
+    updated_anchors: set[int],
+) -> tuple[str, list[tuple[int, int, str]]]:
+    if val.start_mark.index < key.end_mark.index:
+        return "", []
+    colon = text.index(":", key.end_mark.index)
+    anchor = _find_anchor(text[colon + 1 : _mapping_body_start(text, val)])
+    if not anchor:
+        return "", []
+    non_caller_aliases = [
+        (ok, op)
+        for ok, _, op in occurrences.get(id(val), [])
+        if ok.start_mark.index != key.start_mark.index and id(op) not in caller_job_ids
+    ]
+    if non_caller_aliases:
+        first_k, first_p = non_caller_aliases[0]
+        moved = anchor if len(non_caller_aliases) > 1 else ""
+        return "", [_relocate_anchor_edit(text, first_k, first_p, val, moved, top_step)]
+    updated_anchors.add(id(val))
+    return anchor, []
+
+
+def _job_caller_edits(
+    text: str,
+    jk: yaml.Node,
+    jn: yaml.MappingNode,
+    job_perms: tuple[yaml.ScalarNode, yaml.Node],
+    required: tuple[tuple[str, str], ...],
+    occurrences: dict[
+        int, list[tuple[yaml.ScalarNode, yaml.MappingNode, yaml.MappingNode]]
+    ],
+    caller_job_ids: set[int],
+    top_step: int,
+    updated_anchors: set[int],
+) -> list[tuple[int, int, str]]:
+    import yaml
+
+    key, val = job_perms
+    if not isinstance(val, yaml.MappingNode):
+        return []
+    if not (missing := _missing_scopes(val, required)):
+        return []
+    if id(val) in updated_anchors and val.start_mark.index < key.end_mark.index:
+        return []
+    step = 2 if jn.flow_style else max(key.start_mark.column - jk.start_mark.column, 2)
+    indent = " " * (key.start_mark.column + step)
+    keep_anchor, edits = _anchor_policy(
+        text, key, val, occurrences, caller_job_ids, top_step, updated_anchors
+    )
+    edits.extend(
+        _permission_edits(
+            text, key, val, missing, indent, bool(jn.flow_style), keep_anchor
+        )
+    )
+    return edits
+
+
+def _top_caller_edits(
+    text: str,
     root: yaml.MappingNode,
-) -> list[tuple[yaml.ScalarNode, yaml.MappingNode, str, bool]]:
+    jk: yaml.Node,
+    jn: yaml.MappingNode,
+    uses_val: yaml.Node,
+    top_perms: tuple[yaml.ScalarNode, yaml.MappingNode],
+    required: tuple[tuple[str, str], ...],
+    shared_top: bool,
+    top_step: int,
+    seen_keys: set[int],
+    updated_anchors: set[int],
+) -> list[tuple[int, int, str]]:
+    key, val = top_perms
+    if not (missing := _missing_scopes(val, required)):
+        return []
+    if shared_top:
+        return [_insert_job_permissions_edit(text, jk, jn, uses_val, val, missing)]
+    if key.start_mark.index in seen_keys:
+        return []
+    seen_keys.add(key.start_mark.index)
+    colon = text.index(":", key.end_mark.index)
+    anchor = (
+        _find_anchor(text[colon + 1 : _mapping_body_start(text, val)])
+        if val.start_mark.index >= key.end_mark.index
+        else ""
+    )
+    indent = " " * (key.start_mark.column + top_step)
+    if anchor:
+        updated_anchors.add(id(val))
+    return _permission_edits(
+        text, key, val, missing, indent, bool(root.flow_style), anchor
+    )
+
+
+def _caller_edits(
+    text: str,
+    root: yaml.MappingNode,
+    required: tuple[tuple[str, str], ...],
+) -> list[tuple[int, int, str]]:
     import yaml
 
     top = _mapping_pairs(root)
@@ -537,18 +807,66 @@ def _caller_targets(
         else max(jobs.value[0][0].start_mark.column, 2)
     )
     top_perms = top.get("permissions")
-    seen: set[int] = set()
-    targets: list[tuple[yaml.ScalarNode, yaml.MappingNode, str, bool]] = []
-    for job_key, job_node in jobs.value:
-        if not isinstance(job_node, yaml.MappingNode):
-            continue
-        target = _job_permission_target(
-            job_key, job_node, top_perms, top_step, bool(root.flow_style)
+    top_map = (
+        (top_perms[0], top_perms[1])
+        if top_perms is not None and isinstance(top_perms[1], yaml.MappingNode)
+        else None
+    )
+    occurrences = _mapping_occurrences(root)
+    job_rows = [
+        (jk, jn, _mapping_pairs(jn))
+        for jk, jn in jobs.value
+        if isinstance(jn, yaml.MappingNode)
+    ]
+    caller_job_ids = {id(jn) for _, jn, jp in job_rows if _is_hard_eng_caller(jp)}
+    shared_top = any(
+        id(jn) not in caller_job_ids and "permissions" not in jp
+        for _, jn, jp in job_rows
+    ) or (
+        top_map is not None
+        and any(
+            ok.start_mark.index != top_map[0].start_mark.index
+            and id(op) not in caller_job_ids
+            for ok, _, op in occurrences.get(id(top_map[1]), [])
         )
-        if target is not None and target[0].start_mark.index not in seen:
-            seen.add(target[0].start_mark.index)
-            targets.append(target)
-    return targets
+    )
+    edits: list[tuple[int, int, str]] = []
+    seen_keys: set[int] = set()
+    updated_anchors: set[int] = set()
+    for jk, jn, jp in job_rows:
+        if id(jn) not in caller_job_ids:
+            continue
+        if (job_perms := jp.get("permissions")) is not None:
+            edits.extend(
+                _job_caller_edits(
+                    text,
+                    jk,
+                    jn,
+                    job_perms,
+                    required,
+                    occurrences,
+                    caller_job_ids,
+                    top_step,
+                    updated_anchors,
+                )
+            )
+        elif top_map is not None:
+            edits.extend(
+                _top_caller_edits(
+                    text,
+                    root,
+                    jk,
+                    jn,
+                    jp["uses"][1],
+                    top_map,
+                    required,
+                    shared_top,
+                    top_step,
+                    seen_keys,
+                    updated_anchors,
+                )
+            )
+    return edits
 
 
 def migrate_caller_permissions(
@@ -565,19 +883,7 @@ def migrate_caller_permissions(
         return content
     if not isinstance(root, yaml.MappingNode):
         return content
-    eol = "\r\n" if "\r\n" in content else "\n"
-    edits: list[tuple[int, int, str]] = []
-    for key, value, indent, parent_flow in _caller_targets(root):
-        existing = {
-            entry_key.value
-            for entry_key, _ in value.value
-            if isinstance(entry_key, yaml.ScalarNode)
-        }
-        missing = [(scope, line) for scope, line in required if scope not in existing]
-        if missing:
-            edits.append(
-                _permission_edit(content, key, value, missing, indent, parent_flow, eol)
-            )
+    edits = _caller_edits(content, root, required)
     for start, end, replacement in sorted(edits, reverse=True):
         content = content[:start] + replacement + content[end:]
     return content
