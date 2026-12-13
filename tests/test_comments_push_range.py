@@ -104,14 +104,19 @@ def test_pre_push_accepts_a_test_the_branch_added_then_deleted(
     assert second.returncode == 0, second.stderr[-2000:]
 
 
-def test_a_package_moved_in_an_earlier_push_keeps_its_test_balance(
-    tmp_path: Path,
-) -> None:
+def moved_package_delete_repo(tmp_path: Path) -> tuple[Path, str]:
     root = branch_root(tmp_path, {**KEEP_CODE, **PACKAGES["pubspec.yaml"]})
     (root / "app/lib").mkdir(parents=True)
     git(root, "mv", "pkg/lib/value.dart", "app/lib/value.dart")
     pushed = commit(root, "move the code")
     git(root, "rm", "-rq", "pkg")
     git(root, "commit", "-qm", "delete the rest of the package")
+    return root, pushed
+
+
+def test_a_package_moved_in_an_earlier_push_keeps_its_test_balance(
+    tmp_path: Path,
+) -> None:
+    root, pushed = moved_package_delete_repo(tmp_path)
     with pytest.raises(ValueError, match=OFF):
         validate_suppressions(root, pushed)

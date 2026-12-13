@@ -563,15 +563,22 @@ def test_the_lost_assertion_message_says_what_the_record_covers(
     assert "get an equal check" in message
 
 
+def combined_suppression_loss_repo(
+    tmp_path: Path, name: str = "tests/test_a.py"
+) -> Path:
+    text = "def test_a():\n    assert f()\n    assert g()\n"
+    root = switch_root(tmp_path, name, text)
+    (root / name).write_text(text.replace("assert g()", "g()  # no" + "qa"))
+    return root
+
+
 @pytest.mark.parametrize(
     "name", ["tests/test_my file.py", "tests/test_tab\tfile.py", 'tests/test_"q" é.py']
 )
 def test_tracked_paths_git_quotes_still_fail_suppressions_and_lost_assertions(
     tmp_path: Path, name: str
 ) -> None:
-    text = "def test_a():\n    assert f()\n    assert g()\n"
-    root = switch_root(tmp_path, name, text)
-    (root / name).write_text(text.replace("assert g()", "g()  # no" + "qa"))
+    root = combined_suppression_loss_repo(tmp_path, name)
     with pytest.raises(ValueError, match=OFF) as error:
         validate_suppressions(root, "HEAD")
     assert f"{name}:3 adds '# no" + "qa'" in str(error.value)
