@@ -92,7 +92,10 @@ def test_yaml_worker_fallback_and_pr_text_repo_root(
     )
     assert seen_roots == [fake_root]
 
-    monkeypatch.setattr(dart_pubspec, "_safe_import_yaml", lambda _root: None)
+    def no_yaml(_root: Path) -> None:
+        return None
+
+    monkeypatch.setattr(dart_pubspec, "_safe_import_yaml", no_yaml)
     folded_root = tmp_path / "folded_yaml"
     (folded_root / "lib/features/settings").mkdir(parents=True)
     (folded_root / "pubspec.yaml").write_text(
