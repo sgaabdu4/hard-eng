@@ -909,12 +909,7 @@ def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
 
 def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
     from ship_record import base_matches, merge_method
-    from ship_scope import (
-        hotfix_point,
-        plan_scope,
-        target_problem,
-        verify_stage_files_and_checks,
-    )
+    from ship_scope import resolve_scope, verify_stage_files_and_checks
 
     if stage not in {"ready", "delivered"}:
         raise ShippingError("shipping stage must be ready or delivered")
@@ -927,13 +922,13 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
     if repository != f"{owner}/{name}".lower():
         raise ShippingError("PR URL repository does not match origin")
     _clean(resolved_root)
-    pull = _pull(resolved_root, owner, name, number)
-    hotfix = hotfix_point(resolved_root, pull, policy["base"])
-    resolved_plan, target = plan_scope(
-        resolved_root, plan, policy, pull, hotfix, stage == "ready"
+    resolved_plan, target, pull = resolve_scope(
+        resolved_root,
+        plan,
+        policy,
+        lambda: _pull(resolved_root, owner, name, number),
+        stage == "ready",
     )
-    if problem := target_problem(target, policy["delivery"]):
-        raise ShippingError(problem)
     reject_attribution(resolved_root, "pr", pull.body, "PR body", ShippingError)
     if not base_matches(resolved_root, pull, policy["base"]):
         raise ShippingError("PR base branch does not match shipping policy")
