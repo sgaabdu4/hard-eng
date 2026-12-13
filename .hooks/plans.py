@@ -812,12 +812,9 @@ def validate_plans(
             effective_stage = min(effective_stage, status, key=STAGES.index)
         final_stage = stage if explicit_stage or not applicable else effective_stage
     if (changed or explicit_stage) and NIGHTLY_UNCONFIGURED[0] is not root:
-        from project_files import nightly_config_for
+        from project_files import check_nightly_plan
 
-        if nightly_config_for(root) is not None:
-            from nightly_e2e import check_nightly_repair
-
-            check_nightly_repair(root, applicable, base or "HEAD", final_stage)
+        check_nightly_plan(root, applicable, base or "HEAD", final_stage)
     return final_stage
 
 
