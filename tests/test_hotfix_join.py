@@ -119,7 +119,9 @@ def test_a_hotfix_module_named_like_the_standard_library_cannot_pass_the_judge(
     commit(fixture.root, "a module named like the standard library")
     hotfix(fixture.root, regression=False)
     pull = _route_pull(fixture, "hotfix/repair", "main", 4)
-    with pytest.raises(shipping.ShippingError, match="develop's plan rules: .*Regression"):
+    with pytest.raises(
+        shipping.ShippingError, match="develop's plan rules: .*Regression"
+    ):
         _ship(monkeypatch, fixture, pull, plan=fixture.plan)
 
 
