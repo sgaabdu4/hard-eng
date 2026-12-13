@@ -229,9 +229,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     assert len(agent.subagent_actions) == 1
     assert (codex_ev / "subagent-1.jsonl").is_file()
     assert (
-        case.judge(
-            Run(root, base, "", [], [], subagent_actions=agent.subagent_actions)
-        )
+        case.judge(Run(root, base, "", [], [], subagent_actions=agent.subagent_actions))
         == []
     )
 
@@ -405,7 +403,9 @@ def test_judge_runs_on_the_other_client_not_the_same_one(
     )
 
     grader_calls.clear()
-    run_opts_claude = Namespace(**{**vars(run_opts), "client": "claude", "model": "claude-m"})
+    run_opts_claude = Namespace(
+        **{**vars(run_opts), "client": "claude", "model": "claude-m"}
+    )
     outcome_claude = agent_checks.execute(
         case, agent_checks.CLIENTS["claude"], run_opts_claude, tmp_path / "ev-claude"
     )

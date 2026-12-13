@@ -8,6 +8,14 @@ from challenge import common_dir, delayed_reviewers
 from models import role_config, trusted_base_ref
 
 
+def other_client(name: str) -> str:
+    """The cross-client partner used for judging or quota fallback."""
+    partner = {"codex": "claude", "claude": "codex"}.get(name)
+    if partner is None:
+        raise ValueError(f"Unknown client: {name}")
+    return partner
+
+
 def quota_blocker(root: Path, client: str) -> str | None:
     """Why the client cannot run now: the live usage-limit record that `challenge` keeps for the same program and the profile it records."""
     trusted = trusted_base_ref(root)
@@ -38,6 +46,7 @@ def run_key(
             "requested_effort": options.effort,
             "isolation": client[1],
             "judge": options.judge,
+            "judge_client": other_client(options.client) if options.judge else None,
         },
     }
 

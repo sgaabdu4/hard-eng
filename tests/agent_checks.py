@@ -2,30 +2,20 @@
 
 Usage: uv run python tests/agent_checks.py [--client codex|claude] [--model M]
     [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare] [--judge]
-    [--feature-map]
+    [--feature-map] [--compare REV --prune P] [--fallback-model M]
 
 Each case installs this source (or --source REV) into a disposable Git fixture,
 runs one non-interactive agent session kept apart from the user's own agent
-setup, and judges two things separately: the final state (files, Git state and
-post-run commands, which cannot prove what the agent did) and the workflow the
-client's recorded events show (commands, their results and edits). A review
-diagnosis must name the defect and a wrong result the fixture confirms; the rest
-needs judgement, which only --judge supplies: the same client, without tools or
-the fixture, grades against a rubric kept here, after grading two calibration
-reports. Without it such a case is BLOCKED, never PASS. Each run lists the rule
-files that its tool results returned; a case that grades by a rule file fails,
-before any grading, when the run never read it. A case that ran with the same
-settings on the same clean tree is not run again, unless --repeat is above 1.
+setup, and judges final state and recorded events separately. Rubric cases need
+--judge, which runs on the other client without tools after two calibration
+reports; without it they are BLOCKED. Each run lists the rule files its tool
+results returned; a rule-text case fails before grading when unread. Same-tree
+clean runs (including --fallback-model or partner-client quota fallbacks) are
+reused unless --repeat > 1. --compare REV requires --repeat >= 2 and --prune P
+and stops an arm once it cannot reach P.
 
-To compare a skill change, run the same --client, --model, --effort and --case
-with --repeat N twice, once with --source set to the old revision, and compare
-the two results.json files. The judge sees one report at a time with no revision.
-To see what Hard Eng adds, compare a normal run with a --bare run: the agent then
-gets no Hard Eng instructions, skills or hooks, while the judges still use its
-checks.
-
-Results and evidence go to coverage/agent-checks/<client>-<model>-<random>/,
-which Git ignores and setup never installs. pytest and CI do not run agents.
+Results go to coverage/agent-checks/<client>-<model>-<random>/ (git-ignored,
+never installed). pytest and CI do not run agents.
 """
 
 import argparse
@@ -112,7 +102,13 @@ from agent_fixtures import (
     real_run_failures,
     sources_judge,
 )
-from agent_results import quota_blocker, report, run_key, same_runs
+from agent_compare import (
+    cross_client_grader,
+    parse_options,
+    reused_runs,
+    run_compare,
+)
+from agent_results import quota_blocker, report, run_key
 from agent_rule_cases import RULE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
@@ -132,6 +128,7 @@ class Run(NamedTuple):
     events: Path | None = None
     source: Path = SOURCE
     calibrated: Calibrated | None = None
+    subagent_actions: tuple[Action, ...] = ()
 
 
 class Outcome(NamedTuple):
@@ -840,10 +837,11 @@ def judge_grade(
     return verdict if isinstance(verdict, dict) else None
 
 
-def calibration(options: argparse.Namespace, used: str) -> Calibrated:
+def calibration(client_name: str, used: str, effort: str) -> Calibrated:
     common = SOURCE / git(SOURCE, "rev-parse", "--git-common-dir")
-    who = (options.client, used, options.effort)
-    return Calibrated(common / "hard-eng/judge-calibration", who)
+    return Calibrated(
+        common / "hard-eng/judge-calibration", (client_name, used, effort)
+    )
 
 
 def execute(
@@ -863,6 +861,9 @@ def execute(
         agent.settings["usage"] = event_usage(evidence / "events.jsonl")
         agent.settings["access"] = case.access
         agent.settings["read"] = rule_files_read(agent.actions, root)
+        agent.settings["subagent_read"] = rule_files_read(
+            list(agent.subagent_actions), root
+        )
         (evidence / "actions.json").write_text(
             json.dumps(
                 [
@@ -884,8 +885,15 @@ def execute(
         if isinstance(used, str) and options.model not in used:
             reason = f"ran model {used}, not the requested {options.model}"
             return Outcome("blocked", [reason], agent.settings)
-        grade = (
-            partial(judge_grade, client, options, evidence) if options.judge else None
+        grade, calibrated = cross_client_grader(
+            options,
+            CLIENTS,
+            SOURCE,
+            quota_blocker,
+            evidence,
+            judge_grade,
+            calibration,
+            Ungraded,
         )
         result = Run(
             root,
@@ -896,9 +904,8 @@ def execute(
             grade,
             evidence / "events.jsonl",
             options.installed,
-            calibration(options, used if isinstance(used, str) else options.model)
-            if options.judge
-            else None,
+            calibrated,
+            agent.subagent_actions,
         )
         try:
             failures = case.judge(result)
@@ -911,58 +918,54 @@ def execute(
     return Outcome(status, failures, agent.settings)
 
 
+def _blocked_outcome(reason: str) -> Outcome:
+    return Outcome("blocked", [reason])
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--client", choices=sorted(CLIENTS), default="codex")
-    parser.add_argument("--model", help="default: the client's model in CLIENTS")
-    parser.add_argument("--effort", default="high")
-    parser.add_argument("--timeout", type=int, default=1800)
-    parser.add_argument(
-        "--case", action="append", choices=[case.name for case in CASES]
+    options = parse_options(
+        __doc__.splitlines()[0], sorted(CLIENTS), [case.name for case in CASES]
     )
-    parser.add_argument("--repeat", type=int, default=1, help="runs per case")
-    parser.add_argument(
-        "--source", help="install this revision instead of the checkout"
-    )
-    parser.add_argument(
-        "--bare",
-        action="store_true",
-        help="remove Hard Eng's instructions, skills and hooks; keep its checks",
-    )
-    parser.add_argument(
-        "--judge", action="store_true", help="grade diagnoses with the same client"
-    )
-    parser.add_argument(
-        "--feature-map",
-        action="store_true",
-        help="commit the case's feature map file, for cases that have one",
-    )
-    options = parser.parse_args()
-    if options.repeat < 1:
-        parser.error("--repeat must be at least 1")
     client = CLIENTS[options.client]
     options.model = options.model or client.model
     cases = [case for case in CASES if not options.case or case.name in options.case]
-    runs = [(case, n) for n in range(1, options.repeat + 1) for case in cases]
     results_root = SOURCE / "coverage/agent-checks"
     results_root.mkdir(parents=True, exist_ok=True)
     output = Path(
         tempfile.mkdtemp(prefix=f"{options.client}-{options.model}-", dir=results_root)
     )
+    ready = client.preflight()
+    quota = quota_blocker(SOURCE, options.client)
+    blocker = ready.blocker or quota
+    if options.compare:
+        tested = git(SOURCE, "rev-parse", "HEAD")
+        dirty = bool(git(SOURCE, "status", "--porcelain"))
+        key = run_key(options, tested, dirty, (ready.version, client.isolation))
+        return run_compare(
+            output,
+            key,
+            cases,
+            client,
+            options,
+            blocker,
+            installed_source,
+            execute,
+            _blocked_outcome,
+        )
+    runs = [(case, n) for n in range(1, options.repeat + 1) for case in cases]
     folders = [
         output / case.name / (f"run-{n}" if options.repeat > 1 else "")
         for case, n in runs
     ]
-    ready = client.preflight()
     with ExitStack() as stack:
         options.installed = installed_source(stack, options.source)
         tested = git(options.installed, "rev-parse", "HEAD")
         dirty = bool(git(options.installed, "status", "--porcelain"))
         key = run_key(options, tested, dirty, (ready.version, client.isolation))
-        names = [case.name for case in cases]
-        same = same_runs(results_root, key, names) if options.repeat == 1 else {}
+        same = reused_runs(
+            results_root, key, [case.name for case in cases], options, quota
+        )
         todo = [index for index, (case, _) in enumerate(runs) if case.name not in same]
-        blocker = ready.blocker or quota_blocker(SOURCE, options.client)
         if blocker is None:
             with ThreadPoolExecutor(max(1, min(len(cases), len(todo)))) as pool:
                 fresh = list(
