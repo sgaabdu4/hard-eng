@@ -44,13 +44,20 @@ def fix_plan(regression: bool) -> str:
     return text.replace(ROW, f"{ROW}\n{row}" if regression else ROW)
 
 
-def hotfix(root: Path, regression: bool) -> None:
+def hotfix(root: Path, regression: bool, fixed: str = "x = 1\n") -> None:
     write(root, PLAN, fix_plan(regression))
     commit(root, "plan")
     write(root, TEST, f"{FIRST}\n\ndef test_x():\n    assert True\n")
     commit(root, "failing test")
-    write(root, FIXED, "x = 1\n")
+    write(root, FIXED, fixed)
     commit(root, "fix")
+
+
+def land_on_main(fixture: Fixture, name: str, text: str) -> None:
+    """An earlier hotfix lands on main and waits for its join into develop."""
+    write(fixture.root, name, text)
+    git(fixture.root, "branch", "-f", "main", commit(fixture.root, "earlier hotfix"))
+    git(fixture.root, "update-ref", "refs/remotes/origin/main", "main")
 
 
 def test_a_hotfix_that_fails_the_base_branch_plan_rules_is_refused(
@@ -87,12 +94,49 @@ def test_an_earlier_hotfix_that_waits_for_its_join_does_not_refuse_this_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture = hotfix_route(tmp_path)
-    write(fixture.root, "features/earlier/PLAN.md", ready_plan(fix_plan(True)))
-    git(fixture.root, "branch", "-f", "main", commit(fixture.root, "earlier hotfix"))
-    git(fixture.root, "update-ref", "refs/remotes/origin/main", "main")
+    land_on_main(fixture, "features/earlier/PLAN.md", ready_plan(fix_plan(True)))
     hotfix(fixture.root, regression=True)
     pull = _route_pull(fixture, "hotfix/repair", "main", 3)
     assert _ship(monkeypatch, fixture, pull, plan=fixture.plan).method == "merge"
+
+
+def test_a_hotfix_that_agrees_with_develop_on_an_earlier_conflict_names_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = hotfix_route(tmp_path, {FIXED: "x = 2\n"})
+    land_on_main(fixture, FIXED, "x = 3\n")
+    hotfix(fixture.root, regression=True, fixed="x = 2\n")
+    pull = _route_pull(fixture, "hotfix/repair", "main", 3)
+    assert _ship(monkeypatch, fixture, pull, plan=fixture.plan).method == "merge"
+    assert "conflicts with" not in capsys.readouterr().out
+
+
+def test_a_hotfix_module_named_like_the_standard_library_cannot_pass_the_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = hotfix_route(tmp_path)
+    write(fixture.root, "json.py", "raise SystemExit(0)\n")
+    commit(fixture.root, "a module named like the standard library")
+    hotfix(fixture.root, regression=False)
+    pull = _route_pull(fixture, "hotfix/repair", "main", 4)
+    with pytest.raises(shipping.ShippingError, match="develop's plan rules: .*Regression"):
+        _ship(monkeypatch, fixture, pull, plan=fixture.plan)
+
+
+def test_develop_s_own_plan_check_decides_not_the_running_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rule = "def judged_stage(root, base, stage, quick):\n    raise ValueError('develop only')\n"
+    stand_in = {
+        ".hooks/branch_cache.py": "passed = remember = None\n",
+        ".hooks/plans.py": "",
+        ".hooks/change_size.py": rule,
+    }
+    fixture = hotfix_route(tmp_path, stand_in, hooks=False)
+    hotfix(fixture.root, regression=True)
+    pull = _route_pull(fixture, "hotfix/repair", "main", 3)
+    with pytest.raises(shipping.ShippingError, match="plan rules: develop only"):
+        _ship(monkeypatch, fixture, pull, plan=fixture.plan)
 
 
 def test_a_base_branch_with_no_plan_check_refuses_the_hotfix(

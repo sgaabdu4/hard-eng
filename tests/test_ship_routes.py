@@ -54,6 +54,7 @@ def develop_with_hooks(
     if hooks:
         (root / ".hooks").symlink_to(SOURCE / ".hooks")
     for name, text in (files or {}).items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
     git(root, "add", "-A")
     git(root, "commit", "-q", "--allow-empty", "-m", "develop moves on")
