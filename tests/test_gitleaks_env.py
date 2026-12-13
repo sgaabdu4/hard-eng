@@ -353,6 +353,32 @@ def test_the_second_zone_run_narrows_each_runner_or_says_it_skips(
     )
 
 
+@pytest.mark.parametrize("words", [["npm", "test"], ["npm", "t"], ["npm", "tst"]])
+def test_npm_test_reads_the_test_script_as_npm_run_test_does(
+    tmp_path: Path, words: list[str]
+) -> None:
+    from project_setup import package_script_invocation
+
+    bins = tmp_path / "node_modules/.bin"
+    bins.mkdir(parents=True)
+    (bins / "vitest").write_text("")
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"test": "vitest run --coverage"}})
+    )
+    assert package_script_invocation(words, tmp_path) == (
+        ["vitest", "run", "--coverage"],
+        tmp_path,
+    )
+    assert narrowed("lcov-tests", words, ["src/a.test.ts"], tmp_path) == [
+        str(bins / "vitest"),
+        "run",
+        "--coverage.enabled=false",
+        "--reporter=default",
+        "--passWithNoTests",
+        "src/a.test.ts",
+    ]
+
+
 def test_the_second_zone_run_takes_only_the_shard_s_own_changed_files(
     runner: ModuleType, shard_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
