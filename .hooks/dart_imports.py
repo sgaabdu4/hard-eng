@@ -429,11 +429,8 @@ def _body_tokens(
 
 
 def _parse_dart_file(
-    source: str,
+    source: str, spans: list[tuple[bool, int, int]]
 ) -> tuple[_LibraryPrefix | None, list[_Directive], list[tuple[str, str]]] | None:
-    from native_ui import _interp_spans
-
-    spans = _interp_spans(source, ".dart")
     stream = _TokenStream(source, spans)
     lib_res = _parse_library_prefix(stream)
     if lib_res is None:
@@ -478,18 +475,29 @@ def _directives_uri_only_rewrite(
     )
 
 
-def is_dart_import_only_patch(patch: str, text: str) -> bool:
-    """Whether a unified Dart patch over `text` only rewrites import/export URIs while preserving directives and body."""
+def dart_patch_nonvisual(patch: str, text: str) -> bool:
+    """Whether a unified Dart patch over `text` is a URI-only import/export rewrite or comment-only edit, reconstructing the old file once."""
+    from native_ui import _canonical_stream, _interp_spans
+
     new_lines = text.splitlines()
     old_lines = _reconstruct_strict_old_lines(patch, new_lines)
     if old_lines is None:
         return False
-    old_parsed = _parse_dart_file("\n".join(old_lines))
-    new_parsed = _parse_dart_file("\n".join(new_lines))
-    if old_parsed is None or new_parsed is None:
-        return False
-    old_lib, old_directives, old_body = old_parsed
-    new_lib, new_directives, new_body = new_parsed
-    if old_lib != new_lib or old_body != new_body:
-        return False
-    return _directives_uri_only_rewrite(old_directives, new_directives)
+    old_text = "\n".join(old_lines)
+    new_text = "\n".join(new_lines)
+    old_spans = _interp_spans(old_text, ".dart")
+    new_spans = _interp_spans(new_text, ".dart")
+    old_parsed = _parse_dart_file(old_text, old_spans)
+    new_parsed = _parse_dart_file(new_text, new_spans)
+    if old_parsed is not None and new_parsed is not None:
+        old_lib, old_directives, old_body = old_parsed
+        new_lib, new_directives, new_body = new_parsed
+        if (
+            old_lib == new_lib
+            and old_body == new_body
+            and _directives_uri_only_rewrite(old_directives, new_directives)
+        ):
+            return True
+    return _canonical_stream(old_text, old_spans) == _canonical_stream(
+        new_text, new_spans
+    )
