@@ -219,6 +219,18 @@ CARD_STAYS_JUDGED = {
             "export default () => <ShareCard />;\n"
         )
     },
+    "a-screen-loads-it-late-after-a-backtick-regex": image_route(
+        "../components/metadata/shareCard"
+    )
+    | {
+        "app/page.tsx": (
+            "// Markdown inline code regex before a lazy import and template literal\n"
+            "const INLINE = /`([^`]+)`/g;\n"
+            'import dynamic from "next/dynamic";\n'
+            'const ShareCard = dynamic(() => import("../components/metadata/shareCard").then((m) => m.ShareCard));\n'
+            "export default () => <><ShareCard />{`preview ${INLINE.source}`}</>;\n"
+        )
+    },
     "a-screen-loads-it-late-by-a-template-path": image_route(
         "../components/metadata/shareCard"
     )
