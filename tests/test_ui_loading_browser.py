@@ -651,3 +651,77 @@ def test_new_findings_fail_the_capture_record(
     assert verdict == "Fail"
     assert "blank-before-code" in text
     assert {FINDING_RULES[rule] for rule in NEW_RULES} == {"States"}
+
+
+def _stub_eval(script: str, events: list[str]) -> str:
+    if (
+        "foldCandidates()" in script
+        and "data-he-ring" not in script
+        and "root_px" not in script
+    ):
+        events.append("standalone-fold-eval")
+        return json.dumps(json.dumps({"folds": True}))
+    replies = (
+        ("data-he-ring", json.dumps({"missing": [], "boxes": [], "folds": True})),
+        ("const NAMES", json.dumps({"blank": False, "parts": {}, "ran": False})),
+        ("page.responseStatus", json.dumps([200, False, "http://x/", False])),
+        ("root_px", json.dumps({"found": [], "measured": {}, "folds": True})),
+        ("__heMode", "hold"),
+        ("innerText", "Plots"),
+        ("innerHeight", json.dumps(["/", 900, 0])),
+    )
+    answer = next(
+        (reply for mark, reply in replies if mark in script),
+        json.dumps({"found": [], "measured": {}, "folds": True}),
+    )
+    return json.dumps(answer)
+
+
+def test_held_open_does_not_tap_or_run_extra_fold_eval(
+    tmp_path: Path, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import argparse
+    import subprocess
+
+    import ui_fold
+
+    events: list[str] = []
+
+    def fake_tool(
+        _tool: str,
+        folder: Path,
+        _session: str,
+        *arguments: str,
+        text: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if arguments[:1] == ("screenshot",):
+            events.append("screenshot")
+            (folder / arguments[-1]).write_bytes(b"\x89PNG" + b"\x00" * 24)
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+        if arguments == ("eval", browser.DOCUMENT_STATE):
+            return subprocess.CompletedProcess(arguments, 0, '["text/html", true]', "")
+        if arguments[:2] == ("eval", browser.FRAME_CHECK):
+            return subprocess.CompletedProcess(arguments, 0, "0", "")
+        if arguments[:1] == ("a11y",):
+            return subprocess.CompletedProcess(
+                arguments, 0, '{"data": {"violations": []}}', ""
+            )
+        reply = (
+            _stub_eval(text or arguments[-1], events)
+            if arguments[:1] == ("eval",)
+            else ""
+        )
+        return subprocess.CompletedProcess(arguments, 0, reply, "")
+
+    def fake_probe(*_: object) -> list[dict[str, object]]:
+        events.append("probe")
+        return []
+
+    monkeypatch.setattr(browser, "run_tool", fake_tool)
+    monkeypatch.setattr(ui_fold, "fold_findings", fake_probe)
+    args = argparse.Namespace(url="http://x/", session="s", state="", ring=[], name="p")
+    browser.capture_page(
+        "agent-browser", tmp_path, args, 1280, {"blank": False, "parts": {}}
+    )
+    assert "standalone-fold-eval" not in events
+    assert events == ["screenshot", "probe"]

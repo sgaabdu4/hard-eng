@@ -225,8 +225,24 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
         {},
         {"public/404.html": EMPTY_REACT},
         {"docs/index.html": "<!doctype html><body><p>Guide</p></body>\n"},
+        {
+            "docs/index.html": '<!doctype html><body><h1>Flutter setup</h1><script src="highlight.js"></script></body>\n'
+        },
+        {
+            "index.html": '<!doctype html><body><!-- <script type="module" src="/src/main.tsx"></script> --></body>\n'
+        },
+        {
+            "web/index.html": '<!doctype html><body><script type="text/plain" data-src="flutter_bootstrap.js"></script></body>\n'
+        },
     ],
-    ids=["no-html-file", "only-a-public-page", "only-a-static-doc-page"],
+    ids=[
+        "no-html-file",
+        "only-a-public-page",
+        "only-a-static-doc-page",
+        "static-doc-with-classic-script",
+        "commented-out-module-loader",
+        "deferred-data-src-flutter-loader",
+    ],
 )
 def test_a_project_with_no_html_entry_loads_no_shell_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict[str, str]
