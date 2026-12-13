@@ -33,6 +33,8 @@ const UPPER = /[A-Z]/g;
 const CB_CONTAIN = /layout|paint|strict|content/;
 const CB_WILL = /\b(transform|translate|scale|rotate|filter|perspective|backdrop-filter)\b/;
 const FULL_CLIP = /inset\(\s*(50|100)%|circle\(\s*0|polygon\(\s*(?:0(?:px|%|em|rem)?\s+0(?:px|%|em|rem)?(?:\s*,\s*)?)+\)/;
+const NEG_NUM = /-\d/;
+const PAGE_SHELL = "main,header,nav,footer,[role=main]";
 const kebab = (k) => k.replace(UPPER, (m) => "-" + m.toLowerCase());
 const animProps = (el, name) => {
   if (unreadSheets) {
@@ -95,7 +97,7 @@ const clipped = (n) => {
   for (let up = n.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
     const us = getComputedStyle(up);
     if (FULL_CLIP.test(us.clipPath || "") || (us.clip && us.clip !== "auto" && (us.position === "absolute" || us.position === "fixed"))) return true;
-    if (us.clipPath && us.clipPath !== "none" && outOfBox(nb, up.getBoundingClientRect())) return true;
+    if (us.clipPath && us.clipPath !== "none" && !NEG_NUM.test(us.clipPath) && outOfBox(nb, up.getBoundingClientRect())) return true;
     if (!active && (pos === "fixed" ? fixedCB(us) : absCB(us))) active = true;
     if (active) {
       if (us.display !== "inline" && (us.overflowX !== "visible" || us.overflowY !== "visible")) {
@@ -128,16 +130,11 @@ const hasMotion = (n) => {
   if (s.transitionProperty.split(",").some((p, i) => ENTRY.test(p.trim()) && waits[i % waits.length] > 0)) return true;
   return n.style.opacity !== "";
 };
-const OWN_STOP = "main,header,nav,aside,footer,section,article,[role=main],[role=toolbar]";
-const OWN_CTRL = "a,button,input,select,textarea,[role=button]";
-const ownWrap = (up, root) => !up.matches(OWN_STOP) && ![...up.querySelectorAll("*")].some((c) => c !== root && !root.contains(c) && !c.contains(root) && drawn(c) && (hasText(c) || c.matches(OWN_CTRL)));
 const entering = (root) => {
   if ([root, ...root.querySelectorAll("*")].some((n) => drawn(n) && !clipped(n) && hasMotion(n))) return true;
   if (root.matches(":modal,:popover-open")) return false;
-  const rootPos = getComputedStyle(root).position;
   for (let up = root.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
-    const wraps = (overlay(up) || (rootPos === "absolute" && up === root.offsetParent)) && ownWrap(up, root);
-    if (wraps && alive(up) && !clipped(up) && hasMotion(up)) return true;
+    if (overlay(up) && !up.matches(PAGE_SHELL) && hasMotion(up) && alive(up) && !clipped(up) && !up.querySelector("main,[role=main]")) return true;
   }
   return false;
 };
