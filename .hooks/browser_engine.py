@@ -2,14 +2,16 @@
 
 import hashlib
 import json
+import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
+from contextlib import suppress
 from pathlib import Path
-
-from tool_setup import SHELL_SHA256, SHELL_VERSION, TOOL_VERSIONS
+from typing import NamedTuple
 
 SHELL = "chrome-headless-shell"
 SHELL_URL = "https://storage.googleapis.com/chrome-for-testing-public/{version}/{platform}/chrome-headless-shell-{platform}.zip"
@@ -20,6 +22,24 @@ PLATFORMS = {
     ("linux", "aarch64"): "linux-arm64",
     ("linux", "arm64"): "linux-arm64",
 }
+NATIVE_ARCHES = {
+    "x64": "x64",
+    "x86_64": "x64",
+    "amd64": "x64",
+    "arm64": "arm64",
+    "aarch64": "arm64",
+}
+SHIM_TARGET = re.compile(
+    r'"(?:%(?:~dp0|dp0%)\\|\$basedir[/\\])([^"\r\n]+?)"\s+(?:%\*|\$args|"\$@")'
+)
+
+
+class NativeTarget(NamedTuple):
+    package_name: str
+    file: str
+    candidates: tuple[str, ...]
+
+
 LINUX_SHELLS = f"@{{HOME}}/.agent-browser/browsers/{SHELL}-*/{SHELL}-linux*/{SHELL}"
 CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
 PROFILE = (
@@ -33,9 +53,146 @@ FETCH = (
 )
 
 
+def host_libc(arch: str) -> str:
+    """Match agent-browser's scripts/native.js hostLibc() without spawning ldd."""
+    if platform.libc_ver()[0] == "glibc":
+        return "glibc"
+    loader = "aarch64" if arch == "arm64" else "x86_64"
+    return "musl" if Path(f"/lib/ld-musl-{loader}.so.1").exists() else "glibc"
+
+
+def native_target(
+    os_name: str | None = None,
+    machine: str | None = None,
+    libc: str | None = None,
+) -> NativeTarget | None:
+    """Native binary package and bin/ candidate names, matching agent-browser's scripts/native.js."""
+    current_os = sys.platform if os_name is None else os_name
+    arch = NATIVE_ARCHES.get(
+        (platform.machine() if machine is None else machine).lower()
+    )
+    if arch is None:
+        return None
+    if current_os == "darwin":
+        return NativeTarget(
+            f"@agent-browser/cli-darwin-{arch}",
+            "agent-browser",
+            (f"agent-browser-darwin-{arch}",),
+        )
+    if current_os == "linux":
+        kind = host_libc(arch) if libc is None else libc
+        musl = kind == "musl"
+        name = f"agent-browser-linux-{'musl-' if musl else ''}{arch}"
+        return NativeTarget(
+            f"@agent-browser/cli-linux-{arch}-{'musl' if musl else 'gnu'}",
+            "agent-browser",
+            (name,),
+        )
+    if current_os == "win32":
+        candidates = (
+            ("agent-browser-win32-arm64.exe", "agent-browser-win32-x64.exe")
+            if arch == "arm64"
+            else ("agent-browser-win32-x64.exe",)
+        )
+        return NativeTarget(
+            "@agent-browser/cli-win32-x64-msvc",
+            "agent-browser.exe",
+            candidates,
+        )
+    return None
+
+
+def _usable_binary(path: Path, os_name: str | None = None) -> bool:
+    try:
+        if not path.is_file() or path.stat().st_size <= 0:
+            return False
+    except OSError:
+        return False
+    if (sys.platform if os_name is None else os_name) == "win32":
+        return True
+    if not os.access(path, os.X_OK):
+        with suppress(OSError):
+            path.chmod(0o755)
+    return os.access(path, os.X_OK)
+
+
+def _pkg_from_launcher(path: Path) -> Path | None:
+    if (
+        path.parent.name == "bin"
+        and path.parent.parent.name == "agent-browser"
+        and (path.parent.parent / "package.json").is_file()
+    ):
+        return path.parent.parent
+    return None
+
+
+def _shim_package_root(tool: Path) -> Path | None:
+    try:
+        if not tool.is_file() or tool.stat().st_size > 8192:
+            return None
+        text = tool.read_text(errors="replace")
+    except OSError:
+        return None
+    match = SHIM_TARGET.search(text)
+    if not match:
+        return None
+    target = (tool.parent / match[1].replace("\\", "/")).resolve()
+    if pkg := _pkg_from_launcher(target):
+        return pkg
+    if (
+        target.parent.name == "bin"
+        and len(target.parents) > 3
+        and target.parents[2].name == "@agent-browser"
+        and (candidate := target.parents[3] / "agent-browser")
+        .joinpath("package.json")
+        .is_file()
+    ):
+        return candidate
+    return None
+
+
+def _package_root(tool: Path) -> Path | None:
+    with suppress(OSError):
+        if pkg := _pkg_from_launcher(tool.resolve()):
+            return pkg
+    if tool.is_symlink() and tool.parent.name == "bin":
+        sibling = tool.parent.parent / "node_modules/agent-browser"
+        if (sibling / "package.json").is_file():
+            return sibling
+    return _shim_package_root(tool)
+
+
+def resolve_native_browser(
+    tool: str,
+    *,
+    os_name: str | None = None,
+    machine: str | None = None,
+    libc: str | None = None,
+) -> str:
+    """Resolve an agent-browser PATH entry directly to its native platform binary, or return tool unchanged."""
+    target = native_target(os_name, machine, libc)
+    pkg = _package_root(Path(tool))
+    if target is None or pkg is None:
+        return tool
+    for name in target.candidates:
+        candidate = pkg / "bin" / name
+        if _usable_binary(candidate, os_name):
+            return str(candidate)
+    for directory in (pkg, *pkg.parents):
+        if directory.name == "node_modules":
+            continue
+        candidate = (
+            directory / "node_modules" / target.package_name / "bin" / target.file
+        )
+        if _usable_binary(candidate, os_name):
+            return str(candidate)
+    return tool
+
+
 def agent_browser() -> str | None:
-    """The agent-browser that PATH finds."""
-    return shutil.which("agent-browser")
+    """The native agent-browser binary from the install PATH finds, or that entry when no native binary sits beside it."""
+    found = shutil.which("agent-browser")
+    return None if found is None else resolve_native_browser(found)
 
 
 def browsers_folder() -> Path:
@@ -53,6 +210,8 @@ def shell_platform() -> str:
 
 
 def shell_path() -> Path:
+    from tool_setup import SHELL_VERSION
+
     name = f"{SHELL}-{shell_platform()}"
     return browsers_folder() / f"{SHELL}-{SHELL_VERSION}" / name / SHELL
 
@@ -61,6 +220,8 @@ def install_shell(timeout: float) -> bool:
     """Download the pinned shell in a child process with a total time limit when it is missing, check its sha256, unpack it beside its folder and move it in whole; True when it was installed now."""
     import tempfile
     import zipfile
+
+    from tool_setup import SHELL_SHA256, SHELL_VERSION
 
     path = shell_path()
     if path.is_file():
@@ -204,17 +365,35 @@ def remove_old_copies(
             link.unlink()
 
 
+def _tool_version_folder(tool: str) -> Path | None:
+    if not tool:
+        return None
+    from tool_setup import TOOL_VERSIONS
+
+    expected = TOOL_VERSIONS["agent-browser"]
+    path = Path(tool)
+    for parent in path.parents:
+        if (
+            parent.name == expected
+            and parent.parent.name == "npm-agent-browser"
+            and path.relative_to(parent).parts[0] in {"bin", "node_modules"}
+        ):
+            return parent
+    return None
+
+
 def remove_old_browsers(
     tool: str, markers: Path, commands: list[str] | None = None
 ) -> list[Path]:
     """Every browser copy but the pinned shell, and every agent-browser version but the pinned one, unless a running process uses it. Older Hard Eng revisions skip their Chrome install while their marker stands, so the markers go too."""
+    from tool_setup import SHELL_VERSION
+
     found = running_commands() if commands is None else commands
     gone: list[Path] = []
     if found is None:
         return gone
     remove_old_copies(browsers_folder(), f"{SHELL}-{SHELL_VERSION}", found, gone)
-    version = Path(tool).parent.parent
-    if version.name == TOOL_VERSIONS["agent-browser"]:
+    if version := _tool_version_folder(tool):
         remove_old_copies(version.parent, version.name, found, gone)
     for marker in markers.glob("browser-chrome-*"):
         marker.unlink(missing_ok=True)
