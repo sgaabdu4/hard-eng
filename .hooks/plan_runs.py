@@ -351,13 +351,13 @@ def _ux_verdict_errors(
             na_rules.append(label)
     if na_rules and (age is None or age()):
         rule_errors += [
-            f"UX Rules: {label} applies to every screen change; judge Pass or Fail, or set `Status: Draft` with a Blocker"
+            f"UX Rules: {label} applies to every screen change; judge Pass or Fail, or set `Status: Draft` with `Handoff: Clarification` and a Blocker"
             for label in na_rules
         ]
     return rule_errors
 
 
-def ux_rules(content: str, age: Callable[[], bool] | None = None) -> None:
+def ux_rules(content: str, age: Callable[[], bool] | None) -> None:
     """Each Usability rule gets one Pass, Fail or N/A line; a Fail or an N/A on a rule that every screen change shows cannot pass."""
     if plans.NOT_APPLICABLE_WITH_REASON.fullmatch(content.strip()):
         return
