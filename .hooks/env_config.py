@@ -26,6 +26,40 @@ HOSTED_ENVS = frozenset({"production", "staging"})
 GITLAB_GLOBALS = frozenset({"default", "include", "stages", "variables", "workflow"})
 WORKFLOW_FILES = "/.github/workflows/*.y*ml"
 SENTRY_STEPS = ".agents/skills/he/references/env-config.md#sentry-project"
+HOST_CONFIG_NAMES = frozenset(
+    {
+        "vercel.json",
+        "wrangler.toml",
+        "wrangler.json",
+        "wrangler.jsonc",
+        "codemagic.yaml",
+    }
+)
+APPWRITE_HOST_CONFIGS = frozenset({"appwrite.json", "appwrite.config.json"})
+HOST_SKIP_FOLDERS = frozenset(
+    {
+        ".hooks",
+        ".agents",
+        ".claude",
+        ".codex",
+        "node_modules",
+        "vendor",
+        "test",
+        "tests",
+        "__tests__",
+        "integration_test",
+        "test_driver",
+        "e2e",
+        "fixtures",
+        "fixture",
+        "mocks",
+        "mock",
+        "testdata",
+        "__mocks__",
+        "__fixtures__",
+    }
+)
+FOLDED_SCALARS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
 
 
 def _bad_policy(message: str) -> NoReturn:
@@ -308,33 +342,146 @@ def required_environments(
     return required, staging
 
 
-def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
-    """Each hosted environment a CI job deploys to, with the file and job that deploy there; read by indent, as the CI gate job has no YAML library."""
-    deployed: dict[str, str] = {}
-    for name, text in sorted(texts.items()):
-        gitlab = name == ".gitlab-ci.yml"
-        if not gitlab and not PurePosixPath(f"/{name}").match(WORKFLOW_FILES):
+def _has_word(text: str, word: str) -> bool:
+    at = text.find(word)
+    while at >= 0:
+        before = at == 0 or not (text[at - 1].isalnum() or text[at - 1] == "_")
+        end = at + len(word)
+        after = end == len(text) or not (text[end].isalnum() or text[end] == "_")
+        if before and after:
+            return True
+        at = text.find(word, at + 1)
+    return False
+
+
+def _inline_env_name(value: str) -> str:
+    stripped = value.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return value
+    for part in stripped[1:-1].split(","):
+        key, sep, item = part.partition(":")
+        if sep and key.strip().strip("'\"") == "name":
+            return item
+    return ""
+
+
+def _without_ref_paths(text: str) -> str:
+    out = text
+    for prefix in ("refs/heads/", "refs/tags/"):
+        while (at := out.lower().find(prefix)) >= 0:
+            end = at + len(prefix)
+            while end < len(out) and out[end] not in " \t'\"`)}],":
+                end += 1
+            out = out[:at] + " " + out[end:]
+    return out
+
+
+def _record_env_words(
+    found: str, deployed: dict[str, str], name: str, job: str
+) -> None:
+    cleaned = _without_ref_paths(_inline_env_name(found))
+    words = "".join(c if c.isalpha() else " " for c in cleaned.lower()).split()
+    for env in HOSTED_ENVS.intersection(words):
+        deployed.setdefault(env, f"{name}: job `{job}`")
+
+
+def _job_line(
+    code: str,
+    depth: int,
+    keys_at: int,
+    pending: bool,
+    deployed: dict[str, str],
+    name: str,
+    job: str,
+) -> tuple[int, bool, int]:
+    if "notarytool" in code and _has_word(code, "notarytool"):
+        deployed.setdefault("production", f"{name}: job `{job}`")
+    key, sep, value = code.partition(":")
+    if not sep:
+        return keys_at, pending, -1
+    val = value.strip()
+    if depth == (keys_at := depth if keys_at < 0 else keys_at):
+        if key != "environment":
+            return keys_at, False, -1
+        if not val or val in FOLDED_SCALARS:
+            return keys_at, not val, depth if val else -1
+        _record_env_words(val, deployed, name, job)
+        return keys_at, False, -1
+    if pending and key == "name":
+        if val in FOLDED_SCALARS:
+            return keys_at, pending, depth
+        _record_env_words(val, deployed, name, job)
+    return keys_at, pending, -1
+
+
+def _workflow_deploys(name: str, text: str, deployed: dict[str, str]) -> None:
+    if "environment" not in text and "notarytool" not in text:
+        return
+    gitlab = name == ".gitlab-ci.yml"
+    inside, pending = gitlab, False
+    job, jobs_at, keys_at, folded_at = "", 0 if gitlab else -1, -1, -1
+    for line in text.split("\n"):
+        code = line.split(" #")[0].strip()
+        if not code or code.startswith("#"):
             continue
-        inside, pending = gitlab, False
-        job: str = ""
-        jobs_at, keys_at = 0 if gitlab else -1, -1
-        for line in text.split("\n") if "environment" in text else ():
-            key, _, value = line.split(" #")[0].strip().partition(":")
-            depth, found = len(line) - len(line.lstrip()), ""
-            if not key or key.startswith("#"):
+        depth = len(line) - len(line.lstrip())
+        if folded_at >= 0:
+            if depth > folded_at:
+                _record_env_words(code, deployed, name, job)
                 continue
-            if depth == 0 and not gitlab:
-                inside, jobs_at, job = key == "jobs", -1, ""
-            elif inside and depth == (jobs_at := depth if jobs_at < 0 else jobs_at):
-                job, keys_at, pending = "" if key in GITLAB_GLOBALS else key, -1, False
-            elif job and depth == (keys_at := depth if keys_at < 0 else keys_at):
-                pending = key == "environment" and not value.strip()
-                found = value if key == "environment" else ""
-            elif job and pending and key == "name":
-                found = value
-            words = "".join(c if c.isalpha() else " " for c in found.lower()).split()
-            for env in HOSTED_ENVS.intersection(words):
-                deployed.setdefault(env, f"{name}: job `{job}`")
+            folded_at = -1
+        key = code.partition(":")[0]
+        if depth == 0 and not gitlab:
+            inside, jobs_at, job, pending = key == "jobs", -1, "", False
+        elif inside and depth == (jobs_at := depth if jobs_at < 0 else jobs_at):
+            job = "" if gitlab and key in GITLAB_GLOBALS else key
+            keys_at, pending = -1, False
+        elif job:
+            keys_at, pending, folded_at = _job_line(
+                code, depth, keys_at, pending, deployed, name, job
+            )
+
+
+def _is_host_skipped(name: str) -> bool:
+    path = PurePosixPath(name)
+    return bool(HOST_SKIP_FOLDERS & set(path.parts[:-1])) or path.name.startswith(
+        "test_"
+    )
+
+
+def _has_appwrite_hosting(text: str) -> bool:
+    import json
+
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and any(
+        isinstance(data.get(key), list) and bool(data[key])
+        for key in ("functions", "sites")
+    )
+
+
+def _is_hosted_file(name: str, text: str) -> bool:
+    if _is_host_skipped(name):
+        return False
+    path = PurePosixPath(name)
+    if path.name in HOST_CONFIG_NAMES or path.suffix.lower() == ".iss":
+        return True
+    return path.name in APPWRITE_HOST_CONFIGS and _has_appwrite_hosting(text)
+
+
+def deploy_environments(texts: dict[str, str]) -> dict[str, str]:
+    """Each hosted environment a CI job or tracked host config deploys to; read without a YAML library, as the CI gate job has none."""
+    deployed: dict[str, str] = {}
+    hosted_files: list[str] = []
+    for name, text in sorted(texts.items()):
+        if name == ".gitlab-ci.yml" or PurePosixPath(f"/{name}").match(WORKFLOW_FILES):
+            _workflow_deploys(name, text, deployed)
+        elif _is_hosted_file(name, text):
+            hosted_files.append(name)
+    for name in hosted_files:
+        deployed.setdefault("production", name)
     return deployed
 
 
@@ -348,11 +495,44 @@ def _deploy_findings(deployed: dict[str, str], parsed: dict[str, FlatEnv]) -> li
     ]
 
 
+def _host_config_texts(root: Path) -> dict[str, str]:
+    import subprocess
+
+    from whole_project import listed_names
+
+    try:
+        names = listed_names(root)
+    except (OSError, subprocess.SubprocessError):
+        names = [
+            path.relative_to(root).as_posix()
+            for path in sorted(root.iterdir())
+            if path.is_file()
+        ]
+    texts: dict[str, str] = {}
+    for name in names:
+        if _is_host_skipped(name):
+            continue
+        path = PurePosixPath(name)
+        if (
+            path.name in HOST_CONFIG_NAMES
+            or path.name in APPWRITE_HOST_CONFIGS
+            or path.suffix.lower() == ".iss"
+        ):
+            full = root / name
+            if full.is_file() and not full.is_symlink():
+                texts[name] = (
+                    full.read_text(errors="replace")
+                    if path.name in APPWRITE_HOST_CONFIGS
+                    else ""
+                )
+    return texts
+
+
 def sentry_notice(root: Path, ci_texts: dict[str, str]) -> str | None:
     """Setup's notice for a deploying project whose deployed environment files hold no Sentry DSN."""
     from env_config_values import flatten_json
 
-    deployed = deploy_environments(ci_texts)
+    deployed = deploy_environments({**ci_texts, **_host_config_texts(root)})
     parsed: dict[str, FlatEnv] = {}
     for env in deployed:
         data, _ = load_env_json_file(root, f"{ENV_DIR}/{env}.json")
