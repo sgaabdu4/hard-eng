@@ -44,7 +44,9 @@ NATIVE_DATA_DIR_ENV = (
 PLAIN_BUN_IF = "        if: steps.impact.outputs.proven != 'true'\n"
 SEED_BUN_IF = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n)"
-    r"        if: steps\.impact\.outputs\.proven != 'true' \|\| [^\n]*\n"
+    r"        if: steps\.impact\.outputs\.proven != 'true' \|\| "
+    r"\(steps\.impact\.outputs\.mise_store != 'kept' && [^\n]*"
+    r"steps\.mise-cache\.outputs\.cache-hit != 'true'[^\n]*\n"
 )
 OLD_BUN_IF = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n)        if: steps\.impact\.outputs\.proven != 'true'\n"
@@ -279,6 +281,24 @@ def _guard_step_install(job: str, heading: str, *, include_native: bool) -> str:
     return job[:start] + step + job[end:]
 
 
+def _strip_impact_cache(job: str) -> str:
+    if (start := job.find(MISE_CACHE_STEP)) < 0:
+        return job
+    block = job[start : step_end(job, start + len(MISE_CACHE_STEP))]
+    if "steps.impact.outputs.tools" not in block:
+        return job
+    job = strip_local_stack_caches(job)
+    for heading in (DOCS_STEP, CHECKS_STEP):
+        if (step_start := job.find(heading)) >= 0:
+            end = step_end(job, step_start + len(heading))
+            job = (
+                job[:step_start]
+                + strip_step_cache_guards(job[step_start:end])
+                + job[end:]
+            )
+    return job
+
+
 def _migrate_job(
     job: str,
     sdk_block: str,
@@ -290,9 +310,10 @@ def _migrate_job(
         "        id: impact\n" not in job
         or SETUP_BUN not in job
         or CHECKS_STEP not in job
-        or DYNAMIC_SDK_TOOLS not in job
     ):
         return job
+    if DYNAMIC_SDK_TOOLS not in job:
+        return _strip_impact_cache(job)
     is_shard = '--shard "$SHARD"' in job
     if MISE_CACHE_STEP not in job:
         job = job.replace(SETUP_BUN, sdk_block + SETUP_BUN, 1)

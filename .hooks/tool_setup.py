@@ -670,7 +670,9 @@ def _resolve_offline(
         return False
     previous_path = os.environ["PATH"]
     os.environ["PATH"] = os.pathsep.join([*paths, previous_path])
-    if not broken_tools(batch, data_directory, timeout, all_tools=all_tools):
+    if not broken_tools(
+        batch, data_directory, timeout, all_tools=all_tools or bool(paths)
+    ):
         return True
     os.environ["PATH"] = previous_path
     return False
@@ -733,7 +735,7 @@ def broken_tools(
                     f"tool install broken: {name} {version} {error}",
                 )
         elif all_tools:
-            broken[tool] = ("", f"tool install missing: {name}")
+            broken[tool] = (tool.rpartition("@")[2], f"tool install missing: {name}")
     for tool, (name, version, probe) in probes.items():
         try:
             _, error = probe.communicate(timeout=timeout)
@@ -837,8 +839,8 @@ def _install_and_export(
         result.check_returncode()
         if "Failed to resolve tool version" in result.stderr:
             raise ValueError("Tool versions could not be resolved; retry provisioning")
-    export_tool_paths(result.stdout, data_directory)
-    broken = broken_tools(batch, data_directory, timeout)
+    exported = export_tool_paths(result.stdout, data_directory)
+    broken = broken_tools(batch, data_directory, timeout, all_tools=bool(exported))
     if not broken:
         return
     print(
@@ -856,8 +858,8 @@ def _install_and_export(
         result = run_mise(command, arguments, storage, environment, timeout)
         print(result.stderr, file=sys.stderr, end="")
         result.check_returncode()
-    export_tool_paths(result.stdout, data_directory)
-    broken = broken_tools(retry, data_directory, timeout)
+    exported = export_tool_paths(result.stdout, data_directory)
+    broken = broken_tools(retry, data_directory, timeout, all_tools=bool(exported))
     if broken:
         raise ValueError("; ".join(reason for _, reason in broken.values()))
 
@@ -908,9 +910,10 @@ def parsed_tool_paths(output: str, data_directory: Path) -> list[str]:
     ]
 
 
-def export_tool_paths(output: str, data_directory: Path) -> None:
+def export_tool_paths(output: str, data_directory: Path) -> list[str]:
     tool_paths = parsed_tool_paths(output, data_directory)
     os.environ["PATH"] = os.pathsep.join([*tool_paths, os.environ["PATH"]])
+    return tool_paths
 
 
 @contextmanager

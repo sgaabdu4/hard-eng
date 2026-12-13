@@ -96,6 +96,7 @@ def _assert_job_caches_mise(
         assert (
             "matrix.target" in native_key
             and "'.agents/skills/he/templates/hard-eng.*.json'" in native_key
+            and "'.agents/starters/**'" in native_key
             and "'.hooks/*_setup.py'" in native_key
             if job_name.startswith("canary")
             else "steps.impact.outputs.native_tools" in native_key
@@ -654,6 +655,18 @@ def test_workflow_blocking_rejects_forged_mise_cache_producer() -> None:
         1,
     )
     assert workflow_blocking.workflow_hits(".github/hard-eng.yml", forged_lookup)
+    forged_env = template_text.replace(
+        "        id: mise-cache\n",
+        "        id: mise-cache\n        env:\n          MISE_DATA_DIR: /tmp/other\n",
+        1,
+    )
+    assert workflow_blocking.workflow_hits(".github/hard-eng.yml", forged_env)
+    forged_sdk = template_text.replace(
+        f"SDK_TOOLS: ${{{{ steps.impact.outputs.tools || 'uv@{UV} python@3.12' }}}}",
+        f"SDK_TOOLS: uv@{UV} python@3.11",
+        1,
+    )
+    assert workflow_blocking.workflow_hits(".github/hard-eng.yml", forged_sdk)
 
 
 def test_static_literal_sdk_tools_legacy_no_impact_and_custom_bun_if(
@@ -691,9 +704,19 @@ def test_static_literal_sdk_tools_legacy_no_impact_and_custom_bun_if(
     assert "Cache mise tool installs" not in migrated
     assert "MISE_CACHE_HIT" not in migrated
 
+    pinned_after = current.replace(
+        f"          SDK_TOOLS: ${{{{ steps.impact.outputs.tools || 'uv@{UV} python@3.12' }}}}\n",
+        f"          SDK_TOOLS: uv@{UV} python@3.11\n",
+    )
+    after_project = installed(tmp_path / "pinned-after", pinned_after)
+    (after_project / "uv.lock").write_text("")
+    stripped = rewritten(after_project, suite_config(None))
+    assert "Cache mise tool installs" not in stripped
+    assert "MISE_CACHE_HIT" not in stripped
+
     custom_bun = (
         "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6\n"
-        "        if: env.RUNNER_HAS_BUN != 'true'\n"
+        "        if: steps.impact.outputs.proven != 'true' || vars.RUN_EXTRA == 'true'\n"
     )
     assert ci_mise_cache.strip_shard_seed(custom_bun) == custom_bun
 
@@ -785,3 +808,16 @@ def test_tool_setup_repairs_oserror_binary_and_quick_mode_broken_aqua(
     lines = (state / "log").read_text().splitlines()
     assert any(line.startswith("uninstall|") for line in lines)
     assert binary.read_text() == "#!/bin/sh\necho ok\n"
+
+    (state / "log").unlink()
+    binary.chmod(0o644)
+    monkeypatch.setenv("PATH", env["PATH"])
+    assert not tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+    tool_setup._install_and_export(
+        [spec], storage, dict(env), mise, 30, try_offline=False
+    )
+    assert any(
+        line.startswith("uninstall|")
+        for line in (state / "log").read_text().splitlines()
+    )
+    assert os.access(binary, os.X_OK)
