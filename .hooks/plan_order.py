@@ -297,7 +297,26 @@ def _mocked(lines: list[str]) -> bool:
 def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | None]:
     from ui_proof import Change, is_visible, matches
 
+    def read_at(sha: str) -> Callable[[str], str | None]:
+        cache: dict[str, str | None] = {}
+
+        def load(rel: str) -> str | None:
+            if rel not in cache:
+                done = subprocess.run(
+                    ["git", "show", f"{sha}:{rel}"],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    check=False,
+                )
+                cache[rel] = done.stdout if done.returncode == 0 else None
+            return cache[rel]
+
+        return load
+
     def shown(commit: Commit) -> str | None:
+        reader = read_at(commit.sha)
         return next(
             (
                 name
@@ -311,7 +330,7 @@ def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | 
                         if name.endswith((".dart", ".swift"))
                         and (root / name).is_file()
                         else None,
-                        read=root,
+                        read=reader,
                     )
                 )
             ),

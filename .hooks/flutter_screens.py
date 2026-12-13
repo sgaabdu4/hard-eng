@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 GUIDELINES = (
@@ -13,6 +14,91 @@ GUIDELINES = (
 ARB_DIRECTORY = re.compile(r"(?m)^arb-dir:\s*(\S+)")
 ARB_TEMPLATE = re.compile(r"(?m)^template-arb-file:\s*(\S+)")
 FLUTTER_SDK = re.compile(r"sdk:\s*flutter")
+_DART_STARTS = ("import ", "import'", 'import"', "export ", "export'", 'export"')
+_DART_QUOTES = ("'", '"', "r'", 'r"', "/*")
+
+
+def _hunk_new_start(raw: str) -> int | None:
+    after_plus = raw.partition("+")[2]
+    num = after_plus.split(",", 1)[0].split(" ", 1)[0]
+    return int(num) - 1 if num.isdigit() and int(num) > 0 else None
+
+
+def _is_dart_cont_uri(body: str) -> bool:
+    if (".dart'" not in body and '.dart"' not in body) or (
+        ".dart'," in body or '.dart",' in body
+    ):
+        return False
+    tail = body.partition(")")[2].lstrip() if body.startswith(("if ", "if(")) else body
+    return tail.startswith(_DART_QUOTES)
+
+
+def _in_directive_context(new_lines: list[str], idx: int) -> bool:
+    for pos in range(idx - 1, -1, -1):
+        line = new_lines[pos].strip()
+        if not line or line.startswith(("//", "/*", "*")):
+            continue
+        code = line.split("//", 1)[0].rstrip()
+        if code.endswith(";"):
+            return False
+        if code in {"import", "export"} or code.startswith(_DART_STARTS):
+            return True
+        tail = (
+            code.partition(")")[2].lstrip() if code.startswith(("if ", "if(")) else code
+        )
+        if not tail.startswith(_DART_QUOTES):
+            return False
+    return False
+
+
+def _plus_is_directive(
+    body: str, text: str, lines_box: list[list[str] | None], new_idx: int | None
+) -> bool:
+    if body.startswith(_DART_STARTS):
+        return True
+    if new_idx is None or not _is_dart_cont_uri(body):
+        return False
+    if lines_box[0] is None:
+        lines_box[0] = text.splitlines()
+    new_lines = lines_box[0]
+    return 0 <= new_idx < len(new_lines) and _in_directive_context(new_lines, new_idx)
+
+
+def dart_import_visible(
+    patch: str,
+    text: str,
+    path: str,
+    read: Path | Callable[[str], str | None] | None,
+    is_theme: Callable[[str], bool],
+) -> tuple[bool, bool] | None:
+    """Classify `(visible, dart_uri_only)` once when `patch` edits Dart import/export URI lines on both sides."""
+    lines_box: list[list[str] | None] = [None]
+    new_idx: int | None = None
+    has_minus = has_plus = False
+    for raw in patch.splitlines():
+        if raw.startswith("@@ "):
+            new_idx = _hunk_new_start(raw)
+        elif raw.startswith(("+++", "---", "\\")):
+            continue
+        elif raw[:1] == " ":
+            if new_idx is not None:
+                new_idx += 1
+        elif raw[:1] == "-":
+            body = raw[1:].lstrip()
+            has_minus = (
+                has_minus or body.startswith(_DART_STARTS) or _is_dart_cont_uri(body)
+            )
+        elif raw[:1] == "+":
+            has_plus = has_plus or _plus_is_directive(
+                raw[1:].lstrip(), text, lines_box, new_idx
+            )
+            if new_idx is not None:
+                new_idx += 1
+        if has_minus and has_plus:
+            from dart_imports import dart_patch_check
+
+            return dart_patch_check(patch, text, path, read, is_theme)
+    return None
 
 
 def flutter_packages(root: Path) -> list[str]:

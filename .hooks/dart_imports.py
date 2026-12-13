@@ -50,7 +50,7 @@ class _Directive:
     prefix: str
     combinators: tuple[_Combinator, ...]
 
-    def key(self, owner: _Owner | None = None) -> _DirectiveKey:
+    def key(self) -> _DirectiveKey:
         return (
             self.kind,
             self.metadata,
@@ -58,7 +58,7 @@ class _Directive:
             self.prefix,
             self.combinators,
             self.conds,
-            tuple(_uri_key(uri, owner) for uri in self.uris),
+            tuple(_canonical_uri_key(uri) for uri in self.uris),
         )
 
 
@@ -102,10 +102,16 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
 
 
 def _pubspec_name(text: str) -> str | None:
-    for line in text.splitlines():
-        if not line.startswith("name:"):
+    lines = text.lstrip("\ufeff").splitlines()
+    for idx, line in enumerate(lines):
+        if not line.startswith("name"):
             continue
-        raw = line.partition(":")[2].split("#", 1)[0].strip()
+        rest = line[4:].lstrip(" \t")
+        if not rest.startswith(":"):
+            continue
+        raw = rest[1:].split("#", 1)[0].strip()
+        if not raw and idx + 1 < len(lines) and lines[idx + 1][:1] in {" ", "\t"}:
+            raw = lines[idx + 1].split("#", 1)[0].strip()
         if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
             raw = raw[1:-1]
         return raw if _PKG_NAME.match(raw) else None
@@ -119,8 +125,16 @@ def _read_source(source: _SourceReader, rel: str) -> str | None:
     return source(rel)
 
 
+def _lib_base_dirs(file_path: str) -> tuple[str, ...] | None:
+    parts = PurePosixPath(file_path).parts
+    for idx in range(len(parts) - 2, -1, -1):
+        if parts[idx] == "lib":
+            return parts[idx + 1 : -1]
+    return None
+
+
 def _owning_package(file_path: str, source: _SourceReader | None) -> _Owner | None:
-    if not file_path or source is None:
+    if source is None:
         return None
     parts = PurePosixPath(file_path).parts
     for idx in range(len(parts) - 2, -1, -1):
@@ -134,30 +148,45 @@ def _owning_package(file_path: str, source: _SourceReader | None) -> _Owner | No
     return None
 
 
-def _relative_in_lib(uri: str, base_dirs: tuple[str, ...]) -> bool:
-    depth = len(base_dirs)
-    for seg in uri.split("/")[:-1]:
+def _resolve_relative_in_lib(uri: str, base_dirs: tuple[str, ...]) -> str | None:
+    stack = list(base_dirs)
+    for seg in uri.split("/"):
         if seg == ".":
             continue
         if seg == "..":
-            if depth == 0:
-                return False
-            depth -= 1
+            if not stack:
+                return None
+            stack.pop()
         else:
-            depth += 1
-    return True
+            stack.append(seg)
+    return "/".join(stack)
 
 
-def _uri_key(uri: str, owner: _Owner | None = None) -> str:
+def _canonical_uri(
+    uri: str, base_dirs: tuple[str, ...] | None, owner: _Owner | None
+) -> str:
     parts = _uri_parts(uri)
     if parts is None:
         return f"raw:{uri}"
-    pkg, name = parts
+    pkg, _ = parts
     if pkg is not None:
-        return f"pkg:{pkg}:{name}"
-    if owner is not None and _relative_in_lib(uri, owner[1]):
-        return f"pkg:{owner[0]}:{name}"
-    return f"rel:{name}"
+        return uri
+    if base_dirs is not None:
+        resolved = _resolve_relative_in_lib(uri, base_dirs)
+        if resolved is not None:
+            if owner is not None:
+                return f"package:{owner[0]}/{resolved}"
+            return f"rel_in:{resolved}"
+    return f"rel_out:{uri}"
+
+
+def _canonical_uri_key(canon: str) -> str:
+    if canon.startswith("package:"):
+        pkg, _, tail = canon.removeprefix("package:").partition("/")
+        return f"pkg:{pkg}:{tail.rsplit('/', 1)[-1]}"
+    if canon.startswith("rel_in:"):
+        return f"rel_in:{canon.rsplit('/', 1)[-1]}"
+    return canon
 
 
 def _apply_hunk_row(
@@ -507,39 +536,79 @@ def _parse_dart_file(
     return library_prefix, directives, _body_tokens(source, spans, body_start)
 
 
+def _resolve_owner(
+    changed: list[_Directive], file_path: str, source: _SourceReader | None
+) -> tuple[tuple[str, ...] | None, _Owner | None]:
+    base_dirs = _lib_base_dirs(file_path)
+    has_rel = has_pkg = escapes = False
+    for item in changed:
+        for uri in item.uris:
+            parts = _uri_parts(uri)
+            if parts is None:
+                continue
+            if parts[0] is None:
+                has_rel = True
+                if (
+                    base_dirs is not None
+                    and _resolve_relative_in_lib(uri, base_dirs) is None
+                ):
+                    escapes = True
+            else:
+                has_pkg = True
+    owner = (
+        _owning_package(file_path, source) if has_rel and (has_pkg or escapes) else None
+    )
+    return (owner[1] if owner is not None else base_dirs), owner
+
+
+def _canon_directive(
+    item: _Directive, dirs: tuple[str, ...] | None, owner: _Owner | None
+) -> _Directive:
+    return _Directive(
+        item.kind,
+        item.metadata,
+        tuple(_canonical_uri(uri, dirs, owner) for uri in item.uris),
+        item.conds,
+        item.deferred,
+        item.prefix,
+        item.combinators,
+    )
+
+
 def _directives_uri_only_rewrite(
     old_directives: list[_Directive],
     new_directives: list[_Directive],
-    file_path: str = "",
-    source: _SourceReader | None = None,
+    file_path: str,
+    source: _SourceReader | None,
 ) -> bool:
     if not old_directives or len(old_directives) != len(new_directives):
         return False
     old_counts = Counter(old_directives)
     new_counts = Counter(new_directives)
-    removed = list((old_counts - new_counts).elements())
-    added = list((new_counts - old_counts).elements())
-    if not removed:
+    raw_removed = list((old_counts - new_counts).elements())
+    raw_added = list((new_counts - old_counts).elements())
+    if not raw_removed:
         return False
+    dirs, owner = _resolve_owner([*raw_removed, *raw_added], file_path, source)
+    canon_old = Counter(_canon_directive(item, dirs, owner) for item in raw_removed)
+    canon_new = Counter(_canon_directive(item, dirs, owner) for item in raw_added)
+    removed = list((canon_old - canon_new).elements())
+    added = list((canon_new - canon_old).elements())
+    if not removed:
+        return True
     if {item.uris for item in removed} & {item.uris for item in added}:
         return False
-    has_relative = any(
-        (parts := _uri_parts(uri)) is not None and parts[0] is None
-        for item in (*removed, *added)
-        for uri in item.uris
-    )
-    owner = _owning_package(file_path, source) if has_relative else None
-    return Counter(item.key(owner) for item in removed) == Counter(
-        item.key(owner) for item in added
+    return Counter(item.key() for item in removed) == Counter(
+        item.key() for item in added
     )
 
 
 def dart_patch_check(
     patch: str,
     text: str,
-    file_path: str = "",
-    source: _SourceReader | None = None,
-    always_visible: bool = False,
+    file_path: str,
+    source: _SourceReader | None,
+    is_theme: Callable[[str], bool],
 ) -> tuple[bool, bool] | None:
     """Classify a unified Dart patch over `text` once: `(visible, dart_uri_only)`, or `None` when reconstruction fails."""
     from native_ui import _canonical_stream, _interp_spans, is_dart_visible
@@ -568,5 +637,5 @@ def dart_patch_check(
     if _canonical_stream(old_text, old_spans) == _canonical_stream(new_text, new_spans):
         return False, False
     return (
-        always_visible or is_dart_visible(new_text) or is_dart_visible(old_text)
+        is_theme(file_path) or is_dart_visible(new_text) or is_dart_visible(old_text)
     ), False
