@@ -45,6 +45,7 @@ LOGICAL = {
     ("block", "end"): SIDES["b"],
 }
 BLOCK_MARK = re.compile(r"[{};]")
+INNER_BLOCK = re.compile(r"\{[^{}]*\}")
 ONE_CLASS = re.compile(r"\.([\w-]+)")
 CLASS_WORD = re.compile(r"[A-Za-z_][\w-]*")
 LOST_STEP = "Put the value in that rule, or move the rule into `@layer components`."
@@ -61,7 +62,10 @@ def unlayered_rules(text: str) -> list[tuple[str, str]]:
         elif mark[0] == "}" and stack:
             prelude, start = stack.pop()
             if not stack and not prelude.startswith("@"):
-                found.append((prelude, text[start : mark.start()]))
+                body = text[start : mark.start()]
+                while (own := INNER_BLOCK.sub(";", body)) != body:
+                    body = own
+                found.append((prelude, body))
         last = mark.end()
     return found
 
