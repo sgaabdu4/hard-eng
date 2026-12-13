@@ -40,7 +40,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/browser.py` (`capture`, `capture_page`, `shoot_page`, `run_tool`); a new `.hooks/browser_states.py` (states file and record replay reading, the step runner, the page summary), loaded only inside `capture`, since `gate_runner` loads `browser` at the top of every hook; `.hooks/process_group.py` (`run_in_group`); `.hooks/look_prepare.py` (the one `.hooks` caller of `capture`); `.agents/skills/e2e/references/browser.md` (section Capture).
-Same cause: None — one new command form; the exit code change reaches its one `.hooks` caller, `look_prepare.prepare`.
+Same cause: N/A — a new command form and a new exit code, not a bug fix; the exit code change reaches its one `.hooks` caller, `look_prepare.prepare`.
 Single source: the step check lives in `browser_states.read_steps`, used for the states file and for a record's replay; the per-page findings line lives in `browser_states.page_line`; `measure` keeps its own per-width line.
 
 ## Decisions + authorization
