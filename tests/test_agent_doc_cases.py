@@ -111,6 +111,7 @@ QUESTION_REFERENCES = {
     "email-template-exemptions": "/tmp/project/.agents/skills/codebase-design/references/ui.md",
     "deploy-verifier-revision": "/tmp/project/.agents/skills/he-ship/references/deploy.md",
     "hosted-env-sources": "/tmp/project/.agents/skills/he/references/env-config.md",
+    "nightly-e2e-rules": "/tmp/project/.agents/skills/e2e/references/audit-nightly.md",
 }
 
 
