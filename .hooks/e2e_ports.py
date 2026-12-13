@@ -142,9 +142,15 @@ DELEGATED_WITH_ARGS = re.compile(
     r"""|(?:pnpm|yarn|bun)\s+(?:run\s+)?([A-Za-z0-9:_-]+)\s+(?:--\s+)?)([^;&|\n"'`]+)"""
 )
 CONFIG_CWD_RE = re.compile(r"""\bcwd\s*:\s*(['"])(?:\./)?([^'"\\]+)\1""")
-CONFIG_COMMAND_RE = re.compile(r"""\bcommand\s*:\s*(['"`])([^'"`\n]+)\1""")
+CONFIG_COMMAND_RE = re.compile(
+    r"""\bcommand\s*:\s*(?:'([^'\n]+)'|"([^"\n]+)"|`([^`\n]+)`)"""
+)
+CONFIG_TEST_MATCH_RE = re.compile(
+    r"""\btestMatch\s*:\s*(?:\[([^\]]+)\]|(['"])([^'"\n]+)\2)"""
+)
+QUOTED_GLOB_RE = re.compile(r"""(['"])([^'"\n]+)\1""")
 WEBSERVER_KEY_RE = re.compile(r"\bwebServer\s*:\s*([\[{])")
-E2E_SPEC_FILENAME = re.compile(r"(?:^|[._-])e2e(?:[._-]|$)", re.IGNORECASE)
+E2E_SPEC_FILENAME = re.compile(r"\.e2e\.[^/]+$", re.IGNORECASE)
 E2E_WF_PORT_HINT = re.compile(
     r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser[-_\s]+tests?)(?:[^a-z]|$)",
     re.IGNORECASE,
@@ -204,9 +210,7 @@ def is_e2e_config(path: PurePosixPath) -> bool:
 def _is_e2e_script(path: PurePosixPath) -> bool:
     if path.suffix.lower() not in SCRIPT_SUFFIXES or SPEC_NAME.search(path.name):
         return False
-    if any(
-        part.lower() in E2E_FOLDERS for part in path.parts[:-1]
-    ) or E2E_SPEC_FILENAME.search(path.name):
+    if any(part.lower() in E2E_FOLDERS for part in path.parts[:-1]):
         return True
     if any(part.lower() in UNIT_TEST_DIRS for part in path.parts[:-1]):
         return False
@@ -214,15 +218,23 @@ def _is_e2e_script(path: PurePosixPath) -> bool:
 
 
 def _is_e2e_teardown_file(
-    path: PurePosixPath, configured_dirs: set[str] | None = None
+    path: PurePosixPath,
+    configured_dirs: set[str] | None = None,
+    test_matches: set[str] | None = None,
 ) -> bool:
     if is_e2e_config(path) or _is_e2e_script(path):
         return True
     if path.suffix.lower() not in SCRIPT_SUFFIXES:
         return False
-    if any(
-        part.lower() in E2E_FOLDERS for part in path.parts[:-1]
-    ) or E2E_SPEC_FILENAME.search(path.name):
+    if any(part.lower() in E2E_FOLDERS for part in path.parts[:-1]):
+        return True
+    if any(part.lower() in UNIT_TEST_DIRS for part in path.parts[:-1]):
+        return False
+    if E2E_SPEC_FILENAME.search(path.name):
+        return True
+    if test_matches and any(
+        path.match(pat.removeprefix("**/")) for pat in test_matches
+    ):
         return True
     if configured_dirs:
         posix = path.as_posix()
@@ -294,7 +306,9 @@ def _has_env_guard(text: str, pos: int) -> bool:
         after_q = prefix[last_q.end() :]
         if ":" in after_q:
             env_part = (
-                prefix if ENV_PORT_VAR.search(cond) else after_q.rsplit(":", 1)[-1]
+                prefix
+                if ENV_PORT_VAR.search(cond) and "&&" not in cond
+                else after_q.rsplit(":", 1)[-1]
             )
         else:
             env_part = after_q
@@ -318,8 +332,8 @@ def _ternary_fixed_port(expr: str) -> str | None:
         return None
     if t_lit := POS_PORT_LITERAL.match(true_br.strip()):
         return t_lit[1]
-    if (f_lit := POS_PORT_LITERAL.match(false_br.strip())) and not ENV_PORT_VAR.search(
-        cond
+    if (f_lit := POS_PORT_LITERAL.match(false_br.strip())) and (
+        not ENV_PORT_VAR.search(cond) or "&&" in cond
     ):
         return f_lit[1]
     return None
@@ -791,6 +805,7 @@ def _collect_one_config_meta(
     seeds: dict[str, set[str]],
     calls: dict[str, list[tuple[str, str]]],
     test_dirs: set[str],
+    test_matches: set[str],
 ) -> None:
     base = PurePosixPath(name).parent.as_posix()
     code = strip_comments(name, text)
@@ -799,6 +814,15 @@ def _collect_one_config_meta(
             normed = _norm_config_dir(base, raw_dir)
             if normed != ".":
                 test_dirs.add(normed)
+    for match in CONFIG_TEST_MATCH_RE.finditer(code):
+        globs = (
+            [m[2] for m in QUOTED_GLOB_RE.finditer(match[1])]
+            if match[1]
+            else [match[3]]
+        )
+        for glob in globs:
+            if glob and not glob.startswith("*/*") and "*" in glob:
+                test_matches.add(glob)
     for block in _webserver_blocks(code) or [code]:
         cwd_m = CONFIG_CWD_RE.search(block)
         target_dir = _norm_config_dir(base, cwd_m[2]) if cwd_m else base
@@ -808,16 +832,20 @@ def _collect_one_config_meta(
             calls.setdefault(target_dir, []).append((m[1] or m[2], m[3].strip()))
 
 
-def _config_script_metadata(
-    texts: dict[str, str],
-) -> tuple[dict[str, set[str]], dict[str, list[tuple[str, str]]], set[str]]:
+_ConfigMeta = tuple[
+    dict[str, set[str]], dict[str, list[tuple[str, str]]], set[str], set[str]
+]
+
+
+def _config_script_metadata(texts: dict[str, str]) -> _ConfigMeta:
     seeds: dict[str, set[str]] = {}
     calls: dict[str, list[tuple[str, str]]] = {}
     test_dirs: set[str] = set()
+    test_matches: set[str] = set()
     for name, text in texts.items():
         if not name.startswith(UNOWNED) and is_e2e_config(PurePosixPath(name)):
-            _collect_one_config_meta(name, text, seeds, calls, test_dirs)
-    return seeds, calls, test_dirs
+            _collect_one_config_meta(name, text, seeds, calls, test_dirs, test_matches)
+    return seeds, calls, test_dirs, test_matches
 
 
 def _cmd_script_targets(cmd: str, base: str, texts: dict[str, str]) -> set[str]:
@@ -836,19 +864,6 @@ def _cmd_script_targets(cmd: str, base: str, texts: dict[str, str]) -> set[str]:
     return found
 
 
-def _package_targets(
-    base: str,
-    text: str,
-    texts: dict[str, str],
-    extra_seeds: set[str],
-    extra_calls: list[tuple[str, str]],
-) -> set[str]:
-    found: set[str] = set()
-    for _, cmd in _package_e2e_scripts(text, extra_seeds, extra_calls):
-        found |= _cmd_script_targets(cmd, base, texts)
-    return found
-
-
 def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> set[str]:
     from coverage_sources import PLAYWRIGHT_GLOBAL
 
@@ -861,8 +876,17 @@ def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> s
         cwd_m = CONFIG_CWD_RE.search(block)
         cmd_base = _norm_config_dir(base, cwd_m[2]) if cwd_m else base
         for cmd_match in CONFIG_COMMAND_RE.finditer(block):
-            found |= _cmd_script_targets(cmd_match[2], cmd_base, texts)
+            found |= _cmd_script_targets(
+                cmd_match[1] or cmd_match[2] or cmd_match[3], cmd_base, texts
+            )
     return found
+
+
+def _defaults_wd(mapping: dict[object, object]) -> str:
+    defaults = mapping.get("defaults")
+    run_cfg = defaults.get("run") if isinstance(defaults, dict) else None
+    wd = run_cfg.get("working-directory") if isinstance(run_cfg, dict) else None
+    return wd.strip() if isinstance(wd, str) and wd.strip() else ""
 
 
 def _workflow_script_targets(text: str, texts: dict[str, str]) -> set[str]:
@@ -877,39 +901,39 @@ def _workflow_script_targets(text: str, texts: dict[str, str]) -> set[str]:
     jobs = wf.get("jobs") if isinstance(wf, dict) else None
     if not isinstance(jobs, dict):
         return set()
+    wf_wd = _defaults_wd(wf)
     found: set[str] = set()
     for job_name, job in jobs.items():
         if not isinstance(job, dict) or not isinstance(steps := job.get("steps"), list):
             continue
         if not E2E_WF_PORT_HINT.search(f"{job_name} {json.dumps(job, default=str)}"):
             continue
+        job_wd = _defaults_wd(job) or wf_wd or "."
         for step in steps:
             if isinstance(step, dict) and isinstance(run := step.get("run"), str):
                 wd = step.get("working-directory")
-                base = wd.strip() if isinstance(wd, str) and wd.strip() else "."
-                found |= _cmd_script_targets(run, base, texts)
+                found |= _cmd_script_targets(
+                    run,
+                    wd.strip() if isinstance(wd, str) and wd.strip() else job_wd,
+                    texts,
+                )
     return found
 
 
 def _file_targets(
-    name: str,
-    text: str,
-    texts: dict[str, str],
-    config_seeds: dict[str, set[str]],
-    config_calls: dict[str, list[tuple[str, str]]],
+    name: str, text: str, texts: dict[str, str], meta: _ConfigMeta
 ) -> set[str]:
     if name.startswith(UNOWNED):
         return set()
     path = PurePosixPath(name)
     base = path.parent.as_posix()
     if path.name == "package.json":
-        return _package_targets(
-            base,
-            text,
-            texts,
-            config_seeds.get(base, set()),
-            config_calls.get(base, []),
-        )
+        found: set[str] = set()
+        for _, cmd in _package_e2e_scripts(
+            text, meta[0].get(base, set()), meta[1].get(base, [])
+        ):
+            found |= _cmd_script_targets(cmd, base, texts)
+        return found
     if is_e2e_config(path):
         return _config_targets(name, base, text, texts)
     if name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml")):
@@ -917,38 +941,25 @@ def _file_targets(
     return set()
 
 
-def _package_e2e_hits(
-    name: str, text: str, extra_seeds: set[str], extra_calls: list[tuple[str, str]]
-) -> list[str]:
-    entries = _package_e2e_scripts(text, extra_seeds, extra_calls)
-    if not entries:
-        return []
-    lines = text.splitlines()
-    hits: list[str] = []
-    for key, cmd in entries:
-        hits.extend(_package_script_hits(name, lines, key, cmd))
-    return hits
-
-
 def _file_port_and_teardown_hits(
-    name: str,
-    text: str,
-    referenced: set[str],
-    config_seeds: dict[str, set[str]],
-    config_calls: dict[str, list[tuple[str, str]]],
-    configured_dirs: set[str],
+    name: str, text: str, referenced: set[str], meta: _ConfigMeta
 ) -> list[str]:
     if name.startswith(UNOWNED):
         return []
     path = PurePosixPath(name)
     if path.name == "package.json":
         base = path.parent.as_posix()
-        return _package_e2e_hits(
-            name, text, config_seeds.get(base, set()), config_calls.get(base, [])
+        entries = _package_e2e_scripts(
+            text, meta[0].get(base, set()), meta[1].get(base, [])
         )
+        lines = text.splitlines() if entries else []
+        pkg_hits: list[str] = []
+        for key, cmd in entries:
+            pkg_hits.extend(_package_script_hits(name, lines, key, cmd))
+        return pkg_hits
     is_ref = name in referenced
     check_ports = is_ref or is_e2e_config(path) or _is_e2e_script(path)
-    check_teardown = is_ref or _is_e2e_teardown_file(path, configured_dirs)
+    check_teardown = is_ref or _is_e2e_teardown_file(path, meta[2], meta[3])
     if not (check_ports or check_teardown):
         return []
     code = strip_comments(name, text)
@@ -962,15 +973,11 @@ def _file_port_and_teardown_hits(
 
 def e2e_port_hits(texts: dict[str, str]) -> list[str]:
     """Fail when an E2E config or script hard-codes a localhost port or kills servers by port or name."""
-    config_seeds, config_calls, configured_dirs = _config_script_metadata(texts)
+    meta = _config_script_metadata(texts)
     referenced: set[str] = set()
     for name, text in texts.items():
-        referenced |= _file_targets(name, text, texts, config_seeds, config_calls)
+        referenced |= _file_targets(name, text, texts, meta)
     hits: list[str] = []
     for name, text in sorted(texts.items()):
-        hits.extend(
-            _file_port_and_teardown_hits(
-                name, text, referenced, config_seeds, config_calls, configured_dirs
-            )
-        )
+        hits.extend(_file_port_and_teardown_hits(name, text, referenced, meta))
     return hits

@@ -12,7 +12,6 @@ from e2e_accounts_py import (
     Span,
     py_always_pairs,
     py_imports_playwright,
-    py_yield_teardown_spans,
 )
 from e2e_ports import (
     E2E_FOLDERS,
@@ -801,23 +800,6 @@ def _hosted_py_spec_mutations(
     return hosted_py_files, credited
 
 
-def _conftest_exempt_for_kind(
-    name: str,
-    code: str,
-    kind: str,
-    raw_spans: tuple[Span, ...],
-    credited: dict[tuple[str, str], set[Span]],
-) -> tuple[Span, ...]:
-    allowed: list[Span] = list(credited.get((name, kind), ()))
-    for span in raw_spans:
-        chunk = _blank_string_literals(code[span[0] : span[1]], ".py")
-        if GENERIC_ACCOUNT_RESTORE.search(chunk) or ACCOUNT_RESTORES[kind].search(
-            chunk
-        ):
-            allowed.append(span)
-    return tuple(allowed)
-
-
 def _spec_hits(
     name: str,
     text: str,
@@ -862,14 +844,9 @@ def _spec_hits(
         if suffix == ".py"
         else _js_always_pairs(name, text, code)
     )
-    raw_exempt = py_yield_teardown_spans(text) if is_conftest else ()
     hits: list[str] = []
     for kind in ACCOUNT_MUTATIONS:
-        exempt = (
-            _conftest_exempt_for_kind(name, code, kind, raw_exempt, conftest_credited)
-            if is_conftest
-            else ()
-        )
+        exempt = tuple(conftest_credited.get((name, kind), ())) if is_conftest else ()
         hits.extend(
             _uncovered_kind_hits(name, code, kind, suffix, string_spans, pairs, exempt)
         )

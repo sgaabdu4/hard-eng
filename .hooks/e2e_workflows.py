@@ -3,7 +3,7 @@
 import re
 
 from e2e_workflow_scope import (
-    E2E_JOB_RE,
+    E2E_WF_PREFILTER,
     PkgInfo,
     defaults_shell,
     defaults_working_dir,
@@ -298,13 +298,17 @@ def _step_assigned_run_ids(
     run = step.get("run")
     if isinstance(run, str):
         step_wd = step_working_dir(step, job_wd)
-        pkg_cmds, _ = pkgs
-        found: list[str] = []
-        for cmd, cmd_wd in direct_pkg_cmds(run, step_wd, pkg_cmds):
+        cmds = direct_pkg_cmds(run, step_wd, pkgs[0])
+        pkg_found: list[str] = []
+        for cmd, cmd_wd in cmds[1:]:
             if "HARD_ENG_E2E_RUN_ID=" in cmd:
-                found.extend(_cmd_test_run_ids(cmd, cmd_wd, pkgs))
-        if found:
-            return found
+                pkg_found.extend(_cmd_test_run_ids(cmd, cmd_wd, pkgs))
+        if pkg_found:
+            return pkg_found
+        if "HARD_ENG_E2E_RUN_ID=" in cmds[0][0] and (
+            outer := _cmd_test_run_ids(cmds[0][0], cmds[0][1], pkgs)
+        ):
+            return outer
     if val := str_env(step.get("env")).get("HARD_ENG_E2E_RUN_ID", "").strip():
         return [val]
     return []
@@ -531,7 +535,7 @@ def _workflow_jobs_entry(
     if not (
         name.startswith(".github/workflows/")
         and name.endswith((".yml", ".yaml"))
-        and (E2E_JOB_RE.search(text) or any(key in text for key in all_pkg_keys))
+        and (E2E_WF_PREFILTER.search(text) or any(key in text for key in all_pkg_keys))
     ):
         return None
     import yaml

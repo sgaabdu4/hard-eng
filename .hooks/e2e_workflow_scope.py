@@ -23,8 +23,17 @@ E2E_JOB_RE = re.compile(
     r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser[-_\s]+tests?)(?:[^a-z]|$)",
     re.IGNORECASE,
 )
-BROWSER_TEST_STEM = re.compile(r"browser[-_]?tests?", re.IGNORECASE)
+E2E_WF_PREFILTER = re.compile(
+    r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser)(?:[^a-z]|$)",
+    re.IGNORECASE,
+)
+BROWSER_TEST_STEM = re.compile(
+    r"(?:browser|ui|smoke)[-_]?(?:tests?|specs?)?|run[-_]smoke", re.IGNORECASE
+)
 PY_RUNNER_RE = re.compile(r"\b(?:pytest|unittest)\b", re.IGNORECASE)
+CONFIG_BASE_URL_VAL = re.compile(
+    r"""['"]?(?:baseURL|baseUrl)['"]?\s*[:=]\s*([^;,}\n]+)""", re.IGNORECASE
+)
 DEFAULT_PW_CONFIG = re.compile(r"^playwright\.config\.[^/]+$", re.IGNORECASE)
 DEFAULT_CY_CONFIG = re.compile(r"^cypress\.config\.[^/]+$", re.IGNORECASE)
 LOCAL_URL_RE = re.compile(
@@ -359,7 +368,7 @@ def _is_e2e_script_stem(stem: str) -> bool:
 
 
 def _is_python_e2e_args(
-    runner: str, args: list[str], *, require_explicit: bool = False
+    runner: str, args: list[str], wd: str = "", *, require_explicit: bool = False
 ) -> bool:
     targets: list[str] = []
     idx = 1
@@ -379,11 +388,13 @@ def _is_python_e2e_args(
         return False
     if require_explicit:
         return any(E2E_PY_ARG.search(tok) for tok in targets)
-    return not targets or any(E2E_PY_ARG.search(tok) for tok in targets)
+    if targets:
+        return any(E2E_PY_ARG.search(tok) for tok in targets)
+    return not wd or bool(E2E_PY_ARG.search(wd))
 
 
 def _runner_segment_is_test(
-    head: str, args: list[str], *, require_explicit: bool = False
+    head: str, args: list[str], wd: str = "", *, require_explicit: bool = False
 ) -> bool:
     if head == "playwright":
         sub = next((a for a in args[1:] if not a.startswith("-")), "")
@@ -392,14 +403,16 @@ def _runner_segment_is_test(
         sub = next((a for a in args[1:] if not a.startswith("-")), "")
         return sub in {"", "run", "open"}
     if head == "pytest":
-        return _is_python_e2e_args("pytest", args, require_explicit=require_explicit)
+        return _is_python_e2e_args(
+            "pytest", args, wd, require_explicit=require_explicit
+        )
     if head.startswith("python") and "-m" in args[1:]:
         pos = args.index("-m")
         return (
             pos + 1 < len(args)
             and args[pos + 1] in {"pytest", "unittest"}
             and _is_python_e2e_args(
-                args[pos + 1], args[pos + 1 :], require_explicit=require_explicit
+                args[pos + 1], args[pos + 1 :], wd, require_explicit=require_explicit
             )
         )
     if _is_e2e_script_stem(PurePosixPath(args[0]).stem):
@@ -433,7 +446,7 @@ def segment_is_test_cmd(
         return _pkg_mgr_runs_test(
             head, args[1:], eff_wd, pkgs, delegated_only=delegated_only
         )
-    return _runner_segment_is_test(head, args, require_explicit=delegated_only)
+    return _runner_segment_is_test(head, args, eff_wd, require_explicit=delegated_only)
 
 
 def run_has_tests(
@@ -507,6 +520,21 @@ def _segment_target_env(tokens: list[str]) -> tuple[bool, dict[str, str]]:
     return is_export, found
 
 
+def _referenced_script_text(cmds: list[tuple[str, str]], texts: dict[str, str]) -> str:
+    from workflow_shell import split_shell_segments
+
+    parts: list[str] = []
+    for cmd, cmd_wd in cmds:
+        for logical in shell_lines(cmd):
+            for seg in split_shell_segments(logical):
+                for tok in seg.tokens:
+                    if not tok.startswith("-"):
+                        rel = join_wd(cmd_wd, tok)
+                        if rel in texts:
+                            parts.append(texts[rel])
+    return "\n".join(parts)
+
+
 def _default_configs_for_cmds(
     cmds: list[tuple[str, str]], texts: dict[str, str]
 ) -> list[str]:
@@ -516,7 +544,14 @@ def _default_configs_for_cmds(
     if not (want_pw or want_cy):
         if PY_RUNNER_RE.search(joined):
             return []
-        want_pw = want_cy = True
+        ref_text = _referenced_script_text(cmds, texts).lower()
+        if ref_text:
+            want_pw = "playwright" in ref_text
+            want_cy = "cypress" in ref_text
+            if not (want_pw or want_cy):
+                return []
+        else:
+            want_pw = want_cy = True
     dirs: list[str] = []
     for _, cmd_wd in cmds[1:] if len(cmds) > 1 else cmds:
         key = norm_wd_key(cmd_wd)
@@ -596,35 +631,54 @@ def _segment_target_verdict(
 
 
 def _cmd_targets_verdict(
-    cmd: str, step_env: dict[str, str], deploy_env: str
+    cmd: str,
+    wd: str,
+    step_env: dict[str, str],
+    deploy_env: str,
+    pkgs: PkgInfo,
 ) -> tuple[bool | None, bool, set[str]]:
     from workflow_shell import split_shell_segments
 
+    all_segs = [
+        seg for logical in shell_lines(cmd) for seg in split_shell_segments(logical)
+    ]
+    has_test = any(segment_is_test_cmd(seg.tokens, wd, pkgs) for seg in all_segs)
     exported: dict[str, str] = {}
     saw_local = False
     local_from_cli = False
     local_env_keys: set[str] = set()
     saw_non_local_stack = False
     saw_local_stack = False
-    for logical in shell_lines(cmd):
-        for seg in split_shell_segments(logical):
-            seg_text = " ".join(seg.tokens)
-            if LOCAL_STACK_E2E.search(seg_text):
-                saw_local_stack = True
-                continue
-            saw_non_local_stack = True
-            verdict, from_cli, env_keys = _segment_target_verdict(
-                seg.tokens, seg_text, step_env, exported, deploy_env
-            )
-            if verdict is True:
-                return True, False, set()
-            if verdict is False:
-                saw_local = True
-                local_from_cli = local_from_cli or from_cli
-                local_env_keys |= env_keys
+    for seg in all_segs:
+        seg_text = " ".join(seg.tokens)
+        if LOCAL_STACK_E2E.search(seg_text):
+            saw_local_stack = True
+            continue
+        saw_non_local_stack = True
+        if has_test and not segment_is_test_cmd(seg.tokens, wd, pkgs):
+            is_exp, seg_env = _segment_target_env(seg.tokens)
+            if is_exp:
+                exported.update(seg_env)
+            continue
+        verdict, from_cli, env_keys = _segment_target_verdict(
+            seg.tokens, seg_text, step_env, exported, deploy_env
+        )
+        if verdict is True:
+            return True, False, set()
+        if verdict is False:
+            saw_local = True
+            local_from_cli = local_from_cli or from_cli
+            local_env_keys |= env_keys
     if saw_local_stack and not saw_non_local_stack:
         return False, True, set()
     return (False if saw_local else None), local_from_cli, local_env_keys
+
+
+def _local_overrides_config(cfg_code: str, local_env_keys: set[str]) -> bool:
+    if not local_env_keys:
+        return False
+    base_vals = CONFIG_BASE_URL_VAL.findall(cfg_code)
+    return any(key in val for val in base_vals for key in local_env_keys)
 
 
 def _step_is_hosted(
@@ -633,19 +687,21 @@ def _step_is_hosted(
     job_wd: str,
     deploy_env: str,
     texts: dict[str, str],
-    pkg_cmds: dict[str, dict[str, str]],
+    pkgs: PkgInfo,
 ) -> bool:
     run = step.get("run")
     if not isinstance(run, str):
         return False
     step_wd = step_working_dir(step, job_wd)
     step_env = {**base_env, **str_env(step.get("env"))}
-    cmds = direct_pkg_cmds(run, step_wd, pkg_cmds)
+    cmds = direct_pkg_cmds(run, step_wd, pkgs[0])
     saw_local = False
     local_from_cli = False
     local_env_keys: set[str] = set()
-    for cmd, _ in cmds:
-        verdict, from_cli, env_keys = _cmd_targets_verdict(cmd, step_env, deploy_env)
+    for cmd, cmd_wd in cmds:
+        verdict, from_cli, env_keys = _cmd_targets_verdict(
+            cmd, cmd_wd, step_env, deploy_env, pkgs
+        )
         if verdict is True:
             return True
         if verdict is False:
@@ -657,7 +713,7 @@ def _step_is_hosted(
     for cfg_name in _step_configs(cmds, texts):
         cfg_code = strip_comments(cfg_name, texts[cfg_name])
         if config_is_hosted(cfg_code) and (
-            not saw_local or not any(key in cfg_code for key in local_env_keys)
+            not saw_local or not _local_overrides_config(cfg_code, local_env_keys)
         ):
             return True
     return False
@@ -675,7 +731,6 @@ def job_is_hosted_e2e(
     is_downstream_cleanup_fn: object,
 ) -> bool:
     assert callable(step_runs_cleanup_fn) and callable(is_downstream_cleanup_fn)
-    pkg_cmds, _ = pkgs
     job_wd = defaults_working_dir(job) or workflow_wd
     job_shell = defaults_shell(job) or workflow_shell
     steps = job_steps(job)
@@ -701,7 +756,7 @@ def job_is_hosted_e2e(
     check_steps = test_steps or other_run_steps
     if check_steps:
         return any(
-            _step_is_hosted(s, base_env, job_wd, deploy_env, texts, pkg_cmds)
+            _step_is_hosted(s, base_env, job_wd, deploy_env, texts, pkgs)
             for s in check_steps
         )
     targets = [val for key, val in base_env.items() if TARGET_KEY.search(key)]
@@ -726,7 +781,7 @@ def job_hosted_scope(
         if (
             step_runs_tests(step, job_wd, pkgs)
             and isinstance(run := step.get("run"), str)
-            and _step_is_hosted(step, base_env, job_wd, deploy_env, texts, pkg_cmds)
+            and _step_is_hosted(step, base_env, job_wd, deploy_env, texts, pkgs)
         ):
             runs.append((run, step_working_dir(step, job_wd)))
     if not runs:
