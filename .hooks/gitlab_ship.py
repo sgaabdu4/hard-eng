@@ -630,10 +630,11 @@ def _resolve_gitlab_scope(
     pull: _PullRequest,
     policy: ShippingPolicy,
     infer: bool,
+    hotfix: str | None,
 ) -> tuple[Path | None, str]:
     from ship_scope import plan_scope, target_problem
 
-    resolved_plan, target = plan_scope(resolved_root, plan, policy, lambda: pull, infer)
+    resolved_plan, target = plan_scope(resolved_root, plan, policy, pull, hotfix, infer)
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
     return resolved_plan, target
@@ -692,7 +693,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
     """Verify a GitLab merge request at stage ready or delivered."""
     from review_bypass import Noted
     from ship_record import base_matches
-    from ship_scope import hotfix_target
+    from ship_scope import hotfix_point
 
     if stage not in {"ready", "delivered"}:
         raise ShippingError("shipping stage must be ready or delivered")
@@ -709,8 +710,9 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         raise ShippingError("MR URL repository does not match origin")
     _clean(resolved_root)
     pull, proj = fetch_gitlab_pull(resolved_root, host, project, iid)
+    hotfix = hotfix_point(resolved_root, pull, policy["base"])
     resolved_plan, target = _resolve_gitlab_scope(
-        resolved_root, plan, pull, policy, local_head == pull.head_sha
+        resolved_root, plan, pull, policy, local_head == pull.head_sha, hotfix
     )
     reject_attribution(resolved_root, "pr", pull.body, "MR description", ShippingError)
     if not base_matches(resolved_root, pull, policy["base"]):
@@ -782,7 +784,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         rule_note=rule_note,
         method=method,
         opened_at=pull.created_at,
-        hotfix_target=hotfix_target(resolved_root, pull, policy["base"], method),
+        hotfix_target=hotfix,
     )
 
 
