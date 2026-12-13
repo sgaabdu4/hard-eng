@@ -468,7 +468,7 @@ def test_check_reports_missing_or_empty_key_files_before_workers_start(
     )
     project.finish()
 
-    for bad in ("not-a-list", [""], ["/etc/passwd"], ["../escape.env"]):
+    for bad in (None, "not-a-list", [""], ["/etc/passwd"], ["../escape.env"]):
         project.configure(keyFiles=bad)
         refused = project.run("check")
         assert refused.code == 1, bad
@@ -479,3 +479,57 @@ def test_check_reports_missing_or_empty_key_files_before_workers_start(
     ]
     assert "keyFiles" in health_section
     assert "browser.roles" in health_section
+
+
+def test_check_key_file_permissions_role_names_and_single_gates_read(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    health_mod = load_health()
+    real_read = health_mod.read_gates
+    reads: list[Path] = []
+
+    def counting_read(root: Path) -> dict[str, object]:
+        reads.append(root)
+        return dict(real_read(root))
+
+    monkeypatch.setattr(health_mod, "read_gates", counting_read)
+    locked_dir = project.main / "locked_dir"
+    locked_dir.mkdir()
+    locked_file = locked_dir / ".env.locked"
+    locked_file.write_text("SECRET=1\n")
+    gates = {
+        "browser": {
+            "roles": {
+                "blank": {
+                    "url": "https://app.example/login",
+                    "username_env": "A",
+                    "password_env": "B",
+                    "env_file": "",
+                },
+                "null_role": {
+                    "url": "https://app.example/login",
+                    "username_env": "C",
+                    "password_env": "D",
+                    "env_file": None,
+                },
+            }
+        }
+    }
+    (project.main / "hard-eng.gates.json").write_text(json.dumps(gates))
+    project.configure(keyFiles=["locked_dir/.env.locked"])
+    locked_dir.chmod(0o000)
+    try:
+        checked = project.run("check")
+    finally:
+        locked_dir.chmod(0o700)
+    assert checked.code == 0, checked.text
+    assert checked.payload["healthy"] is False
+    assert len(reads) == 1
+    not_checked = checked.payload["notChecked"]
+    assert isinstance(not_checked, list)
+    lines = [line for line in not_checked if isinstance(line, str)]
+    assert any("browser.roles.blank.env_file" in line for line in lines), lines
+    assert any("browser.roles.null_role.env_file" in line for line in lines), lines
+    assert any("locked_dir/.env.locked could not be read" in line for line in lines), (
+        lines
+    )

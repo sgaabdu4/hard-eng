@@ -145,24 +145,15 @@ def string_map(value: Json, name: str, keys: tuple[str, ...] = ()) -> dict[str, 
 
 
 def check_key_file_path(value: str) -> str:
-    cleaned = value.strip()
-    parts = PurePosixPath(cleaned).parts
-    if (
-        not cleaned
-        or cleaned != value
-        or "\\" in cleaned
-        or cleaned.startswith("/")
-        or Path(cleaned).is_absolute()
-        or not parts
-        or ".." in parts
-    ):
+    if not value or not value.strip():
         raise ValueError("must be a repo-relative path")
-    return PurePosixPath(cleaned).as_posix()
+    parsed = PurePosixPath(value)
+    if parsed.is_absolute() or not parsed.parts or ".." in parsed.parts:
+        raise ValueError("must be a repo-relative path")
+    return parsed.as_posix()
 
 
 def check_key_files(value: Json) -> tuple[str, ...]:
-    if value is None:
-        return ()
     if not isinstance(value, list) or not all(isinstance(i, str) for i in value):
         raise TrelloError("trello.json: keyFiles must be a list of file paths")
     found: list[str] = []
@@ -174,7 +165,7 @@ def check_key_files(value: Json) -> tuple[str, ...]:
             raise TrelloError(
                 f"trello.json: keyFiles entry {item!r} {error}"
             ) from error
-    return tuple(dict.fromkeys(found))
+    return tuple(found)
 
 
 def check_tracker(value: Json) -> dict[str, str]:
@@ -341,5 +332,5 @@ def load_config(root: Path) -> Config:
         if "checkedLabel" in data
         else "",
         error_tracker=check_tracker(data.get("errorTracker")),
-        key_files=check_key_files(data.get("keyFiles")),
+        key_files=check_key_files(data["keyFiles"]) if "keyFiles" in data else (),
     )
