@@ -136,6 +136,20 @@ def settled_after_moves(step: Callable[..., str]) -> tuple[int, bool, str, bool]
     return settled(step)
 
 
+def measured_in_place(
+    step: Callable[..., str], measure: Callable[[], list[Finding]], landed: str
+) -> list[Finding] | None:
+    """The open page's findings, or None when it leaves `landed` during or right after the measure, as an app does after a failed session request."""
+    try:
+        found = measure()
+        stayed = json.loads(step("eval", PLACE_JS)) == landed
+    except ValueError as error:
+        if "navigated" not in str(error):
+            raise
+        return None
+    return found if stayed else None
+
+
 def state_open(
     step: Callable[..., str], url: str, setup: tuple[str, ...], mode: str
 ) -> tuple[bool, str] | None:
@@ -215,8 +229,8 @@ def state_pages(
             page = past_held(step, opened, held)
             pages[width][state] = None
             if page is not None and page[1] == landed:
-                found = measure()
-                if json.loads(step("eval", PLACE_JS)) == landed:
+                found = measured_in_place(step, measure, landed)
+                if found is not None:
                     pages[width][state] = (page[0], found)
         if not setup:
             step("network", "unroute", "**")
