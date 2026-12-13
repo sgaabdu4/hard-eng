@@ -9,6 +9,7 @@ from typing import IO, cast
 import gate_times
 import plan_order
 import process_group
+import project_files
 import pytest
 import regression_red
 import suite_filters
@@ -166,10 +167,17 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
         env: dict[str, str] | None = None,
         stdout: int | IO[str] | None = None,
         stderr: int | IO[str] | None = None,
-    ) -> subprocess.CompletedProcess[bytes]:
+        errors: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         ran_cmds.append(cmd)
         return real_run(
-            cmd, timeout=timeout, cwd=cwd, env=env, stdout=stdout, stderr=stderr
+            cmd,
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+            stdout=stdout,
+            stderr=stderr,
+            errors=errors,
         )
 
     monkeypatch.setattr(regression_red, "run_in_group", spy_run)
@@ -219,14 +227,14 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
         return real_history(root, point, paths)
 
     monkeypatch.setattr(plan_order, "read_history", counted_history)
-    monkeypatch.setattr(regression_red, "read_history", counted_history)
-    plan_order.order_problem(repository, base)
-    assert len(reads) == 1
-    assert (
-        regression_red.regression_red_problems(repository, base, [_python_group()])
-        == []
-    )
-    assert len(reads) == 1
+    with project_files.keeping("references"):
+        plan_order.order_problem(repository, base)
+        assert len(reads) == 1
+        assert (
+            regression_red.regression_red_problems(repository, base, [_python_group()])
+            == []
+        )
+        assert len(reads) == 1
     assert (repository / "src/secret.txt").read_text() == "keep\n"
     assert len(_worktrees(repository)) == 1
 
@@ -252,7 +260,10 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
         == []
     )
 
-    bad_runner = [_python_group(cmd=[sys.executable, "-c", "import sys; sys.exit(1)"])]
+    fake_pytest = repository.parent / "pytest"
+    fake_pytest.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
+    fake_pytest.chmod(fake_pytest.stat().st_mode | stat.S_IXUSR)
+    bad_runner = [_python_group(cmd=[str(fake_pytest)])]
     incomplete = regression_red.regression_red_problems(repository, base2, bad_runner)
     assert len(incomplete) == 1 and "did not run and fail" in incomplete[0]
 
@@ -267,42 +278,7 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
     assert len(_worktrees(repository)) == 1
 
 
-def test_single_test_commands_for_each_stack(tmp_path: Path) -> None:
-    root = tmp_path / "root"
-    work = tmp_path / "work"
-    for folder in (root, work):
-        (folder / "py/src").mkdir(parents=True)
-        (folder / "web/tests").mkdir(parents=True)
-        (folder / "app/test").mkdir(parents=True)
-        (folder / "pkg/test").mkdir(parents=True)
-        (folder / "spm/Tests").mkdir(parents=True)
-        (folder / "ios/RunnerTests").mkdir(parents=True)
-    (root / "spm/Package.swift").write_text("// swift-tools-version: 6.0\n")
-    (work / "spm/Tests/CartTests.swift").write_text(
-        "final class CartTaxTests: XCTestCase {\n    func testTax() {}\n}\n"
-    )
-    (work / "ios/RunnerTests/CartTests.swift").write_text(
-        "final class CartTaxTests: XCTestCase {\n    func testTax() {}\n}\n"
-    )
-    (root / "web/package.json").write_text(
-        '{"scripts": {"test:coverage": "bun test --preload ./tests/setup.ts --coverage"}}\n'
-    )
-    (work / "web/tests/a.test.ts").write_text(
-        'describe("cart", () => {\n  test("adds tax", () => {});\n});\n'
-    )
-    (work / "app/test/web_test.dart").write_text(
-        "@TestOn('browser')\nimport 'package:test/test.dart';\nvoid main() { test('web tax', () {}); }\n"
-    )
-    (work / "app/test/cart_test.dart").write_text(
-        "void main() { group('cart', () { test('adds tax', () {}); }); }\n"
-    )
-    (root / ".dart_tool").mkdir(parents=True)
-    (root / ".dart_tool/package_config.json").write_text('{"configVersion": 2}\n')
-    regression_red._prepare_deps(
-        root, work, cast(Group, {"path": "app", "language": "dart", "checks": []})
-    )
-    assert (work / ".dart_tool/package_config.json").is_file()
-
+def _assert_python_and_js_commands(root: Path, work: Path) -> None:
     (root / "py/.venv/bin").mkdir(parents=True)
     (root / "py/.venv/bin/python").write_text("#!/bin/sh\n")
     py_group = cast(Group, {"path": "py", "language": "python", "checks": []})
@@ -357,6 +333,8 @@ def test_single_test_commands_for_each_stack(tmp_path: Path) -> None:
     assert "--coverage" not in js_built[0]
     assert js_built[0][-3:] == ["tests/a.test.ts", "-t", r"^cart\ adds\ tax$"]
 
+
+def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
     flutter_group = cast(Group, {"path": "app", "language": "dart", "checks": []})
     flutter_gate = cast(
         Gate,
@@ -447,7 +425,6 @@ def test_single_test_commands_for_each_stack(tmp_path: Path) -> None:
     assert "-only-testing:RunnerTests/CartTaxTests/testTax" in ios_built[0][2]
     assert "xcresulttool" not in ios_built[0][2]
     assert "-enableCodeCoverage" not in ios_built[0][2]
-
     direct_ios = cast(
         Gate,
         {
@@ -476,6 +453,45 @@ def test_single_test_commands_for_each_stack(tmp_path: Path) -> None:
     assert "-only-testing:RunnerTests/CartTaxTests/testTax" in direct_built[0]
 
 
+def test_single_test_commands_for_each_stack(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    work = tmp_path / "work"
+    for folder in (root, work):
+        (folder / "py/src").mkdir(parents=True)
+        (folder / "web/tests").mkdir(parents=True)
+        (folder / "app/test").mkdir(parents=True)
+        (folder / "pkg/test").mkdir(parents=True)
+        (folder / "spm/Tests").mkdir(parents=True)
+        (folder / "ios/RunnerTests").mkdir(parents=True)
+    (root / "spm/Package.swift").write_text("// swift-tools-version: 6.0\n")
+    (work / "spm/Tests/CartTests.swift").write_text(
+        "final class CartTaxTests: XCTestCase {\n    func testTax() {}\n}\n"
+    )
+    (work / "ios/RunnerTests/CartTests.swift").write_text(
+        "final class CartTaxTests: XCTestCase {\n    func testTax() {}\n}\n"
+    )
+    (root / "web/package.json").write_text(
+        '{"scripts": {"test:coverage": "bun test --preload ./tests/setup.ts --coverage"}}\n'
+    )
+    (work / "web/tests/a.test.ts").write_text(
+        'describe("cart", () => {\n  test("adds tax", () => {});\n});\n'
+    )
+    (work / "app/test/web_test.dart").write_text(
+        "@TestOn('browser')\nimport 'package:test/test.dart';\nvoid main() { test('web tax', () {}); }\n"
+    )
+    (work / "app/test/cart_test.dart").write_text(
+        "void main() { group('cart', () { test('adds tax', () {}); }); }\n"
+    )
+    (root / ".dart_tool").mkdir(parents=True)
+    (root / ".dart_tool/package_config.json").write_text('{"configVersion": 2}\n')
+    regression_red._prepare_deps(
+        root, work, cast(Group, {"path": "app", "language": "dart", "checks": []})
+    )
+    assert (work / ".dart_tool/package_config.json").is_file()
+    _assert_python_and_js_commands(root, work)
+    _assert_dart_and_swift_commands(root, work)
+
+
 def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
     repository: Path,
 ) -> None:
@@ -489,6 +505,7 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
         "packages/lib/package.json",
         '{"name": "@acme/lib", "main": "index.ts"}\n',
     )
+    write(repository, ".gitignore", "node_modules/\n")
     base = commit(repository, "buggy ts workspace")
     (repository / "node_modules/@acme").mkdir(parents=True)
     (repository / "node_modules/@acme/lib").symlink_to(
@@ -597,13 +614,14 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
     groups = [_python_group()]
     base = git(repository, "rev-parse", "HEAD")
     none_late: list[str] = []
+    empty_settled: dict[str, bool] = {}
 
     try:
         for quick, static, shard, gate, verify_plan, late, env_val, settled in (
             (True, False, None, None, True, none_late, None, {"./tests": False}),
             (False, True, None, None, True, none_late, None, {"./tests": False}),
             (False, False, "2", None, True, none_late, None, {"./tests@shard": False}),
-            (False, False, "merge", None, True, none_late, None, {}),
+            (False, False, "merge", None, True, none_late, None, empty_settled),
             (False, False, None, "tests", True, none_late, None, {"./tests": False}),
             (False, False, None, None, False, none_late, None, {"./tests": False}),
             (False, False, None, None, True, ["late err"], None, {"./tests": False}),

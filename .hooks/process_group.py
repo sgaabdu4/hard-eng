@@ -524,16 +524,13 @@ def finish_check(
     save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
-    red: list[str] = []
-    full = verify_plan and not (quick or static or gate or late)
-    if full and shard in {None, "1"} and "HARD_ENG_ONE_COMMIT" not in os.environ:
-        from regression_red import regression_red_problems
+    if verify_plan and not (quick or static or gate or late):
+        from regression_red import check_regressions
 
-        red = regression_red_problems(root, base, groups, failed_gates)
-        failed |= bool(red)
+        failed |= check_regressions(root, base, groups, failed_gates, shard)
     failed |= not quick and ci_duties(root, base)
     if failed:
-        ci_repro_note(root, base, shard, failed_gates, [*late, *rules, *red])
+        ci_repro_note(root, base, shard, failed_gates, [*late, *rules])
     ran = sum(len(group["checks"]) for group in groups)
     plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran)
     record_pass(lock, root, start, failed, groups)
@@ -776,6 +773,9 @@ def clean_start(
     lock: IO[str], root: Path, base: str | None, plan_stage: str | None, partial: bool
 ) -> tuple[str, str, float] | None:
     """Remove the old pass record; give the start of a full check that may write a new one; a partial check or one in CI does no record work."""
+    from gate_times import SETTLED
+
+    SETTLED.clear()
     if partial or os.environ.get("CI") or plan_stage not in (None, "Complete"):
         return None
     if base is None:
