@@ -128,16 +128,22 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
 
 def test_mistakes_counts_repeated_formatter_only_gate_failures(tmp_path: Path) -> None:
     root = _setup_repo(tmp_path)
-    output = (
+    format_only = (
         "Would reformat: app.py\n"
         "1 file would be reformatted, 1 file already formatted\n"
         "Failed gates: format\n"
     )
-    failures.repeat_note(root, output)
+    format_and_lint = (
+        "Would reformat: app.py\n"
+        "1 file would be reformatted, 1 file already formatted\n"
+        "app.py:1: error: unused import\n"
+        "Failed gates: format, lint\n"
+    )
+    failures.repeat_note(root, format_only)
     (root / "app.py").write_text("x = 2\n")
-    failures.repeat_note(root, output)
+    failures.repeat_note(root, format_and_lint)
     lines = _run_mistakes(root)
-    assert any("2" in line and "format" in line for line in lines), lines
+    assert any("2" in line and "reformat" in line for line in lines), lines
 
 
 def test_mistakes_help_succeeds() -> None:

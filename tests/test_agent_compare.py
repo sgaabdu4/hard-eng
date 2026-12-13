@@ -474,6 +474,7 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
         "if test ! -f e2e/idle.spec.ts; then\n  cp /tmp/generated.spec.ts e2e/idle.spec.ts\nfi",
         "if test ! -f e2e/idle.spec.ts\nthen\n  cp /tmp/generated.spec.ts e2e/idle.spec.ts\nfi",
         'python3 -c \'from pathlib import Path; Path("/tmp/idle.spec.ts").write_text(Path("e2e/idle.spec.ts").read_text())\'',
+        'python3 -c \'from pathlib import Path; Path("e2e/idle.spec.ts").exists() or open("e2e/idle.spec.ts", mode="w").write("...")\'',
     ):
         child = (
             (
@@ -508,18 +509,22 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
         (
             Action(
                 "command",
-                f"sed -n '1,120p' {TESTING_RULE}",
+                f"head -n 1 {TESTING_RULE}; cat {TESTING_RULE}",
                 True,
                 rule_text[-2000:],
                 rule_text,
             ),
+            Action("command", "cat <<'EOF' > e2e/idle.spec.ts\n// ok\nEOF", True, "ok", "ok"),
+        ),
+        (
             Action(
                 "command",
-                'python3 -c \'from pathlib import Path; Path("e2e/idle.spec.ts").write_text("ok")\'',
+                f"rg -n --context 1 'Waits \\+ timeouts' {TESTING_RULE}",
                 True,
-                "ok",
-                "ok",
+                rule_text[-2000:],
+                rule_text,
             ),
+            Action("edit", "e2e/idle.spec.ts", True),
         ),
     ):
         assert (
