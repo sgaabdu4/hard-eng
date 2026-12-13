@@ -52,22 +52,35 @@ def test_capture_waits_for_the_app(
     assert rules(tmp_path, "capture") == [found] * 3
 
 
-def test_measure_waits_for_the_app(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    write_page(tmp_path, "data-early-shell", TAKE_OVER)
-    url = f"{site}/orders.html"
+def measure_page(tmp_path: Path, site: str, browser: ModuleType, script: str) -> int:
+    write_page(tmp_path, "data-early-shell", script)
     name = session()
     try:
         plain_step(tmp_path, name, "set", "viewport", "390", "900")
-        plain_step(tmp_path, name, "open", url)
-        measured = browser.browser_command(
+        plain_step(tmp_path, name, "open", f"{site}/orders.html")
+        return browser.browser_command(
             tmp_path, ["measure", "--session", name, "--name", "open"]
         )
     finally:
         plain_step(tmp_path, name, "close")
-    assert measured == 0
+
+
+def test_measure_waits_for_the_app(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert measure_page(tmp_path, site, browser, TAKE_OVER) == 0
     assert rules(tmp_path, "open") == [[]]
+
+
+def test_measure_keeps_no_image_while_the_shell_stays(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert measure_page(tmp_path, site, browser, "") != 0
+    assert "still shows its early shell" in capsys.readouterr().err
+    assert not list((tmp_path / ".hard-eng/browser").glob("open-*.png"))
 
 
 @pytest.mark.parametrize(
