@@ -710,7 +710,9 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         raise ShippingError("MR URL repository does not match origin")
     _clean(resolved_root)
     pull, proj = fetch_gitlab_pull(resolved_root, host, project, iid)
-    hotfix = hotfix_point(resolved_root, pull, policy["base"])
+    hotfix = (
+        None if plan is not None else hotfix_point(resolved_root, pull, policy["base"])
+    )
     resolved_plan, target = _resolve_gitlab_scope(
         resolved_root, plan, pull, policy, local_head == pull.head_sha, hotfix
     )
