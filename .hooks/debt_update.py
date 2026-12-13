@@ -3,7 +3,7 @@
 import ast
 import subprocess
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ci_jobs import NO_LANGUAGES, LanguageFilter, language_groups
 from command_words import tool_name
@@ -55,8 +55,15 @@ def gate_table(text: str | None) -> dict[str, Gate]:
     }
 
 
-def changed(gate: Gate, moved: set[str], files: set[str]) -> bool:
-    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds."""
+def _dart_analyze(gate: Gate) -> bool:
+    command = gate["command"]
+    if not ({tool_name(word) for word in command} & {"dart", "flutter"}):
+        return False
+    return "analyze" in command or gate.get("role") in {"types", "lint"}
+
+
+def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") -> bool:
+    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds, and a Dart or Flutter analysis gate reads `analysis_options.yaml` at its package or any ancestor folder."""
     from hot_paths import SEMGREP_FOLDER
 
     if {tool_name(word) for word in gate["command"]} & moved:
@@ -64,6 +71,12 @@ def changed(gate: Gate, moved: set[str], files: set[str]) -> bool:
     named = {part for word in gate["command"] for part in word.split("=")}
     if gate.get("role") == "security":
         named.add(SEMGREP_FOLDER)
+    if _dart_analyze(gate):
+        pkg = PurePosixPath(package)
+        named.update(
+            (folder / "analysis_options.yaml").as_posix()
+            for folder in (pkg, *pkg.parents)
+        )
     return any(
         name in named
         or any(f"{name}/".startswith(f"{word}/") for word in named - {"."})
@@ -96,7 +109,8 @@ def changed_gate_keys(
     return {
         key
         for key, gate in new.items()
-        if (entries and old.get(key) != gate) or changed(gate, moved, files)
+        if (entries and old.get(key) != gate)
+        or changed(gate, moved, files, key.rpartition("/")[0])
     }
 
 
@@ -143,6 +157,7 @@ def update_run(
     from dependency_graph import reachable
     from gate_schedule import feeds
     from plans import default_branch_point
+    from process_group import INSTALL_ROLES
     from update_gates import without_freshness_for_update
 
     current = None if conflicted(root) else load_record(root)
@@ -174,13 +189,17 @@ def update_run(
     for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
         if checks:
-            installs = [
-                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
+            lead = [
+                gate
+                for role in INSTALL_ROLES
+                for gate in group["checks"]
+                if gate.get("role") == role
             ]
+            lead_ids = {id(gate) for gate in lead}
             kept.append(
                 {
                     **group,
-                    "checks": [*installs, *[g for g in checks if g not in installs]],
+                    "checks": [*lead, *[g for g in checks if id(g) not in lead_ids]],
                 }
             )
     if AFTER_RUN and AFTER_RUN[0]:

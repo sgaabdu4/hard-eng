@@ -299,8 +299,9 @@ def fix_steps(root: Path) -> str:
     base = update_base(root)
     if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
         return (
-            f"{base} holds no {DEBT_FILE} yet, so the first record refuses a fix beside the "
-            f"update: fix the checks on {base}. {BASE_FIRST} Then run `{UPDATE_COMMAND}` again."
+            f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
+            f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG may be committed on "
+            f"{UPDATE_BRANCH}): fix other checks on {base}. {BASE_FIRST} Then run `{UPDATE_COMMAND}` again."
         )
     existing = branch_worktree(root)
     if existing is not None:

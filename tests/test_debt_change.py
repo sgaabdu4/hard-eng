@@ -470,7 +470,9 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
     with monkeypatch.context() as patched:
         patched.setenv("GITHUB_ACTIONS", "true")
         (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], "main").text())
-        patched.setattr(debt_update, "changed_gate_keys", lambda *_: {"./lint"})
+        patched.setattr(
+            debt_update, "changed_gate_keys", mock.Mock(return_value={"./lint"})
+        )
         with pytest.raises(ValueError, match="no old finding of ./lint"):
             debt_update.judge_update(project, main, ([], []), (set(), {}))
     git(project, "reset", "--hard", "-q", recorded_tip)
