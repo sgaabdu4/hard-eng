@@ -48,8 +48,8 @@ Load at the start of every run. Commands = [commands](commands.md).
 - Follow-up comments on that card go to the same worker ([hosts](hosts.md) names the tool); a worker that cannot be reached → fresh worker in the same worktree from its handover note. Never two workers on one worktree.
 - A worker reports; you check its result against the plan's acceptance and its images before any card move. Weak work → back to the same worker with exact findings.
 - Briefs never skip or narrow a Hard Eng check; a builder reports only after its plan's Complete check passes.
-- Workers never ask a person for a secret; if a needed key file is missing, the worker stops and reports its path to the coordinator.
-- Before starting a worker, read the `Key file:` lines in `check`'s `notChecked`; a worker that needs a missing key file does not start, and you ask the owner for it in chat (a secret is a chat item).
+- Workers never ask a person for a secret; if a needed key file is missing or empty, the worker stops and reports its path to the coordinator.
+- Before starting a worker, read the `Key file:` lines in `check`'s `notChecked`. Do not start a worker whose needed key file is listed there; for a missing or empty key file, ask the owner in chat (never on the board, and using the host's secret route) to provide it.
 - Before starting a builder, compare the files its plan touches with each open card PR; shared files → start it after that PR merges. After each merge to the base branch, an open card PR that now conflicts is its builder's next job: rebase, rerun its check, push.
 - New or changed save → one real save on a deployed test environment, read back and removed, before the testing move; tests and fakes are not proof.
 - Only a real user event can prove the card → `label <card> add "Waiting for real case"` + its check in `handover.md`.
@@ -89,6 +89,6 @@ Every new or changed screen, before any build:
 ## Report
 
 - To the owner only when something needs them or changed: one line per item, decisions numbered with the recommendation first. Nothing → no message.
-- Client questions go on the board, never in chat. Use chat only for secrets, sign-ins and owner decisions; any chat reply about a client question links the board comment.
+- Ask client questions on the board, never in chat. Outside run reports, use chat only for secrets, sign-ins and owner decisions; if a chat reply mentions a client question, link the board comment.
 - Quiet run (nothing changed since the last report, every listed error issue had an owner when the run began, and `unresolved` equals the listed issues) = one line, "No change."; never repeat a standing wait or a not-checked item already reported. A worker still working = no message. Never tell the owner that the project is healthy while `check` printed `"healthy": false`.
 - Say what was not checked this run and why. In the report and in every reply to the owner, separate "worker reported" from "I checked".

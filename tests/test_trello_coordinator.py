@@ -959,18 +959,20 @@ def test_archive_links_the_original_and_closes_the_copy(project: Project) -> Non
 def test_run_rules_forbid_worker_secret_requests_and_check_key_files() -> None:
     workers = sections((SKILL / "references/run.md").read_text())["Workers"].lower()
     assert "never ask" in workers and "secret" in workers
-    assert "missing key file" in workers and "report" in workers
-    assert "key-file" in workers or "key file" in workers
-    assert "check" in workers and "chat" in workers
+    assert (
+        "missing or empty" in workers and "key file" in workers and "report" in workers
+    )
+    assert "check" in workers and "chat" in workers and "secret route" in workers
 
 
 def test_client_questions_belong_on_the_board_and_chat_links_them() -> None:
     skill = (SKILL / "SKILL.md").read_text().lower()
     report = sections((SKILL / "references/run.md").read_text())["Report"].lower()
-    for text in (skill, report):
-        assert "client question" in text
-        assert "board" in text
-        assert "chat" in text
-        assert "secret" in text and "sign-in" in text
-        assert "owner decision" in text
-        assert "link" in text and "board comment" in text
+    assert "client question" in skill and "board" in skill and "never in chat" in skill
+    assert "references/run.md#report" in skill
+    assert (
+        "client question" in report and "board" in report and "never in chat" in report
+    )
+    assert "outside run reports" in report
+    assert "secret" in report and "sign-in" in report and "owner decision" in report
+    assert "link" in report and "board comment" in report
