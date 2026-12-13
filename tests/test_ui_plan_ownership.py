@@ -110,12 +110,14 @@ def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
         ("  - [x] src/components/Button.tsx keeps its label", True),
         ("```\nOwners: src/components/\n```", False),
         ("~~~\nOwners: src/components/\n~~~", False),
+        ("~~~~markdown\n~~~text\nOwners: src/components/\n~~~\n~~~~", False),
     ],
     ids=[
         "a-numbered-row",
         "an-indented-row",
         "a-fenced-example",
         "a-tilde-fenced-example",
+        "a-fence-inside-a-longer-fence",
     ],
 )
 def test_acceptance_rows_own_files_and_fenced_examples_do_not(
