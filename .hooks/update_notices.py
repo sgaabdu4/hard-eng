@@ -13,7 +13,8 @@ from update_runner import (
 
 UNFINISHED = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
-    f"`{UPDATE_COMMAND}`, or keep it on its own branch with `git branch <name> {UPDATE_BRANCH}`, "
+    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, keep it on its own branch "
+    f"with `git branch <name> {UPDATE_BRANCH}`, "
     "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
 )
 
