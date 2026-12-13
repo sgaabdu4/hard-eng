@@ -567,7 +567,7 @@ def local_body_problems(
 
 def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
     body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
-    pictures = Path.cwd() if body_file == "-" else Path(body_file).resolve().parent
+    pictures = None if body_file == "-" else Path(body_file).resolve().parent
     problems = local_body_problems(root, body, base, pictures)
     if problems:
         joined = "\n".join(problems)
