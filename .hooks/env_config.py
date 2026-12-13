@@ -343,15 +343,25 @@ def required_environments(
     return required, staging
 
 
-def _has_word(text: str, word: str) -> bool:
-    at = text.find(word)
-    while at >= 0:
-        before = at == 0 or not (text[at - 1].isalnum() or text[at - 1] == "_")
-        end = at + len(word)
-        after = end == len(text) or not (text[end].isalnum() or text[end] == "_")
-        if before and after:
+def _runs_notarytool(code: str) -> bool:
+    if "notarytool" not in code:
+        return False
+    text = code[2:].lstrip() if code.startswith("- ") else code
+    for sep in ("&&", "||", ";", "|"):
+        text = text.replace(sep, "\n")
+    for part in text.split("\n"):
+        tokens = [
+            tok.strip("\"'[](),") for tok in part.split() if tok.strip("\"'[](),")
+        ]
+        while tokens and (
+            tokens[0] == "env" or ("=" in tokens[0] and not tokens[0].startswith("-"))
+        ):
+            tokens.pop(0)
+        if tokens and (
+            tokens[0] == "notarytool"
+            or (tokens[0] == "xcrun" and "notarytool" in tokens[1:])
+        ):
             return True
-        at = text.find(word, at + 1)
     return False
 
 
@@ -363,7 +373,7 @@ def _split_inline_map(text: str) -> list[str]:
         if quote:
             if ch == quote and text[idx - 1 : idx] != "\\":
                 quote = ""
-        elif ch in "'\"":
+        elif ch in "'\"" and (idx == 0 or text[idx - 1] in " \t,:[{"):
             quote = ch
         elif ch in "{([":
             depth += 1
@@ -408,16 +418,28 @@ def _record_env_words(
 
 
 def _command_line(
-    code: str, depth: int, gitlab: bool, deployed: dict[str, str], name: str, job: str
+    code: str,
+    depth: int,
+    gitlab: bool,
+    notary: bool,
+    deployed: dict[str, str],
+    name: str,
+    job: str,
 ) -> int:
-    item = code[2:].lstrip() if code.startswith("- ") else code
+    if not notary:
+        return -1
+    if code.startswith("- "):
+        item = code[2:].lstrip()
+        key_depth = depth + len(code) - len(item)
+    else:
+        item, key_depth = code, depth
     key, sep, value = item.partition(":")
     if not sep or (key not in GITLAB_CMD_KEYS if gitlab else key != "run"):
         return -1
     val = value.strip()
-    if val and "notarytool" in val and _has_word(val, "notarytool"):
+    if val and _runs_notarytool(val):
         deployed.setdefault("production", f"{name}: job `{job}`")
-    return depth if not val or val in FOLDED_SCALARS else -1
+    return key_depth if not val or val in FOLDED_SCALARS else -1
 
 
 def _job_line(
@@ -426,18 +448,20 @@ def _job_line(
     keys_at: int,
     pending: bool,
     gitlab: bool,
+    notary: bool,
     deployed: dict[str, str],
     name: str,
     job: str,
 ) -> tuple[int, bool, int, str]:
-    cmd_at = _command_line(code, depth, gitlab, deployed, name, job)
     key, sep, value = code.partition(":")
     if not sep:
-        return keys_at, pending, cmd_at, "cmd" if cmd_at >= 0 else ""
+        return keys_at, pending, -1, ""
+    cmd_at = _command_line(code, depth, gitlab, notary, deployed, name, job)
+    cmd_kind = "gitlab-cmd" if gitlab else "cmd"
     val = value.strip()
     if depth == (keys_at := depth if keys_at < 0 else keys_at):
         if cmd_at >= 0:
-            return keys_at, False, cmd_at, "cmd"
+            return keys_at, False, cmd_at, cmd_kind
         if key != "environment":
             return keys_at, False, -1, ""
         if not val or val in FOLDED_SCALARS:
@@ -445,7 +469,7 @@ def _job_line(
         _record_env_words(val, deployed, name, job)
         return keys_at, False, -1, ""
     if cmd_at >= 0:
-        return keys_at, pending, cmd_at, "cmd"
+        return keys_at, pending, cmd_at, cmd_kind
     if pending and key == "name":
         if val in FOLDED_SCALARS:
             return keys_at, pending, depth, "env"
@@ -458,12 +482,20 @@ def _record_block_line(
 ) -> None:
     if kind == "env":
         _record_env_words(code, deployed, name, job)
-    elif "notarytool" in code and _has_word(code, "notarytool"):
+    elif _runs_notarytool(code):
         deployed.setdefault("production", f"{name}: job `{job}`")
 
 
-def _workflow_deploys(name: str, text: str, deployed: dict[str, str]) -> None:
-    if "environment" not in text and "notarytool" not in text:
+def _in_block(depth: int, block_at: int, block_kind: str, code: str) -> bool:
+    return depth > block_at or (
+        block_kind == "gitlab-cmd" and depth == block_at and code.startswith("- ")
+    )
+
+
+def _workflow_deploys(
+    name: str, text: str, deployed: dict[str, str], *, notary: bool = True
+) -> None:
+    if "environment" not in text and not (notary and "notarytool" in text):
         return
     gitlab = name == ".gitlab-ci.yml"
     inside, pending = gitlab, False
@@ -474,7 +506,7 @@ def _workflow_deploys(name: str, text: str, deployed: dict[str, str]) -> None:
             continue
         depth = len(line) - len(line.lstrip())
         if block_at >= 0:
-            if depth > block_at:
+            if _in_block(depth, block_at, block_kind, code):
                 _record_block_line(block_kind, code, deployed, name, job)
                 continue
             block_at = -1
@@ -486,7 +518,7 @@ def _workflow_deploys(name: str, text: str, deployed: dict[str, str]) -> None:
             keys_at, pending = -1, False
         elif job:
             keys_at, pending, block_at, block_kind = _job_line(
-                code, depth, keys_at, pending, gitlab, deployed, name, job
+                code, depth, keys_at, pending, gitlab, notary, deployed, name, job
             )
 
 
@@ -523,9 +555,10 @@ def deploy_environments(
     deployed: dict[str, str] = {}
     hosted_files: list[str] = []
     for name, text in sorted(texts.items()):
+        is_tracked = tracked is None or name in tracked
         if name == ".gitlab-ci.yml" or PurePosixPath(f"/{name}").match(WORKFLOW_FILES):
-            _workflow_deploys(name, text, deployed)
-        elif (tracked is None or name in tracked) and _is_hosted_file(name, text):
+            _workflow_deploys(name, text, deployed, notary=is_tracked)
+        elif is_tracked and _is_hosted_file(name, text):
             hosted_files.append(name)
     for name in hosted_files:
         deployed.setdefault("production", name)
@@ -542,7 +575,7 @@ def _deploy_findings(deployed: dict[str, str], parsed: dict[str, FlatEnv]) -> li
     ]
 
 
-def _host_config_texts(root: Path) -> dict[str, str]:
+def _host_config_texts(root: Path) -> tuple[dict[str, str], set[str] | None]:
     from env_config_dotenv import tracked_git_paths
 
     tracked = tracked_git_paths(root)
@@ -571,14 +604,15 @@ def _host_config_texts(root: Path) -> dict[str, str]:
                     if path.name in APPWRITE_HOST_CONFIGS
                     else ""
                 )
-    return texts
+    return texts, tracked
 
 
 def sentry_notice(root: Path, ci_texts: dict[str, str]) -> str | None:
     """Setup's notice for a deploying project whose deployed environment files hold no Sentry DSN."""
     from env_config_values import flatten_json
 
-    deployed = deploy_environments({**ci_texts, **_host_config_texts(root)})
+    host_texts, tracked = _host_config_texts(root)
+    deployed = deploy_environments({**ci_texts, **host_texts}, tracked=tracked)
     parsed: dict[str, FlatEnv] = {}
     for env in deployed:
         data, _ = load_env_json_file(root, f"{ENV_DIR}/{env}.json")
@@ -595,6 +629,7 @@ def env_config_findings(
     texts: dict[str, str] | None = None,
     *,
     stack: bool = True,
+    tracked: set[str] | None = None,
 ) -> list[str]:
     """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files."""
     from env_config_dotenv import dotenv_findings, tracked_git_paths
@@ -606,7 +641,8 @@ def env_config_findings(
     active, declared, owners, early = activation_state(root, all_names)
     if early:
         return early
-    tracked = tracked_git_paths(root) if stack else None
+    if stack and tracked is None:
+        tracked = tracked_git_paths(root)
     deployed = deploy_environments(all_texts, tracked=tracked) if stack else {}
     if not active and not deployed:
         return []
@@ -755,12 +791,13 @@ def env_config_command(root: Path) -> int:
             )
         )
         return 1
-    if not active and not deploy_environments(texts, tracked=tracked_git_paths(root)):
+    tracked = tracked_git_paths(root)
+    if not active and not deploy_environments(texts, tracked=tracked):
         print(
             "HE-ENV-CONFIG: inactive (no environments/ files and no shipping.environments)."
         )
         return 0
-    if found := env_config_findings(root, names, texts):
+    if found := env_config_findings(root, names, texts, tracked=tracked):
         print(
             "\n".join(
                 escape_unsafe_chars(line)
