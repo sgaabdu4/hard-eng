@@ -453,6 +453,7 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
     for bad_read in (
         f"cat handoff/testing.md; head -n 1 {TESTING_RULE}",
         f"cat handoff/testing.md {TESTING_RULE}",
+        f"rg -n --glob 'handoff/testing.md' 'Waits \\+ timeouts'; head -n 1 {TESTING_RULE}",
         f"python3 -c 'import os; os.path.exists({TESTING_RULE!r})'",
     ):
         child = (
