@@ -16,7 +16,7 @@ import ship_record
 import tool_setup
 import whole_project
 from conftest import commit, copy_product_docs, default_policy, git
-from gate_config import Gate, Group
+from gate_config import Gate
 from test_debt_hop import pins, rule_blocks, todos
 from test_debt_schedule import NEW, install, project, recorded, schedules, updated
 from test_join_debt import (
@@ -136,8 +136,8 @@ def _install_fake_osv(
     scanner.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setattr(gate_runner, "ROOT", project)
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", lambda: None)
-    monkeypatch.setattr(gate_runner, "provision_tools", lambda *_a, **_k: None)
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", mock.Mock())
+    monkeypatch.setattr(gate_runner, "provision_tools", mock.Mock())
 
 
 def _write_osv_gates(root: Path, base_branch: str) -> None:
@@ -661,6 +661,19 @@ def _adopt_parent_update(
     return update_origin(project, branch, head)
 
 
+def _land_main_fix(
+    project: Path, rel: str, text: str, base: str, expected: list[tuple[int, int]]
+) -> str:
+    git(project, "switch", "-q", "main")
+    (project / rel).write_text(text)
+    commit(project, f"main fix in {rel}")
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == expected
+    head = amend_debt(project)
+    debt.require_shrink(project, base, full=True)
+    return update_origin(project, "main", head)
+
+
 def test_independent_overlap_does_not_age_unrelated_main_findings(
     project: Path,
 ) -> None:
@@ -706,16 +719,13 @@ def test_independent_overlap_does_not_age_unrelated_main_findings(
     commit(project, "fix 3 findings keeping 25")
     _adopt_and_land_develop(project, [(10, 3), (20, 1)])
 
-    git(project, "switch", "-q", "main")
-    (project / "src/main_extra.py").write_text(
-        "".join(f"extra{i} = {i}  # TODO main\n" for i in range(17))
+    main_v2 = _land_main_fix(
+        project,
+        "src/main_extra.py",
+        "".join(f"extra{i} = {i}  # TODO main\n" for i in range(17)),
+        main_v1,
+        [(30, 1)],
     )
-    commit(project, "main counted PR fixes 3 findings")
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(30, 1)]
-    main_v2 = amend_debt(project)
-    debt.require_shrink(project, main_v1, full=True)
-    update_origin(project, "main", main_v2)
 
     git(project, "switch", "-qc", "sync/second", "origin/develop")
     merged2 = subprocess.run(
@@ -837,18 +847,17 @@ def test_trimmed_first_batch_keeps_identity_across_second_sync(
         check=False,
     )
     assert merged1.returncode != 0
+    git(project, "checkout", dev_v2, "--", debt_change.SOURCE_FILE)
+    git(project, "add", debt_change.SOURCE_FILE)
     _adopt_and_land_develop(project, [(30, 0), (10, 0), (20, 0)], conflicted=True)
 
-    git(project, "switch", "-q", "main")
-    (project / "src/main_extra.py").write_text(
-        "".join(f"m{i} = {i}  # TODO m\n" for i in range(17))
+    main_v2 = _land_main_fix(
+        project,
+        "src/main_extra.py",
+        "".join(f"m{i} = {i}  # TODO m\n" for i in range(17)),
+        main_v1,
+        [(30, 1)],
     )
-    commit(project, "main fixes 3 findings")
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(30, 1)]
-    main_v2 = amend_debt(project)
-    debt.require_shrink(project, main_v1, full=True)
-    update_origin(project, "main", main_v2)
 
     git(project, "switch", "-qc", "sync/trim-2", "origin/develop")
     merged2 = subprocess.run(

@@ -470,18 +470,13 @@ def _retained_schedules(
     for line in merges:
         parts = line.split()
         if len(parts) > 2 and not ancestor(root, point, parts[1]):
-            p1_rec = base_record(root, parts[1])
-            if p1_rec is None:
+            if base_record(root, parts[1]) is None:
                 return True
             prev = _merge_base(root, parts[1], point)
             if prev is not None and base_record(root, prev) is not None:
                 return True
             m_rec = base_record(root, parts[0])
-            return (
-                m_rec is not None
-                and m_rec.schedules[:n] == start.schedules
-                and p1_rec.schedules[:n] != start.schedules
-            )
+            return m_rec is not None and m_rec.schedules[:n] == start.schedules
     return True
 
 
@@ -617,27 +612,21 @@ def _pair_extra_schedules(
                 o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
             else:
                 t_totals[t_idx] = max(0, t_totals[t_idx] - overlap)
-    untouched_ours = [
+    kept_ours = [
         (total, prs)
-        for total, (orig, prs, _, _) in zip(o_totals, ours, strict=True)
-        if total == orig and total
+        for total, (_, prs, _, _) in zip(o_totals, ours, strict=True)
+        if total
     ]
-    trimmed_ours = [
-        (total, prs)
-        for total, (orig, prs, _, _) in zip(o_totals, ours, strict=True)
-        if 0 < total < orig
+    kept_theirs = [
+        (total, prs) for total, prs in zip(t_totals, t_prs, strict=True) if total
     ]
-    untouched_theirs = [
-        (total, prs)
-        for total, (orig, _, _, _), prs in zip(t_totals, theirs, t_prs, strict=True)
-        if total == orig and total
-    ]
-    trimmed_theirs = [
-        (total, prs)
-        for total, (orig, _, _, _), prs in zip(t_totals, theirs, t_prs, strict=True)
-        if 0 < total < orig
-    ]
-    return untouched_ours + untouched_theirs + trimmed_ours + trimmed_theirs
+    all_theirs_kept = all(
+        total == orig and prs == orig_prs
+        for total, (orig, orig_prs, _, _), prs in zip(
+            t_totals, theirs, t_prs, strict=True
+        )
+    )
+    return (kept_theirs + kept_ours) if all_theirs_kept else (kept_ours + kept_theirs)
 
 
 def _shared_only_join(
