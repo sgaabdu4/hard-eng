@@ -103,6 +103,13 @@ EMPTY_REACT = VITE.replace("MOUNT", '<div id="root"></div>')
             },
             id="next-app-with-no-entry",
         ),
+        pytest.param(
+            {
+                "lib/main.dart": "void main() {}\n",
+                "ios/Runner/Base.lproj/LaunchScreen.storyboard": "<document/>\n",
+            },
+            id="native-app-with-a-launch-screen",
+        ),
         pytest.param({"public/index.html": EMPTY_REACT}, id="public-folder"),
         pytest.param({"dist/index.html": EMPTY_REACT}, id="build-output"),
         pytest.param(
