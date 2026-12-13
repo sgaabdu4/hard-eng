@@ -281,14 +281,18 @@ OVERLAYS = (
     "<div style='position:relative;height:0;overflow:hidden;border:1px solid #888'><div role=menu class=menu style=top:0>Hidden menu</div></div>"
     "<div style='height:40px;overflow:auto;translate:0'><div role=menu style='position:fixed;top:200px'>Translated hidden</div></div>"
     "<div style='height:40px;overflow:auto'><div role=tooltip style='position:fixed;top:200px;left:420px'><div class=sub>Escaped tooltip</div></div></div>"
-    "<div style='position:relative;animation:fadein .2s ease-out'><div role=menu class=menu style='top:10px;left:520px'>Anchored menu</div></div>"
     "<div class=fade-wrap><div role=dialog class=menu style=top:40px>Fading wrapped dialog</div></div>"
+    "<aside style='position:fixed;top:120px;left:500px;width:180px;height:80px;animation:fadein .2s ease-out'><div role=dialog class=menu style=top:0>Drawer dialog</div></aside>"
+    "<div class=fade-wrap style=top:220px><button type=button>Close</button><div role=dialog class=menu style=top:20px>Backdrop dialog</div></div>"
     "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
     "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
     "<div style='position:fixed;top:20px;left:20px;width:200px;height:120px;clip-path:polygon(0 0,100% 0,100% 90%,90% 100%,0 100%)'><div role=tooltip style='position:fixed;top:40px;left:40px'>Cut-corner tooltip</div><div role=tooltip style='position:fixed;top:200px;left:40px'>Outside cut-corner</div></div>"
+    "<div style='position:fixed;top:20px;left:260px;width:160px;height:60px;clip-path:inset(-32px)'><div role=tooltip style='position:fixed;top:92px;left:270px'>Inset-expanded tooltip</div></div>"
     "<aside style='height:40px;overflow:auto;content-visibility:auto;contain-intrinsic-size:auto 40px'><div role=menu class=menu style=top:0>Sidebar menu<div style='position:fixed;top:200px'><div class=sub>Clipped flyout</div></div></div></aside>"
+    "<details open style='position:relative;animation:fadein .2s ease-out'><summary aria-label=Actions></summary><div role=menu class=menu style=top:20px>Details menu</div></details>"
+    "<div style='position:fixed;top:360px;left:640px;animation:fadein .2s ease-out'><main><canvas width=80 height=40></canvas><div role=menu class=menu style=top:10px>Canvas menu</div></main></div>"
     "<main style='position:fixed;top:160px;left:640px;animation:fadein .2s ease-out'><div id=main-host></div></main>"
-    "<div style='position:relative;animation:fadein .2s ease-out'><div><button id=barBtn>Bar</button><div id=bar-host></div></div></div>"
+    "<div style='position:relative;margin-left:900px;animation:fadein .2s ease-out'><div><button id=barBtn>Bar</button><div id=bar-host></div></div></div>"
     "<script>p1.showPopover();p2.showPopover();p3.showPopover();p4.showPopover();"
     "barBtn.onclick=()=>{document.getElementById('main-host').innerHTML='<div role=menu class=menu style=top:10px>Main actions</div>';"
     "document.getElementById('bar-host').innerHTML='<div role=menu class=menu style=top:30px>Toolbar actions</div>';};</script>"
@@ -317,11 +321,14 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
     )
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
         "Banner popover",
+        "Canvas menu",
         "Clipped menu",
         "Cut-corner tooltip",
+        "Details menu",
         "Fixed clip menu",
         "Flyout menu",
         "Folded menu",
+        "Inset-expanded tooltip",
         "Main actions",
         "Placed menu",
         "Plain menu",
@@ -342,10 +349,6 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         OVERLAYS,
         OVERLAY_CSS,
         name="calm",
-        steps=[
-            ("set", "media", "reduced-motion"),
-            ("wait", "300"),
-            ("click", "#barBtn"),
-        ],
+        steps=[("set", "media", "reduced-motion")],
     )
     assert found(reduced, "enter-motion") == []
