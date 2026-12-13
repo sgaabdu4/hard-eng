@@ -213,6 +213,8 @@ _PICTURE = "![shot](https://github.com/user-attachments/assets/shot)"
         ("{}: " + _PICTURE, "", False),
         ("{}:", "https://github.com/user-attachments/assets/shot", False),
         ("{}:", f"/uploads/{'a' * 32}/shot.png", False),
+        ("{}: [loading state]", "", True),
+        ("{}:", "<https://example.com/shot.png>", False),
     ],
     ids=[
         "bold-diagram",
@@ -222,6 +224,8 @@ _PICTURE = "![shot](https://github.com/user-attachments/assets/shot)"
         "same-line-picture",
         "label-link",
         "label-gitlab-upload",
+        "label-bracketed-text",
+        "label-autolink",
     ],
 )
 def test_bold_diagram_labels_are_no_ui_evidence_labels(
