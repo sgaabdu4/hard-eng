@@ -19,7 +19,12 @@ from local_ui_proof import (
     evidence_root,
     local_visible_context,
 )
-from ui_plan_owner import owner_lines, plans_reference_problem
+from ui_plan_owner import (
+    owner_lines,
+    plans_reference_problem,
+    surface_line,
+    surface_routes,
+)
 from ui_proof import (
     ROUTE_PARAM,
     UNCHANGED_LINE,
@@ -28,7 +33,6 @@ from ui_proof import (
     is_native,
     reference_problem,
     reference_section,
-    surface_routes,
 )
 
 NOT_SLUG = re.compile(r"[^A-Za-z0-9]+")
@@ -180,30 +184,24 @@ def _route_groups(
     return tuple(groups)
 
 
-def _surface_line(text: str) -> str | None:
-    return next(
-        (
-            line
-            for line in reference_section(text).splitlines()
-            if line.startswith("Surface:")
-        ),
-        None,
-    )
-
-
 def _native_only_plan(
     root: Path,
     name: str,
-    owners: dict[str, list[str]],
-    web_files: set[str],
+    text: str,
+    vis_owners: dict[str, list[str]],
+    visible: list[str],
+    candidates: list[str],
 ) -> bool:
-    owned = owners.get(name, [])
+    if not vis_owners:
+        return False
+    owned = list(dict.fromkeys((*vis_owners[name], *owner_lines(text, candidates))))
     if not owned or not is_native(owned, root):
         return False
     covered = {
-        file for other, files in owners.items() if other != name for file in files
+        file for other, files in vis_owners.items() if other != name for file in files
     }
-    return web_files <= covered
+    uncovered = [file for file in visible if file not in covered]
+    return not uncovered or uncovered == owned or is_native(uncovered, root)
 
 
 def _web_plan_routes(
@@ -211,22 +209,24 @@ def _web_plan_routes(
     active: dict[str, str],
     plan_routes: dict[str, tuple[str, ...]],
     visible: list[str],
+    candidates: list[str],
 ) -> tuple[dict[str, tuple[str, ...]], str | None]:
-    owners = (
+    if all(plan_routes.values()):
+        return plan_routes, None
+    vis_owners = (
         {name: list(owner_lines(text, visible)) for name, text in active.items()}
         if len(active) > 1
         else {}
     )
-    web_files = (
-        {name for name in visible if not is_native([name], root)} if owners else set()
-    )
     web: dict[str, tuple[str, ...]] = {}
     unread: list[str] = []
     for name, routes in plan_routes.items():
-        if not routes and _native_only_plan(root, name, owners, web_files):
+        if not routes and _native_only_plan(
+            root, name, active[name], vis_owners, visible, candidates
+        ):
             continue
         web[name] = routes
-        if not routes and (line := _surface_line(active[name])) is not None:
+        if not routes and (line := surface_line(active[name])) is not None:
             unread.append(f"{name}: `{line}`")
     if not unread:
         return web, None
@@ -246,6 +246,7 @@ def _web_evidence(
     active: dict[str, str],
     plan_routes: dict[str, tuple[str, ...]],
     visible: list[str],
+    candidates: list[str],
     dirty_ui: bool,
     min_mtime_ns: int,
     new_findings: NewFindings,
@@ -254,7 +255,9 @@ def _web_evidence(
     from ui_drift import library_file, screens_problem
     from ui_regress import regress_problem
 
-    web_routes, problem = _web_plan_routes(root, active, plan_routes, visible)
+    web_routes, problem = _web_plan_routes(
+        root, active, plan_routes, visible, candidates
+    )
     if problem:
         if (library := library_file(root, visible)) is not None:
             problem += f"; {library} is in the shared UI library, so the plan's Surface must name 2 or more routes"
@@ -340,6 +343,7 @@ def ui_evidence(
             active,
             plan_routes,
             visible,
+            candidates,
             dirty_ui,
             min_mtime_ns,
             new_findings,

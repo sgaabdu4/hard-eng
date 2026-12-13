@@ -28,7 +28,6 @@ from ui_proof import (
     matches,
     measured_digest_problem,
     merge_base,
-    surface_routes,
     unchanged_problem,
     visible_files,
 )
@@ -379,6 +378,8 @@ def _active_plan_texts(
 
 
 def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
+    from ui_plan_owner import surface_routes
+
     if routes := surface_routes(plan_text):
         return routes
     tail = reference.rpartition(" — ")[2].strip()
