@@ -76,7 +76,7 @@ UV_VALUE_FLAGS = frozenset(
         "--refresh-package",
     }
 )
-PYTHON_VALUE_FLAGS = frozenset({"-W", "-X", "-Q", "--check-hash-based-pycs"})
+PYTHON_VALUE_FLAGS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 INCLUDES = (["include"], ["-include"], ["sinclude"])
 BUILT_IN = frozenset({("npm run", "env")})

@@ -94,7 +94,12 @@ def _write_fake_claude_delegate(
 
 
 def _write_fake_codex_delegate(
-    bin_dir: Path, parent_id: str, child_id: str, rule_path: str, rule_text: str
+    bin_dir: Path,
+    parent_id: str,
+    child_id: str,
+    rule_path: str,
+    rule_text: str,
+    spec_path: str,
 ) -> Path:
     parent_events = [
         {"type": "thread.started", "thread_id": parent_id},
@@ -157,9 +162,7 @@ def _write_fake_codex_delegate(
                 "item": {
                     "type": "FileChange",
                     "status": "completed",
-                    "changes": {
-                        "/tmp/project/e2e/idle.spec.ts": {"type": "add", "content": "x"}
-                    },
+                    "changes": {spec_path: {"type": "add", "content": "x"}},
                 },
             },
         },
@@ -232,7 +235,14 @@ def _assert_delegate_cli_runs(
     user_codex = tmp_path / "user-codex"
     user_codex.mkdir()
     (user_codex / "auth.json").write_text("{}\n")
-    _write_fake_codex_delegate(bin_dir, "parent-1", "child-1", TESTING_RULE, rule_text)
+    _write_fake_codex_delegate(
+        bin_dir,
+        "parent-1",
+        "child-1",
+        TESTING_RULE,
+        rule_text,
+        str(root / "e2e/idle.spec.ts"),
+    )
     monkeypatch.setenv("CODEX_HOME", str(user_codex))
     agent = codex_run(
         codex_project,
@@ -333,7 +343,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
             ),
             Action(
                 "command",
-                'python3 -c \'print(open("e2e/idle.spec.ts").read())\'',
+                "python3 -c 'print(open(\"e2e/idle.spec.ts\").read())'",
                 True,
                 "ok",
                 "ok",

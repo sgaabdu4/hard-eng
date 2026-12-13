@@ -1,7 +1,7 @@
 """HE-LIVING-DOCS: extract CLI flags, exported symbols and config keys removed by a branch diff and flag core docs that still name them."""
 
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from plans import _is_test as is_test_path
 from removed_tests import defined_names
@@ -9,13 +9,18 @@ from source_scan import JAVASCRIPT
 
 CLI_FLAG = re.compile(r"(?<![A-Za-z0-9_-])(--[a-z][a-z0-9-]{2,})(?![A-Za-z0-9_-])")
 PY_BINDING = re.compile(r"^([A-Za-z][A-Za-z0-9_]{2,})\s*(?::[^=]+)?=(?!=)")
+PY_FROM_IMPORT = re.compile(r"^from\s+\S+\s+import\s+(.+)")
 JS_REEXPORT = re.compile(r"^export\s+(?:type\s+)?\{([^}]+)\}")
+JS_AS_ALIAS = re.compile(
+    r"^\s*(?:type\s+)?[A-Za-z_]\w*\s+as\s+([A-Za-z][A-Za-z0-9_]{2,})\s*,?\s*$"
+)
 TOP_FUNC = re.compile(
     r"^(?:(?:public|open)\s+)?(?:func|type|const|var)\s+([A-Za-z]\w*)\b"
 )
 JSON_KEY = re.compile(r'"([A-Za-z][A-Za-z0-9_-]{2,})"\s*:')
 TOML_TABLE = re.compile(r"^\s*\[+([^\]]+)\]+")
 TOML_ASSIGN = re.compile(r"""^\s*([A-Za-z0-9_."' -]+?)\s*=""")
+TOML_SEGMENT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 YAML_KEY = re.compile(r"""^\s*["']?([A-Za-z][A-Za-z0-9_-]{2,})["']?\s*:""")
 IDENT_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,}")
 SCRIPT_PREFIX = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+run|make)\s+\S+\s*")
@@ -58,18 +63,24 @@ def _js_reexports(line: str) -> list[str]:
     return found
 
 
-def _exported_names(suffix: str, line: str) -> list[str]:
-    if not line or line[0].isspace() or line.startswith(("#", "//", "/*", "*")):
+def _py_reexports(line: str, is_init: bool) -> list[str]:
+    match = PY_FROM_IMPORT.match(line)
+    if not match:
         return []
-    if suffix in {".py", ".pyi"} and (binding := PY_BINDING.match(line)):
-        return [binding[1]]
-    if suffix in JAVASCRIPT and (reexported := _js_reexports(line)):
-        return reexported
-    prefixes = EXPORT_PREFIXES.get(suffix)
-    if prefixes is not None:
-        return _public_defined(line) if line.startswith(prefixes) else []
-    if suffix not in {".go", ".swift"}:
-        return []
+    body = match[1].split("#", 1)[0].strip().strip("()")
+    found: list[str] = []
+    for item in body.split(","):
+        part = item.strip()
+        if " as " in part:
+            alias = part.split(" as ", 1)[1].strip()
+            if IDENT_TOKEN.fullmatch(alias):
+                found.append(alias)
+        elif is_init and IDENT_TOKEN.fullmatch(part):
+            found.append(part)
+    return found
+
+
+def _go_or_swift_names(suffix: str, line: str) -> list[str]:
     if match := TOP_FUNC.match(line):
         word = match[1]
         if len(word) >= 3 and (suffix == ".swift" or word[0].isupper()):
@@ -77,14 +88,31 @@ def _exported_names(suffix: str, line: str) -> list[str]:
     return _public_defined(line) if suffix == ".swift" else []
 
 
+def _exported_names(suffix: str, line: str, is_init: bool = False) -> list[str]:
+    if suffix in JAVASCRIPT and (alias := JS_AS_ALIAS.match(line)):
+        return [alias[1]]
+    if not line or line[0].isspace() or line.startswith(("#", "//", "/*", "*")):
+        return []
+    if suffix in {".py", ".pyi"}:
+        if binding := PY_BINDING.match(line):
+            return [binding[1]]
+        if reexported := _py_reexports(line, is_init):
+            return reexported
+    if suffix in JAVASCRIPT and (reexported := _js_reexports(line)):
+        return reexported
+    if (prefixes := EXPORT_PREFIXES.get(suffix)) is not None:
+        return _public_defined(line) if line.startswith(prefixes) else []
+    return _go_or_swift_names(suffix, line) if suffix in {".go", ".swift"} else []
+
+
 def _toml_keys(line: str) -> list[str]:
     match = TOML_TABLE.match(line) or TOML_ASSIGN.match(line)
     if not match:
         return []
     parts = [part.strip().strip("\"'") for part in match[1].split(".")]
-    if not parts or not all(IDENT_TOKEN.fullmatch(part) for part in parts):
+    if not parts or not all(TOML_SEGMENT.fullmatch(part) for part in parts):
         return []
-    return [".".join(parts), parts[-1]] if len(parts) > 1 else [parts[0]]
+    return [parts[-1]] if IDENT_TOKEN.fullmatch(parts[-1]) else []
 
 
 def _config_keys(suffix: str, line: str) -> list[str]:
@@ -107,11 +135,13 @@ def _extract_candidates(
         source_path = renames.get(path, path) if renames else path
         if not _is_source_or_config(source_path):
             continue
-        suffix = Path(source_path).suffix.lower()
+        pure = PurePosixPath(source_path)
+        suffix = pure.suffix.lower()
+        is_init = pure.name == "__init__.py"
         for _, line in lines:
             if suffix not in STYLE_SUFFIXES and "--" in line:
                 flags.update(CLI_FLAG.findall(line))
-            names.update(_exported_names(suffix, line))
+            names.update(_exported_names(suffix, line, is_init))
             names.update(_config_keys(suffix, line))
     return flags, names
 
@@ -120,20 +150,17 @@ def _filter_still_present(
     texts: dict[str, str], flags: set[str], names: set[str]
 ) -> tuple[set[str], set[str]]:
     remaining_flags = set(flags)
-    remaining_plain = {name for name in names if "." not in name}
-    remaining_dotted = {name for name in names if "." in name}
+    remaining_names = set(names)
     for path, text in texts.items():
-        if not remaining_flags and not remaining_plain and not remaining_dotted:
+        if not remaining_flags and not remaining_names:
             break
         if not _is_source_or_config(path):
             continue
         if remaining_flags and "--" in text:
             remaining_flags.difference_update(CLI_FLAG.findall(text))
-        if remaining_plain:
-            remaining_plain.difference_update(IDENT_TOKEN.findall(text))
-        if remaining_dotted and "." in text:
-            remaining_dotted = {item for item in remaining_dotted if item not in text}
-    return remaining_flags, remaining_plain | remaining_dotted
+        if remaining_names:
+            remaining_names.difference_update(IDENT_TOKEN.findall(text))
+    return remaining_flags, remaining_names
 
 
 def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
@@ -141,14 +168,9 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
     if flags and "--" in line:
         found.update(flags.intersection(CLI_FLAG.findall(line)))
     if names and "`" in line:
-        plain = {name for name in names if "." not in name}
-        dotted = [name for name in names if "." in name]
         for span in line.split("`")[1::2]:
             stripped = SCRIPT_PREFIX.sub("", span.strip())
-            matched_dotted = [item for item in dotted if item in stripped]
-            found.update(matched_dotted)
-            leaves = {item.rsplit(".", 1)[-1] for item in matched_dotted}
-            found.update(plain.intersection(IDENT_TOKEN.findall(stripped)) - leaves)
+            found.update(names.intersection(IDENT_TOKEN.findall(stripped)))
     return sorted(found)
 
 

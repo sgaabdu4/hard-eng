@@ -18,7 +18,11 @@ NUMBERED_ITEM = re.compile(r"(?:^|\s)\(\d+\)\s+")
 LEADING_TAG = re.compile(r"^(?:fail(?:ed)?|error|hard eng)\b[:\s-]*", re.IGNORECASE)
 FILE_LOC = re.compile(r"^[\w./-]+\.[A-Za-z0-9]+(?::#?)+:\s*")
 SUMMARY_LINE = re.compile(
-    r"^(?:failed gates:|hard eng:\s*verification failed|fail\s+\S+\s*\()", re.IGNORECASE
+    r"^(?:failed gates:|first lines of the other failing gates:|"
+    r"hard eng:\s*verification failed|fail\s+\S+\s*\(|"
+    r"found\s+(?:\d+|#)\s+errors?\.?$|info\s+(?:\d+|#)\s+diagnostics?\b|"
+    r"(?:-->|->)\s*[\w./-]+\.[A-Za-z0-9]+:)",
+    re.IGNORECASE,
 )
 TEST_REF = re.compile(r"[\w./-]+\.(?:py|ts|tsx|js|jsx|dart|rs|swift|go)::[A-Za-z_]\w*")
 NOISE = re.compile(r"`[^`]*`|\b[0-9a-f]{7,}\b|\b\d+\b")
@@ -27,8 +31,7 @@ SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
 
 def _diagnostic_lines(text: str) -> list[str]:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    real = [line for line in lines if not SUMMARY_LINE.match(line)]
-    return real or lines[:1]
+    return [line for line in lines if not SUMMARY_LINE.match(line)]
 
 
 def _normalize_kind(text: str) -> str:

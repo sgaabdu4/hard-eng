@@ -103,6 +103,12 @@ def destination(line: str, start: int) -> tuple[str, int] | None:
     return line[start:end], end
 
 
+def _definition_target(line: str) -> str | None:
+    definition = DEFINITION.match(line)
+    target = destination(line, definition.end()) if definition else None
+    return target[0] if target and DEFINITION_END.fullmatch(line, target[1]) else None
+
+
 def link_targets(line: str) -> list[str]:
     """The destinations of the links of a line outside its code spans, also of an image in a label, and of a reference definition; a link title may follow a destination. A reference definition is read from the whole line, since its label may hold a code span, and it ends with its destination or a title, so a `[Note]: ...` sentence is none."""
     shown = CODE_SPAN.sub("", line)
@@ -115,10 +121,8 @@ def link_targets(line: str) -> list[str]:
         for target, end in filter(None, found)
         if target and LINK_END.match(shown, end)
     ]
-    definition = DEFINITION.match(line)
-    target = destination(line, definition.end()) if definition else None
-    if target and DEFINITION_END.fullmatch(line, target[1]):
-        targets.append(target[0])
+    if defined := _definition_target(line):
+        targets.append(defined)
     return [target for target in targets if target]
 
 
@@ -303,7 +307,7 @@ def _is_pointer_clause(clause: str, start: int, end: int, all_ids: set[str]) -> 
 def _line_restatements(
     name: str, number: int, line: str, checked: set[str], all_ids: set[str]
 ) -> list[str]:
-    if DEFINITION.match(line):
+    if _definition_target(line) is not None:
         return []
     flagged: set[str] = set()
     hits: list[str] = []
@@ -480,11 +484,11 @@ def skill_size(root: Path, name: str, size: int) -> list[str]:
     return []
 
 
-def _is_skill_reference(root: Path, name: str) -> bool:
+def _is_skill_reference(texts: dict[str, str], name: str) -> bool:
     if not name.endswith(".md") or name.startswith(".agents/skill-sources/"):
         return False
     skill, found, _ = f"/{name}".partition("/references/")
-    return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
+    return bool(found) and f"{skill[1:]}/SKILL.md" in texts
 
 
 def _reconstruct_old_text(
@@ -510,7 +514,6 @@ def _reconstruct_old_text(
 
 
 def long_reference_hits(
-    root: Path,
     texts: dict[str, str],
     changed: set[str] | None,
     added: dict[str, list[tuple[int, str]]] | None = None,
@@ -522,13 +525,17 @@ def long_reference_hits(
     candidates = [
         name
         for name in sorted(changed)
-        if name in texts and _is_skill_reference(root, name)
+        if name in texts and _is_skill_reference(texts, name)
     ]
     if not candidates:
         return []
-    from project_files import installed_paths
+    from doc_checks import installed_skills
 
-    installed = tuple(installed_paths(root))
+    installed = tuple(
+        f".agents/skills/{skill}/"
+        for skill in installed_skills(texts)
+        if "/" not in skill
+    )
     hits: list[str] = []
     for name in candidates:
         if name.startswith(installed):
