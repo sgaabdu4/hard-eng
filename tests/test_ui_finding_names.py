@@ -75,6 +75,25 @@ COUNT_NAME_READS = (
 )
 
 
+def name_reads_record(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    css: str = "",
+    name: str = "t",
+) -> tuple[int, dict[str, object]]:
+    seen: list[str] = []
+
+    def record(_site: object, _format: str, *args: object) -> None:
+        seen.append(str(args[0]))
+
+    monkeypatch.setattr(Site, "log_message", record)
+    got = measure_html(tmp_path, site, browser, COUNT_NAME_READS + body, css, name=name)
+    return sum("/read-name" in line for line in seen), got
+
+
 def name_reads(
     tmp_path: Path,
     site: str,
@@ -83,14 +102,7 @@ def name_reads(
     body: str,
     css: str = "",
 ) -> int:
-    seen: list[str] = []
-
-    def record(_site: object, _format: str, *args: object) -> None:
-        seen.append(str(args[0]))
-
-    monkeypatch.setattr(Site, "log_message", record)
-    measure_html(tmp_path, site, browser, COUNT_NAME_READS + body, css)
-    return sum("/read-name" in line for line in seen)
+    return name_reads_record(tmp_path, site, browser, monkeypatch, body, css)[0]
 
 
 def test_a_block_under_the_accent_limit_computes_no_selector(
@@ -191,51 +203,39 @@ ALIGNMENT_CASES = {
 
 ALIGNMENT_PAIR = {
     "cell-baseline": (
-        "Bo",
-        'td[name="right-cell"]',
-        "with",
         "Ann",
-        'td[name="left-cell"]',
+        ["Ann", "Bo"],
+        ['td[name="left-cell"]', 'td[name="right-cell"]'],
         1,
     ),
     "column-edge": (
-        "Bo",
-        'td[name="col-cell"]',
-        "with",
         "Owner",
-        'th[name="col-head"]',
+        ["Owner", "Bo"],
+        ['th[name="col-head"]', 'td[name="col-cell"]'],
         1,
     ),
     "column-edge-align": (
-        "9",
-        'td[name="col-cell"]',
-        "with",
         "Total",
-        'th[name="col-head"]',
+        ["Total", "9"],
+        ['th[name="col-head"]', 'td[name="col-cell"]'],
         1,
     ),
     "list-header-edge": (
         "Name",
-        'span[name="head-col"]',
-        "with",
-        "Ann",
-        'div[name="row-col"]',
+        ["Name", "Ann"],
+        ['span[name="head-col"]', 'div[name="row-col"]'],
         1,
     ),
     "leading-align": (
         "Fix the build",
-        'div[name="lead-copy"]',
-        "lead",
-        "span",
-        'span[name="lead-tile"]',
+        ["Fix the build", "span"],
+        ['div[name="lead-copy"]', 'span[name="lead-tile"]'],
         2,
     ),
     "stacked-card-edges": (
         "Full width card",
-        'div[name="bottom-card"]',
-        "above",
-        "Short summary",
-        'div[name="top-card"]',
+        ["Full width card", "Short summary"],
+        ['div[name="bottom-card"]', 'div[name="top-card"]'],
         1,
     ),
 }
@@ -248,48 +248,76 @@ def test_paired_alignment_findings_name_both_elements_selectors_values_and_limit
     body, css = ALIGNMENT_CASES[case]
     rule = "column-edge" if case.startswith("column-edge") else case
     [item] = found(measure_html(tmp_path, site, browser, body, css), rule)
-    at, sel, other_key, other, other_sel, limit = ALIGNMENT_PAIR[case]
-    assert (item["at"], item["selector"]) == (at, sel)
-    assert (item[other_key], item[f"{other_key}_selector"]) == (other, other_sel)
-    assert item["limit"] == limit
+    at, elements, selectors, limit = ALIGNMENT_PAIR[case]
+    assert item["at"] == at and item["limit"] == limit
+    if case in ("cell-baseline", "column-edge", "column-edge-align"):
+        assert (item["elements"], item["selectors"]) == (elements, selectors)
+    elif case == "list-header-edge":
+        assert (item["at"], item["with"]) == tuple(elements)
+        assert (item["selector"], item["with_selector"]) == tuple(selectors)
+    elif case == "leading-align":
+        assert (item["at"], item["lead"]) == tuple(elements)
+        assert (item["selector"], item["lead_selector"]) == tuple(selectors)
+    else:
+        assert (item["at"], item["above"]) == tuple(elements)
+        assert (item["selector"], item["above_selector"]) == tuple(selectors)
     if case == "cell-baseline":
         lo, hi = cast(list[float], item["baselines"])
         assert 2.5 < hi - lo < 3.5
     elif case.startswith("column-edge"):
-        lo, hi = cast(list[int], item["values"])
+        lo, hi = cast(list[float], item["values"])
         assert hi - lo == 4 if case == "column-edge" else hi > lo
+        if case == "column-edge-align":
+            assert item["aligns"] == ["start", "end"]
     elif case == "list-header-edge":
-        assert cast(int, item["row"]) - cast(int, item["header"]) > 1
+        assert cast(float, item["row"]) - cast(float, item["header"]) > 1
     elif case == "leading-align":
-        lead_top, line_top = cast(list[int], item["values"])
-        assert lead_top - line_top == item["top"]
+        lead_top, line_top = cast(list[float], item["values"])
+        assert round(lead_top - line_top, 2) == item["top"]
     else:
-        left_edges = cast(list[int], item["left_edges"])
-        right_edges = cast(list[int], item["right_edges"])
-        assert abs(left_edges[0] - left_edges[1]) == item["left"]
-        assert abs(right_edges[0] - right_edges[1]) == item["right"]
+        left_edges = cast(list[float], item["left_edges"])
+        right_edges = cast(list[float], item["right_edges"])
+        assert round(abs(left_edges[0] - left_edges[1]), 2) == item["left"]
+        assert round(abs(right_edges[0] - right_edges[1]), 2) == item["right"]
 
 
 def test_clean_aligned_and_spaced_pages_compute_no_selector(
     tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    body = (
-        "<table><tr><th>Name</th><th>Owner</th></tr>"
-        "<tr><td>Ann</td><td>Bo</td></tr></table>"
-        "<div class=head><span>Name</span><span>Role</span></div>"
-        "<ul class=rows><li><div>Ann</div><div>Admin</div></li>"
-        "<li><div>Bo</div><div>Lead</div></li></ul>"
-        "<div class=item><span class=tile aria-hidden=true></span>"
-        "<div class=text><div>Fix the build</div><div>Due Monday</div>"
-        "<div>Owned by Ann</div></div></div>"
-        '<div class="card">Card one</div><div class="card">Card two</div>'
-        '<section style="margin-top:16px">'
-        '<div style="height:20px;background:#eee">A</div>'
-        '<div style="margin-top:8px;height:20px;background:#eee">B</div>'
-        '<div style="margin-top:8px;height:20px;background:#eee">C</div></section>'
-    )
+    def page(count: int) -> str:
+        items = "".join(
+            f"<li><div>User {n}</div><div>Role</div></li>" for n in range(count)
+        )
+        return (
+            "<table><tr><th>Name</th><th>Owner</th></tr>"
+            "<tr><td>Ann</td><td>Bo</td></tr></table>"
+            "<div class=head><span>Name</span><span>Role</span></div>"
+            f"<ul class=rows>{items}</ul>"
+            "<div class=item><span class=tile aria-hidden=true></span>"
+            "<div class=text><div>Fix the build</div><div>Due Monday</div>"
+            "<div>Owned by Ann</div></div></div>"
+            '<div class="card">Card one</div><div class="card">Card two</div>'
+            '<section style="margin-top:16px">'
+            '<div style="height:20px;background:#eee">A</div>'
+            '<div style="margin-top:8px;height:20px;background:#eee">B</div>'
+            '<div style="margin-top:8px;height:20px;background:#eee">C</div></section>'
+        )
+
     css = TABLE_CSS + LIST_CSS + LEAD_CSS + CARD_CSS
-    assert name_reads(tmp_path, site, browser, monkeypatch, body, css) == 0
+    reads_small, rec_small = name_reads_record(
+        tmp_path, site, browser, monkeypatch, page(2), css, name="small"
+    )
+    reads_large, rec_large = name_reads_record(
+        tmp_path, site, browser, monkeypatch, page(12), css, name="large"
+    )
+    parts_small = cast(
+        list[object], cast(dict[str, object], rec_small["measured"])["parts"]
+    )
+    parts_large = cast(
+        list[object], cast(dict[str, object], rec_large["measured"])["parts"]
+    )
+    assert reads_small == len(parts_small)
+    assert reads_large == len(parts_large) == reads_small
 
 
 SPACING_CASES = {
@@ -328,12 +356,14 @@ def test_paired_spacing_findings_name_both_elements_selectors_values_and_limit(
     [item] = found(measure_html(tmp_path, site, browser, body, css), rule)
     assert item["limit"] == 1
     if rule == "uneven-gap":
-        assert (item["at"], item["selector"]) == ("Delta", 'div[name="row-d"]')
-        assert (item["with"], item["with_selector"]) == ("Beta", 'div[name="row-b"]')
+        assert item["at"] == "Alpha"
+        assert item["elements"] == ["Beta", "Delta"]
+        assert item["selectors"] == ['div[name="row-b"]', 'div[name="row-d"]']
         assert item["gaps"] == [8, 8, 16] and item["values"] == [8, 16]
     else:
-        assert (item["at"], item["selector"]) == ("Three", 'li[name="item-3"]')
-        assert (item["with"], item["with_selector"]) == ("One", 'li[name="item-1"]')
+        assert item["at"] == "One"
+        assert item["elements"] == ["One", "Three"]
+        assert item["selectors"] == ['li[name="item-1"]', 'li[name="item-3"]']
         assert item["values"] == [12, 12, 18] and item["pair"] == [12, 18]
 
 
@@ -362,20 +392,31 @@ def test_drift_problem_names_both_elements_selectors_values_and_limit(
         'one-1280.png and two-1280.png draw the same part (Orders 0 `li[name="order-row"]` '
         'and People 0 `li[name="team-row"]`) with padding 12 against 18 (limit 1 px) at 1280 px;'
     ) in problem
-    legacy = [
+    key = ["main", "div", "section", 0, 1, 0, "SPAN", True, 16]
+    mixed = [
         {
             "image": "a-1280.png",
             "width": 1280,
             "measured": {
                 "parts": [
                     {
-                        "key": ["main", "li", "ul", 0, 1, 0, "SPAN", True, 16],
-                        "at": "Alpha",
-                        "padding": [8, 8, 8, 8],
-                        "gap": 8,
+                        "key": key,
+                        "at": "Orders",
+                        "selector": "div",
+                        "padding": [8] * 4,
+                        "gap": 20,
                         "radius": 0,
                         "offset": 0,
-                    }
+                    },
+                    {
+                        "key": key,
+                        "at": "Summary",
+                        "selector": "div",
+                        "padding": [24] * 4,
+                        "gap": 4,
+                        "radius": 0,
+                        "offset": 0,
+                    },
                 ]
             },
         },
@@ -385,78 +426,153 @@ def test_drift_problem_names_both_elements_selectors_values_and_limit(
             "measured": {
                 "parts": [
                     {
-                        "key": ["main", "li", "ul", 0, 1, 0, "SPAN", True, 16],
-                        "at": "Beta",
-                        "padding": [16, 16, 16, 16],
-                        "gap": 8,
+                        "key": key,
+                        "at": "People",
+                        "selector": "div",
+                        "padding": [16] * 4,
+                        "gap": 20,
                         "radius": 0,
                         "offset": 0,
-                    }
+                    },
+                    {
+                        "key": key,
+                        "at": "Totals",
+                        "selector": "div",
+                        "padding": [24] * 4,
+                        "gap": 12,
+                        "radius": 0,
+                        "offset": 0,
+                    },
                 ]
             },
         },
     ]
-    [legacy_problem] = ui_drift.drift_problem(legacy)
-    assert (
-        "(Alpha `li` and Beta `li`) with padding 8 against 16 (limit 1 px)"
-        in legacy_problem
+    [mixed_line] = ui_drift.drift_problem(mixed)
+    assert "padding 8 against 16 (Orders `div` and People `div`)" in mixed_line
+    assert "gap 4 against 12 (Summary `div` and Totals `div`)" in mixed_line
+    assert "(limit 1 px)" in mixed_line
+
+
+def test_paired_findings_preserve_dedup_precision_and_disambiguate_identical_siblings(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lead_row = (
+        '<div class=item><span class=tile style="margin-top:14px" aria-hidden=true></span>'
+        "<div class=text><div>Fix the build</div><div>Due Monday</div>"
+        "<div>Owned by Ann</div></div></div>"
     )
+    assert (
+        len(
+            found(
+                measure_html(
+                    tmp_path, site, browser, lead_row * 2, LEAD_CSS, name="dup"
+                ),
+                "leading-align",
+            )
+        )
+        == 1
+    )
+    subpixel = (
+        "<section>"
+        '<div style="height:20px;background:#eee">A</div>'
+        '<div style="margin-top:8.1px;height:20px;background:#eee">B</div>'
+        '<div style="margin-top:9.3px;height:20px;background:#eee">C</div>'
+        "</section>"
+    )
+    [gap_hit] = found(
+        measure_html(tmp_path, site, browser, subpixel, name="sub"), "uneven-gap"
+    )
+    lo, hi = cast(list[float], gap_hit["values"])
+    assert hi - lo > cast(float, gap_hit["limit"])
+    same_text = (
+        '<section><div class=p>Open</div><div class="p wide">Open</div>'
+        "<div class=p>Open</div></section>"
+    )
+    same_css = (
+        ".p{padding:12px;border:1px solid #ccc;margin-bottom:8px}.wide{padding:16px}"
+    )
+    [drift_hit] = found(
+        measure_html(tmp_path, site, browser, same_text, same_css, name="same"),
+        "part-drift",
+    )
+    sels = cast(list[str], drift_hit["selectors"])
+    assert len(sels) == 2 and sels[0] != sels[1] and ":nth-child(" in sels[0]
+    mixed_align = (
+        "<table><tr><th>Name</th><th>Total</th></tr>"
+        "<tr><td>Ann</td><td>Total</td></tr></table>"
+    )
+    mixed_css = (
+        "table{border-collapse:collapse;table-layout:fixed;width:240px}"
+        "th,td{text-align:left;padding:4px 0;font-weight:400}"
+        "th:nth-child(2){width:80px}td:nth-child(2){width:80px;text-align:right}"
+    )
+    [col_hit] = found(
+        measure_html(tmp_path, site, browser, mixed_align, mixed_css, name="mix"),
+        "column-edge",
+    )
+    assert col_hit["aligns"] == ["start", "end"]
 
 
 def test_skipped_elements_are_reported_once_per_capture_with_reason(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
+    wrappers = "".join(
+        f'<div style="display:contents">Wrap {n}</div>' for n in range(42)
+    )
     body = (
-        '<div name="zero-box" style="height:0">Collapsed banner</div>'
-        '<div name="zero-box" style="height:0">Collapsed banner</div>'
-        '<div style="width:0;height:0">Zero box</div>'
-        '<div style="width:200px;height:1px">Thin bar</div>'
-        '<div style="display:contents">Group wrapper</div>'
-        '<div style="position:absolute;left:-9999px;width:100px;height:20px">Off screen</div>'
-        '<span style="display:inline-block;width:20px;height:20px;clip-path:inset(50%)">'
-        "Clipped label</span>"
-        "<table><tr><td><button>Edit</button></td><td>Plain</td></tr></table>"
-        '<section style="display:flex;flex-direction:column;height:140px">'
-        '<div style="width:200px;height:20px;background:#eee">First</div>'
-        '<div style="width:200px;margin-top:8px;height:20px;background:#eee">Second</div>'
-        '<div style="width:200px;margin-top:auto;height:20px;background:#eee">Pushed</div>'
-        "</section>"
-        '<div style="display:none"><p>Hidden child</p></div>'
-        '<div style="visibility:hidden">Invisible</div>'
-        '<div style="opacity:0">Transparent</div>'
-        "<div inert><p>Inert block</p></div>"
-        "<hr>"
+        wrappers
+        + '<div name="zero-box" style="height:0">Collapsed banner</div>'
+        + '<div name="zero-box" style="height:0">Collapsed banner</div>'
+        + '<div style="width:0;height:0">Zero box</div>'
+        + '<div style="width:200px;height:1px">Thin bar</div>'
+        + '<hr style="height:1px;border:0;background:#ccc">'
+        + '<svg width="100" height="10"><rect width="100" height="1"/></svg>'
+        + '<div style="position:absolute;left:-9999px;width:100px;height:20px">Off screen</div>'
+        + '<span style="display:inline-block;width:20px;height:20px;clip-path:inset(50%)">'
+        + "Clipped label</span>"
+        + '<table><tr><td style="text-align:center"><button>Edit</button></td>'
+        + '<td><svg width="12" height="12"><rect width="12" height="12"/></svg></td>'
+        + "<td>Plain</td></tr></table>"
+        + '<section style="display:flex;flex-direction:column;height:180px">'
+        + '<div style="width:200px;height:20px;background:#eee">First</div>'
+        + '<div style="width:200px;margin-top:auto;height:20px;background:#eee">Pushed one</div>'
+        + '<div style="width:200px;margin-top:auto;height:20px;background:#eee">Pushed two</div>'
+        + "</section>"
+        + '<div style="display:flex;gap:8px">'
+        + '<div style="width:80px;height:20px;background:#eee"></div>'
+        + '<div style="width:80px;height:20px;background:#eee"></div>'
+        + "</div>"
+        + '<div style="display:none"><p>Hidden child</p></div>'
+        + '<div style="visibility:hidden">Invisible</div>'
+        + '<div style="opacity:0">Transparent</div>'
+        + '<div inert style="display:contents">Inert wrapper</div>'
+        + "<div inert><p>Inert block</p></div>"
     )
     record = measure_html(tmp_path, site, browser, body)
     measured = cast(dict[str, object], record["measured"])
     skipped = cast(list[dict[str, str]], measured["skipped"])
-    expected = [
-        {
-            "at": "Collapsed banner",
-            "selector": 'div[name="zero-box"]',
-            "why": "zero-height box",
-        },
-        {"at": "Zero box", "selector": "div", "why": "zero-size box"},
-        {"at": "Thin bar", "selector": "div", "why": "box <= 1 px"},
-        {
-            "at": "Group wrapper",
-            "selector": "div",
-            "why": "display: contents has no box",
-        },
-        {"at": "Off screen", "selector": "div", "why": "off-screen"},
-        {"at": "Clipped label", "selector": "span", "why": "clipped out"},
-        {
-            "at": "Edit",
-            "selector": "td",
-            "why": "cell-baseline: cell starts with a control",
-        },
-        {"at": "Pushed", "selector": "div", "why": "uneven-gap: auto margin"},
-    ]
-    for item in expected:
-        assert skipped.count(item) == 1
+    banners = [item for item in skipped if item["at"] == "Collapsed banner"]
+    assert len(banners) == 2 and banners[0]["selector"] != banners[1]["selector"]
+    assert all(item["why"] == "zero-height box" for item in banners)
+    edits = [item for item in skipped if item["at"] == "Edit"]
+    assert len(edits) == 1
+    assert "cell-baseline: cell starts with a control" in edits[0]["why"]
+    assert "column-edge: centred text" in edits[0]["why"]
+    by_why = {(item["at"], item["why"]) for item in skipped}
+    assert ("Wrap 41", "display: contents has no box") in by_why
+    assert ("Zero box", "zero-size box") in by_why
+    assert ("Thin bar", "box <= 1 px") in by_why
+    assert ("hr", "box <= 1 px") in by_why
+    assert ("rect", "box <= 1 px") in by_why
+    assert ("Off screen", "off-screen") in by_why
+    assert ("Clipped label", "clipped out") in by_why
+    assert ("td", "table-cell: no text") in by_why
+    assert ("Pushed one", "uneven-gap: auto margin") in by_why
+    assert ("Pushed two", "uneven-gap: auto margin") in by_why
+    assert ("div", "part-drift: empty repeated part") in by_why
     ats = {item["at"] for item in skipped}
     assert ats.isdisjoint(
-        {"Hidden child", "Invisible", "Transparent", "Inert block", "hr"}
+        {"Hidden child", "Invisible", "Transparent", "Inert wrapper", "Inert block"}
     )
     clean = measure_html(
         tmp_path, site, browser, "<main><p>Plain page</p></main>", name="clean"
