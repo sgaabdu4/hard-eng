@@ -34,7 +34,10 @@ def test_r2_ignored_alias_and_plugin_disagree_or_fallback(
     changes: dict[str, str] = {}
     installer.configure_mcp(ign, changes)
     assert ".mcp.local.json" not in changes
+    assert ".mcp.json" not in changes
     assert ".codex/config.local.toml" not in changes
+    assert ".codex/config.toml" not in changes
+    installer.validate_destinations(ign, changes, ign / ".git/hooks/pre-push")
 
     dis = tmp_path / "plugin-disagree"
     init(dis)
@@ -162,7 +165,7 @@ def test_r2_quoted_inline_toml_shared_alias_sse_precedence_and_strict_types(
     )
     (quoted / ".codex").mkdir(parents=True, exist_ok=True)
     (quoted / ".codex/config.toml").write_text(
-        '"mcp_servers" = { existing = { url = "https://ex.example.test/mcp" } }\n',
+        '"mcp_servers" = {\n  existing = { url = "https://ex.example.test/mcp" },\n}\n',
         encoding="utf-8",
     )
     q_changes: dict[str, str] = {}
@@ -195,6 +198,10 @@ def test_r2_quoted_inline_toml_shared_alias_sse_precedence_and_strict_types(
     sh_changes: dict[str, str] = {}
     installer.configure_mcp(shared, sh_changes)
     assert "shared.mcp.json" not in sh_changes
+    assert ".mcp.json" not in sh_changes
+    assert ".agents/mcp_config.json" not in sh_changes
+    installer.validate_destinations(shared, sh_changes, shared / ".git/hooks/pre-push")
+    validate_whole_project(shared)
 
     sse = tmp_path / "sse-precedence"
     init(sse)
@@ -262,6 +269,9 @@ def test_r2_multiline_and_inline_toml_debt_and_header_redaction(
                         "mcp-remote",
                         "--header",
                         "Authorization: Bearer topsecretcred999",
+                        "--header",
+                        "X-Api-Token: opaquecred777",
+                        "--header=X-Custom-Key: opaquecred888",
                     ],
                 },
             }
@@ -279,6 +289,8 @@ def test_r2_multiline_and_inline_toml_debt_and_header_redaction(
     with pytest.raises(ValueError) as err:
         validate_whole_project(root)
     assert "topsecretcred999" not in str(err.value)
+    assert "opaquecred777" not in str(err.value)
+    assert "opaquecred888" not in str(err.value)
     assert debt.record(root, [], set(), {}) == 0
     commit(root, "record debt")
 
@@ -326,26 +338,26 @@ def test_r2_local_alias_deleted_plugin_triggers_lazy_import_and_t3_docs(
     t3_line = next(line for line in doc.splitlines() if "t3_mcp_servers_read" in line)
     assert "${PLUGIN_ROOT}" in t3_line
 
-    local_alias = tmp_path / "local-alias-trigger"
-    init(local_alias)
+    ex_repo = tmp_path / "example-file-no-trigger"
+    init(ex_repo)
     write_json(
-        local_alias / "shared.mcp.json",
+        ex_repo / ".mcp.json",
         {"mcpServers": {"one": {"command": "node", "args": ["a.js"]}}},
     )
-    (local_alias / ".mcp.json").symlink_to("shared.mcp.json")
-    (local_alias / ".codex").mkdir()
-    (local_alias / ".codex/config.toml").write_text(
+    (ex_repo / ".codex").mkdir()
+    (ex_repo / ".codex/config.toml").write_text(
         '[mcp_servers.one]\ncommand = "node"\nargs = ["b.js"]\n',
         encoding="utf-8",
     )
-    commit(local_alias, "alias drift")
-    alias_hits = [
+    commit(ex_repo, "example trigger base")
+    assert [
         h
-        for hdr, hs in whole_kinds(local_alias, {"shared.mcp.json"})
+        for hdr, hs in whole_kinds(
+            ex_repo, {".agents/plugins/demo/mcp_config.json.example"}
+        )
         if "MCP" in hdr
         for h in hs
-    ]
-    assert any("one" in h for h in alias_hits)
+    ] == []
 
     deleted_plug = tmp_path / "deleted-plugin-trigger"
     init(deleted_plug)
@@ -400,3 +412,84 @@ def test_r2_local_alias_deleted_plugin_triggers_lazy_import_and_t3_docs(
         check=False,
     )
     assert probe.returncode == 0, probe.stderr
+
+
+def test_r3_bundle_codex_fallback_and_multiline_table_debt(
+    installer: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import debt
+    import debt_rules
+
+    for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
+
+    plug = tmp_path / "bundle-sse-fallback"
+    init(plug)
+    write_json(
+        plug / ".mcp.json",
+        {
+            "mcpServers": {
+                "sse-both": {"type": "sse", "url": "https://sse.example.test/sse"},
+                "common": {"command": "node", "args": ["c.js"]},
+            }
+        },
+    )
+    (plug / ".codex").mkdir()
+    (plug / ".codex/config.toml").write_text(
+        '[mcp_servers.sse-both]\nurl = "https://sse.example.test/mcp"\n'
+        '[mcp_servers.common]\ncommand = "node"\nargs = ["c.js"]\n',
+        encoding="utf-8",
+    )
+    write_json(
+        plug / ".agents/plugins/sse-both/plugin.json",
+        {"name": "sse-both", "version": "1.0.0"},
+    )
+    write_json(
+        plug / ".agents/plugins/other/plugin.json",
+        {"name": "other", "version": "1.0.0"},
+    )
+    write_json(
+        plug / ".agents/plugins/other/mcp_config.json",
+        {"mcpServers": {"common": {"command": "node", "args": ["c.js"]}}},
+    )
+    with pytest.raises(ValueError, match="sse-both"):
+        validate_whole_project(plug)
+    plug_changes: dict[str, str] = {}
+    installer.configure_mcp(plug, plug_changes)
+    assert ".agents/plugins/sse-both/mcp_config.json" in plug_changes
+
+    tbl = tmp_path / "multiline-table-debt"
+    init(tbl)
+    write_json(
+        tbl / ".mcp.json",
+        {
+            "mcpServers": {
+                "api": {"command": "node", "args": ["script.js", "base"]},
+                "beta": {"command": "node", "args": ["script.js", "base"]},
+            }
+        },
+    )
+    (tbl / ".codex").mkdir()
+    toml_base = (
+        "[mcp_servers]\n"
+        'api.command = "node"\n'
+        'api.args = [\n  "script.js",\n  "alpha",\n]\n'
+        'beta = { command = "node", args = [\n  "script.js",\n  "alpha",\n] }\n'
+    )
+    (tbl / ".codex/config.toml").write_text(toml_base, encoding="utf-8")
+    base = commit(tbl, "multiline table base").strip()
+    assert debt.record(tbl, [], set(), {}) == 0
+    commit(tbl, "record multiline table debt")
+    (tbl / ".codex/config.toml").write_text(
+        toml_base.replace('"alpha"', '"gamma"'), encoding="utf-8"
+    )
+    added = debt_rules.added_places(tbl, base)
+    remaining = debt_rules.recorded_rules(
+        tbl,
+        whole_kinds(tbl),
+        {f: [(ln, "") for ln in sorted(ls)] for f, ls in added.items()},
+        base,
+        {".codex/config.toml"},
+    )
+    assert any("api" in hit for _, hits in remaining for hit in hits)
+    assert any("beta" in hit for _, hits in remaining for hit in hits)

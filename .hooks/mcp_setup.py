@@ -647,23 +647,24 @@ def configure_mcp(
     }
     for name in removed:
         del existing[name]
-    from agy_plugins import resolved_config_path, shared_config_destinations
+    from agy_plugins import is_git_ignored, is_symlink_destination
 
-    shared_dests = shared_config_destinations(root)
-    claude_dest = resolved_config_path(root, ".mcp.json")
-    if claude_dest not in shared_dests:
+    claude_writable = not is_symlink_destination(
+        root, ".mcp.json"
+    ) and not is_git_ignored(root, ".mcp.json")
+    if claude_writable:
         for plugin in sorted(detected.keys() - existing.keys()):
             settings = detected[plugin]
             existing[plugin] = (
                 {"type": "http", **settings} if "url" in settings else settings
             )
     retired = retired_integration_files(root)
-    if json.dumps(current) != before and claude_dest not in shared_dests:
+    if claude_writable and json.dumps(current) != before:
         if current == {"mcpServers": {}}:
             if target.exists():
                 retired.append(".mcp.json")
         else:
-            changes[claude_dest] = json_file(root, current)
+            changes[".mcp.json"] = json_file(root, current)
     settings_name = ".claude/settings.json"
     text = changes.get(settings_name) or (
         (root / settings_name).read_text() if (root / settings_name).is_file() else "{}"
@@ -774,12 +775,7 @@ def configure_agy_mcp(
         key for key, settings in existing.items() if retired_server(key, settings)
     }:
         del existing[server]
-    from agy_plugins import (
-        is_git_ignored,
-        resolved_config_path,
-        shared_config_destinations,
-        sync_agy_plugins,
-    )
+    from agy_plugins import is_git_ignored, is_symlink_destination, sync_agy_plugins
 
     parsed_codex: object = (
         tomllib.loads(codex_config).get("mcp_servers") if codex_config else None
@@ -794,8 +790,6 @@ def configure_agy_mcp(
         else codex_servers
     )
     agy_ignored = is_git_ignored(root, name)
-    agy_dest = resolved_config_path(root, name)
-    shared_dests = shared_config_destinations(root)
     plugin_retired, plugin_covered = sync_agy_plugins(
         root,
         changes,
@@ -805,7 +799,7 @@ def configure_agy_mcp(
         pending or set(),
         set() if agy_ignored else set(existing),
     )
-    if agy_ignored or agy_dest in shared_dests:
+    if agy_ignored or is_symlink_destination(root, name):
         return plugin_retired
     for plugin in sorted(detected.keys() - existing.keys() - plugin_covered):
         existing[plugin] = detected[plugin]
@@ -819,14 +813,14 @@ def configure_agy_mcp(
         return plugin_retired
     if current == {"mcpServers": {}}:
         return [*plugin_retired, name] if target.exists() else plugin_retired
-    changes[agy_dest] = json_file(root, current)
+    changes[name] = json_file(root, current)
     return plugin_retired
 
 
 def configure_codex_mcp(
     root: Path, changes: dict[str, str], detected: dict[str, JsonObject]
 ) -> tuple[list[str], str]:
-    from agy_plugins import resolved_config_path, shared_config_destinations
+    from agy_plugins import is_git_ignored, is_symlink_destination
     from mcp_sync import append_codex_table
 
     retired: list[str] = []
@@ -839,17 +833,18 @@ def configure_codex_mcp(
         name for name, settings in configured.items() if retired_server(name, settings)
     }
     codex_config = retire_codex_servers(original, removed)
-    codex_dest = resolved_config_path(root, ".codex/config.toml")
-    shared_dests = shared_config_destinations(root)
-    if codex_dest not in shared_dests:
+    codex_writable = not is_symlink_destination(
+        root, ".codex/config.toml"
+    ) and not is_git_ignored(root, ".codex/config.toml")
+    if codex_writable:
         for plugin, settings in detected.items():
             if plugin not in configured:
                 codex_config = append_codex_table(codex_config, plugin, settings)
-    if codex_config != original and codex_dest not in shared_dests:
+    if codex_writable and codex_config != original:
         if not codex_config.strip():
             retired.append(".codex/config.toml")
         else:
-            changes[codex_dest] = codex_config
+            changes[".codex/config.toml"] = codex_config
     return retired, codex_config
 
 

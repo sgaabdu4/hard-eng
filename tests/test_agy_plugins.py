@@ -863,13 +863,14 @@ def test_review_fixes_mirror_safety_toml_approval_symlinks_and_disagreement(
         encoding="utf-8",
     )
     commit(alias_repo, "tracked alias")
-    with pytest.raises(ValueError, match="one"):
-        validate_whole_project(alias_repo)
     alias_changes: dict[str, str] = {}
     installer.configure_mcp(alias_repo, alias_changes)
     assert ".mcp.json" not in alias_changes
-    assert "shared.mcp.json" in alias_changes
-    assert "two" in json.loads(alias_changes["shared.mcp.json"])["mcpServers"]
+    assert "shared.mcp.json" not in alias_changes
+    assert "two" in json.loads(alias_changes[".agents/mcp_config.json"])["mcpServers"]
+    installer.validate_destinations(
+        alias_repo, alias_changes, alias_repo / ".git/hooks/pre-push"
+    )
 
 
 def test_review_fixes_drift_rules_normalization_debt_and_redaction(
