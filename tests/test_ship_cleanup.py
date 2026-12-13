@@ -378,11 +378,7 @@ def test_cleanup_forces_the_removal_only_for_a_worktree_with_submodules(
     assert "--force" not in removal
 
 
-def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import worktree_cleanup
-
+def _copy_cleanup_worktree(tmp_path: Path) -> Path:
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.plist").write_text("<ext/>")
@@ -409,6 +405,15 @@ def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
     task = tmp_path / "task"
     git(root, "worktree", "add", "-b", "feature/copy-cleanup", str(task), rev)
     ship_actions.prepare_checkout(root, task, {})
+    return task
+
+
+def test_cleanup_keeps_edited_copied_local_file_and_dir_and_drops_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import worktree_cleanup
+
+    task = _copy_cleanup_worktree(tmp_path)
     assert (task / "lib/firebase_options.dart").is_file() and not (
         task / "lib/firebase_options.dart"
     ).is_symlink()
