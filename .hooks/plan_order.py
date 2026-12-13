@@ -260,37 +260,70 @@ def _test_line(name: str) -> Callable[[Touch], bool]:
     return adds
 
 
-def _first_test_commit(branch: Branch, path: str, name: str) -> int | None:
+def _first_blob_match(
+    branch: Branch,
+    path: str,
+    token: str,
+    matches: Callable[[str], bool],
+) -> int | None:
+    added_tok = _test_line(token)
+    for index, commit in enumerate(branch.commits):
+        touch = commit.files.get(path)
+        if touch is None or not added_tok(touch):
+            continue
+        after = _held(branch.root, commit.sha, path) or ""
+        if not matches(after):
+            continue
+        before = _held(branch.root, f"{commit.sha}^", path) or ""
+        if not matches(before):
+            return index
+    return None
+
+
+def _first_test_commit(
+    branch: Branch,
+    path: str,
+    name: str,
+    raw_node: str = "",
+    *,
+    inspect_blobs: bool = True,
+) -> int | None:
+    if inspect_blobs and path.endswith(".py") and ("::" in raw_node or "[" in raw_node):
+        from test_boundaries import has_py_test
+
+        token = (
+            raw_node.split("[", 1)[1].rstrip("]")
+            if "[" in raw_node
+            else raw_node.rsplit("::", 1)[-1]
+        )
+        return _first_blob_match(
+            branch, path, token, lambda s: has_py_test(s, raw_node)
+        )
     if (exact := first(branch.commits, path, _test_line(name))) is not None:
         return exact
-    if " > " not in name and " › " not in name:
+    if not inspect_blobs or (" > " not in name and " › " not in name):
         return None
     from test_boundaries import has_grouped_title
 
-    leaf_check = _test_line(_test_leaf(name))
-    for index, commit in enumerate(branch.commits):
-        touch = commit.files.get(path)
-        if touch is None or not leaf_check(touch):
-            continue
-        after = _held(branch.root, commit.sha, path) or ""
-        if not has_grouped_title(after, name):
-            continue
-        before = _held(branch.root, f"{commit.sha}^", path) or ""
-        if not has_grouped_title(before, name):
-            return index
-    return None
+    return _first_blob_match(
+        branch, path, _test_leaf(name), lambda s: has_grouped_title(s, name)
+    )
 
 
 def plan_first(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
     skip: set[str] | None = None,
+    *,
+    inspect_blobs: bool = True,
 ) -> list[str]:
     """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
     added: dict[str, int] = {}
     for path, name in {ref for refs in plans.values() for ref in refs}:
         norm = _norm_path(path)
-        if (index := _first_test_commit(branch, norm, name)) is not None:
+        if (
+            index := _first_test_commit(branch, norm, name, inspect_blobs=inspect_blobs)
+        ) is not None:
             added[f"{path}::{name}"] = index
     naming = {
         plan: sorted(
@@ -728,11 +761,13 @@ def first_change(
 
 
 def _added_map(
-    branch: Branch, rows: list[OrderedRow]
+    branch: Branch, rows: list[OrderedRow], *, inspect_blobs: bool = True
 ) -> dict[tuple[str, str], int | None]:
     return {
-        (path, leaf): _first_test_commit(branch, path, leaf)
-        for path, leaf, _, _ in rows
+        (path, node): _first_test_commit(
+            branch, path, leaf, node, inspect_blobs=inspect_blobs
+        )
+        for path, leaf, node, _ in rows
     }
 
 
@@ -740,9 +775,10 @@ def _test_commits_for(
     added: dict[tuple[str, str], int | None], path: str
 ) -> dict[int, set[str]]:
     by_commit: dict[int, set[str]] = {}
-    for (where, leaf), idx in added.items():
+    for (where, node), idx in added.items():
         if where == path and idx is not None:
-            by_commit.setdefault(idx, set()).add(leaf)
+            base = node.split("[", 1)[0]
+            by_commit.setdefault(idx, set()).update({base, base.rsplit("::", 1)[-1]})
     return by_commit
 
 
@@ -753,20 +789,21 @@ def _late_ordered(
     tests: dict[tuple[str, str], int | None],
     kind: str,
 ) -> tuple[str | None, int | None]:
-    path, name, _, files = row
-    added = tests[(path, name)]
+    path, name, node, files = row
+    added = tests[(path, node)]
     changed_at = first_change(branch, path, files, _test_commits_for(tests, path))
     if changed_at is None or added is None:
         return None, None
     if added < changed_at:
         return None, changed_at if kind == "regression" else None
-    if branch.before_update(changed_at):
+    if kind == "regression" and branch.before_update(changed_at):
         return None, None
     action, wanted = (
         ("fix", "failing test") if kind == "regression" else ("refactor", "pin test")
     )
+    shown = node if node and node != name else name
     return (
-        f"{plan}: {kind} first — `{path}::{name}` was added in "
+        f"{plan}: {kind} first — `{path}::{shown}` was added in "
         f"{branch.short(added)}, with or after the {action} in "
         f"{branch.short(changed_at)}; commit the {wanted} first: {REWRITE}"
     ), None
@@ -800,8 +837,9 @@ def _row_order_problems(
     kind: str,
     *,
     collect: bool = True,
+    inspect_blobs: bool = True,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    added = _added_map(branch, rows)
+    added = _added_map(branch, rows, inspect_blobs=inspect_blobs)
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     for row in rows:
@@ -819,7 +857,11 @@ def _row_order_problems(
 
 
 def regression_first(
-    branch: Branch, fixes: dict[str, OrderedRows], *, collect: bool = True
+    branch: Branch,
+    fixes: dict[str, OrderedRows],
+    *,
+    collect: bool = True,
+    inspect_blobs: bool = True,
 ) -> tuple[list[str], list[RegressionCandidate]]:
     """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged."""
     problems: list[str] = []
@@ -834,7 +876,12 @@ def regression_first(
                 )
             continue
         found, ready = _row_order_problems(
-            branch, plan, rows, "regression", collect=collect
+            branch,
+            plan,
+            rows,
+            "regression",
+            collect=collect,
+            inspect_blobs=inspect_blobs,
         )
         problems += found
         candidates += ready
@@ -851,7 +898,7 @@ def regression_candidates(root: Path, point: str) -> list[RegressionCandidate]:
     if isinstance(cached, list):
         return [item for item in cached if isinstance(item, RegressionCandidate)]
     changed = changed_files(root, point) or set()
-    _, fixes, _ = _judged(root, changed, read_pins=False)
+    _, fixes, _, _ = _judged(root, changed, read_pins=False)
     valid = {plan: entry for plan, entry in fixes.items() if entry[0] and not entry[1]}
     if not valid:
         return []
@@ -951,9 +998,13 @@ def _order_problems(
     mocks: list[str],
     patterns: list[str],
     screens: set[str],
+    *,
+    on_push: bool = False,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    plan_issues = plan_first(branch, plans)
-    fix_issues, candidates = regression_first(branch, fixes)
+    plan_issues = plan_first(branch, plans, inspect_blobs=not on_push)
+    fix_issues, candidates = regression_first(
+        branch, fixes, collect=not on_push, inspect_blobs=not on_push
+    )
     pin_issues = pin_first(branch, pin_rows)
     mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
@@ -966,10 +1017,15 @@ def _order_problems(
     )
     if landed and plan_issues:
         landed_plans = {k: v for k, v in plans.items() if k in landed}
-        plan_issues = plan_first(branch, plans, skip=landed) + plan_first(
-            extra, landed_plans
-        )
-    fix_issues, candidates = regression_first(extra, _judged_fixes(fixes, landed))
+        plan_issues = plan_first(
+            branch, plans, skip=landed, inspect_blobs=not on_push
+        ) + plan_first(extra, landed_plans, inspect_blobs=not on_push)
+    fix_issues, candidates = regression_first(
+        extra,
+        _judged_fixes(fixes, landed),
+        collect=not on_push,
+        inspect_blobs=not on_push,
+    )
     if pin_issues:
         pin_issues = pin_first(extra, pin_rows)
     if landed and mock_issues:
@@ -982,8 +1038,8 @@ def order_problem(root: Path, point: str | None) -> None:
     if point is None or point == "HEAD":
         return
     changed = changed_files(root, point) or set()
-    snapshot = "HARD_ENG_ONE_COMMIT" in os.environ
-    plans, fixes, pin_rows, hotfixes = _judged(root, changed, read_pins=not snapshot)
+    on_push = bool(os.getenv("HARD_ENG_PUSH_REF"))
+    plans, fixes, pin_rows, hotfixes = _judged(root, changed, read_pins=not on_push)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -1005,9 +1061,17 @@ def order_problem(root: Path, point: str | None) -> None:
     paths = mocks | tests | screens | features | _ordered_paths(fixes, pin_rows)
     branch = Branch(root, point, read_history(root, point, paths))
     problems, candidates = _order_problems(
-        branch, plans, fixes, pin_rows, hotfixes, sorted(mocks), patterns, screens
+        branch,
+        plans,
+        fixes,
+        pin_rows,
+        hotfixes,
+        sorted(mocks),
+        patterns,
+        screens,
+        on_push=on_push,
     )
-    if not snapshot:
+    if not on_push:
         from project_files import KEPT
 
         if "references" in KEPT:

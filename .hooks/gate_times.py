@@ -255,15 +255,15 @@ def settle_gate_time(root: Path, key: str, failed: bool, seconds: float) -> bool
     peak = MEASURED.pop(key, None)
     part_run = key in PART_RUNS
     PART_RUNS.discard(key)
-    from process_group import RED, SETTLED
+    stopped = key in STOPPED_AT_LIMIT
+    if not os.getenv("HARD_ENG_PUSH_REF"):
+        from process_group import RED, SETTLED
 
-    if key in STOPPED_AT_LIMIT:
-        record_gate_timeout(root, key)
         if RED[0]:
-            SETTLED[key] = True
+            SETTLED[key] = True if stopped else failed
+    if stopped:
+        record_gate_timeout(root, key)
         return True
-    if RED[0]:
-        SETTLED[key] = failed
     if not failed and not part_run:
         record_gate_time(root, key, seconds, peak)
     return failed

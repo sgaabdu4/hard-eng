@@ -238,7 +238,11 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
 
     poetry_venv = tmp_path / "poetry-venv"
     (poetry_venv / "bin").mkdir(parents=True)
-    monkeypatch.setattr(regression_red, "_poetry_venv", lambda _root_pkg: poetry_venv)
+
+    def fake_poetry(_root_pkg: Path) -> Path:
+        return poetry_venv
+
+    monkeypatch.setattr(regression_red, "_poetry_venv", fake_poetry)
     poetry_gate = cast(
         Gate,
         {
