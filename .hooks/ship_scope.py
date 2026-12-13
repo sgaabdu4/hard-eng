@@ -165,11 +165,11 @@ def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
             "the plan"
         )
     try:
-        from plan_controls import plan_root, tracked_problem, without_ignore_check
+        from plan_controls import WithoutIgnoreCheck, plan_root, tracked_problem
         from plan_runs import staging_skip_problem
         from plans import plan_sections, validate_plan
 
-        with without_ignore_check():
+        with WithoutIgnoreCheck():
             if validate_plan(resolved_plan) != "Complete":
                 raise ShippingError("shipping requires a Complete plan")
         if problem := tracked_problem(

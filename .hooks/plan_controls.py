@@ -75,17 +75,14 @@ def looked_hashes(root: Path) -> set[str]:
     return found
 
 
-class _WithoutIgnoreCheck:
+class WithoutIgnoreCheck:
+    """Defer reused-part ignore checks during native validation so ship's tracked_problem runs first."""
+
     def __enter__(self) -> None:
         SKIP_IGNORE.append(True)
 
     def __exit__(self, *_: object) -> None:
         SKIP_IGNORE.pop()
-
-
-def without_ignore_check() -> _WithoutIgnoreCheck:
-    """Defer reused-part ignore checks during native validation so ship's tracked_problem runs first."""
-    return _WithoutIgnoreCheck()
 
 
 def symlink_prefix(relative: Path, top: Path) -> str:

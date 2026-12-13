@@ -335,8 +335,12 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
     project: Path, visual_plan: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import subprocess
+    import sys
 
     import generated_marks
+
+    monkeypatch.delitem(sys.modules, "plan_controls", raising=False)
+    monkeypatch.delitem(sys.modules, "unicodedata", raising=False)
     import plan_controls
 
     (project / ".gitignore").write_text(
@@ -379,9 +383,6 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
         call.args[0] for call in spy.call_args_list if "check-ignore" in call.args[0]
     ]
     spy.reset_mock()
-    import sys
-
-    monkeypatch.delitem(sys.modules, "unicodedata", raising=False)
     assert "ignored by Git" in refusal(
         project, visual_plan, "Password box — reuses `src/ui/Untracked.tsx`"
     )
