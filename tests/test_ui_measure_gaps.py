@@ -1,0 +1,172 @@
+"""Field text under 16 px on a phone, a fold-away header that opens only from its small button, and scroll ranges that cannot come into view, each with a failing page and a near miss, at every captured width."""
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from ui_capture import WIDTHS, capture
+
+ROWS = "".join(
+    f"<li style='height:60px;margin:0;border-bottom:1px solid #d1d5db'>Row {n}</li>"
+    for n in range(1, 13)
+)
+
+
+def counts(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, rule: str
+) -> list[int]:
+    (tmp_path / "pages/gap.html").write_text(
+        "<!doctype html><html lang=en><title>Gap</title>"
+        "<style>body{margin:0;font:16px/1.5 sans-serif}main{padding:24px}"
+        "ul{list-style:none;margin:0;padding:0}</style>"
+        f"<body><main>{body}</main></body>"
+    )
+    found = capture(browser, tmp_path, site, "gap")
+    return [found[width][rule] for width in WIDTHS]
+
+
+PHONE_ONLY = [1, 0, 0]
+NONE = [0, 0, 0]
+FIELDS = {
+    "a-14-px-text-field": (
+        "<input aria-label=Name style='font-size:14px'>",
+        PHONE_ONLY,
+    ),
+    "a-14-px-select": (
+        "<select aria-label=Size style='font-size:14px'><option>Small</option></select>",
+        PHONE_ONLY,
+    ),
+    "a-14-px-text-area": (
+        "<textarea aria-label=Note style='font-size:14px'></textarea>",
+        PHONE_ONLY,
+    ),
+    "a-16-px-text-field": ("<input aria-label=Name style='font-size:16px'>", NONE),
+    "a-small-checkbox": (
+        "<label><input type=checkbox style='font-size:12px'> Agree</label>",
+        NONE,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "expected"), FIELDS.values(), ids=FIELDS)
+def test_field_text_under_16_px_fails_on_a_phone(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, expected: list[int]
+) -> None:
+    assert counts(tmp_path, site, browser, body, "field-text") == expected
+
+
+TOGGLE = (
+    "<script>for (const b of document.querySelectorAll('button[aria-expanded]')) "
+    "b.addEventListener('click', (e) => { e.stopPropagation(); "
+    "const open = b.getAttribute('aria-expanded') === 'true'; "
+    "b.setAttribute('aria-expanded', String(!open)); "
+    "b.closest('section').querySelector('.body').hidden = open; });</script>"
+)
+TITLE_TOGGLE = (
+    "<script>for (const h of document.querySelectorAll('.head')) "
+    "h.addEventListener('click', () => h.querySelector('button').click());</script>"
+)
+BODY = "<div class=body><p>Three items need a second look.</p></div>"
+CHEVRON = "<button aria-expanded=true aria-label=Collapse>v</button>"
+HEAD_CSS = "<style>.head{display:flex;justify-content:space-between;align-items:center;padding:8px 0}h2{margin:0}</style>"
+FOLDS = {
+    "a-header-that-opens-only-from-its-chevron": (
+        f"{HEAD_CSS}<section><div class=head><h2>Needs checking</h2>{CHEVRON}</div>{BODY}</section>{TOGGLE}",
+        [1, 1, 1],
+    ),
+    "a-whole-header-button": (
+        (
+            f"{HEAD_CSS}<section><button class=head aria-expanded=true style='width:100%'>"
+            f"<span>Needs checking</span><span aria-hidden=true>v</span></button>{BODY}</section>{TOGGLE}"
+        ),
+        NONE,
+    ),
+    "a-header-whose-title-also-toggles": (
+        f"{HEAD_CSS}<section><div class=head><h2>Needs checking</h2>{CHEVRON}</div>{BODY}</section>{TOGGLE}{TITLE_TOGGLE}",
+        NONE,
+    ),
+    "a-title-inside-a-link": (
+        f"{HEAD_CSS}<section><div class=head><a href='#more'><h2>Needs checking</h2></a>{CHEVRON}</div>{BODY}</section>{TOGGLE}",
+        NONE,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "expected"), FOLDS.values(), ids=FOLDS)
+def test_a_fold_away_header_must_open_from_its_title(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, expected: list[int]
+) -> None:
+    assert counts(tmp_path, site, browser, body, "fold-header") == expected
+
+
+EVERY = [1, 1, 1]
+LIST = f"<ul style='height:300px;overflow-y:auto'>{ROWS}</ul>"
+SCROLLS = {
+    "a-vertical-scroll-area-inside-a-vertical-one": (
+        f"<div style='height:400px;overflow-y:auto'><section style='height:300px'>Summary</section>{LIST}</div>",
+        "nested-scroll",
+        EVERY,
+    ),
+    "a-sideways-scroll-area-inside-a-vertical-one": (
+        "<div style='height:400px;overflow-y:auto'><section style='height:300px'>Summary</section>"
+        "<div style='display:flex;overflow-x:auto'>"
+        + "<span style='flex:none;width:300px'>Card</span>" * 8
+        + "</div></div>",
+        "nested-scroll",
+        NONE,
+    ),
+    "a-scroll-area-that-the-window-cuts": (
+        (
+            "<div style='position:fixed;inset:0;overflow:hidden'><section style='height:700px'>Summary</section>"
+            f"<ul style='height:600px;overflow-y:auto'>{ROWS}</ul></div>"
+        ),
+        "cut-scroll-area",
+        EVERY,
+    ),
+    "a-scroll-area-that-fits-the-window": (
+        (
+            "<div style='position:fixed;inset:0;overflow:hidden'><section style='height:600px'>Summary</section>"
+            f"<ul style='height:150px;overflow-y:auto'>{ROWS}</ul></div>"
+        ),
+        "cut-scroll-area",
+        NONE,
+    ),
+    "a-scroll-area-below-the-fold-of-a-scrolling-page": (
+        f"<section style='height:700px'>Summary</section><ul style='height:600px;overflow-y:auto'>{ROWS}</ul>",
+        "cut-scroll-area",
+        NONE,
+    ),
+    "a-menu-list-that-scrolls-inside-a-scrolling-pane": (
+        (
+            "<div style='height:400px;overflow-y:auto'><section style='height:600px'>Summary</section>"
+            f"<ul role=listbox style='position:absolute;top:40px;height:200px;overflow-y:auto'>{ROWS}</ul></div>"
+        ),
+        "nested-scroll",
+        NONE,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "rule", "expected"), SCROLLS.values(), ids=SCROLLS)
+def test_a_scroll_range_must_be_able_to_come_into_view(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    body: str,
+    rule: str,
+    expected: list[int],
+) -> None:
+    assert counts(tmp_path, site, browser, body, rule) == expected
+
+
+def test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, rule, _ = SCROLLS["a-scroll-area-that-the-window-cuts"]
+    counts(tmp_path, site, browser, body, rule)
+    record = json.loads((tmp_path / ".hard-eng/browser/gap-1280.json").read_text())
+    [finding] = [item for item in record["findings"] if item["rule"] == rule]
+    assert finding["at"].startswith("Row 1")
+    assert finding["hidden"] == 400
+    assert finding["viewport"] == [1280, 900]
