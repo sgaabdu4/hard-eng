@@ -430,6 +430,14 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
     found = narrowed("python-tests", report, ["tests/test_a.py"], tmp_path)
     assert found is not None
     assert "coverage/j.xml" not in found
+    split = [sys.executable, "-m", "pytest", "--ignore=tests/perf"]
+    changed = ["tests/perf/test_speed.py", "tests/test_a.py"]
+    found = narrowed("python-tests", split, changed, tmp_path)
+    assert found is not None
+    assert found[-1] == "tests/test_a.py"
+    assert "tests/perf/test_speed.py" not in found
+    spaced = [sys.executable, "-m", "pytest", "--ignore", "tests/perf"]
+    assert narrowed("python-tests", spaced, changed[:1], tmp_path) == []
 
 
 def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
