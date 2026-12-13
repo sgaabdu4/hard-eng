@@ -869,7 +869,7 @@ def execute(
                     {
                         key: value
                         for key, value in action._asdict().items()
-                        if key != "result"
+                        if key not in {"result", "cwd"}
                     }
                     for action in agent.actions
                 ],

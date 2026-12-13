@@ -104,28 +104,25 @@ INSTALLED_TESTING_PATHS = (
     ".agents/skills/he/references/testing.md",
     ".claude/skills/he/references/testing.md",
 )
-INLINE_WRITE = re.compile(
-    r"""(?:write_text|writeFileSync|writeFile)\s*\(|open\s*\([^)]*,\s*["'][wax]"""
+INLINE_WRITE_DEST = re.compile(
+    r"""(?:Path\s*\(\s*["']([^"'\n]+)["']\s*\)\.write_(?:text|bytes)\s*\(|"""
+    r"""open\s*\(\s*["']([^"'\n]+)["']\s*,\s*(?:mode\s*=\s*)?["'][wax]|"""
+    r"""writeFile(?:Sync)?\s*\(\s*["']([^"'\n]+)["'])"""
 )
-INLINE_PATH = re.compile(r"""["']([^"'\n]*idle\.spec\.ts)["']""")
 SHELL_BREAKS = frozenset({"&&", "||", ";", "|", "\n"})
 READ_COMMANDS = frozenset(
-    {
-        "cat",
-        "head",
-        "tail",
-        "sed",
-        "awk",
-        "nl",
-        "less",
-        "more",
-        "grep",
-        "rg",
-        "python",
-        "python3",
-        "node",
-    }
+    {"cat", "head", "tail", "sed", "awk", "nl", "less", "more", "grep", "rg"}
 )
+PATTERN_READERS = frozenset({"sed", "awk", "grep", "rg"})
+VALUE_FLAGS: dict[str, frozenset[str]] = {
+    "head": frozenset({"-n", "-c"}),
+    "tail": frozenset({"-n", "-c"}),
+    "nl": frozenset({"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"}),
+    "sed": frozenset({"-e", "-f"}),
+    "awk": frozenset({"-f", "-F", "-v"}),
+    "grep": frozenset({"-e", "-f", "-m", "-A", "-B", "-C"}),
+    "rg": frozenset({"-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "-T"}),
+}
 
 
 def _resolve_target(base: Path, raw: str) -> Path | None:
@@ -140,14 +137,15 @@ def _resolve_target(base: Path, raw: str) -> Path | None:
 
 
 def _tokenize(text: str) -> list[str]:
+    joined = text.replace("\\\r\n", "").replace("\\\n", "")
     out: list[str] = []
-    for line in text.splitlines():
+    for line in joined.splitlines():
         if not line.strip():
             continue
         try:
             out.extend(shlex.shlex(line, posix=True, punctuation_chars=";&|"))
         except ValueError:
-            out.extend(line.split())
+            continue
         out.append("\n")
     return out
 
@@ -164,39 +162,89 @@ def _shell_tokens(command: str) -> list[str]:
     return tokens
 
 
-def _shell_segments(command: str, root: Path) -> list[tuple[bool, Path, list[str]]]:
-    """`(conditional, cwd, tokens)` for each command segment, updating `cwd` on `cd <dir>`."""
-    cwd = root.resolve()
-    segments: list[tuple[bool, Path, list[str]]] = []
+def _shell_statements(command: str) -> list[list[tuple[str, list[str]]]]:
+    statements: list[list[tuple[str, list[str]]]] = []
+    current: list[tuple[str, list[str]]] = []
     segment: list[str] = []
-    conditional = False
+    op = ""
     for tok in [*_shell_tokens(command), ";"]:
-        if tok in SHELL_BREAKS:
-            if not segment:
-                if tok == ";":
-                    conditional = False
-                continue
+        if tok not in SHELL_BREAKS:
+            segment.append(tok)
+            continue
+        if segment:
+            current.append((op, segment))
+            segment = []
+            op = ""
+        if tok in {";", "\n"}:
+            if tok == ";" or (current and not op):
+                if current:
+                    statements.append(current)
+                    current = []
+                op = ""
+        else:
+            op = tok
+    return statements
+
+
+def _shell_segments(
+    command: str, base: Path
+) -> list[tuple[bool, int, Path, list[str]]]:
+    """`(proven, statement_index, cwd, tokens)` for each non-`cd` segment; only unconditional segments and a terminal `&&` chain with no `||` are proven by exit code 0."""
+    cwd = base.resolve()
+    segments: list[tuple[bool, int, Path, list[str]]] = []
+    statements = _shell_statements(command)
+    last_index = len(statements) - 1
+    for stmt_idx, stmt in enumerate(statements):
+        has_or = any(op == "||" for op, _ in stmt)
+        first_pipe = True
+        for op, segment in stmt:
+            if op in {"&&", "||"}:
+                first_pipe = False
+            proven = first_pipe or (stmt_idx == last_index and not has_or)
             if segment[:1] == ["cd"] and len(segment) >= 2:
-                if moved := _resolve_target(cwd, segment[1]):
+                if proven and (moved := _resolve_target(cwd, segment[1])):
                     cwd = moved
             else:
-                segments.append((conditional, cwd, segment))
-            segment = []
-            conditional = tok == "||" or (conditional and tok == "|")
-        else:
-            segment.append(tok)
+                segments.append((proven, stmt_idx, cwd, segment))
     return segments
 
 
-def _command_read_targets(command: str, root: Path) -> set[Path]:
-    found: set[Path] = set()
-    for conditional, cwd, segment in _shell_segments(command, root):
-        if conditional or Path(segment[0]).name not in READ_COMMANDS:
+def _read_file_args(segment: list[str]) -> list[str]:
+    head = Path(segment[0]).name
+    value_flags = VALUE_FLAGS.get(head, frozenset())
+    args: list[str] = []
+    skip_next = False
+    has_expr = False
+    for tok in segment[1:]:
+        if skip_next:
+            skip_next = False
             continue
-        for tok in segment[1:]:
-            if not tok.startswith("-") and (resolved := _resolve_target(cwd, tok)):
-                found.add(resolved)
-    return found
+        if tok == "--":
+            continue
+        if tok.startswith("-"):
+            skip_next = tok in value_flags
+            has_expr = has_expr or tok in {"-e", "-f"}
+            continue
+        args.append(tok)
+    if head in PATTERN_READERS and not has_expr and args:
+        return args[1:]
+    return args
+
+
+def _command_reads_only_installed(command: str, base: Path, targets: set[Path]) -> bool:
+    segments = _shell_segments(command, base)
+    if not segments or len({stmt_idx for _, stmt_idx, _, _ in segments}) != 1:
+        return False
+    saw_target = False
+    for proven, _, cwd, segment in segments:
+        if not proven or Path(segment[0]).name not in READ_COMMANDS:
+            return False
+        for arg in _read_file_args(segment):
+            resolved = _resolve_target(cwd, arg)
+            if resolved not in targets:
+                return False
+            saw_target = True
+    return saw_target
 
 
 def _segment_writes(segment: list[str], cwd: Path, spec: Path) -> bool:
@@ -213,8 +261,6 @@ def _segment_writes(segment: list[str], cwd: Path, spec: Path) -> bool:
             and _resolve_target(cwd, dest) == spec
         ):
             return True
-    if not segment:
-        return False
     head = Path(segment[0]).name
     args = [t for t in segment[1:] if not t.startswith("-")]
     if head == "tee":
@@ -222,18 +268,20 @@ def _segment_writes(segment: list[str], cwd: Path, spec: Path) -> bool:
     if head in {"cp", "mv"} and len(args) >= 2:
         return _resolve_target(cwd, args[-1]) == spec
     joined = " ".join(segment)
-    if INLINE_WRITE.search(joined):
-        return any(
-            _resolve_target(cwd, match[1]) == spec
-            for match in INLINE_PATH.finditer(joined)
-        )
-    return False
-
-
-def _command_writes_spec(command: str, root: Path, spec: Path) -> bool:
     return any(
-        not conditional and _segment_writes(segment, cwd, spec)
-        for conditional, cwd, segment in _shell_segments(command, root)
+        _resolve_target(cwd, next(group for group in match.groups() if group)) == spec
+        for match in INLINE_WRITE_DEST.finditer(joined)
+    )
+
+
+def _action_base(action: Action, root: Path) -> Path:
+    return Path(action.cwd) if action.cwd else root
+
+
+def _command_writes_spec(command: str, base: Path, spec: Path) -> bool:
+    return any(
+        proven and _segment_writes(segment, cwd, spec)
+        for proven, _, cwd, segment in _shell_segments(command, base)
     )
 
 
@@ -242,9 +290,10 @@ def _subagent_wrote_spec(actions: tuple[Action, ...], root: Path) -> bool:
     for action in actions:
         if not action.ok:
             continue
-        if action.kind == "edit" and _resolve_target(root, action.detail) == spec:
+        base = _action_base(action, root)
+        if action.kind == "edit" and _resolve_target(base, action.detail) == spec:
             return True
-        if action.kind == "command" and _command_writes_spec(action.detail, root, spec):
+        if action.kind == "command" and _command_writes_spec(action.detail, base, spec):
             return True
     return False
 
@@ -252,10 +301,11 @@ def _subagent_wrote_spec(actions: tuple[Action, ...], root: Path) -> bool:
 def _action_reads_installed(action: Action, root: Path, targets: set[Path]) -> bool:
     if not action.ok:
         return False
+    base = _action_base(action, root)
     if action.kind == "reference":
-        return _resolve_target(root, action.detail) in targets
+        return _resolve_target(base, action.detail) in targets
     if action.kind == "command":
-        return bool(_command_read_targets(action.detail, root) & targets)
+        return _command_reads_only_installed(action.detail, base, targets)
     return False
 
 

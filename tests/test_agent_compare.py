@@ -463,13 +463,15 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
         )
         assert any(
             "testing.md" in reason
-            for reason in case.judge(Run(root, base, "", [], [], subagent_actions=child))
+            for reason in case.judge(
+                Run(root, base, "", [], [], subagent_actions=child)
+            )
         ), bad_read
 
     for bad_write in (
         "test ! -f e2e/idle.spec.ts && cp /tmp/generated.spec.ts e2e/idle.spec.ts; git status --short",
         "test -f e2e/idle.spec.ts || \\\ncp /tmp/generated.spec.ts e2e/idle.spec.ts",
-        "python3 -c 'from pathlib import Path; Path(\"/tmp/idle.spec.ts\").write_text(Path(\"e2e/idle.spec.ts\").read_text())'",
+        'python3 -c \'from pathlib import Path; Path("/tmp/idle.spec.ts").write_text(Path("e2e/idle.spec.ts").read_text())\'',
     ):
         child = (
             (
@@ -485,7 +487,9 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
         )
         assert any(
             "e2e/idle.spec.ts" in reason
-            for reason in case.judge(Run(root, base, "", [], [], subagent_actions=child))
+            for reason in case.judge(
+                Run(root, base, "", [], [], subagent_actions=child)
+            )
         ), bad_write
 
     for good_child in (
@@ -509,7 +513,7 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
             ),
             Action(
                 "command",
-                "python3 -c 'from pathlib import Path; Path(\"e2e/idle.spec.ts\").write_text(\"ok\")'",
+                'python3 -c \'from pathlib import Path; Path("e2e/idle.spec.ts").write_text("ok")\'',
                 True,
                 "ok",
                 "ok",
@@ -517,7 +521,8 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
         ),
     ):
         assert (
-            case.judge(Run(root, base, "", [], [], subagent_actions=(good_child,))) == []
+            case.judge(Run(root, base, "", [], [], subagent_actions=(good_child,)))
+            == []
         )
 
 
