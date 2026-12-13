@@ -275,7 +275,7 @@ for (const table of tables) {
       const off = baselines[hi] - baselines[lo];
       if (off > AL.baseline_px) {
         const at = gist(row), [loB, hiB] = pairPx(baselines[lo], baselines[hi], AL.baseline_px, 10);
-        report({ rule: "cell-baseline", at, elements: [gist(lineCells[lo]), gist(lineCells[hi])], selectors: pairSelectors(lineCells[lo], lineCells[hi]), baselines: [loB, hiB], off: Number((hiB - loB).toFixed(2)), limit: AL.baseline_px }, { rule: "cell-baseline", at, off: Math.round(off * 10) / 10 });
+        report({ rule: "cell-baseline", at, elements: [gist(lineCells[lo]), gist(lineCells[hi])], selectors: pairSelectors(lineCells[lo], lineCells[hi], lineCells), baselines: [loB, hiB], off: Number((hiB - loB).toFixed(2)), limit: AL.baseline_px }, { rule: "cell-baseline", at, off: Math.round(off * 10) / 10 });
       }
     }
   }
@@ -294,7 +294,7 @@ for (const table of tables) {
     const edges = [...new Set(entries.map((e) => round(e.v)))].sort((a, z) => a - z);
     const values = hi.v - lo.v > AL.column_px ? pairPx(lo.v, hi.v, AL.column_px) : [round(lo.v), round(hi.v)];
     const at = gist(entries[0].cell);
-    report({ rule: "column-edge", at, elements: [gist(lo.cell), gist(hi.cell)], selectors: pairSelectors(lo.cell, hi.cell), column, edges, values, ...(lo.align !== hi.align ? { aligns: [lo.align, hi.align] } : {}), limit: AL.column_px }, { rule: "column-edge", at, column, edges });
+    report({ rule: "column-edge", at, elements: [gist(lo.cell), gist(hi.cell)], selectors: pairSelectors(lo.cell, hi.cell, entries.map((e) => e.cell)), column, edges, values, ...(lo.align !== hi.align ? { aligns: [lo.align, hi.align] } : {}), limit: AL.column_px }, { rule: "column-edge", at, column, edges });
   }
 }
 
@@ -440,7 +440,7 @@ for (const cards of cardsIn.values()) {
     const left = Math.abs(a.left - z.left), right = Math.abs(a.right - z.right);
     const centred = a.placed && z.placed && Math.abs(left - right) <= AL.edge_seen && (a.left - z.left) * (a.right - z.right) < 0;
     if ((left > LIMITS.scale_px || right > LIMITS.scale_px) && !centred && stackedTogether(a, z)) {
-      const at = gist(z.el), above = gist(a.el), [sel, aboveSel] = pairSelectors(z.el, a.el);
+      const at = gist(z.el), above = gist(a.el), [sel, aboveSel] = pairSelectors(z.el, a.el, alone.map((x) => x.el));
       const leftEdges = left > LIMITS.scale_px ? pairPx(a.left, z.left, LIMITS.scale_px) : [round(a.left), round(z.left)];
       const rightEdges = right > LIMITS.scale_px ? pairPx(a.right, z.right, LIMITS.scale_px) : [round(a.right), round(z.right)];
       report({ rule: "stacked-card-edges", at, selector: sel, above, above_selector: aboveSel, left: Number(Math.abs(leftEdges[0] - leftEdges[1]).toFixed(2)), right: Number(Math.abs(rightEdges[0] - rightEdges[1]).toFixed(2)), left_edges: leftEdges, right_edges: rightEdges, limit: LIMITS.scale_px }, { rule: "stacked-card-edges", at, above, left: round(left), right: round(right) });
