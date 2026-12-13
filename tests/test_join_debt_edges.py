@@ -96,7 +96,11 @@ def _run_osv(project: Path, groups: list[Group]) -> tuple[set[str], dict[str, st
         for gate in group["checks"]:
             key = f"{group['path']}/{gate['name']}"
             done = subprocess.run(
-                gate["command"], cwd=project, capture_output=True, text=True, check=False
+                gate["command"],
+                cwd=project,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             outputs[key] = done.stdout + done.stderr
             if done.returncode != 0:
@@ -142,6 +146,14 @@ def _adopt_osv_update(project: Path, branch: str) -> None:
     update_origin(project, branch, amend_debt(project))
 
 
+def _adopt_clean_osv(project: Path, expected: list[tuple[int, int]]) -> None:
+    failed, outputs = _run_osv(project, OSV_GROUPS)
+    assert failed == set()
+    assert debt.record(project, OSV_GROUPS, failed, outputs) == 0
+    (project / "coverage/osv.json").unlink()
+    assert schedules(project) == expected
+
+
 def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -164,11 +176,7 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     (project / "uv.lock").write_text(LOCK_NEW)
     commit(project, "develop dep bump clears two shared OSV findings")
     assert debt_change.dependency_bump(project, "origin/develop")
-    failed, outputs = _run_osv(project, OSV_GROUPS)
-    assert failed == set()
-    assert debt.record(project, OSV_GROUPS, failed, outputs) == 0
-    (project / "coverage/osv.json").unlink()
-    assert schedules(project) == [(15, 0)]
+    _adopt_clean_osv(project, [(15, 0)])
     debt.require_shrink(project, "origin/develop", full=True)
     update_origin(project, "develop", amend_debt(project))
 
@@ -185,11 +193,7 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
         capture_output=True,
         check=False,
     )
-    failed, outputs = _run_osv(project, OSV_GROUPS)
-    assert failed == set()
-    assert debt.record(project, OSV_GROUPS, failed, outputs) == 0
-    (project / "coverage/osv.json").unlink()
-    assert schedules(project) == [(15, 0), (1, 0)]
+    _adopt_clean_osv(project, [(15, 0), (1, 0)])
     head = finish_join_merge(project, merged.returncode != 0)
     debt.require_shrink(project, "origin/develop", full=True)
 
@@ -271,7 +275,7 @@ def test_independent_multi_schedule_trims_the_schedule_that_recorded_overlap(
     )
     merged_lint = dev_18 + _lint_lines("shared_", 16)
     assert debt.record(project, GROUPS, {"./lint"}, {"./lint": merged_lint}) == 0
-    assert schedules(project) == [(20, 2), (20, 1)]
+    assert schedules(project) == [(20, 1), (20, 2)]
     head = finish_join_merge(project, merged.returncode != 0)
     debt.require_shrink(project, "origin/develop", full=True)
 
@@ -625,6 +629,18 @@ def _adopt_and_land_develop(
     update_origin(project, "develop")
 
 
+def _adopt_parent_update(
+    project: Path, branch: str, base: str, expected: list[tuple[int, int]]
+) -> str:
+    install(project, NEW)
+    commit(project, f"{branch} adopts update")
+    assert debt.record(project, [], set(), {}, update=True) == 0
+    assert schedules(project) == expected
+    head = amend_debt(project)
+    debt.require_shrink(project, base, full=True)
+    return update_origin(project, branch, head)
+
+
 def test_independent_overlap_does_not_age_unrelated_main_findings(
     project: Path,
 ) -> None:
@@ -636,13 +652,7 @@ def test_independent_overlap_does_not_age_unrelated_main_findings(
     git(project, "switch", "-qc", "develop")
     write_gates(project, "develop")
     dev_fork = update_origin(project, "develop", commit(project, "develop fork"))
-    install(project, NEW)
-    commit(project, "develop adopts 10 shared")
-    assert debt.record(project, [], set(), {}, update=True) == 0
-    assert schedules(project) == [(10, 0)]
-    dev_adopted = amend_debt(project)
-    debt.require_shrink(project, dev_fork, full=True)
-    update_origin(project, "develop", dev_adopted)
+    _adopt_parent_update(project, "develop", dev_fork, [(10, 0)])
 
     for remaining, expected_prs in ((9, 1), (8, 2)):
         git(project, "switch", "-qc", f"dev-pr-{expected_prs}", "origin/develop")
@@ -656,13 +666,7 @@ def test_independent_overlap_does_not_age_unrelated_main_findings(
     )
     main_fork = update_origin(project, "main", commit(project, "main pre-update debt"))
     git(project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    install(project, NEW)
-    commit(project, "main adopts 30 findings")
-    assert debt.record(project, [], set(), {}, update=True) == 0
-    assert schedules(project) == [(30, 0)]
-    main_v1 = amend_debt(project)
-    debt.require_shrink(project, main_fork, full=True)
-    update_origin(project, "main", main_v1)
+    main_v1 = _adopt_parent_update(project, "main", main_fork, [(30, 0)])
 
     git(project, "switch", "-qc", "sync/first", "origin/develop")
     merged = subprocess.run(
@@ -718,13 +722,7 @@ def test_disjoint_independent_schedules_keep_identity_across_second_sync(
         "".join(f"dev{i} = {i}  # TODO dev\n" for i in range(10))
     )
     dev_fork = update_origin(project, "develop", commit(project, "develop 10 findings"))
-    install(project, NEW)
-    commit(project, "develop adopts 10")
-    assert debt.record(project, [], set(), {}, update=True) == 0
-    assert schedules(project) == [(10, 0)]
-    dev_v1 = amend_debt(project)
-    debt.require_shrink(project, dev_fork, full=True)
-    update_origin(project, "develop", dev_v1)
+    _adopt_parent_update(project, "develop", dev_fork, [(10, 0)])
 
     git(project, "switch", "-q", "main")
     (project / "src/main_twenty.py").write_text(
@@ -732,13 +730,7 @@ def test_disjoint_independent_schedules_keep_identity_across_second_sync(
     )
     main_fork = update_origin(project, "main", commit(project, "main 20 findings"))
     git(project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    install(project, NEW)
-    commit(project, "main adopts 20")
-    assert debt.record(project, [], set(), {}, update=True) == 0
-    assert schedules(project) == [(20, 0)]
-    main_v1 = amend_debt(project)
-    debt.require_shrink(project, main_fork, full=True)
-    update_origin(project, "main", main_v1)
+    main_v1 = _adopt_parent_update(project, "main", main_fork, [(20, 0)])
 
     git(project, "switch", "-qc", "sync/disjoint-1", "origin/develop")
     merged1 = subprocess.run(

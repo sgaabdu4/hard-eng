@@ -470,10 +470,18 @@ def _retained_schedules(
     for line in merges:
         parts = line.split()
         if len(parts) > 2 and not ancestor(root, point, parts[1]):
-            if base_record(root, parts[1]) is None:
+            p1_rec = base_record(root, parts[1])
+            if p1_rec is None:
                 return True
             prev = _merge_base(root, parts[1], point)
-            return prev is not None and base_record(root, prev) is not None
+            if prev is not None and base_record(root, prev) is not None:
+                return True
+            m_rec = base_record(root, parts[0])
+            return (
+                m_rec is not None
+                and m_rec.schedules[:n] == start.schedules
+                and p1_rec.schedules[:n] != start.schedules
+            )
     return True
 
 
@@ -609,7 +617,17 @@ def _pair_extra_schedules(
                 o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
             else:
                 t_totals[t_idx] = max(0, t_totals[t_idx] - overlap)
-    kept_theirs = [
+    untouched_ours = [
+        (total, prs)
+        for total, (orig, prs, _, _) in zip(o_totals, ours, strict=True)
+        if total == orig and total
+    ]
+    trimmed_ours = [
+        (total, prs)
+        for total, (orig, prs, _, _) in zip(o_totals, ours, strict=True)
+        if 0 < total < orig
+    ]
+    untouched_theirs = [
         (total, prs)
         for total, (orig, _, _, _), prs in zip(t_totals, theirs, t_prs, strict=True)
         if total == orig and total
@@ -619,12 +637,7 @@ def _pair_extra_schedules(
         for total, (orig, _, _, _), prs in zip(t_totals, theirs, t_prs, strict=True)
         if 0 < total < orig
     ]
-    kept_ours = [
-        (total, prs)
-        for total, (_, prs, _, _) in zip(o_totals, ours, strict=True)
-        if total
-    ]
-    return kept_theirs + kept_ours + trimmed_theirs
+    return untouched_ours + untouched_theirs + trimmed_ours + trimmed_theirs
 
 
 def _shared_only_join(

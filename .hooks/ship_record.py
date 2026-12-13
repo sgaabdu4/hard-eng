@@ -134,8 +134,6 @@ def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) 
     )
     if named == default:
         return False
-    if ci_target and named and ci_target == named:
-        return True
     if head == "HEAD":
         branch = subprocess.run(
             ["git", "branch", "--show-current"],
