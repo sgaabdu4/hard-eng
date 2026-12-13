@@ -439,6 +439,8 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
             {ref},
             {ref: [(3, renamed.read_text().splitlines()[2])]},
             {ref: [(3, new_prose)]},
+            [".agents/skills/s/SKILL.md", ref],
+            set(),
         )
         == []
     )
@@ -485,3 +487,23 @@ def test_long_reference_ratchet_catches_symlinked_skill_md_and_parses_install_re
         validate_rules(root, base, full=True)
     assert ".claude/skills/shared/references/guide.md:3:" in str(refused.value)
     assert parses == 1, parses
+
+
+def test_a_long_line_in_an_official_copy_beside_its_source_record_passes() -> None:
+    official = ".agents/skills/e2e/references/official/guide/topic.md"
+    own = ".agents/skills/e2e/references/own.md"
+    long_line = "word " * 130
+    texts = {
+        ".agents/skills/e2e/SKILL.md": "# E2E\n",
+        official: f"# Topic\n\n{long_line}\n",
+        own: f"# Own\n\n{long_line}\n",
+    }
+    hits = rule_files.long_reference_hits(
+        texts,
+        {official, own},
+        {official: [(3, long_line)], own: [(3, long_line)]},
+        {},
+        [*texts, ".agents/skills/e2e/references/official/guide/SOURCE.json"],
+        set(),
+    )
+    assert [hit.partition(":")[0] for hit in hits] == [own], hits

@@ -817,31 +817,28 @@ def installed_skills(texts: dict[str, str]) -> set[str]:
     )
 
 
-def skill_installed(names: list[str], texts: dict[str, str]) -> set[str]:
-    """The installed skill names parsed once when the repository has skill folders and a source record."""
-    if SOURCE_FILE not in texts or not any(
-        name.startswith(SKILL_ROOTS) and name.count("/") >= 3 for name in names
-    ):
-        return set()
-    return installed_skills(texts)
-
-
-def skill_hits(
-    root: Path,
-    names: list[str],
-    texts: dict[str, str],
-    installed: set[str] | None = None,
-) -> list[str]:
-    """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
+def skill_state(names: list[str], texts: dict[str, str]) -> tuple[set[str], set[str]]:
+    """The listed skill folders and, when both folders and the source record exist, the installed skill names."""
     folders = {
         "/".join(name.split("/")[:3])
         for name in names
         if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
     }
     if not folders or SOURCE_FILE not in texts:
+        return folders, set()
+    return folders, installed_skills(texts)
+
+
+def skill_hits(
+    root: Path,
+    names: list[str],
+    texts: dict[str, str],
+    folders: set[str],
+    installed: set[str],
+) -> list[str]:
+    """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
+    if not folders or SOURCE_FILE not in texts:
         return []
-    if installed is None:
-        installed = installed_skills(texts)
     own = sorted(
         name
         for name in folders

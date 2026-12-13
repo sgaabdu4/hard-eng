@@ -711,7 +711,7 @@ def whole_kinds(
         SKILL_HEADER,
         doc_hits,
         skill_hits,
-        skill_installed,
+        skill_state,
     )
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
@@ -722,7 +722,7 @@ def whole_kinds(
 
     names = listed_names(root)
     texts = text_files(root, names)
-    installed = skill_installed(names, texts)
+    folders, installed = skill_state(names, texts)
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
@@ -757,7 +757,7 @@ def whole_kinds(
             ],
         ),
         (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
-        (SKILL_HEADER, skill_hits(root, names, texts, installed)),
+        (SKILL_HEADER, skill_hits(root, names, texts, folders, installed)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
