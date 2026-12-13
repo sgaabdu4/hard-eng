@@ -4,13 +4,15 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 STEP_VERBS = frozenset({"click", "wait"})
+CSS_ESC = r"\\(?:[0-9a-fA-F]{1,6}[ \t\r\n\f]?|.)"
 ATTR_STEP = re.compile(
-    r"\[\s*([^\s=~|^$*\]]+)\s*[~|^$*]?=\s*(?:\"((?:\\.|[^\"\\])*)\"|'((?:\\.|[^'\\])*)'|((?:\\.|[^\s\]])+))"
+    rf"\[\s*((?:{CSS_ESC}|[^\s=~|^$*\]])+)\s*[~|^$*]?=\s*(?:\"((?:{CSS_ESC}|[^\"\\])*)\"|'((?:{CSS_ESC}|[^'\\])*)'|((?:{CSS_ESC}|[^\s\]])+))"
 )
 QUOTED_TEXT = re.compile(r'"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'')
 CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6}\s?|.)")
@@ -208,3 +210,51 @@ def page_line(name: str, images: list[Path]) -> tuple[str, bool]:
         f"(commit {commit}{dirty})"
     )
     return line, bool(found)
+
+
+def run_capture(root: Path, argv: list[str]) -> int:
+    from browser import (
+        capture_widths,
+        ensure_tool,
+        limit_sessions,
+        output_folder,
+        refuse_dead_local_server,
+        run_tool,
+    )
+    from process_group import exit_when_stopped
+
+    exit_when_stopped()
+    parser = argparse.ArgumentParser(prog="hard-eng.py browser capture")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("url", nargs="?")
+    source.add_argument("--states")
+    source.add_argument("--again")
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--state")
+    parser.add_argument("--ring", action="append", default=[])
+    parser.add_argument("--name")
+    args = parser.parse_args(argv)
+    pages = pages_of(args)
+    if args.state:
+        args.state = str(Path(args.state).resolve())
+    tool, folder = ensure_tool(), output_folder(root)
+    limit_sessions(tool, folder, args.session)
+    found = False
+    try:
+        for index, page in enumerate(pages):
+            args.name, args.url, args.steps = page
+            if index:
+                run_tool(tool, folder, args.session, "close")
+            try:
+                images = capture_widths(tool, root, folder, args)
+            except ValueError:
+                refuse_dead_local_server(args.url)
+                raise
+            keep_replay(images, page)
+            print("\n".join(str(image) for image in images), flush=True)
+            line, page_found = page_line(page.name, images)
+            print(line, file=sys.stderr, flush=True)
+            found = found or page_found
+    finally:
+        run_tool(tool, folder, args.session, "close")
+    return 1 if found else 0
