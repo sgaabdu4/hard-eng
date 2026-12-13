@@ -255,3 +255,17 @@ def test_a_stop_passes_while_a_check_that_started_after_the_last_edit_holds_the_
         assert ("decision" in response) is check_first, response
         if not check_first:
             assert "started after your last edit" in str(response["systemMessage"])
+
+
+@pytest.mark.parametrize(
+    "check_first", [True, False], ids=["before-edit", "after-edit"]
+)
+def test_a_held_lock_stop_loads_no_plan_waits(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, check_first: bool
+) -> None:
+    import sys
+
+    monkeypatch.delitem(sys.modules, "plan_waits", raising=False)
+    responses = held_stop(repository, check_first=check_first)
+    assert ("decision" in responses[0]) is check_first, responses[0]
+    assert "plan_waits" not in sys.modules
