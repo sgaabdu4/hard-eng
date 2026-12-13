@@ -250,6 +250,47 @@ from whole_project import validate_whole_project
         ),
         (
             {
+                ".github/workflows/e2e.yml": (
+                    "name: Staff E2E\n"
+                    "on: [workflow_dispatch]\n"
+                    "jobs:\n"
+                    "  staff-e2e:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    defaults:\n"
+                    "      run:\n"
+                    "        working-directory: apps/staff\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test --config playwright.config.ts\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                ),
+                "apps/staff/playwright.config.ts": "export default {};\n",
+                "apps/local/e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
+                    "export default { use: { baseURL: `http://127.0.0.1:${port}` }, metadata: { url: 'https://reports.example.test' } };\n"
+                ),
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
                 "playwright.config.ts": (
                     "const port = Number(process.env.E2E_PORT ?? 3000);\n"
                     "export default {\n"
@@ -313,6 +354,8 @@ from whole_project import validate_whole_project
         "ok-step-env-overrides-workflow-staging-url",
         "ok-workflow-cli-dir-scopes-hosted-specs",
         "ok-monorepo-working-directory-scopes-hosted-config",
+        "ok-monorepo-default-testdir-scopes-to-config-dir",
+        "ok-same-line-loopback-baseurl-and-metadata-url",
         "ok-local-config-metadata-url-stays-local",
         "fail-multiline-echo-cleanup-command",
         "fail-cleanup-after-playwright-install-before-npm-test",
