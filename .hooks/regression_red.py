@@ -31,13 +31,12 @@ from process_group import INSTALLS, install_key, run_in_group
 from project_files import KEPT
 from regression_commands import (
     PY_JUNIT_FILE,
-    PYTEST_DROP_VALUE,
-    PYTEST_KEEP_VALUE,
     XCODE_RESULT_BUNDLE,
+    _python_shell_context,
     build_run,
     bun_parts,
     git_env,
-    pytest_tokens,
+    pytest_split_args,
     setup_overlay_paths,
     supported_runner,
     sync_xcode_test_sources,
@@ -122,46 +121,53 @@ def _full_groups(root: Path) -> list[Group]:
     return config_groups(parse_config(text, require_impact_review=False))
 
 
-def _gate_positional_paths(group: Group, gate: Gate) -> list[str]:
+def _gate_positional_paths(
+    root: Path | None, group: Group, gate: Gate
+) -> list[PurePosixPath]:
     if group.get("language") != "python":
         return []
-    found = pytest_tokens(gate["command"])
-    if found is None:
+    pkg_dir = (root / group["path"]) if root is not None else Path(group["path"])
+    ctx = _python_shell_context(gate["command"], pkg_dir)
+    if ctx is None:
         return []
-    tokens, idx = found
-    args = tokens[idx + 1 :]
-    value_flags = PYTEST_DROP_VALUE | PYTEST_KEEP_VALUE
-    paths: list[str] = []
-    i = 0
-    while i < len(args):
-        tok = args[i]
-        if tok == "--cov":
-            i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
-        elif tok in value_flags:
-            i += 2
-        elif tok.startswith("-"):
-            i += 1
-        else:
-            paths.append(tok.split("::", 1)[0])
-            i += 1
-    return paths
+    _, exec_cwd, tokens, idx = ctx
+    raw_paths = pytest_split_args(tokens[idx + 1 :])[1]
+    if not raw_paths:
+        return []
+    pkg = PurePosixPath(group["path"])
+    sub = PurePosixPath(".")
+    if root is not None:
+        try:
+            sub = PurePosixPath(
+                exec_cwd.resolve().relative_to(root.resolve()).as_posix()
+            )
+        except ValueError:
+            sub = pkg
+    else:
+        sub = pkg
+    return [
+        PurePosixPath(raw) if sub == PurePosixPath(".") else sub / raw
+        for raw in raw_paths
+    ]
 
 
-def _gate_path_score(group: Group, gate: Gate, rel: PurePosixPath) -> int:
-    pos_paths = _gate_positional_paths(group, gate)
+def _gate_path_score(
+    root: Path | None, group: Group, gate: Gate, rel: PurePosixPath
+) -> int:
+    pos_paths = _gate_positional_paths(root, group, gate)
     if not pos_paths:
         return 1
-    pkg = PurePosixPath(group["path"])
     best = 0
-    for raw in pos_paths:
-        target = PurePosixPath(raw) if pkg == PurePosixPath(".") else pkg / raw
+    for target in pos_paths:
         if rel == target or rel.is_relative_to(target):
-            best = max(best, 2 + len(PurePosixPath(raw).parts))
+            best = max(best, 2 + len(target.parts))
     return best
 
 
 def _owner_for(
-    test_path: str, test_groups: list[tuple[Group, Gate]]
+    test_path: str,
+    test_groups: list[tuple[Group, Gate]],
+    root: Path | None = None,
 ) -> tuple[Group, Gate] | None:
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
@@ -173,7 +179,7 @@ def _owner_for(
         depth = 0 if pkg == PurePosixPath(".") else len(pkg.parts)
         if depth != 0 and not rel.is_relative_to(pkg):
             continue
-        score = (depth, _gate_path_score(group, gate, rel))
+        score = (depth, _gate_path_score(root, group, gate, rel))
         if best is None or score > best[0]:
             best = (score, group, gate)
     return None if best is None else (best[1], best[2])
@@ -226,8 +232,12 @@ def _targets(
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
     for path, leaf, node, files, fix_sha in candidates:
-        owner = _owner_for(path, full_tests)
+        owner = _owner_for(path, full_tests, root)
         if owner is None:
+            continue
+        if owner[0].get("language") == "swift" and any(
+            PurePosixPath(f).name == "Podfile.lock" for f in files
+        ):
             continue
         active = by_key.get(
             (owner[0]["path"], owner[0].get("language"), owner[1]["name"])
@@ -414,24 +424,15 @@ def _prepare_flutter_ios(
     )
 
 
-def _prepare_cocoapods(root_pkg: Path, work_pkg: Path, timeout: float) -> None:
+def _prepare_cocoapods(root_pkg: Path, work_pkg: Path) -> None:
+    _link_dir(root_pkg / "Pods", work_pkg / "Pods")
     root_lock, work_lock = root_pkg / "Podfile.lock", work_pkg / "Podfile.lock"
     if (
         root_lock.is_file()
         and work_lock.is_file()
         and root_lock.read_bytes() != work_lock.read_bytes()
     ):
-        run_in_group(
-            [*managed_command(["pod"], root_pkg), "install", "--no-repo-update"],
-            cwd=work_pkg,
-            env=git_env(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout,
-            errors="replace",
-        )
-        return
-    _link_dir(root_pkg / "Pods", work_pkg / "Pods")
+        shutil.copy2(root_lock, work_lock)
 
 
 def prepare_deps(
@@ -457,7 +458,7 @@ def prepare_deps(
     elif lang == "dart":
         _copy_dart_package_config(root, tree, root_pkg)
     elif lang == "swift":
-        _prepare_cocoapods(root_pkg, work_pkg, timeout)
+        _prepare_cocoapods(root_pkg, work_pkg)
         _prepare_flutter_ios(root, tree, root_pkg, work_pkg, timeout)
 
 
@@ -497,7 +498,14 @@ def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) ->
             _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
             if status != "D":
                 overlaid.add(rel)
-    for rel in sorted(explicit):
+    tracked: set[str] = set()
+    if explicit:
+        ls = _git(
+            root, "-c", "core.quotepath=off", "ls-files", "-z", "--", *sorted(explicit)
+        )
+        if ls.returncode == 0:
+            tracked = {p for p in ls.stdout.split("\0") if p}
+    for rel in sorted(explicit & tracked):
         if rel not in all_fixed:
             overlay_entry(root, root_resolved, tree_resolved, rel)
             overlaid.add(rel)

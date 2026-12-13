@@ -1,5 +1,6 @@
 """Build single-test commands and prepare stack dependencies for pre-fix Regression red checks (#1106)."""
 
+import configparser
 import json
 import os
 import re
@@ -54,22 +55,29 @@ XCODEBUILD_TEST = re.compile(r"\bxcodebuild\b([^;\n]*?)\btest\b")
 XCODE_RESULT_FLAG = re.compile(r"\s+-resultBundlePath\s+(?:'[^']*'|\"[^\"]*\"|\S+)")
 XCODE_COV_FLAG = re.compile(r"\s+-enableCodeCoverage\s+\S+")
 XCODE_RESULT_BUNDLE = ".hard-eng-red.xcresult"
-PBX_FILE_REF = re.compile(
-    r"([0-9A-Za-z_]{4,})\s*(?:/\*[^*]*\*/\s*)?=\s*\{[^{}]*isa\s*=\s*PBXFileReference;[^{}]*\}"
-)
-PBX_BUILD_FILE = re.compile(
-    r"([0-9A-Za-z_]{4,})\s*(?:/\*[^*]*\*/\s*)?=\s*\{[^{}]*isa\s*=\s*PBXBuildFile;[^{}]*\}"
-)
-PBX_SOURCES = re.compile(
-    r"([0-9A-Za-z_]{4,})\s*(?:/\*[^*]*\*/\s*)?=\s*\{[^{}]*isa\s*=\s*PBXSourcesBuildPhase;[^{}]*\}"
-)
+
+
+def _pbx_block(isa: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"([0-9A-Za-z_]{{4,}})\s*(?:/\*[^*]*\*/\s*)?=\s*\{{[^{{}}]*isa\s*=\s*{isa};[^{{}}]*\}}"
+    )
+
+
+PBX_FILE_REF = _pbx_block("PBXFileReference")
+PBX_BUILD_FILE = _pbx_block("PBXBuildFile")
+PBX_SOURCES = _pbx_block("PBXSourcesBuildPhase")
+PBX_GROUP = _pbx_block("PBXGroup")
 PBX_TARGET = re.compile(r"\{[^{}]*isa\s*=\s*PBXNativeTarget;[^{}]*\}")
 PBX_PATH = re.compile(r'\bpath\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
 PBX_FILE_REF_ID = re.compile(r"\bfileRef\s*=\s*([0-9A-Za-z_]{4,})")
 PBX_FILES_LIST = re.compile(r"\bfiles\s*=\s*\(([^)]*)\)")
+PBX_CHILDREN = re.compile(r"\bchildren\s*=\s*\(([^)]*)\)")
 PBX_PHASES_LIST = re.compile(r"\bbuildPhases\s*=\s*\(([^)]*)\)")
 PBX_NAME = re.compile(r'\bname\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
 PBX_IDS = re.compile(r"\b([0-9A-Za-z_]{4,})\b")
+SHELL_ASSIGN_TOK = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_]*)=(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\S+)"
+)
 BUN_FILE_FLAGS = frozenset(
     {"--preload", "-r", "--env-file", "--tsconfig-override", "--config", "-c"}
 )
@@ -219,14 +227,10 @@ def _bunfig_overlays(
             continue
         tbl = data.get("test")
         preload = tbl.get("preload") if isinstance(tbl, dict) else None
-        items: list[object] = (
-            [preload]
-            if isinstance(preload, str)
-            else preload
-            if isinstance(preload, list)
-            else []
-        )
-        found.extend((cfg.parent, p) for p in items if isinstance(p, str) and p)
+        if isinstance(preload, str) and preload:
+            found.append((cfg.parent, preload))
+        elif isinstance(preload, list):
+            found.extend((cfg.parent, p) for p in preload if isinstance(p, str) and p)
     return found
 
 
@@ -259,23 +263,29 @@ def setup_overlay_paths(root: Path, group: Group, gate: Gate) -> set[str]:
     return paths
 
 
-def _bun_setup_flags(args: list[str]) -> list[str]:
+def _keep_flags(
+    args: list[str],
+    value_flags: frozenset[str],
+    bare_flags: frozenset[str] = frozenset(),
+) -> list[str]:
     kept: list[str] = []
     take = False
     for tok in args:
         if take:
             kept.append(tok)
             take = False
-        elif tok in BUN_VALUE_FLAGS:
+        elif tok in value_flags:
             kept.append(tok)
             take = True
-        elif tok.split("=", 1)[0] in BUN_VALUE_FLAGS or tok in BUN_BARE_FLAGS:
+        elif tok.split("=", 1)[0] in value_flags or tok in bare_flags:
             kept.append(tok)
     return kept
 
 
-def _pytest_setup_args(args: list[str]) -> list[str]:
+def pytest_split_args(args: list[str]) -> tuple[list[str], list[str]]:
+    """Split pytest arguments into `(kept_setup_flags, positional_paths)`."""
     kept: list[str] = []
+    paths: list[str] = []
     i = 0
     while i < len(args):
         tok = args[i]
@@ -295,9 +305,12 @@ def _pytest_setup_args(args: list[str]) -> list[str]:
             if not head.startswith("--cov") and head not in PYTEST_DROP_VALUE:
                 kept.append(tok)
             i += 1
+        elif not tok.startswith("-"):
+            paths.append(tok.split("::", 1)[0])
+            i += 1
         else:
             i += 1
-    return kept
+    return kept, paths
 
 
 def _resolve_grouped_title(
@@ -376,14 +389,6 @@ def _direct_url_roots(
     return mapped
 
 
-def _editable_roots_from_site(
-    site: Path, root_resolved: Path, tree_resolved: Path
-) -> list[str]:
-    return _pth_roots(site, root_resolved, tree_resolved) + _direct_url_roots(
-        site, root_resolved, tree_resolved
-    )
-
-
 def _workspace_pythonpaths(root: Path, tree: Path, venv: Path | None) -> list[str]:
     if venv is None or not venv.is_dir():
         return []
@@ -391,7 +396,8 @@ def _workspace_pythonpaths(root: Path, tree: Path, venv: Path | None) -> list[st
     paths: list[str] = []
     for site in sorted(venv.glob("lib/python*/site-packages")):
         if site.is_dir():
-            paths.extend(_editable_roots_from_site(site, root_resolved, tree_resolved))
+            paths.extend(_pth_roots(site, root_resolved, tree_resolved))
+            paths.extend(_direct_url_roots(site, root_resolved, tree_resolved))
     return list(dict.fromkeys(paths))
 
 
@@ -450,6 +456,25 @@ def _resolve_python_venv(
     return None
 
 
+def _read_pytest_config_addopts(cfg_file: Path) -> list[str] | None:
+    if (table := _pytest_table(cfg_file)) is not None:
+        return _addopts_from_table(table)
+    if cfg_file.suffix.lower() == ".toml":
+        return None
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(cfg_file.read_text(errors="replace"))
+    except (OSError, configparser.Error):
+        return None
+    for sec in ("pytest", "tool:pytest"):
+        if parser.has_option(sec, "addopts"):
+            try:
+                return shlex.split(parser.get(sec, "addopts"))
+            except ValueError:
+                return []
+    return None
+
+
 def _filtered_addopts(
     work_cwd: Path, setup_args: list[str], env: dict[str, str]
 ) -> list[str]:
@@ -459,14 +484,14 @@ def _filtered_addopts(
         cfg_file = Path(cfg_paths[-1])
         cfg_file = cfg_file if cfg_file.is_absolute() else work_cwd / cfg_file
         if cfg_file.is_file():
-            raw_cfg = _addopts_from_table(_pytest_table(cfg_file) or {})
-    cfg_opts = _pytest_setup_args(
+            raw_cfg = _read_pytest_config_addopts(cfg_file)
+    cfg_opts = pytest_split_args(
         pytest_addopts(work_cwd)[1] if raw_cfg is None else raw_cfg
-    )
+    )[0]
     if raw_env := env.get("PYTEST_ADDOPTS"):
         env_opts: list[str]
         try:
-            env_opts = _pytest_setup_args(shlex.split(raw_env))
+            env_opts = pytest_split_args(shlex.split(raw_env))[0]
         except ValueError:
             env_opts = []
         if env_opts:
@@ -499,9 +524,29 @@ def _remap_inherited_pythonpath(
     return out
 
 
-def _rewrite_shell_pytest(script: str, pytest_cmd: list[str]) -> str:
+def _shell_quote_arg(tok: str) -> str:
+    if any(ch in tok for ch in SHELL_DYNAMIC):
+        return '"' + tok.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return shlex.quote(tok)
+
+
+def _rewrite_shell_assigns(text: str, guard_prefix: str) -> str:
+    def repl(match: re.Match[str]) -> str:
+        full, key = match.group(0), match.group(1)
+        if key == "UV_PROJECT_ENVIRONMENT":
+            return ""
+        if key == "PYTHONPATH":
+            val = full.partition("=")[2]
+            return f'PYTHONPATH="{guard_prefix}":' + val + ':"${PYTHONPATH}"'
+        return full
+
+    return SHELL_ASSIGN_TOK.sub(repl, text)
+
+
+def _rewrite_shell_pytest(script: str, pytest_cmd: list[str], guard_dir: Path) -> str:
     pieces = SHELL_TOKEN_SPLIT.split(script)
-    rendered = shlex.join(pytest_cmd)
+    rendered = " ".join(_shell_quote_arg(t) for t in pytest_cmd)
+    guard_str = str(guard_dir)
     for i in range(0, len(pieces), 2):
         seg = pieces[i]
         try:
@@ -511,8 +556,11 @@ def _rewrite_shell_pytest(script: str, pytest_cmd: list[str]) -> str:
         _, clean = _split_env_prefix(tokens)
         if any(Path(tok).name in {"pytest", "py.test"} for tok in clean):
             lead = SHELL_ENV_LEAD.match(seg)
-            pieces[i] = f"{lead.group(1) if lead else ''}{rendered}"
+            raw_lead = lead.group(1) if lead else ""
+            cleaned_lead = _rewrite_shell_assigns(raw_lead, guard_str).strip()
+            pieces[i] = f"{cleaned_lead} {rendered}" if cleaned_lead else rendered
             break
+        pieces[i] = _rewrite_shell_assigns(seg, guard_str)
     return "".join(pieces)
 
 
@@ -523,7 +571,7 @@ def _setup_py_isolation(
     exec_cwd: Path,
     venv: Path | None,
     env: dict[str, str],
-) -> str:
+) -> tuple[str, Path]:
     root_res, tree_res = root.resolve(), tree.resolve()
     guard_dir = tree_res.parent / "_he_py"
     guard_dir.mkdir(parents=True, exist_ok=True)
@@ -539,7 +587,7 @@ def _setup_py_isolation(
     if old := env.get("PYTHONPATH"):
         paths.extend(_remap_inherited_pythonpath(old, root_res, tree_res, venv))
     env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(paths))
-    return str(tree_res.parent / PY_JUNIT_FILE)
+    return str(tree_res.parent / PY_JUNIT_FILE), guard_dir
 
 
 def _python_command(
@@ -561,8 +609,10 @@ def _python_command(
     env = test_env()
     if not keep_shell:
         env.update(shell_env)
+    elif uv_env := shell_env.get("UV_PROJECT_ENVIRONMENT"):
+        env["UV_PROJECT_ENVIRONMENT"] = uv_env
     prefix = _ensure_uv_no_sync(managed_command(tokens[: idx + 1], root_pkg))
-    setup = _pytest_setup_args(tokens[idx + 1 :])
+    setup = pytest_split_args(tokens[idx + 1 :])[0]
     env.update(command_uv_env(prefix) or {})
     venv = _resolve_python_venv(root, root_pkg, tokens[: idx + 1], env)
     cfg_opts = _filtered_addopts(exec_cwd, setup, env)
@@ -571,7 +621,9 @@ def _python_command(
         sub = PurePosixPath(exec_cwd.relative_to(work_pkg).as_posix())
         if PurePosixPath(rel).is_relative_to(sub):
             target_rel = PurePosixPath(rel).relative_to(sub).as_posix()
-    junit_xml = _setup_py_isolation(root, tree, work_pkg, exec_cwd, venv, env)
+    junit_xml, guard_dir = _setup_py_isolation(
+        root, tree, work_pkg, exec_cwd, venv, env
+    )
     py_cmd = [
         *prefix,
         *setup,
@@ -582,7 +634,7 @@ def _python_command(
         f"{target_rel}::{node_target}",
     ]
     if keep_shell:
-        rebuilt = _rewrite_shell_pytest(gate["command"][2], py_cmd)
+        rebuilt = _rewrite_shell_pytest(gate["command"][2], py_cmd, guard_dir)
         return (
             [gate["command"][0], gate["command"][1], rebuilt, *gate["command"][3:]],
             env,
@@ -605,19 +657,7 @@ def _dart_is_browser(file: Path) -> bool:
 
 def _dart_setup_flags(cmd: list[str], *, include_platform: bool) -> list[str]:
     flags = DART_SETUP_VALUE | ({"--platform", "-p"} if include_platform else set())
-    kept: list[str] = []
-    for seg in shell_segments(cmd):
-        take = False
-        for tok in seg:
-            if take:
-                kept.append(tok)
-                take = False
-            elif tok in flags:
-                kept.append(tok)
-                take = True
-            elif tok.split("=", 1)[0] in flags:
-                kept.append(tok)
-    return kept
+    return [tok for seg in shell_segments(cmd) for tok in _keep_flags(seg, flags)]
 
 
 def _dart_command(
@@ -759,28 +799,21 @@ def _xcode_command(cmd: list[str], selector: str) -> list[str] | None:
     return None
 
 
-def _insert_pbx_entries(
-    pre_text: str,
-    file_refs: dict[str, str],
-    build_lines: dict[str, str],
-    phase_builds: dict[str, set[str]],
+def _insert_ids_in_blocks(
+    text: str,
+    block_re: re.Pattern[str],
+    list_re: re.Pattern[str],
+    owner_map: dict[str, set[str]],
+    wanted_ids: set[str],
 ) -> str:
-    out = pre_text
-    for marker, entries in (
-        ("/* End PBXFileReference section */", file_refs),
-        ("/* End PBXBuildFile section */", build_lines),
-    ):
-        if marker in out:
-            out = out.replace(
-                marker, "".join(f"\t\t{ln}\n" for ln in entries.values()) + marker, 1
-            )
-    for phase_id, b_ids in phase_builds.items():
-        new_ids = [bid for bid in build_lines if bid in b_ids]
+    out = text
+    for owner_id, members in owner_map.items():
+        new_ids = [mid for mid in wanted_ids if mid in members]
         if not new_ids:
             continue
-        for m in PBX_SOURCES.finditer(out):
-            if m.group(1) == phase_id and (fl := PBX_FILES_LIST.search(m.group(0))):
-                inserted = "\n" + "".join(f"\t\t\t{bid},\n" for bid in new_ids)
+        for m in block_re.finditer(out):
+            if m.group(1) == owner_id and (fl := list_re.search(m.group(0))):
+                inserted = "\n" + "".join(f"\t\t\t{mid},\n" for mid in new_ids)
                 blk = m.group(0)
                 out = (
                     out[: m.start()]
@@ -791,6 +824,30 @@ def _insert_pbx_entries(
                 )
                 break
     return out
+
+
+def _insert_pbx_entries(
+    pre_text: str,
+    file_refs: dict[str, str],
+    build_lines: dict[str, str],
+    phase_builds: dict[str, set[str]],
+    group_children: dict[str, set[str]],
+) -> str:
+    out = pre_text
+    for marker, entries in (
+        ("/* End PBXFileReference section */", file_refs),
+        ("/* End PBXBuildFile section */", build_lines),
+    ):
+        if marker in out:
+            out = out.replace(
+                marker, "".join(f"\t\t{ln}\n" for ln in entries.values()) + marker, 1
+            )
+    out = _insert_ids_in_blocks(
+        out, PBX_SOURCES, PBX_FILES_LIST, phase_builds, set(build_lines)
+    )
+    return _insert_ids_in_blocks(
+        out, PBX_GROUP, PBX_CHILDREN, group_children, set(file_refs)
+    )
 
 
 def _sync_one_pbxproj(
@@ -825,7 +882,14 @@ def _sync_one_pbxproj(
     }
     if not build_lines:
         return None
-    return _insert_pbx_entries(pre_text, file_refs, build_lines, phase_builds)
+    group_children = {
+        m.group(1): set(PBX_IDS.findall(ch.group(1)))
+        for m in PBX_GROUP.finditer(head_text)
+        if (ch := PBX_CHILDREN.search(m.group(0)))
+    }
+    return _insert_pbx_entries(
+        pre_text, file_refs, build_lines, phase_builds, group_children
+    )
 
 
 def sync_xcode_test_sources(
@@ -877,6 +941,14 @@ def _swift_command(
     return None
 
 
+def _rel_to(path: str, base: str) -> str:
+    return (
+        path
+        if base == "."
+        else PurePosixPath(path).relative_to(PurePosixPath(base)).as_posix()
+    )
+
+
 def build_run(
     root: Path,
     tree: Path,
@@ -889,11 +961,7 @@ def build_run(
     """Build `(command, env, cwd)` for a single pre-fix test across Python, Bun, Dart/Flutter, or Swift."""
     pkg = group["path"]
     root_pkg, work_pkg = root / pkg, tree / pkg
-    rel = (
-        test_path
-        if pkg == "."
-        else PurePosixPath(test_path).relative_to(PurePosixPath(pkg)).as_posix()
-    )
+    rel = _rel_to(test_path, pkg)
     lang = group.get("language")
     if lang == "python":
         return _python_command(root, tree, root_pkg, work_pkg, gate, rel, node_target)
@@ -902,21 +970,15 @@ def build_run(
         if not args or Path(args[0]).name != "bun" or "test" not in args[1:]:
             return None
         sub_rel = resolved_dir.resolve().relative_to(root.resolve())
-        exec_cwd, sub_posix = tree / sub_rel, sub_rel.as_posix()
-        js_rel = (
-            test_path
-            if sub_posix == "."
-            else PurePosixPath(test_path)
-            .relative_to(PurePosixPath(sub_posix))
-            .as_posix()
-        )
+        exec_cwd = tree / sub_rel
+        js_rel = _rel_to(test_path, sub_rel.as_posix())
         test_idx = args.index("test", 1)
         exact = _resolve_grouped_title(exec_cwd / js_rel, test_name, JS_GROUPS)
         cmd = [
             *managed_command(["bun"], resolved_dir),
-            *_bun_setup_flags(args[1:test_idx]),
+            *_keep_flags(args[1:test_idx], BUN_VALUE_FLAGS, BUN_BARE_FLAGS),
             "test",
-            *_bun_setup_flags(args[test_idx + 1 :]),
+            *_keep_flags(args[test_idx + 1 :], BUN_VALUE_FLAGS, BUN_BARE_FLAGS),
             js_rel,
             "-t",
             f"^{re.escape(exact)}$",
