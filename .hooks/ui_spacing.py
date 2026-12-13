@@ -248,7 +248,7 @@ for (const group of repeated) {
     const sign = JSON.stringify([key, padding, gap, radius, rounded(PART_VALUES[6].of(el))]);
     if (seenParts.has(sign)) continue;
     seenParts.add(sign);
-    screenParts.push({ key, at: gist(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
+    screenParts.push({ key, at: gist(el), selector: skipSelector(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
   }
 }
 const atRowEdge = (part, parts, side) => {
