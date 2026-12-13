@@ -384,7 +384,7 @@ def test_a_zone_rerun_that_collects_no_test_says_so(
 
 
 def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from project_setup import DART_TESTS
 
@@ -469,6 +469,30 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
         narrowed("python-tests", [*pytest, "-o", "testpaths=checks"], changed, tmp_path)
         is None
     )
+    cache = narrowed(
+        "python-tests",
+        [*pytest, "-o", "cache_dir=c", "tests/test_a.py"],
+        changed,
+        tmp_path,
+    )
+    assert cache is not None
+    assert cache[-1] == "tests/test_a.py"
+    temp = narrowed(
+        "python-tests",
+        [*pytest, "--basetemp", "coverage/tmp", "tests"],
+        ["tests/test_a.py"],
+        tmp_path,
+    )
+    assert temp is not None
+    assert "--basetemp" not in temp
+    assert "coverage/tmp" not in temp
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\ntestpaths = tests\naddopts = --cov src\n"
+    )
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-q")
+    configured = narrowed("python-tests", pytest, ["tests/test_a.py"], tmp_path)
+    assert configured is not None
+    assert configured[-1] == "tests/test_a.py"
 
 
 def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
