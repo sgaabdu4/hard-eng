@@ -98,6 +98,7 @@ def test_a_core_doc_that_names_a_file_this_branch_removed_fails_check(
             "The `tool.sh` helper stays in scripts.\n"
             "Also `docs/gone.md`, `my-scripts/old.sh` and `logs/out.txt`.\n"
             "See docs/guide.md.\n"
+            "<!--\nRun `scripts/commented.sh`.\n-->\n"
         ),
         "PRODUCT.md": "Uses `scripts/dropped.sh`.\n",
         "CHANGELOG.md": "Removed `scripts/old.sh`.\n",
@@ -105,6 +106,7 @@ def test_a_core_doc_that_names_a_file_this_branch_removed_fails_check(
         ".github/copilot-instructions.md": "Edit `lib/old.py` only.\n",
         "features/x/README.md": "Run `scripts/old.sh`.\n",
         "scripts/old.sh": "a\n",
+        "scripts/commented.sh": "a\n",
         "scripts/dropped.sh": "a\n",
         "scripts/tool.sh": "a\n",
         "tool.sh": "a\n",
@@ -116,7 +118,15 @@ def test_a_core_doc_that_names_a_file_this_branch_removed_fails_check(
     root = project(tmp_path, files)
     base = git_branch(
         root,
-        ["rm", "-q", "scripts/old.sh", "tool.sh", "docs/gone.md", "scripts/dropped.sh"],
+        [
+            "rm",
+            "-q",
+            "scripts/old.sh",
+            "scripts/commented.sh",
+            "tool.sh",
+            "docs/gone.md",
+            "scripts/dropped.sh",
+        ],
         ["mv", "lib/old.py", "lib/new.py"],
         ["rm", "-q", "--cached", "logs/out.txt"],
     )
@@ -126,11 +136,12 @@ def test_a_core_doc_that_names_a_file_this_branch_removed_fails_check(
     assert message.splitlines()[0].startswith(f"{HEADER}:")
     assert "README.md:2 names scripts/old.sh, which this branch removed" in message
     assert "README.md:3 names lib/old.py, which this branch removed" in message
+    assert "README.md:8 names scripts/commented.sh, which this branch removed" in message
     assert (
         ".github/copilot-instructions.md:1 names lib/old.py, which this branch removed"
         in message
     )
-    assert message.count(", which this branch removed") == 3
+    assert message.count(", which this branch removed") == 4
     (root / "README.md").write_text("# App\nSee docs/guide.md.\n")
     (root / ".github/copilot-instructions.md").write_text("Edit `lib/new.py` only.\n")
     validate_rules(root, base, True, True)

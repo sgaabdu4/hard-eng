@@ -142,6 +142,52 @@ def test_a_removed_flag_exported_name_or_config_key_still_named_in_a_core_doc_fa
     assert "`--upper-only`" in branch_refusal(upper, upper_base)
 
 
+def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: re-export aliases, Python bindings, dotted TOML keys, .rst docs and moves into tests/ are caught."""
+    files = {
+        "README.md": (
+            "# Tool\n"
+            "Import `legacyClient` or `default_timeout`.\n"
+            "Set `server.legacy_timeout` in `settings.toml`.\n"
+            "Pass `--rst-masked` and call `dropped_api`.\n"
+        ),
+        "docs/cli.rst": "CLI\n===\nPass ``--rst-masked``.\n",
+        "src/index.ts": 'export { current as legacyClient } from "./client";\nexport const keep = 1;\n',
+        "config.py": "default_timeout = 30\nkeep_timeout = 60\nFLAGS = ['--rst-masked']\n",
+        "settings.toml": "server.legacy_timeout = 30\nserver.keep_timeout = 60\n",
+        "api.py": (
+            "def dropped_api() -> int:\n    return 1\n\n"
+            "def kept_api_one() -> int:\n    return 2\n\n"
+            "def kept_api_two() -> int:\n    return 3\n\n"
+            "def kept_api_three() -> int:\n    return 4\n"
+        ),
+    }
+    root = project(tmp_path, files)
+    base = git(root, "rev-parse", "HEAD")
+    (root / "src/index.ts").write_text("export const keep = 1;\n")
+    (root / "config.py").write_text("keep_timeout = 60\nFLAGS = []\n")
+    (root / "settings.toml").write_text("server.keep_timeout = 60\n")
+    (root / "tests").mkdir()
+    git(root, "mv", "api.py", "tests/api_fixture.py")
+    (root / "tests/api_fixture.py").write_text(
+        "def kept_api_one() -> int:\n    return 2\n\n"
+        "def kept_api_two() -> int:\n    return 3\n\n"
+        "def kept_api_three() -> int:\n    return 4\n"
+    )
+
+    message = branch_refusal(root, base)
+    for expected in (
+        "`legacyClient` was removed by this branch but a core doc still names it at README.md:2",
+        "`default_timeout` was removed by this branch but a core doc still names it at README.md:2",
+        "`server.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
+        "`--rst-masked` was removed by this branch but a core doc still names it at README.md:4",
+        "`dropped_api` was removed by this branch but a core doc still names it at README.md:4",
+    ):
+        assert expected in message, message
+
+
 def test_a_name_still_present_elsewhere_in_the_project_passes(tmp_path: Path) -> None:
     """HE-LIVING-DOCS: a moved symbol, flag or key, a CSS custom property, an HTML comment, or plain prose passes."""
     files = {
