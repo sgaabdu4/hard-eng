@@ -1,6 +1,6 @@
 # Review brief rules: the review bundle names the rules that the changed plans cite, so a part a rule requires is not called extra work
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -36,10 +36,10 @@ Authority: Autonomous — the coordinator's task message: "#1135 item 9, the rev
 
 ## Acceptance + steps
 
-- [ ] Regression: on a branch that extracts a shared part, whose changed plan cites HE-UI-SOURCE twice and a REQ-* ID, the review brief names each cited ID once with the file that holds its text, and one fixed line outside the fenced bundle says that a part a cited rule requires is not extra work (#1135 item 9; the coordinator decision of 13 Dec 2026), through `challenge.prompt_for` → `tests/test_challenge_rules.py::test_the_brief_names_each_rule_the_changed_plans_cite_once_with_where_its_text_lives` (fails before the fix in `.hooks/challenge_bundle.py` and `.hooks/challenge.py`)
-- [ ] Logic: with no changed plan, or no cited ID, the review brief holds no cited-rules part and no fixed line, so it needs no rule run and no stored state (the coordinator decision of 13 Dec 2026) → `tests/test_challenge_rules.py::test_the_brief_names_no_rules_when_no_changed_plan_cites_one`
-- [ ] Logic: the cited-rules part has its own byte cap, so the diff room and the cut-file list stay the same (the coordinator task message of 13 Dec 2026: "Keep it small and bounded") → `tests/test_challenge_rules.py::test_the_cited_rules_part_keeps_to_its_own_cap`
-- [ ] Logic: Refs #1135; hook_work before the first review shows "counts head <= base: yes" and CPU inside the control band for each entry, and runs again after a rebase only when `git range-diff` shows this branch's commits changed; ruff, ruff format, pyrefly and Semgrep `performance.yaml` pass on the changed files; `challenge --local` ends clean; Complete passes against origin/develop; `pr-text` passes; the PR is not merged or watched (the coordinator task message of 13 Dec 2026; the common builder brief of 12 Dec 2026) → N/A — ship and gate steps; result in Verification
+- [x] Regression: on a branch that extracts a shared part, whose changed plan cites HE-UI-SOURCE twice and a REQ-* ID, the review brief names each cited ID once with the file that holds its text, and one fixed line outside the fenced bundle says that a part a cited rule requires is not extra work (#1135 item 9; the coordinator decision of 13 Dec 2026), through `challenge.prompt_for` → `tests/test_challenge_rules.py::test_the_brief_names_each_rule_the_changed_plans_cite_once_with_where_its_text_lives` (fails before the fix in `.hooks/challenge_bundle.py` and `.hooks/challenge.py`)
+- [x] Logic: with no changed plan, or no cited ID, the review brief holds no cited-rules part and no fixed line, so it needs no rule run and no stored state (the coordinator decision of 13 Dec 2026) → `tests/test_challenge_rules.py::test_the_brief_names_no_rules_when_no_changed_plan_cites_one`
+- [x] Logic: the cited-rules part has its own byte cap, so the diff room and the cut-file list stay the same (the coordinator task message of 13 Dec 2026: "Keep it small and bounded") → `tests/test_challenge_rules.py::test_the_cited_rules_part_keeps_to_its_own_cap`
+- [x] Logic: Refs #1135; hook_work before the first review shows "counts head <= base: yes" and CPU inside the control band for each entry, and runs again after a rebase only when `git range-diff` shows this branch's commits changed; ruff, ruff format, pyrefly and Semgrep `performance.yaml` pass on the changed files; `challenge --local` ends clean; Complete passes against origin/develop; `pr-text` passes; the PR is not merged or watched (the coordinator task message of 13 Dec 2026; the common builder brief of 12 Dec 2026) → N/A — ship and gate steps; result in Verification
 
 ## Baseline + execution
 
@@ -57,8 +57,8 @@ N/A — Hard Eng internals; no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: The Regression test failed before the fix at ffa0dcc5c (both prompt paths lacked the cited-rules part; the cap test found no part). After the review fixes, `tests/test_challenge.py`, `tests/test_challenge_rules.py`, `tests/test_challenge_host.py`, `tests/test_ship_review_findings.py` and `tests/test_requirements.py`: 184 passed. The repository's requirement registry check passes with the new tests. ruff and ruff format clean; Semgrep `performance.yaml` clean on both changed hook files; pyrefly shows no error in the changed lines. `hook_work.py --base origin/develop` at 5b20b9e86, before the first review: pre-push, session and guard each "counts head <= base: yes", CPU inside the control band; the stop entry found nothing to check. `challenge` round 1 at 5b20b9e86 found 4 points: 3 fixed (registered rules only, the reviewer may read the cited rule's entry and its links, test IDs built at run time), 1 declined below; round 2 clean at 680714a4a.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI call is added.
@@ -66,3 +66,4 @@ Review declined: .hooks/challenge_bundle.py:137 .hooks/challenge_bundle.py:143 e
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
+Retro: (1) the first review found that the brief told the reviewer to skip skill files while the cited rule's text lives in one → None, the fixed line now names the rule's entry and its links as readable. (2) the first build counted any `HE-` word as a rule and the tests named unregistered IDs → None, the registry already held the answer; the bundle and the tests now use it.
