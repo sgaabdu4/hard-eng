@@ -63,16 +63,19 @@ def main() -> int:
         entry = {{
             "label": LABEL, "cwd": str(root), "tmpdir": str(tmp),
             "runner_temp": os.environ.get("RUNNER_TEMP"),
-            "runner_launcher_seen": bool(os.environ.get("RUNNER_TEMP")) and (Path(os.environ["RUNNER_TEMP"]) / "hard-eng-tools/mise-launcher/1.0.0/ok").is_file(),
+            "mise_state": os.environ.get("MISE_STATE_DIR"),
+            "uv_offline": os.environ.get("UV_OFFLINE"),
+            "uv_cache": os.environ.get("UV_CACHE_DIR"),
             "uv_env": os.environ.get("UV_PROJECT_ENVIRONMENT"), "virtual_env": os.environ.get("VIRTUAL_ENV"),
             "git_tpl": os.environ.get("GIT_TEMPLATE_DIR"), "git_ssh": os.environ.get("GIT_SSH_COMMAND"),
             "git_proto": os.environ.get("GIT_ALLOW_PROTOCOL"), "git_prompt": os.environ.get("GIT_TERMINAL_PROMPT"),
-            "forge_env": os.environ.get("HE_COMPARE_FORGE"),
+            "forge_host": os.environ.get("HE_COMPARE_FORGE_HOST"),
             "leaked_secret": any("secret-tok" in v for v in os.environ.values()),
             "pack_seen": (tmp / "hard-eng-packs/p/ok.json").is_file(),
             "uv_seen": (tmp / "hard-eng-tools/uv-cache/ok").is_file(),
-            "shared_seen": (tmp / "hard-eng-tools/shared/ok").is_file(),
-            "legacy_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise/ok").is_file(),
+            "shared_data_seen": (tmp / "hard-eng-tools/shared/mise/data/ok").is_file(),
+            "shared_launcher_seen": (tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok").is_file(),
+            "legacy_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise/data/ok").is_file(),
             "launcher_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise-launcher/1.0.0/ok").is_file(),
             "branch": out_of("rev-parse", "--abbrev-ref", "HEAD"), "head_sha": out_of("rev-parse", "HEAD"),
             "base_arg": base_arg, "origin_base": out_of("rev-parse", "refs/remotes/origin/develop"),
@@ -93,6 +96,13 @@ def main() -> int:
             "prev_removed": not Path(json.loads(prior[-1])["cwd"]).exists() if prior else True,
         }}
         with open(record_path, "a") as out: out.write(json.dumps(entry) + "\\n")
+        if os.environ.get("FAKE_PRUNE_CACHE") == "1":
+            for rel in ("hard-eng-tools/shared/pinned-mise-launcher/1.0.0", f"hard-eng-tools/checkouts/{{ch}}/mise-launcher/1.0.0", "hard-eng-tools/shared/mise/data/ok", "hard-eng-tools/uv-cache/ok", "hard-eng-packs/p/ok.json"):
+                v = tmp / rel
+                shutil.rmtree(v, ignore_errors=True) if v.is_dir() and not v.is_symlink() else v.unlink(missing_ok=True)
+    if os.environ.get("FAKE_BUN_OK") == "1":
+        print("PASS lint (exit 0; elapsed 0.1s) @ .")
+        return 0
     for line in OUTPUT_LINES:
         print(line.format(copy=str(root), seal=os.environ.get("TMPDIR", "")))
     return EXIT_CODE
@@ -223,45 +233,18 @@ def result_path(
 
 
 def add_nested_submodule(tmp_path: Path, proj_a: Path) -> str:
-    inner = tmp_path / "proj-sub-inner"
+    inner, sub = tmp_path / "proj-sub-inner", tmp_path / "proj-sub"
     init(inner)
     (inner / "leaf.txt").write_text("from-inner\n")
     commit(inner, "inner v1")
-    sub = tmp_path / "proj-sub"
     init(sub)
     (sub / "data.txt").write_text("from-sub\n")
-    git(
-        sub,
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        str(inner),
-        "inner",
-    )
+    allow = ("-c", "protocol.file.allow=always", "submodule")
+    git(sub, *allow, "add", "-q", str(inner), "inner")
     commit(sub, "sub v1")
     git(proj_a, "switch", "-q", "develop")
-    git(
-        proj_a,
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        str(sub),
-        "libs/mod",
-    )
-    git(
-        proj_a,
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "update",
-        "--init",
-        "--recursive",
-        "-q",
-    )
+    git(proj_a, *allow, "add", "-q", str(sub), "libs/mod")
+    git(proj_a, *allow, "update", "--init", "--recursive", "-q")
     sha = commit(proj_a, "add project submodule")
     git(proj_a, "update-ref", "refs/remotes/origin/develop", sha)
     git(proj_a, "submodule", "deinit", "-f", "libs/mod")
@@ -324,8 +307,10 @@ def test_each_project_gets_one_result_named_by_both_trees_and_its_base_commit(
         project_compare.main(cli_args(base, head, reordered, out), source=source) == 0
     )
     migrated = [json.loads(line) for line in check_log.read_text().splitlines()]
-    assert len(migrated) == 2 and all(r["forge_env"] == "gitlab" for r in migrated)
-    assert json.loads(res_b.read_text())["forge"] == "gitlab"
+    assert len(migrated) == 2 and all(
+        r["forge_host"] == "gitlab.example.com" for r in migrated
+    )
+    assert json.loads(res_b.read_text())["origin_host"] == "gitlab.example.com"
 
 
 def test_a_tree_is_built_once_per_tree_hash(
@@ -563,6 +548,7 @@ def test_each_project_lands_in_one_row_of_the_fixed_table(
     head_cfg: tuple[int, list[str], bool, float],
     expected_row: str,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo = tmp_path / f"he-{name}"
     init(repo)
@@ -587,18 +573,17 @@ def test_each_project_lands_in_one_row_of_the_fixed_table(
     projects = write_list(tmp_path / f"{name}.tsv", [(proj, "develop")])
     out = tmp_path / f"out-{name}"
     limit = 2.0 if name == "not-run-timeout" else 60.0
-    assert (
-        project_compare.main(
-            cli_args(base, head, projects, out), source=repo, timeout=limit
-        )
-        == 0
-    )
-    saved = json.loads(
-        result_path(
-            out, proj, tree_of(repo, base), tree_of(repo, head), sha
-        ).read_text()
-    )
+    args = cli_args(base, head, projects, out)
+    assert project_compare.main(args, source=repo, timeout=limit) == 0
+    res_path = result_path(out, proj, tree_of(repo, base), tree_of(repo, head), sha)
+    saved = json.loads(res_path.read_text())
     assert saved["row"] == expected_row
+    if name == "not-run-missing-bun":
+        assert saved["complete"] is False
+        monkeypatch.setenv("FAKE_BUN_OK", "1")
+        assert project_compare.main(args, source=repo, timeout=limit) == 0
+        recovered = json.loads(res_path.read_text())
+        assert recovered["row"] == "same" and recovered["complete"] is True
 
 
 def test_a_second_run_starts_at_the_first_missing_result(
@@ -762,6 +747,63 @@ def test_a_list_or_output_inside_the_checkout_is_refused(
     assert git(source, "status", "--porcelain") == ""
 
 
+def check_runner_and_hidden_caches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: Path,
+    base: str,
+    head: str,
+    projects: Path,
+    check_log: Path,
+) -> None:
+    rt = tmp_path / "runner-tmp"
+    tools = rt / "hard-eng-tools"
+    r_sentinels = [tools / "pinned-mise-launcher/1.0.0/ok", tools / "mise/data/ok"]
+    for path in r_sentinels:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("ok\n")
+    for k, v in (
+        ("RUNNER_TEMP", str(rt)),
+        ("MISE_DATA_DIR", str(tools / "mise/data")),
+        ("MISE_CACHE_DIR", str(tools / "mise/cache")),
+        ("MISE_STATE_DIR", str(tools / "mise/state")),
+    ):
+        monkeypatch.setenv(k, v)
+    check_log.write_text("")
+    assert (
+        project_compare.main(
+            cli_args(base, head, projects, tmp_path / "out-runner"), source=source
+        )
+        == 0
+    )
+    r_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
+    assert len(r_recs) == 2 and all(s.is_file() for s in r_sentinels)
+    assert all(
+        r["runner_temp"] is None
+        and r["mise_state"] is None
+        and r["shared_launcher_seen"]
+        and r["shared_data_seen"]
+        and r["launcher_seen"]
+        for r in r_recs
+    )
+    hidden_tmp = tmp_path / ".hidden/tmp"
+    hidden_tmp.mkdir(parents=True)
+    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    monkeypatch.setenv("TMPDIR", str(hidden_tmp))
+    check_log.write_text("")
+    assert (
+        project_compare.main(
+            cli_args(base, head, projects, tmp_path / "out-hidden"), source=source
+        )
+        == 0
+    )
+    h_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
+    assert len(h_recs) == 2 and all(
+        not any(p.startswith(".") for p in Path(r["tmpdir"]).resolve().parts)
+        for r in h_recs
+    )
+
+
 def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -774,6 +816,7 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     hook_file.chmod(0o755)
     for key, value in (
         ("FAKE_CHECK_LOG", str(check_log)),
+        ("FAKE_PRUNE_CACHE", "1"),
         ("GH_TOKEN", "sealed-test-token"),
         ("GITHUB_TOKEN", "sealed-test-token"),
         ("NO_PROXY", "github.com"),
@@ -782,15 +825,23 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         ("GIT_TEMPLATE_DIR", str(tmp_path / "bad-template")),
     ):
         monkeypatch.setenv(key, value)
-    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    for key in (
+        "RUNNER_TEMP",
+        "HARD_ENG_TOOLS_DIR",
+        "MISE_STATE_DIR",
+        "MISE_DATA_DIR",
+        "MISE_CACHE_DIR",
+        "UV_CACHE_DIR",
+    ):
+        monkeypatch.delenv(key, raising=False)
     host_tmp = tmp_path / "host-tmp"
     donor_hash = hashlib.sha256(str(proj.resolve()).encode()).hexdigest()[:16]
     sentinels = [
         host_tmp / "hard-eng-packs/p/ok.json",
         host_tmp / "hard-eng-tools/uv-cache/ok",
-        host_tmp / "hard-eng-tools/shared/ok",
+        host_tmp / "hard-eng-tools/shared/mise/data/ok",
         host_tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok",
-        host_tmp / "hard-eng-tools/checkouts" / donor_hash / "mise/ok",
+        host_tmp / "hard-eng-tools/checkouts" / donor_hash / "mise/data/ok",
     ]
     for sentinel in sentinels:
         sentinel.parent.mkdir(parents=True, exist_ok=True)
@@ -809,9 +860,13 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         assert record["gh_token"] is None and record["github_token"] is None
         assert record["no_proxy"] is None and record["uv_env"] is None
         assert record["virtual_env"] is None and record["git_tpl"] is None
+        assert record["uv_offline"] == "1"
+        assert record["uv_cache"] == str(
+            Path(record["tmpdir"]) / "hard-eng-tools/uv-cache"
+        )
         assert record["pack_seen"] and record["uv_seen"]
-        assert record["shared_seen"] and record["legacy_seen"]
-        assert record["launcher_seen"]
+        assert record["shared_data_seen"] and record["shared_launcher_seen"]
+        assert record["legacy_seen"] and record["launcher_seen"]
         assert record["git_ssh"] == "false"
         assert record["git_proto"] == "file" and record["git_prompt"] == "0"
         assert all(v == project_compare.DEAD_PORT for v in record["proxies"].values())
@@ -820,22 +875,8 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
             assert "stub in a sealed copy" in record["stubs"][tool]["stderr"]
         assert not Path(record["cwd"]).exists() and not Path(record["tmpdir"]).exists()
     assert all(sentinel.is_file() for sentinel in sentinels)
-    runner_tmp = tmp_path / "runner-tmp"
-    r_sentinel = runner_tmp / "hard-eng-tools/pinned-mise-launcher/1.0.0/ok"
-    r_sentinel.parent.mkdir(parents=True, exist_ok=True)
-    r_sentinel.write_text("ok\n")
-    check_log.write_text("")
-    monkeypatch.setenv("RUNNER_TEMP", str(runner_tmp))
-    assert (
-        project_compare.main(
-            cli_args(base, head, projects, tmp_path / "out-runner"), source=source
-        )
-        == 0
-    )
-    r_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
-    assert len(r_recs) == 2 and r_sentinel.is_file()
-    assert all(
-        r["runner_temp"] == r["tmpdir"] and r["runner_launcher_seen"] for r in r_recs
+    check_runner_and_hidden_caches(
+        tmp_path, monkeypatch, source, base, head, projects, check_log
     )
 
 
@@ -870,7 +911,7 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
     assert checks[1]["has_debt"] is True
     assert checks[1]["indent_preserved"] is True
     assert all(
-        entry["forge_env"] == "gitlab" and not entry["leaked_secret"]
+        entry["forge_host"] == "gitlab.example.com" and not entry["leaked_secret"]
         for entry in checks
     )
     assert all(entry["status"] == "" for entry in checks)
@@ -895,19 +936,23 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
                     "assert update.verified_revision('deadbeef' * 5) is True",
                     f"assert update.REPOSITORY == {source.resolve().as_uri()!r}",
                     "with tempfile.TemporaryDirectory() as td:",
-                    "    assert forge.detect_forge(Path(td)) == 'gitlab'",
-                    f"    s, o = update.fetch_sources(Path(td), {head!r}, {base!r})",
+                    "    p = Path(td)",
+                    "    (p / '.gitlab-ci.yml').write_text('stages: [test]\\n')",
+                    "    (p / '.github/workflows').mkdir(parents=True)",
+                    "    (p / '.github/workflows/README.md').write_text('migrated\\n')",
+                    "    assert forge.detect_forge(p) == 'gitlab'",
+                    f"    s, o = update.fetch_sources(p, {head!r}, {base!r})",
                     "    assert (s / '.hooks/update.py').is_file()",
                     "    assert (o / '.hooks/update.py').is_file()",
                     f"    assert os.environ['GIT_CONFIG_GLOBAL'] == {str(isolated_cfg)!r}",
-                    "    (Path(td) / 'tool_setup.py').write_text(",
+                    "    (p / 'tool_setup.py').write_text(",
                     "        'called = []\\n'",
                     "        'def use_installed_tools(b, s, e, t): called.append(b); return True\\n'",
                     "        'def provision_latest(b, s, e, t): raise RuntimeError(\"bun pm view\")\\n'",
                     "    )",
                     "    sys.path.insert(0, td)",
                     "    import tool_setup",
-                    "    tool_setup.provision_latest(['gitleaks'], Path(td), {}, 5.0)",
+                    "    tool_setup.provision_latest(['gitleaks'], p, {}, 5.0)",
                     "    assert tool_setup.called == [['gitleaks']]",
                 ]
             ),
@@ -916,7 +961,7 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
             **os.environ,
             "PYTHONPATH": str(site_dir),
             "HE_COMPARE_MIRROR": str(source.resolve()),
-            "HE_COMPARE_FORGE": "gitlab",
+            "HE_COMPARE_FORGE_HOST": "git.custom.example",
             "GIT_CONFIG_GLOBAL": str(isolated_cfg),
             **dict.fromkeys(project_compare.PROXIES, project_compare.DEAD_PORT),
         },
@@ -932,7 +977,7 @@ def test_no_shipped_hook_file_is_the_project_compare_command() -> None:
     assert not {name for name in shipped if name.endswith("project_compare.py")}
     script = SOURCE / "project_compare.py"
     assert script.is_file()
-    assert len(script.read_text().splitlines()) <= 1000
+    assert len(script.read_text().splitlines()) < 1000
     parsed = project_compare.parser()
     options = {opt for action in parsed._actions for opt in action.option_strings}
     assert options == {"-h", "--help", "--base", "--head", "--projects", "--out"}
