@@ -230,3 +230,13 @@ def test_an_evidence_picture_counts_in_no_pair_and_the_refusal_names_its_label()
         attachment_urls(
             f"{pair}After: ![Menu open]({ASSET}c)\n", ["src/App.tsx"], ["src/**"]
         )
+
+
+def test_he_ship_checks_name_the_evidence_label() -> None:
+    from conftest import SOURCE
+
+    text = (SOURCE / ".agents/skills/he-ship/references/checks.md").read_text()
+    assert (
+        "`look` judges every `After:` image; put an extra picture under `Evidence:`, which no pair counts."
+        in text
+    )
