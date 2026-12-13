@@ -479,7 +479,11 @@ def _selector_segments(cleaned: str) -> list[tuple[int, str]]:
 def _literal_selector_hits(
     literal: str, offset: int, is_raw: bool = False, bare_class: bool = False
 ) -> list[tuple[int, str]]:
-    decoded, offsets = (literal, []) if is_raw else _unescape_literal(literal, offset)
+    offsets: list[int]
+    if is_raw:
+        decoded, offsets = literal, []
+    else:
+        decoded, offsets = _unescape_literal(literal, offset)
     cleaned = QUOTED_VALUE.sub(lambda m: " " * len(m[0]), decoded)
     if bare_class:
         return [
