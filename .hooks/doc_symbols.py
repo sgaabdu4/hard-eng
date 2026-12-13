@@ -11,13 +11,54 @@ SKIP_CONFIGS = frozenset(
     {"package-lock.json", "hard-eng.debt.json", "hard-eng.shard-times.json"}
 )
 SCRIPT_RUNNERS = frozenset({"npm", "pnpm", "yarn", "bun"})
-GO_SWIFT_MODIFIERS = frozenset({"public", "open"})
-GO_SWIFT_KEYWORDS = frozenset({"func", "type", "const", "var"})
+DECL_SKIP = frozenset(
+    {
+        "export",
+        "default",
+        "async",
+        "pub",
+        "public",
+        "open",
+        "abstract",
+        "sealed",
+        "final",
+        "base",
+        "declare",
+        "unsafe",
+        "extern",
+    }
+)
+DECL_KEYWORDS = frozenset(
+    {
+        "def",
+        "class",
+        "function",
+        "fn",
+        "func",
+        "struct",
+        "enum",
+        "trait",
+        "interface",
+        "mixin",
+        "extension",
+        "protocol",
+        "actor",
+        "typedef",
+        "type",
+        "const",
+        "let",
+        "var",
+        "static",
+        "mod",
+    }
+)
 EXPORT_PREFIXES: dict[str, tuple[str, ...]] = {
     ".py": ("def ", "async def ", "class "),
     ".pyi": ("def ", "async def ", "class "),
     ".rs": ("pub ", "pub("),
     ".dart": ("",),
+    ".go": ("func ", "type ", "const ", "var "),
+    ".swift": ("",),
     **{suffix: ("export ",) for suffix in JAVASCRIPT},
 }
 
@@ -104,10 +145,37 @@ def _cli_flags(text: str) -> list[str]:
     return found
 
 
-def _public_defined(line: str) -> list[str]:
-    from removed_tests import defined_names
+def _leading_word(raw: str) -> str:
+    end = 0
+    while end < len(raw) and _is_word_char(raw[end]):
+        end += 1
+    return raw[:end]
 
-    return [word for word in defined_names(line) if len(word) >= 3 and word[0] != "_"]
+
+def _declared_name(suffix: str, line: str) -> list[str]:
+    parts = line.split(None, 5)
+    index = 0
+    while index < len(parts):
+        token = parts[index]
+        if token in DECL_SKIP or token.startswith("pub("):
+            index += 1
+            continue
+        break
+    if index + 1 < len(parts) and parts[index] in DECL_KEYWORDS:
+        word = _leading_word(parts[index + 1])
+        if (
+            len(word) >= 3
+            and word[0].isascii()
+            and word[0].isalpha()
+            and (suffix != ".go" or word[0].isupper())
+        ):
+            return [word]
+    if suffix == ".dart" and "(" in line:
+        head = line.partition("(")[0].split()
+        word = _leading_word(head[-1]) if head else ""
+        if len(word) >= 3 and word[0].isascii() and word[0].isalpha():
+            return [word]
+    return []
 
 
 def _py_binding(line: str) -> list[str]:
@@ -163,26 +231,6 @@ def _py_reexports(line: str, is_init: bool) -> list[str]:
     return found
 
 
-def _go_or_swift_names(suffix: str, line: str) -> list[str]:
-    parts = line.split(None, 3)
-    if parts[:1] and parts[0] in GO_SWIFT_MODIFIERS:
-        parts = parts[1:]
-    if len(parts) >= 2 and parts[0] in GO_SWIFT_KEYWORDS:
-        raw = parts[1]
-        end = 0
-        while end < len(raw) and _is_word_char(raw[end]):
-            end += 1
-        word = raw[:end]
-        if (
-            len(word) >= 3
-            and word[0].isascii()
-            and word[0].isalpha()
-            and (suffix == ".swift" or word[0].isupper())
-        ):
-            return [word]
-    return _public_defined(line) if suffix == ".swift" else []
-
-
 def _exported_names(suffix: str, line: str, is_init: bool) -> list[str]:
     if not line or line[0].isspace() or line.startswith(("#", "//", "/*", "*")):
         return []
@@ -194,8 +242,8 @@ def _exported_names(suffix: str, line: str, is_init: bool) -> list[str]:
     if suffix in JAVASCRIPT and (reexported := _js_reexports(line)):
         return reexported
     if (prefixes := EXPORT_PREFIXES.get(suffix)) is not None:
-        return _public_defined(line) if line.startswith(prefixes) else []
-    return _go_or_swift_names(suffix, line) if suffix in {".go", ".swift"} else []
+        return _declared_name(suffix, line) if line.startswith(prefixes) else []
+    return []
 
 
 def _json_keys(line: str) -> list[str]:
