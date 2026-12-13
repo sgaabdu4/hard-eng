@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
     from gate_config import Gate, GateConfig, Group
 
 SOURCE_SUFFIXES = {
@@ -284,24 +286,33 @@ def dependency_review_guidance(packages: list[Group]) -> str | None:
     return _non_js_cycle_guidance(packages) or _outside_cycle_guidance(packages)
 
 
+def _walk_edges(edges: dict[str, set[str]], direct: Iterable[str]) -> set[str]:
+    seen: set[str] = set()
+    pending = list(direct)
+    while pending:
+        if (node := pending.pop()) not in seen:
+            seen.add(node)
+            pending.extend(edges.get(node, ()))
+    return seen
+
+
 def _reachable_edges(edges: dict[str, set[str]]) -> dict[str, set[str]]:
-    reach: dict[str, set[str]] = {}
-    for start, direct in edges.items():
-        seen: set[str] = set()
-        pending = list(direct)
-        while pending:
-            if (node := pending.pop()) not in seen:
-                seen.add(node)
-                pending.extend(edges.get(node, ()))
-        reach[start] = seen
-    return reach
+    return {start: _walk_edges(edges, direct) for start, direct in edges.items()}
 
 
-def reachable(packages: list[Group]) -> dict[str, set[str]]:
+def _package_edges(packages: list[Group]) -> dict[str, set[str]]:
     edges: dict[str, set[str]] = {}
     for group in packages:
         edges.setdefault(group["path"], set()).update(group["depends_on"])
-    return _reachable_edges(edges)
+    return edges
+
+
+def reachable(packages: list[Group]) -> dict[str, set[str]]:
+    return _reachable_edges(_package_edges(packages))
+
+
+def reachable_from(packages: list[Group], direct: Sequence[str]) -> set[str]:
+    return _walk_edges(_package_edges(packages), direct) if direct else set()
 
 
 def expand_dependents(
