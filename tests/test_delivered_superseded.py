@@ -727,6 +727,7 @@ def _lint_first(monkeypatch: pytest.MonkeyPatch, check: str) -> None:
         return {**policy, "checks": ["lint", check]}
 
     monkeypatch.setattr(shipping, "load_policy", two_checks)
+    monkeypatch.setattr(gitlab_ship, "load_policy", two_checks)
 
 
 def test_delivered_fails_at_once_on_a_cancelled_check_after_a_missing_one(
@@ -869,4 +870,49 @@ def test_gitlab_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ
     with pytest.raises(shipping.ShippingError) as refused:
         _gitlab_delivered(repo, merged)
     assert str(refused.value) == "required check is not successful: hard-eng"
+    assert clock.slept == []
+
+
+def test_delivered_refuses_a_skipped_check_after_a_failed_one_on_the_merge_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    fixture, fake, (later,) = _world(tmp_path, monkeypatch, {})
+    _lint_first(monkeypatch, "build")
+    fake.runs[fixture.head] = [_base_run(7, 11, conclusion="failure")]
+    fake.checks[fixture.head] = [
+        _build(fixture.head, 11, name="lint", conclusion="failure"),
+        _build(fixture.head, 11, conclusion="skipped"),
+    ]
+    head = _pr_head(fixture, fake, "success")
+    for sha, suite in ((head, 5), (later, 12)):
+        fake.checks[sha] = [_build(sha, suite, name="lint"), _build(sha, suite)]
+    with pytest.raises(shipping.ShippingError, match="required check was skipped"):
+        _verify(fixture)
+    assert clock.slept == []
+
+
+def test_gitlab_delivered_refuses_a_skipped_job_after_a_failed_one_on_the_merge_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    repo, merged, _later = _gitlab_world(
+        tmp_path,
+        monkeypatch,
+        [(601, "failed")],
+        {601: ["skipped"]},
+        ("success", "{}^{{tree}}"),
+    )
+    _lint_first(monkeypatch, "hard-eng")
+    inner = forge.glab
+
+    def with_lint(root: Path, *args: str, **limits: object) -> str:
+        answer = json.loads(inner(root, *args, **limits))
+        if not args[-1].split("?")[0].endswith("/jobs"):
+            return json.dumps(answer)
+        lint = "failed" if "/pipelines/601/" in args[-1] else "success"
+        extra = [{**job, "name": "lint", "status": lint} for job in answer]
+        return json.dumps(answer + extra)
+
+    monkeypatch.setattr(forge, "glab", with_lint)
+    with pytest.raises(shipping.ShippingError, match="required check was skipped"):
+        _gitlab_delivered(repo, merged)
     assert clock.slept == []
