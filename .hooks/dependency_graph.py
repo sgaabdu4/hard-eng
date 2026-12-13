@@ -376,11 +376,14 @@ def started_tool(command: list[str]) -> str:
     if name in {"sh", "bash"} and command[1:2] == ["-c"] and command[2:3]:
         import shlex
 
+        lexer = shlex.shlex(command[2], posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = "#"
         try:
-            words = shlex.split(command[2], comments=True)
+            first = next(iter(lexer), name)
         except ValueError:
-            words = [name]
-        name = Path(next(iter(words), name)).name
+            first = name
+        name = Path(first).name
     return "bun" if name == "bunx" else name
 
 
