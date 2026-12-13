@@ -285,10 +285,13 @@ OVERLAYS = (
     "<div class=fade-wrap><div role=dialog class=menu style=top:40px>Fading wrapped dialog</div></div>"
     "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
     "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
-    "<div style='width:200px;height:120px;clip-path:polygon(0 0,100% 0,100% 90%,90% 100%,0 100%)'><div role=tooltip style='position:fixed;top:20px;left:20px'>Cut-corner tooltip</div></div>"
+    "<div style='position:fixed;top:20px;left:20px;width:200px;height:120px;clip-path:polygon(0 0,100% 0,100% 90%,90% 100%,0 100%)'><div role=tooltip style='position:fixed;top:40px;left:40px'>Cut-corner tooltip</div><div role=tooltip style='position:fixed;top:200px;left:40px'>Outside cut-corner</div></div>"
     "<aside style='height:40px;overflow:auto;content-visibility:auto;contain-intrinsic-size:auto 40px'><div role=menu class=menu style=top:0>Sidebar menu<div style='position:fixed;top:200px'><div class=sub>Clipped flyout</div></div></div></aside>"
-    "<main style='position:relative;animation:fadein .2s ease-out'><div role=menu class=menu style='top:10px;left:640px'>Main actions</div></main>"
-    "<script>p1.showPopover();p2.showPopover();p3.showPopover();p4.showPopover();</script>"
+    "<main style='position:fixed;top:160px;left:640px;animation:fadein .2s ease-out'><div id=main-host></div></main>"
+    "<div style='position:relative;animation:fadein .2s ease-out'><button id=barBtn>Bar</button><div id=bar-host></div></div>"
+    "<script>p1.showPopover();p2.showPopover();p3.showPopover();p4.showPopover();"
+    "barBtn.onclick=()=>{document.getElementById('main-host').innerHTML='<div role=menu class=menu style=top:10px>Main actions</div>';"
+    "document.getElementById('bar-host').innerHTML='<div role=menu class=menu style=top:30px>Toolbar actions</div>';};</script>"
 )
 OVERLAY_CSS = (
     "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}#p3{top:200px;left:560px}#p4{top:200px;left:760px}"
@@ -304,7 +307,14 @@ OVERLAY_CSS = (
 def test_an_overlay_that_appears_with_no_motion_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    record = measure_html(tmp_path, site, browser, OVERLAYS, OVERLAY_CSS)
+    record = measure_html(
+        tmp_path,
+        site,
+        browser,
+        OVERLAYS,
+        OVERLAY_CSS,
+        steps=[("click", "#barBtn")],
+    )
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
         "Banner popover",
         "Clipped menu",
@@ -321,6 +331,7 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         "Scrolled menu",
         "Sidebar menu",
         "Snapping menu",
+        "Toolbar actions",
         "Veiled menu",
         "Wrapped menu",
     ]
@@ -331,6 +342,6 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         OVERLAYS,
         OVERLAY_CSS,
         name="calm",
-        steps=[("set", "media", "reduced-motion")],
+        steps=[("set", "media", "reduced-motion"), ("click", "#barBtn")],
     )
     assert found(reduced, "enter-motion") == []
