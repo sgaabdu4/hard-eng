@@ -46,7 +46,9 @@ def test_a_states_file_captures_a_dialog_after_its_click_and_again_retakes_it(
         if line.startswith("browser: opened ")
     ]
     assert len(summary) == 1
-    assert "text-size" in summary[0]
+    assert "/state.html: 390 px text-size x" in summary[0]
+    assert "(commit " in summary[0]
+    assert len(list(folder.glob("opened-*.png"))) == 3
 
     for image in folder.glob("opened-*.png"):
         image.unlink()
@@ -88,6 +90,34 @@ def test_again_refuses_a_record_with_no_replay(
 
     assert capture(browser, tmp_path, "--again", str(record)) == 1
     assert "no replay" in capsys.readouterr().err
+
+
+def test_the_page_line_names_findings_by_rule_the_commit_and_screen_changes(
+    tmp_path: Path,
+) -> None:
+    from browser_states import page_line
+
+    images = []
+    for width, findings in ((390, [{"rule": "overflow"}] * 2), (768, [])):
+        image = tmp_path / f"home-{width}.png"
+        image.with_suffix(".json").write_text(
+            json.dumps(
+                {
+                    "width": width,
+                    "findings": findings,
+                    "route": "/",
+                    "commit": "a" * 40,
+                    "dirty": True,
+                }
+            )
+        )
+        images.append(image)
+
+    assert page_line("home", images) == (
+        f"browser: home at /: 390 px overflow x2 (commit {'a' * 12}, uncommitted screen changes)",
+        True,
+    )
+    assert page_line("home", images[1:])[1] is False
 
 
 def test_each_tool_step_runs_in_its_own_process_group(
