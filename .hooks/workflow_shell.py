@@ -32,7 +32,9 @@ LAUNCHER_VALUE_FLAGS = frozenset({"-p", "--package", "-u", "--unset", "-C", "--c
 TIME_NO_ARG_SHORT = frozenset({"a", "h", "l", "p", "q", "v"})
 TIME_VALUE_LONG = frozenset({"--format", "--output"})
 TWO_WORD_LAUNCHERS = frozenset({("bun", "x"), ("pnpm", "dlx")})
-HEREDOC_DELIM_STOPS = frozenset({" ", "\t", ";", "&", "|", "(", ")", "<", ">", "#"})
+HEREDOC_DELIM_STOPS = frozenset(
+    {" ", "\t", "\n", "\r", ";", "&", "|", "(", ")", "<", ">", "#"}
+)
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
 
@@ -105,39 +107,86 @@ def _scan_subst_operator(
     return index + 1, depth, cmd_start
 
 
+def _parse_heredoc_op(line: str, index: int) -> tuple[tuple[str, bool] | None, int]:
+    if line[index : index + 3] == "<<<":
+        return None, index + 3
+    pos = index + 2
+    strip_tabs = pos < len(line) and line[pos] == "-"
+    pos += int(strip_tabs)
+    while pos < len(line) and line[pos] in {" ", "\t"}:
+        pos += 1
+    delim, end = _read_heredoc_delimiter(line, pos)
+    return ((delim, strip_tabs) if delim else None), end
+
+
+def _skip_pending_heredocs(
+    line: str, index: int, pending: deque[tuple[str, bool]]
+) -> int:
+    while pending and index < len(line):
+        nl = line.find("\n", index)
+        end = len(line) if nl < 0 else nl
+        delim, strip_tabs = pending[0]
+        cand = line[index:end].lstrip("\t") if strip_tabs else line[index:end]
+        if cand == delim:
+            pending.popleft()
+        index = len(line) if nl < 0 else nl + 1
+    return index
+
+
+def _scan_subst_step(
+    line: str,
+    index: int,
+    depth: int,
+    cases: list[str],
+    token: list[str],
+    pending: deque[tuple[str, bool]],
+    cmd_start: bool,
+) -> tuple[int, int, bool, bool]:
+    char = line[index]
+    if char in {"'", '"'}:
+        _finish_case_word(token, cases, cmd_start)
+        return _consume_quoted(line, index, char, []), depth, False, True
+    if char == "\\" and index + 1 < len(line):
+        token.append(line[index + 1])
+        return index + 2, depth, cmd_start, True
+    if char == "#" and not token:
+        nl = line.find("\n", index)
+        nxt = len(line) if nl < 0 else _skip_pending_heredocs(line, nl + 1, pending)
+        return nxt, depth, True, True
+    if char == "$" and line[index : index + 2] == "$(":
+        _finish_case_word(token, cases, cmd_start)
+        end, closed = _scan_cmd_subst_end(line, index + 2)
+        return end, depth, False, closed
+    if line[index : index + 2] == "<<":
+        cmd_start = _finish_case_word(token, cases, cmd_start)
+        hd, end = _parse_heredoc_op(line, index)
+        if hd is not None:
+            pending.append(hd)
+        return end, depth, cmd_start, True
+    if char == "\n":
+        _finish_case_word(token, cases, cmd_start)
+        return _skip_pending_heredocs(line, index + 1, pending), depth, True, True
+    if char.isspace() or char in SHELL_OPERATORS:
+        cmd_start = _finish_case_word(token, cases, cmd_start)
+        nxt, depth, cmd_start = _scan_subst_operator(
+            line, index, depth, cases, cmd_start
+        )
+        return nxt, depth, cmd_start, True
+    token.append(char)
+    return index + 1, depth, cmd_start, True
+
+
 def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
     depth, cmd_start = 1, True
     cases: list[str] = []
     token: list[str] = []
+    pending: deque[tuple[str, bool]] = deque()
     while index < len(line) and depth > 0:
-        char = line[index]
-        if char in {"'", '"'}:
-            _finish_case_word(token, cases, cmd_start)
-            index, cmd_start = _consume_quoted(line, index, char, []), False
-            continue
-        if char == "\\" and index + 1 < len(line):
-            token.append(line[index + 1])
-            index += 2
-            continue
-        if char == "#" and not token:
-            nl = line.find("\n", index)
-            index, cmd_start = len(line) if nl < 0 else nl + 1, True
-            continue
-        if char == "$" and line[index : index + 2] == "$(":
-            _finish_case_word(token, cases, cmd_start)
-            index, closed = _scan_cmd_subst_end(line, index + 2)
-            cmd_start = False
-            if not closed:
-                return index, False
-            continue
-        if char.isspace() or char in SHELL_OPERATORS:
-            cmd_start = _finish_case_word(token, cases, cmd_start)
-            index, depth, cmd_start = _scan_subst_operator(
-                line, index, depth, cases, cmd_start
-            )
-            continue
-        token.append(char)
-        index += 1
+        index, depth, cmd_start, ok = _scan_subst_step(
+            line, index, depth, cases, token, pending, cmd_start
+        )
+        if not ok:
+            return index, False
     return index, depth == 0
 
 
@@ -167,6 +216,11 @@ def _read_heredoc_delimiter(line: str, index: int) -> tuple[str, int]:
     return "".join(delim), index
 
 
+def _comment_end(line: str, index: int) -> int:
+    nl = line.find("\n", index)
+    return len(line) if nl < 0 else nl + 1
+
+
 def _find_heredocs(line: str) -> list[tuple[str, bool]]:
     found: list[tuple[str, bool]] = []
     index, word_open = 0, False
@@ -179,25 +233,15 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
             index, word_open = index + 2, True
             continue
         if char == "#" and not word_open:
-            nl = line.find("\n", index)
-            index, word_open = (len(line) if nl < 0 else nl + 1), False
+            index, word_open = _comment_end(line, index), False
             continue
         if char == "$" and line[index : index + 2] == "$(":
-            index, _ = _scan_cmd_subst_end(line, index + 2)
-            word_open = True
-            continue
-        if line[index : index + 3] == "<<<":
-            index, word_open = index + 3, False
+            index, word_open = _scan_cmd_subst_end(line, index + 2)[0], True
             continue
         if line[index : index + 2] == "<<":
-            pos = index + 2
-            strip_tabs = pos < len(line) and line[pos] == "-"
-            pos += int(strip_tabs)
-            while pos < len(line) and line[pos] in {" ", "\t"}:
-                pos += 1
-            delim, index = _read_heredoc_delimiter(line, pos)
-            if delim:
-                found.append((delim, strip_tabs))
+            hd, index = _parse_heredoc_op(line, index)
+            if hd is not None:
+                found.append(hd)
             word_open = False
             continue
         word_open = not (char.isspace() or _is_shell_op_at(line, index))
@@ -218,8 +262,7 @@ def _unclosed_cmd_subst_depth(line: str) -> int:
         if char == '"':
             in_double, word_open = not in_double, True
         elif char == "#" and not in_double and not word_open:
-            nl = line.find("\n", index)
-            index, word_open = (len(line) if nl < 0 else nl + 1), False
+            index, word_open = _comment_end(line, index), False
             continue
         elif char == "$" and line[index : index + 2] == "$(":
             index, closed = _scan_cmd_subst_end(line, index + 2)
@@ -275,8 +318,10 @@ def _has_open_quote(line: str) -> bool:
             index, word_open = index + 2, True
             continue
         elif char == "#" and not word_open:
-            nl = line.find("\n", index)
-            index, word_open = (len(line) if nl < 0 else nl + 1), False
+            index, word_open = _comment_end(line, index), False
+            continue
+        elif char == "$" and line[index : index + 2] == "$(":
+            index, word_open = _scan_cmd_subst_end(line, index + 2)[0], True
             continue
         elif char in {"'", '"'}:
             quote, word_open = char, True

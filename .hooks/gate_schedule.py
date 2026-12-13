@@ -117,63 +117,15 @@ def _disturbs_scan(writer: Check, scan: Check, reach: dict[str, set[str]]) -> bo
     )
 
 
-def _ancestor_dep(
-    ordered: list[Check], gp: str, links: dict[str, set[str]]
-) -> int | None:
-    parent = PurePosixPath(gp)
-    return next(
-        (
-            i
-            for i, (g, c) in enumerate(ordered)
-            if c.get("role") != "lockfiles"
-            and parent in PurePosixPath(g["path"]).parents
-            and gp in links.get(g["path"], ())
-        ),
-        None,
-    )
-
-
-def _promote_ancestor_generators(
-    checks: list[Check], links: dict[str, set[str]]
-) -> list[Check]:
-    gen_paths = {g["path"] for g, c in checks if c.get("role") == "generated"}
-    if not (gen_paths and links):
-        return checks
-    ordered = list(checks)
-    for gp in sorted(
-        gen_paths, key=lambda p: len(PurePosixPath(p).parts), reverse=True
-    ):
-        if (dep := _ancestor_dep(ordered, gp, links)) is None:
-            continue
-        last_gen = max(
-            i
-            for i, (g, c) in enumerate(ordered)
-            if g["path"] == gp and c.get("role") == "generated"
-        )
-        if last_gen < dep:
-            continue
-        gp_deps = links.get(gp, ())
-        moved = [
-            x
-            for i, x in enumerate(ordered)
-            if i <= last_gen
-            and (x[0]["path"] == gp or (i > dep and x[0]["path"] in gp_deps))
-        ]
-        moved_ids = {id(x) for x in moved}
-        rest = [x for x in ordered if id(x) not in moved_ids]
-        pos = _ancestor_dep(rest, gp, links)
-        assert pos is not None
-        ordered = [*rest[:pos], *moved, *rest[pos:]]
-    return ordered
-
-
 def gate_order(
     checks: list[Check], reach: dict[str, set[str]] | None = None
 ) -> list[Check]:
     """Setup first; writers as early as what they read allows; scans once disturbing
     writers and overlapping report cleaners finish; other readers; performance last."""
+    from dependency_graph import promote_ancestor_generators
+
     links = reach or {}
-    checks = _promote_ancestor_generators(checks, links)
+    checks = promote_ancestor_generators(checks, links)
     setup = [c for c in checks if c[1].get("role") == "lockfiles"]
     perf = [c for c in checks if timed(c[1]) and c[1].get("role") != "lockfiles"]
     scans = [c for c in checks if early_scan(c[1])]
@@ -304,6 +256,10 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     if (
         a.get("role") == "generated"
         and PurePosixPath(fp) in PurePosixPath(second["path"]).parents
+        and fp in reach.get(second["path"], ())
+    ) or (
+        b.get("role") == "generated"
+        and a.get("role") in {"build", "generated"}
         and fp in reach.get(second["path"], ())
     ):
         return True

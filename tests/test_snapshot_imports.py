@@ -1,4 +1,5 @@
 import posixpath
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock
@@ -720,8 +721,6 @@ def _assert_linked_regular_copies(
     hook.write_text(
         "#!/bin/sh\n"
         f"cp '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
-        f"cp '{main.resolve() / 'lib/.env.local.dart'}' \"$PWD/lib/.env.local.dart\"\n"
-        f"cp '{main.resolve() / 'lib/.env.imported.dart'}' \"$PWD/lib/.env.imported.dart\"\n"
         'mkdir -p "$PWD/ios/Runner"\n'
         f"cp '{main.resolve() / 'ios/Runner/GoogleService-Info.plist'}' \"$PWD/ios/Runner/GoogleService-Info.plist\"\n"
     )
@@ -731,10 +730,6 @@ def _assert_linked_regular_copies(
     ) as snap:
         assert (snap / "lib/firebase_options.dart").read_text() == "const key = 'wt';\n"
         assert (snap / "ios/Runner/GoogleService-Info.plist").read_text() == "<main/>\n"
-        assert not (snap / "lib/.env.local.dart").exists()
-        assert (
-            snap / "lib/.env.imported.dart"
-        ).read_text() == "const envImported = 'main';\n"
     hook.write_text(
         "#!/bin/sh\nprintf 'const custom = 1;\\n' > \"$PWD/lib/firebase_options.dart\"\n"
     )
@@ -859,8 +854,6 @@ def _assert_clean_linked_snapshot_work(
     (linked / "lib/firebase_options.dart").unlink()
     (linked / ".dart_tool").mkdir()
     (linked / ".dart_tool/package_config.json").write_text("{}\n")
-    (linked / "test/fixtures/.env.dart").unlink()
-    clean_rev = commit(linked, "clean linked flutter checkout without env dart fixture")
     (linked / ".custom-hooks").mkdir()
     (linked / ".custom-hooks/shim").write_text("#!/bin/sh\n")
     inc = tmp_path / "worktree-hooks.gitconfig"
@@ -873,10 +866,24 @@ def _assert_clean_linked_snapshot_work(
     monkeypatch.setattr(
         ship_actions, "worktrees", Mock(side_effect=AssertionError("called worktrees"))
     )
-    with ship_actions.snapshot(linked, clean_rev, env) as snap:
+    with ship_actions.snapshot(linked, rev, env) as snap:
+        assert (snap / "test/fixtures/.env.dart").read_text() == "const fixture = 1;\n"
         assert (snap / ".custom-hooks/shim").is_file()
     assert git_spy.call_count == 2
     git(linked, "config", "--worktree", "--unset", "include.path")
+    monkeypatch.undo()
+    before_wts = len(ship_actions.worktrees(linked))
+    hook.write_text("#!/bin/sh\nexit 7\n")
+    hook.chmod(0o755)
+    with (
+        pytest.raises(subprocess.CalledProcessError) as exc,
+        ship_actions.snapshot(linked, rev, env),
+    ):
+        pass
+    assert exc.value.returncode == 7
+    assert len(ship_actions.worktrees(linked)) == before_wts
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
     sub = tmp_path / "sub"
     init(sub)
     _write_tree(sub, {"lib/target.dart": "const x = 1;\n"})

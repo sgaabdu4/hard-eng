@@ -311,14 +311,16 @@ def reachable(packages: list[Group]) -> dict[str, set[str]]:
     return _reachable_edges(_package_edges(packages))
 
 
-def generator_reach(groups: list[Group]) -> dict[str, set[str]] | None:
+def generator_reach(groups: list[Group]) -> dict[str, set[str]]:
     if not any(c.get("role") == "generated" for g in groups for c in g["checks"]):
-        return None
+        return {}
     return reachable([g for g in groups if "depends_on" in g])
 
 
-def ancestor_prereqs(checks: list[Gate], roles: set[str], with_gen: bool) -> list[Gate]:
-    """Role-matched prerequisites plus writer gates before a retained ancestor generator."""
+def ancestor_prereqs(
+    checks: list[Gate], roles: set[str] | frozenset[str], with_gen: bool
+) -> list[Gate]:
+    """Role-matched prerequisites plus build and generated gates through a retained generator."""
     last_gen = (
         max(
             (i for i, g in enumerate(checks) if g.get("role") == "generated"),
@@ -327,15 +329,164 @@ def ancestor_prereqs(checks: list[Gate], roles: set[str], with_gen: bool) -> lis
         if with_gen
         else -1
     )
-    if last_gen < 0:
-        return [g for g in checks if g.get("role") in roles]
-    from gate_schedule import writes
-
     return [
         g
         for i, g in enumerate(checks)
         if g.get("role") in roles
-        or (i <= last_gen and (g.get("role") == "build" or writes(g)))
+        or (i <= last_gen and g.get("role") in {"build", "generated"})
+    ]
+
+
+def add_generator_tools(
+    groups: list[Group],
+    kept: dict[int, list[Gate]],
+    reach: dict[str, set[str]] | None,
+    *,
+    lockfiles_first: bool = False,
+    expand: bool = True,
+) -> list[Group]:
+    """Retain lockfile, build, and generator prerequisites of packages a retained generator depends on."""
+    gen_idx: list[int] = (
+        [
+            i
+            for i, checks in kept.items()
+            if any(c.get("role") == "generated" for c in checks)
+        ]
+        if expand
+        else []
+    )
+    if gen_idx:
+        links = generator_reach(groups) if reach is None else reach
+        tools = {dep for i in gen_idx for dep in links.get(groups[i]["path"], ())}
+        for i, group in enumerate(groups):
+            if (
+                i not in kept
+                and group["path"] in tools
+                and (
+                    prereqs := ancestor_prereqs(
+                        group["checks"], {"lockfiles", "build"}, True
+                    )
+                )
+            ):
+                kept[i] = (
+                    [
+                        *[g for g in prereqs if g.get("role") == "lockfiles"],
+                        *[g for g in prereqs if g.get("role") != "lockfiles"],
+                    ]
+                    if lockfiles_first
+                    else prereqs
+                )
+    return [{**groups[i], "checks": kept[i]} for i in sorted(kept)]
+
+
+def _ancestor_dep(
+    ordered: list[tuple[Group, Gate]], gp: str, links: dict[str, set[str]]
+) -> int | None:
+    parent = PurePosixPath(gp)
+    return next(
+        (
+            i
+            for i, (g, c) in enumerate(ordered)
+            if c.get("role") != "lockfiles"
+            and parent in PurePosixPath(g["path"]).parents
+            and gp in links.get(g["path"], ())
+        ),
+        None,
+    )
+
+
+def _pull_late_gen_deps(
+    ordered: list[tuple[Group, Gate]], gp: str, gp_deps: set[str]
+) -> list[tuple[Group, Gate]]:
+    first_gp = next(i for i, (g, _) in enumerate(ordered) if g["path"] == gp)
+    late = [
+        x
+        for i, x in enumerate(ordered)
+        if i > first_gp
+        and x[0]["path"] in gp_deps
+        and x[1].get("role") in {"build", "generated"}
+    ]
+    if not late:
+        return ordered
+    late_ids = {id(x) for x in late}
+    rest = [x for x in ordered if id(x) not in late_ids]
+    pos = next(i for i, (g, _) in enumerate(rest) if g["path"] == gp)
+    return [*rest[:pos], *late, *rest[pos:]]
+
+
+def promote_ancestor_generators(
+    checks: list[tuple[Group, Gate]], links: dict[str, set[str]]
+) -> list[tuple[Group, Gate]]:
+    gen_paths = {g["path"] for g, c in checks if c.get("role") == "generated"}
+    if not (gen_paths and links):
+        return checks
+    ordered = list(checks)
+    for gp in sorted(
+        gen_paths, key=lambda p: len(PurePosixPath(p).parts), reverse=True
+    ):
+        gp_deps = links.get(gp, set())
+        if gp_deps:
+            ordered = _pull_late_gen_deps(ordered, gp, gp_deps)
+        if (dep := _ancestor_dep(ordered, gp, links)) is None:
+            continue
+        last_gen = max(
+            i
+            for i, (g, c) in enumerate(ordered)
+            if g["path"] == gp and c.get("role") == "generated"
+        )
+        if last_gen < dep:
+            continue
+        moved = [
+            x
+            for i, x in enumerate(ordered)
+            if i <= last_gen
+            and (
+                x[0]["path"] == gp
+                or (
+                    i > dep
+                    and x[0]["path"] in gp_deps
+                    and x[1].get("role") in {"build", "generated"}
+                )
+            )
+        ]
+        moved_ids = {id(x) for x in moved}
+        rest = [x for x in ordered if id(x) not in moved_ids]
+        pos = _ancestor_dep(rest, gp, links)
+        assert pos is not None
+        ordered = [*rest[:pos], *moved, *rest[pos:]]
+    return ordered
+
+
+def quick_group_checks(
+    groups: list[Group],
+    roles: frozenset[str],
+    installed: frozenset[str],
+    reach: dict[str, set[str]] | None = None,
+) -> list[Group]:
+    from process_group import install_key
+
+    uninstalled = {i for i, g in enumerate(groups) if install_key(g) not in installed}
+    gen_paths = {
+        groups[i]["path"]
+        for i in uninstalled
+        if any(c.get("role") == "generated" for c in groups[i]["checks"])
+    }
+    links: dict[str, set[str]] = (
+        (generator_reach(groups) if reach is None else reach) if gen_paths else {}
+    )
+    tool_deps = {dep for gp in gen_paths for dep in links.get(gp, ())}
+    return [
+        {
+            **group,
+            "checks": ancestor_prereqs(
+                group["checks"],
+                roles
+                | ({"lockfiles"} if i in uninstalled else set())
+                | ({"build"} if group["path"] in tool_deps else set()),
+                i in uninstalled,
+            ),
+        }
+        for i, group in enumerate(groups)
     ]
 
 
