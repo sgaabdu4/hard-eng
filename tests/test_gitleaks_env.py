@@ -216,7 +216,19 @@ def test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests(
         runner.run_gate(group, check, 120, threading.Lock(), [group], "HEAD") is False
     )
     assert zones.read_text().split() == ["+1400"]
+    zones.unlink()
+    monkeypatch.setitem(KEPT, "references", {("freshness base",): (tmp_path, "")})
+    assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is False
+    assert zones.read_text().split() == ["+1400"]
     assert "zone_rerun" not in sys.modules
+    monkeypatch.setitem(KEPT, "references", {("freshness base",): (tmp_path, "HEAD")})
+    zones.unlink()
+    (tmp_path / "lib.py").write_text(
+        "value = 1\n\n\ndef unused() -> int:\n    first = 1\n    second = 2\n"
+        "    third = 3\n    return first + second + third\n"
+    )
+    assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is True
+    assert zones.read_text().split() == ["+1400"]
     zones.unlink()
     (tmp_path / "tests/test_new.py").unlink()
     (tmp_path / "lib.py").write_text("value = 2\n")
