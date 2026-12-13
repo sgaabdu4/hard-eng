@@ -88,7 +88,7 @@ FINDING_RULES = {
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
         (
             "Widths",
-            "overflow wrapped-label clipped-control clipped-chrome short-scroll-box",
+            "overflow wrapped-label clipped-control clipped-chrome short-scroll-box nested-scroll cut-scroll-area",
         ),
         ("Performance", "fetch-waterfall"),
     )
@@ -557,7 +557,7 @@ const reportedChrome = new Set();
 for (const el of document.body.querySelectorAll("*")) {
   if (!visible(el)) continue;
   const s = getComputedStyle(el);
-  shortScrollBox(el, s);
+  scrollBox(el, s);
   if (s.position !== "fixed" && s.position !== "sticky") continue;
   const b = el.getBoundingClientRect();
   if (b.height < innerHeight * 0.5 || s.overflowY === "auto" || s.overflowY === "scroll") continue;

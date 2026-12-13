@@ -78,6 +78,23 @@ SCROLL_BOX_JS = r"""const shortScrollBox = (el, s) => {
   const row = rows[0].getBoundingClientRect().height;
   if (el.clientHeight + 1 < row) found.push({ rule: "short-scroll-box", at: name(el), height: Math.round(el.clientHeight), row: Math.round(row), viewport: [innerWidth, innerHeight] });
 };
+const scrollsY = (el, s) => (s.overflowY === "auto" || s.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 1;
+const POPUP = "textarea,pre,code,dialog,[role=dialog],[role=listbox],[role=menu],[role=combobox]";
+const pageScrolls = () => document.scrollingElement.scrollHeight > innerHeight + 1 && ![document.documentElement, document.body].some((e) => /hidden|clip/.test(getComputedStyle(e).overflowY));
+const scrollRange = (el, s) => {
+  if (!scrollsY(el, s) || el.matches(POPUP) || /^(absolute|fixed)$/.test(s.position)) return;
+  let limit = innerHeight, outer = null, fixed = false;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const ps = getComputedStyle(p);
+    if (ps.position === "fixed") fixed = true;
+    if (!outer && scrollsY(p, ps)) outer = p;
+    if (ps.overflowY !== "visible") limit = Math.min(limit, p.getBoundingClientRect().bottom);
+  }
+  if (outer) return found.push({ rule: "nested-scroll", at: name(el), outer: name(outer), viewport: [innerWidth, innerHeight] });
+  const hidden = el.getBoundingClientRect().bottom - limit;
+  if (hidden > 1 && (fixed || !pageScrolls())) found.push({ rule: "cut-scroll-area", at: name(el), hidden: Math.round(hidden), viewport: [innerWidth, innerHeight] });
+};
+const scrollBox = (el, s) => { shortScrollBox(el, s); scrollRange(el, s); };
 """
 ROW_CUE_JS = r"""const cueGlyph = /[›»>→⟩❯▸▶]\s*$/;
 const opensOf = (action, row) => {
