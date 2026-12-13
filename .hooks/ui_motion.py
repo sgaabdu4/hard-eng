@@ -1,7 +1,6 @@
 """Page script text for the motion and shift rules of `browser measure` and the share of empty space on the first screen. It reads the shared element pass of ui_shape; a frame box (a frame the page cannot read, or capture's holder for it) runs its own motion, so it is not judged."""
 
 import json
-from pathlib import Path
 
 MOTION_LIMITS = {"max_ms": 500, "cell_px": 32, "min_region_px": 64, "press_px": 4}
 MOTION_RULES = {
@@ -25,39 +24,6 @@ const readFrames = (rules) => {
 };
 for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) if (!sheet.disabled && applies(sheet.media)) readSheet(sheet);
 """
-MEDIA_STATE = r"""(() => {
-const state = [matchMedia("(prefers-color-scheme: dark)").matches, matchMedia("(prefers-reduced-motion: reduce)").matches];
-if (!state[1]) { const veil = document.createElement("style"); veil.id = "hard-eng-veil"; veil.textContent = "html{clip-path:inset(50%)!important}*,*::before,*::after{transition:none!important}"; document.head.append(veil); }
-return JSON.stringify(state);
-})()"""
-UNVEIL = 'document.getElementById("hard-eng-veil").remove()'
-REDUCED_JS = r"""(() => {
-const veil = document.getElementById("hard-eng-veil");
-if (veil) veil.remove();
-try {
-HIDE_JS
-SHOWN_JS
-KEYFRAMES_JS
-const MOVES = /^(transform|translate|scale|rotate)$/;
-const found = [], seen = new Set();
-const judged = (el) => shown(el) && !frameBox(el) && !el.closest("[role=status],[role=progressbar],[aria-busy=true]");
-const nameOf = (el) => { const t = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " "); return t ? Array.from(hide(t).slice(0, 60)).slice(0, 30).join("") : el.tagName.toLowerCase(); };
-const report = (el) => { const at = nameOf(el); if (!seen.has(at)) { seen.add(at); found.push({ rule: "motion-guard", at, why: "reduced" }); } };
-for (const el of document.body.querySelectorAll("*")) {
-  const s = getComputedStyle(el);
-  if (s.animationName === "none" || !judged(el)) continue;
-  const durations = s.animationDuration.split(",").map((d) => seconds(d.trim()));
-  const states = s.animationPlayState.split(",").map((p) => p.trim());
-  s.animationName.split(",").forEach((name, i) => { const props = frameProps.get(name.trim()); if (durations[i % durations.length] > 0 && states[i % states.length] !== "paused" && props && [...props].some((p) => MOVES.test(p))) report(el); });
-}
-for (const a of document.getAnimations()) {
-  if (a.playState !== "running" || a instanceof CSSAnimation || a instanceof CSSTransition) continue;
-  const el = a.effect && a.effect.target;
-  if (el && judged(el) && a.effect.getKeyframes().some((k) => Object.keys(k).some((p) => MOVES.test(p)))) report(el);
-}
-return JSON.stringify(found);
-} finally { if (veil) document.head.append(veil); }
-})()"""
 MOTION_JS = r"""{
 const MO = MOTION_JSON;
 const LAYOUT = /^(width|height|top|left|right|bottom|margin|padding|min-|max-)/;
@@ -170,28 +136,3 @@ def motion_script() -> str:
     return MOTION_JS.replace("MOTION_JSON", json.dumps(MOTION_LIMITS)).replace(
         "KEYFRAMES_JS", KEYFRAMES_JS
     )
-
-
-def reduced_motion(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
-    """The elements that still move with reduced motion on; the page keeps its colour scheme, and a page that has reduced motion on already is read as it is. It runs before the measure script, whose wait lets an animation that the restored setting starts again end before the page is read and shot."""
-    from browser import HIDE_JS, eval_flags, require, run_tool
-    from ui_measure import SHOWN_JS
-
-    dark, already = eval_flags(tool, folder, session, MEDIA_STATE)
-    scheme = ["dark"] if dark else []
-    script = (
-        REDUCED_JS.replace("HIDE_JS", HIDE_JS)
-        .replace("SHOWN_JS", SHOWN_JS)
-        .replace("KEYFRAMES_JS", KEYFRAMES_JS)
-    )
-    if not already:
-        require(
-            run_tool(tool, folder, session, "set", "media", *scheme, "reduced-motion")
-        )
-    try:
-        reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
-    finally:
-        if not already:
-            require(run_tool(tool, folder, session, "set", "media", *scheme))
-            require(run_tool(tool, folder, session, "eval", UNVEIL))
-    return json.loads(json.loads(reply))
