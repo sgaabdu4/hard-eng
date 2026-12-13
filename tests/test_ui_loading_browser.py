@@ -526,7 +526,7 @@ def test_state_opens_leave_the_held_and_loaded_pages_alone(
 def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
     stops: bool,
 ) -> None:
-    from ui_load_frames import MODE, PAGE_TEXT, state_pages
+    from ui_load_frames import MODE, TEXT_AND_REQUESTS, state_pages
 
     plots, sign_in = "http://127.0.0.1/plots.html", "http://localhost/signin.html"
     moved = [False]
@@ -538,8 +538,8 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
             return json.dumps(json.dumps([200, False, plots, False]))
         if arguments[:2] == ("eval", MODE):
             return json.dumps("empty")
-        if arguments[:2] == ("eval", PAGE_TEXT):
-            return json.dumps("Plots failed to load")
+        if arguments[:2] == ("eval", TEXT_AND_REQUESTS):
+            return json.dumps(["Plots failed to load", 1])
         if arguments[0] == "eval" and "location" in arguments[-1]:
             return json.dumps(sign_in if moved[0] else plots)
         return ""
@@ -564,7 +564,7 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
 def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
     requests: int, last_wait: bool
 ) -> None:
-    from ui_load_frames import PAGE_TEXT, RETRY_WAITS, past_held
+    from ui_load_frames import RETRY_WAITS, TEXT_AND_REQUESTS, past_held
 
     opened, held = (False, "http://x/plots"), "Rows arrive soon"
     calls = {"text": 0, "wait": 0}
@@ -572,12 +572,10 @@ def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
     def step(*arguments: str, text: str = "") -> str:
         if arguments[:2] == ("eval", "--stdin"):
             return json.dumps(json.dumps([200, False, opened[1], False]))
-        if arguments[:2] == ("eval", PAGE_TEXT):
+        if arguments[:2] == ("eval", TEXT_AND_REQUESTS):
             calls["text"] += 1
             late = last_wait and calls["text"] > RETRY_WAITS
-            return json.dumps("Plots failed to load" if late else held)
-        if arguments[0] == "eval":
-            return json.dumps(requests)
+            return json.dumps(["Plots failed to load" if late else held, requests])
         if arguments[:2] == ("wait", "1000"):
             calls["wait"] += 1
         return ""
