@@ -483,8 +483,10 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
             desc=(
                 "Ref https://docs.example/#contact, https://search.example/?q=receipt*, "
                 "**[Order details](https://example.com/orders/42)**, "
-                "**https://example.com/orders/43**, and "
-                "[Wiki](https://en.wikipedia.org/wiki/Order_(business))"
+                "**https://example.com/orders/43**, "
+                "[Wiki](https://en.wikipedia.org/wiki/Order_(business)), "
+                "[Jeopardy](https://en.wikipedia.org/wiki/Jeopardy!), and\n"
+                "Use ** to search subfolders: https://search.example/?q=reports/**"
             ),
         ),
         make_card(
@@ -531,7 +533,8 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
     assert ok_override.code == 0, ok_override.text
 
     desc.write_text(
-        "Contact section https://docs.example/#contact and https://search.example/?q=receipt"
+        "Contact section https://docs.example/#contact, "
+        "https://search.example/?q=receipt, and https://search.example/?q=reports/"
     )
     assert (
         project.run(
@@ -549,6 +552,7 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
         "See https://example.com/orders/42",
         "See https://example.com/orders/43",
         "See https://en.wikipedia.org/wiki/Order_(business).",
+        "See https://en.wikipedia.org/wiki/Jeopardy!",
         "**[Search](https://search.example/?q=receipt*)**",
     ):
         desc.write_text(dup_desc)
