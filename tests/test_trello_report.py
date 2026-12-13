@@ -225,25 +225,34 @@ def test_configured_lists_with_brackets_match_in_probe_check_and_move(
         "done": "Done",
     }
     project.fake.lists = [
-        {"id": f"l-{role}", "name": name} for role, name in bracketed.items()
+        {"id": "l-doing-qa", "name": "Doing [QA]"},
+        {"id": "l-testing-prod", "name": "Testing (Prod)"},
+        *[{"id": f"l-{role}", "name": name} for role, name in bracketed.items()],
     ]
     project.configure(lists=bracketed)
     probed = project.run("probe")
     assert probed.code == 0, probed.text
     rows = probed.payload["lists"]
     assert isinstance(rows, list)
-    assert {str(row["role"]): str(row["name"]) for row in rows} == bracketed
+    assert {str(row["role"]): (str(row["id"]), str(row["name"])) for row in rows} == {
+        role: (f"l-{role}", name) for role, name in bracketed.items()
+    }
     project.fake.cards = [
         make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(50)),
         make_card(
             2, "#2 Card", "l-testing", idLabels=["lb-sam"], dateLastActivity=ago(10)
         ),
         make_card(3, "#3 Card", "l-todo"),
+        make_card(4, "#4 QA", "l-doing-qa", dateLastActivity=ago(50)),
+        make_card(
+            5, "#5 Prod", "l-testing-prod", idLabels=["lb-sam"], dateLastActivity=ago(10)
+        ),
     ]
     ours(project, ("a2", 2, "@sam please check it", 30))
+    ours(project, ("a5", 5, "@sam please check prod", 30))
     report = project.report()
-    idle = next(item for item in report["idle"] if item["card"] == "1")
-    assert "Doing [Dev]" in idle["excerpt"]
+    assert refs(report["idle"]) == {"1"}
+    assert "Doing [Dev]" in report["idle"][0]["excerpt"]
     assert refs(report["testQueue"]) == {"2"}
     assert project.run("move", "3", "doing").code == 0
     assert project.fake.writes[-1].form["idList"] == "l-doing"
