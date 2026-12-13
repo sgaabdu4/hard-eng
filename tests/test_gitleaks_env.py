@@ -493,6 +493,20 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
     configured = narrowed("python-tests", pytest, ["tests/test_a.py"], tmp_path)
     assert configured is not None
     assert configured[-1] == "tests/test_a.py"
+    assert (
+        narrowed(
+            "python-tests",
+            [*pytest, "tests", "-o", "python_files=test_*.py"],
+            changed,
+            tmp_path,
+        )
+        is None
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = tests\n")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--cov=src")
+    env_cov = narrowed("python-tests", pytest, ["tests/test_a.py"], tmp_path)
+    assert env_cov is not None
+    assert "--no-cov" in env_cov
 
 
 def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
