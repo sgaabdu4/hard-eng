@@ -784,7 +784,6 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         rule_note=rule_note,
         method=method,
         opened_at=pull.created_at,
-        hotfix_target=hotfix,
     )
 
 

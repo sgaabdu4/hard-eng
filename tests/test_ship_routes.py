@@ -278,11 +278,8 @@ def test_a_version_only_hotfix_is_judged_against_its_target(
     shipment = _ship(
         monkeypatch, fixture, _route_pull(fixture, "hotfix/bump", "main", 1)
     )
-    assert (shipment.plan, shipment.method, shipment.hotfix_target) == (
-        None,
-        "merge",
-        "refs/remotes/origin/main",
-    )
+    assert (shipment.plan, shipment.method) == (None, "merge")
+    assert ship_scope.review_point(shipment) == "refs/remotes/origin/main"
     ship_actions.pass_review(shipment)
     record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
     assert record["result"] == "passed"
