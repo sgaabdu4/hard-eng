@@ -275,6 +275,8 @@ def test_the_hook_passes_each_command_where_bash_runs_no_pr_body_write(
         "gh pr create --title --dry-run --body Summary",
         "cd . && gh pr create --dry-run --title T --body Summary",
         'gh pr create --dry-run --title T --body "$(gh pr edit 12 -F failing.md)"',
+        "gh pr edit 12 --attach a.png",
+        "gh pr create --title T --body-file passing.md --recover saved.json",
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
@@ -615,6 +617,10 @@ def test_a_create_command_counts_a_local_picture_only_with_attach(
         ("glab mr create --title T --description-file passing.md", ""),
         ("glab mr update 12 --description-file passing.md --attach a.png", ""),
         ("glab mr update 12 --attach a.png", "--description-file"),
+        (
+            "glab mr create --title T --description-file passing.md --recover",
+            "--description-file",
+        ),
         ("glab mr update 12 --title New", ""),
         ("glab mr view 12", ""),
     ],
