@@ -181,6 +181,18 @@ def test_a_ready_plan_with_an_open_row_stays_refused_with_its_question_in_blocke
         stage(tmp_path, plan)
 
 
+def test_a_later_row_with_no_decider_names_the_proposal_and_coordinator_forms() -> None:
+    from plan_coverage import row_error
+
+    coordinator = 'Later — coordinator — Authority: "<quote>" (<place>)'
+    standing = "; yes — user|client, <place of the standing authority>"
+    later = row_error("- Screen, export: Later — the task owner moved it", [], "")
+    unmarked = row_error("- Screen, export: moved by the task owner", [], "")
+    for message in (later, unmarked):
+        assert message is not None
+        assert coordinator in message and standing in message
+
+
 def test_a_complete_plan_from_before_the_rule_stays_valid(
     tmp_path: Path, bare: str
 ) -> None:
