@@ -155,7 +155,11 @@ def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
 
     from pr_create_check import pr_tool_problem
 
-    problem = pr_tool_problem(tool, tool_input, Path(__file__).resolve().parents[1])
+    cwd = payload.get("cwd")
+    root = Path(__file__).resolve().parents[1]
+    problem = pr_tool_problem(
+        tool, tool_input, root, cwd if isinstance(cwd, str) else None
+    )
     return deny(f"PR text refused: {problem}") if problem else None
 
 
