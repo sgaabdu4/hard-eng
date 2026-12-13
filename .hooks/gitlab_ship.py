@@ -6,8 +6,11 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from urllib.parse import quote, urlparse
+
+if TYPE_CHECKING:
+    from delivered_wait import FailedCheck
 
 from agent_hooks import reject_attribution
 from forge import (
@@ -28,7 +31,6 @@ from gitlab_tools import (
 )
 from shipping import (
     _SHA,
-    FailedCheck,
     PendingCheck,
     Shipment,
     ShippingError,
@@ -388,6 +390,8 @@ def _verify_job_result(
             f"required check was skipped; gate its steps, not the job: {name}"
         )
     if status != "success":
+        from delivered_wait import FailedCheck
+
         raise FailedCheck(name)
     duration = _job_duration(job, name)
     if duration < 0 or duration > budget:
@@ -434,7 +438,11 @@ def gitlab_checks(
             continue
         try:
             pending = _verify_job_result(job, name, valid_shas, policy["ci_seconds"])
-        except FailedCheck as error:
+        except ShippingError as error:
+            from delivered_wait import FailedCheck
+
+            if not isinstance(error, FailedCheck):
+                raise
             failed = failed or error
             continue
         running = running or pending

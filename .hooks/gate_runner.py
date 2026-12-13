@@ -363,8 +363,9 @@ def after_run(
         from shards import keep_reports
 
         keep_reports(ROOT, group, gate)
-    base = keep("references", ("freshness base",), lambda: (Path(), ""))[1]
-    if rerun and base:
+    if rerun and (
+        base := keep("references", ("freshness base",), lambda: (Path(), ""))[1]
+    ):
         from zone_rerun import rerun_behind_utc
 
         rerun_behind_utc(ROOT, group, gate, command, (timeout, base))

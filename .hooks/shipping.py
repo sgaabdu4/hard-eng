@@ -13,12 +13,15 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import urlparse
 
 from agent_hooks import reject_attribution
 from gate_config import JsonValue
 from project_files import KEPT, kept_text, parse_project_text
+
+if TYPE_CHECKING:
+    from delivered_wait import FailedCheck
 
 REPOSITORY_NAME_PART = re.compile(r"[A-Za-z0-9_.-]+")
 Delivery = TypedDict("Delivery", {"name": str, "command": list[str]})
@@ -68,15 +71,6 @@ class PendingCheck(ShippingError):
     def __init__(self, message: str, check: str) -> None:
         super().__init__(message)
         self.check = check
-
-
-class FailedCheck(ShippingError):
-    """A required check ended without success."""
-
-    def __init__(self, check: str) -> None:
-        super().__init__(f"required check is not successful: {check}")
-        self.check = check
-        self.running: PendingCheck | None = None
 
 
 class NotOpen(ShippingError):
@@ -691,10 +685,8 @@ def _checks(
             )
             waiting = waiting or running
             continue
-        try:
-            _finished_check(run, name, policy["ci_seconds"])
-        except FailedCheck as error:
-            failed = failed or error
+        finished = _finished_check(run, name, policy["ci_seconds"])
+        failed = failed or finished
     raise_first(failed, waiting, running)
 
 
@@ -711,13 +703,17 @@ def raise_first(
         raise waiting
 
 
-def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None:
+def _finished_check(
+    run: dict[str, JsonValue], name: str, budget: float
+) -> FailedCheck | None:
     if run.get("conclusion") == "skipped":
         raise ShippingError(
             f"required check was skipped; gate its steps, not the job: {name}"
         )
     if run.get("conclusion") in ("failure", "timed_out"):
-        raise FailedCheck(name)
+        from delivered_wait import FailedCheck
+
+        return FailedCheck(name)
     if run.get("conclusion") != "success":
         raise ShippingError(f"required check is not successful: {name}")
     started = _timestamp(run.get("started_at"), f"check {name}")
@@ -725,6 +721,7 @@ def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None
     duration = completed - started
     if duration < 0 or duration > budget:
         raise ShippingError(f"required check is outside the CI budget: {name}")
+    return None
 
 
 def passed_branch_point(root: Path) -> str | None:
