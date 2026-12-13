@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, KEPT, json_record, keep
+from project_files import GIT_LISTING, keep, kept_text, parse_project_text
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -471,17 +471,34 @@ def build_in_progress(root: Path, changed: set[str]) -> bool:
         return False
 
 
+_AGES: dict[Path, list[bool]] = {}
+
+
 def touched_since_update(path: Path) -> bool:
     """A long-lived branch differs from its base in every plan; only a commit after the last Hard Eng update that touches the plan counts, and an update with no parent in this history counts every plan."""
+    if slot := _AGES.get(path):
+        return slot[0]
     log = (path.parent, "log", "-1", "--format=%H %P")
     try:
         if _git_output(path.parent, "status", "--porcelain", "--", path.name).strip():
-            return True
-        updated, *parents = _git_output(*log, "--", f":/{SOURCE_FILE}").split() or [""]
-        after = ("--no-merges", "--ancestry-path", f"{updated}..HEAD", "--", path.name)
-        return not parents or bool(_git_output(*log, *after).strip())
+            result = True
+        else:
+            updated, *parents = _git_output(*log, "--", f":/{SOURCE_FILE}").split() or [
+                ""
+            ]
+            after = (
+                "--no-merges",
+                "--ancestry-path",
+                f"{updated}..HEAD",
+                "--",
+                path.name,
+            )
+            result = not parents or bool(_git_output(*log, *after).strip())
     except (subprocess.CalledProcessError, OSError):
-        return True
+        result = True
+    if (slot := _AGES.get(path)) is not None:
+        slot[:] = [result]
+    return result
 
 
 def reasoned(value: str, name: str) -> None:
@@ -570,14 +587,22 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
 
 
 def _has_shipping_policy(root: Path) -> bool:
-    if "records" in KEPT and (key := ("has_shipping", str(root))) in KEPT["records"]:
-        return bool(KEPT["records"][key])
-    record = json_record(root / "hard-eng.gates.json")
-    return isinstance(record.get("shipping"), dict) if record else False
+    path = root / "hard-eng.gates.json"
+    if not path.is_file():
+        return False
+    try:
+        record = parse_project_text(kept_text(path), "hard-eng.gates.json")
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and isinstance(record.get("shipping"), dict)
 
 
 def _validate_shipping(
-    root: Path, path: Path, status: str, *, edited: bool = True
+    root: Path,
+    path: Path,
+    status: str,
+    *,
+    edited: bool = True,
 ) -> None:
     if status not in {"Ready", "Complete"}:
         return
@@ -587,7 +612,9 @@ def _validate_shipping(
             status != "Complete"
             or not edited
             or not _has_shipping_policy(root)
-            or not touched_since_update(path)
+            or not (
+                slot[0] if (slot := _AGES.get(path)) else touched_since_update(path)
+            )
         ):
             return
         from ship_scope import missing_target_problem
@@ -605,6 +632,9 @@ def _validate_shipping(
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
     from plan_tests import claimed_tests, missing_tests
 
+    owned = path not in _AGES
+    if owned:
+        _AGES[path] = []
     try:
         edited = str(path.relative_to(root)) in changed
         status = validate_plan(path, changed=edited)
@@ -626,6 +656,9 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
         _validate_shipping(root, path, status, edited=edited)
     except ValueError as error:
         raise ValueError(f"{path.relative_to(root)}: {error}") from error
+    finally:
+        if owned:
+            _AGES.pop(path, None)
     return status
 
 
