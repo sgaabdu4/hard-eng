@@ -213,22 +213,28 @@ HOSTED_CLEAN_WORKFLOW = _hosted_workflow(
     [
         (
             "playwright.config.ts",
-            'import { defineConfig } from "@playwright/test";\n'
-            "export default defineConfig({\n"
-            '  webServer: { command: "npm run dev", url: "http://localhost:3000" },\n'
-            "});\n",
+            (
+                'import { defineConfig } from "@playwright/test";\n'
+                "export default defineConfig({\n"
+                '  webServer: { command: "npm run dev", url: "http://localhost:3000" },\n'
+                "});\n"
+            ),
         ),
         (
             "playwright.config.ts",
-            'import { defineConfig } from "@playwright/test";\n'
-            "export default defineConfig({\n"
-            '  webServer: { command: "npm run dev", port: 4173 },\n'
-            "});\n",
+            (
+                'import { defineConfig } from "@playwright/test";\n'
+                "export default defineConfig({\n"
+                '  webServer: { command: "npm run dev", port: 4173 },\n'
+                "});\n"
+            ),
         ),
         (
             "cypress.config.ts",
-            'import { defineConfig } from "cypress";\n'
-            'export default defineConfig({ e2e: { baseUrl: "http://127.0.0.1:3000" } });\n',
+            (
+                'import { defineConfig } from "cypress";\n'
+                'export default defineConfig({ e2e: { baseUrl: "http://127.0.0.1:3000" } });\n'
+            ),
         ),
         (
             "scripts/e2e.sh",
@@ -237,11 +243,20 @@ HOSTED_CLEAN_WORKFLOW = _hosted_workflow(
         (
             "package.json",
             json.dumps(
-                {"name": "app", "scripts": {"test:e2e": "vite --port 5173 & playwright test"}}
+                {
+                    "name": "app",
+                    "scripts": {"test:e2e": "vite --port 5173 & playwright test"},
+                }
             ),
         ),
     ],
-    ids=["playwright-url", "playwright-port", "cypress-url", "shell-script", "package-script"],
+    ids=[
+        "playwright-url",
+        "playwright-port",
+        "cypress-url",
+        "shell-script",
+        "package-script",
+    ],
 )
 def test_local_e2e_config_with_hardcoded_port_fails(
     tmp_path: Path, rel: str, content: str
@@ -256,124 +271,154 @@ def test_local_e2e_config_with_hardcoded_port_fails(
     [
         (
             "playwright.config.ts",
-            "const port = Number(process.env.E2E_PORT ?? 3000);\n"
-            "export default {\n"
-            "  use: { baseURL: `http://127.0.0.1:${port}` },\n"
-            "  webServer: { command: `PORT=${port} npm run dev`, url: `http://127.0.0.1:${port}` },\n"
-            "};\n",
+            (
+                "const port = Number(process.env.E2E_PORT ?? 3000);\n"
+                "export default {\n"
+                "  use: { baseURL: `http://127.0.0.1:${port}` },\n"
+                "  webServer: { command: `PORT=${port} npm run dev`, url: `http://127.0.0.1:${port}` },\n"
+                "};\n"
+            ),
             True,
         ),
         (
             "playwright.config.ts",
-            "const DEFAULT_PORT = 3000;\n"
-            "const port = Number(process.env.E2E_PORT ?? DEFAULT_PORT);\n"
-            "export default {\n"
-            "  webServer: { command: `PORT=${port} npm run dev`, port },\n"
-            "};\n",
+            (
+                "const DEFAULT_PORT = 3000;\n"
+                "const port = Number(process.env.E2E_PORT ?? DEFAULT_PORT);\n"
+                "export default {\n"
+                "  webServer: { command: `PORT=${port} npm run dev`, port },\n"
+                "};\n"
+            ),
             True,
         ),
         (
             "playwright.config.ts",
-            "export default {\n"
-            "  use: {\n"
-            "    baseURL:\n"
-            '      process.env.PLAYWRIGHT_BASE_URL ||\n'
-            '      "http://localhost:3000",\n'
-            "  },\n"
-            "};\n",
+            (
+                "export default {\n"
+                "  use: {\n"
+                "    baseURL:\n"
+                "      process.env.PLAYWRIGHT_BASE_URL ||\n"
+                '      "http://localhost:3000",\n'
+                "  },\n"
+                "};\n"
+            ),
             True,
         ),
         (
             "playwright.config.ts",
-            "const port = await getPort({ port: 3000 });\n"
-            "export default {\n"
-            "  webServer: { command: `PORT=${port} npm run dev`, port },\n"
-            "};\n",
+            (
+                "const port = await getPort({ port: 3000 });\n"
+                "export default {\n"
+                "  webServer: { command: `PORT=${port} npm run dev`, port },\n"
+                "};\n"
+            ),
             True,
         ),
         (
             "playwright.config.ts",
-            "export default {\n"
-            '  webServer: { command: "npm run dev", port: 0 },\n'
-            "};\n",
+            (
+                "export default {\n"
+                '  webServer: { command: "npm run dev", port: 0 },\n'
+                "};\n"
+            ),
             True,
         ),
         (
             "cypress.config.ts",
-            "export default {\n"
-            '  e2e: { baseUrl: process.env.CYPRESS_BASE_URL || "http://localhost:3000" },\n'
-            "};\n",
+            (
+                "export default {\n"
+                '  e2e: { baseUrl: process.env.CYPRESS_BASE_URL || "http://localhost:3000" },\n'
+                "};\n"
+            ),
             True,
         ),
         (
             "scripts/e2e.sh",
-            "#!/bin/sh\n"
-            'PORT="${E2E_PORT:-3000}"\n'
-            'BASE_URL="${E2E_BASE_URL:-http://localhost:3000}"\n'
-            'npm run dev -- --port "$PORT" &\n',
+            (
+                "#!/bin/sh\n"
+                'PORT="${E2E_PORT:-3000}"\n'
+                'BASE_URL="${E2E_BASE_URL:-http://localhost:3000}"\n'
+                'npm run dev -- --port "$PORT" &\n'
+            ),
             True,
         ),
         (
             "scripts/e2e.sh",
-            "#!/bin/sh\n"
-            'PORT=$(python3 -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()\')\n'
-            'PORT="$PORT" npm run dev &\n',
+            (
+                "#!/bin/sh\n"
+                "PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind((\"127.0.0.1\",0)); print(s.getsockname()[1]); s.close()')\n"
+                'PORT="$PORT" npm run dev &\n'
+            ),
             True,
         ),
         (
             "playwright.config.ts",
-            "export default {\n"
-            '  // url: "http://localhost:3000"\n'
-            '  use: { baseURL: "https://staging.example.test" },\n'
-            "};\n",
+            (
+                "export default {\n"
+                '  // url: "http://localhost:3000"\n'
+                '  use: { baseURL: "https://staging.example.test" },\n'
+                "};\n"
+            ),
             True,
         ),
         (
             "playwright.config.ts",
-            "export default {\n"
-            "  workers: process.env.CI ? 1 : undefined,\n"
-            '  webServer: { command: "npm run dev", url: "http://localhost:3000" },\n'
-            "};\n",
+            (
+                "export default {\n"
+                "  workers: process.env.CI ? 1 : undefined,\n"
+                '  webServer: { command: "npm run dev", url: "http://localhost:3000" },\n'
+                "};\n"
+            ),
             False,
         ),
         (
             "playwright.config.ts",
-            "export default {\n"
-            '  use: { baseURL: process.env.BASE_URL ?? "http://localhost:3000" },\n'
-            '  webServer: { command: "npm run dev", url: "http://localhost:3000" },\n'
-            "};\n",
+            (
+                "export default {\n"
+                '  use: { baseURL: process.env.BASE_URL ?? "http://localhost:3000" },\n'
+                '  webServer: { command: "npm run dev", url: "http://localhost:3000" },\n'
+                "};\n"
+            ),
             False,
         ),
         (
             "playwright.config.ts",
-            "const port = Number(process.env.E2E_PORT ?? 3000);\n"
-            "export default {\n"
-            '  webServer: { command: "vite --port 3000", url: `http://localhost:${port}` },\n'
-            "};\n",
+            (
+                "const port = Number(process.env.E2E_PORT ?? 3000);\n"
+                "export default {\n"
+                '  webServer: { command: "vite --port 3000", url: `http://localhost:${port}` },\n'
+                "};\n"
+            ),
             False,
         ),
         (
             "playwright.config.ts",
-            "const PORT = 3000;\n"
-            "export default {\n"
-            "  use: { baseURL: `http://localhost:${PORT}` },\n"
-            "  webServer: { command: `PORT=${PORT} npm run dev`, port: PORT },\n"
-            "};\n",
+            (
+                "const PORT = 3000;\n"
+                "export default {\n"
+                "  use: { baseURL: `http://localhost:${PORT}` },\n"
+                "  webServer: { command: `PORT=${PORT} npm run dev`, port: PORT },\n"
+                "};\n"
+            ),
             False,
         ),
         (
             "playwright.config.ts",
-            "export default {\n"
-            '  webServer: { command: "npm run dev", port: process.env.CI ? 4173 : 3000 },\n'
-            "};\n",
+            (
+                "export default {\n"
+                '  webServer: { command: "npm run dev", port: process.env.CI ? 4173 : 3000 },\n'
+                "};\n"
+            ),
             False,
         ),
         (
             "playwright.config.ts",
-            "const unused = await getFreePort();\n"
-            "export default {\n"
-            '  webServer: { command: "npm run dev", port: 3000 },\n'
-            "};\n",
+            (
+                "const unused = await getFreePort();\n"
+                "export default {\n"
+                '  webServer: { command: "npm run dev", port: 3000 },\n'
+                "};\n"
+            ),
             False,
         ),
     ],
@@ -419,14 +464,18 @@ def test_local_e2e_port_env_and_free_port_forms_and_near_misses(
         ("scripts/e2e.sh", "#!/bin/sh\ntaskkill /F /IM node.exe\n", False),
         (
             "e2e/global-teardown.ts",
-            'import { execSync } from "node:child_process";\n'
-            'export default function teardown() { execSync("pkill -f next"); }\n',
+            (
+                'import { execSync } from "node:child_process";\n'
+                'export default function teardown() { execSync("pkill -f next"); }\n'
+            ),
             False,
         ),
         (
             "e2e/global-teardown.ts",
-            'import killPort from "kill-port";\n'
-            "export default async function teardown() { await killPort(Number(process.env.E2E_PORT)); }\n",
+            (
+                'import killPort from "kill-port";\n'
+                "export default async function teardown() { await killPort(Number(process.env.E2E_PORT)); }\n"
+            ),
             False,
         ),
         (
@@ -436,14 +485,18 @@ def test_local_e2e_port_env_and_free_port_forms_and_near_misses(
         ),
         (
             "scripts/e2e.sh",
-            '#!/bin/sh\nPORT="${E2E_PORT:-3000}"\nnpm run dev -- --port "$PORT" &\n'
-            'SERVER_PID=$!\ntrap \'kill "$SERVER_PID"\' EXIT\n',
+            (
+                '#!/bin/sh\nPORT="${E2E_PORT:-3000}"\nnpm run dev -- --port "$PORT" &\n'
+                "SERVER_PID=$!\ntrap 'kill \"$SERVER_PID\"' EXIT\n"
+            ),
             True,
         ),
         (
             "scripts/e2e.sh",
-            '#!/bin/sh\n# Do not run pkill -f vite\nlsof -i :"$PORT" >/dev/null 2>&1 || true\n'
-            'taskkill /PID "$SERVER_PID" /T /F\n',
+            (
+                '#!/bin/sh\n# Do not run pkill -f vite\nlsof -i :"$PORT" >/dev/null 2>&1 || true\n'
+                'taskkill /PID "$SERVER_PID" /T /F\n'
+            ),
             True,
         ),
         (
@@ -690,7 +743,7 @@ def test_hosted_e2e_spec_mutating_account_state_requires_always_run_restore(
                 ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
                 "e2e/session.spec.ts": (
                     'import { test } from "@playwright/test";\n'
-                    'test.afterEach(async () => { await signInAsStaff(); });\n'
+                    "test.afterEach(async () => { await signInAsStaff(); });\n"
                     'test("revokes sessions", async () => { await account.deleteSessions(); });\n'
                 ),
             },
@@ -716,7 +769,7 @@ def test_hosted_e2e_spec_mutating_account_state_requires_always_run_restore(
                 ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
                 "e2e/login.spec.ts": (
                     'import { test } from "@playwright/test";\n'
-                    'test.beforeEach(async ({ request }) => {\n'
+                    "test.beforeEach(async ({ request }) => {\n"
                     '  await request.post("/account/sessions/email", { data: { email, password } });\n'
                     "});\n"
                     'test("normal sign in", async ({ page }) => {\n'

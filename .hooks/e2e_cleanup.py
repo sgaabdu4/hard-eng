@@ -1,5 +1,6 @@
 """E2E cleanup: run-id tagging, leftovers check, local E2E port/teardown gate, and hosted E2E gate."""
 
+import ast
 import json
 import os
 import re
@@ -11,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from comments import UNOWNED
 
-E2E_CLEANUP_HEADER = "E2E-CLEANUP: Hosted E2E runs must tag created rows and verify no tagged leftovers remain:"
+E2E_CLEANUP_HEADER = "E2E-CLEANUP: Hosted E2E runs must tag created rows, restore mutated accounts in always-run blocks, and verify no leftovers remain:"
 E2E_PORT_HEADER = "E2E-PORTS: Local E2E configs and scripts must take a server port from the environment or a free-port helper, and stop only the process they started:"
 DEFAULT_PREFIX = "he-e2e"
 E2E_JOB_RE = re.compile(r"\b(?:playwright|cypress|e2e)\b", re.IGNORECASE)
@@ -27,13 +28,87 @@ TARGET_KEY = re.compile(
 )
 TARGET_FLAG = re.compile(r"--(?:base-?url|baseURL)[= ]+(\S+)", re.IGNORECASE)
 HOSTED_TARGET_WORD = re.compile(r"staging|preview|prod|deployed", re.IGNORECASE)
+HOSTED_CONFIG_ENV = re.compile(
+    r"\b(?:STAGING|PREVIEW|PROD|DEPLOYED|HOSTED)_\w*URL\b", re.IGNORECASE
+)
 LOCAL_STACK_E2E = re.compile(r"\bscripts/local-stack\.sh\s+e2e\b")
 CLEANUP_CMD_RE = re.compile(r"\bhard-eng\.py\s+e2e-cleanup\b")
+ALWAYS_EXPR = re.compile(r"\balways\s*\(\s*\)", re.IGNORECASE)
 TABLE_COUNT_LINE = re.compile(r"^\s*([A-Za-z_][\w.-]*)\s*[:=]\s*(\d+)\s*$")
 
-JS_SUFFIXES = frozenset(
-    {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
+EXPECT_LINE = re.compile(r"^\s*(?:await\s+)?(?:expect|assert)\b")
+TRY_OPEN = re.compile(r"\btry\s*\{")
+CATCH_OPEN = re.compile(r"\s*catch\b")
+FINALLY_OPEN = re.compile(r"\s*finally\s*\{")
+DESCRIBE_CALL = re.compile(
+    r"\b(?:test\s*\.\s*)?(?:describe|context)(?:\s*\.\s*(?:only|skip|serial|parallel|configure))*\s*\("
 )
+AFTER_HOOK = re.compile(r"(?<!\.)\b(?:test\s*\.\s*)?(?:afterEach|afterAll|after)\s*\(")
+PY_TEARDOWN_NAMES = frozenset(
+    {
+        "tearDown",
+        "tearDownClass",
+        "teardown_method",
+        "teardown_class",
+        "teardown_module",
+        "teardown_function",
+    }
+)
+ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
+    "password": re.compile(
+        r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\b"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;\n]*\bpassword\s*[:=]"
+        r"|\b(?:post|put|patch)\s*\(\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
+        r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
+        r"|\.update\s*\(\s*\{[^}\n]*\bpassword(?:_hash)?\s*:"
+        r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\bpassword\b"
+        r"|['\"][^'\"\n]*(?:new[\s_-]+password|confirm[\s_-]+password|(?:change|update|reset|save)[\s_-]+password)[^'\"\n]*['\"]",
+        re.IGNORECASE,
+    ),
+    "role": re.compile(
+        r"\b(?:update|change|set|assign|revoke|grant|promote|demote)(?:_?(?:user|staff|member))?_?(?:roles?|permissions?|labels|membership)\b"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;\n]*\broles?\s*[:=]"
+        r"|\b(?:post|put|patch|delete)\s*\(\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
+        r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]\s*,\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
+        r"|\.update\s*\(\s*\{[^}\n]*\broles?\s*:"
+        r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\broles?\s*="
+        r"|['\"][^'\"\n]*(?:change|update|set|assign|revoke)[\s_-]+role[^'\"\n]*['\"]",
+        re.IGNORECASE,
+    ),
+    "session": re.compile(
+        r"\b(?:delete|revoke|invalidate|terminate|expire|rotate|update|clear)_?sessions?\b"
+        r"|\badmin\.sign_?out\b"
+        r"|\bsign_?out\s*\([^)\n]*\bscope\s*[:=]\s*['\"](?:global|others)['\"]"
+        r"|\b(?:delete|put|patch)\s*\(\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
+        r"|\bpost\s*\(\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
+        r"|\bcy\.request\s*\(\s*['\"](?:DELETE|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
+        r"|\.from\s*\(\s*['\"]\w*sessions?\w*['\"]\s*\)\s*\.\s*(?:delete|update)\s*\("
+        r"|\b(?:DELETE\s+FROM|UPDATE)\s+\w*sessions?\w*\b"
+        r"|['\"][^'\"\n]*(?:(?:revoke|invalidate|end|terminate)[\s_-]+(?:all[\s_-]+)?sessions?|(?:sign|log)[\s_-]+out[\s_-]+(?:all|everywhere|other))[^'\"\n]*['\"]",
+        re.IGNORECASE,
+    ),
+}
+GENERIC_ACCOUNT_RESTORE = re.compile(
+    r"\b(?:restore|reset|revert)(?:_?(?:account|user|staff|member|auth|credentials?|state))\b",
+    re.IGNORECASE,
+)
+ACCOUNT_RESTORES: dict[str, re.Pattern[str]] = {
+    "password": re.compile(
+        r"\b(?:restore|reset|revert)(?:_?(?:user|staff))?_?password\b", re.IGNORECASE
+    ),
+    "role": re.compile(
+        r"\b(?:restore|reset|revert)(?:_?(?:user|staff))?_?(?:roles?|permissions?|labels|membership)\b",
+        re.IGNORECASE,
+    ),
+    "session": re.compile(
+        r"\b(?:restore|reset|recreate|create|refresh)_?sessions?\b"
+        r"|\b(?:sign_?in|log_?in|authenticate|reauthenticate)\w*\s*\(",
+        re.IGNORECASE,
+    ),
+}
+E2E_SPEC_EXT = re.compile(r"\.(?:e2e|cy)\.[^/]+$", re.IGNORECASE)
+
+JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"})
 SHELL_SUFFIXES = frozenset({".sh", ".bash", ".zsh"})
 E2E_FOLDERS = frozenset({"e2e", "playwright", "cypress"})
 E2E_CONFIG_NAME = re.compile(
@@ -227,16 +302,58 @@ def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
     return [f"e2e leftovers remain: {detail}"]
 
 
-def _job_has_cleanup(job: dict[object, object]) -> bool:
+def _has_always(mapping: dict[object, object]) -> bool:
+    cond = mapping.get("if")
+    return isinstance(cond, str) and bool(ALWAYS_EXPR.search(cond))
+
+
+def _step_runs_cleanup(step: object) -> bool:
+    return (
+        isinstance(step, dict)
+        and isinstance(step.get("run"), str)
+        and bool(CLEANUP_CMD_RE.search(step["run"]))
+    )
+
+
+def _job_has_cleanup(
+    job: dict[object, object], *, require_step_always: bool = True
+) -> bool:
     steps = job.get("steps")
     if not isinstance(steps, list):
         return False
     for step in steps:
-        if (
-            isinstance(step, dict)
-            and isinstance(step.get("run"), str)
-            and CLEANUP_CMD_RE.search(step["run"])
-        ):
+        if not _step_runs_cleanup(step):
+            continue
+        assert isinstance(step, dict)
+        if require_step_always:
+            if _has_always(step):
+                return True
+        elif "if" not in step or _has_always(step):
+            return True
+    return False
+
+
+def _job_has_any_cleanup(job: dict[object, object]) -> bool:
+    steps = job.get("steps")
+    return isinstance(steps, list) and any(_step_runs_cleanup(step) for step in steps)
+
+
+def _downstream_cleanup(
+    jobs: dict[object, object], job_name: object, *, require_always: bool
+) -> bool:
+    for other in jobs.values():
+        if not isinstance(other, dict):
+            continue
+        needs = other.get("needs")
+        depends = needs == job_name or (isinstance(needs, list) and job_name in needs)
+        if not depends:
+            continue
+        if require_always:
+            if _has_always(other) and _job_has_cleanup(
+                other, require_step_always=False
+            ):
+                return True
+        elif _job_has_any_cleanup(other):
             return True
     return False
 
@@ -279,8 +396,7 @@ def _job_is_hosted_e2e(job_name: str, job: dict[object, object]) -> bool:
     )
 
 
-def e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
-    """Fail when a hosted E2E workflow job lacks `e2e.leftovers` config or an `e2e-cleanup` step."""
+def _workflow_cleanup_hits(texts: dict[str, str]) -> tuple[list[str], bool]:
     import yaml
 
     found: list[str] = []
@@ -303,28 +419,252 @@ def e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
             if not isinstance(job, dict) or not _job_is_hosted_e2e(str(job_name), job):
                 continue
             has_hosted = True
-            has_step = _job_has_cleanup(job) or any(
-                isinstance(other, dict)
-                and _job_has_cleanup(other)
-                and (
-                    other.get("needs") == job_name
-                    or (
-                        isinstance(other.get("needs"), list)
-                        and job_name in other["needs"]
-                    )
+            if _job_has_cleanup(job, require_step_always=True) or _downstream_cleanup(
+                jobs, job_name, require_always=True
+            ):
+                continue
+            if _job_has_any_cleanup(job) or _downstream_cleanup(
+                jobs, job_name, require_always=False
+            ):
+                found.append(
+                    f"{name} job {job_name}: hosted E2E cleanup step must run with `if: always()`"
                 )
-                for other in jobs.values()
-            )
-            if not has_step:
+            else:
                 found.append(
                     f"{name} job {job_name}: hosted E2E job lacks an e2e-cleanup step; "
                     "add `python3 .hooks/hard-eng.py e2e-cleanup` (with `if: always()`)"
                 )
+    return found, has_hosted
+
+
+def _has_hosted_config(texts: dict[str, str]) -> bool:
+    for name, text in texts.items():
+        if name.startswith(UNOWNED) or not _is_e2e_config(PurePosixPath(name)):
+            continue
+        code = _strip_comments(name, text)
+        if (
+            HOSTED_TARGET_WORD.search(name)
+            or HOSTED_URL_RE.search(code)
+            or HOSTED_CONFIG_ENV.search(code)
+        ):
+            return True
+    return False
+
+
+def _is_e2e_spec(name: str, text: str) -> bool:
+    if name.startswith(UNOWNED):
+        return False
+    path = PurePosixPath(name)
+    suffix = path.suffix.lower()
+    if suffix not in JS_SUFFIXES | {".py"} or path.name.lower() == "conftest.py":
+        return False
+    if E2E_SPEC_EXT.search(path.name):
+        return True
+    if not SPEC_NAME.search(path.name):
+        return False
+    if any(part.lower() in E2E_FOLDERS for part in path.parts[:-1]):
+        return True
+    return "@playwright/test" in text or "cypress" in path.name.lower()
+
+
+def _closing_delim(flat: str, start: int, opener: str, closer: str) -> int | None:
+    depth = 0
+    for index in range(start, len(flat)):
+        if flat[index] == opener:
+            depth += 1
+        elif flat[index] == closer:
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _skip_catch(flat: str, pos: int) -> int | None:
+    catch = CATCH_OPEN.match(flat, pos)
+    if catch is None:
+        return pos
+    pos = catch.end()
+    while pos < len(flat) and flat[pos].isspace():
+        pos += 1
+    if flat[pos : pos + 1] == "(":
+        paren_end = _closing_delim(flat, pos, "(", ")")
+        if paren_end is None:
+            return None
+        pos = paren_end + 1
+        while pos < len(flat) and flat[pos].isspace():
+            pos += 1
+    if flat[pos : pos + 1] != "{":
+        return pos
+    catch_end = _closing_delim(flat, pos, "{", "}")
+    return None if catch_end is None else catch_end + 1
+
+
+def _js_try_finally_spans(
+    flat: str,
+) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    pairs: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    for match in TRY_OPEN.finditer(flat):
+        try_brace = match.end() - 1
+        try_end = _closing_delim(flat, try_brace, "{", "}")
+        if try_end is None:
+            continue
+        pos = _skip_catch(flat, try_end + 1)
+        if pos is None:
+            continue
+        if fin := FINALLY_OPEN.match(flat, pos):
+            fin_brace = fin.end() - 1
+            fin_end = _closing_delim(flat, fin_brace, "{", "}")
+            if fin_end is not None:
+                pairs.append(((try_brace, try_end + 1), (fin_brace, fin_end + 1)))
+    return pairs
+
+
+def _js_always_scopes(
+    name: str, text: str
+) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], tuple[int, int]]]]:
+    from source_scan import scan
+
+    suffix = PurePosixPath(name).suffix.lower()
+    masked = list(text)
+    for _, start, close, _ in scan(text, suffix):
+        masked[start:close] = " " * (close - start)
+    flat = "".join(masked)
+    pairs = _js_try_finally_spans(flat)
+    always = [fin for _, fin in pairs]
+    describes: list[tuple[int, int]] = []
+    for match in DESCRIBE_CALL.finditer(flat):
+        end = _closing_delim(flat, match.end() - 1, "(", ")")
+        if end is not None:
+            describes.append((match.start(), end + 1))
+    for match in AFTER_HOOK.finditer(flat):
+        end = _closing_delim(flat, match.end() - 1, "(", ")")
+        if end is None:
+            continue
+        hook = (match.start(), end + 1)
+        always.append(hook)
+        enclosing = [d for d in describes if d[0] < match.start() < d[1]]
+        scope = max(enclosing, key=lambda d: d[0]) if enclosing else (0, len(text))
+        pairs.append((scope, hook))
+    return always, pairs
+
+
+def _py_always_scopes(
+    text: str,
+) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], tuple[int, int]]]]:
+    from clock_scope import Offsets
+
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return [], []
+    offsets = Offsets(text)
+    always: list[tuple[int, int]] = []
+    pairs: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try) and node.body and node.finalbody:
+            try_span = (
+                offsets.span(node.body[0])[0],
+                offsets.span(node.body[-1])[1],
+            )
+            fin_span = (
+                offsets.span(node.finalbody[0])[0],
+                offsets.span(node.finalbody[-1])[1],
+            )
+            always.append(fin_span)
+            pairs.append((try_span, fin_span))
+        elif isinstance(node, ast.ClassDef):
+            cls_span = offsets.span(node)
+            for item in node.body:
+                if (
+                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and item.name in PY_TEARDOWN_NAMES
+                ):
+                    td = offsets.span(item)
+                    always.append(td)
+                    pairs.append((cls_span, td))
+    for item in tree.body:
+        if (
+            isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and item.name in PY_TEARDOWN_NAMES
+        ):
+            td = offsets.span(item)
+            always.append(td)
+            pairs.append(((0, len(text)), td))
+    return always, pairs
+
+
+def _restores_kind(block: str, kind: str) -> bool:
+    return bool(
+        GENERIC_ACCOUNT_RESTORE.search(block)
+        or ACCOUNT_RESTORES[kind].search(block)
+        or ACCOUNT_MUTATIONS[kind].search(block)
+    )
+
+
+def _uncovered_account_hits(
+    name: str,
+    code: str,
+    always: list[tuple[int, int]],
+    pairs: list[tuple[tuple[int, int], tuple[int, int]]],
+) -> list[str]:
+    hits: list[str] = []
+    for kind, pattern in ACCOUNT_MUTATIONS.items():
+        seen_lines: set[int] = set()
+        for match in pattern.finditer(code):
+            pos = match.start()
+            if any(start <= pos < end for start, end in always):
+                continue
+            line_start = code.rfind("\n", 0, pos) + 1
+            line_end = code.find("\n", pos)
+            line_text = code[line_start : len(code) if line_end < 0 else line_end]
+            if EXPECT_LINE.match(line_text):
+                continue
+            covered = any(
+                scope[0] <= pos < scope[1]
+                and _restores_kind(code[restore[0] : restore[1]], kind)
+                for scope, restore in pairs
+            )
+            if covered:
+                continue
+            line_no = _line_of(code, pos)
+            if line_no not in seen_lines:
+                seen_lines.add(line_no)
+                hits.append(
+                    f"{name}:{line_no} mutates {kind} in a hosted E2E spec without restoring it in finally, afterEach or afterAll"
+                )
+    return hits
+
+
+def _hosted_spec_hits(texts: dict[str, str], repo_hosted: bool) -> list[str]:
+    hits: list[str] = []
+    for name, text in sorted(texts.items()):
+        if not _is_e2e_spec(name, text):
+            continue
+        code = _strip_comments(name, text)
+        if not (
+            repo_hosted or HOSTED_TARGET_WORD.search(name) or HOSTED_URL_RE.search(code)
+        ):
+            continue
+        if not any(pattern.search(code) for pattern in ACCOUNT_MUTATIONS.values()):
+            continue
+        if name.endswith(".py"):
+            always, pairs = _py_always_scopes(text)
+        else:
+            always, pairs = _js_always_scopes(name, text)
+        hits += _uncovered_account_hits(name, code, always, pairs)
+    return hits
+
+
+def e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
+    """Fail when a hosted E2E workflow lacks `if: always()` cleanup or `e2e.leftovers`, or a hosted spec mutates account state without an always-run restore."""
+    found, has_hosted = _workflow_cleanup_hits(texts)
     if has_hosted and _leftovers_command(root) is None:
         found.append(
             "hard-eng.gates.json: hosted E2E job found without `e2e.leftovers`; "
-            'add `"e2e": {"leftovers": [<command>]}` that prints 0 when no tagged rows remain'
+            'add `"e2e": {"leftovers": [<command>]}` that prints 0 when no tagged rows or changed accounts remain'
         )
+    repo_hosted = has_hosted or _has_hosted_config(texts)
+    found += _hosted_spec_hits(texts, repo_hosted)
     return found
 
 
@@ -513,7 +853,9 @@ def _package_e2e_hits(name: str, text: str) -> list[str]:
     lines = text.splitlines()
     hits: list[str] = []
     for key, cmd in scripts.items():
-        if not (isinstance(key, str) and isinstance(cmd, str) and E2E_SCRIPT_KEY.search(key)):
+        if not (
+            isinstance(key, str) and isinstance(cmd, str) and E2E_SCRIPT_KEY.search(key)
+        ):
             continue
         quoted = f'"{key}"'
         line_no = next((n for n, line in enumerate(lines, 1) if quoted in line), 1)
@@ -525,7 +867,9 @@ def _package_e2e_hits(name: str, text: str) -> list[str]:
             hits.append(
                 f"{name}:{line_no} script `{key}` hard-codes server port {port}; read the port from an env var or a free-port helper"
             )
-        elif (url := LOCAL_PORT_URL.search(cmd)) and not _has_env_guard(cmd, url.start()):
+        elif (url := LOCAL_PORT_URL.search(cmd)) and not _has_env_guard(
+            cmd, url.start()
+        ):
             hits.append(
                 f"{name}:{line_no} script `{key}` hard-codes localhost port {url[1]}; read the port from an env var or a free-port helper"
             )
