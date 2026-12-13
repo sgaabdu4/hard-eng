@@ -168,6 +168,15 @@ def nightly_config_for(root: Path) -> "NightlyConfig | None":
     return register_nightly(root, data["nightly_e2e"])
 
 
+def check_nightly_plan(
+    root: Path, applicable: Sequence[Path], base: str, stage: str
+) -> None:
+    if nightly_config_for(root) is not None:
+        from nightly_e2e import check_nightly_repair
+
+        check_nightly_repair(root, applicable, base, stage)
+
+
 def installed_paths(root: Path) -> list[str]:
     """Folders Hard Eng installed at the repository root, as its install record lists them; an older record lists no skills."""
     marker = root / SOURCE_FILE

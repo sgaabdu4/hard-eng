@@ -151,6 +151,28 @@ def _job_contract_issues(wf: str, job: dict[object, object]) -> list[str]:
     return issues
 
 
+def _jobs_contract_issues(wf: str, jobs: object) -> list[str]:
+    if not isinstance(jobs, dict) or not jobs:
+        return [f"{wf}: workflow has no jobs"]
+    nightly_job = jobs.get("nightly-e2e")
+    target = (
+        nightly_job
+        if isinstance(nightly_job, dict)
+        else next((j for j in jobs.values() if isinstance(j, dict)), None)
+    )
+    if target is None:
+        return [f"{wf}: workflow has no valid job mapping"]
+    issues = _job_contract_issues(wf, target)
+    for name, job in jobs.items():
+        if job is not target and (
+            not isinstance(job, dict) or not _job_permissions_ok(job.get("permissions"))
+        ):
+            issues.append(
+                f"{wf}: job `{name}` must restrict permissions to contents: read and issues: write"
+            )
+    return issues
+
+
 def validate_nightly_workflow(
     root: Path, config: NightlyConfig, text: str | None = None
 ) -> list[str]:
@@ -176,28 +198,7 @@ def validate_nightly_workflow(
         issues.append(f"{wf}: pin actions/checkout to a 40-char SHA")
     if parsed.get("permissions") != {}:
         issues.append(f"{wf}: declare top-level `permissions: {{}}`")
-    jobs = parsed.get("jobs")
-    if not isinstance(jobs, dict) or not jobs:
-        issues.append(f"{wf}: workflow has no jobs")
-    else:
-        nightly_job = jobs.get("nightly-e2e")
-        target = (
-            nightly_job
-            if isinstance(nightly_job, dict)
-            else next((j for j in jobs.values() if isinstance(j, dict)), None)
-        )
-        if target is None:
-            issues.append(f"{wf}: workflow has no valid job mapping")
-        else:
-            issues.extend(_job_contract_issues(wf, target))
-            for name, job in jobs.items():
-                if job is not target and (
-                    not isinstance(job, dict)
-                    or not _job_permissions_ok(job.get("permissions"))
-                ):
-                    issues.append(
-                        f"{wf}: job `{name}` must restrict permissions to contents: read and issues: write"
-                    )
+    issues.extend(_jobs_contract_issues(wf, parsed.get("jobs")))
     return issues
 
 
