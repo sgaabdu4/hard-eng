@@ -90,10 +90,11 @@ const clipped = (n) => {
     const us = getComputedStyle(up);
     if (!active && (pos === "fixed" ? fixedCB(us) : absCB(us))) active = true;
     if ((active || pos !== "fixed") && cutOut(us)) return true;
-    if (active) {
+    if (active && us.display !== "inline") {
       const ub = up.getBoundingClientRect();
-      if (us.overflowX !== "visible" && (ub.width <= 1 || nb.right <= ub.left + 0.5 || nb.left >= ub.right - 0.5)) return true;
-      if (us.overflowY !== "visible" && (ub.height <= 1 || nb.bottom <= ub.top + 0.5 || nb.top >= ub.bottom - 0.5)) return true;
+      const cl = ub.left + up.clientLeft, ct = ub.top + up.clientTop, cw = up.clientWidth, ch = up.clientHeight;
+      if (us.overflowX !== "visible" && (cw <= 1 || nb.right <= cl + 0.5 || nb.left >= cl + cw - 0.5)) return true;
+      if (us.overflowY !== "visible" && (ch <= 1 || nb.bottom <= ct + 0.5 || nb.top >= ct + ch - 0.5)) return true;
     }
     if (up.matches(":modal,:popover-open")) break;
   }
