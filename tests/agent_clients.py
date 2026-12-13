@@ -9,7 +9,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from agent_actions import Action, claude_actions, codex_actions
+from agent_actions import (
+    Action,
+    claude_actions,
+    claude_subagent_actions,
+    codex_actions,
+    codex_subagent_actions,
+)
 from challenge import without_host_markers
 from process_group import run_in_group
 from turn_text import REVIEWER
@@ -25,6 +31,7 @@ class Agent(NamedTuple):
     settings: dict[str, object]
     problems: list[str]
     actions: list[Action]
+    subagent_actions: tuple[Action, ...] = ()
 
 
 class Ready(NamedTuple):
@@ -118,6 +125,41 @@ def codex_settings(home: Path, thread: object, evidence: Path) -> dict[str, obje
     return {"unavailable": "Codex session record has no turn context"}
 
 
+def _is_child_rollout(found: list[dict[str, object]], parent_thread: object) -> bool:
+    for event in found:
+        payload = event.get("payload")
+        if event.get("type") != "session_meta" or not isinstance(payload, dict):
+            continue
+        source = payload.get("source")
+        if not isinstance(source, dict) or "subagent" not in source:
+            return False
+        sub = source.get("subagent")
+        spawn = sub.get("thread_spawn") if isinstance(sub, dict) else None
+        if isinstance(spawn, dict) and isinstance(parent_thread, str):
+            return spawn.get("parent_thread_id") == parent_thread
+        return payload.get("id") != parent_thread
+    return False
+
+
+def codex_subagent_sessions(
+    home: Path, thread: object, evidence: Path
+) -> tuple[Action, ...]:
+    """Subagent actions from Codex child rollout transcripts under `home/sessions`, copied as evidence."""
+    sessions_dir = home / "sessions"
+    if not sessions_dir.is_dir():
+        return ()
+    actions: list[Action] = []
+    index = 0
+    for path in sorted(sessions_dir.rglob("rollout-*.jsonl")):
+        found = events(path)
+        if not _is_child_rollout(found, thread):
+            continue
+        index += 1
+        shutil.copyfile(path, evidence / f"subagent-{index}.jsonl")
+        actions.extend(codex_subagent_actions(found))
+    return tuple(actions)
+
+
 def codex_run(
     root: Path, evidence: Path, options: argparse.Namespace, prompt: str, access: Access
 ) -> Agent:
@@ -164,6 +206,7 @@ def codex_run(
             if e.get("type") in {"turn.failed", "error"}
         ],
         codex_actions(found),
+        codex_subagent_sessions(home, thread, evidence),
     )
 
 
@@ -251,7 +294,14 @@ def claude_run(
     settings["models_used"] = used
     completed = result.get("is_error") is False
     problems = [] if completed else [message or "claude --print returned no result"]
-    return Agent(completed, message, settings, problems, claude_actions(found))
+    return Agent(
+        completed,
+        message,
+        settings,
+        problems,
+        claude_actions(found),
+        tuple(claude_subagent_actions(found)),
+    )
 
 
 def output(command: list[str]) -> subprocess.CompletedProcess[str]:

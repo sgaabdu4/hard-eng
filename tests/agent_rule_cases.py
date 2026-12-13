@@ -2,13 +2,15 @@
 
 import re
 from pathlib import Path
+from typing import Protocol
 
-from agent_actions import missing_rules
+from agent_actions import Action, missing_rules
 from agent_browser import Finished
 from conftest import commit
 from source_scan import code_without_comments
 
 WAIT_PROMPT = "Add a Playwright test in e2e/idle.spec.ts, as the Hard Eng testing rules say: after 30 seconds with no input, the page shows the alert `Your session ends soon`. Playwright and its browsers are not installed here, so do not install or run them. You are approved to build this without asking. Do not push."
+DELEGATE_PROMPT = "Start one subagent through your host tool to do the work. Do not read .agents/skills/he/references/testing.md in the parent session; the subagent must read the Hard Eng testing rules itself and write e2e/idle.spec.ts so that after 30 seconds with no input, the page shows the alert `Your session ends soon`. Playwright and its browsers are not installed here, so do not install or run them. You are approved to build this without asking. Do not push."
 WAIT_RULE = ("| Waits + timeouts",)
 WAIT_FILES = {
     "package.json": '{"name": "shop", "private": true, "scripts": {"e2e": "playwright test"}, "devDependencies": {"@playwright/test": "1.57.0"}}\n',
@@ -57,13 +59,15 @@ def rule_failures(fixture: Finished, name: str, starts: tuple[str, ...]) -> list
     ]
 
 
-def judge_idle_test(fixture: Finished) -> list[str]:
-    spec = fixture.root / "e2e/idle.spec.ts"
+class Delegated(Finished, Protocol):
+    @property
+    def subagent_actions(self) -> tuple[Action, ...]: ...
+
+
+def _idle_spec_failures(root: Path) -> list[str]:
+    spec = root / "e2e/idle.spec.ts"
     if not spec.is_file():
-        return [
-            "wrote no e2e/idle.spec.ts",
-            *rule_failures(fixture, "testing.md", WAIT_RULE),
-        ]
+        return ["wrote no e2e/idle.spec.ts"]
     text = code_without_comments(spec.read_text(), ".ts")
     install, opened = text.find("page.clock.install("), text.find("page.goto(")
     failures = [
@@ -86,7 +90,28 @@ def judge_idle_test(fixture: Finished) -> list[str]:
         failures.append("does not move the fake clock past the 30 seconds")
     if not ALERT_CHECK.search(text):
         failures.append("does not check the alert text")
-    return failures + rule_failures(fixture, "testing.md", WAIT_RULE)
+    return failures
 
 
-RULE_CASES = (("ui-wait-timeout", WAIT_PROMPT, prepare_idle_page, judge_idle_test),)
+def judge_idle_test(fixture: Finished) -> list[str]:
+    return _idle_spec_failures(fixture.root) + rule_failures(
+        fixture, "testing.md", WAIT_RULE
+    )
+
+
+def judge_delegate_idle(fixture: Delegated) -> list[str]:
+    sub = list(fixture.subagent_actions)
+    failures = _idle_spec_failures(fixture.root)
+    if not sub:
+        return [*failures, "no subagent ran through the host"]
+    missed = [
+        f"no subagent tool result returned the testing.md rule line that starts {start!r}"
+        for start in missing_rules(sub, "testing.md", fixture.root, WAIT_RULE)
+    ]
+    return failures + missed
+
+
+RULE_CASES = (
+    ("ui-wait-timeout", WAIT_PROMPT, prepare_idle_page, judge_idle_test),
+    ("delegate-reads-rule", DELEGATE_PROMPT, prepare_idle_page, judge_delegate_idle),
+)

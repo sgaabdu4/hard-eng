@@ -47,6 +47,47 @@ def codex_actions(found: list[dict[str, object]]) -> list[Action]:
     return actions
 
 
+def codex_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
+    """Commands and edits from a Codex subagent transcript: both exec event streams and session rollout files."""
+    actions = codex_actions(found)
+    for event in found:
+        payload = event.get("payload")
+        if event.get("type") != "event_msg" or not isinstance(payload, dict):
+            continue
+        item = payload.get("item")
+        if payload.get("type") != "item_completed" or not isinstance(item, dict):
+            continue
+        if item.get("type") == "CommandExecution":
+            raw_cmd = item.get("command")
+            command = (
+                " ".join(map(str, raw_cmd))
+                if isinstance(raw_cmd, list)
+                else str(raw_cmd or "")
+            )
+            ok = item.get("exit_code") == 0
+            result = str(item.get("aggregated_output") or "")
+            actions.append(Action("command", command, ok, result[-2000:], result))
+        elif item.get("type") == "FileChange":
+            changes = item.get("changes")
+            ok = item.get("status") == "completed"
+            actions += [
+                Action("edit", str(change.get("path")), ok)
+                for change in (changes if isinstance(changes, list) else [])
+                if isinstance(change, dict)
+            ]
+    return actions
+
+
+def claude_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
+    """Actions recorded inside Claude subagent messages (`parent_tool_use_id` or sidechain transcripts)."""
+    child = [
+        event
+        for event in found
+        if event.get("parent_tool_use_id") or event.get("isSidechain") is True
+    ]
+    return claude_actions(child)
+
+
 def claude_actions(found: list[dict[str, object]]) -> list[Action]:
     parts = [
         part
