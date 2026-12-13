@@ -834,29 +834,27 @@ def refuse_untracked_overlap(
         raise error
 
 
-def branch_current(root: Path, tip: str) -> bool:
+def branch_current(
+    root: Path, tip: str, commits: list[tuple[str, str, list[str]]] | None = None
+) -> bool:
     """The update branch sits on the base tip with only update commits, and holds the newest verified release."""
     from update import latest_verified
-    from update_pr import branch_commits, generated
+    from update_pr import branch_commits, generated, git_lines
 
-    current = revision_at(root, tip)
-    waiting = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
     branch = f"refs/heads/{UPDATE_BRANCH}"
-    based = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", tip, branch],
-        cwd=root,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    with source_reader(root) as read:
+        current, waiting = read(tip), read(branch)
     return bool(
         current
         and HEX_REVISION.fullmatch(current)
-        and based.returncode == 0
+        and git_lines(root, "merge-base", "--is-ancestor", tip, branch) is not None
         and waiting == (latest_verified(current) or current)
         and (waiting != current or update_branch_tip(root) != tip)
         and all(
             generated(subject, files)
-            for _, subject, files in branch_commits(root, tip, branch)
+            for _, subject, files in (
+                branch_commits(root, tip, branch) if commits is None else commits
+            )
         )
     )
 

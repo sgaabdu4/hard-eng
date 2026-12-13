@@ -108,12 +108,11 @@ def judged_runs(entries: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue
 
 def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     rollup = pull.get("statusCheckRollup")
-    entries = (
+    return judged_runs(
         [item for item in rollup if isinstance(item, dict)]
         if isinstance(rollup, list)
         else []
     )
-    return judged_runs(entries)
 
 
 def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
@@ -130,10 +129,8 @@ def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
         required = set(policy["checks"]) if policy else set()
         failed = set()
         for entry in rollup_entries(pull):
-            name, outcome = (
-                entry.get("name") or entry.get("context"),
-                entry.get("conclusion") or entry.get("state"),
-            )
+            name = entry.get("name") or entry.get("context")
+            outcome = entry.get("conclusion") or entry.get("state")
             if outcome in SKIPPED and name in required:
                 return None
             if outcome in FAILED:
@@ -883,28 +880,32 @@ def publish(root: Path, merge: bool = True) -> int:
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
-    current = revision_at(root, tip)
-    revision = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
+    branch = f"refs/heads/{UPDATE_BRANCH}"
+    current, revision = revision_at(root, tip), revision_at(root, branch)
+    listed = (
+        branch_commits(root, tip, branch, "--cherry-mark")
+        if revision is not None
+        and revision != current
+        and not unfinished_update(root, tip)
+        else None
+    )
     if (
         revision is None
         or (revision == current and merged_update(root, tip))
-        or (
-            revision != current
-            and not unfinished_update(root, tip)
-            and not branch_current(root, tip)
-        )
+        or (listed is not None and not branch_current(root, tip, listed))
     ):
+        listed = None
         outcome = locked_update(root)
         print(outcome)
         if outcome.startswith("Hard Eng update failed"):
             return 1
-        revision = revision_at(root, f"refs/heads/{UPDATE_BRANCH}")
+        revision = revision_at(root, branch)
         if revision is not None and not (
             unfinished_update(root, tip) or branch_current(root, tip)
         ):
             revision = None
-    branch = f"refs/heads/{UPDATE_BRANCH}"
-    listed = branch_commits(root, tip, branch, "--cherry-mark")
+    if listed is None:
+        listed = branch_commits(root, tip, branch, "--cherry-mark")
     subjects = [subject for line, subject, _ in listed if not line.startswith("=")]
     # A merged repair is neither built on the current base nor still open.
     repair = (
