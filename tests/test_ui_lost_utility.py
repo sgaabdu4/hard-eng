@@ -24,8 +24,10 @@ def lost(
         f"{line}\n",
         extra={"src/app/overrides.css": overrides},
     )
+    from whole_project import listed_names, text_files
+
     found = ui_whole.ui_findings_whole(
-        root, {"src/Card.tsx": f"{line}\n"}, ["src/**"], []
+        root, text_files(root, listed_names(root)), ["src/**"], []
     )
     return [item for item in found if "unlayered" in item]
 
@@ -36,6 +38,12 @@ def test_a_utility_that_an_unlayered_rule_overrides_is_refused(
     [finding] = lost(tmp_path, ".card {\n  padding: 24px;\n}\n")
     assert finding.startswith(LOST)
     assert "@layer components" in finding
+
+
+def test_a_rule_that_overrides_one_side_names_that_side(tmp_path: Path) -> None:
+    [finding] = lost(tmp_path, ".card {\n  padding-top: 0;\n}\n")
+    assert "sets padding-top too" in finding
+    assert "so `p-2` does not set padding-top." in finding
 
 
 @pytest.mark.parametrize(
@@ -64,8 +72,30 @@ def test_a_utility_that_still_wins_is_kept(tmp_path: Path, overrides: str) -> No
             '@import "tailwindcss";\n@import "./overrides.css" layer(components);\n',
         ),
         (".card {\n  margin: 24px;\n}\n", '<div className="card my-card" />', GLOBALS),
+        (".sidebar {\n  .card {\n    padding: 0;\n  }\n}\n", LINE, GLOBALS),
+        ("@media print {\n  .card {\n    padding: 0;\n  }\n}\n", LINE, GLOBALS),
+        (".card {\n  padding: 24px;\n}\n", '<div data-class="card p-2" />', GLOBALS),
+        (
+            ".card {\n  padding: 24px;\n}\n",
+            LINE,
+            '@import "tailwindcss" important;\n@import "./overrides.css";\n',
+        ),
+        (
+            ".card {\n  padding-left: 24px;\n}\n",
+            '<div className="card ps-4" />',
+            GLOBALS,
+        ),
     ],
-    ids=["another-side", "a-layered-import", "a-class-name-with-no-scale-step"],
+    ids=[
+        "another-side",
+        "a-layered-import",
+        "a-class-name-with-no-scale-step",
+        "a-nested-rule",
+        "a-print-only-rule",
+        "a-data-attribute",
+        "an-important-utility-build",
+        "a-start-side-and-a-left-side",
+    ],
 )
 def test_a_utility_that_shares_no_side_layer_or_scale_is_kept(
     tmp_path: Path, overrides: str, line: str, globals_css: str

@@ -52,6 +52,10 @@ FIELDS = {
         "<textarea aria-label=Note style='font-size:14px'></textarea>",
         PHONE_ONLY,
     ),
+    "a-15.99-px-text-field": (
+        "<input aria-label=Name style='font-size:15.99px'>",
+        PHONE_ONLY,
+    ),
     "a-16-px-text-field": ("<input aria-label=Name style='font-size:16px'>", NONE),
     "a-small-checkbox": (
         "<label><input type=checkbox style='font-size:12px'> Agree</label>",
@@ -128,6 +132,18 @@ FOLDS = {
         ),
         NONE,
     ),
+    "a-sort-label-beside-a-linked-dropdown": (
+        (
+            f"{HEAD_CSS}<div class=head style='position:relative'><span>Sort by</span>"
+            "<button class=sort aria-expanded=false aria-controls=pop>Newest</button>"
+            "<ul id=pop hidden style='position:absolute;top:40px;right:0'><li>Oldest</li></ul></div>"
+            f"<ul class=items>{ROWS}</ul>"
+            "<script>const s = document.querySelector('.sort'); s.addEventListener('click', () => { "
+            "const open = s.getAttribute('aria-expanded') === 'true'; s.setAttribute('aria-expanded', String(!open)); "
+            "document.getElementById('pop').hidden = open; });</script>"
+        ),
+        NONE,
+    ),
     "a-title-under-a-stretched-header-button": (
         (
             f"{HEAD_CSS}<style>.stretch::after{{content:'';position:absolute;inset:0}}</style>"
@@ -172,34 +188,66 @@ def test_a_fold_header_finding_says_to_make_the_whole_header_the_button(
     assert (finding["at"], finding["why"]) == ("Needs checking", FOLD_MESSAGE)
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["a-header-that-opens-only-from-its-chevron", "a-header-whose-title-also-toggles"],
+ACCORDION = (
+    HEAD_CSS
+    + "".join(
+        f"<section><div class=head><h2>{title}</h2><button aria-expanded={start} aria-label=Toggle>v</button></div>"
+        f"<div class=body{'' if start == 'true' else ' hidden'}><p>Three items need a second look.</p></div></section>"
+        for title, start in (("Open", "true"), ("Closed", "false"))
+    )
+    + "<script>const all = [...document.querySelectorAll('button[aria-expanded]')]; "
+    "for (const b of all) b.addEventListener('click', () => { const opening = b.getAttribute('aria-expanded') !== 'true'; "
+    "for (const o of all) { const on = o === b && opening; o.setAttribute('aria-expanded', String(on)); "
+    "o.closest('section').querySelector('.body').hidden = !on; } });</script>"
 )
-def test_the_probe_leaves_each_toggle_at_its_start_value(
-    tmp_path: Path, site: str, browser: ModuleType, name: str
-) -> None:
+DIALOG = (
+    FOLDS["a-header-that-opens-only-from-its-chevron"][0]
+    + "<dialog id=ask style='width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0'>"
+    + "<button style='width:100%;height:100%' onclick=\"document.title = 'clicked'\">Delete</button></dialog>"
+    + "<script>document.getElementById('ask').showModal();</script>"
+)
+STATES = "[...document.querySelectorAll('button[aria-expanded]')].map((b) => b.getAttribute('aria-expanded')).join()"
+
+
+def after_probe(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, expression: str
+) -> object:
     import ui_fold
     from ui_capture import shared_session
 
-    page(tmp_path, FOLDS[name][0])
+    page(tmp_path, body)
     with shared_session(browser) as session:
         tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
         browser.require(
             browser.run_tool(tool, folder, session, "open", f"{site}/gap.html")
         )
         ui_fold.fold_findings(tool, folder, session)
-        state = browser.require(
-            browser.run_tool(
-                tool,
-                folder,
-                session,
-                "eval",
-                "document.querySelector('button[aria-expanded]').getAttribute('aria-expanded')",
-            )
+        value = browser.require(
+            browser.run_tool(tool, folder, session, "eval", expression)
         )
         browser.run_tool(tool, folder, session, "close")
-    assert json.loads(state) == "true"
+    return json.loads(value)
+
+
+@pytest.mark.parametrize(
+    ("body", "start"),
+    [
+        (FOLDS["a-header-that-opens-only-from-its-chevron"][0], "true"),
+        (FOLDS["a-header-whose-title-also-toggles"][0], "true"),
+        (ACCORDION, "true,false"),
+    ],
+    ids=["chevron-only", "title-also-toggles", "single-open-accordion"],
+)
+def test_the_probe_leaves_each_toggle_at_its_start_value(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, start: str
+) -> None:
+    assert after_probe(tmp_path, site, browser, body, STATES) == start
+
+
+def test_the_probe_taps_nothing_that_covers_the_title(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert after_probe(tmp_path, site, browser, DIALOG, "document.title") == "Gap"
 
 
 @pytest.mark.parametrize(
@@ -268,6 +316,14 @@ SCROLLS = {
     ),
     "a-scroll-area-below-the-fold-of-a-scrolling-page": (
         f"<section style='height:700px'>Summary</section><ul style='height:600px;overflow-y:auto'>{ROWS}</ul>",
+        "cut-scroll-area",
+        NONE,
+    ),
+    "a-scroll-area-below-the-fold-when-the-root-scrolls": (
+        (
+            "<style>html{overflow-y:scroll}body{overflow:hidden}</style>"
+            f"<section style='height:700px'>Summary</section><ul style='height:600px;overflow-y:auto'>{ROWS}</ul>"
+        ),
         "cut-scroll-area",
         NONE,
     ),
@@ -404,7 +460,4 @@ def test_an_empty_panel_that_passes_measure_is_the_pattern_look_passes(
         f"one line of at most {LIMITS['secondary_words']} words that says the next step"
         in prompt
     )
-    assert (
-        "A blank panel, or an empty state with no next step or no action, fails States"
-        in prompt
-    )
+    assert "fails States" not in prompt

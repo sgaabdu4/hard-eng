@@ -87,19 +87,37 @@ def test_the_refusal_names_the_plan_that_it_judges_and_says_why(
     assert alone.endswith(f"in features/b/PLAN.md, {ONE_PLAN}")
 
 
-def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
-    from ui_plan_owner import plan_owns_visible
+BUTTON = "src/components/Button.tsx"
+BACKEND = (
+    "## Outcome + scope\n\nThe export job runs nightly. "
+    "Non-goals: leave src/components/ unchanged.\n\n"
+    f"## ux_reference\n{NO_UX}\n"
+)
 
-    backend = (
-        "## Outcome + scope\n\nThe export job runs nightly. "
-        "Non-goals: leave src/components/ unchanged.\n\n"
-        f"## ux_reference\n{NO_UX}\n"
-    )
-    assert plan_owns_visible(backend, ["src/components/Button.tsx"]) == []
-    owner = f"{backend}\n## Repository context\n\nOwners: src/components/\n"
-    assert plan_owns_visible(owner, ["src/components/Button.tsx"]) == [
-        "src/components/Button.tsx"
-    ]
+
+def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
+    from ui_plan_owner import owner_lines
+
+    assert list(owner_lines(BACKEND, [BUTTON])) == []
+    owner = f"{BACKEND}\n## Repository context\n\nOwners: src/components/\n"
+    assert list(owner_lines(owner, [BUTTON])) == [BUTTON]
+
+
+@pytest.mark.parametrize(
+    ("scope", "owns"),
+    [
+        ("1. [ ] src/components/Button.tsx keeps its label", True),
+        ("  - [x] src/components/Button.tsx keeps its label", True),
+        ("```\nOwners: src/components/\n```", False),
+    ],
+    ids=["a-numbered-row", "an-indented-row", "a-fenced-example"],
+)
+def test_acceptance_rows_own_files_and_fenced_examples_do_not(
+    scope: str, owns: bool
+) -> None:
+    from ui_plan_owner import owner_lines
+
+    assert bool(owner_lines(f"{BACKEND}\n{scope}\n", [BUTTON])) is owns
 
 
 def test_the_refusal_names_the_plan_line_that_owns_the_files() -> None:
@@ -109,6 +127,9 @@ def test_the_refusal_names_the_plan_line_that_owns_the_files() -> None:
         "features/a/PLAN.md": f"## ux_reference\n{REAL_UX}\n",
         "features/b/PLAN.md": f"{NA_PLAN}\nOwners: src/components/\n",
     }
-    problem = str(plans_reference_problem(plans, ["src/components/Button.tsx"]))
+    problem = str(plans_reference_problem(plans, [BUTTON]))
     assert "features/b/PLAN.md" in problem
-    assert "because its line `Owners: src/components/` names them" in problem
+    assert "because it names them on `Owners: src/components/`" in problem
+    plans["features/b/PLAN.md"] += "Surface: src/pages/\n"
+    both = str(plans_reference_problem(plans, [BUTTON, "src/pages/Home.tsx"]))
+    assert "on `Owners: src/components/` and `Surface: src/pages/`" in both
