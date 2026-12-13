@@ -352,7 +352,7 @@ def agy_plugin_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return hits
 
 
-def plugin_bundle_names(texts: dict[str, str]) -> set[str]:
+def plugin_bundle_names(root: Path, texts: dict[str, str]) -> set[str]:
     prefix = f"{PLUGINS_ROOT}/"
     names: set[str] = set()
     for path in texts:
@@ -360,7 +360,11 @@ def plugin_bundle_names(texts: dict[str, str]) -> set[str]:
             continue
         folder, sep, tail = path[len(prefix) :].partition("/")
         if sep and folder and tail in MANIFEST_NAMES:
-            names.add(folder.lower())
+            rel_cfg = f"{PLUGINS_ROOT}/{folder}/mcp_config.json"
+            if not is_git_ignored(root, rel_cfg) and not is_symlink_destination(
+                root, rel_cfg
+            ):
+                names.add(folder.lower())
     return names
 
 
