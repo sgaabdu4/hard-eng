@@ -131,14 +131,15 @@ def drop_namespace(tool: str, folder: Path, env: dict[str, str]) -> list[str] | 
     """Remove the checkout's agent-browser namespace folder once none of its sessions is open, and give the sessions still open; None when the tool cannot say. The tool names the folder; one that is not the namespace's own stays."""
 
     def ask(step: str) -> dict[str, object]:
-        done = subprocess.run(
+        from process_group import run_in_group
+
+        done = run_in_group(
             [tool, "session", step, "--json"],
             cwd=folder,
             env=env,
-            capture_output=True,
-            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             errors="replace",
-            check=False,
             timeout=60,
         )
         payload = json.loads(done.stdout)
