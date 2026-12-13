@@ -65,15 +65,21 @@ def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
     )
 
 
+def published_clone(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, Path]:
+    opened = apply_first_update(feature, monkeypatch)
+    assert publish(opened, monkeypatch) == 0
+    remote = opened.parent / "origin.git"
+    return opened, remote, other_checkout(opened, remote)
+
+
 def test_a_stale_fetch_never_skips_the_update_push(
     feature: tuple[Path, Path, Path],
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    opened = apply_first_update(feature, monkeypatch)
-    assert publish(opened, monkeypatch) == 0
-    remote = opened.parent / "origin.git"
-    other = other_checkout(opened, remote)
+    opened, remote, other = published_clone(feature, monkeypatch)
     git(other, "switch", "-q", BRANCH)
     (other / "fix.txt").write_text("fix\n")
     fix = commit(other, "A fix pushed by someone else")
@@ -128,10 +134,7 @@ def test_publish_skips_listing_stale_update_commits_when_the_base_moved(
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    opened = apply_first_update(feature, monkeypatch)
-    assert publish(opened, monkeypatch) == 0
-    remote = opened.parent / "origin.git"
-    other = other_checkout(opened, remote)
+    opened, _, other = published_clone(feature, monkeypatch)
     (other / "task.txt").write_text("merged task\n")
     commit(other, "Merged task PR")
     git(other, "push", "-q", "--no-verify", "origin", "main")
