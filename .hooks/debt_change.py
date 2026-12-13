@@ -185,8 +185,6 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
         or not _unedited(root, "HEAD", parents[0], parents[1])
     ):
         return None
-    if git_file(root, "HEAD", DEBT_FILE) != git_file(root, parents[1], DEBT_FILE):
-        return None
     return parents[1]
 
 
@@ -409,13 +407,20 @@ def _independent_lines(
     ours: dict[str, Counter[str]],
     theirs: dict[str, Counter[str]],
     start: dict[str, Counter[str]],
+    kept_start: tuple[bool, bool],
 ) -> dict[str, Counter[str]]:
     """Keep shared lines still on both sides plus lines added independently on either side since `start`, without doubling shared additions."""
+    left_keeps, right_keeps = kept_start
     lines = {}
     for key in ours.keys() | theirs.keys():
         old = start.get(key, Counter())
+        shared_old = old if left_keeps and right_keeps else Counter()
+        left_old = old if left_keeps else Counter()
+        right_old = old if right_keeps else Counter()
         left, right = ours.get(key, Counter()), theirs.get(key, Counter())
-        kept = ((left & right & old) + ((left - old) | (right - old))) & (left | right)
+        kept = (
+            (left & right & shared_old) + ((left - left_old) | (right - right_old))
+        ) & (left | right)
         if kept:
             lines[key] = kept
     return lines
@@ -424,15 +429,15 @@ def _independent_lines(
 def join_combined(
     before: Record, received: Record, start: Record | None
 ) -> Record | None:
-    """Combine `before` (shipping base) and `received` (default branch) at their common ancestor `start`, keeping shared schedules at the larger PR count and preserving updates recorded independently on either side."""
-    shared = 0 if start is None else len(start.schedules)
-    if shared > min(len(before.schedules), len(received.schedules)) or [
-        t for t, _ in before.schedules[:shared]
-    ] != [t for t, _ in received.schedules[:shared]]:
-        return None
+    """Combine `before` (shipping base) and `received` (default branch) at their common ancestor `start`, keeping shared schedules at the larger PR count and preserving fresh or independent updates on either side."""
+    start_totals: list[int] = [] if start is None else [t for t, _ in start.schedules]
+    n = len(start_totals)
+    left_keeps = bool(n) and [t for t, _ in before.schedules[:n]] == start_totals
+    right_keeps = bool(n) and [t for t, _ in received.schedules[:n]] == start_totals
+    shared = n if left_keeps and right_keeps else 0
     ours_extra = before.schedules[shared:]
     theirs_extra = received.schedules[shared:]
-    if not (ours_extra and theirs_extra):
+    if left_keeps and right_keeps and not (ours_extra and theirs_extra):
         return combined(before, received, start)
     schedules = (
         [
@@ -446,10 +451,16 @@ def join_combined(
     )
     return Record(
         _independent_lines(
-            before.gates, received.gates, {} if start is None else start.gates
+            before.gates,
+            received.gates,
+            {} if start is None else start.gates,
+            (left_keeps, right_keeps),
         ),
         _independent_lines(
-            before.rules, received.rules, {} if start is None else start.rules
+            before.rules,
+            received.rules,
+            {} if start is None else start.rules,
+            (left_keeps, right_keeps),
         ),
         schedules,
     )
