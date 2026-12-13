@@ -397,3 +397,105 @@ def test_implicit_param_regex_brace_dart_template_and_rust_attr_stack(
     )
     commit(repository, "refactor rust body after pin")
     plan_order.order_problem(repository, base)
+
+
+def test_round5_branch_cache_substring_title_module_cases_and_rust_prior_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import branch_cache
+
+    write(repository, FIX, "TOTAL = 0\n")
+    write(
+        repository,
+        TEST,
+        'import pytest\nCASES = [(1, 1)]\n\n@pytest.mark.parametrize("a,b", CASES)\n'
+        "def test_total(a: int, b: int) -> None:\n    assert a == b\n",
+    )
+    write(
+        repository,
+        "tests/sub.test.ts",
+        'describe("member", () => { test("x ${v}", () => {}); });\n'
+        'describe("guest", () => { test("adds tax with a coupon", () => {}); test("shows total", () => {}); });\n',
+    )
+    write(repository, "src/sub.ts", "export const x = 0;\n")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn val() -> i32 { 1 }\n#[cfg(test)]\nmod tests { #[test] fn old() { assert_eq!(super::val(), 1); } }\n",
+    )
+    base = commit(repository, "round5 base")
+
+    # 1. Full branch_cache pass satisfies push, while push-only does not satisfy full
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    full_key = branch_cache.state_key(repository, base, [])
+    assert full_key is not None
+    branch_cache.remember(full_key)
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/a")
+    push_key = branch_cache.state_key(repository, base, [])
+    assert branch_cache.passed(push_key) is True
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+
+    # 2. Module-level CASES variable in parametrize
+    row = f"- [ ] Regression: cases var; `{FIX}` → `{TEST}::test_total[0-0]`"
+    write(repository, PLAN, fix_plan(row))
+    commit(repository, "plan cases var")
+    write(
+        repository,
+        TEST,
+        'import pytest\nCASES = [(1, 1), (0, 0)]\n\n@pytest.mark.parametrize("a,b", CASES)\n'
+        "def test_total(a: int, b: int) -> None:\n    assert a == b\n",
+    )
+    commit(repository, "add (0, 0) to CASES")
+    write(repository, FIX, "TOTAL = 1\n")
+    fix_sha = commit(repository, "fix cases")
+    cands = regression_red.regression_candidates(repository, base)
+    assert [(c.path, c.node, c.fix_sha) for c in cands] == [
+        (TEST, "test_total[0-0]", fix_sha)
+    ]
+
+    # 3. Substring title ("adds tax" vs "adds tax with a coupon") & wrong group with template
+    git(repository, "switch", "-q", "-c", "sub-title-pin", base)
+    sub_pin = (
+        "- [ ] Pin: exact; `src/sub.ts` → `tests/sub.test.ts::adds tax`\n"
+        "- [ ] Pin: grouped; `src/sub.ts` → `tests/sub.test.ts::member > shows total`"
+    )
+    write(repository, PLAN, pin_plan(sub_pin))
+    commit(repository, "plan substring pin")
+    write(repository, "src/sub.ts", "export const x = 1;\n")
+    commit(repository, "refactor before both pins")
+    write(
+        repository,
+        "tests/sub.test.ts",
+        'describe("member", () => { test("x ${v}", () => {}); test("shows total", () => {}); });\n'
+        'describe("guest", () => { test("adds tax with a coupon", () => {}); test("adds tax", () => {}); test("shows total", () => {}); });\n',
+    )
+    commit(repository, "add late exact and grouped pins")
+    with pytest.raises(ValueError) as exc_info:
+        plan_order.order_problem(repository, base)
+    assert "tests/sub.test.ts::adds tax" in str(exc_info.value)
+    assert "tests/sub.test.ts::member > shows total" in str(exc_info.value)
+
+    # 4. Rust earlier #[cfg(test)] edit before inline Pin commit does not count as refactor
+    git(repository, "switch", "-q", "-c", "rust-prior-test", base)
+    rs_pin = "- [ ] Pin: new; `src/lib.rs` → `src/lib.rs::test_new`"
+    write(repository, PLAN, pin_plan(rs_pin))
+    commit(repository, "plan rust prior test")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn val() -> i32 { 1 }\n#[cfg(test)]\nmod tests { #[test] fn old() { assert_eq!(super::val(), 1 + 0); } }\n",
+    )
+    commit(repository, "update existing rust test")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn val() -> i32 { 1 }\n#[cfg(test)]\nmod tests {\n  #[test] fn old() { assert_eq!(super::val(), 1 + 0); }\n  #[test] fn test_new() { assert_eq!(super::val(), 1); }\n}\n",
+    )
+    commit(repository, "add named rust pin")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn val() -> i32 { 2 - 1 }\n#[cfg(test)]\nmod tests {\n  #[test] fn old() { assert_eq!(super::val(), 1 + 0); }\n  #[test] fn test_new() { assert_eq!(super::val(), 1); }\n}\n",
+    )
+    commit(repository, "refactor rust prod")
+    plan_order.order_problem(repository, base)

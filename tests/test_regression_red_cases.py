@@ -580,13 +580,25 @@ def test_round4_python_shell_env_addopts_uv_flags_and_custom_venv(
     assert cmd_cd[-1] == "tests/test_a.py::test_x"
 
 
-def test_round4_swift_dart_submodules_and_xcode_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import re
+def _pbxproj_sample() -> str:
+    return (
+        "/* Begin PBXBuildFile section */\n"
+        "\t\tBF01 /* TaxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FR01; };\n"
+        "/* End PBXBuildFile section */\n"
+        "/* Begin PBXFileReference section */\n"
+        "\t\tFR01 /* TaxTests.swift */ = {isa = PBXFileReference; path = Tests/TaxTests.swift; };\n"
+        "/* End PBXFileReference section */\n"
+        "/* Begin PBXNativeTarget section */\n"
+        '\t\tNT01 /* CartTests */ = {isa = PBXNativeTarget; buildPhases = (BP01,); name = CartTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+        "/* End PBXNativeTarget section */\n"
+        "/* Begin PBXSourcesBuildPhase section */\n"
+        "\t\tBP01 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (\n\t\t\tBF01,\n\t\t); };\n"
+        "/* End PBXSourcesBuildPhase section */\n"
+    )
 
-    import regression_commands
-    import ship_actions
+
+def test_round4_swift_dart_commands_and_loading_title(tmp_path: Path) -> None:
+    import re
 
     assert regression_red._is_test_input("Tests/CartTests/Fixture.swift") is True
 
@@ -596,20 +608,7 @@ def test_round4_swift_dart_submodules_and_xcode_cleanup(
         "class TaxTests {\n    func testTax() {}\n}\n"
     )
     (work / "App.xcodeproj").mkdir(parents=True)
-    (work / "App.xcodeproj/project.pbxproj").write_text(
-        "/* Begin PBXBuildFile section */\n"
-        "\t\tBF01 /* TaxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FR01 /* TaxTests.swift */; };\n"
-        "/* End PBXBuildFile section */\n"
-        "/* Begin PBXFileReference section */\n"
-        "\t\tFR01 /* TaxTests.swift */ = {isa = PBXFileReference; path = Tests/TaxTests.swift; };\n"
-        "/* End PBXFileReference section */\n"
-        "/* Begin PBXNativeTarget section */\n"
-        '\t\tNT01 /* CartTests */ = {isa = PBXNativeTarget; buildPhases = (BP01 /* Sources */,); name = CartTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
-        "/* End PBXNativeTarget section */\n"
-        "/* Begin PBXSourcesBuildPhase section */\n"
-        "\t\tBP01 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (BF01 /* TaxTests.swift in Sources */,); };\n"
-        "/* End PBXSourcesBuildPhase section */\n"
-    )
+    (work / "App.xcodeproj/project.pbxproj").write_text(_pbxproj_sample())
     swift_group = cast(Group, {"path": ".", "language": "swift", "checks": []})
     bash_xcode = cast(
         Gate,
@@ -688,7 +687,12 @@ def test_round4_swift_dart_submodules_and_xcode_cleanup(
     )
     assert regression_red._run_one_target(root, work, unbuildable, 30.0) is not None
 
-    # Submodule pre-fix checkout + drop_derived_data cleanup
+
+def test_round4_submodule_checkout_and_xcode_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ship_actions
+
     sub_origin = tmp_path / "sub-origin"
     sub_origin.mkdir()
     git(sub_origin, "init", "-b", "main")
@@ -712,7 +716,7 @@ def test_round4_swift_dart_submodules_and_xcode_cleanup(
         "vendor_lib",
     )
     write(main_repo, "tests/test_sub.py", "def test_ok() -> None:\n    assert True\n")
-    sub_base = commit(main_repo, "add submodule")
+    commit(main_repo, "add submodule")
     write(
         main_repo,
         "tests/test_sub.py",
@@ -726,7 +730,6 @@ def test_round4_swift_dart_submodules_and_xcode_cleanup(
     git(main_repo / "vendor_lib", "pull", "-q", "origin", "main")
     git(main_repo, "add", "vendor_lib")
     commit(main_repo, "bump submodule fix")
-    del sub_base
     dropped: list[Path] = []
     monkeypatch.setattr(ship_actions, "drop_derived_data", dropped.append)
     py_sub_group = cast(Group, {"path": ".", "language": "python", "checks": []})
@@ -742,3 +745,258 @@ def test_round4_swift_dart_submodules_and_xcode_cleanup(
     )
     assert regression_red._run_group(main_repo, pre_sha, [sub_item], 60.0) == []
     assert len(dropped) == 1
+
+
+def test_round5_inline_setup_method_and_qualified_scope() -> None:
+    import test_boundaries
+
+    pre_src = (
+        "def calc(x: int) -> int:\n    return x\n\n"
+        "class TestTotals:\n"
+        "    def test_tax(self) -> None:\n"
+        "        assert calc(1) == 2\n\n"
+        "class TestRegional:\n"
+        "    def test_tax(self) -> None:\n"
+        "        assert True\n"
+    )
+    head_src = (
+        "def calc(x: int) -> int:\n    return x + 1\n\n"
+        "class TestTotals:\n"
+        "    def setup_method(self) -> None:\n"
+        "        self.amount = 1\n"
+        "    def test_tax(self) -> None:\n"
+        "        assert calc(self.amount) == 2\n\n"
+        "@broken_dec\n"
+        "class TestRegional:\n"
+        "    def test_tax(self) -> None:\n"
+        "        assert False\n"
+    )
+    spliced = test_boundaries.splice_python_tests(
+        pre_src, head_src, {"TestTotals::test_tax"}
+    )
+    assert spliced is not None
+    assert "def setup_method" in spliced
+    assert "@broken_dec" not in spliced
+    assert "assert False" not in spliced
+
+
+def test_round5_python_config_shell_env_uv_rel_and_gate_routing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, work = tmp_path / "root", tmp_path / "work"
+    for folder in (root, work):
+        (folder / "sub/config").mkdir(parents=True)
+        (folder / "sub/tests").mkdir(parents=True)
+    (work / "sub/config/pytest.ini").write_text(
+        "[pytest]\naddopts = -p pytester --cov=app\n"
+    )
+    (root / "sub/config/pytest.ini").write_text(
+        "[pytest]\naddopts = -p pytester --cov=app\n"
+    )
+    rel_venv = root / ".venv-check"
+    (rel_venv / "lib/python3.12/site-packages").mkdir(parents=True)
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", ".venv-check")
+    monkeypatch.setenv("PYTHONPATH", str(root / "live_pkg"))
+
+    py_group = cast(Group, {"path": ".", "language": "python", "checks": []})
+    cfg_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                "cd sub && uv run pytest -c config/pytest.ini tests/",
+            ],
+        },
+    )
+    assert "sub/config/pytest.ini" in regression_commands.setup_overlay_paths(
+        root, py_group, cfg_gate
+    )
+    built = regression_commands.build_run(
+        root, work, py_group, cfg_gate, "sub/tests/test_a.py", "test_x", "test_x"
+    )
+    assert built is not None
+    cmd, env, _ = built
+    assert "-p pytester" in cmd[cmd.index("-o") + 1]
+    assert env["UV_PROJECT_ENVIRONMENT"] == str(rel_venv.resolve())
+    assert str((root / "live_pkg").resolve()) not in env["PYTHONPATH"]
+
+    exp_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                'export APP_CONFIG="$PWD/cfg.toml"; pytest -qq tests/',
+            ],
+        },
+    )
+    exp_built = regression_commands.build_run(
+        root, work, py_group, exp_gate, "tests/test_a.py", "test_x", "test_x"
+    )
+    assert exp_built is not None
+    assert exp_built[0][:2] == ["sh", "-c"]
+    assert "$PWD/cfg.toml" in exp_built[0][2]
+    assert "-qq" not in exp_built[0][2]
+
+    unit_gate = cast(
+        Gate, {"name": "unit", "role": "tests", "command": ["pytest", "tests/unit"]}
+    )
+    int_gate = cast(
+        Gate,
+        {
+            "name": "integration",
+            "role": "tests",
+            "command": ["pytest", "tests/integration"],
+        },
+    )
+    multi_group = cast(
+        Group, {"path": ".", "language": "python", "checks": [unit_gate, int_gate]}
+    )
+    picked = regression_red._owner_for(
+        "tests/integration/test_api.py",
+        regression_red._all_test_groups([multi_group]),
+    )
+    assert picked is not None and picked[1]["name"] == "integration"
+
+
+def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+
+    root, work = tmp_path / "root", tmp_path / "work"
+    for folder in (root, work):
+        (folder / "web/tests").mkdir(parents=True)
+        (folder / "app/test").mkdir(parents=True)
+        (folder / "ios/RunnerTests").mkdir(parents=True)
+    (root / "web/package.json").write_text(
+        '{"scripts": {"test": "APP_ENV=ci bun test"}}\n'
+    )
+    (root / "web/bunfig.toml").write_text('[test]\npreload = ["./tests/preload.ts"]\n')
+    js_group = cast(Group, {"path": "web", "language": "javascript", "checks": []})
+    js_gate = cast(
+        Gate, {"name": "tests", "role": "tests", "command": ["bun", "run", "test"]}
+    )
+    assert regression_commands.supported_runner(root / "web", js_group, js_gate) is True
+    js_built = regression_commands.build_run(
+        root, work, js_group, js_gate, "web/tests/a.test.ts", "tax", "tax"
+    )
+    assert js_built is not None and js_built[1]["APP_ENV"] == "ci"
+    overlays = regression_commands.setup_overlay_paths(root, js_group, js_gate)
+    assert {"web/bunfig.toml", "web/tests/preload.ts"} <= overlays
+
+    (work / "app/test/view_test.dart").write_text(
+        "void main() {\n  group('cart', () {\n    test('shows ${s}', () {});\n  });\n}\n"
+    )
+    dart_group = cast(Group, {"path": "app", "language": "dart", "checks": []})
+    dart_gate = cast(
+        Gate, {"name": "tests", "role": "tests", "command": ["dart", "test"]}
+    )
+    dart_built = regression_commands.build_run(
+        root,
+        work,
+        dart_group,
+        dart_gate,
+        "app/test/view_test.dart",
+        "shows loading",
+        "shows loading",
+    )
+    assert dart_built is not None and dart_built[0][-1] == r"^cart\ shows\ loading$"
+
+    (work / "ios/RunnerTests/Top.swift").write_text(
+        "struct Helper {}\n@Test func testTax() {}\n"
+    )
+    swift_group = cast(Group, {"path": "ios", "language": "swift", "checks": []})
+    spm_gate = cast(
+        Gate, {"name": "tests", "role": "tests", "command": ["swift", "test"]}
+    )
+    top_built = regression_commands.build_run(
+        root,
+        work,
+        swift_group,
+        spm_gate,
+        "ios/RunnerTests/Top.swift",
+        "testTax",
+        "testTax",
+    )
+    assert top_built is not None
+    flt = top_built[0][top_built[0].index("--filter") + 1]
+    assert re.search(flt, "MyTests.testTax()") and not re.search(
+        flt, "MyTests.testTaxExtra()"
+    )
+
+    (root / "ios/Pods").mkdir()
+    (root / "ios/Podfile.lock").write_text("PODS:\n  - A (2.0)\n")
+    (work / "ios/Podfile.lock").write_text("PODS:\n  - A (1.0)\n")
+    pod_calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: object) -> None:
+        pod_calls.append(cmd)
+
+    monkeypatch.setattr(regression_commands, "run_in_group", fake_run)
+    regression_commands.prepare_deps(root, work, swift_group, spm_gate, 60.0)
+    assert not (work / "ios/Pods").is_symlink()
+    assert pod_calls and "pod" in " ".join(pod_calls[0])
+
+
+def test_round5_junit_verdict_pbxproj_sync_untracked_and_isolation(
+    repository: Path, tmp_path: Path
+) -> None:
+    write(repository, "app.py", "def v() -> int:\n    return 1\n")
+    write(repository, "tests/test_a.py", "def test_ok() -> None:\n    assert True\n")
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": [_python_group(".")], "shared": []}),
+    )
+    base = commit(repository, "round5 red base")
+    row = "- [ ] Regression: weak; `app.py` → `tests/test_a.py::test_weak`"
+    write(repository, PLAN, _fix_plan(row))
+    commit(repository, "plan weak")
+    write(repository, "tests/test_a.py", "def test_weak() -> None:\n    assert True\n")
+    pre_sha = commit(repository, "add weak test")
+    write(repository, "app.py", "def v() -> int:\n    return 2\n")
+    commit(repository, "fix app")
+    write(repository, "tests/conftest.py", "raise RuntimeError('local untracked')\n")
+
+    qq_gate = cast(
+        Gate, {"name": "tests", "role": "tests", "command": ["pytest", "-qq"]}
+    )
+    qq_group = cast(Group, {"path": ".", "language": "python", "checks": [qq_gate]})
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": [qq_group], "shared": []}),
+    )
+    probs = regression_red.regression_red_problems(
+        repository, base, [qq_group], ran={"./tests": False}
+    )
+    assert probs == [
+        f"`tests/test_a.py::test_weak` passes on the code before the fix at `{pre_sha[:12]}`; it does not reproduce the bug."
+    ]
+
+    r2, w2 = tmp_path / "r2", tmp_path / "w2"
+    (r2 / "App.xcodeproj").mkdir(parents=True)
+    (w2 / "App.xcodeproj").mkdir(parents=True)
+    base_pbx = _pbxproj_sample()
+    head_pbx = (
+        base_pbx.replace(
+            "/* End PBXBuildFile section */",
+            "\t\tBF02 /* Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FR02; };\n/* End PBXBuildFile section */",
+        )
+        .replace(
+            "/* End PBXFileReference section */",
+            "\t\tFR02 /* Fixture.swift */ = {isa = PBXFileReference; path = Tests/Fixture.swift; };\n/* End PBXFileReference section */",
+        )
+        .replace("\t\t\tBF01,\n", "\t\t\tBF01,\n\t\t\tBF02,\n")
+    )
+    (w2 / "App.xcodeproj/project.pbxproj").write_text(base_pbx)
+    (r2 / "App.xcodeproj/project.pbxproj").write_text(head_pbx)
+    regression_commands.sync_xcode_test_sources(r2, w2, {"Tests/Fixture.swift"}, set())
+    synced = (w2 / "App.xcodeproj/project.pbxproj").read_text()
+    assert "FR02" in synced and "BF02" in synced
