@@ -243,8 +243,8 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
     assert sorted((str(item["at"]), str(item["why"])) for item in items) == [
         ("Adopted bar", "width"),
         ("Growing bar", "width"),
-        ("PROGRESS", "width"),
         ("Status toast", "margin-top"),
+        ("progress", "width"),
     ]
 
 
