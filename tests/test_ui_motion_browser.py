@@ -342,6 +342,10 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         OVERLAYS,
         OVERLAY_CSS,
         name="calm",
-        steps=[("set", "media", "reduced-motion"), ("wait", "300"), ("click", "#barBtn")],
+        steps=[
+            ("set", "media", "reduced-motion"),
+            ("wait", "300"),
+            ("click", "#barBtn"),
+        ],
     )
     assert found(reduced, "enter-motion") == []
