@@ -154,9 +154,7 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
             "Pass `--rst-masked` and call `dropped_api`.\n"
         ),
         "docs/cli.rst": "CLI\n===\nPass ``--rst-masked``.\n",
-        "src/index.ts": (
-            'export {\n  current as legacyClient,\n  keptExport,\n} from "./client";\n'
-        ),
+        "src/index.ts": 'export { current as legacyClient, keptExport } from "./client";\n',
         "pkg/__init__.py": "from .client import Client as LegacyClient\nfrom .client import Keep\n",
         "config.py": "default_timeout = 30\nkeep_timeout = 60\nFLAGS = ['--rst-masked']\n",
         "settings.toml": (
@@ -173,7 +171,7 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
     }
     root = project(tmp_path, files)
     base = git(root, "rev-parse", "HEAD")
-    (root / "src/index.ts").write_text('export {\n  keptExport,\n} from "./client";\n')
+    (root / "src/index.ts").write_text('export { keptExport } from "./client";\n')
     (root / "pkg/__init__.py").write_text("from .client import Keep\n")
     (root / "config.py").write_text("keep_timeout = 60\nFLAGS = []\n")
     (root / "settings.toml").write_text(
@@ -198,6 +196,56 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
     ):
         assert expected in message, message
     assert "kept_timeout" not in message, message
+
+
+def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) -> None:
+    """HE-LIVING-DOCS: private multiline import aliases pass, removed TOML tables keep qualified identity, dotted keys use boundaries, and inline TOML tables preserve keys."""
+    files = {
+        "README.md": (
+            "# Tool\n"
+            "Standalone example uses `privateAlias`, `test_db.legacy_timeout` and `server.legacy_timeout`.\n"
+            "Old table `server.pool` and old key `db.legacy_timeout`.\n"
+        ),
+        "src/app.ts": (
+            'import {\n  helper as privateAlias,\n  keptImport,\n} from "./internal";\n'
+            "export const ok = keptImport;\n"
+        ),
+        "settings.toml": (
+            "[server.pool]\nsize = 4\n\n"
+            "[worker.pool]\nsize = 4\n\n"
+            "db.legacy_timeout = 30\n"
+            "test_db.legacy_timeout = 60\n"
+            "server.legacy_timeout = 30\n"
+        ),
+    }
+    root = project(tmp_path, files)
+    base = git(root, "rev-parse", "HEAD")
+    (root / "src/app.ts").write_text(
+        'import {\n  keptImport,\n} from "./internal";\nexport const ok = keptImport;\n'
+    )
+    (root / "settings.toml").write_text(
+        "[worker.pool]\nsize = 4\n\n"
+        "test_db.legacy_timeout = 60\n"
+        "server = { legacy_timeout = 30 }\n"
+    )
+    message = branch_refusal(root, base)
+    assert (
+        "`server.pool` was removed by this branch but a core doc still names it at README.md:3"
+        in message
+    ), message
+    assert (
+        "`db.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3"
+        in message
+    ), message
+    assert "`privateAlias`" not in message, message
+    assert "`server.legacy_timeout`" not in message, message
+    assert "README.md:2" not in message, message
+
+    (root / "README.md").write_text(
+        "# Tool\n"
+        "Standalone example uses `privateAlias`, `test_db.legacy_timeout` and `server.legacy_timeout`.\n"
+    )
+    validate_rules(root, base, True, True)
 
 
 def test_a_name_still_present_elsewhere_in_the_project_passes(tmp_path: Path) -> None:
