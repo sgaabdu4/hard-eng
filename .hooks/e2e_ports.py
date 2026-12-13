@@ -53,7 +53,8 @@ ENV_DESTRUCTURE = re.compile(
     re.IGNORECASE,
 )
 FREE_PORT_CALL_END = re.compile(
-    r"\b(?:get|find|allocate|pick|next|choose)?_?(?:free_?)?port(?:s|Promise|Sync|Numbers)?\s*\(\s*$",
+    r"\b(?:get|find|allocate|pick|next|choose)?_?(?:free_?)?port(?:s|Promise|Sync|Numbers)?\s*\(\s*$"
+    r"|\bmetadata\s*:\s*$",
     re.IGNORECASE,
 )
 FREE_PORT_HELPER = re.compile(
@@ -63,6 +64,9 @@ FREE_PORT_HELPER = re.compile(
 )
 CONST_NUM_PORT = re.compile(
     r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
+)
+CONST_COND_PORT = re.compile(
+    r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=[^\n;]*\?\s*['"]?([1-9]\d{1,4})['"]?\s*:\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
 )
 CONST_PORT_USE = re.compile(
     r"(?:PORT=|--port(?:=|\s+))\$\{\s*([A-Za-z_$]\w*)\s*\}|\.listen\s*\(\s*([A-Za-z_$]\w*)\s*[,)]"
@@ -116,6 +120,7 @@ MULTILINE_NAME_LOOKUP = re.compile(
     r"\b([A-Za-z_$]\w*)\s*=\s*['\"]?\$\([^)]{0,160}\b(?:pgrep|pidof)\b",
     re.IGNORECASE,
 )
+LOCAL_DECL_END = re.compile(r"\blocal\s+(?:-[A-Za-z]+\s+)*$")
 PLAIN_VAR_ASSIGN = re.compile(
     r"""^\s*(?:export\s+)?([A-Za-z_$]\w*)=(?!['"]?['"]?(?:\s|$|[;#]))\S"""
 )
@@ -128,7 +133,8 @@ DELEGATED_SCRIPT = re.compile(
     r"\b(?:(?:npm|pnpm|yarn|bun)\s+run|(?:pnpm|yarn|bun))\s+([A-Za-z0-9:_-]+)\b"
 )
 DELEGATED_WITH_ARGS = re.compile(
-    r"\b(?:(?:npm|pnpm|yarn|bun)\s+run|(?:pnpm|yarn|bun))\s+([A-Za-z0-9:_-]+)\s+--\s+([^;&|\n]+)"
+    r"\b(?:(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)\s+--\s+"
+    r"|(?:pnpm|yarn|bun)\s+(?:run\s+)?([A-Za-z0-9:_-]+)\s+(?:--\s+)?)([^;&|\n]+)"
 )
 CONTINUATION_END = frozenset({"|", "?", ":", "=", ",", "(", "+", "\\"})
 SCRIPT_RUNNERS = frozenset(
@@ -271,13 +277,15 @@ def _port_prop_literal(
     code: str, match: re.Match[str], consts: dict[str, tuple[int, str]]
 ) -> str | None:
     value = match[2].strip()
-    if ENV_PORT_VAR.search(value) or FREE_PORT_HELPER.search(value):
-        return None
     if _inside_free_port_call(code, match.start()):
+        return None
+    if cond := COND_PORT_LITERAL.search(value):
+        return cond[1]
+    if ENV_PORT_VAR.search(value) or FREE_PORT_HELPER.search(value):
         return None
     if value in consts:
         return consts[value][1]
-    literal = POS_PORT_LITERAL.match(value) or COND_PORT_LITERAL.search(value)
+    literal = POS_PORT_LITERAL.match(value)
     return None if literal is None else literal[1]
 
 
@@ -320,8 +328,9 @@ def _const_port_use_hits(
 
 def _js_port_prop_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
     consts: dict[str, tuple[int, str]] = {}
-    for match in CONST_NUM_PORT.finditer(code):
-        consts[match[1]] = (line_of(code, match.start()), match[2])
+    for pattern in (CONST_NUM_PORT, CONST_COND_PORT):
+        for match in pattern.finditer(code):
+            consts[match[1]] = (line_of(code, match.start()), match[2])
     hits: list[str] = []
     for match in PORT_PROP.finditer(code):
         if port := _port_prop_literal(code, match, consts):
@@ -361,9 +370,30 @@ def _fixed_command_port(line: str) -> str | None:
     return None
 
 
+def _joined_command_lines(code: str) -> list[tuple[int, str]]:
+    out: list[tuple[int, str]] = []
+    start_no = 0
+    buf = ""
+    for line_no, raw in enumerate(code.splitlines(), 1):
+        if not buf:
+            start_no = line_no
+        stripped = raw.rstrip(" \t")
+        if (
+            stripped.endswith("\\")
+            and (len(stripped) - len(stripped.rstrip("\\"))) % 2 == 1
+        ):
+            buf = f"{buf} {stripped[:-1]}" if buf else stripped[:-1]
+            continue
+        out.append((start_no, f"{buf} {raw}" if buf else raw))
+        buf = ""
+    if buf:
+        out.append((start_no, buf))
+    return out
+
+
 def _command_port_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
     hits: list[str] = []
-    for line_no, line in enumerate(code.splitlines(), 1):
+    for line_no, line in _joined_command_lines(code):
         if line_no not in seen_lines and (port := _fixed_command_port(line)):
             _add_line_hit(
                 hits,
@@ -447,6 +477,10 @@ def _multiline_taint_map(code: str) -> dict[int, list[tuple[str, str]]]:
     return grouped
 
 
+def _is_local_shell_decl(code: str, pos: int) -> bool:
+    return bool(LOCAL_DECL_END.search(code[max(0, pos - 24) : pos]))
+
+
 def _file_lookup_taints(code: str) -> dict[str, str]:
     found: dict[str, str] = {}
     for pattern, kind in (
@@ -456,7 +490,9 @@ def _file_lookup_taints(code: str) -> dict[str, str]:
         (MULTILINE_NAME_LOOKUP, "process name"),
     ):
         for match in pattern.finditer(code):
-            if match[1] not in RESERVED_TAINT_NAMES:
+            if match[1] not in RESERVED_TAINT_NAMES and not _is_local_shell_decl(
+                code, match.start()
+            ):
                 found[match[1]] = kind
     return found
 
@@ -465,6 +501,7 @@ def _update_tainted_vars(
     line_no: int,
     line: str,
     tainted: dict[str, str],
+    local_tainted: set[str],
     multiline_taints: dict[int, list[tuple[str, str]]],
 ) -> None:
     if extra := multiline_taints.get(line_no):
@@ -473,14 +510,19 @@ def _update_tainted_vars(
         1
     ] not in RESERVED_TAINT_NAMES:
         tainted[port_var[1]] = "port"
+        if _is_local_shell_decl(line, port_var.start()):
+            local_tainted.add(port_var[1])
         return
     if (name_var := NAME_LOOKUP_ASSIGN.search(line)) and name_var[
         1
     ] not in RESERVED_TAINT_NAMES:
         tainted[name_var[1]] = "process name"
+        if _is_local_shell_decl(line, name_var.start()):
+            local_tainted.add(name_var[1])
         return
     if plain := PLAIN_VAR_ASSIGN.match(line):
         tainted.pop(plain[1], None)
+        local_tainted.discard(plain[1])
 
 
 def _direct_kill_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
@@ -508,11 +550,15 @@ def _teardown_kill_hits(name: str, code: str) -> list[str]:
     seen_lines: set[int] = set()
     hits = _direct_kill_hits(name, code, seen_lines)
     tainted = _file_lookup_taints(code)
-    if not tainted:
+    has_any_lookup = bool(tainted) or bool(
+        PORT_LOOKUP_ASSIGN.search(code) or NAME_LOOKUP_ASSIGN.search(code)
+    )
+    if not has_any_lookup:
         return hits
+    local_tainted: set[str] = set()
     multiline_taints = _multiline_taint_map(code)
     for line_no, line in enumerate(code.splitlines(), 1):
-        _update_tainted_vars(line_no, line, tainted, multiline_taints)
+        _update_tainted_vars(line_no, line, tainted, local_tainted, multiline_taints)
         if line_no not in seen_lines and (kind := _tainted_kill_kind(line, tainted)):
             _add_line_hit(
                 hits,
@@ -520,6 +566,10 @@ def _teardown_kill_hits(name: str, code: str) -> list[str]:
                 line_no,
                 f"{name}:{line_no} kills servers by {kind}; stop only the PID or process group started by this run",
             )
+        if local_tainted and "}" in line:
+            for var in local_tainted:
+                tainted.pop(var, None)
+            local_tainted.clear()
     return hits
 
 
@@ -558,7 +608,7 @@ def _collect_script_keys(
     return collected
 
 
-def _manifest_scripts(text: str) -> dict[str, str]:
+def manifest_scripts(text: str) -> dict[str, str]:
     try:
         manifest = json.loads(text)
     except ValueError:
@@ -573,21 +623,25 @@ def _manifest_scripts(text: str) -> dict[str, str]:
     return str_scripts
 
 
-def _package_e2e_scripts(text: str) -> list[tuple[str, str]]:
-    str_scripts = _manifest_scripts(text)
+def _package_e2e_scripts(
+    text: str, extra_seeds: set[str] | None = None
+) -> list[tuple[str, str]]:
+    str_scripts = manifest_scripts(text)
     if not str_scripts:
         return []
+    seeds = set(extra_seeds or ())
     selected: set[str] = set()
     for key in str_scripts:
-        if E2E_SCRIPT_KEY.search(key):
+        if key in seeds or E2E_SCRIPT_KEY.search(key):
             selected |= _collect_script_keys(str_scripts, key)
     entries: list[tuple[str, str]] = []
     for key, cmd in str_scripts.items():
         if key in selected:
             entries.append((key, cmd))
-            for child, extra in DELEGATED_WITH_ARGS.findall(cmd):
+            for match in DELEGATED_WITH_ARGS.finditer(cmd):
+                child = match[1] or match[2]
                 if child in str_scripts:
-                    entries.append((key, f"{str_scripts[child]} {extra.strip()}"))
+                    entries.append((key, f"{str_scripts[child]} {match[3].strip()}"))
     return entries
 
 
@@ -639,11 +693,28 @@ def _segment_script_operand(tokens: list[str]) -> str | None:
     return None
 
 
-def _package_targets(base: str, text: str, texts: dict[str, str]) -> set[str]:
+def _config_script_seeds(texts: dict[str, str]) -> dict[str, set[str]]:
+    seeds: dict[str, set[str]] = {}
+    for name, text in texts.items():
+        if name.startswith(UNOWNED):
+            continue
+        path = PurePosixPath(name)
+        if not is_e2e_config(path):
+            continue
+        code = strip_comments(name, text)
+        found = DELEGATED_SCRIPT.findall(code)
+        if found:
+            seeds.setdefault(path.parent.as_posix(), set()).update(found)
+    return seeds
+
+
+def _package_targets(
+    base: str, text: str, texts: dict[str, str], extra_seeds: set[str]
+) -> set[str]:
     from workflow_shell import split_shell_segments
 
     found: set[str] = set()
-    for _, cmd in _package_e2e_scripts(text):
+    for _, cmd in _package_e2e_scripts(text, extra_seeds):
         for seg in split_shell_segments(cmd):
             operand = _segment_script_operand(seg.tokens)
             if (
@@ -666,27 +737,31 @@ def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> s
     return found
 
 
-def _file_targets(name: str, text: str, texts: dict[str, str]) -> set[str]:
+def _file_targets(
+    name: str, text: str, texts: dict[str, str], config_seeds: dict[str, set[str]]
+) -> set[str]:
     if name.startswith(UNOWNED):
         return set()
     path = PurePosixPath(name)
     base = path.parent.as_posix()
     if path.name == "package.json":
-        return _package_targets(base, text, texts)
+        return _package_targets(base, text, texts, config_seeds.get(base, set()))
     if is_e2e_config(path):
         return _config_targets(name, base, text, texts)
     return set()
 
 
-def _referenced_e2e_files(texts: dict[str, str]) -> set[str]:
+def _referenced_e2e_files(
+    texts: dict[str, str], config_seeds: dict[str, set[str]]
+) -> set[str]:
     found: set[str] = set()
     for name, text in texts.items():
-        found |= _file_targets(name, text, texts)
+        found |= _file_targets(name, text, texts, config_seeds)
     return found
 
 
-def _package_e2e_hits(name: str, text: str) -> list[str]:
-    entries = _package_e2e_scripts(text)
+def _package_e2e_hits(name: str, text: str, extra_seeds: set[str]) -> list[str]:
+    entries = _package_e2e_scripts(text, extra_seeds)
     if not entries:
         return []
     lines = text.splitlines()
@@ -697,13 +772,18 @@ def _package_e2e_hits(name: str, text: str) -> list[str]:
 
 
 def _file_port_and_teardown_hits(
-    name: str, text: str, referenced: set[str]
+    name: str,
+    text: str,
+    referenced: set[str],
+    config_seeds: dict[str, set[str]],
 ) -> list[str]:
     if name.startswith(UNOWNED):
         return []
     path = PurePosixPath(name)
     if path.name == "package.json":
-        return _package_e2e_hits(name, text)
+        return _package_e2e_hits(
+            name, text, config_seeds.get(path.parent.as_posix(), set())
+        )
     is_ref = name in referenced
     check_ports = is_ref or is_e2e_config(path) or _is_e2e_script(path)
     check_teardown = is_ref or _is_e2e_teardown_file(path)
@@ -720,8 +800,9 @@ def _file_port_and_teardown_hits(
 
 def e2e_port_hits(texts: dict[str, str]) -> list[str]:
     """Fail when an E2E config or script hard-codes a localhost port or kills servers by port or name."""
-    referenced = _referenced_e2e_files(texts)
+    config_seeds = _config_script_seeds(texts)
+    referenced = _referenced_e2e_files(texts, config_seeds)
     hits: list[str] = []
     for name, text in sorted(texts.items()):
-        hits.extend(_file_port_and_teardown_hits(name, text, referenced))
+        hits.extend(_file_port_and_teardown_hits(name, text, referenced, config_seeds))
     return hits
