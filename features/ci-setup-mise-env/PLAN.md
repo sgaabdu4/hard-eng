@@ -1,6 +1,6 @@
 # Isolate pytest from hosting CI mise cache-hit environment variables
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -13,7 +13,7 @@ Sources: Coordinator escaped base-branch bug reports from PR #1271 and PR #1262 
 Reviewer: N/A — small escaped base-branch bug fix
 Deliverables: None
 
-- Escaped bug on `develop` (`9f287dfd5`): strip hosting `MISE_CACHE_HIT`, `NATIVE_CACHE_HIT`, and `HARD_ENG_NATIVE_DATA_DIR` in `tests/conftest.py` and clear `MISE_CACHE_HIT`/`NATIVE_CACHE_HIT` in `tests/test_ci_setup.py::generated_tools` with a failing repro test first: In scope — Covered by `tests/test_ci_setup.py::test_generated_tools_ignores_hosting_mise_cache_hit_env`
+- Escaped bug on `develop` (`9f287dfd5`): strip hosting `MISE_CACHE_HIT`, `NATIVE_CACHE_HIT`, and `HARD_ENG_NATIVE_DATA_DIR` in `tests/conftest.py` and clear `MISE_CACHE_HIT`/`NATIVE_CACHE_HIT` in `tests/test_ci_setup.py::generated_tools` with a failing repro test first: In scope — `generated_tools` returns both `install` and `exec` tools even when `MISE_CACHE_HIT=true` and `NATIVE_CACHE_HIT=true` are set in `os.environ`, warm-cache runs with explicit `MISE_CACHE_HIT=true` still skip `install`, and `tests/conftest.py` strips `MISE_CACHE_HIT`, `NATIVE_CACHE_HIT`, and `HARD_ENG_NATIVE_DATA_DIR` at import
 
 ## Repository context
 
@@ -29,7 +29,7 @@ Authority: Autonomous — the coordinator authorized an immediate base-branch bu
 
 ## Acceptance + steps
 
-- [ ] Regression: `generated_tools` returns both `install` and `exec` tools even when `MISE_CACHE_HIT=true` and `NATIVE_CACHE_HIT=true` are set in `os.environ`, warm-cache runs with explicit `MISE_CACHE_HIT=true` still skip `install`, and `tests/conftest.py` strips `MISE_CACHE_HIT`, `NATIVE_CACHE_HIT`, and `HARD_ENG_NATIVE_DATA_DIR` at import → `tests/test_ci_setup.py::test_generated_tools_ignores_hosting_mise_cache_hit_env` (fails before the fix in `tests/conftest.py`)
+- [x] Regression: `generated_tools` returns both `install` and `exec` tools even when `MISE_CACHE_HIT=true` and `NATIVE_CACHE_HIT=true` are set in `os.environ`, warm-cache runs with explicit `MISE_CACHE_HIT=true` still skip `install`, and `tests/conftest.py` strips `MISE_CACHE_HIT`, `NATIVE_CACHE_HIT`, and `HARD_ENG_NATIVE_DATA_DIR` at import → `tests/test_ci_setup.py::test_generated_tools_ignores_hosting_mise_cache_hit_env` (fails before the fix in `tests/conftest.py`)
 
 ## Baseline + execution
 
@@ -48,12 +48,12 @@ N/A — test-harness environment isolation only; no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — run warm-cache pytest suites, `Complete` check, and `challenge --local`.
+Result: Passed
+Evidence: Repro commit `3fccda073` failed `tests/test_ci_setup.py::test_generated_tools_ignores_hosting_mise_cache_hit_env` with `ValueError: not enough values to unpack (expected 2, got 1)` at `tests/test_ci_setup.py:487`. After commit `28b685443`, warm-cache CI env pytest (`MISE_CACHE_HIT=true NATIVE_CACHE_HIT=true HARD_ENG_NATIVE_DATA_DIR=/tmp/fake`) passed 107/107 across `tests/test_ci_setup.py`, `tests/test_mise_cache.py`, `tests/test_tool_environment.py`, `tests/test_apple_jobs.py`, and `tests/test_runner_variable.py`. `ruff format`, `ruff check`, complexity, annotations, `pyrefly@1.5.3` (0 diagnostics), and line counts (`tests/conftest.py`: 1,000, `tests/test_ci_setup.py`: 999) all passed.
 E2E: N/A — test-harness environment isolation only; no user-facing journey.
-Real service: N/A — calls no outside service; tests run local stubbed bash commands only.
+Real service: N/A — test-harness environment isolation calls no outside service.
 AI calls: N/A — no AI or paid-media call is added.
-Retro: Pending — written before `Status: Complete`.
+Retro: Escaped base-branch bug from PR #1269 (new CI workflow env vars `MISE_CACHE_HIT`, `NATIVE_CACHE_HIT`, and `HARD_ENG_NATIVE_DATA_DIR` were not stripped by `tests/conftest.py` or `generated_tools`, and PR #1269's own CI ran cold so `MISE_CACHE_HIT` was empty) → `tests/test_ci_setup.py::test_generated_tools_ignores_hosting_mise_cache_hit_env` now proves isolation at the pytest gate; `ruff` caught `SIM905` and `ISC004` locally → fixed immediately before push.
 
 Delivery target: Merge
 Delivery: Pending — awaiting priority merge to `develop`.
