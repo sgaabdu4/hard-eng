@@ -10,10 +10,12 @@ from unittest import mock
 import debt
 import debt_change
 import debt_update
+import gate_runner
 import pytest
 import ship_record
+import tool_setup
 import whole_project
-from conftest import commit, default_policy, git
+from conftest import commit, copy_product_docs, default_policy, git
 from gate_config import Gate, Group
 from test_debt_hop import pins, rule_blocks, todos
 from test_debt_schedule import NEW, install, project, recorded, schedules, updated
@@ -47,30 +49,75 @@ OSV: Gate = {
     ],
     "report": {"type": "osv", "path": "coverage/osv.json"},
 }
-OSV_GROUPS: list[Group] = [{"path": ".", "checks": [OSV]}]
 OSV_REPORT = json.dumps(
     {
         "results": [
             {
+                "source": {"path": "uv.lock", "type": "lockfile"},
                 "packages": [
                     {
-                        "package": {"name": "pkg-a", "version": "1.0.0"},
+                        "package": {
+                            "name": "pkg-a",
+                            "version": "1.0.0",
+                            "ecosystem": "PyPI",
+                        },
                         "vulnerabilities": [{"id": "GHSA-0001"}],
                     },
                     {
-                        "package": {"name": "pkg-b", "version": "1.0.0"},
+                        "package": {
+                            "name": "pkg-b",
+                            "version": "1.0.0",
+                            "ecosystem": "PyPI",
+                        },
                         "vulnerabilities": [{"id": "GHSA-0002"}],
                     },
-                ]
+                ],
             }
         ]
     }
 )
-LOCK_OLD = 'version = 1\n\n[[package]]\nname = "pkg-a"\nversion = "1.0.0"\n\n[[package]]\nname = "pkg-b"\nversion = "1.0.0"\n'
-LOCK_NEW = 'version = 1\n\n[[package]]\nname = "pkg-a"\nversion = "2.0.0"\n\n[[package]]\nname = "pkg-b"\nversion = "2.0.0"\n'
+OSV_CLEAN = json.dumps(
+    {
+        "results": [
+            {
+                "source": {"path": "uv.lock", "type": "lockfile"},
+                "packages": [
+                    {
+                        "package": {
+                            "name": "pkg-a",
+                            "version": "2.0.0",
+                            "ecosystem": "PyPI",
+                        }
+                    },
+                    {
+                        "package": {
+                            "name": "pkg-b",
+                            "version": "2.0.0",
+                            "ecosystem": "PyPI",
+                        }
+                    },
+                ],
+            }
+        ]
+    }
+)
+LOCK_OLD = (
+    'version = 1\n\n[[package]]\nname = "pkg-a"\nversion = "1.0.0"\n'
+    'source = { registry = "https://pypi.org/simple" }\n\n'
+    '[[package]]\nname = "pkg-b"\nversion = "1.0.0"\n'
+    'source = { registry = "https://pypi.org/simple" }\n'
+)
+LOCK_NEW = (
+    'version = 1\n\n[[package]]\nname = "pkg-a"\nversion = "2.0.0"\n'
+    'source = { registry = "https://pypi.org/simple" }\n\n'
+    '[[package]]\nname = "pkg-b"\nversion = "2.0.0"\n'
+    'source = { registry = "https://pypi.org/simple" }\n'
+)
 
 
-def _install_fake_osv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_fake_osv(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     scanner = bin_dir / "osv-scanner"
@@ -80,32 +127,17 @@ def _install_fake_osv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "lock = next(a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--lockfile='))\n"
         "out = pathlib.Path(next(a.split('=', 1)[1] for a in sys.argv[1:] if a.startswith('--output-file=')))\n"
         "out.parent.mkdir(parents=True, exist_ok=True)\n"
-        f"report = {OSV_REPORT!r}\n"
+        f"bad_report = {OSV_REPORT!r}\n"
+        f"clean_report = {OSV_CLEAN!r}\n"
         "bad = '1.0.0' in pathlib.Path(lock).read_text()\n"
-        "out.write_text(report if bad else '{\"results\": []}')\n"
+        "out.write_text(bad_report if bad else clean_report)\n"
         "sys.exit(1 if bad else 0)\n"
     )
     scanner.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-
-
-def _run_osv(project: Path, groups: list[Group]) -> tuple[set[str], dict[str, str]]:
-    failed: set[str] = set()
-    outputs: dict[str, str] = {}
-    for group in groups:
-        for gate in group["checks"]:
-            key = f"{group['path']}/{gate['name']}"
-            done = subprocess.run(
-                gate["command"],
-                cwd=project,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            outputs[key] = done.stdout + done.stderr
-            if done.returncode != 0:
-                failed.add(key)
-    return failed, outputs
+    monkeypatch.setattr(gate_runner, "ROOT", project)
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", lambda: None)
+    monkeypatch.setattr(gate_runner, "provision_tools", lambda *_a, **_k: None)
 
 
 def _write_osv_gates(root: Path, base_branch: str) -> None:
@@ -132,33 +164,19 @@ def _adopt_osv_update(project: Path, branch: str) -> None:
     install(project, NEW)
     _osv_pin(project, "2.0")
     commit(project, f"{branch} adopts update")
-    base = f"origin/{branch}"
-    selected = debt_update.update_run(project, OSV_GROUPS, base)
-    assert selected == OSV_GROUPS
-    failed, outputs = _run_osv(project, selected)
-    assert failed == {"./vulnerabilities"}
-    assert (
-        debt.record(project, OSV_GROUPS, failed, outputs, update=True, ran=selected)
-        == 0
-    )
-    (project / "coverage/osv.json").unlink()
+    assert gate_runner.adopt(update=True) == 0
     assert schedules(project) == [(15, 0)]
-    update_origin(project, branch, amend_debt(project))
-
-
-def _adopt_clean_osv(project: Path, expected: list[tuple[int, int]]) -> None:
-    failed, outputs = _run_osv(project, OSV_GROUPS)
-    assert failed == set()
-    assert debt.record(project, OSV_GROUPS, failed, outputs) == 0
-    (project / "coverage/osv.json").unlink()
-    assert schedules(project) == expected
+    head = amend_debt(project)
+    debt.require_shrink(project, f"origin/{branch}", full=True)
+    update_origin(project, branch, head)
 
 
 def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Uncounted dependency-bump OSV fixes still count the original overlap once in the joined schedule."""
-    _install_fake_osv(tmp_path, monkeypatch)
+    _install_fake_osv(project, tmp_path, monkeypatch)
+    copy_product_docs(project)
     todos(project, 10)
     (project / ".hooks").mkdir(exist_ok=True)
     (project / ".gitignore").write_text("coverage/\n")
@@ -176,7 +194,8 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     (project / "uv.lock").write_text(LOCK_NEW)
     commit(project, "develop dep bump clears two shared OSV findings")
     assert debt_change.dependency_bump(project, "origin/develop")
-    _adopt_clean_osv(project, [(15, 0)])
+    assert gate_runner.adopt() == 0
+    assert schedules(project) == [(15, 0)]
     debt.require_shrink(project, "origin/develop", full=True)
     update_origin(project, "develop", amend_debt(project))
 
@@ -193,7 +212,8 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
         capture_output=True,
         check=False,
     )
-    _adopt_clean_osv(project, [(15, 0), (1, 0)])
+    assert gate_runner.adopt() == 0
+    assert schedules(project) == [(15, 0), (1, 0)]
     head = finish_join_merge(project, merged.returncode != 0)
     debt.require_shrink(project, "origin/develop", full=True)
 
@@ -275,7 +295,7 @@ def test_independent_multi_schedule_trims_the_schedule_that_recorded_overlap(
     )
     merged_lint = dev_18 + _lint_lines("shared_", 16)
     assert debt.record(project, GROUPS, {"./lint"}, {"./lint": merged_lint}) == 0
-    assert schedules(project) == [(20, 1), (20, 2)]
+    assert schedules(project) == [(20, 2), (20, 1)]
     head = finish_join_merge(project, merged.returncode != 0)
     debt.require_shrink(project, "origin/develop", full=True)
 
@@ -740,7 +760,7 @@ def test_disjoint_independent_schedules_keep_identity_across_second_sync(
         check=False,
     )
     assert merged1.returncode != 0
-    _adopt_and_land_develop(project, [(10, 0), (20, 0)], conflicted=True)
+    _adopt_and_land_develop(project, [(20, 0), (10, 0)], conflicted=True)
 
     git(project, "switch", "-q", "main")
     (project / "src/main_twenty.py").write_text(
@@ -761,7 +781,7 @@ def test_disjoint_independent_schedules_keep_identity_across_second_sync(
         check=False,
     )
     _adopt_and_land_develop(
-        project, [(10, 0), (20, 1)], conflicted=merged2.returncode != 0
+        project, [(20, 1), (10, 0)], conflicted=merged2.returncode != 0
     )
 
     git(project, "switch", "-qc", "feature/after-disjoint-2", "origin/develop")
@@ -769,6 +789,84 @@ def test_disjoint_independent_schedules_keep_identity_across_second_sync(
     commit(project, "feature without shrinking")
     with pytest.raises(ValueError, match="at most 25 lines"):
         debt.require_shrink(project, "origin/develop", full=True)
+
+
+def test_trimmed_first_batch_keeps_identity_across_second_sync(
+    project: Path,
+) -> None:
+    """Two develop batches (20, 20) plus an overlapping main batch (30) keep [(30, 1), (10, 0), (20, 0)] on sync 2, capping the next PR at 51."""
+    init_clean_fork(project, "main")
+    (project / "src/shared_ten.py").write_text(
+        "".join(f"s{i} = {i}  # TODO shared\n" for i in range(10))
+    )
+    commit(project, "10 shared findings")
+
+    git(project, "switch", "-qc", "develop")
+    write_gates(project, "develop")
+    (project / "src/dev_a.py").write_text(
+        "".join(f"a{i} = {i}  # TODO a\n" for i in range(10))
+    )
+    dev_fork = update_origin(project, "develop", commit(project, "develop batch 1"))
+    dev_v1 = _adopt_parent_update(project, "develop", dev_fork, [(20, 0)])
+
+    (project / "src/dev_b.py").write_text(
+        "".join(f"b{i} = {i}  # TODO b\n" for i in range(20))
+    )
+    dev_b = update_origin(project, "develop", commit(project, "develop batch 2 pre"))
+    install(project, "c" * 40)
+    commit(project, "develop adopts batch 2")
+    assert debt.record(project, [], set(), {}, update=True) == 0
+    assert schedules(project) == [(20, 0), (20, 0)]
+    dev_v2 = amend_debt(project)
+    debt.require_shrink(project, dev_b, full=True)
+    update_origin(project, "develop", dev_v2)
+
+    git(project, "switch", "-q", "main")
+    (project / "src/main_extra.py").write_text(
+        "".join(f"m{i} = {i}  # TODO m\n" for i in range(20))
+    )
+    main_fork = update_origin(project, "main", commit(project, "main 20 extra"))
+    git(project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    main_v1 = _adopt_parent_update(project, "main", main_fork, [(30, 0)])
+
+    git(project, "switch", "-qc", "sync/trim-1", dev_v2)
+    merged1 = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-edit", main_v1],
+        cwd=project,
+        capture_output=True,
+        check=False,
+    )
+    assert merged1.returncode != 0
+    _adopt_and_land_develop(project, [(30, 0), (10, 0), (20, 0)], conflicted=True)
+
+    git(project, "switch", "-q", "main")
+    (project / "src/main_extra.py").write_text(
+        "".join(f"m{i} = {i}  # TODO m\n" for i in range(17))
+    )
+    commit(project, "main fixes 3 findings")
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(30, 1)]
+    main_v2 = amend_debt(project)
+    debt.require_shrink(project, main_v1, full=True)
+    update_origin(project, "main", main_v2)
+
+    git(project, "switch", "-qc", "sync/trim-2", "origin/develop")
+    merged2 = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-edit", main_v2],
+        cwd=project,
+        capture_output=True,
+        check=False,
+    )
+    _adopt_and_land_develop(
+        project, [(30, 1), (10, 0), (20, 0)], conflicted=merged2.returncode != 0
+    )
+
+    git(project, "switch", "-qc", "feature/after-trim-2", "origin/develop")
+    (project / "src/extra.py").write_text("x = 1\n")
+    commit(project, "feature without shrinking")
+    with pytest.raises(ValueError, match="at most 51 lines"):
+        debt.require_shrink(project, "origin/develop", full=True)
+    assert dev_v1 != dev_v2
 
 
 def test_landed_direct_join_passes_when_develop_was_ancestor_of_main(
