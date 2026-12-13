@@ -943,7 +943,7 @@ def load_groups(
     elif (records := KEPT.get("records")) is not None:
         records[("policy", str(root))] = None
     raw = project_names(root, listed_names(root))
-    listed, names = regular_files(root, unofficial_names(raw))
+    listed, names = regular_files(root, unofficial_names(root, raw))
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
         return checked_groups(

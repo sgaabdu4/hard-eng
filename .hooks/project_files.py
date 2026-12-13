@@ -165,7 +165,7 @@ def project_names(root: Path, names: list[str]) -> list[str]:
     return [name for name in names if not name.startswith(installed)]
 
 
-def unofficial_names(names: list[str]) -> list[str]:
+def unofficial_names(root: Path, names: list[str]) -> list[str]:
     kept: list[str] = []
     start = 0
     end = len(names)
@@ -174,9 +174,10 @@ def unofficial_names(names: list[str]) -> list[str]:
         for name in names
         if name[-12:] == "/SOURCE.json"
         and name[:15] == ".agents/skills/"
-        and "/references/official/" in name
+        and "/references/official/" in name[:-12]
     ]:
-        if start and record <= names[start - 1]:
+        skill, _, copy = record[15:-12].partition("/references/official/")
+        if "/" in skill or "/" in copy or not os.path.isfile(f"{root}/{record}"):
             continue
         folder = record[:-11]
         size = len(folder)
