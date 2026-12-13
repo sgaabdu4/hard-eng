@@ -104,12 +104,12 @@ BUMPS: dict[str, list[Edit]] = {
         (".mcp.json", "marionette_mcp@1.9.0", "marionette_mcp@2.0.1"),
         ("uv.lock", "", ""),
     ],
+}
+NEAR_MISSES: dict[str, list[Edit]] = {
     "binary lock": [
         ("package.json", '"^1.0.0"', '"^1.0.1"'),
         ("bun.lockb", "", ""),
     ],
-}
-NEAR_MISSES: dict[str, list[Edit]] = {
     "added package": [
         (
             "package.json",
@@ -293,6 +293,139 @@ def test_a_bump_that_adds_removes_or_touches_more_still_needs_a_plan(
 ) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     root, base = changed_project(tmp_path, NEAR_MISSES[miss])
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root, base=base)
+
+
+def npm_lock(
+    version: str, host: str = "registry.npmjs.org", digest: str = "AAAA"
+) -> str:
+    return (
+        '{\n  "lockfileVersion": 3,\n  "packages": {\n'
+        '    "node_modules/left-pad": {\n'
+        f'      "version": "{version}",\n'
+        f'      "resolved": "https://{host}/left-pad/-/left-pad-{version}.tgz",\n'
+        f'      "integrity": "sha512-{digest}=="\n'
+        "    }\n  }\n}\n"
+    )
+
+
+def bun_lock(version: str, registry: str = "", digest: str = "AAAA") -> str:
+    return (
+        '{\n  "lockfileVersion": 1,\n  "packages": {\n'
+        f'    "left-pad": ["left-pad@{version}", "{registry}", {{}}, "sha512-{digest}=="],\n'
+        "  }\n}\n"
+    )
+
+
+def cargo_lock(version: str, checksum: str) -> str:
+    return (
+        'version = 4\n\n[[package]]\nname = "anyhow"\n'
+        f'version = "{version}"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        f'checksum = "{checksum * 64}"\n'
+    )
+
+
+def uv_lock(version: str, index: str = "pypi.org", digest: str = "a") -> str:
+    return (
+        'version = 1\n\n[[package]]\nname = "httpx"\n'
+        f'version = "{version}"\n'
+        f'source = {{ registry = "https://{index}/simple" }}\n'
+        f'sdist = {{ url = "https://files.pythonhosted.org/packages/httpx-{version}.tar.gz", '
+        f'hash = "sha256:{digest * 64}" }}\n'
+    )
+
+
+def pubspec_lock(version: str, digest: str) -> str:
+    return (
+        'packages:\n  http:\n    dependency: "direct main"\n    description:\n'
+        f'      name: http\n      sha256: "{digest * 64}"\n'
+        '      url: "https://pub.dev"\n    source: hosted\n'
+        f'    version: "{version}"\nsdks:\n  dart: ">=3.5.0 <4.0.0"\n'
+    )
+
+
+LOCK_BUMPS: dict[str, tuple[str, str, str]] = {
+    "npm": ("package-lock.json", npm_lock("1.3.0"), npm_lock("1.3.1", digest="BBBB")),
+    "bun": ("bun.lock", bun_lock("1.3.0"), bun_lock("1.3.1", digest="BBBB")),
+    "cargo": ("Cargo.lock", cargo_lock("1.0.86", "a"), cargo_lock("1.0.89", "b")),
+    "uv": ("uv.lock", uv_lock("0.28.0"), uv_lock("0.28.1", digest="b")),
+    "pub": ("pubspec.lock", pubspec_lock("1.2.1", "a"), pubspec_lock("1.2.2", "b")),
+}
+LOCK_MISSES: dict[str, tuple[str, str, str]] = {
+    "npm source at the same version": (
+        "package-lock.json",
+        npm_lock("1.3.0"),
+        npm_lock("1.3.0", host="registry.example.invalid"),
+    ),
+    "npm hash at the same version": (
+        "package-lock.json",
+        npm_lock("1.3.0"),
+        npm_lock("1.3.0", digest="BBBB"),
+    ),
+    "npm source with a bump": (
+        "package-lock.json",
+        npm_lock("1.3.0"),
+        npm_lock("1.3.1", host="registry.example.invalid", digest="BBBB"),
+    ),
+    "bun registry at the same version": (
+        "bun.lock",
+        bun_lock("1.3.0"),
+        bun_lock("1.3.0", registry="https://registry.example.invalid/"),
+    ),
+    "cargo checksum at the same version": (
+        "Cargo.lock",
+        cargo_lock("1.0.86", "a"),
+        cargo_lock("1.0.86", "b"),
+    ),
+    "uv index at the same version": (
+        "uv.lock",
+        uv_lock("0.28.0"),
+        uv_lock("0.28.0", index="pypi.example.invalid"),
+    ),
+    "pub hash at the same version": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "a"),
+        pubspec_lock("1.2.1", "b"),
+    ),
+    "npm package added": (
+        "package-lock.json",
+        npm_lock("1.3.0"),
+        npm_lock("1.3.0").replace(
+            "    }\n  }\n}\n",
+            '    },\n    "node_modules/is-odd": {\n      "version": "3.0.1"\n    }\n  }\n}\n',
+        ),
+    ),
+}
+
+
+def lock_change(tmp_path: Path, name: str, before: str, after: str) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "src").mkdir()
+    (root / "src/app.py").write_text("VALUE = 1\n")
+    (root / name).write_text(before)
+    base = commit(root, "base")
+    (root / name).write_text(after)
+    return root, base
+
+
+@pytest.mark.parametrize("kind", LOCK_BUMPS)
+def test_a_lock_bump_with_its_urls_and_hashes_needs_no_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = lock_change(tmp_path, *LOCK_BUMPS[kind])
+    assert plans.validate_plans(root, base=base) == "Complete"
+
+
+@pytest.mark.parametrize("kind", LOCK_MISSES)
+def test_a_lock_change_beyond_versions_needs_a_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = lock_change(tmp_path, *LOCK_MISSES[kind])
     with pytest.raises(ValueError, match="applicable PLAN.md"):
         plans.validate_plans(root, base=base)
 
