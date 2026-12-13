@@ -47,6 +47,9 @@ if TYPE_CHECKING:
     from gate_config import GateConfig
 
 NATIVE_SUFFIXES = (".dart", ".swift")
+COPIED_FOLDERS = frozenset(
+    {"public", "dist", "build", "out", ".output", "node_modules"}
+)
 NAMED_DART_COLOUR = re.compile(r"Colors\.\w+")
 DART_RAW = re.compile(DART_COLOUR.pattern + r"|\bColor(?:\.new)?\(\s*0[xX]")
 SYSTEM_COLOURS = "red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white"
@@ -432,9 +435,15 @@ def compared_token_file(name: str, text: str, ui_paths: list[str]) -> bool:
     )
 
 
+def html_entry(name: str) -> bool:
+    """An HTML file that the shell rule reads: not a page that a build or a static folder copies as it is."""
+    path = PurePosixPath(name)
+    return path.suffix == ".html" and not COPIED_FOLDERS & set(path.parts[:-1])
+
+
 def shell_entry_findings(owned: dict[str, str]) -> list[str]:
-    """`ui_shell.shell_findings`, loaded only for a project with an HTML file, so a project with none compiles none of its patterns."""
-    if not any(name.endswith(".html") for name in owned):
+    """`ui_shell.shell_findings`, loaded only for a project with an HTML entry, so a project with none compiles none of its patterns."""
+    if not any(html_entry(name) for name in owned):
         return []
     from ui_shell import shell_findings
 
