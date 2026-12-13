@@ -22,29 +22,43 @@ def test_a_removed_flag_exported_name_or_config_key_still_named_in_a_core_doc_fa
             "Call `legacy_export()` from Python or `renderLegacy` from TypeScript.\n"
             "Rust exposes `old_rust_api`, Go exposes `OldGoHandler`.\n"
             "Configure `legacy_timeout` in `config.json` and `old_toml_flag` in `settings.toml`.\n"
-            "YAML accepts `old_yaml_opt`.\n"
+            "YAML accepts `old_yaml_opt`, `quoted_toml_key`, `quoted_yaml_key`.\n"
+            "Constants `DEFAULT_TIMEOUT` and `DefaultGoTimeout` and `npm run configure -- legacy_timeout=30`.\n"
+            "Feature flag `--feature-flag` and codex key `codex_old_key`.\n"
             "```sh\ntool --fenced-flag\n```\n"
         ),
         "cli.py": (
+            "DEFAULT_TIMEOUT = 30\n\n"
             "def legacy_export() -> int:\n    return 1\n\n"
             "FLAGS = ['--legacy-mode', '--fenced-flag', '--keep-mode']\n"
         ),
+        "features/billing/cli.py": "FLAGS = ['--feature-flag']\n",
+        ".codex/config.toml": "codex_old_key = true\n",
         "src/ui.ts": "export function renderLegacy(): number { return 1; }\nexport const kept = 2;\n",
         "src/lib.rs": "pub fn old_rust_api() -> u8 { 1 }\npub fn kept_api() -> u8 { 2 }\n",
-        "cmd/app.go": "package main\nfunc OldGoHandler() {}\nfunc KeptGoHandler() {}\n",
+        "cmd/app.go": (
+            "package main\n"
+            "const DefaultGoTimeout = 30\n"
+            "func OldGoHandler() {}\n"
+            "func KeptGoHandler() {}\n"
+        ),
+        "cmd/app_test.go": 'package main\nvar x = "--legacy-mode"\n',
         "config.json": json.dumps({"legacy_timeout": 30, "keep_timeout": 60}) + "\n",
-        "settings.toml": "old_toml_flag = true\nkeep_toml_flag = true\n",
-        "config.yaml": "old_yaml_opt: 1\nkeep_yaml_opt: 2\n",
+        "settings.toml": 'old_toml_flag = true\n"quoted_toml_key" = 1\nkeep_toml_flag = true\n',
+        "config.yaml": 'old_yaml_opt: 1\n"quoted_yaml_key": 2\nkeep_yaml_opt: 3\n',
+        "package.json": json.dumps({"scripts": {"configure": "echo ok"}}) + "\n",
     }
     root = project(tmp_path, files)
     base = git(root, "rev-parse", "HEAD")
     (root / "cli.py").write_text("FLAGS = ['--keep-mode']\n")
+    (root / "features/billing/cli.py").write_text("FLAGS = []\n")
+    (root / ".codex/config.toml").write_text("keep = true\n")
     (root / "src/ui.ts").write_text("export const kept = 2;\n")
     (root / "src/lib.rs").write_text("pub fn kept_api() -> u8 { 2 }\n")
     (root / "cmd/app.go").write_text("package main\nfunc KeptGoHandler() {}\n")
     (root / "config.json").write_text(json.dumps({"keep_timeout": 60}) + "\n")
     (root / "settings.toml").write_text("keep_toml_flag = true\n")
-    (root / "config.yaml").write_text("keep_yaml_opt: 2\n")
+    (root / "config.yaml").write_text("keep_yaml_opt: 3\n")
 
     message = branch_refusal(root, base)
     assert (
@@ -80,12 +94,52 @@ def test_a_removed_flag_exported_name_or_config_key_still_named_in_a_core_doc_fa
         in message
     )
     assert (
-        "`--fenced-flag` was removed by this branch but a core doc still names it at README.md:8"
+        "`quoted_toml_key` was removed by this branch but a core doc still names it at README.md:6"
+        in message
+    )
+    assert (
+        "`quoted_yaml_key` was removed by this branch but a core doc still names it at README.md:6"
+        in message
+    )
+    assert (
+        "`DEFAULT_TIMEOUT` was removed by this branch but a core doc still names it at README.md:7"
+        in message
+    )
+    assert (
+        "`DefaultGoTimeout` was removed by this branch but a core doc still names it at README.md:7"
+        in message
+    )
+    assert (
+        "`legacy_timeout` was removed by this branch but a core doc still names it at README.md:7"
+        in message
+    )
+    assert (
+        "`--feature-flag` was removed by this branch but a core doc still names it at README.md:8"
+        in message
+    )
+    assert (
+        "`codex_old_key` was removed by this branch but a core doc still names it at README.md:8"
+        in message
+    )
+    assert (
+        "`--fenced-flag` was removed by this branch but a core doc still names it at README.md:10"
         in message
     )
 
     (root / "README.md").write_text("# Tool\nPass `--keep-mode`.\n")
     validate_rules(root, base, True, True)
+
+    upper = project(
+        tmp_path,
+        {
+            "README.MD": "# Tool\nPass `--upper-only`.\n",
+            "cli.py": "FLAGS = ['--upper-only', '--keep']\n",
+        },
+        "upper",
+    )
+    upper_base = git(upper, "rev-parse", "HEAD")
+    (upper / "cli.py").write_text("FLAGS = ['--keep']\n")
+    assert "`--upper-only`" in branch_refusal(upper, upper_base)
 
 
 def test_a_name_still_present_elsewhere_in_the_project_passes(tmp_path: Path) -> None:
