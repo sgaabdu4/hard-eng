@@ -350,6 +350,7 @@ def _mock_gitlab(
     task_target: str = "main",
     task_source_branch: str = "fix/repair",
     task_source_pid: int = 10,
+    ci_config_path: str | None = None,
 ) -> None:
     jobs = update_jobs or [_job(101, "ci", "failed")]
     b_jobs = [_job(201, "ci", "success")] if base_jobs is None else base_jobs
@@ -373,6 +374,7 @@ def _mock_gitlab(
         *(extra_base_pipelines or []),
     ]
     responses: dict[str, object] = {
+        f"projects/{GL_ENC}": {"id": 10, "ci_config_path": ci_config_path},
         f"projects/{GL_ENC}/merge_requests/19": {
             "iid": 19,
             "state": "opened",
@@ -549,6 +551,15 @@ def test_gitlab_sharded_pipeline_allows_shard_failure_and_refuses_true_skip(
     _mock_gitlab(monkeypatch, base_sha, update_sha, update_jobs=full_shards)
     assert update_notices.base_blocked(repo, GL_TASK) == (GL_UPDATE, "main")
 
+    _mock_gitlab(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        update_jobs=full_shards,
+        ci_config_path="ci/custom.yml",
+    )
+    assert update_notices.base_blocked(repo, GL_TASK) is None
+
     bad_sets = [
         [full_shards[0], full_shards[1], full_shards[3]],
         [
@@ -564,6 +575,7 @@ def test_gitlab_sharded_pipeline_allows_shard_failure_and_refuses_true_skip(
             _job(105, "other", "failed"),
             full_shards[3],
         ],
+        [*full_shards, _job(106, "injected", "failed")],
     ]
     for jobs in bad_sets:
         _mock_gitlab(monkeypatch, base_sha, update_sha, update_jobs=jobs)
@@ -848,11 +860,8 @@ def test_real_verified_update_passes_and_amended_install_refuses(
     git(target, "switch", "-q", "main")
     (target / "scripts").mkdir(exist_ok=True)
     ci_paths = target / "scripts/ci_paths.py"
-    ci_paths.write_text(
-        "PATHS = [\n"
-        + "".join(f'    "{item}",\n' for item in [*deleted, ".hooks/hard-eng.py"])
-        + "]\n"
-    )
+    lines = "".join(f'    "{i}",\n' for i in [*deleted, ".hooks/hard-eng.py"])
+    ci_paths.write_text(f"PATHS = [\n{lines}]\n")
     ci_paths.chmod(0o755)
     commit(target, "track skill paths")
     base_sha = git(target, "rev-parse", "HEAD")
@@ -868,37 +877,34 @@ def test_real_verified_update_passes_and_amended_install_refuses(
     git(fixing, "add", "-A", "hard-eng.debt.json")
     git(fixing, "commit", "-q", "--amend", "--no-edit")
     cleaned = 'PATHS = [\n    ".hooks/hard-eng.py",\n]\n'
-    (fixing / "scripts/ci_paths.py").write_text(cleaned)
+    f_paths = fixing / "scripts/ci_paths.py"
+    f_paths.write_text(cleaned)
     commit(fixing, "drop retired skill paths")
     _mock_github(monkeypatch, base_sha, _push_update(fixing))
     assert update_notices.base_blocked(target, GH_TASK) == (GH_UPDATE, "main")
 
-    (fixing / "scripts/ci_paths.py").chmod(0o644)
+    f_paths.chmod(0o644)
     _mock_github(
         monkeypatch, base_sha, _push_update(fixing, "scripts/ci_paths.py", force=True)
     )
     assert update_notices.base_blocked(target, GH_TASK) is None
 
-    (fixing / "scripts/ci_paths.py").chmod(0o755)
-    (fixing / "scripts/ci_paths.py").write_text('PATHS = ["injected"]\n')
-    git(fixing, "add", "scripts/ci_paths.py")
-    git(fixing, "commit", "-q", "--amend", "--no-edit")
-    (fixing / "scripts/ci_paths.py").write_text(cleaned)
+    f_paths.chmod(0o755)
+    f_paths.write_text('PATHS = ["injected"]\n')
+    _push_update(fixing, "scripts/ci_paths.py", force=True)
+    f_paths.write_text(cleaned)
     commit(fixing, "revert injected edit")
     _mock_github(monkeypatch, base_sha, _push_update(fixing, force=True))
     assert update_notices.base_blocked(target, GH_TASK) is None
 
     git(fixing, "reset", "-q", "--hard", "HEAD~1")
-    (fixing / "scripts/ci_paths.py").write_text(cleaned)
-    workflow = fixing / ".agents/skills/he/references/workflow.md"
-    workflow.write_text(workflow.read_text() + "\ntampered line\n")
-    _mock_github(
-        monkeypatch,
-        base_sha,
-        _push_update(
-            fixing, "scripts/ci_paths.py", str(workflow.relative_to(fixing)), force=True
-        ),
+    f_paths.write_text(cleaned)
+    wf = fixing / ".agents/skills/he/references/workflow.md"
+    wf.write_text(wf.read_text() + "\ntampered line\n")
+    sha = _push_update(
+        fixing, "scripts/ci_paths.py", str(wf.relative_to(fixing)), force=True
     )
+    _mock_github(monkeypatch, base_sha, sha)
     assert update_notices.base_blocked(target, GH_TASK) is None
 
 
@@ -966,18 +972,19 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
         update_sha,
         base_checks=[_run(10, "ci", "failure", suite=42)],
     )
+    backup = "git push origin origin/hard-eng/update:refs/heads/<backup>"
+    detach = "detach its worktree, delete `hard-eng/update`"
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert (
         note_base and "fails only on checks that also fail on origin/main" in note_base
     )
     assert f"After it merges, run `{update_runner.UPDATE_COMMAND}`" in note_base
-    assert "rebase it onto `origin/main` first" in note_base
-    assert "detach its worktree, delete `hard-eng/update`" in note_base
+    assert detach in note_base and backup in note_base
+    assert "rebase `hard-eng/update` onto `origin/main`" in note_base
 
     _mock_github(monkeypatch, base_sha, update_sha)
-    note_upgrade = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
-    assert note_upgrade and "newer Hard Eng revision" in note_upgrade
-    assert "detach its worktree, delete `hard-eng/update`" in note_upgrade
+    note_up = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
+    assert note_up and "newer Hard Eng revision" in note_up and backup in note_up
 
     no_debt, nd_base, nd_head = _make_repo(
         tmp_path / "first-debt",
@@ -989,4 +996,4 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
     _mock_github(monkeypatch, nd_base, nd_head)
     note_debt = update_notices.base_first_note(no_debt, NEW_REV, GH_TASK)
     assert note_debt and "origin/main has no hard-eng.debt.json yet" in note_debt
-    assert "rebase it onto `origin/main` first" in note_debt
+    assert detach in note_debt
