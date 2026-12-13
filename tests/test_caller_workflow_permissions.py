@@ -11,6 +11,7 @@ import change_size
 import ci_mise_cache
 import ci_setup
 import debt
+import hook_chain
 import pytest
 import tool_setup
 import update
@@ -38,6 +39,18 @@ STALE_GROUP: Group = {
         {"name": "tests", "role": "tests", "command": ["tests"]},
     ],
 }
+CI_CALLER_YAML = (
+    "name: CI\n"
+    "on:\n"
+    "  pull_request:\n"
+    "permissions:\n"
+    "  contents: read\n"
+    f"  {CHECKS_LINE}\n"
+    f"  {PULL_REQUESTS_LINE}\n"
+    "jobs:\n"
+    "  hard-eng:\n"
+    "    uses: ./.github/workflows/hard-eng.yml\n"
+)
 
 
 def _install_workflows(
@@ -79,18 +92,7 @@ def _seed_caller_update_repo(
     source, target, _ = release
     workflow = target / HARD_ENG_PATH
     workflow.write_text(_older_hard_eng_workflow(workflow.read_text()))
-    (target / ".github/workflows/ci.yml").write_text(
-        "name: CI\n"
-        "on:\n"
-        "  pull_request:\n"
-        "permissions:\n"
-        "  contents: read\n"
-        f"  {CHECKS_LINE}\n"
-        f"  {PULL_REQUESTS_LINE}\n"
-        "jobs:\n"
-        "  hard-eng:\n"
-        "    uses: ./.github/workflows/hard-eng.yml\n"
-    )
+    (target / ".github/workflows/ci.yml").write_text(CI_CALLER_YAML)
     (target / ".github/workflows/verify.yaml").write_text(
         "name: Verify\n"
         "on:\n"
@@ -501,6 +503,133 @@ def test_handles_empty_and_inline_flow_permissions_and_skips_protected_cases(
     spy.assert_not_called()
 
 
+def test_handles_commented_aliases_shared_uses_and_reused_job_anchors(
+    tmp_path: Path,
+) -> None:
+    hard_eng = WORKFLOW_TEMPLATE.read_text()
+    workflows = {
+        "alias_below_comment.yml": (
+            "name: AliasBelowComment\n"
+            "on: [pull_request]\n"
+            "permissions: &repo_read\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  lint:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    permissions: *repo_read\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+            "  hard-eng:\n"
+            "    uses: ./.github/workflows/hard-eng.yml\n"
+            "    permissions: # inherit base\n"
+            "      # pinned alias\n"
+            "      *repo_read # tail\n"
+        ),
+        "relocate_below_comment.yml": (
+            "name: RelocateBelowComment\n"
+            "on: [pull_request]\n"
+            "permissions: {}\n"
+            "jobs:\n"
+            "  hard-eng:\n"
+            "    uses: ./.github/workflows/hard-eng.yml\n"
+            "    permissions: &job_read\n"
+            "      contents: read\n"
+            "  lint:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    permissions: # keep minimal\n"
+            "      *job_read\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+            "  build:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    permissions: *job_read\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+        ),
+        "shared_uses_flow_secrets.yml": (
+            "name: SharedUsesFlowSecrets\n"
+            "on: [pull_request]\n"
+            "permissions:\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  lint:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+            "  first:\n"
+            "    uses: &he ./.github/workflows/hard-eng.yml\n"
+            "    secrets: &shared_secrets { token: a }\n"
+            "  second:\n"
+            "    uses: *he\n"
+            "  third: { uses: *he, secrets: *shared_secrets }\n"
+        ),
+        "reused_job_block.yml": (
+            "name: ReusedJobBlock\n"
+            "on: [pull_request]\n"
+            "permissions: {}\n"
+            "jobs:\n"
+            "  first: &he_job\n"
+            "    uses: ./.github/workflows/hard-eng.yml\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "  second: *he_job\n"
+        ),
+        "reused_job_empty.yml": (
+            "name: ReusedJobEmpty\n"
+            "on: [pull_request]\n"
+            "permissions: {}\n"
+            "jobs:\n"
+            "  first: &he_empty\n"
+            "    uses: ./.github/workflows/hard-eng.yml\n"
+            "    permissions: {}\n"
+            "  second: *he_empty\n"
+        ),
+    }
+    changes = _install_workflows(tmp_path, workflows, hard_eng)
+    expected = {
+        "contents": "read",
+        "actions": "read",
+        "checks": "read",
+        "pull-requests": "read",
+    }
+    alias_text = changes[".github/workflows/alias_below_comment.yml"]
+    assert "# inherit base" in alias_text
+    assert "# pinned alias" in alias_text
+    assert "# tail" in alias_text
+    alias_doc = yaml.safe_load(alias_text)
+    assert alias_doc["jobs"]["hard-eng"]["permissions"] == expected
+    assert alias_doc["jobs"]["lint"]["permissions"] == {"contents": "read"}
+
+    reloc_doc = yaml.safe_load(changes[".github/workflows/relocate_below_comment.yml"])
+    assert reloc_doc["jobs"]["hard-eng"]["permissions"] == expected
+    assert reloc_doc["jobs"]["lint"]["permissions"] == {"contents": "read"}
+    assert reloc_doc["jobs"]["build"]["permissions"] == {"contents": "read"}
+
+    shared_doc = yaml.safe_load(
+        changes[".github/workflows/shared_uses_flow_secrets.yml"]
+    )
+    assert shared_doc["permissions"] == {"contents": "read"}
+    assert "permissions" not in shared_doc["jobs"]["lint"]
+    for job_name in ("first", "second", "third"):
+        assert shared_doc["jobs"][job_name]["permissions"] == expected
+
+    block_text = changes[".github/workflows/reused_job_block.yml"]
+    assert block_text.count("actions: read") == 1
+    block_doc = yaml.safe_load(block_text)
+    assert block_doc["jobs"]["first"]["permissions"] == expected
+    assert block_doc["jobs"]["second"]["permissions"] == expected
+
+    empty_doc = yaml.safe_load(changes[".github/workflows/reused_job_empty.yml"])
+    assert empty_doc["jobs"]["first"]["permissions"] == expected
+    assert empty_doc["jobs"]["second"]["permissions"] == expected
+
+    for rel, text in changes.items():
+        (tmp_path / rel).write_text(text)
+    repeated: dict[str, str] = {}
+    ci_setup.configure_ci(tmp_path, SOURCE, EMPTY_CONFIG, repeated)
+    assert repeated == {}
+
+
 def test_migrated_caller_workflows_pass_real_actionlint_and_zizmor(
     tmp_path: Path,
 ) -> None:
@@ -727,20 +856,75 @@ def test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_
         "  check:\n"
         "    uses: ./.github/workflows/hard-eng.yml\n"
     )
+    tool_only = target / ".github/workflows/lint.yml"
+    tool_only_text = (
+        "name: Lint\n"
+        "on:\n"
+        "  pull_request:\n"
+        "jobs:\n"
+        "  lint:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        '      - run: echo "MISE_DATA_DIR=$RUNNER_TEMP/hard-eng-tools/mise/data"\n'
+    )
     new_caller.write_text(under_permissioned)
-    repair_base = commit(target, "add under-permissioned caller at current release")
+    tool_only.write_text(tool_only_text)
+    commit(target, "add under-permissioned caller and tool-only workflow")
     revision = git(release[0], "rev-parse", "HEAD")
     note = update_runner.repair_checkout(target, revision)
     assert ".github/workflows/extra.yml" in note
+    assert ".github/workflows/lint.yml" not in note
     assert ACTIONS_LINE in new_caller.read_text()
-    new_caller.write_text(under_permissioned)
-    monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
-    repaired = update.update(target, repair=True)
-    assert ".github/workflows/extra.yml" in repaired
-    assert ACTIONS_LINE in new_caller.read_text()
-    assert ".github/workflows/extra.yml" in update.installed_update_paths(
-        target, repair_base
+    assert tool_only.read_text() == tool_only_text
+
+
+def test_symlink_tool_only_and_unrelated_workflow_boundaries(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = release
+    workflow = target / HARD_ENG_PATH
+    workflow.write_text(_older_hard_eng_workflow(workflow.read_text()))
+    (target / ".github/workflows/ci.yml").write_text(CI_CALLER_YAML)
+    (target / ".github/workflows/lint.yml").write_text(
+        "name: Lint\n"
+        "on:\n"
+        "  pull_request:\n"
+        "jobs:\n"
+        "  lint:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        '      - run: echo "MISE_DATA_DIR=$RUNNER_TEMP/hard-eng-tools/mise/data"\n'
     )
+    (target / ".github/workflows/publish.yml").write_text(
+        "name: Publish\non: [workflow_dispatch]\njobs:\n  pub:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo a\n"
+    )
+    base = commit(target, "seed caller, tool-only, and unrelated workflows")
+    release_now(source, monkeypatch, "release adding actions: read")
+    update.update(target)
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    installed = update.installed_update_paths(target, base)
+    assert ".github/workflows/ci.yml" in installed
+    assert ".github/workflows/lint.yml" not in installed
+
+    (target / ".github/workflows/publish.yml").write_text(
+        "name: Publish\non: [workflow_dispatch]\njobs:\n  pub:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo b\n"
+    )
+    commit(target, "edit unrelated publish workflow alongside verified update")
+    kept = update_gates.without_freshness_for_update(target, base, [STALE_GROUP])
+    assert [gate["name"] for gate in kept[0]["checks"]] == ["tests"]
+
+    migrated_bytes = (target / ".github/workflows/ci.yml").read_text()
+    copy = target / "docs/ci-copy.yml"
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_text(migrated_bytes)
+    caller = target / ".github/workflows/ci.yml"
+    caller.unlink()
+    caller.symlink_to("../docs/ci-copy.yml")
+    commit(target, "replace migrated caller workflow with symlink")
+    assert not hook_chain.matches_planned(caller, migrated_bytes)
+    assert ".github/workflows/ci.yml" not in update.installed_update_paths(target, base)
+    assert not debt.sole_update(target, base)
+    assert not update.check_scaffold_update(target, base)
 
 
 def test_tampered_caller_workflow_on_update_branch_is_rejected(
