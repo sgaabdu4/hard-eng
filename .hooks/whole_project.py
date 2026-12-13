@@ -734,7 +734,7 @@ def whole_kinds(
         if plugin_hits := agy_plugin_hits(root, texts):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
     if _mcp_drift_needed(texts, changed, scan_all, has_plugins):
-        from mcp_drift import MCP_DRIFT_HEADER, mcp_drift_hits
+        from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
 
         if drift_hits := mcp_drift_hits(texts):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))

@@ -1,6 +1,7 @@
 """Validate and sync Antigravity plugin MCP bundles (.agents/plugins/<name>/)."""
 
 import json
+import math
 import subprocess
 import tomllib
 from pathlib import Path
@@ -317,9 +318,83 @@ def agy_plugin_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return hits
 
 
-def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
-    from mcp_sync import string_list, timeout_seconds
+def is_plugin_mcp_path(name: str) -> bool:
+    parts = name.split("/")
+    return (
+        len(parts) == 4
+        and parts[0] == ".agents"
+        and parts[1] == "plugins"
+        and bool(parts[2])
+        and parts[3] == "mcp_config.json"
+    )
 
+
+def nonempty_str(value: JsonValue) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def string_list(value: JsonValue) -> list[JsonValue] | None:
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, str) for item in value)
+    ):
+        return list(value)
+    return None
+
+
+def string_dict(value: JsonValue) -> JsonObject | None:
+    if (
+        isinstance(value, dict)
+        and value
+        and all(isinstance(item, str) for item in value.values())
+    ):
+        return dict(value)
+    return None
+
+
+def timeout_seconds(value: JsonValue) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value if isinstance(value, int) else math.ceil(value)
+
+
+def is_disabled_entry(settings: JsonObject) -> bool:
+    return (
+        settings.get("disabled") is True
+        or settings.get("enabled") is False
+        or settings.get("enabledTools") == []
+        or settings.get("enabled_tools") == []
+    )
+
+
+def copy_stdio_fields(source: JsonObject, target: JsonObject) -> None:
+    if (args := string_list(source.get("args"))) is not None:
+        target["args"] = args
+    if (env := string_dict(source.get("env"))) is not None:
+        target["env"] = env
+    if (cwd := nonempty_str(source.get("cwd"))) is not None:
+        target["cwd"] = cwd
+
+
+def peer_transport_target(settings: JsonObject) -> tuple[str, str] | None:
+    transport = settings.get("type")
+    if transport not in (None, "stdio", "http"):
+        return None
+    command = nonempty_str(settings.get("command"))
+    url = nonempty_str(settings.get("url")) or nonempty_str(settings.get("serverUrl"))
+    if transport is None and command and url:
+        return None
+    if command and transport in (None, "stdio"):
+        return ("stdio", command)
+    if url and transport in (None, "http"):
+        return ("http", url)
+    return None
+
+
+def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
     if isinstance(disabled := source.get("disabled"), bool):
         target["disabled"] = disabled
     for key in ("disabledTools", "enabledTools"):
@@ -332,8 +407,6 @@ def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
 
 
 def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
-    from mcp_sync import copy_stdio_fields
-
     mirrored: JsonObject = {"command": command}
     copy_stdio_fields(settings, mirrored)
     _copy_agy_common_fields(settings, mirrored)
@@ -341,8 +414,6 @@ def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
 
 
 def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
-    from mcp_sync import string_dict
-
     if settings.get("headersHelper"):
         return None
     mirrored: JsonObject = {"url": url}
@@ -357,8 +428,6 @@ def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
 
 
 def agy_server_from_claude(settings: JsonValue) -> JsonObject | None:
-    from mcp_sync import peer_transport_target
-
     if not isinstance(settings, dict) or settings.get("enabledTools") == []:
         return None
     resolved = peer_transport_target(settings)
@@ -373,8 +442,6 @@ def agy_server_from_claude(settings: JsonValue) -> JsonObject | None:
 
 
 def merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
-    from mcp_sync import string_list
-
     if not isinstance(codex, dict):
         return
     if "enabledTools" not in target and codex.get("enabled_tools") == []:
@@ -391,8 +458,6 @@ def merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
 
 
 def _codex_timeout(settings: JsonObject) -> int | None:
-    from mcp_sync import timeout_seconds
-
     tool = timeout_seconds(settings.get("tool_timeout_sec"))
     startup = timeout_seconds(settings.get("startup_timeout_sec"))
     if tool is None and startup is None:
@@ -404,8 +469,6 @@ def _codex_timeout(settings: JsonObject) -> int | None:
 
 
 def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
-    from mcp_sync import string_dict
-
     if (
         settings.get("bearer_token_env_var")
         or settings.get("env_http_headers")
@@ -419,8 +482,6 @@ def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
 
 
 def agy_server_from_codex(settings: JsonValue) -> JsonObject | None:
-    from mcp_sync import copy_stdio_fields, nonempty_str
-
     if (
         not isinstance(settings, dict)
         or settings.get("enabled_tools") == []
@@ -644,3 +705,19 @@ def is_symlink_destination(root: Path, name: str) -> bool:
             return True
         path = path.parent
     return False
+
+
+def read_agy_server_maps(root: Path) -> list[JsonObject]:
+    maps: list[JsonObject] = []
+    for name in (".agents/mcp_config.json", *plugin_mcp_files(root)):
+        if is_git_ignored(root, name):
+            continue
+        path = root / name
+        if not path.is_file():
+            continue
+        parsed = read_project_file(path, root)
+        if isinstance(parsed, dict) and isinstance(
+            found := parsed.get("mcpServers"), dict
+        ):
+            maps.append(found)
+    return maps
