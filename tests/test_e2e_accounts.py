@@ -150,6 +150,33 @@ from whole_project import validate_whole_project
             False,
             "e2e-cleanup",
         ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: Staging E2E\n"
+                    "on: [workflow_dispatch]\n"
+                    "jobs:\n"
+                    "  staging-e2e:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    strategy:\n"
+                    "      matrix:\n"
+                    "        shard: [1, 2]\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "      HARD_ENG_E2E_RUN_ID: ${{ github.run_id }}-${{ matrix.shard }}\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test\n"
+                    "  cleanup:\n"
+                    "    needs: staging-e2e\n"
+                    "    if: always()\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    '      - run: for shard in 1 2; do python3 .hooks/hard-eng.py e2e-cleanup --run-id "${{ github.run_id }}-${shard}"; done\n'
+                )
+            },
+            True,
+            "",
+        ),
     ],
     ids=[
         "ok-python-unit-test-with-fixture-strings",
@@ -161,6 +188,7 @@ from whole_project import validate_whole_project
         "fail-commented-or-echoed-cleanup",
         "fail-cleanup-before-tests",
         "fail-downstream-cleanup-misses-shard-run-id",
+        "ok-downstream-cleanup-carries-shard-run-id",
     ],
 )
 def test_hosted_e2e_workflow_and_scope_round1_cases(
