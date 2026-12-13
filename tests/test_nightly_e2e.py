@@ -73,12 +73,20 @@ def _write_stub_forge(
         'if fail: print("auth error", file=sys.stderr); raise SystemExit(1)\n'
         'if argv[:2] == ["label", "create"]:\n'
         "    ls = json.loads(lp.read_text())\n"
+        '    if len(argv) >= 3 and argv[2] in ls and "--force" not in argv: print("already exists", file=sys.stderr); raise SystemExit(1)\n'
         "    if len(argv) >= 3 and argv[2] not in ls: ls.append(argv[2])\n"
         "    lp.write_text(json.dumps(ls)); raise SystemExit(0)\n"
         'if argv and argv[0] == "api":\n'
         "    ps = json.loads(ip.read_text())\n"
         '    ep = next((a for a in argv[1:] if not a.startswith("-")), "")\n'
+        '    now = datetime.now(UTC).strftime("%Y-%m-%dT01:00:00Z")\n'
+        "    for p in ps:\n"
+        "        for i in p:\n"
+        '            if i.get("created_at") == "TODAY": i["created_at"] = now\n'
         '    if "state=open" in ep: ps = [[i for i in p if i.get("state", "open") == "open"] for p in ps]\n'
+        '    if "labels=" in ep:\n'
+        '        want = ep.split("labels=", 1)[1].split("&", 1)[0]\n'
+        '        ps = [[i for i in p if want in i.get("labels", [want])] for p in ps]\n'
         '    print(json.dumps(ps if "--slurp" in argv else [i for p in ps for i in p]))\n'
         "    raise SystemExit(0)\n"
         'if argv[:2] == ["issue", "list"]:\n'
