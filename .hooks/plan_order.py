@@ -68,7 +68,6 @@ class Touch:
     status: str
     added: list[str] = field(default_factory=list)
     patch: list[str] = field(default_factory=list)
-    hunks: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -86,8 +85,6 @@ def _unquote(text: str) -> str:
 
 def _record_patch_line(current: Touch, line: str) -> None:
     current.patch.append(line)
-    if current.hunks:
-        current.hunks[-1].append(line)
     if line[0] == "+":
         current.added.append(line[1:])
 
@@ -106,12 +103,10 @@ def _commit(chunk: str) -> Commit:
                 meta, _, name = line.partition("\t")
                 files[_unquote(name)] = Touch(meta.split()[-1][:1])
         elif hunk or line.startswith("@@"):
-            if current is not None:
-                if line.startswith("@@"):
-                    current.patch.append(line)
-                    current.hunks.append([])
-                elif line[:1] in {"+", "-"}:
-                    _record_patch_line(current, line)
+            if current is not None and (
+                line.startswith("@@") or line[:1] in {"+", "-"}
+            ):
+                _record_patch_line(current, line)
             hunk = True
         elif line.startswith(("--- a/", "+++ b/", '--- "a/', '+++ "b/')):
             current = files.get(
@@ -251,8 +246,8 @@ def _test_leaf(name: str) -> str:
 
 
 def _test_line(name: str) -> Callable[[Touch], bool]:
-    """A commit adds the test when it adds a line with its name (or leaf title of a grouped name) and removes none."""
-    found = re.compile(rf"(?<!\w){re.escape(_test_leaf(name))}(?!\w)")
+    """A commit adds the test when it adds a line with its exact name and removes none."""
+    found = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
 
     def adds(touch: Touch) -> bool:
         signs = {
@@ -265,6 +260,27 @@ def _test_line(name: str) -> Callable[[Touch], bool]:
     return adds
 
 
+def _first_test_commit(branch: Branch, path: str, name: str) -> int | None:
+    if (exact := first(branch.commits, path, _test_line(name))) is not None:
+        return exact
+    if " > " not in name and " › " not in name:
+        return None
+    from test_boundaries import has_grouped_title
+
+    leaf_check = _test_line(_test_leaf(name))
+    for index, commit in enumerate(branch.commits):
+        touch = commit.files.get(path)
+        if touch is None or not leaf_check(touch):
+            continue
+        after = _held(branch.root, commit.sha, path) or ""
+        if not has_grouped_title(after, name):
+            continue
+        before = _held(branch.root, f"{commit.sha}^", path) or ""
+        if not has_grouped_title(before, name):
+            return index
+    return None
+
+
 def plan_first(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
@@ -274,7 +290,7 @@ def plan_first(
     added: dict[str, int] = {}
     for path, name in {ref for refs in plans.values() for ref in refs}:
         norm = _norm_path(path)
-        if (index := first(branch.commits, norm, _test_line(name))) is not None:
+        if (index := _first_test_commit(branch, norm, name)) is not None:
             added[f"{path}::{name}"] = index
     naming = {
         plan: sorted(
@@ -588,12 +604,7 @@ def _row_references(rest: str) -> list[tuple[str, str, str]]:
 
 
 def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
-    if (
-        not raw
-        or any(ch.isspace() for ch in raw)
-        or raw.startswith("/")
-        or ".." in PurePosixPath(raw).parts
-    ):
+    if not raw or raw.startswith("/") or ".." in PurePosixPath(raw).parts:
         return None
     norm = _norm_path(raw)
     if norm in changed or (root / norm).is_file():
@@ -688,39 +699,30 @@ def _judged(
     return found, fixes, pin_rows, hotfixes
 
 
-def _test_only_touch(touch: Touch, names: set[str]) -> bool:
-    """True when a commit touching a test-holding source file only adds lines in hunks containing a named test."""
-    if not touch.hunks or not names:
+def _test_only_commit(root: Path, sha: str, path: str, names: set[str]) -> bool:
+    """True when `sha` changes only inline test code in `path` (Rust `#[cfg(test)]`/`#[test]` or Python named tests)."""
+    if not names:
         return False
-    matchers = [re.compile(rf"(?<!\w){re.escape(_test_leaf(n))}(?!\w)") for n in names]
-    for hunk in touch.hunks:
-        if any(
-            line.startswith("-") and line[1:].strip() not in {"", "}", "};", ")"}
-            for line in hunk
-        ):
-            return False
-        if not any(
-            line.startswith("+") and any(m.search(line, 1) for m in matchers)
-            for line in hunk
-        ):
-            return False
-    return True
+    from test_boundaries import same_non_test_code
+
+    before = _held(root, f"{sha}^", path) or ""
+    after = _held(root, sha, path) or ""
+    return same_non_test_code(path, before, after, names)
 
 
 def first_change(
-    commits: list[Commit],
+    branch: Branch,
     path: str,
     files: frozenset[str],
     test_commits: dict[int, set[str]],
 ) -> int | None:
     """Index of the first commit changing any file in `files`, skipping inline-test-only commits to `path`."""
-    # A Rust unit test lives in the file it changes, so a commit confined to adding that test is not the change.
-    for index, commit in enumerate(commits):
+    for index, commit in enumerate(branch.commits):
         if not (files - {path}).isdisjoint(commit.files):
             return index
         if path in files and path in commit.files:
             names = test_commits.get(index)
-            if not names or not _test_only_touch(commit.files[path], names):
+            if not names or not _test_only_commit(branch.root, commit.sha, path, names):
                 return index
     return None
 
@@ -729,7 +731,7 @@ def _added_map(
     branch: Branch, rows: list[OrderedRow]
 ) -> dict[tuple[str, str], int | None]:
     return {
-        (path, leaf): first(branch.commits, path, _test_line(leaf))
+        (path, leaf): _first_test_commit(branch, path, leaf)
         for path, leaf, _, _ in rows
     }
 
@@ -753,13 +755,13 @@ def _late_ordered(
 ) -> tuple[str | None, int | None]:
     path, name, _, files = row
     added = tests[(path, name)]
-    changed_at = first_change(
-        branch.commits, path, files, _test_commits_for(tests, path)
-    )
-    if changed_at is None or added is None or branch.before_update(changed_at):
+    changed_at = first_change(branch, path, files, _test_commits_for(tests, path))
+    if changed_at is None or added is None:
         return None, None
     if added < changed_at:
-        return None, changed_at
+        return None, changed_at if kind == "regression" else None
+    if branch.before_update(changed_at):
+        return None, None
     action, wanted = (
         ("fix", "failing test") if kind == "regression" else ("refactor", "pin test")
     )
@@ -792,7 +794,12 @@ def _older_than_rule(branch: Branch, plan: str) -> bool:
 
 
 def _row_order_problems(
-    branch: Branch, plan: str, rows: list[OrderedRow], kind: str
+    branch: Branch,
+    plan: str,
+    rows: list[OrderedRow],
+    kind: str,
+    *,
+    collect: bool = True,
 ) -> tuple[list[str], list[RegressionCandidate]]:
     added = _added_map(branch, rows)
     problems: list[str] = []
@@ -801,7 +808,7 @@ def _row_order_problems(
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
         if problem:
             problems.append(problem)
-        elif kind == "regression" and changed_at is not None:
+        elif collect and kind == "regression" and changed_at is not None:
             path, leaf, node, files = row
             candidates.append(
                 RegressionCandidate(
@@ -812,7 +819,7 @@ def _row_order_problems(
 
 
 def regression_first(
-    branch: Branch, fixes: dict[str, OrderedRows]
+    branch: Branch, fixes: dict[str, OrderedRows], *, collect: bool = True
 ) -> tuple[list[str], list[RegressionCandidate]]:
     """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged."""
     problems: list[str] = []
@@ -826,7 +833,9 @@ def regression_first(
                     "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
                 )
             continue
-        found, ready = _row_order_problems(branch, plan, rows, "regression")
+        found, ready = _row_order_problems(
+            branch, plan, rows, "regression", collect=collect
+        )
         problems += found
         candidates += ready
     return problems, candidates
@@ -973,9 +982,8 @@ def order_problem(root: Path, point: str | None) -> None:
     if point is None or point == "HEAD":
         return
     changed = changed_files(root, point) or set()
-    plans, fixes, pin_rows, hotfixes = _judged(
-        root, changed, read_pins="HARD_ENG_ONE_COMMIT" not in os.environ
-    )
+    snapshot = "HARD_ENG_ONE_COMMIT" in os.environ
+    plans, fixes, pin_rows, hotfixes = _judged(root, changed, read_pins=not snapshot)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -999,10 +1007,11 @@ def order_problem(root: Path, point: str | None) -> None:
     problems, candidates = _order_problems(
         branch, plans, fixes, pin_rows, hotfixes, sorted(mocks), patterns, screens
     )
-    from project_files import KEPT
+    if not snapshot:
+        from project_files import KEPT
 
-    if "references" in KEPT:
-        KEPT["references"][("regression_targets", str(root), point)] = candidates
+        if "references" in KEPT:
+            KEPT["references"][("regression_targets", str(root), point)] = candidates
     if features:
         problems += unplanned_features(branch, sorted(mocks), features, patterns)
     if problems:

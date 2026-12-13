@@ -1,5 +1,6 @@
 """Verify that each `Regression:` test fails on the code before the first fix commit (#1106)."""
 
+import json
 import os
 import re
 import shlex
@@ -11,29 +12,60 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
-from gate_config import TEST_FOLDERS, Gate, Group
-from gate_times import SETTLED, gate_budget, gate_key
+from gate_config import TEST_FOLDERS, Gate, Group, config_groups, parse_config
+from gate_times import gate_budget, gate_key
 from gitleaks_scan import ROLE_ENVIRONMENT
 from plan_order import regression_candidates
-from process_group import GIT_ENV_STRIP, run_in_group
+from process_group import GIT_ENV_STRIP, SETTLED, run_in_group
 from project_setup import package_script_arguments
+from test_boundaries import (
+    DART_GROUPS,
+    JS_GROUPS,
+    extract_test_titles,
+    splice_python_tests,
+)
 from tool_setup import command_uv_env, managed_command
 
 SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "dart", "swift"})
-BUN_VALUE_FLAGS = frozenset(
-    {
-        "--preload",
-        "--env-file",
-        "--tsconfig-override",
-        "--conditions",
-        "--define",
-        "--loader",
-        "--config",
-        "-c",
-        "--timeout",
-    }
+SHELL_SPLIT = re.compile(r"\s*(?:&&|;)\s*")
+XCODEBUILD_TEST = re.compile(r"\bxcodebuild\b([^;\n]*?)\btest\b")
+XCODE_RESULT_BUNDLE = ".hard-eng-red.xcresult"
+BUN_FILE_FLAGS = frozenset(
+    {"--preload", "-r", "--env-file", "--tsconfig-override", "--config", "-c"}
 )
-BUN_BARE_FLAGS = frozenset({"--smol", "--prefer-offline"})
+BUN_VALUE_FLAGS = BUN_FILE_FLAGS | {
+    "--conditions",
+    "--define",
+    "-d",
+    "--loader",
+    "--timeout",
+    "--cwd",
+}
+BUN_BARE_FLAGS = frozenset(
+    {"--smol", "--no-env-file", "--prefer-offline", "--prefer-latest"}
+)
+PYTEST_DROP_VALUE = frozenset(
+    {
+        "--cov",
+        "--cov-report",
+        "--cov-fail-under",
+        "--cov-config",
+        "-n",
+        "--numprocesses",
+    }
+    | {"--dist", "--junitxml", "--junit-xml", "-k", "-m", "--ignore", "--ignore-glob"}
+    | {"--deselect", "--maxfail", "--tb"}
+)
+PYTEST_DROP_BARE = frozenset(
+    {"--cov-branch", "--cov-append", "--no-cov", "--no-cov-on-fail", "-q", "--quiet"}
+    | {"-v", "--verbose", "--lf", "--last-failed", "--ff", "--failed-first"}
+    | {"--sw", "--stepwise"}
+)
+PYTEST_KEEP_VALUE = frozenset(
+    {"-c", "--config-file", "--rootdir", "-p", "--import-mode", "--confcutdir"}
+    | {"--asyncio-mode", "-o", "--override-ini", "--basetemp", "--timeout"}
+    | {"--timeout-method", "--pythonpath"}
+)
 
 
 @dataclass(frozen=True)
@@ -81,6 +113,14 @@ def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
     ]
 
 
+def _full_test_groups(root: Path, groups: list[Group]) -> list[tuple[Group, Gate]]:
+    cfg_path = root / "hard-eng.gates.json"
+    if cfg_path.is_file():
+        cfg = parse_config(cfg_path.read_text(), require_impact_review=False)
+        return _all_test_groups(config_groups(cfg))
+    return _all_test_groups(groups)
+
+
 def _owner_for(
     test_path: str, test_groups: list[tuple[Group, Gate]]
 ) -> tuple[Group, Gate] | None:
@@ -96,13 +136,34 @@ def _owner_for(
     return None if best is None else (best[1], best[2])
 
 
+def _unwrap_shell(cmd: list[str]) -> list[str]:
+    if (
+        len(cmd) >= 3
+        and Path(cmd[0]).name in {"sh", "bash", "zsh"}
+        and cmd[1] in {"-c", "-lc"}
+    ):
+        head = SHELL_SPLIT.split(cmd[2], maxsplit=1)[0]
+        try:
+            return shlex.split(head)
+        except ValueError:
+            return cmd
+    return cmd
+
+
+def _pytest_index(tokens: list[str]) -> int | None:
+    indices = [
+        i for i, tok in enumerate(tokens) if Path(tok).name in {"pytest", "py.test"}
+    ]
+    return indices[-1] if indices else None
+
+
 def _gate_eligible(
     root: Path,
     group: Group,
     gate: Gate,
     failed: set[str],
     shard: str | None,
-    ran: Mapping[str, bool] | None,
+    ran: Mapping[str, bool],
 ) -> bool:
     if group.get("language") not in SUPPORTED_LANGUAGES:
         return False
@@ -110,9 +171,7 @@ def _gate_eligible(
     if (shard == "rest" and part) or (shard == "1" and part != "1"):
         return False
     key = gate_key(group, gate, None)
-    if key in failed:
-        return False
-    if ran is not None and ran.get(key) is not False:
+    if key in failed or ran.get(key) is not False:
         return False
     return _supported_runner(root / group["path"], group, gate)
 
@@ -121,18 +180,17 @@ def _supported_runner(root_pkg: Path, group: Group, gate: Gate) -> bool:
     lang = group.get("language")
     cmd = gate["command"]
     if lang == "python":
-        return any(Path(tok).name in {"pytest", "py.test"} for tok in cmd)
+        return _pytest_index(_unwrap_shell(cmd)) is not None
     if lang == "javascript":
-        args = _bun_script_args(cmd, root_pkg)
+        args = package_script_arguments(cmd, root_pkg, bun_only=True)
         return bool(args and Path(args[0]).name == "bun" and "test" in args[1:])
     if lang == "dart":
         return True
     if lang == "swift":
         joined = " ".join(cmd)
-        return (
-            (root_pkg / "Package.swift").is_file()
-            or Path(cmd[0]).name == "swift"
-            or ("xcodebuild" in joined and "test" in joined.split())
+        tokens = _unwrap_shell(cmd)
+        return ("xcodebuild" in joined and "test" in joined.split()) or (
+            bool(tokens) and Path(tokens[0]).name == "swift"
         )
     return False
 
@@ -143,28 +201,33 @@ def _targets(
     groups: list[Group],
     failed_gates: Sequence[str],
     shard: str | None,
-    ran: Mapping[str, bool] | None,
+    ran: Mapping[str, bool],
 ) -> list[Target]:
-    all_tests = _all_test_groups(groups)
-    if not all_tests:
+    executed = _all_test_groups(groups)
+    if not executed:
         return []
+    full_tests = _full_test_groups(root, groups)
+    by_key = {(g["path"], gt["name"]): (g, gt) for g, gt in executed}
     failed = set(failed_gates)
     seen: set[tuple[str, str, str, str]] = set()
     found: list[Target] = []
     for path, leaf, node, files, fix_sha in regression_candidates(root, point):
-        owner = _owner_for(path, all_tests)
-        if owner is None or not _gate_eligible(
-            root, owner[0], owner[1], failed, shard, ran
+        owner = _owner_for(path, full_tests)
+        if owner is None:
+            continue
+        active = by_key.get((owner[0]["path"], owner[1]["name"]))
+        if active is None or not _gate_eligible(
+            root, active[0], active[1], failed, shard, ran
         ):
             continue
         pre_fix = _parent_commit(root, fix_sha)
         if pre_fix is None:
             continue
-        dedup = (pre_fix, owner[0]["path"], path, node)
+        dedup = (pre_fix, active[0]["path"], path, node)
         if dedup in seen:
             continue
         seen.add(dedup)
-        found.append(Target(path, leaf, node, files, pre_fix, owner[0], owner[1]))
+        found.append(Target(path, leaf, node, files, pre_fix, active[0], active[1]))
     return found
 
 
@@ -179,6 +242,47 @@ def _is_test_input(rel: str) -> bool:
         or path.name.endswith("Tests.swift")
         or path.stem.endswith(("_test", ".test", ".spec"))
     )
+
+
+def _flag_values(args: list[str], flags: frozenset[str]) -> list[str]:
+    values: list[str] = []
+    take = False
+    for tok in args:
+        if take:
+            values.append(tok)
+            take = False
+        elif tok in flags:
+            take = True
+        elif "=" in tok:
+            flag, _, value = tok.partition("=")
+            if flag in flags and value:
+                values.append(value)
+    return values
+
+
+def _setup_overlay_paths(root: Path, group: Group, gate: Gate) -> set[str]:
+    lang = group.get("language")
+    pkg = group["path"]
+    root_pkg = root / pkg
+    raw_paths: list[str] = []
+    if lang == "javascript":
+        args = package_script_arguments(gate["command"], root_pkg, bun_only=True)
+        raw_paths = _flag_values(args, BUN_FILE_FLAGS)
+    elif lang == "python":
+        tokens = _unwrap_shell(gate["command"])
+        if (idx := _pytest_index(tokens)) is not None:
+            raw_paths = _flag_values(
+                tokens[idx + 1 :], frozenset({"-c", "--config-file"})
+            )
+    found: set[str] = set()
+    root_resolved = root.resolve()
+    for raw in raw_paths:
+        if raw.startswith("/"):
+            continue
+        candidate = (root_pkg / raw).resolve()
+        if candidate.is_relative_to(root_resolved):
+            found.add(candidate.relative_to(root_resolved).as_posix())
+    return found
 
 
 def _safe_dest(tree_resolved: Path, dst: Path) -> bool:
@@ -213,12 +317,59 @@ def _copy_if_regular(
     shutil.copy2(src, dst)
 
 
+def _splice_inline_targets(
+    root: Path, root_resolved: Path, tree_resolved: Path, items: list[Target]
+) -> None:
+    by_path: dict[str, set[str]] = {}
+    for item in items:
+        if item.path in item.files and item.path.endswith(".py"):
+            by_path.setdefault(item.path, set()).add(item.node)
+    for rel, nodes in sorted(by_path.items()):
+        src = root / rel
+        dst = tree_resolved / rel
+        if (
+            src.is_symlink()
+            or not src.is_file()
+            or dst.is_symlink()
+            or not dst.is_file()
+        ):
+            continue
+        try:
+            if not src.resolve().is_relative_to(root_resolved):
+                continue
+        except OSError:
+            continue
+        if not _safe_dest(tree_resolved, dst):
+            continue
+        spliced = splice_python_tests(
+            dst.read_text(errors="replace"), src.read_text(errors="replace"), nodes
+        )
+        if spliced is not None:
+            dst.write_text(spliced)
+
+
+def _apply_diff_entry(
+    root: Path,
+    root_resolved: Path,
+    tree_resolved: Path,
+    status: str,
+    rel: str,
+) -> None:
+    if status == "D":
+        dst = tree_resolved / rel
+        if _safe_dest(tree_resolved, dst) and (dst.is_symlink() or dst.is_file()):
+            dst.unlink()
+    else:
+        _copy_if_regular(root, root_resolved, tree_resolved, rel)
+
+
 def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
-    """Copy test inputs from the branch onto the pre-fix tree while keeping all fixed files at `pre_fix`."""
+    """Copy branch test inputs and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
     all_fixed = {f for item in items for f in item.files}
-    test_paths = {item.path for item in items}
-    root_resolved = root.resolve()
-    tree_resolved = tree.resolve()
+    explicit = {item.path for item in items}
+    for item in items:
+        explicit |= _setup_overlay_paths(root, item.group, item.gate)
+    root_resolved, tree_resolved = root.resolve(), tree.resolve()
     done = _git(
         root,
         "-c",
@@ -232,19 +383,24 @@ def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) ->
     parts: list[str] = done.stdout.split("\0") if done.returncode == 0 else []
     for index in range(0, len(parts) - 1, 2):
         status, rel = parts[index], parts[index + 1]
-        if not rel or rel in all_fixed:
-            continue
-        if rel not in test_paths and not _is_test_input(rel):
-            continue
-        if status == "D":
-            dst = tree_resolved / rel
-            if _safe_dest(tree_resolved, dst) and (dst.is_symlink() or dst.is_file()):
-                dst.unlink()
-        else:
-            _copy_if_regular(root, root_resolved, tree_resolved, rel)
-    for rel in sorted(test_paths):
+        if rel and rel not in all_fixed and (rel in explicit or _is_test_input(rel)):
+            _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
+    untracked = _git(
+        root,
+        "-c",
+        "core.quotepath=off",
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    )
+    extra_files = (
+        set(untracked.stdout.split("\0")) if untracked.returncode == 0 else set()
+    )
+    for rel in sorted(explicit | {r for r in extra_files if r and _is_test_input(r)}):
         if rel not in all_fixed:
             _copy_if_regular(root, root_resolved, tree_resolved, rel)
+    _splice_inline_targets(root, root_resolved, tree_resolved, items)
 
 
 def _link_dir(src: Path, dst: Path) -> None:
@@ -279,15 +435,13 @@ def _link_node_modules(
 
 
 def _copy_dart_package_config(root: Path, tree: Path, root_pkg: Path) -> None:
-    root_resolved = root.resolve()
+    root_resolved, tree_resolved = root.resolve(), tree.resolve()
     current = root_pkg.resolve()
     while True:
         cfg = current / ".dart_tool/package_config.json"
         if cfg.is_file():
-            rel = cfg.relative_to(root_resolved)
-            dst = tree / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(cfg, dst)
+            rel = cfg.relative_to(root_resolved).as_posix()
+            _copy_if_regular(root, root_resolved, tree_resolved, rel)
             return
         if current == root_resolved or current == current.parent:
             return
@@ -297,8 +451,7 @@ def _copy_dart_package_config(root: Path, tree: Path, root_pkg: Path) -> None:
 def _prepare_deps(root: Path, tree: Path, group: Group) -> None:
     lang = group.get("language")
     pkg = group["path"]
-    root_pkg = root / pkg
-    work_pkg = tree / pkg
+    root_pkg, work_pkg = root / pkg, tree / pkg
     if lang == "javascript":
         root_resolved, tree_resolved = root.resolve(), tree.resolve()
         _link_node_modules(
@@ -320,71 +473,81 @@ def _prepare_deps(root: Path, tree: Path, group: Group) -> None:
         _link_dir(root_pkg / "Pods", work_pkg / "Pods")
 
 
-def _bun_script_args(cmd: list[str], root_pkg: Path) -> list[str]:
-    try:
-        return package_script_arguments(cmd, root_pkg, bun_only=True)
-    except (OSError, TypeError, ValueError):
-        return cmd
-
-
 def _bun_setup_flags(args: list[str]) -> list[str]:
     kept: list[str] = []
-    skip = False
+    take = False
     for tok in args:
-        if skip:
+        if take:
             kept.append(tok)
-            skip = False
+            take = False
         elif tok in BUN_VALUE_FLAGS:
             kept.append(tok)
-            skip = True
+            take = True
         elif tok.split("=", 1)[0] in BUN_VALUE_FLAGS or tok in BUN_BARE_FLAGS:
             kept.append(tok)
     return kept
 
 
+def _pytest_setup_args(args: list[str]) -> list[str]:
+    kept: list[str] = []
+    mode = ""
+    for tok in args:
+        if mode == "drop":
+            mode = ""
+        elif mode == "keep":
+            kept.append(tok)
+            mode = ""
+        elif tok in PYTEST_DROP_VALUE:
+            mode = "drop"
+        elif tok in PYTEST_KEEP_VALUE:
+            kept.append(tok)
+            mode = "keep"
+        elif tok.startswith("-") and tok not in PYTEST_DROP_BARE:
+            head = tok.split("=", 1)[0]
+            if not head.startswith("--cov") and head not in PYTEST_DROP_VALUE:
+                kept.append(tok)
+    return kept
+
+
 def _resolve_grouped_title(
-    file: Path,
-    test_name: str,
-    group_calls: tuple[str, ...],
-    test_calls: tuple[str, ...],
+    file: Path, test_name: str, group_calls: tuple[str, ...]
 ) -> str:
-    """Resolve full space-joined group + test title from `file` when `test_name` omits its enclosing group."""
-    if " > " in test_name or " › " in test_name:
-        return test_name.replace(" › ", " ").replace(" > ", " ")
-    if not file.is_file():
-        return test_name
-    names = "|".join(re.escape(call) for call in (*group_calls, *test_calls))
-    token = re.compile(
-        rf"([{{}}])|(?<![\w.$])({names})\s*\(\s*(?:\"([^\"\n]+)\"|'([^'\n]+)'|`([^`\n]+)`)"
-    )
-    stack: list[tuple[int, str]] = []
-    depth = 0
-    for match in token.finditer(file.read_text(errors="replace")):
-        brace, call = match.group(1), match.group(2)
-        title = match.group(3) or match.group(4) or match.group(5) or ""
-        if brace == "{":
-            depth += 1
-        elif brace == "}":
-            depth = max(0, depth - 1)
-            while stack and depth <= stack[-1][0]:
-                stack.pop()
-        elif call in group_calls:
-            stack.append((depth, title))
-        elif title == test_name:
-            return " ".join([*(t for _, t in stack), test_name])
-    return test_name
+    """Resolve full space-joined group + test title, matching literal titles before splitting ` > `."""
+    if file.is_file():
+        titles = extract_test_titles(file.read_text(errors="replace"), group_calls)
+        for groups, title in titles:
+            if title == test_name:
+                return " ".join([*groups, title])
+        if " > " in test_name or " › " in test_name:
+            parts = tuple(
+                p.strip() for p in test_name.replace(" › ", " > ").split(" > ")
+            )
+            for groups, title in titles:
+                if (*groups, title)[-len(parts) :] == parts:
+                    return " ".join([*groups, title])
+    return test_name.replace(" › ", " ").replace(" > ", " ")
+
+
+def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
+    if (
+        prefix
+        and Path(prefix[0]).name == "uv"
+        and "run" in prefix
+        and "--no-sync" not in prefix
+        and "--frozen" not in prefix
+    ):
+        at = prefix.index("run") + 1
+        return [*prefix[:at], "--no-sync", *prefix[at:]]
+    return prefix
 
 
 def _python_command(
     root: Path, root_pkg: Path, work_pkg: Path, gate: Gate, target: str
 ) -> tuple[list[str], dict[str, str]] | None:
-    cmd = gate["command"]
-    indices = [
-        i for i, tok in enumerate(cmd) if Path(tok).name in {"pytest", "py.test"}
-    ]
-    if not indices:
+    tokens = _unwrap_shell(gate["command"])
+    idx = _pytest_index(tokens)
+    if idx is None:
         return None
-    idx = indices[-1]
     env = _test_env()
     env.pop("PYTEST_ADDOPTS", None)
     paths = [str(work_pkg / "src")] if (work_pkg / "src").is_dir() else []
@@ -392,14 +555,15 @@ def _python_command(
     if old := env.get("PYTHONPATH"):
         paths.append(old)
     env["PYTHONPATH"] = os.pathsep.join(paths)
-    prefix = managed_command(cmd[: idx + 1], root_pkg)
+    prefix = _ensure_uv_no_sync(managed_command(tokens[: idx + 1], root_pkg))
+    setup = _pytest_setup_args(tokens[idx + 1 :])
     env.update(command_uv_env(prefix) or {})
     if prefix and Path(prefix[0]).name == "uv":
         for base in (root_pkg, root):
             if (venv := base / ".venv").is_dir():
                 env.setdefault("UV_PROJECT_ENVIRONMENT", str(venv))
                 break
-    return [*prefix, "-o", "addopts=", "-q", target], env
+    return [*prefix, *setup, "-o", "addopts=", "-q", target], env
 
 
 def _dart_is_browser(file: Path) -> bool:
@@ -417,9 +581,7 @@ def _dart_is_browser(file: Path) -> bool:
 def _dart_command(
     root_pkg: Path, work_pkg: Path, gate: Gate, rel: str, test_name: str
 ) -> list[str]:
-    exact = _resolve_grouped_title(
-        work_pkg / rel, test_name, ("group",), ("test", "testWidgets")
-    )
+    exact = _resolve_grouped_title(work_pkg / rel, test_name, DART_GROUPS)
     pattern = f"^{re.escape(exact)}$"
     joined = " ".join(gate["command"])
     if "--platform=chrome" in joined and _dart_is_browser(work_pkg / rel):
@@ -427,6 +589,7 @@ def _dart_command(
             *managed_command(["dart"], root_pkg),
             "test",
             "--platform=chrome",
+            "--reporter=json",
             rel,
             "--name",
             pattern,
@@ -436,11 +599,19 @@ def _dart_command(
             *managed_command(["flutter"], root_pkg),
             "test",
             "--no-pub",
+            "--reporter=json",
             rel,
             "--name",
             pattern,
         ]
-    return [*managed_command(["dart"], root_pkg), "test", rel, "--name", pattern]
+    return [
+        *managed_command(["dart"], root_pkg),
+        "test",
+        "--reporter=json",
+        rel,
+        "--name",
+        pattern,
+    ]
 
 
 def _swift_declaring_class(file: Path, test_name: str, fallback: str) -> str:
@@ -473,6 +644,27 @@ def _strip_xcode_coverage(tokens: list[str]) -> list[str]:
     return out
 
 
+def _xcode_command(cmd: list[str], selector: str) -> list[str] | None:
+    bundle_args = ["-resultBundlePath", XCODE_RESULT_BUNDLE]
+    if cmd[:2] == ["sh", "-c"] and len(cmd) >= 3:
+        script = cmd[2]
+        for cut in ("; xcrun xcresulttool", "; xcrun xccov"):
+            script = script.split(cut, 1)[0]
+        script = script.replace("-enableCodeCoverage YES", "").replace(
+            "-resultBundlePath coverage/tests.xcresult", ""
+        )
+        added = f"-resultBundlePath {XCODE_RESULT_BUNDLE} {shlex.quote(selector)}"
+        script = XCODEBUILD_TEST.sub(
+            lambda m: f"xcodebuild{m.group(1)}test {added}", script, count=1
+        )
+        return [cmd[0], cmd[1], script, *cmd[3:]]
+    cleaned = _strip_xcode_coverage(cmd)
+    if "test" in cleaned:
+        at = cleaned.index("test") + 1
+        return [*cleaned[:at], *bundle_args, selector, *cleaned[at:]]
+    return None
+
+
 def _swift_command(
     root_pkg: Path, work_pkg: Path, gate: Gate, rel_test: str, test_name: str
 ) -> list[str] | None:
@@ -482,37 +674,17 @@ def _swift_command(
         work_pkg / rel_test if (work_pkg / rel_test).is_file() else root_pkg / rel_test
     )
     cls = _swift_declaring_class(src, test_name, PurePosixPath(rel_test).stem)
-    if (root_pkg / "Package.swift").is_file() or (
-        Path(cmd[0]).name == "swift" and "xcodebuild" not in joined
-    ):
+    if "xcodebuild" in joined:
+        target = PurePosixPath(rel_test).parts[0]
+        return _xcode_command(cmd, f"-only-testing:{target}/{cls}/{test_name}")
+    tokens = _unwrap_shell(cmd)
+    if tokens and Path(tokens[0]).name == "swift":
         return [
             *managed_command(["swift"], root_pkg),
             "test",
             "--filter",
             f"{cls}/{test_name}",
         ]
-    if "xcodebuild" not in joined:
-        return None
-    target = PurePosixPath(rel_test).parts[0]
-    selector = f"-only-testing:{target}/{cls}/{test_name}"
-    if cmd[:2] == ["sh", "-c"] and len(cmd) >= 3:
-        script = cmd[2]
-        for cut in ("; xcrun xcresulttool", "; xcrun xccov"):
-            script = script.split(cut, 1)[0]
-        script = script.replace("-enableCodeCoverage YES", "").replace(
-            "-resultBundlePath coverage/tests.xcresult", ""
-        )
-        script = re.sub(
-            r"\bxcodebuild\b([^;\n]*?)\btest\b",
-            lambda m: f"xcodebuild{m.group(1)}test {shlex.quote(selector)}",
-            script,
-            count=1,
-        )
-        return [cmd[0], cmd[1], script, *cmd[3:]]
-    cleaned = _strip_xcode_coverage(cmd)
-    if "test" in cleaned:
-        at = cleaned.index("test") + 1
-        return [*cleaned[:at], selector, *cleaned[at:]]
     return None
 
 
@@ -537,18 +709,18 @@ def single_test_command(
     if lang == "python":
         return _python_command(root, root_pkg, work_pkg, gate, f"{rel}::{node_target}")
     if lang == "javascript":
-        args = _bun_script_args(gate["command"], root_pkg)
+        args = package_script_arguments(gate["command"], root_pkg, bun_only=True)
         if not args or Path(args[0]).name != "bun" or "test" not in args[1:]:
             return None
         test_idx = args.index("test", 1)
-        setup = _bun_setup_flags(args[test_idx + 1 :])
-        exact = _resolve_grouped_title(
-            work_pkg / rel, test_name, ("describe",), ("test", "it")
-        )
+        pre_setup = _bun_setup_flags(args[1:test_idx])
+        post_setup = _bun_setup_flags(args[test_idx + 1 :])
+        exact = _resolve_grouped_title(work_pkg / rel, test_name, JS_GROUPS)
         cmd = [
             *managed_command(["bun"], root_pkg),
+            *pre_setup,
             "test",
-            *setup,
+            *post_setup,
             rel,
             "-t",
             f"^{re.escape(exact)}$",
@@ -563,9 +735,68 @@ def single_test_command(
 
 
 def _remove_worktree(root: Path, tree: Path) -> None:
-    _git(root, "worktree", "remove", "--force", str(tree))
-    if tree.exists():
-        shutil.rmtree(tree, ignore_errors=True)
+    done = _git(root, "worktree", "remove", "--force", str(tree))
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout).strip()
+        raise RuntimeError(f"git worktree remove failed for {tree}: {detail}")
+
+
+def _json_events(output: str) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for line in output.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def _dart_json_verdict(output: str) -> str | None:
+    names: dict[int, str] = {}
+    passed = failed = 0
+    for event in _json_events(output):
+        kind = event.get("type")
+        if kind == "testStart" and isinstance(t := event.get("test"), dict):
+            if isinstance(tid := t.get("id"), int):
+                names[tid] = str(t.get("name") or "")
+        elif kind == "testDone":
+            tid = event.get("testID")
+            name = names.get(tid, "") if isinstance(tid, int) else ""
+            if (
+                event.get("hidden")
+                or event.get("skipped")
+                or name.startswith("loading ")
+            ):
+                continue
+            result = event.get("result")
+            passed += int(result == "success")
+            failed += int(result in {"failure", "error"})
+    return "fail" if failed > 0 else ("pass" if passed > 0 else None)
+
+
+def _judge_xcode_summary(summary_text: str, item: Target) -> str | None:
+    short = item.pre_fix[:12]
+    try:
+        summary = json.loads(summary_text)
+    except json.JSONDecodeError:
+        summary = None
+    if isinstance(summary, dict):
+        passed, failed = summary.get("passedTests"), summary.get("failedTests")
+        if type(failed) is int and failed > 0:
+            return None
+        if type(passed) is int and passed > 0 and failed == 0:
+            return (
+                f"`{item.path}::{item.name}` passes on the code before the fix at "
+                f"`{short}`; it does not reproduce the bug."
+            )
+    return (
+        f"`{item.path}::{item.name}` did not run and fail on the pre-fix tree at "
+        f"`{short}`: no completed test verdict in Xcode result bundle"
+    )
 
 
 def _passed_output(lang: str | None, output: str) -> bool:
@@ -575,10 +806,12 @@ def _passed_output(lang: str | None, output: str) -> bool:
         return " passed" in output
     if lang == "javascript":
         return " pass\n" in padded and " 0 pass\n" not in padded
-    if lang == "dart":
-        return "All tests passed!" in output and "No tests" not in output
     if lang == "swift":
-        return "0 tests" not in low and ("executed " in low or "passed" in low)
+        return "executed 0 tests" not in low and (
+            ("test case " in low and " passed" in low)
+            or "✔ test " in low
+            or "executed " in low
+        )
     return False
 
 
@@ -591,11 +824,17 @@ def _failed_output(lang: str | None, returncode: int, output: str) -> bool:
         return "(fail) " in output or (
             " fail\n" in padded and " 0 fail\n" not in padded
         )
-    if lang == "dart":
-        return "Some tests failed" in output or "[E]" in output
     if lang == "swift":
-        return "failed" in low and ("test " in low or "executed " in low)
-    return True
+        return (
+            ("test case " in low and " failed" in low)
+            or "✘ test " in low
+            or (
+                "executed " in low
+                and "0 failures" not in low
+                and "executed 0 tests" not in low
+            )
+        )
+    return False
 
 
 def _judge_outcome(
@@ -603,17 +842,79 @@ def _judge_outcome(
 ) -> str | None:
     """Return None when the test ran and failed; else the refusal explaining pass or incomplete run."""
     short = item.pre_fix[:12]
-    if returncode == 0 and _passed_output(lang, output):
+    if lang == "dart":
+        verdict = _dart_json_verdict(output)
+        if verdict == "fail":
+            return None
+        if verdict == "pass":
+            return (
+                f"`{item.path}::{item.name}` passes on the code before the fix at "
+                f"`{short}`; it does not reproduce the bug."
+            )
+    elif returncode == 0 and _passed_output(lang, output):
         return (
             f"`{item.path}::{item.name}` passes on the code before the fix at "
             f"`{short}`; it does not reproduce the bug."
         )
-    if returncode != 0 and _failed_output(lang, returncode, output):
+    elif returncode != 0 and _failed_output(lang, returncode, output):
         return None
     tail = " ".join(output.strip().splitlines()[-3:])[:200]
     return (
         f"`{item.path}::{item.name}` did not run and fail on the pre-fix tree at "
         f"`{short}` (exit {returncode}): {tail}"
+    )
+
+
+def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str | None:
+    built = single_test_command(
+        root, tree, item.group, item.gate, item.path, item.name, item.node
+    )
+    if built is None:
+        return None
+    cmd, env = built
+    work_pkg = tree / item.group["path"]
+    is_xcode = item.group.get("language") == "swift" and "xcodebuild" in " ".join(cmd)
+    bundle = work_pkg / XCODE_RESULT_BUNDLE
+    if is_xcode and bundle.exists():
+        shutil.rmtree(bundle)
+    try:
+        ran = run_in_group(
+            cmd,
+            cwd=work_pkg,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            errors="replace",
+        )
+    except (subprocess.TimeoutExpired, OSError) as error:
+        return (
+            f"`{item.path}::{item.name}` did not run and fail on the "
+            f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
+        )
+    if is_xcode:
+        if not bundle.exists():
+            return _judge_xcode_summary("", item)
+        summary = run_in_group(
+            [
+                "xcrun",
+                "xcresulttool",
+                "get",
+                "test-results",
+                "summary",
+                "--path",
+                str(bundle),
+            ],
+            cwd=work_pkg,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            errors="replace",
+        )
+        return _judge_xcode_summary(summary.stdout or "", item)
+    return _judge_outcome(
+        item.group.get("language"), ran.returncode, ran.stdout or "", item
     )
 
 
@@ -651,34 +952,7 @@ def _run_group(
                 if item.group["path"] not in prepared:
                     _prepare_deps(root, tree, item.group)
                     prepared.add(item.group["path"])
-                built = single_test_command(
-                    root, tree, item.group, item.gate, item.path, item.name, item.node
-                )
-                if built is None:
-                    continue
-                cmd, env = built
-                try:
-                    ran = run_in_group(
-                        cmd,
-                        cwd=tree / item.group["path"],
-                        env=env,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        timeout=timeout,
-                        errors="replace",
-                    )
-                except (subprocess.TimeoutExpired, OSError) as error:
-                    problem = (
-                        f"`{item.path}::{item.name}` did not run and fail on the "
-                        f"pre-fix tree at `{pre_fix[:12]}`: {error}"
-                    )
-                    print(f"FAIL {problem}", flush=True)
-                    problems.append(problem)
-                    continue
-                out = ran.stdout or ""
-                if problem := _judge_outcome(
-                    item.group.get("language"), ran.returncode, out, item
-                ):
+                if problem := _run_one_target(root, tree, item, timeout):
                     print(f"FAIL {problem}", flush=True)
                     problems.append(problem)
         finally:
@@ -693,7 +967,7 @@ def regression_red_problems(
     failed_gates: Sequence[str] = (),
     *,
     shard: str | None = None,
-    ran: Mapping[str, bool] | None = None,
+    ran: Mapping[str, bool],
 ) -> list[str]:
     """Run each eligible `Regression:` test on its pre-fix tree and return failures for any that pass or fail to run."""
     point = base or judged_point(root)
@@ -718,13 +992,7 @@ def check_regressions(
     failed_gates: Sequence[str],
     shard: str | None,
 ) -> bool:
-    """Full-check/CI entry point called from `process_group.finish_check`, skipping partial runs and one-commit checks."""
-    if (
-        shard not in {None, "rest", "1"}
-        or "HARD_ENG_ONE_COMMIT" in os.environ
-        or any(k.endswith("@related") for k in (*failed_gates, *SETTLED))
-    ):
-        return False
+    """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
     return bool(
         regression_red_problems(
             root, base, groups, failed_gates, shard=shard, ran=dict(SETTLED)
