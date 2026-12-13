@@ -1,49 +1,61 @@
-# Hosted sources beyond a CI deploy job
+# Hosted sources beyond a CI deploy job and quick-mode HE-ENV-CONFIG debt
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
-The hosted signal of HE-ENV-CONFIG, `env_config.deploy_environments` from the #1192 hotfix, also marks a project as hosted in production when it tracks a `vercel.json`, a wrangler config, an Appwrite config with functions or sites, a `codemagic.yaml`, an Inno Setup `.iss` script, or a workflow that runs `notarytool`. The `opennext` canary flow gives its new project the step a real project takes. Non-goals: GitHub Pages sites, a `.vercel/project.json` link that only the local disk holds, `firebase.json`.
-Journeys: N/A — Hard Eng has no app screens.
+The hosted signal of HE-ENV-CONFIG (`env_config.deploy_environments` from the #1192 hotfix) also marks a project as hosted in production when it tracks a `vercel.json`, a wrangler config (`wrangler.toml`, `wrangler.json`, or `wrangler.jsonc`), an Appwrite config (`appwrite.json` or `appwrite.config.json`) with a non-empty `functions` or `sites` list, a `codemagic.yaml`, an Inno Setup `.iss` script, or a CI workflow job (`.github/workflows/*.y*ml` or `.gitlab-ci.yml`) that runs `notarytool` on a non-comment line. It also repairs the four CI reader cases assigned to this follow-up by `features/sentry-hosted/PLAN.md`: inline `environment: {name: ..., url: ...}` maps read only the `name:` value; folded `name: >-` / `|` scalar blocks read their indented body; `refs/heads/...` and `refs/tags/...` branch checks in expressions do not trigger hosted environments by their ref path; and GitLab global keys (`default`, `include`, `stages`, `variables`, `workflow`) skip jobs only in `.gitlab-ci.yml`. `sentry_notice` in setup reads the same tracked host configs (falling back to regular root files outside a Git repository) so setup prints `Sentry setup pending:` until `environments/production.json` holds a valid tagged DSN, then clears it. Quick mode (`env_config_quick_check`) keeps skipping hosted detection (`stack=False`). The `opennext` canary flow in `release_canary.py` adds Biome-formatted `environments/local.json` (`dsn: null`) and `environments/production.json` (with a valid tagged Sentry DSN) plus `.env.local`/`.env.*.local` `.gitignore` entries so its scaffold passes full checks. Also closes #1215: in quick mode (Stop and pre-push), `env_config.env_config_quick_check` filters findings through `debt_rules.recorded_rules` with `check_fixed=False` and `base=point` from `comments.validate_suppressions` whenever `hard-eng.debt.json` exists, so config edits pass when all findings are recorded and mixed edits report only new/unrecorded hits; `debt_rules.on_added` matches file paths containing spaces so replacing a recorded env read in a spaced path still fails in both quick and full modes. Non-goals: GitHub Pages sites, a `.vercel/project.json` link, `firebase.json`, Appwrite configs with empty or absent `functions`/`sites`, GitLab `!reference` tags, fan-out PRs into installed projects, host configs under tool/test/fixture/mock folders (`.hooks/`, `.agents/`, `.claude/`, `.codex/`, `node_modules/`, `vendor/`, `test`, `tests`, `__tests__`, `fixtures`, `fixture`, `mocks`, `mock`, `testdata`, `__mocks__`, `__fixtures__`, `e2e`, `integration_test`, `test_driver`), changing full-check `fixed_lines` enforcement, or building a second debt filter for `:1` file-wide hits.
+Journeys: N/A — Hard Eng has no app screens; the change is full/quick checks, setup notice, canary fixture, and reference text.
 
 ## Sources + coverage
 
-Sources: the coordinator's hosted survey note of 12 Dec, read in full; features/sentry-hosted/PLAN.md, read in full
-Reviewer: Pending
+Sources: features/sentry-hosted/PLAN.md, read in full; the coordinator's hosted survey note of 12 Dec, read in full; hard-eng issue #1215, read in full; the coordinator's brief folding #1215 into sentry-hosted-sources of 13 Dec, read in full
+Reviewer: Codex second reader, 13 Dec — 7 points; fixed: added the four #1192 CI reader cases, full-check DSN/pending refusal + setup clear/non-Git behavior, explicit quick-mode/GitLab/fan-out/tool-folder boundaries, #1215 pass/mixed/full-mode `on_added` outcomes, explicit `opennext` DSN + `install_new` audit + full-check pass criteria, resolved the inconsistent survey count, and clarified `hook_work.py` base for both `origin/main` and post-rebase `origin/develop`
 Deliverables: None
 
-- Coordinator's survey note, the signal catches Vercel, Cloudflare, Appwrite functions and desktop or phone release builds: In scope — Logic: on the survey's 16 repos with Hard Eng, the sources above mark 15; the 2 left are a GitHub Pages docs site and a phone app with no release path in its repo
-- Coordinator's hotfix note, a canary flow that reaches the refusal gets the real step: In scope — the `opennext` starter ships a wrangler config, so its flow adds `environments/` files with a Sentry DSN
+- Coordinator's survey note (16 non-CI-deploying Hard Eng repos: 14 match the 6 new sources and 2 non-goals remain, a GitHub Pages docs site and a phone app with no release path; dropping the inconsistent "15" typo from the earlier draft): In scope — Regression: a project that tracks a `vercel.json` and has no CI deploy job is hosted in production, and the full check fails (also under pending debt) until `environments/production.json` holds a valid tagged Sentry DSN
+- Coordinator's survey note, each hosted source marks production and setup prints and clears the Sentry notice safely inside and outside Git: In scope — Each source marks the project as hosted in production: a `vercel.json`, a wrangler config (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`), an Appwrite config (`appwrite.json`, `appwrite.config.json`) with non-empty `functions` or `sites`, a `codemagic.yaml`, an `.iss` script, and a workflow job that runs `notarytool`; setup prints `Sentry setup pending:` for a tracked host config, clears it once the DSN is present, and works outside a Git repository
+- features/sentry-hosted/PLAN.md review declines assigned to this follow-up (inline map, folded name, branch ref check, GitHub job IDs): In scope — The CI deploy reader reads only `name` in inline `environment: {...}` maps, reads folded `name: >-` / `|` blocks, ignores `refs/heads/...` and `refs/tags/...` in expressions, and skips GitLab global keys only in `.gitlab-ci.yml`
+- features/sentry-hosted/PLAN.md boundaries and non-goals (quick mode skips hosted detection, GitHub Pages, `.vercel/project.json`, `firebase.json`, Appwrite without functions/sites, tool/test/fixture folders, GitLab `!reference`, no fan-out PRs): In scope — Non-goals stay inactive and quick mode skips hosted detection: GitHub Pages sites, `.vercel/project.json`, `firebase.json`, an Appwrite config with no functions or sites, commented `notarytool` lines, and host configs under `.agents/` or `tests/fixtures/` stay inactive, while quick mode skips hosted detection
+- Coordinator's hotfix note, every `install_new` flow audited and `opennext` gets the real step: In scope — The `opennext` canary flow adds Biome-formatted `environments/local.json` (`dsn: null`) and `environments/production.json` (with a valid tagged Sentry DSN) plus `.env.local`/`.env.*.local` `.gitignore` entries so `env_config_findings` returns clean; no other `install_new` flow (`flutter`, `nextjs`, `vite`, `python`, `itsdangerous`) tracks any hosted source
+- features/sentry-hosted/PLAN.md rule text, `env-config.md` Activation names each source: In scope — Rule text: the Activation section of `.agents/skills/he/references/env-config.md` names each hosted source and non-goal
+- Issue #1215 problem and reproduction, pre-push and Stop refuse recorded HE-ENV-CONFIG findings on config edits while full check passes: In scope — Regression: quick mode passes after a config edit (such as `.gitignore`) when all HE-ENV-CONFIG findings are recorded in `hard-eng.debt.json`, and in a mixed case reports only unrecorded or newly added findings
+- Issue #1215 suggestion, reuse `debt_rules.recorded_rules` without adding a second filter and still refuse new env reads (including spaced paths in both quick and full modes), unrecorded hits, secrets, and full-check `fixed_lines`: In scope — Quick mode reuses `debt_rules.recorded_rules` with `check_fixed=False` and `base` from `comments.validate_suppressions`, skipping unrelated rules and `stack=False` omissions while still refusing newly added env reads (including paths with spaces in both quick and full modes), unrecorded hits, and secret findings, and keeping full-check `fixed_lines` enforcement intact
 
 ## Repository context
 
-Owners: `.hooks/env_config.py` (`deploy_environments`); `release_canary.py` (`install_new`); `.agents/skills/he/references/env-config.md` (Activation).
-Same cause: features/sentry-hosted/PLAN.md
+Owners: `.hooks/env_config.py` (`deploy_environments`, `sentry_notice`, `env_config_quick_check`), `.hooks/debt_rules.py` (`recorded_rules`, `on_added`), `.hooks/comments.py` (`validate_suppressions`), `release_canary.py` (`add_documents`, `install_new`), `.agents/skills/he/references/env-config.md` (`Activation`), `tests/agent_doc_text.py` and `tests/test_agent_doc_cases.py` (agent judge case for the changed rule sentence).
+Same cause: (1) Hosted sources beyond CI deploy jobs and the four CI deploy reader fixes share `env_config.deploy_environments` from `features/sentry-hosted/PLAN.md`; `env_config_findings`, `env_config_command`, and `sentry_notice` all route through `deploy_environments`. (2) For #1215, `comments.validate_suppressions` called `env_config_quick_check` in quick mode, which ran whole-project `env_config_findings(root, stack=False)` without `debt_rules.recorded_rules`; searched `.hooks/comments.py` and `.hooks/` for `whole_project`/`whole_blocks`/`env_config_quick_check` and confirmed every other quick-mode check scans only added/changed lines or changed skill/design files. `debt_rules.on_added` split at the first space, dropping line numbers in spaced paths for both full and quick modes; fixing `on_added` once fixes all callers.
+Single source: hosted detection → `.hooks/env_config.py` (`deploy_environments` and its helpers), reused by `env_config_findings`, `env_config_command`, and `sentry_notice`; rule-finding debt matching and `never_recorded` secret exclusions → `.hooks/debt_rules.py` (`recorded_rules`, `on_added`), reused by `whole_project.whole_blocks` and `env_config.env_config_quick_check`; `.gitignore` line appending in `release_canary.py` → reuses `local_stack_setup.with_ignores`.
 
 ## Decisions + authorization
 
-Blockers: the second reader runs when this plan is built, after the #1192 hotfix merges; the coordinator picks its route
-Handoff: Clarification
-Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
-Hosts: the full check runs in every host and in CI.
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11) and coordinator brief of 13 Dec folding #1215 under `features/sentry-hosted-sources/PLAN.md`.
+Hosts: the full check, quick check, Stop, pre-push, and setup notice run across Claude Code, Codex, and Antigravity; the changed rule text in `env-config.md` is verified on both Claude and Codex via `tests/agent_checks.py --judge`.
 
 ## Acceptance + steps
 
-- [ ] Regression: a project that tracks a `vercel.json` and has no CI deploy job is hosted in production → `tests/test_env_config.py::test_a_tracked_host_config_marks_production`, fixed in `.hooks/env_config.py`
-- [ ] Each source marks the project as hosted in production: a `vercel.json`, a wrangler config, an Appwrite config with functions or sites, a `codemagic.yaml`, an `.iss` script and a workflow that runs `notarytool` → `tests/test_env_config.py`, in `.hooks/env_config.py`
-- [ ] The `opennext` canary flow adds `environments/` files with a Sentry DSN before its check → `tests/test_release_canary.py`, in `release_canary.py`
-- [ ] Rule text: the Activation section of `.agents/skills/he/references/env-config.md` names each source → `tests/test_skill_links.py`
+- [ ] Regression: a project that tracks a `vercel.json` and has no CI deploy job is hosted in production, and the full check fails (also under pending debt) until `environments/production.json` holds a valid tagged Sentry DSN → `tests/test_env_config.py::test_a_tracked_host_config_marks_production`, fixed in `.hooks/env_config.py`
+- [ ] Each source marks the project as hosted in production: a `vercel.json`, a wrangler config (`wrangler.toml`, `wrangler.json`, `wrangler.jsonc`), an Appwrite config (`appwrite.json`, `appwrite.config.json`) with non-empty `functions` or `sites`, a `codemagic.yaml`, an `.iss` script, and a workflow job that runs `notarytool`; setup prints `Sentry setup pending:` for a tracked host config, clears it once the DSN is present, and works outside a Git repository → `tests/test_env_config.py::test_a_tracked_host_config_marks_production`, in `.hooks/env_config.py`
+- [ ] The CI deploy reader reads only `name` in inline `environment: {...}` maps, reads folded `name: >-` / `|` blocks, ignores `refs/heads/...` and `refs/tags/...` in expressions, and skips GitLab global keys only in `.gitlab-ci.yml` → `tests/test_env_config.py::test_ci_deploy_reader_handles_inline_maps_folded_names_ref_checks_and_github_job_ids`, in `.hooks/env_config.py`
+- [ ] Non-goals stay inactive and quick mode skips hosted detection: GitHub Pages sites, `.vercel/project.json`, `firebase.json`, an Appwrite config with no functions or sites, commented `notarytool` lines, and host configs under `.agents/` or `tests/fixtures/` stay inactive, while quick mode skips hosted detection → `tests/test_env_config.py::test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files`, in `.hooks/env_config.py`
+- [ ] The `opennext` canary flow adds Biome-formatted `environments/local.json` (`dsn: null`) and `environments/production.json` (with a valid tagged Sentry DSN) plus `.env.local`/`.env.*.local` `.gitignore` entries so `env_config_findings` returns clean; no other `install_new` flow (`flutter`, `nextjs`, `vite`, `python`, `itsdangerous`) tracks any hosted source → `tests/test_release_canary.py::test_opennext_canary_adds_environments_with_sentry_dsn`, in `release_canary.py`
+- [ ] Rule text: the Activation section of `.agents/skills/he/references/env-config.md` names each hosted source and non-goal → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_needs_its_changed_rule_sentence_and_no_edit`, `tests/test_skill_links.py`, and Claude + Codex `tests/agent_checks.py --judge --case hosted-env-sources`, in `.agents/skills/he/references/env-config.md`, `tests/agent_doc_text.py`, and `tests/test_agent_doc_cases.py`
+- [ ] Regression: quick mode passes after a config edit (such as `.gitignore`) when all HE-ENV-CONFIG findings are recorded in `hard-eng.debt.json`, and in a mixed case reports only unrecorded or newly added findings → `tests/test_env_config.py::test_quick_check_skips_recorded_env_config_debt_and_unrelated_rules`, fixed in `.hooks/debt_rules.py`, `.hooks/env_config.py`, and `.hooks/comments.py`
+- [ ] Quick mode reuses `debt_rules.recorded_rules` with `check_fixed=False` and `base` from `comments.validate_suppressions`, skipping unrelated rules and `stack=False` omissions while still refusing newly added env reads (including paths with spaces in both quick and full modes), unrecorded hits, and secret findings, and keeping full-check `fixed_lines` enforcement intact → `tests/test_env_config.py::test_quick_check_still_refuses_new_env_reads_unrecorded_hits_and_secrets_with_debt`, in `.hooks/debt_rules.py`, `.hooks/env_config.py`, and `.hooks/comments.py`
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: the base is the #1192 hotfix branch, where `tests/test_env_config.py` passes 16 of 16 and the 16 test files that read its changed files pass 485 of 485
-Execution: one builder after the #1192 hotfix merges; the coordinator picks a hotfix or a develop PR
+Evidence: On `origin/main` (`2732c52fcc06`), `tests/test_env_config.py` passed (16 passed in 10.81s). Audited every `install_new` flow in `release_canary.py` and `new_project.py` (`.agents/starters/`): only `opennext` tracks a hosted config (`wrangler.jsonc`); `flutter`, `nextjs`, `vite`, `python`, and brownfield `itsdangerous` track none.
+Execution: One builder in this worktree from `origin/main` (`2732c52fcc06`), holding locally until `join/main` lands on `origin/develop`: commit this Ready plan first; commit failing red tests for hosted sources, the 4 CI reader cases, `opennext` canary, and #1215 (including spaced paths in quick and full modes); implement the fixes, rule text, and agent judge case; run Writing Great Skills Reader + Claude and Codex `agent_checks.py --judge`; verify focused pytest, `hook_work.py --base origin/main --case <installed-project>` before first review (and rerun with `--base origin/develop` after rebasing onto `origin/develop`), `Complete`, and `challenge --local`.
 
 ## Risks + recovery
 
-- More installed projects turn red on their next update, each hosted one until its files hold a Sentry DSN. Recovery: revert the change.
+- Hosted projects that track `vercel.json`, wrangler config, Appwrite functions/sites, `codemagic.yaml`, `.iss`, or a `notarytool` workflow turn red on their next update until they add `environments/` with a Sentry DSN; setup prints the Sentry steps. Recovery: revert the commits.
+- Skipping `fixed_lines` (`check_fixed=False`) applies only in quick mode; `whole_project.whole_blocks` keeps `check_fixed=True` so full checks and CI still enforce `HE-DEBT-SHRINK-ONLY`. `debt_rules.never_recorded` continues to block secret and missing-deploy-DSN findings even under `pending` or forged records.
 
 ## ux_reference
 
@@ -51,9 +63,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the build records it
-E2E: N/A — full check text.
-Real service: N/A — the check reads local files.
-AI calls: N/A — no AI or paid-media call.
-Retro: Pending — the build runs it
+E2E: N/A — full/quick checks, setup notice, canary fixture, and reference text with no app user journey.
+Real service: N/A — reads local repo files and debt records only; calls no outside service.
+AI calls: N/A — product code makes no AI call; `agent_checks.py --judge` runs only during rule-text verification.
+Delivery target: Merge
+Delivery: Pending — required remote proof.
