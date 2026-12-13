@@ -56,6 +56,7 @@ class Shipment:
     rule_note: str | None = None
     method: str = "rebase"
     opened_at: str | None = None
+    hotfix_target: str | None = None
 
 
 class ShippingError(ValueError):
@@ -910,6 +911,7 @@ def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
 def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
     from ship_record import base_matches, merge_method
     from ship_scope import (
+        hotfix_target,
         plan_scope,
         target_problem,
         verify_stage_files_and_checks,
@@ -927,7 +929,11 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         raise ShippingError("PR URL repository does not match origin")
     _clean(resolved_root)
     resolved_plan, target = plan_scope(
-        resolved_root, plan, policy, (owner, name, number), stage == "ready"
+        resolved_root,
+        plan,
+        policy,
+        lambda: _pull(resolved_root, owner, name, number),
+        stage == "ready",
     )
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
@@ -975,6 +981,7 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         if current != pull:
             raise ShippingError("PR changed during shipping verification")
     method = merge_method(resolved_root, repository, pull, policy["base"])
+    hotfix = hotfix_target(resolved_root, pull, policy["base"], method)
     return Shipment(
         resolved_root,
         resolved_plan,
@@ -991,4 +998,5 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         rule_note,
         method,
         pull.created_at,
+        hotfix,
     )
