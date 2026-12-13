@@ -265,6 +265,7 @@ def _join_diff(
 def _judge_join_or_merged(
     root: Path,
     base: str,
+    actual: Record | None,
     current: Record,
     run: tuple[list[Group], list[Group]],
     found: tuple[set[str], dict[str, str]],
@@ -274,29 +275,23 @@ def _judge_join_or_merged(
     from debt import derived, require_shrink
     from debt_change import (
         direct_join,
+        dropped_foreign_mark,
         foreign,
         join_base,
-        join_target,
         merged_change,
-        missing_foreign_mark,
         own_record,
     )
 
-    if (
-        not current.lines()
-        and not current.pending
-        and (missing_mark := missing_foreign_mark(root, base, True))
+    if not (actual is not None and foreign(root, base, actual)) and (
+        dropped := dropped_foreign_mark(root, base, actual, True)
     ):
-        raise ValueError("\n".join(missing_mark))
-    target = join_target(root, base) or base
+        raise ValueError("\n".join(dropped))
     if (
-        not foreign(root, target, current)
-        and join_base(root, target, own_record(root, target)) is not None
+        not foreign(root, base, current)
+        and join_base(root, base, own_record(root, base)) is not None
     ):
         require_shrink(root, base)
-        fresh, refused, left_out = derived(
-            root, target, run, found, None, None, not only
-        )
+        fresh, refused, left_out = derived(root, base, run, found, None, None, not only)
         problems = [
             f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
             for key in refused
@@ -317,7 +312,7 @@ def _judge_join_or_merged(
         if problems:
             raise ValueError("\n".join(problems))
         return 0
-    if merged_change(root, target, current):
+    if merged_change(root, base, current):
         require_shrink(root, base)
         return 0
     return None
@@ -332,15 +327,18 @@ def judge_update(
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, derived, gate_keys
+    from debt_change import join_target
 
+    base = join_target(root, base) or base
     failed = found[0] | (
         {key for key, bad in RAN.items() if bad} if AFTER_RUN else set()
     )
     found = failed & gate_keys(run[1]), found[1]
-    current = load_record(root) or Record({}, {}, [])
+    actual = load_record(root)
+    current = actual or Record({}, {}, [])
     if (
         done := _judge_join_or_merged(
-            root, base, current, run, found, bool(languages.only)
+            root, base, actual, current, run, found, bool(languages.only)
         )
     ) is not None:
         return done

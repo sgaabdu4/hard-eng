@@ -147,21 +147,42 @@ def counts(
     return found
 
 
-def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
+def rule_lines(
+    root: Path, base: str | None, refused: Counter[str] | None = None
+) -> dict[str, Counter[str]]:
     """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
+    from debt_change import join_target
     from whole_project import whole_kinds
 
-    places = added_places(root, base) if base is not None else {}
+    target = join_target(root, base) if base is not None else None
+    places = added_places(root, target) if target is not None else {}
     kinds = whole_kinds(root)
     lines: dict[str, Counter[str]] = {}
     for (header, hits), row in zip(
-        kinds, counts(root, base, places, kinds), strict=True
+        kinds, counts(root, target, places, kinds), strict=True
     ):
         key = rule_key(header)
         for hit, (line, count, _) in zip(hits, row, strict=True):
-            if count and not never_recorded(key, hit):
+            if never_recorded(key, hit):
+                if refused is not None:
+                    refused[f"rule {key}"] += 1
+            elif count:
                 lines.setdefault(key, Counter())[DIGIT_RUN.sub("N", line)] += count
     return lines
+
+
+def _rule_places(
+    root: Path, base: str | None, added: dict[str, list[tuple[int, str]]]
+) -> tuple[str | None, dict[str, set[int]]]:
+    if (
+        base is not None
+        and os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result"
+    ):
+        from debt_change import join_target
+
+        if (resolved := join_target(root, base)) is not None and resolved != base:
+            return resolved, added_places(root, resolved)
+    return base, places_of(added)
 
 
 def recorded_rules(
@@ -177,7 +198,8 @@ def recorded_rules(
     record = load_record(root)
     if record is None or not (record.rules or record.pending):
         return kinds
-    found = counts(root, base, places_of(added), kinds)
+    target, places = _rule_places(root, base, added)
+    found = counts(root, target, places, kinds)
     available = {
         key: Counter(rule_form(line) for line in found.elements())
         for key, found in record.rules.items()
@@ -201,7 +223,7 @@ def recorded_rules(
     if gone:
         from debt_change import keeps_fixed_rules
 
-        if not keeps_fixed_rules(root, base):
+        if not keeps_fixed_rules(root, target):
             left.append(
                 (
                     f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
@@ -237,14 +259,16 @@ def known_rule_lines(
     root: Path, base: str | None, limit: Record | None, left_out: Counter[str]
 ) -> dict[str, Counter[str]]:
     """The rule lines to record: all at an install or update; else only those the record, or for a waiting mark the base tree, already holds."""
-    rules = rule_lines(root, base)
+    rules = rule_lines(root, base, left_out)
     known = None if limit is None or limit.pending else limit.rules
     if limit is not None and limit.pending and base is not None:
-        known = base_rules(root, base)
+        from debt_change import join_target
+
+        known = base_rules(root, join_target(root, base) or base)
     if known is not None:
         for key, found in rules.items():
             kept = still_found(known.get(key, Counter()), found)
-            left_out[f"rule {key}"] = (found - kept).total()
+            left_out[f"rule {key}"] += (found - kept).total()
             rules[key] = kept
     return {key: found for key, found in rules.items() if found}
 

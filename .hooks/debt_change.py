@@ -162,12 +162,12 @@ def _is_push_ci() -> bool:
 
 
 def _landed_direct_join(root: Path, base: str) -> str | None:
-    """The default-branch parent of a landed CI push merge on the shipping base, when HEAD is git's own merge of `(base, main)` and keeps main's debt file untouched."""
+    """The default-branch parent of a landed CI push merge on the shipping base, when HEAD is git's own merge of `(base, main)` and `parents[1]` is on the default branch's first-parent line after `base`."""
     if not _is_push_ci():
         return None
     from forge import release_branch
     from plans import _git_output
-    from ship_record import _contains, _remote_tip, _unedited
+    from ship_record import _remote_tip, _unedited
 
     parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
     if len(parents) != 2:
@@ -178,12 +178,17 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
         return None
     default = release_branch(root)
     tip = _remote_tip(root, default) if default else None
-    if (
-        tip is None
-        or not _contains(root, parents[1], tip)
-        or _contains(root, parents[1], base_sha)
-        or not _unedited(root, "HEAD", parents[0], parents[1])
-    ):
+    if tip is None:
+        return None
+    try:
+        line = set(
+            _git_output(
+                root, "rev-list", "--first-parent", f"{base_sha}..{tip}"
+            ).split()
+        )
+    except subprocess.CalledProcessError:
+        return None
+    if parents[1] not in line or not _unedited(root, "HEAD", parents[0], parents[1]):
         return None
     return parents[1]
 
@@ -243,6 +248,8 @@ def direct_join(root: Path, base: str | None) -> bool:
 
 def direct_join_active(root: Path) -> bool:
     """Whether the active check (or CI merge base) is a direct join of the default branch."""
+    if pr_head(root) == "HEAD" and not _is_push_ci():
+        return False
     from plans import _git_output, default_branch_point
     from project_files import KEPT
 
@@ -252,11 +259,9 @@ def direct_join_active(root: Path) -> bool:
     )
     if named is not None and named[0] == root and named[1]:
         base: str | None = named[1]
-    elif pr_head(root) != "HEAD" or _is_push_ci():
+    else:
         parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
         base = parents[0] if len(parents) == 2 else default_branch_point(root)
-    else:
-        base = default_branch_point(root)
     return direct_join(root, base)
 
 
@@ -302,21 +307,41 @@ def kept_mark(root: Path, base: str, current: Record) -> list[str] | None:
     return [KEPT.format(current.pending)]
 
 
-def missing_foreign_mark(root: Path, base: str | None, full: bool) -> list[str]:
-    """Refuse deleting a foreign waiting mark unless a join from the branch that owns the mark cleared it."""
+def _no_debt_or_source_change(root: Path, target: str) -> bool:
+    from gate_config import changed_files
+
+    changed = changed_files(root, target)
+    return changed is not None and not ({DEBT_FILE, SOURCE_FILE} & changed)
+
+
+def _foreign_mark_cleared(
+    root: Path, target: str, found: tuple[str, Record] | None
+) -> bool:
+    if found is not None:
+        return True
+    if (tip := join_source(root, target)) is None:
+        return False
+    tip_rec = base_record(root, tip)
+    return tip_rec is None or not foreign(root, target, tip_rec)
+
+
+def dropped_foreign_mark(
+    root: Path, base: str | None, current: Record | None, full: bool
+) -> list[str]:
+    """Refuse deleting or overwriting a foreign waiting mark unless a merge brought a non-foreign record or a join cleared it."""
     if not full or base is None:
         return []
     target = join_target(root, base) or base
+    if current is None and _no_debt_or_source_change(root, target):
+        return []
     found = merged_record(root, target)
     if found is not None and foreign(root, target, found[1]):
         return [KEPT.format(found[1].pending)]
     before = base_record(root, target)
     if before is None or not foreign(root, target, before):
         return []
-    if (tip := join_source(root, target)) is not None:
-        tip_rec = base_record(root, tip)
-        if tip_rec is None or not foreign(root, target, tip_rec):
-            return []
+    if _foreign_mark_cleared(root, target, found):
+        return []
     return [KEPT.format(before.pending)]
 
 
@@ -340,7 +365,7 @@ def received_base(root: Path, base: str | None) -> tuple[Record | None, bool]:
     found = None if before is not None else received_record(root, target)
     if found is not None and not found[1].pending:
         return found[1], False
-    return before, update_change(root, base)
+    return before, update_change(root, target)
 
 
 def kept_lines(
@@ -393,14 +418,46 @@ def combined(before: Record, received: Record, start: Record | None) -> Record |
     )
 
 
-def merge_base_record(root: Path, base: str, commit: str) -> Record | None:
+def _merge_base(root: Path, base: str, commit: str) -> str | None:
     from plans import _git_output
 
     try:
-        point = _git_output(root, "merge-base", base, commit).strip()
+        return _git_output(root, "merge-base", base, commit).strip()
     except subprocess.CalledProcessError:
         return None
-    return base_record(root, point)
+
+
+def merge_base_record(root: Path, base: str, commit: str) -> Record | None:
+    point = _merge_base(root, base, commit)
+    return None if point is None else base_record(root, point)
+
+
+def _retained_debt(
+    root: Path, point: str, commit: str, start: Record, current: Record
+) -> bool:
+    """Whether `commit` kept `start`'s schedules without ever deleting and recreating the debt file since `point`."""
+    n = len(start.schedules)
+    if len(current.schedules) < n or any(
+        total != old_total or prs < old_prs
+        for (total, prs), (old_total, old_prs) in zip(
+            current.schedules[:n], start.schedules, strict=True
+        )
+    ):
+        return False
+    from plans import _git_output
+
+    deleted = _git_output(
+        root,
+        "log",
+        "-m",
+        "--first-parent",
+        "--diff-filter=D",
+        "--format=%H",
+        f"{point}..{commit}",
+        "--",
+        DEBT_FILE,
+    ).strip()
+    return not deleted
 
 
 def _independent_lines(
@@ -426,43 +483,106 @@ def _independent_lines(
     return lines
 
 
-def join_combined(
-    before: Record, received: Record, start: Record | None
-) -> Record | None:
-    """Combine `before` (shipping base) and `received` (default branch) at their common ancestor `start`, keeping shared schedules at the larger PR count and preserving fresh or independent updates on either side."""
-    start_totals: list[int] = [] if start is None else [t for t, _ in start.schedules]
-    n = len(start_totals)
-    left_keeps = bool(n) and [t for t, _ in before.schedules[:n]] == start_totals
-    right_keeps = bool(n) and [t for t, _ in received.schedules[:n]] == start_totals
-    shared = n if left_keeps and right_keeps else 0
-    ours_extra = before.schedules[shared:]
-    theirs_extra = received.schedules[shared:]
-    if left_keeps and right_keeps and not (ours_extra and theirs_extra):
-        return combined(before, received, start)
-    schedules = (
-        [
-            (total, max(ours, theirs))
-            for (total, ours), (_, theirs) in zip(
-                before.schedules[:shared], received.schedules[:shared], strict=True
-            )
-        ]
-        + theirs_extra
-        + ours_extra
-    )
+def _table_overlap(
+    ours: dict[str, Counter[str]],
+    theirs: dict[str, Counter[str]],
+    start: dict[str, Counter[str]],
+    kept: tuple[bool, bool],
+) -> int:
+    """Findings added independently on both sides since `start` that overlap."""
+    left_keeps, right_keeps = kept
+    total = 0
+    for key in ours.keys() & theirs.keys():
+        old = start.get(key, Counter())
+        left_added = ours[key] - (old if left_keeps else Counter())
+        right_added = theirs[key] - (old if right_keeps else Counter())
+        total += (left_added & right_added).total()
+    return total
+
+
+def _trim_schedules(
+    schedules: list[tuple[int, int]], drop: int
+) -> list[tuple[int, int]]:
+    """Reduce independent schedule totals by `drop` so overlapping additions count once."""
+    trimmed: list[tuple[int, int]] = []
+    for total, prs in schedules:
+        cut = min(total, drop)
+        drop -= cut
+        if total > cut:
+            trimmed.append((total - cut, prs))
+    return trimmed
+
+
+def _merged_extras(
+    ours: list[tuple[int, int]], theirs: list[tuple[int, int]], overlap: int
+) -> list[tuple[int, int]]:
+    if not overlap:
+        return theirs + ours
+    ours_prs = max((prs for _, prs in ours), default=0)
+    theirs_prs = max((prs for _, prs in theirs), default=0)
+    if theirs_prs >= ours_prs:
+        return theirs + _trim_schedules(ours, overlap)
+    return ours + _trim_schedules(theirs, overlap)
+
+
+def _shared_only_join(
+    before: Record,
+    received: Record,
+    start: Record | None,
+    shared_schedules: list[tuple[int, int]],
+    extras: tuple[list[tuple[int, int]], list[tuple[int, int]]],
+) -> Record:
+    ours_extra, theirs_extra = extras
+    side = received if theirs_extra else before
+    since = start if ours_extra or theirs_extra else None
     return Record(
-        _independent_lines(
+        kept_lines(
             before.gates,
             received.gates,
-            {} if start is None else start.gates,
-            (left_keeps, right_keeps),
+            side.gates,
+            None if since is None else since.gates,
         ),
-        _independent_lines(
+        kept_lines(
             before.rules,
             received.rules,
-            {} if start is None else start.rules,
-            (left_keeps, right_keeps),
+            side.rules,
+            None if since is None else since.rules,
         ),
-        schedules,
+        shared_schedules + theirs_extra + ours_extra,
+    )
+
+
+def join_combined(
+    before: Record,
+    received: Record,
+    start: Record | None,
+    kept: tuple[bool, bool],
+) -> Record:
+    """Combine `before` (shipping base) and `received` (default branch) at their common ancestor `start`, keeping retained shared schedules at the larger PR count and counting overlapping independent additions once."""
+    left_keeps, right_keeps = kept
+    n = 0 if start is None else len(start.schedules)
+    shared = n if left_keeps and right_keeps else 0
+    shared_schedules = [
+        (total, max(ours, theirs))
+        for (total, ours), (_, theirs) in zip(
+            before.schedules[:shared], received.schedules[:shared], strict=True
+        )
+    ]
+    ours_extra = before.schedules[n:] if left_keeps else before.schedules
+    theirs_extra = received.schedules[n:] if right_keeps else received.schedules
+    if left_keeps and right_keeps and not (ours_extra and theirs_extra):
+        return _shared_only_join(
+            before, received, start, shared_schedules, (ours_extra, theirs_extra)
+        )
+    start_gates = {} if start is None else start.gates
+    start_rules = {} if start is None else start.rules
+    overlap = _table_overlap(
+        before.gates, received.gates, start_gates, kept
+    ) + _table_overlap(before.rules, received.rules, start_rules, kept)
+    return Record(
+        _independent_lines(before.gates, received.gates, start_gates, kept),
+        _independent_lines(before.rules, received.rules, start_rules, kept),
+        shared_schedules + _merged_extras(ours_extra, theirs_extra, overlap),
     )
 
 
@@ -480,9 +600,17 @@ def join_base(root: Path, base: str | None, before: Record | None) -> Record | N
         return received
     if received is None:
         return before
-    start = merge_base_record(root, target, tip)
-    both = join_combined(before, received, start)
-    return before if both is None else both
+    point = _merge_base(root, target, tip)
+    start = None if point is None else base_record(root, point)
+    retained = (
+        (
+            _retained_debt(root, point, target, start, before),
+            _retained_debt(root, point, tip, start, received),
+        )
+        if point is not None and start is not None
+        else (False, False)
+    )
+    return join_combined(before, received, start, retained)
 
 
 def join_problems(root: Path, base: str, current: Record) -> list[str] | None:
@@ -541,7 +669,7 @@ def record_problems(
         or (current.schedules == before.schedules and dependency_bump(root, base))
     ):
         return []
-    if (joined := join_problems(root, base, current)) is not None:
+    if not full and (joined := join_problems(root, base, current)) is not None:
         return joined
     if updating:
         return update_problems(root, base, current, before, full)
@@ -554,12 +682,16 @@ def record_problems(
 
 def keeps_schedules(root: Path, base: str) -> bool:
     """A dependency bump or pure default-branch join keeps each schedule and counts no PR."""
-    return dependency_bump(root, base) or join_source(root, base) is not None
+    target = join_target(root, base) or base
+    return dependency_bump(root, target) or join_source(root, target) is not None
 
 
 def keeps_fixed_rules(root: Path, base: str | None) -> bool:
     """An update PR or a verified CI direct default-branch join does not fail on recorded rule lines that are already fixed."""
-    return base is not None and (update_change(root, base) or direct_join(root, base))
+    target = join_target(root, base)
+    return target is not None and (
+        update_change(root, target) or direct_join(root, target)
+    )
 
 
 def recording_base(
@@ -576,18 +708,18 @@ def recording_base(
     if not update and (joined := join_base(root, target, before)) is not None:
         return joined, False, True
     if found is None or found[1].pending:
-        return before, update_change(root, base), False
+        return before, update_change(root, target), False
     commit, received = found
-    if before is None and git_file(root, base, SOURCE_FILE):
+    if before is None and git_file(root, target, SOURCE_FILE):
         return received, False, True
     if before is not None:
         start = None
         if len(before.schedules) != len(received.schedules):
-            start = merge_base_record(root, base, commit)
+            start = merge_base_record(root, target, commit)
         both = combined(before, received, start)
         if both is not None and both.text() != before.text():
             return both, False, True
-    return before, update_change(root, base), False
+    return before, update_change(root, target), False
 
 
 def refuse_mark(
@@ -822,4 +954,4 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
             f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng, or a merge that brings a record, can add {DEBT_FILE}; repair the findings that `check` prints instead"
             + ("" if given else lone_install_step(root, target))
         )
-    return base
+    return target
