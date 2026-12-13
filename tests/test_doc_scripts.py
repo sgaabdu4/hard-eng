@@ -125,6 +125,7 @@ def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
             "# App\n\n"
             "Run `python3 .hooks/hard-eng.py bogus`, "
             "`uv run python .hooks/hard-eng.py missing-cmd`, "
+            "`uv run --no-sync --with pyyaml python .hooks/hard-eng.py chek`, "
             "and `.hooks/hard-eng.py nope`.\n"
             "Valid: `python3 .hooks/hard-eng.py check --base origin/main`, "
             "`python3 .hooks/hard-eng.py update-pr`, "
@@ -148,6 +149,10 @@ def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
         "`missing-cmd` command" in message
     )
     assert (
+        "README.md:3 names `hard-eng.py chek`; .hooks/hard-eng.py has no `chek` command"
+        in message
+    )
+    assert (
         "README.md:3 names `hard-eng.py nope`; .hooks/hard-eng.py has no `nope` command"
         in message
     )
@@ -155,7 +160,7 @@ def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
         "AGENTS.md:1 names `hard-eng.py nonexistent`; .hooks/hard-eng.py has no "
         "`nonexistent` command" in message
     )
-    assert message.count(" names `hard-eng.py ") == 4
+    assert message.count(" names `hard-eng.py ") == 5
 
     bare = {"README.md": "# Bare\n\n`python3 .hooks/hard-eng.py bogus`.\n"}
     validate_whole_project(project(tmp_path, bare, "bare"))
