@@ -196,14 +196,22 @@ def test_a_big_hotfix_with_no_plan_is_refused(
 
 
 def hotfix_bump(
-    tmp_path: Path, earlier: tuple[str, str], bump: tuple[str, str], fix: bool = True
+    tmp_path: Path,
+    earlier: tuple[str, str],
+    bump: tuple[str, str],
+    fix: bool = True,
+    plan: bool = False,
 ) -> tuple[Fixture, str, str]:
-    """develop holds uv 0.28.0; main holds an earlier hotfix that develop lacks, with uv at `earlier` and, with `fix`, a file; the hotfix head moves uv to `bump`."""
+    """develop holds uv 0.28.0; main holds an earlier hotfix that develop lacks, with uv at `earlier` and, with `fix`, a file, with `plan`, its own plan; the hotfix head moves uv to `bump`."""
     fixture = develop_policy(tmp_path, "hotfix/bump", big=False)
     (fixture.root / "uv.lock").write_text(uv_lock("0.28.0"))
     develop = commit(fixture.root, "lock on both branches").strip()
     if fix:
         (fixture.root / "fixed.txt").write_text("an earlier hotfix\n")
+    if plan:
+        earlier_plan = fixture.root / "features/earlier/PLAN.md"
+        earlier_plan.parent.mkdir(parents=True)
+        earlier_plan.write_text(fixture.plan.read_text())
     (fixture.root / "uv.lock").write_text(uv_lock(earlier[0], digest=earlier[1]))
     main = commit(fixture.root, "earlier hotfix, not yet on develop").strip()
     (fixture.root / "uv.lock").write_text(uv_lock(bump[0], digest=bump[1]))
@@ -222,6 +230,29 @@ def test_a_hotfix_hash_change_at_the_version_main_holds_needs_a_plan(
         _ship(monkeypatch, fixture, pull)
 
 
+def hotfix_pull(
+    monkeypatch: pytest.MonkeyPatch, fixture: Fixture
+) -> tuple[shipping._PullRequest, shipping.ShippingPolicy]:
+    _patch_gh(
+        monkeypatch, FakeGitHub(_route_pull(fixture, "hotfix/bump", "main", 1), [])
+    )
+    policy = shipping.load_policy(fixture.root, required=True)
+    assert policy is not None
+    return shipping._pull(fixture.root, *shipping._pr_url(_PR_URL)), policy
+
+
+def test_a_hotfix_does_not_take_the_plan_of_an_earlier_hotfix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = hotfix_bump(
+        tmp_path, ("0.28.1", "b"), ("0.28.1", "c"), fix=False, plan=True
+    )
+    pull, policy = hotfix_pull(monkeypatch, fixture)
+    point = ship_scope.hotfix_point(fixture.root, pull, "develop")
+    with pytest.raises(shipping.ShippingError, match="a big change needs a plan"):
+        ship_scope.plan_scope(fixture.root, None, policy, pull, point, True)
+
+
 def test_a_merged_version_only_hotfix_is_judged_against_main_before_the_merge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -230,16 +261,8 @@ def test_a_merged_version_only_hotfix_is_judged_against_main_before_the_merge(
     tree = git(root, "rev-parse", "HEAD^{tree}")
     merged = git(root, "commit-tree", tree, "-p", main, "-p", head, "-m", "merge")
     git(root, "update-ref", "refs/remotes/origin/main", merged)
-    _patch_gh(
-        monkeypatch, FakeGitHub(_route_pull(fixture, "hotfix/bump", "main", 1), [])
-    )
-    pull = replace(
-        shipping._pull(root, *shipping._pr_url(_PR_URL)),
-        merged=True,
-        merge_commit_sha=merged,
-    )
-    policy = shipping.load_policy(root, required=True)
-    assert policy is not None
+    fetched, policy = hotfix_pull(monkeypatch, fixture)
+    pull = replace(fetched, merged=True, merge_commit_sha=merged)
     point = ship_scope.hotfix_point(root, pull, "develop")
     assert point == main
     assert ship_scope.plan_scope(root, None, policy, pull, point, False) == (
