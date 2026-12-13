@@ -700,3 +700,30 @@ def test_the_create_hook_checks_only_the_text_of_a_pr_this_checkout_does_not_hol
     assert pr_create_check.pr_write_problem(own, str(folder), root) is not None
     held: JsonObject = {**other, "head": "feature/shipping"}
     assert pr_create_check.pr_tool_problem(tool, held, root, None) is not None
+    subprocess.run(["git", "branch", "release"], cwd=root, check=True)
+    for retarget in (
+        "gh pr edit 12 --base release --body-file body.md",
+        "glab mr update 12 --target-branch release --description-file body.md",
+    ):
+        assert pr_create_check.pr_write_problem(retarget, str(folder), root) is None
+
+
+def test_the_create_hook_starts_no_git_process_without_screen_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    root = _project(tmp_path)
+    (tmp_path / "body.md").write_text(_VALID)
+    started: list[list[str]] = []
+    real = subprocess.run
+
+    def counted(command: list[str], *args: object, **kwargs: object) -> object:
+        started.append(command)
+        return real(command, *args, **kwargs)
+
+    monkeypatch.setattr(pr_create_check.subprocess, "run", counted)
+    command = "gh pr create --title T --base main --head other --body-file body.md"
+    assert pr_create_check.pr_write_problem(command, str(tmp_path), root) is None
+    assert started == []
