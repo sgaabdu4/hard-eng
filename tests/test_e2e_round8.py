@@ -9,8 +9,10 @@ from e2e_cleanup_cases import repo_with_files
 from whole_project import validate_whole_project
 
 
-def _check_case(tmp_path: Path, files: dict[str, str], ok: bool, match: str) -> None:
-    repo = repo_with_files(tmp_path / "repo", files)
+def _check_case(
+    tmp_path: Path, sub: str, files: dict[str, str], ok: bool, match: str
+) -> None:
+    repo = repo_with_files(tmp_path / sub, files)
     if ok:
         validate_whole_project(repo)
     else:
@@ -383,6 +385,24 @@ def _check_case(tmp_path: Path, files: dict[str, str], ok: bool, match: str) -> 
             False,
             r"always\(\)",
         ),
+        (
+            {
+                "playwright.config.ts": (
+                    'export default { use: { baseURL: "https://qa.example.test" } };\n'
+                ),
+                "scripts/run-browser-tests.sh": (
+                    "uv run --with pytest-playwright pytest tests/browser\n"
+                ),
+                ".github/workflows/py-browser.yml": (
+                    "jobs:\n"
+                    "  py-browser:\n"
+                    "    steps:\n"
+                    "      - run: bash scripts/run-browser-tests.sh\n"
+                ),
+            },
+            True,
+            "",
+        ),
     ],
     ids=[
         "fail-shell-wrapper-after-cleanup-when-direct-playwright-ran",
@@ -405,12 +425,13 @@ def _check_case(tmp_path: Path, files: dict[str, str], ok: bool, match: str) -> 
         "ok-wrapper-running-pytest-does-not-load-hosted-playwright-config",
         "ok-post-cleanup-bare-pytest-in-backend-working-dir",
         "fail-prefixed-npm-run-overridden-by-pkg-script-run-id",
+        "ok-wrapper-running-pytest-playwright-does-not-load-js-config",
     ],
 )
 def test_round8_workflow_cases(
     tmp_path: Path, files: dict[str, str], ok: bool, match: str
 ) -> None:
-    _check_case(tmp_path, files, ok, match)
+    _check_case(tmp_path, "wf", files, ok, match)
 
 
 @pytest.mark.parametrize(
@@ -620,7 +641,12 @@ def test_round8_workflow_cases(
 def test_round8_port_cases(
     tmp_path: Path, files: dict[str, str], ok: bool, match: str
 ) -> None:
-    _check_case(tmp_path, files, ok, match)
+    repo = repo_with_files(tmp_path / "ports", files)
+    if ok:
+        validate_whole_project(repo)
+    else:
+        with pytest.raises(ValueError, match=match):
+            validate_whole_project(repo)
 
 
 @pytest.mark.parametrize(
@@ -878,4 +904,4 @@ def test_round8_port_cases(
 def test_round8_account_cases(
     tmp_path: Path, files: dict[str, str], ok: bool, match: str
 ) -> None:
-    _check_case(tmp_path, files, ok, match)
+    _check_case(tmp_path, "acct", files, ok, match)
