@@ -7,6 +7,7 @@ from e2e_workflow_scope import (
     PkgInfo,
     defaults_shell,
     defaults_working_dir,
+    direct_pkg_cmds,
     job_hosted_scope,
     job_is_hosted_e2e,
     job_steps,
@@ -14,6 +15,7 @@ from e2e_workflow_scope import (
     package_scripts_and_e2e,
     run_has_tests,
     segment_cleanup_args,
+    segment_is_test_cmd,
     shell_lines,
     step_runs_tests,
     step_shell,
@@ -75,18 +77,38 @@ def _cd_target(tokens: list[str]) -> str | None:
     return args[pos] if pos < len(args) else None
 
 
-def _segment_sets_pipefail(tokens: list[str]) -> bool:
+def _apply_named_opt(
+    opt: str, enable: bool, pipefail: bool, errexit: bool
+) -> tuple[bool, bool]:
+    if opt == "pipefail":
+        return enable, errexit
+    if opt == "errexit":
+        return pipefail, enable
+    return pipefail, errexit
+
+
+def _update_shell_opts(
+    tokens: list[str], pipefail: bool, errexit: bool
+) -> tuple[bool, bool]:
     if not tokens or tokens[0] != "set":
-        return False
-    for idx, tok in enumerate(tokens[1:], 1):
-        if (
-            tok.startswith("-")
-            and tok.endswith("o")
-            and idx + 1 < len(tokens)
-            and tokens[idx + 1] == "pipefail"
-        ):
-            return True
-    return False
+        return pipefail, errexit
+    idx = 1
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if len(tok) > 1 and tok[0] in {"-", "+"}:
+            enable = tok[0] == "-"
+            if tok.endswith("o") and idx + 1 < len(tokens):
+                pipefail, errexit = _apply_named_opt(
+                    tokens[idx + 1], enable, pipefail, errexit
+                )
+                if "e" in tok[1:-1]:
+                    errexit = enable
+                idx += 2
+                continue
+            if "e" in tok[1:]:
+                errexit = enable
+        idx += 1
+    return pipefail, errexit
 
 
 def _run_id_value_in_tokens(tokens: list[str]) -> str | None:
@@ -156,13 +178,15 @@ def _script_cleanup_calls(
         return []
     from workflow_shell import PIPE_OPS, split_shell_segments
 
+    lines = _top_level_shell_lines(run)
     calls: list[tuple[list[str], list[str], str | None]] = []
     if_depth = 0
     pipefail = default_pipefail
+    errexit = True
     cur_wd = wd
     assigned: str | None = None
     exported: str | None = None
-    for logical in _top_level_shell_lines(run):
+    for line_idx, logical in enumerate(lines):
         segs = split_shell_segments(logical)
         for idx, seg in enumerate(segs):
             if_depth = _update_if_depth(seg.tokens, if_depth)
@@ -173,11 +197,13 @@ def _script_cleanup_calls(
                 continue
             if seg.op in {"&&", "||"}:
                 continue
-            if _segment_sets_pipefail(seg.tokens):
-                pipefail = True
+            pipefail, errexit = _update_shell_opts(seg.tokens, pipefail, errexit)
             assigned, exported = _update_run_id_state(seg.tokens, assigned, exported)
             nxt_op = segs[idx + 1].op if idx + 1 < len(segs) else ""
             if nxt_op == "||" or (nxt_op in PIPE_OPS and not pipefail):
+                continue
+            has_later = idx + 1 < len(segs) or line_idx + 1 < len(lines)
+            if not errexit and has_later:
                 continue
             if (extra := segment_cleanup_args(seg.tokens, cur_wd)) is not None:
                 calls.append((seg.tokens, extra, exported))
@@ -212,9 +238,7 @@ def _is_downstream_cleanup_only(
             return False
         if first_cleanup < 0 and _step_runs_cleanup(step, job_wd, job_shell, pkgs):
             first_cleanup = idx
-    if first_cleanup < 0:
-        return False
-    return not any(isinstance(s.get("run"), str) for s in steps[:first_cleanup])
+    return first_cleanup >= 0
 
 
 def _step_cleanup_run_ids(
@@ -247,18 +271,40 @@ def _step_cleanup_run_ids(
     return resolved
 
 
-def _step_assigned_run_ids(step: dict[object, object]) -> list[str]:
-    inline: list[str] = []
-    run = step.get("run")
-    if isinstance(run, str) and "HARD_ENG_E2E_RUN_ID=" in run:
-        from workflow_shell import split_shell_segments
+def _cmd_test_run_ids(cmd: str, wd: str, pkgs: PkgInfo) -> list[str]:
+    from workflow_shell import split_shell_segments
 
-        for logical in shell_lines(run):
-            for seg in split_shell_segments(logical):
-                if val := _run_id_value_in_tokens(seg.tokens):
-                    inline.append(val)
-    if inline:
-        return inline
+    assigned: str | None = None
+    exported: str | None = None
+    test_ids: list[str] = []
+    any_ids: list[str] = []
+    saw_test = False
+    for logical in shell_lines(cmd):
+        for seg in split_shell_segments(logical):
+            seg_val = _run_id_value_in_tokens(seg.tokens)
+            assigned, exported = _update_run_id_state(seg.tokens, assigned, exported)
+            if seg_val:
+                any_ids.append(seg_val)
+            if segment_is_test_cmd(seg.tokens, wd, pkgs):
+                saw_test = True
+                if eff := seg_val or exported:
+                    test_ids.append(eff)
+    return test_ids if saw_test else any_ids
+
+
+def _step_assigned_run_ids(
+    step: dict[object, object], job_wd: str, pkgs: PkgInfo
+) -> list[str]:
+    run = step.get("run")
+    if isinstance(run, str):
+        step_wd = step_working_dir(step, job_wd)
+        pkg_cmds, _ = pkgs
+        found: list[str] = []
+        for cmd, cmd_wd in direct_pkg_cmds(run, step_wd, pkg_cmds):
+            if "HARD_ENG_E2E_RUN_ID=" in cmd:
+                found.extend(_cmd_test_run_ids(cmd, cmd_wd, pkgs))
+        if found:
+            return found
     if val := str_env(step.get("env")).get("HARD_ENG_E2E_RUN_ID", "").strip():
         return [val]
     return []
@@ -287,7 +333,7 @@ def _job_run_id_requirement(
     ]
     values: list[str] = []
     for step in target_steps:
-        step_ids = _step_assigned_run_ids(step)
+        step_ids = _step_assigned_run_ids(step, job_wd, pkgs)
         if step_ids:
             values.extend(step_ids)
         elif inherited and isinstance(step.get("run"), str):
