@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import cast
 
 from gate_config import GateConfig, parse_config
+from ui_fold import CANDIDATES_JS
 
 TOOL = "agent-browser"
 INIT_SCRIPTS = "AGENT_BROWSER_INIT_SCRIPTS"
@@ -62,6 +63,7 @@ const hide = (text) => text
 PAGE_SCRIPT = (
     "(async () => {\n"
     + HIDE_JS
+    + CANDIDATES_JS
     + """const hideText = (node) => {
   if (node.parentElement?.closest("script,style,noscript")) return;
   const text = hide(node.nodeValue);
@@ -184,7 +186,7 @@ for (const selector of RINGS) {
     document.documentElement.appendChild(ring);
   }
 }
-return JSON.stringify({ missing, boxes, folds: document.querySelector("[aria-expanded]") !== null });
+return JSON.stringify({ missing, boxes, folds: foldCandidates().length > 0 });
 })()""".replace("READABLE", json.dumps(sorted(READABLE_KINDS)))
 )
 
