@@ -177,6 +177,50 @@ from whole_project import validate_whole_project
             True,
             "",
         ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: Mixed E2E\n"
+                    "on: [pull_request]\n"
+                    "env:\n"
+                    "  E2E_BASE_URL: https://staging.example.test\n"
+                    "jobs:\n"
+                    "  local-e2e:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - uses: actions/checkout@v4\n"
+                    "      - run: npx playwright test\n"
+                    "        env:\n"
+                    "          E2E_BASE_URL: http://localhost:3000\n"
+                )
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: Staging E2E\n"
+                    "on: [workflow_dispatch]\n"
+                    "jobs:\n"
+                    "  staging-e2e:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test e2e/staging\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                ),
+                "e2e/staging/smoke.spec.ts": 'import { test } from "@playwright/test";\ntest("ok", async () => {});\n',
+                "e2e/local/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            True,
+            "",
+        ),
     ],
     ids=[
         "ok-python-unit-test-with-fixture-strings",
@@ -189,6 +233,8 @@ from whole_project import validate_whole_project
         "fail-cleanup-before-tests",
         "fail-downstream-cleanup-misses-shard-run-id",
         "ok-downstream-cleanup-carries-shard-run-id",
+        "ok-step-env-overrides-workflow-staging-url",
+        "ok-workflow-cli-dir-scopes-hosted-specs",
     ],
 )
 def test_hosted_e2e_workflow_and_scope_round1_cases(
@@ -462,6 +508,20 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
             True,
             "",
         ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_nested_finalizer.py": (
+                    "def test_nested(request) -> None:\n"
+                    "    def _restore() -> None:\n"
+                    '        auth.update_password("staff", "orig")\n'
+                    "    request.addfinalizer(_restore)\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            True,
+            "",
+        ),
     ],
     ids=[
         "fail-multiline-update-user-password",
@@ -481,6 +541,7 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
         "fail-unittest-setup-mutation-with-only-teardown",
         "ok-pytest-transitive-yield-fixture",
         "ok-class-scoped-restore-helper",
+        "ok-nested-finalizer-helper",
     ],
 )
 def test_hosted_e2e_account_precision_round1_cases(
