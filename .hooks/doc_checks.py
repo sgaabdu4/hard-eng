@@ -54,20 +54,26 @@ HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 # `yarn run` and `bun run` also start a package program, whose name no tracked file holds.
 RUNNERS = frozenset({"npm", "pnpm"})
-CORE_HARD_ENG_COMMANDS = frozenset(
+DIRECT_HARD_ENG_COMMANDS = frozenset(
+    {"check", "impact", "look", "mistakes", "problem", "session", "stop"}
+)
+UV_VALUE_FLAGS = frozenset(
     {
-        "browser",
-        "check",
-        "impact",
-        "look",
-        "mistakes",
-        "mutation",
-        "pre-push",
-        "problem",
-        "session",
-        "stop",
-        "update",
-        "update-pr",
+        "--with",
+        "--with-editable",
+        "--with-requirements",
+        "--python",
+        "-p",
+        "--directory",
+        "--project",
+        "--package",
+        "--group",
+        "--extra",
+        "--env-file",
+        "--cache-dir",
+        "--index-url",
+        "--upgrade-package",
+        "--refresh-package",
     }
 )
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
@@ -474,16 +480,35 @@ def _before_comment(span: str) -> str:
 
 
 def hard_eng_commands() -> frozenset[str]:
-    """Every valid subcommand of `.hooks/hard-eng.py`, combining core and early-dispatch entries with `DELIVER_COMMANDS`."""
-    from deliver import DELIVER_COMMANDS
+    """Every valid subcommand of `.hooks/hard-eng.py`, derived from the parser builders plus early-dispatch entries."""
+    import argparse
 
-    return CORE_HARD_ENG_COMMANDS | DELIVER_COMMANDS
+    from browser import add_browser_command
+    from ci_jobs import add_text_commands
+    from deliver import DELIVER_COMMANDS, add_deliver_commands
+
+    subparsers = argparse.ArgumentParser().add_subparsers(dest="command")
+    add_deliver_commands(subparsers.add_parser)
+    add_text_commands(subparsers.add_parser)
+    add_browser_command(subparsers.add_parser)
+    return DIRECT_HARD_ENG_COMMANDS | DELIVER_COMMANDS | frozenset(subparsers.choices)
+
+
+def _skip_uv_flags(words: list[str], index: int) -> int:
+    while index < len(words) and words[index].startswith("-"):
+        flag = words[index]
+        index += 1
+        if flag == "--":
+            break
+        if flag in UV_VALUE_FLAGS and "=" not in flag and index < len(words):
+            index += 1
+    return index
 
 
 def _hard_eng_arg(words: list[str]) -> list[str]:
     if not words:
         return []
-    index = 2 if words[:2] == ["uv", "run"] else 0
+    index = _skip_uv_flags(words, 2) if words[:2] == ["uv", "run"] else 0
     if index < len(words) and PurePosixPath(words[index]).name.startswith("python"):
         index += 1
         while index < len(words) and words[index].startswith("-"):

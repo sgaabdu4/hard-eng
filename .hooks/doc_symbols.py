@@ -8,26 +8,21 @@ from removed_tests import defined_names
 from source_scan import JAVASCRIPT
 
 CLI_FLAG = re.compile(r"(?<![A-Za-z0-9_-])(--[a-z][a-z0-9-]{2,})(?![A-Za-z0-9_-])")
-TOP_FUNC = re.compile(r"^(?:(?:public|open)\s+)?(?:func|type)\s+([A-Za-z]\w*)\b")
+PY_CONST = re.compile(r"^([A-Z][A-Z0-9_]{2,})\s*(?::[^=]+)?=")
+TOP_FUNC = re.compile(
+    r"^(?:(?:public|open)\s+)?(?:func|type|const|var)\s+([A-Za-z]\w*)\b"
+)
 JSON_KEY = re.compile(r'"([A-Za-z][A-Za-z0-9_-]{2,})"\s*:')
 TOML_KEY = re.compile(
-    r"^\s*(?:\[([A-Za-z][A-Za-z0-9_-]{2,})\]|([A-Za-z][A-Za-z0-9_-]{2,})\s*=)"
+    r"""^\s*(?:\[["']?([A-Za-z][A-Za-z0-9_-]{2,})["']?\]|["']?([A-Za-z][A-Za-z0-9_-]{2,})["']?\s*=)"""
 )
-YAML_KEY = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_-]{2,})\s*:")
+YAML_KEY = re.compile(r"""^\s*["']?([A-Za-z][A-Za-z0-9_-]{2,})["']?\s*:""")
 IDENT_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,}")
+SCRIPT_PREFIX = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+run|make)\s+\S+\s*")
 STYLE_SUFFIXES = frozenset({".css", ".scss", ".less"})
 SKIP_CONFIGS = frozenset(
     {"package-lock.json", "hard-eng.debt.json", "hard-eng.shard-times.json"}
 )
-SKIP_FOLDERS = (
-    ".agents/",
-    ".claude/",
-    ".codex/",
-    "features/",
-    "docs/plans/",
-    "docs/planning/",
-)
-SCRIPT_PREFIXES = ("npm run ", "pnpm run ", "yarn run ", "bun run ", "make ")
 EXPORT_PREFIXES: dict[str, tuple[str, ...]] = {
     ".py": ("def ", "async def ", "class "),
     ".pyi": ("def ", "async def ", "class "),
@@ -38,12 +33,12 @@ EXPORT_PREFIXES: dict[str, tuple[str, ...]] = {
 
 
 def _is_source_or_config(name: str) -> bool:
-    if name.endswith(".md") or name.startswith(SKIP_FOLDERS):
+    if name.lower().endswith(".md"):
         return False
     pure = PurePosixPath(name)
     if pure.name in SKIP_CONFIGS or pure.suffix == ".lock":
         return False
-    return not is_test_path(pure)
+    return not (is_test_path(pure) or pure.name.endswith("_test.go"))
 
 
 def _public_defined(line: str) -> list[str]:
@@ -53,6 +48,8 @@ def _public_defined(line: str) -> list[str]:
 def _exported_names(suffix: str, line: str) -> list[str]:
     if not line or line[0].isspace() or line.startswith(("#", "//", "/*", "*")):
         return []
+    if suffix in {".py", ".pyi"} and (const := PY_CONST.match(line)):
+        return [const[1]]
     prefixes = EXPORT_PREFIXES.get(suffix)
     if prefixes is not None:
         return _public_defined(line) if line.startswith(prefixes) else []
@@ -117,9 +114,7 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
         found.update(flags.intersection(CLI_FLAG.findall(line)))
     if names and "`" in line:
         for span in line.split("`")[1::2]:
-            stripped = span.strip()
-            if stripped.startswith(SCRIPT_PREFIXES):
-                continue
+            stripped = SCRIPT_PREFIX.sub("", span.strip())
             found.update(names.intersection(IDENT_TOKEN.findall(stripped)))
     return sorted(found)
 
