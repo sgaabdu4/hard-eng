@@ -708,27 +708,24 @@ def setup_written(
     root: Path, base: str, names: set[str], sources: tuple[Path, Path]
 ) -> set[str]:
     """The changed paths the release's setup writes exactly when it updates the base tree."""
+    from hook_chain import matches_planned, tracked_hooks_path
     from project_files import keep
 
-    key = ("base_plan", str(root), base, *map(str, sources))
-    planned = keep("references", key, lambda: base_plan(root, base, sources))
+    hooks = tracked_hooks_path(root, base, names)
+    key = ("base_plan", str(root), base, *map(str, sources), hooks or "")
+    planned = keep("references", key, lambda: base_plan(root, base, sources, hooks))
     return {
         name
         for name in names
-        if name in planned
-        and (
-            not (root / name).exists()
-            if planned[name] is None
-            else (root / name).is_file() and planned[name] == (root / name).read_text()
-        )
+        if name in planned and matches_planned(root / name, planned[name])
     }
 
 
 def base_plan(
-    root: Path, base: str, sources: tuple[Path, Path]
+    root: Path, base: str, sources: tuple[Path, Path], hooks_path: str | None = None
 ) -> dict[str, str | None]:
     """What the release's setup writes when it updates the tree of the base commit."""
-    from hook_chain import own_hooks_env
+    from hook_chain import hooks_path_env, own_hooks_env
     from update import update_plan
 
     with tempfile.TemporaryDirectory(prefix="hard-eng-workflow-check-") as temporary:
@@ -742,9 +739,8 @@ def base_plan(
             timeout=120,
         )
         try:
-            return update_plan(
-                tree, *sources, own_hooks_env(tree), replace=True, chained=True
-            )[0]
+            env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
+            return update_plan(tree, *sources, env, replace=True, chained=True)[0]
         finally:
             subprocess.run(
                 [*git, "remove", "--force", str(tree)],
