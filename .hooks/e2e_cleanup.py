@@ -7,12 +7,12 @@ import secrets
 import subprocess
 import sys
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from e2e_accounts import (
     HOSTED_TARGET_WORD,
     HOSTED_URL_RE,
-    has_hosted_config,
+    config_test_dirs,
     hosted_spec_hits,
 )
 
@@ -29,17 +29,21 @@ E2E_CLEANUP_HEADER = "E2E-CLEANUP: Hosted E2E runs must tag created rows, restor
 DEFAULT_PREFIX = "he-e2e"
 E2E_JOB_RE = re.compile(r"\b(?:playwright|cypress|e2e)\b", re.IGNORECASE)
 LOCAL_URL_RE = re.compile(
-    r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b", re.IGNORECASE
+    r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['\"`]|$)",
+    re.IGNORECASE,
 )
 TARGET_KEY = re.compile(
     r"(?:^|_)(?:BASE_?URL|APP_URL|SITE_URL|TARGET_URL)$|^(?:E2E|PLAYWRIGHT|CYPRESS)_\w*URL$",
     re.IGNORECASE,
 )
 TARGET_FLAG = re.compile(r"--(?:base-?url|baseURL)[= ]+(\S+)", re.IGNORECASE)
+CONFIG_FLAG = re.compile(r"(?:--config|-c)(?:=|\s+)['\"]?([^\s'\"]+)['\"]?")
 LOCAL_STACK_E2E = re.compile(r"\bscripts/local-stack\.sh\s+e2e\b")
-CLEANUP_CMD_RE = re.compile(r"\bhard-eng\.py\s+e2e-cleanup\b")
-ALWAYS_EXPR = re.compile(r"\balways\s*\(\s*\)", re.IGNORECASE)
+ALWAYS_EXPR = re.compile(
+    r"^\s*(?:\$\{\{\s*)?always\s*\(\s*\)\s*(?:\}\})?\s*$", re.IGNORECASE
+)
 TABLE_COUNT_LINE = re.compile(r"^\s*([A-Za-z_][\w.-]*)\s*[:=]\s*(\d+)\s*$")
+PY_SKIP_FLAGS = frozenset({"-u", "-B", "-E", "-s", "-S", "-O", "-OO", "-I"})
 
 
 def run_tag(run_id: str | None = None, *, prefix: str = DEFAULT_PREFIX) -> str:
@@ -117,19 +121,15 @@ def _parse_leftovers_output(text: str) -> list[tuple[str, int]] | int | None:
         return _parse_json_leftovers(json.loads(stripped))
     except json.JSONDecodeError:
         pass
-    rows: list[tuple[str, int]] = []
-    for line in stripped.splitlines():
-        if not line.strip():
-            continue
-        match = TABLE_COUNT_LINE.match(line)
-        if not match:
-            return None
-        rows.append((match[1], int(match[2])))
-    return rows or None
+    lines = [line for line in stripped.splitlines() if line.strip()]
+    matches = [TABLE_COUNT_LINE.match(line) for line in lines]
+    if not matches or any(m is None for m in matches):
+        return None
+    return [(m[1], int(m[2])) for m in matches if m is not None]
 
 
 def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
-    """Run the project's `e2e.leftovers` command and fail if any tagged rows remain."""
+    """Run the project's `e2e.leftovers` command and fail if any tagged rows or changed accounts remain."""
     command = _leftovers_command(root)
     if not command:
         return [
@@ -167,72 +167,191 @@ def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
 
 def _has_always(mapping: dict[object, object]) -> bool:
     cond = mapping.get("if")
-    return isinstance(cond, str) and bool(ALWAYS_EXPR.search(cond))
+    return isinstance(cond, str) and bool(ALWAYS_EXPR.match(cond))
 
 
-def _step_runs_cleanup(step: object) -> bool:
-    return (
-        isinstance(step, dict)
-        and isinstance(step.get("run"), str)
-        and bool(CLEANUP_CMD_RE.search(step["run"]))
+def _str_env(mapping: object) -> dict[str, str]:
+    if not isinstance(mapping, dict):
+        return {}
+    return {str(k): str(v) for k, v in mapping.items() if v is not None}
+
+
+def _strip_uv_run(args: list[str]) -> list[str]:
+    if (
+        len(args) >= 3
+        and PurePosixPath(args[0]).name.lower() == "uv"
+        and args[1] == "run"
+    ):
+        idx = next(
+            (i for i in range(2, len(args)) if not args[i].startswith("-")), len(args)
+        )
+        return args[idx:]
+    return args
+
+
+def _segment_cleanup_args(tokens: list[str]) -> list[str] | None:
+    from workflow_shell import skip_launcher_prefix
+
+    args = _strip_uv_run(skip_launcher_prefix(tokens))
+    if not args:
+        return None
+    head = PurePosixPath(args[0]).name.lower()
+    if head in {"sh", "bash", "zsh"} and "-c" in args[1:]:
+        pos = args.index("-c")
+        if pos + 1 >= len(args):
+            return None
+        calls = _script_cleanup_calls(args[pos + 1])
+        return calls[0][1] if calls else None
+    if head == "hard-eng.py" and len(args) >= 2 and args[1] == "e2e-cleanup":
+        return args[2:]
+    if not head.startswith("python"):
+        return None
+    idx = next(
+        (i for i in range(1, len(args)) if args[i] not in PY_SKIP_FLAGS), len(args)
     )
+    if (
+        idx + 1 < len(args)
+        and PurePosixPath(args[idx]).name == "hard-eng.py"
+        and args[idx + 1] == "e2e-cleanup"
+    ):
+        return args[idx + 2 :]
+    return None
+
+
+def _script_cleanup_calls(run: str) -> list[tuple[list[str], list[str]]]:
+    if "e2e-cleanup" not in run:
+        return []
+    from workflow_shell import logical_shell_lines, split_shell_segments
+
+    return [
+        (seg.tokens, extra)
+        for _, logical, _ in logical_shell_lines(run)
+        for seg in split_shell_segments(logical)
+        if (extra := _segment_cleanup_args(seg.tokens)) is not None
+    ]
+
+
+def _step_runs_cleanup(step: dict[object, object]) -> bool:
+    run = step.get("run")
+    return isinstance(run, str) and bool(_script_cleanup_calls(run))
+
+
+def _has_nonempty_env(mapping: object, key: str) -> bool:
+    return bool(_str_env(mapping).get(key, "").strip())
+
+
+def _script_sets_run_id(run: str) -> bool:
+    if "HARD_ENG_E2E_RUN_ID" not in run and "--run-id" not in run:
+        return False
+    from workflow_shell import logical_shell_lines, split_shell_segments
+
+    tokens = [
+        tok
+        for _, logical, _ in logical_shell_lines(run)
+        for seg in split_shell_segments(logical)
+        for tok in seg.tokens
+    ]
+    return any(
+        tok.startswith("HARD_ENG_E2E_RUN_ID=")
+        and len(tok) > len("HARD_ENG_E2E_RUN_ID=")
+        for tok in tokens
+    ) or any(
+        "--run-id" in extra or any(a.startswith("--run-id=") for a in extra)
+        for _, extra in _script_cleanup_calls(run)
+    )
+
+
+def _step_carries_run_id(step: dict[object, object]) -> bool:
+    run = step.get("run")
+    return _has_nonempty_env(step.get("env"), "HARD_ENG_E2E_RUN_ID") or (
+        isinstance(run, str) and _script_sets_run_id(run)
+    )
+
+
+def _job_steps(job: dict[object, object]) -> list[dict[object, object]]:
+    listed = job.get("steps")
+    steps: list[dict[object, object]] = (
+        [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
+    )
+    return steps
+
+
+def _last_test_step_index(steps: list[dict[object, object]]) -> int:
+    e2e_idxs = [
+        idx
+        for idx, step in enumerate(steps)
+        if not _step_runs_cleanup(step)
+        and E2E_JOB_RE.search(f"{step.get('run', '')} {step.get('uses', '')}")
+    ]
+    if e2e_idxs:
+        return max(e2e_idxs)
+    run_idxs = [
+        idx
+        for idx, step in enumerate(steps)
+        if not _step_runs_cleanup(step) and isinstance(step.get("run"), str)
+    ]
+    return max(run_idxs, default=-1)
 
 
 def _job_has_cleanup(
-    job: dict[object, object], *, require_step_always: bool = True
+    job: dict[object, object],
+    *,
+    require_step_always: bool = True,
+    require_run_id: bool = False,
 ) -> bool:
-    steps = job.get("steps")
-    if not isinstance(steps, list):
-        return False
-    for step in steps:
-        if not _step_runs_cleanup(step):
-            continue
-        assert isinstance(step, dict)
-        if require_step_always:
-            if _has_always(step):
-                return True
-        elif "if" not in step or _has_always(step):
-            return True
-    return False
+    steps = _job_steps(job)
+    last_test = _last_test_step_index(steps) if require_step_always else -1
+    job_has_run_id = _has_nonempty_env(job.get("env"), "HARD_ENG_E2E_RUN_ID")
+    return any(
+        idx > last_test
+        and _step_runs_cleanup(step)
+        and (
+            _has_always(step)
+            if require_step_always
+            else ("if" not in step or _has_always(step))
+        )
+        and (not require_run_id or job_has_run_id or _step_carries_run_id(step))
+        for idx, step in enumerate(steps)
+    )
 
 
-def _job_has_any_cleanup(job: dict[object, object]) -> bool:
-    steps = job.get("steps")
-    return isinstance(steps, list) and any(_step_runs_cleanup(step) for step in steps)
+def _job_uses_custom_run_id(job: dict[object, object]) -> bool:
+    strategy = job.get("strategy")
+    if isinstance(strategy, dict) and "matrix" in strategy:
+        return True
+    if _has_nonempty_env(job.get("env"), "HARD_ENG_E2E_RUN_ID"):
+        return True
+    return any(_step_carries_run_id(step) for step in _job_steps(job))
 
 
 def _downstream_cleanup(
-    jobs: dict[object, object], job_name: object, *, require_always: bool
+    jobs: dict[object, object], job_name: object, *, require_run_id: bool
 ) -> bool:
-    for other in jobs.values():
-        if not isinstance(other, dict):
-            continue
-        needs = other.get("needs")
-        depends = needs == job_name or (isinstance(needs, list) and job_name in needs)
-        if not depends:
-            continue
-        if require_always:
-            if _has_always(other) and _job_has_cleanup(
-                other, require_step_always=False
-            ):
-                return True
-        elif _job_has_any_cleanup(other):
-            return True
-    return False
-
-
-def _job_targets(job: dict[object, object]) -> list[str]:
-    """The settings that name where an E2E job's tests go: URL-like env values, base URL flags and the deploy environment."""
-    listed = job.get("steps")
-    steps = (
-        [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
+    return any(
+        isinstance(other, dict)
+        and (
+            other.get("needs") == job_name
+            or (isinstance(needs := other.get("needs"), list) and job_name in needs)
+        )
+        and _has_always(other)
+        and _job_has_cleanup(
+            other, require_step_always=False, require_run_id=require_run_id
+        )
+        for other in jobs.values()
     )
+
+
+def _job_targets(job: dict[object, object], workflow_env: object) -> list[str]:
+    """The settings that name where an E2E job's tests go: merged workflow/job/step env values, base URL flags and the deploy environment."""
+    steps = _job_steps(job)
+    base_env = {**_str_env(workflow_env), **_str_env(job.get("env"))}
+    step_envs = [{**base_env, **_str_env(step.get("env"))} for step in steps]
+    effective = step_envs or [base_env]
     found = [
-        str(value)
-        for env in (job.get("env"), *(step.get("env") for step in steps))
-        if isinstance(env, dict)
+        value
+        for env in effective
         for key, value in env.items()
-        if TARGET_KEY.search(str(key))
+        if TARGET_KEY.search(key)
     ]
     found += [
         flag
@@ -246,7 +365,9 @@ def _job_targets(job: dict[object, object]) -> list[str]:
     return [*found, *([str(environment)] if environment else [])]
 
 
-def _job_is_hosted_e2e(job_name: str, job: dict[object, object]) -> bool:
+def _job_is_hosted_e2e(
+    job_name: str, job: dict[object, object], workflow_env: object
+) -> bool:
     serialized = json.dumps(job, default=str)
     if not (E2E_JOB_RE.search(job_name) or E2E_JOB_RE.search(serialized)):
         return False
@@ -255,69 +376,111 @@ def _job_is_hosted_e2e(job_name: str, job: dict[object, object]) -> bool:
     return any(
         not LOCAL_URL_RE.search(target)
         and bool(HOSTED_URL_RE.search(target) or HOSTED_TARGET_WORD.search(target))
-        for target in _job_targets(job)
+        for target in _job_targets(job, workflow_env)
     )
 
 
-def _workflow_job_hits(name: str, jobs: dict[object, object]) -> tuple[list[str], bool]:
-    found: list[str] = []
-    has_hosted = False
-    for job_name, job in jobs.items():
-        if not isinstance(job, dict) or not _job_is_hosted_e2e(str(job_name), job):
-            continue
-        has_hosted = True
-        if _job_has_cleanup(job, require_step_always=True) or _downstream_cleanup(
-            jobs, job_name, require_always=True
-        ):
-            continue
-        if _job_has_any_cleanup(job) or _downstream_cleanup(
-            jobs, job_name, require_always=False
-        ):
-            found.append(
-                f"{name} job {job_name}: hosted E2E cleanup step must run with `if: always()`"
-            )
-        else:
-            found.append(
-                f"{name} job {job_name}: hosted E2E job lacks an e2e-cleanup step; "
-                "add `python3 .hooks/hard-eng.py e2e-cleanup` (with `if: always()`)"
-            )
-    return found, has_hosted
+def _job_hosted_scope(
+    job: dict[object, object], texts: dict[str, str]
+) -> tuple[bool, set[str]]:
+    runs = [
+        run
+        for step in _job_steps(job)
+        if not _step_runs_cleanup(step)
+        and isinstance(run := step.get("run"), str)
+        and E2E_JOB_RE.search(run)
+    ]
+    dirs = {
+        d
+        for run in runs
+        for raw in CONFIG_FLAG.findall(run)
+        if (cfg := texts.get(raw.lstrip("./"))) is not None
+        for d in config_test_dirs(raw.lstrip("./"), cfg)
+    }
+    return (not dirs), dirs
 
 
-def _workflow_cleanup_hits(texts: dict[str, str]) -> tuple[list[str], bool]:
+def _workflow_job_hits(
+    name: str,
+    jobs: dict[object, object],
+    workflow_env: object,
+    texts: dict[str, str],
+) -> tuple[list[str], bool, bool, set[str]]:
+    hosted = [
+        (job_name, job)
+        for job_name, job in jobs.items()
+        if isinstance(job, dict)
+        and _job_is_hosted_e2e(str(job_name), job, workflow_env)
+    ]
+    if not hosted:
+        return [], False, False, set()
+    found = [
+        f"{name} job {job_name}: hosted E2E job must run `python3 .hooks/hard-eng.py e2e-cleanup` with `if: always()` after the tests"
+        for job_name, job in hosted
+        if not (
+            _job_has_cleanup(job, require_step_always=True)
+            or _downstream_cleanup(
+                jobs, job_name, require_run_id=_job_uses_custom_run_id(job)
+            )
+        )
+    ]
+    scopes = [_job_hosted_scope(job, texts) for _, job in hosted]
+    hosted_all = any(flag for flag, _ in scopes)
+    hosted_dirs = {d for _, dirs in scopes for d in dirs}
+    return found, True, hosted_all, hosted_dirs
+
+
+def _parse_workflow(text: str) -> dict[object, object] | None:
     import yaml
 
-    found: list[str] = []
-    has_hosted = False
-    for name, text in sorted(texts.items()):
-        if not (
-            name.startswith(".github/workflows/")
-            and name.endswith((".yml", ".yaml"))
-            and E2E_JOB_RE.search(text)
-        ):
-            continue
-        try:
-            workflow = yaml.safe_load(text)
-        except yaml.YAMLError:
-            continue
-        jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
-        if isinstance(jobs, dict):
-            job_hits, job_hosted = _workflow_job_hits(name, jobs)
-            found += job_hits
-            has_hosted = has_hosted or job_hosted
-    return found, has_hosted
+    try:
+        loaded = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def _workflow_jobs_entry(
+    name: str, text: str
+) -> tuple[str, dict[object, object], object] | None:
+    if not (
+        name.startswith(".github/workflows/")
+        and name.endswith((".yml", ".yaml"))
+        and E2E_JOB_RE.search(text)
+    ):
+        return None
+    wf = _parse_workflow(text)
+    if wf is None:
+        return None
+    jobs = wf.get("jobs")
+    return (name, jobs, wf.get("env")) if isinstance(jobs, dict) else None
+
+
+def _workflow_cleanup_hits(
+    texts: dict[str, str],
+) -> tuple[list[str], bool, bool, set[str]]:
+    results = [
+        _workflow_job_hits(name, jobs, env, texts)
+        for name, text in sorted(texts.items())
+        if (entry := _workflow_jobs_entry(name, text)) is not None
+        for _, jobs, env in (entry,)
+    ]
+    found = [hit for hits, _, _, _ in results for hit in hits]
+    has_hosted = any(h for _, h, _, _ in results)
+    hosted_all = any(a for _, _, a, _ in results)
+    hosted_dirs = {d for _, _, _, dirs in results for d in dirs}
+    return found, has_hosted, hosted_all, hosted_dirs
 
 
 def e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
     """Fail when a hosted E2E workflow lacks `if: always()` cleanup or `e2e.leftovers`, or a hosted spec mutates account state without an always-run restore."""
-    found, has_hosted = _workflow_cleanup_hits(texts)
+    found, has_hosted, hosted_all, hosted_dirs = _workflow_cleanup_hits(texts)
     if has_hosted and _leftovers_command(root) is None:
         found.append(
             "hard-eng.gates.json: hosted E2E job found without `e2e.leftovers`; "
             'add `"e2e": {"leftovers": [<command>]}` that prints 0 when no tagged rows or changed accounts remain'
         )
-    repo_hosted = has_hosted or has_hosted_config(texts)
-    found += hosted_spec_hits(texts, repo_hosted)
+    found += hosted_spec_hits(texts, hosted_all=hosted_all, hosted_dirs=hosted_dirs)
     return found
 
 

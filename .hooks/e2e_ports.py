@@ -130,7 +130,7 @@ def _blank_python_comments(text: str) -> str:
             for tok in tokenize.generate_tokens(io.StringIO(text).readline)
             if tok.type == tokenize.COMMENT
         ]
-    except (tokenize.TokenError, SyntaxError, IndentationError):
+    except (tokenize.TokenError, SyntaxError):
         return HASH_COMMENT.sub(lambda m: m[1] or (" " * len(m[2])), text)
     return blank_spans(text, spans) if spans else text
 
