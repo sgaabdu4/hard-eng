@@ -240,19 +240,11 @@ def test_closing_cond_line_disjoint_cond_slots_and_single_comment_recon(
     assert recon_calls == 1
 
 
-def test_deleted_screen_history_and_single_manifest_parse(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import dart_pubspec
+def _assert_deleted_screen_history(repo: Path, old_src: str, new_src: str) -> None:
     import plan_order
-    import pr_text
-    from test_ui_quality import NO_UX
 
-    repo = tmp_path / "later_deleted"
-    screen, base = _init_dart_repo(
-        repo, REL, "import 'v1/app_switch.dart';\n" + WIDGET_BODY
-    )
-    screen.write_text("import 'v2/app_switch.dart';\n" + WIDGET_BODY)
+    screen, base = _init_dart_repo(repo, REL, old_src)
+    screen.write_text(new_src)
     _git(repo, "add", REL)
     _git(repo, "commit", "-m", "import move before delete")
     _git(repo, "rm", REL)
@@ -263,18 +255,37 @@ def test_deleted_screen_history_and_single_manifest_parse(
     assert shown(commits[0]) is None
     assert shown(commits[1]) == REL
 
-    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
-    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
-    same_patch = _patch(old_rel, new_pkg)
-    parse_calls = 0
+
+def _spy_pubspec_parses(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    import dart_pubspec
+
+    calls = [0]
     real_parse = dart_pubspec.parse_pubspec_name
 
     def count_parse(root: Path, text: str) -> str | None:
-        nonlocal parse_calls
-        parse_calls += 1
+        calls[0] += 1
         return real_parse(root, text)
 
     monkeypatch.setattr(dart_pubspec, "parse_pubspec_name", count_parse)
+    return calls
+
+
+def test_deleted_screen_history_and_single_manifest_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_text
+    from test_ui_quality import NO_UX
+
+    _assert_deleted_screen_history(
+        tmp_path / "later_deleted",
+        "import 'v1/app_switch.dart';\n" + WIDGET_BODY,
+        "import 'v2/app_switch.dart';\n" + WIDGET_BODY,
+    )
+
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    same_patch = _patch(old_rel, new_pkg)
+    parse_calls = _spy_pubspec_parses(monkeypatch)
     rel_b = "lib/features/settings/profile_screen.dart"
     contents = {
         "pubspec.yaml": "name: app\n",
@@ -296,7 +307,7 @@ def test_deleted_screen_history_and_single_manifest_parse(
         )
         == []
     )
-    assert parse_calls == 1
+    assert parse_calls[0] == 1
 
 
 def test_gitlab_mr_text_passes_repo_root(
@@ -348,22 +359,10 @@ def test_gitlab_mr_text_passes_repo_root(
 
 
 def test_deleted_screen_markdown_divider_and_nested_lib_swap(tmp_path: Path) -> None:
-    import plan_order
-
-    repo = tmp_path / "divider_deleted"
     old_doc = "/*\n---\nSection\n*/\nimport 'v1/app_switch.dart';\n" + WIDGET_BODY
-    new_doc = old_doc.replace("'v1/", "'v2/")
-    screen, base = _init_dart_repo(repo, REL, old_doc)
-    screen.write_text(new_doc)
-    _git(repo, "add", REL)
-    _git(repo, "commit", "-m", "uri rewrite below markdown divider")
-    _git(repo, "rm", REL)
-    _git(repo, "commit", "-m", "delete old screen")
-    commits = plan_order.read_history(repo, base, {REL})
-    assert len(commits) == 2
-    shown = plan_order._screen_change(repo, ["lib/**"], commits)
-    assert shown(commits[0]) is None
-    assert shown(commits[1]) == REL
+    _assert_deleted_screen_history(
+        tmp_path / "divider_deleted", old_doc, old_doc.replace("'v1/", "'v2/")
+    )
 
     nested_root = tmp_path / "nested_lib"
     nested_root.mkdir()
@@ -395,18 +394,9 @@ def test_deleted_screen_markdown_divider_and_nested_lib_swap(tmp_path: Path) -> 
 def test_prefixed_same_basename_skips_manifest_and_plan_order_parses_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import dart_pubspec
     import plan_order
 
-    parse_calls = 0
-    real_parse = dart_pubspec.parse_pubspec_name
-
-    def count_parse(root: Path, text: str) -> str | None:
-        nonlocal parse_calls
-        parse_calls += 1
-        return real_parse(root, text)
-
-    monkeypatch.setattr(dart_pubspec, "parse_pubspec_name", count_parse)
+    parse_calls = _spy_pubspec_parses(monkeypatch)
 
     pref_root = tmp_path / "prefixed"
     pref_root.mkdir()
@@ -428,7 +418,7 @@ def test_prefixed_same_basename_skips_manifest_and_plan_order_parses_once(
         ["lib/**"],
     )
     assert vis_pref == []
-    assert parse_calls == 0
+    assert parse_calls[0] == 0
 
     old_cross_swap = (
         "import 'native/app_switch.dart' as local_sw;\n"
@@ -453,9 +443,9 @@ def test_prefixed_same_basename_skips_manifest_and_plan_order_parses_once(
         ["lib/**"],
     )
     assert vis_cross == [REL]
-    assert parse_calls == 1
+    assert parse_calls[0] == 1
 
-    parse_calls = 0
+    parse_calls[0] = 0
     repo = tmp_path / "plan_order_two_callers"
     rel_b = "lib/features/settings/profile_screen.dart"
     old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
@@ -472,7 +462,7 @@ def test_prefixed_same_basename_skips_manifest_and_plan_order_parses_once(
     _git(repo, "commit", "-m", "move widget in two callers")
     commits = plan_order.read_history(repo, base, {REL, rel_b})
     assert plan_order._screen_change(repo, ["lib/**"], commits)(commits[0]) is None
-    assert parse_calls == 1
+    assert parse_calls[0] == 1
 
 
 def test_no_manifest_cache_root_required_and_header_stops_at_brace() -> None:

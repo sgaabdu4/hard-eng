@@ -228,17 +228,7 @@ def _plus_is_directive(
     return new_idx < len(new_lines) and _in_directive_context(new_lines, new_idx)
 
 
-def dart_import_visible(
-    patch: str,
-    text: str | None,
-    path: PurePosixPath,
-    renamed: bool,
-    is_theme: Callable[[str], bool],
-    defer_manifests: bool = False,
-) -> "tuple[bool, bool] | DartPending | None":
-    """Classify `(visible, dart_uri_only)` once when `patch` edits Dart import/export URI lines on both sides."""
-    if text is None or renamed or "lib" not in path.parts:
-        return None
+def _has_import_pair(patch: str, text: str) -> bool:
     lines_box: list[list[str] | None] = [None]
     new_idx: int | None = None
     has_minus = has_plus = False
@@ -262,16 +252,32 @@ def dart_import_visible(
             if new_idx is not None:
                 new_idx += 1
         if has_minus and has_plus:
-            from dart_imports import dart_patch_check
+            return True
+    return False
 
-            return dart_patch_check(
-                patch,
-                text,
-                path.as_posix(),
-                is_theme,
-                defer_manifests=defer_manifests,
-            )
-    return None
+
+def dart_import_visible(
+    patch: str,
+    text: str | None,
+    path: PurePosixPath,
+    renamed: bool,
+    is_theme: Callable[[str], bool],
+    defer_manifests: bool = False,
+) -> "tuple[bool, bool] | DartPending | None":
+    """Classify `(visible, dart_uri_only)` once when `patch` edits Dart import/export URI lines on both sides."""
+    if text is None or renamed or "lib" not in path.parts:
+        return None
+    if not _has_import_pair(patch, text):
+        return None
+    from dart_imports import dart_patch_check
+
+    return dart_patch_check(
+        patch,
+        text,
+        path.as_posix(),
+        is_theme,
+        defer_manifests=defer_manifests,
+    )
 
 
 def flutter_packages(root: Path) -> list[str]:
