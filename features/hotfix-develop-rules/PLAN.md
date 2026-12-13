@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-On the hotfix route (a PR into the default branch while the shipping base is a develop branch), `ship --stage ready` fetches develop and the default branch and runs develop's own `change_size.judged_stage`, from a snapshot of develop, on the hotfix's checkout, from the hotfix's branch point on the default branch, with no stored pass. So develop's rules judge only the hotfix's own changes and history. A plan failure refuses the ship and names the plan; a develop with no Hard Eng plan check, or a run that fails another way, also refuses. A trial join (develop merged with the default branch, then the head) only names each file that the head conflicts with develop in, because only the join can port it; a conflicted tree is never judged, since every way to resolve it mixes develop's drift into the hotfix's diff. Develop's code reads the hotfix checkout's own reference files. Non-goals: the plan rules themselves, the join route, other routes, and GitLab's ship, whose tests hold no route harness for a hotfix.
+On the hotfix route (a PR into the default branch while the shipping base is a develop branch), `ship --stage ready` fetches develop and the default branch and runs develop's own `change_size.judged_stage`, from a snapshot of develop, on the hotfix's checkout, from the hotfix's branch point on the default branch, with no stored pass. So develop's rules judge only the hotfix's own changes and history. A plan failure refuses the ship and names the plan; a develop with no Hard Eng plan check, or a run that fails another way, also refuses. A trial merge of develop and the head, which is the join's own merge, only names each file of the hotfix's own changes that conflicts, because only the join can port it; a conflicted tree is never judged, since every way to resolve it mixes develop's drift into the hotfix's diff. Develop's check runs with Python's isolated mode, so a module in the hotfix checkout cannot stand in for one it imports, and it reads develop's own reference files, as the join will. Non-goals: the plan rules themselves, the join route, other routes, and GitLab's ship, whose tests hold no route harness for a hotfix.
 Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
@@ -46,11 +46,15 @@ Execution: one builder on `fix/hotfix-develop-rules` beside #1237, in its own wo
 ## Risks + recovery
 
 - A hotfix ship now fetches develop and the default branch, checks out develop's code and runs its plan check, which adds seconds to `ship ready` on the hotfix route only. Recovery: revert the commits.
-- Develop's code reads the default branch's reference files, such as the UX rule labels, from the hotfix checkout; a rule that needs a reference file only develop holds judges with the default branch's copy until the join.
+- Develop's code reads develop's own reference files, such as the UX rule labels, so a hotfix whose rows use labels develop renamed is refused before the merge, as the join would refuse it after.
 
 Review fixed: round 1 of the trial-tree design, .hooks/ship_scope.py:449 the trial loaded the hotfix's own validator, .hooks/ship_scope.py:450 a missing validator passed, .hooks/ship_scope.py:400 an earlier hotfix's plan came into scope, .hooks/ship_scope.py:428 `-X ours` left modify/delete conflicts and needs Git 2.43, .hooks/ship_scope.py:448 the trial lacked submodules, .hooks/ship_scope.py:385 the route lookup ran for every PR; develop's code now judges the prepared hotfix checkout from its branch point, a missing plan check refuses, and the lookup runs only for a PR into the default branch.
 
 Review fixed: round 2, .hooks/ship_scope.py:400 `released_plans` took its point from develop, so an earlier hotfix plan that waits for its join came into scope; develop's check now runs with the default branch as the release point.
+
+Review fixed: round on the rebase onto aa59b5505, .hooks/ship_scope.py:452 the judge had the checkout on its import path, so a hotfix `json.py` could pass it: it now runs with `-I`, as `update_gates.py` does; .hooks/ship_scope.py:437 the trial merged against conflict markers from develop and the default branch, so an earlier hotfix's conflict was named: the notice now uses the join's own merge of develop and the head, limited to the hotfix's own files; .hooks/ship_scope.py:406 the local default branch was an extra release reference; .hooks/ship_scope.py:435 two fetches became one; tests/test_ship_routes.py:55 a stand-in validator on develop now proves develop's code decides.
+
+Review declined: .hooks/ship_scope.py:445 .hooks/plans.py:246 features/hotfix-develop-rules/PLAN.md:7 develop's UX reference labels judge a hotfix whose rows use the default branch's labels :: the join is judged with develop's labels too, so a hotfix that fails them fails the join; judging with develop's reference is the prediction this check makes, and the plan text now says so.
 
 Review declined: .hooks/ship_scope.py:459 .hooks/ship_actions.py:874 .hooks/merge_guard.py:103 a refused `ship ready` leaves an earlier passed record for the same head, which the merge guard still accepts :: every ready refusal keeps the earlier record today, such as a new review thread or a failed check, and the record proves only that this same head passed ship ready once; a change to that rule belongs to the ship record, not to the hotfix check.
 
@@ -63,7 +67,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 Result: Passed
 Evidence: at ccf29ca1b the 11 test files that reach the hotfix route or ship passed (735); ruff, ruff format and the gate's pyrefly clean on the changed files; Semgrep `performance.yaml` on `.hooks/ship_scope.py` gave 0 findings; hook work against origin/develop read "counts head <= base: yes" for pre-push, session and guard; review rounds answered above, the closing round clean.
 E2E: N/A — a ship step, proved by the ship tests above.
-Real service: N/A — the tests fake the GitHub calls; the fetch is the only git network call.
+Real service: N/A — the change calls no new service: it reuses the ship code's existing git fetch of the base branch, and its other steps run on the local checkout.
 AI calls: N/A — no AI or paid-media call.
 Retro: Escaped bug: `ship ready` judged a hotfix only with the default branch's code, and no test judged a hotfix with develop's rules; the new tests fail if a develop-only plan failure passes, if a conflict refuses or goes unnamed, or if an earlier hotfix that waits for its join refuses the next one. Lasting lesson, kept in this plan: a judged trial merge mixes develop's drift into a conflicted file, so a hotfix is judged on its own checkout.
 
