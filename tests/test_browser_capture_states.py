@@ -171,6 +171,30 @@ def test_a_click_selector_with_a_signed_href_keeps_only_a_hash_and_keeps_states_
         "url": "https://app.example.com/login",
         "steps": safe_steps,
     }
+    esc_img = tmp_path / "e-390.png"
+    esc_img.with_suffix(".json").write_text(json.dumps({"image": esc_img.name}))
+    keep_replay(
+        [esc_img],
+        Page(
+            "e",
+            "https://app.example.com/invites",
+            [["click", r'a[href="\/invite\?token\=escaped999"]']],
+        ),
+    )
+    esc_raw = esc_img.with_suffix(".json").read_text()
+    assert "escaped999" not in esc_raw
+    assert json.loads(esc_raw)["replay"].get("steps_hash")
+    hex_img = tmp_path / "f-390.png"
+    hex_img.with_suffix(".json").write_text(json.dumps({"image": hex_img.name}))
+    keep_replay(
+        [hex_img],
+        Page(
+            "f",
+            "https://app.example.com/invites",
+            [["click", r"a[href=\/invite\?token\3d hexsecret1]"]],
+        ),
+    )
+    assert "hexsecret1" not in hex_img.with_suffix(".json").read_text()
 
 
 def test_again_refuses_a_record_with_no_replay(
@@ -228,6 +252,14 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
     assert not _same_screen(edit, shared)
     plain: dict[str, object] = {"route": "/team", "width": 390, "steps": []}
     assert _same_screen(plain, {**plain, "replay": {"url": "u", "steps": []}})
+    from ui_regress import _base_steps
+
+    guide = _base_steps("a" * 40, "dialog", edit)
+    assert "browser capture --states" in guide
+    assert "dialog-base" in guide
+    assert "browser measure" not in guide
+    measured_guide = _base_steps("a" * 40, "dialog", shared)
+    assert "browser measure" in measured_guide
 
 
 def test_each_tool_step_runs_in_its_own_process_group(
