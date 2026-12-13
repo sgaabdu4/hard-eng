@@ -167,7 +167,9 @@ def test_mistakes_counts_repeated_formatter_only_gate_failures(tmp_path: Path) -
     (root / "app.py").write_text("x = 6\n")
     failures.repeat_note(root, ruff_f401)
     lines = _run_mistakes(root)
-    assert any("2" in line and "would reformat: app.py" in line for line in lines), lines
+    assert any("2" in line and "would reformat: app.py" in line for line in lines), (
+        lines
+    )
     assert any("2" in line and "imported but unused" in line for line in lines), lines
     assert not any("reformatted" in line for line in lines), lines
 
