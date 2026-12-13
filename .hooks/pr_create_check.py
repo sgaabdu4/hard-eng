@@ -293,13 +293,13 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         (Path(cwd) / value.partition("#")[0]).resolve()
         for value in _values(arguments, flags, "--attach")
     }
-    if unsent := _unsent_picture(body, folder, attached, cwd, glab):
-        return unsent
     base_flags = ("--target-branch", "-b") if glab else ("--base", "-B")
-    base = _value(arguments, flags, base_flags) if create else None
+    base = _value(arguments, flags, base_flags[: 1 + (create or not glab)])
     head = _head(arguments, flags, create, glab)
-    held = _held_here(root, head)
-    if (problem := _body_problem(body, root, base, folder, held)) or not create or glab:
+    problem = _unsent_picture(body, folder, attached, cwd, glab) or _body_problem(
+        body, root, base, folder, head
+    )
+    if problem or not create or glab:
         return problem
     return base_problem(root, cwd, base, head)
 
@@ -406,8 +406,7 @@ def pr_tool_problem(
     head, base = tool_input.get("head"), tool_input.get("base")
     named_head = head if isinstance(head, str) else None
     named_base = base if isinstance(base, str) else None
-    held = _held_here(root, named_head)
-    if problem := _body_problem(body, root, named_base, None, held):
+    if problem := _body_problem(body, root, named_base, None, named_head):
         return problem
     if cwd is None or not tool.endswith("create"):
         return None
@@ -419,16 +418,19 @@ def _body_problem(
     root: Path,
     base: str | None = None,
     pictures: Path | None = None,
-    held: bool = True,
+    head: str | None = None,
 ) -> str | None:
     """The text rules, and CI's screen check when the project names screen paths and this checkout holds the PR head and its base; CI runs that check on every other PR."""
     from pr_text import body_problems, local_body_problems
 
-    known = _known_base(root, base)
-    screens = held and (base is None or known is not None)
+    known = None
+    screens = _names_screen_paths(root) and _held_here(root, head)
+    if screens and base is not None:
+        known = _known_base(root, base)
+        screens = known is not None
     problems = (
         local_body_problems(root, body, known, pictures)
-        if screens and _names_screen_paths(root)
+        if screens
         else body_problems(body)
     )
     return (
