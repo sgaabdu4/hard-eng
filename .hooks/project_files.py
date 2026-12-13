@@ -97,18 +97,35 @@ VERSION_MANIFESTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("target", "*", "build-dependencies"), TABLE),
     ),
 }
-VERSION_READ_FILES = DEPENDENCY_LOCKS | frozenset(VERSION_MANIFESTS)
-DEPENDENCY_MANIFEST_FILES = VERSION_READ_FILES | {
-    "Pipfile",
-    "setup.cfg",
-    "deno.json",
-    "deno.jsonc",
-    "go.mod",
-    "Package.swift",
-    "Podfile",
-    "Gemfile",
-    "composer.json",
-}
+READ_LOCKS = frozenset(
+    {
+        "Cargo.lock",
+        "bun.lock",
+        "go.sum",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "poetry.lock",
+        "pubspec.lock",
+        "uv.lock",
+        "yarn.lock",
+    }
+)
+VERSION_READ_FILES = READ_LOCKS | frozenset(VERSION_MANIFESTS)
+DEPENDENCY_MANIFEST_FILES = (
+    VERSION_READ_FILES
+    | DEPENDENCY_LOCKS
+    | {
+        "Pipfile",
+        "setup.cfg",
+        "deno.json",
+        "deno.jsonc",
+        "go.mod",
+        "Package.swift",
+        "Podfile",
+        "Gemfile",
+        "composer.json",
+    }
+)
 INSTALL_STEP = "run the project's install to write the file, "
 KINDS = {".toml": "TOML", ".yaml": "YAML", ".yml": "YAML"}
 KEPT: dict[str, dict[tuple[str, ...], object]] = {}
