@@ -87,7 +87,7 @@ def _mr_write(words: list[str]) -> bool:
     if positionals[:2] in (["mr", "create"], ["mr", "new"]):
         return True
     return positionals[:2] == ["mr", "update"] and any(
-        _flag(word, GLAB_UPDATE_BODY) for word in words
+        _flag(word, (*GLAB_UPDATE_BODY, "--attach")) for word in words
     )
 
 
@@ -289,7 +289,8 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         return f"the body file {path} cannot be read now. {form}"
     folder = (Path(cwd) / path).resolve().parent
     attached = {
-        (Path(cwd) / value).resolve() for value in _values(arguments, flags, "--attach")
+        (Path(cwd) / value.partition("#")[0]).resolve()
+        for value in _values(arguments, flags, "--attach")
     }
     if unsent := _unsent_picture(body, folder, attached, cwd, glab):
         return unsent
