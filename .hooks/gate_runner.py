@@ -224,6 +224,7 @@ def run_gate(
     output_lock: AbstractContextManager[object],
     groups: list[Group] | None = None,
     related_base: str | None = None,
+    all_groups: list[Group] | None = None,
 ) -> bool:
     """Run a gate under its own limit and record how long a pass took."""
     import gate_memory
@@ -236,7 +237,7 @@ def run_gate(
         )
         if failed:
             target: Gate = {**gate, "name": gate["name"].removesuffix("-preview")}
-            emit_rerun(output_lock, group, target, groups, static=True)
+            emit_rerun(output_lock, group, target, all_groups or groups, static=True)
         return failed
     key = gate_times.gate_key(group, gate, related_base)
     limit = gate_times.gate_limit(ROOT, key, timeout)
@@ -277,7 +278,11 @@ def run_gate(
     if failed:
         FAILED_GATES.append(key)
         emit_rerun(
-            output_lock, group, gate, groups, lost_scanner_note(OUTPUTS.get(name, ""))
+            output_lock,
+            group,
+            gate,
+            all_groups or groups,
+            lost_scanner_note(OUTPUTS.get(name, "")),
         )
     return failed
 
@@ -617,8 +622,9 @@ def proven_elsewhere(
         if reused_check(ROOT, base):
             return True
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
-    if quick or judge is None or not judged_update(ROOT, base):
-        return proven
+    judged = judged_update(ROOT, base)
+    if quick or judge is None or not judged:
+        return False if full and not judged else proven
     return not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
 
 
@@ -636,27 +642,25 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     CONFIGURED[:] = config["packages"]
     peaks, observed = gate_memory.scheduling(ROOT, related)
     twin = None if RECORDING.is_set() else partial(same_compiler, ROOT)
-    from process_group import ALL_GROUPS, emit_rerun
+    from process_group import emit_rerun
+
+    all_groups = gate_config.config_groups(config)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
         FAILED_GATES.append(gate_times.gate_key(group, gate, related))
-        emit_rerun(output_lock, group, gate, groups)
+        emit_rerun(output_lock, group, gate, all_groups)
 
-    ALL_GROUPS[:] = gate_config.config_groups(config)
-    try:
-        result = run_checks(
-            [(group, gate) for group in groups for gate in group["checks"]],
-            lambda group, gate: run_gate(
-                group, gate, timeout, output_lock, groups, related
-            ),
-            config["packages"],
-            peaks,
-            observed,
-            twin,
-            note_reused_failure,
-        )
-    finally:
-        ALL_GROUPS.clear()
+    result = run_checks(
+        [(group, gate) for group in groups for gate in group["checks"]],
+        lambda group, gate: run_gate(
+            group, gate, timeout, output_lock, groups, related, all_groups
+        ),
+        config["packages"],
+        peaks,
+        observed,
+        twin,
+        note_reused_failure,
+    )
     gate_memory.report_peaks(ROOT, related)
     return result
 
