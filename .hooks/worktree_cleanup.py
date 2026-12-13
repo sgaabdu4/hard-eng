@@ -733,7 +733,7 @@ def _plan_tidy(
     kept: list[str] = []
     stays = list(recorded)
     pinned = set(used)
-    busy = busy_folders(run) if others else []
+    busy: list[Path] | None = busy_folders(run) if others else []
     plain = not others or run(
         ["git", "config", "--get", "extensions.refstorage"], coordinator
     ).out.strip() in {"", "files"}
