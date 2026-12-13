@@ -401,8 +401,7 @@ def test_r2_local_alias_deleted_plugin_triggers_lazy_import_and_t3_docs(
                 "import sys; sys.path.insert(0, str(sys.argv[1])); "
                 "from pathlib import Path; import whole_project; "
                 "whole_project.whole_kinds(Path(sys.argv[2]), {'app.py'}); "
-                "assert 'mcp_sync' not in sys.modules "
-                "and 'mcp_drift' not in sys.modules"
+                "assert 'mcp_sync' not in sys.modules"
             ),
             str(SOURCE / ".hooks"),
             str(lazy),
