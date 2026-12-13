@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import challenge
@@ -10,6 +10,7 @@ import gitlab_ship
 import push_text
 import pytest
 import ship_actions
+import ship_scope
 import ship_status
 import shipping
 from conftest import SOURCE, commit, default_policy, git, record_challenge
@@ -194,25 +195,70 @@ def test_a_big_hotfix_with_no_plan_is_refused(
         _ship(monkeypatch, fixture, pull)
 
 
-def test_a_version_only_hotfix_is_judged_against_its_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def hotfix_bump(
+    tmp_path: Path, earlier: tuple[str, str], bump: tuple[str, str], fix: bool = True
+) -> tuple[Fixture, str, str]:
+    """develop holds uv 0.28.0; main holds an earlier hotfix that develop lacks, with uv at `earlier` and, with `fix`, a file; the hotfix head moves uv to `bump`."""
     fixture = develop_policy(tmp_path, "hotfix/bump", big=False)
     (fixture.root / "uv.lock").write_text(uv_lock("0.28.0"))
     develop = commit(fixture.root, "lock on both branches").strip()
-    (fixture.root / "fixed.txt").write_text("an earlier hotfix\n")
+    if fix:
+        (fixture.root / "fixed.txt").write_text("an earlier hotfix\n")
+    (fixture.root / "uv.lock").write_text(uv_lock(earlier[0], digest=earlier[1]))
     main = commit(fixture.root, "earlier hotfix, not yet on develop").strip()
-    (fixture.root / "uv.lock").write_text(uv_lock("0.28.1", digest="b"))
-    commit(fixture.root, "bump")
+    (fixture.root / "uv.lock").write_text(uv_lock(bump[0], digest=bump[1]))
+    head = commit(fixture.root, "bump").strip()
     develop_with_hooks(fixture, develop)
     git(fixture.root, "update-ref", "refs/remotes/origin/main", main)
+    return fixture, main, head
+
+
+def test_a_hotfix_hash_change_at_the_version_main_holds_needs_a_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = hotfix_bump(tmp_path, ("0.28.1", "b"), ("0.28.1", "c"), fix=False)
+    pull = _route_pull(fixture, "hotfix/bump", "main", 1)
+    with pytest.raises(shipping.ShippingError, match="a big change needs a plan"):
+        _ship(monkeypatch, fixture, pull)
+
+
+def test_a_merged_version_only_hotfix_is_judged_against_main_before_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, main, head = hotfix_bump(tmp_path, ("0.28.0", "a"), ("0.28.1", "b"))
+    root = fixture.root
+    tree = git(root, "rev-parse", "HEAD^{tree}")
+    merged = git(root, "commit-tree", tree, "-p", main, "-p", head, "-m", "merge")
+    git(root, "update-ref", "refs/remotes/origin/main", merged)
+    _patch_gh(
+        monkeypatch, FakeGitHub(_route_pull(fixture, "hotfix/bump", "main", 1), [])
+    )
+    pull = replace(
+        shipping._pull(root, *shipping._pr_url(_PR_URL)),
+        merged=True,
+        merge_commit_sha=merged,
+    )
+    policy = shipping.load_policy(root, required=True)
+    assert policy is not None
+    point = ship_scope.hotfix_point(root, pull, "develop")
+    assert point == main
+    assert ship_scope.plan_scope(root, None, policy, pull, point, False) == (
+        None,
+        "Merge",
+    )
+
+
+def test_a_version_only_hotfix_is_judged_against_its_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = hotfix_bump(tmp_path, ("0.28.0", "a"), ("0.28.1", "b"))
     shipment = _ship(
         monkeypatch, fixture, _route_pull(fixture, "hotfix/bump", "main", 1)
     )
     assert (shipment.plan, shipment.method, shipment.hotfix_target) == (
         None,
         "merge",
-        "main",
+        "refs/remotes/origin/main",
     )
     ship_actions.pass_review(shipment)
     record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
@@ -220,8 +266,9 @@ def test_a_version_only_hotfix_is_judged_against_its_target(
     pull = shipping._pull(fixture.root, *shipping._pr_url(_PR_URL))
     policy = shipping.load_policy(fixture.root, required=True)
     assert policy is not None
+    point = ship_scope.hotfix_point(fixture.root, pull, "develop")
     assert gitlab_ship._resolve_gitlab_scope(
-        fixture.root, None, pull, policy, True
+        fixture.root, None, pull, policy, True, point
     ) == (None, "Merge")
 
 
@@ -310,7 +357,6 @@ def test_a_merged_join_keeps_its_route_when_the_base_already_holds_the_default_t
 def test_the_delivered_stage_needs_no_plan_for_a_merged_join_but_asks_for_one_otherwise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import ship_scope
     import ui_proof
 
     root, develop, tree, main, join = join_graph(tmp_path)
