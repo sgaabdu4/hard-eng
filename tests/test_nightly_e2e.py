@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -90,8 +91,11 @@ def _write_stub_forge(
 def _run_cli(
     root: Path, *args: str, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
+    hooks = root / ".hooks"
+    if not hooks.exists():
+        shutil.copytree(SOURCE / ".hooks", hooks)
     return subprocess.run(
-        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), *args],
+        [sys.executable, str(hooks / "hard-eng.py"), *args],
         cwd=root,
         capture_output=True,
         text=True,
@@ -109,18 +113,41 @@ def _assert_invalid_configs() -> None:
         ({"url": "https://staging.example.test", "bogus": 1}, "unknown"),
         ({"enabled": "yes", "url": "https://staging.example.test"}, "enabled"),
         ({"url": "http://localhost:3000"}, "hosted"),
+        ({"url": "https://localhost:3000"}, "localhost"),
         ({"url": "http://127.0.0.1:8080"}, "hosted"),
+        ({"url": "http://staging.example.test"}, "https://"),
         ({"url": f"https://staging.example.test/?token={secret_token}"}, "secret"),
         ({"url": "https://staging.example.test", "max_issues_per_run": 0}, "1"),
         ({"url": "https://staging.example.test", "max_issues_per_run": 21}, "20"),
         ({"url": "https://staging.example.test", "max_issues_per_run": True}, "whole"),
         ({"url": "https://staging.example.test", "confirm_retries": 4}, "confirm"),
         ({"url": "https://staging.example.test", "schedule": "bad cron"}, "cron"),
+        ({"url": "https://staging.example.test", "label": "x" * 51}, "50"),
         (
             {"url": "https://staging.example.test", "workflow": "nightly.yml"},
             ".github/workflows/",
         ),
         ({"url": "https://staging.example.test", "routes": ["no-slash"]}, "/"),
+        ({"url": "https://staging.example.test", "command": [""]}, "command"),
+        ({"url": "https://staging.example.test", "routes": "not-list"}, "lists"),
+        (
+            {"url": "https://staging.example.test", "cors_error_endpoints": [123]},
+            "strings or objects",
+        ),
+        (
+            {
+                "url": "https://staging.example.test",
+                "cors_error_endpoints": [{"path": "/a", "method": "TRACE"}],
+            },
+            "method",
+        ),
+        (
+            {
+                "url": "https://staging.example.test",
+                "cors_error_endpoints": [{"path": "/a", "expected_statuses": [200]}],
+            },
+            "400..599",
+        ),
     ]
     for payload, expected in bad_cases:
         with pytest.raises((TypeError, ValueError), match=expected):
@@ -336,6 +363,16 @@ def test_scrubbed_evidence_strips_secrets_pii_and_keeps_confirmed_screenshot() -
     unconfirmed_body = format_issue_body(finding, confirmed=False)
     assert ".hard-eng/browser/save-429-red.png" not in unconfirmed_body
     assert "[redacted-secret]" in scrub_text(f"Authorization: Bearer {fake_jwt}")
+    assert scrub_url("") == ""
+    assert "[redacted-email]" in scrub_url("/relative/path?u=user@example.com")
+    no_status = Finding(
+        route="/ok",
+        kind="layout-overflow",
+        url="https://staging.example.test/ok",
+        detail="Overflow",
+        cors_headers={"vary": "Origin"},
+    )
+    assert "CORS headers: vary: Origin" in format_issue_body(no_status, confirmed=True)
 
 
 def test_cors_error_response_check_live_and_offline(tmp_path: Path) -> None:
@@ -423,6 +460,43 @@ def test_cors_error_response_check_live_and_offline(tmp_path: Path) -> None:
     assert probed.status == 429
     assert probed.kind == "cors-missing-on-error"
 
+    def ok_200_opener(
+        request: urllib.request.Request, _timeout: float
+    ) -> tuple[int, dict[str, str]]:
+        if request.get_method() == "OPTIONS":
+            return 204, {"Access-Control-Allow-Origin": origin}
+        return 200, {"Access-Control-Allow-Origin": origin}
+
+    unexpected = probe_cors_error_endpoint(
+        "https://api.example.test/subpath",
+        {"path": "/api/quota", "expected_statuses": [429], "body": "{}"},
+        opener=ok_200_opener,
+    )
+    assert unexpected is not None
+    assert unexpected.kind == "cors-probe-unexpected-status"
+
+    def non_cors_opener(
+        request: urllib.request.Request, _timeout: float
+    ) -> tuple[int, dict[str, str]]:
+        return (204, {}) if request.get_method() == "OPTIONS" else (500, {})
+
+    assert (
+        probe_cors_error_endpoint(
+            "https://api.example.test", {"path": "/internal"}, opener=non_cors_opener
+        )
+        is None
+    )
+
+    def broken_opener(
+        _request: urllib.request.Request, _timeout: float
+    ) -> tuple[int, dict[str, str]]:
+        raise OSError("connection refused")
+
+    infra = probe_cors_error_endpoint(
+        "https://api.example.test", {"path": "/down"}, opener=broken_opener
+    )
+    assert infra is not None and infra.category == "infra"
+
     root = _setup_repo(tmp_path, "cors-cli")
     responses_file = tmp_path / "responses.json"
     out_file = tmp_path / "findings.json"
@@ -459,6 +533,52 @@ def test_cors_error_response_check_live_and_offline(tmp_path: Path) -> None:
     saved = json.loads(out_file.read_text())
     assert len(saved["findings"]) == 1
     assert saved["findings"][0]["status"] == 502
+
+    from argparse import Namespace
+
+    from nightly_e2e import nightly_e2e_command
+
+    pass_file = tmp_path / "pass-responses.json"
+    pass_file.write_text(
+        json.dumps(
+            {
+                "responses": [
+                    {
+                        "url": "https://api.example.test/v1/ok",
+                        "status": 404,
+                        "headers": {"Access-Control-Allow-Origin": origin},
+                        "origin": origin,
+                    }
+                ]
+            }
+        )
+    )
+    assert (
+        nightly_e2e_command(
+            root,
+            Namespace(
+                action="cors-check",
+                responses=pass_file,
+                url=None,
+                origin=origin,
+                out=None,
+            ),
+        )
+        == 0
+    )
+    assert (
+        nightly_e2e_command(
+            root,
+            Namespace(
+                action="cors-check",
+                responses=responses_file,
+                url=None,
+                origin=origin,
+                out=tmp_path / "inproc-findings.json",
+            ),
+        )
+        == 1
+    )
 
 
 def test_workflow_template_render_validate_and_cli_filing(tmp_path: Path) -> None:
@@ -585,6 +705,63 @@ def test_workflow_template_render_validate_and_cli_filing(tmp_path: Path) -> Non
     assert gl_run.returncode == 0, gl_run.stderr
     gl_calls = [json.loads(line) for line in gl_log.read_text().splitlines()]
     assert any(c[:2] == ["issue", "create"] for c in gl_calls)
+    _assert_inproc_workflow_cli(tmp_path, root, bin_dir, findings_file)
+
+
+def _assert_inproc_workflow_cli(
+    tmp_path: Path, root: Path, bin_dir: Path, findings_file: Path
+) -> None:
+    from argparse import Namespace
+
+    from nightly_e2e import (
+        load_nightly_config,
+        nightly_e2e_command,
+        validate_nightly_workflow,
+    )
+
+    wf_path = root / ".github/workflows/nightly-e2e.yml"
+    cfg = load_nightly_config(root)
+    assert cfg is not None
+    old_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
+    try:
+        assert (
+            nightly_e2e_command(root, Namespace(action="render-workflow", write=False))
+            == 0
+        )
+        assert (
+            nightly_e2e_command(root, Namespace(action="render-workflow", write=True))
+            == 0
+        )
+        assert nightly_e2e_command(root, Namespace(action="validate-workflow")) == 0
+        assert (
+            nightly_e2e_command(
+                root,
+                Namespace(action="file-issues", findings=findings_file, dry_run=True),
+            )
+            == 0
+        )
+        assert nightly_e2e_command(root, Namespace(action="status")) == 0
+        assert (
+            nightly_e2e_command(
+                _setup_repo(tmp_path, "disabled-status"), Namespace(action="status")
+            )
+            == 0
+        )
+        with pytest.raises(ValueError, match="--findings"):
+            nightly_e2e_command(
+                root, Namespace(action="file-issues", findings=None, dry_run=False)
+            )
+        wf_path.write_text("name: bad\non: [push]\njobs: {}\n")
+        assert nightly_e2e_command(root, Namespace(action="validate-workflow")) == 1
+        wf_path.unlink()
+        assert validate_nightly_workflow(root, cfg)
+        assert validate_nightly_workflow(root, cfg, ":\n  - [bad")
+        assert validate_nightly_workflow(root, cfg, "- list-not-map\n")
+        unpinned = "on:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n"
+        assert len(validate_nightly_workflow(root, cfg, unpinned)) == 3
+    finally:
+        os.environ["PATH"] = old_path
 
 
 def _assert_zero_overhead_when_unconfigured(
@@ -615,13 +792,40 @@ def _assert_zero_overhead_when_unconfigured(
     assert not glab_log.exists()
 
 
+def _assert_repair_gate_edge_states(
+    tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_hooks
+    import plans
+    from nightly_e2e import repair_first_problem
+    from project_files import NIGHTLY_CONFIGS
+
+    fail_bin = tmp_path / "fail-bin"
+    _write_stub_forge(fail_bin, "gh", [], fail=True)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("PATH", f"{fail_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+    degraded = agent_hooks.gate_status(root)
+    assert "Gates: ok." in degraded
+    assert "could not check open" in degraded
+
+    empty_bin = tmp_path / "empty-bin"
+    _write_stub_forge(empty_bin, "gh", [])
+    monkeypatch.setenv("PATH", f"{empty_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+    assert agent_hooks.gate_status(root) == "Gates: ok."
+    assert plans.validate_plans(root, "HEAD", "Ready") == "Ready"
+
+    no_repair_cfg = NIGHTLY_CONFIGS[root].copy()
+    no_repair_cfg["repair_first"] = False
+    assert repair_first_problem(root, no_repair_cfg, [], "HEAD", "Ready") is None
+    NIGHTLY_CONFIGS.pop(root, None)
+
+
 def test_repair_first_gate_and_session_surfacing_zero_overhead_when_unconfigured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import agent_hooks
     import gate_config
     import plans
-    from project_files import NIGHTLY_CONFIGS
 
     _assert_zero_overhead_when_unconfigured(tmp_path, monkeypatch)
 
@@ -681,6 +885,7 @@ def test_repair_first_gate_and_session_surfacing_zero_overhead_when_unconfigured
     assert plans.validate_plans(root, base_sha, "Ready") == "Ready"
 
     plan_path.write_text(ready_plan(plan_document()))
+    (root / "README.md").write_text("# Fixed checkout CORS bug\n")
     commit(root, "Fix checkout CORS bug (Closes #42)")
     assert plans.validate_plans(root, base_sha, "Ready") == "Ready"
 
@@ -689,12 +894,4 @@ def test_repair_first_gate_and_session_surfacing_zero_overhead_when_unconfigured
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     plan_path.write_text(ready_plan(plan_document()))
     assert plans.validate_plans(root, "HEAD", "Ready") == "Ready"
-
-    fail_bin = tmp_path / "fail-bin"
-    _write_stub_forge(fail_bin, "gh", [], fail=True)
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    monkeypatch.setenv("PATH", f"{fail_bin}{os.pathsep}{os.environ.get('PATH', '')}")
-    degraded = agent_hooks.gate_status(root)
-    assert "Gates: ok." in degraded
-    assert "could not check open" in degraded
-    NIGHTLY_CONFIGS.pop(root, None)
+    _assert_repair_gate_edge_states(tmp_path, root, monkeypatch)

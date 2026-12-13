@@ -14,7 +14,13 @@ from pathlib import Path
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from hook_launchers import project_hook
-from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
+from project_files import (
+    GIT_LISTING,
+    NIGHTLY_CONFIGS,
+    PROBLEMS_HEADER,
+    keeping,
+    problem_note,
+)
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
@@ -461,6 +467,11 @@ def gate_status(root: Path) -> str:
     try:
         load_groups(root, starting=True)
         status = "Gates: ok."
+        if NIGHTLY_CONFIGS and root in NIGHTLY_CONFIGS:
+            from nightly_e2e import session_nightly_notice
+
+            if nightly_note := session_nightly_notice(root, NIGHTLY_CONFIGS[root]):
+                status += "\n" + nightly_note
     except ModuleNotFoundError as error:
         if error.name != "yaml":
             raise
