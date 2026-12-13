@@ -11,7 +11,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
@@ -35,7 +35,7 @@ NATIVE_ARCHES = {
 SHIM_TARGET = re.compile(
     r'"(?:%(?:~dp0|dp0%)\\|\$basedir[/\\])([^"\r\n]+?)"\s+(?:%\*|\$args|"\$@")'
 )
-OWN_NAMESPACE = re.compile(r"^he-(?:[0-9a-f]{10}|test(?:-(\d+))?)$")
+OWN_NAMESPACE = re.compile(r"^he-(?:[0-9a-f]{10}|test-(\d+))$")
 NAMESPACE_IDLE_SECONDS = 24 * 60 * 60
 DEAD_SOCKET_ERRNOS = frozenset(
     {
@@ -76,16 +76,10 @@ def host_libc(arch: str) -> str:
     return "musl" if Path(f"/lib/ld-musl-{loader}.so.1").exists() else "glibc"
 
 
-def native_target(
-    os_name: str | None = None,
-    machine: str | None = None,
-    libc: str | None = None,
-) -> NativeTarget | None:
+def native_target() -> NativeTarget | None:
     """Native binary package and bin/ candidate names, matching agent-browser's scripts/native.js."""
-    current_os = sys.platform if os_name is None else os_name
-    arch = NATIVE_ARCHES.get(
-        (platform.machine() if machine is None else machine).lower()
-    )
+    current_os = sys.platform
+    arch = NATIVE_ARCHES.get(platform.machine().lower())
     if arch is None:
         return None
     if current_os == "darwin":
@@ -95,8 +89,7 @@ def native_target(
             (f"agent-browser-darwin-{arch}",),
         )
     if current_os == "linux":
-        kind = host_libc(arch) if libc is None else libc
-        musl = kind == "musl"
+        musl = host_libc(arch) == "musl"
         name = f"agent-browser-linux-{'musl-' if musl else ''}{arch}"
         return NativeTarget(
             f"@agent-browser/cli-linux-{arch}-{'musl' if musl else 'gnu'}",
@@ -117,13 +110,13 @@ def native_target(
     return None
 
 
-def _usable_binary(path: Path, os_name: str | None = None) -> bool:
+def _usable_binary(path: Path) -> bool:
     try:
         if not path.is_file() or path.stat().st_size <= 0:
             return False
     except OSError:
         return False
-    if (sys.platform if os_name is None else os_name) == "win32":
+    if sys.platform == "win32":
         return True
     if not os.access(path, os.X_OK):
         with suppress(OSError):
@@ -177,21 +170,15 @@ def _package_root(tool: Path) -> Path | None:
     return _shim_package_root(tool)
 
 
-def resolve_native_browser(
-    tool: str,
-    *,
-    os_name: str | None = None,
-    machine: str | None = None,
-    libc: str | None = None,
-) -> str:
+def resolve_native_browser(tool: str) -> str:
     """Resolve an agent-browser PATH entry directly to its native platform binary, or return tool unchanged."""
-    target = native_target(os_name, machine, libc)
+    target = native_target()
     pkg = _package_root(Path(tool))
     if target is None or pkg is None:
         return tool
     for name in target.candidates:
         candidate = pkg / "bin" / name
-        if _usable_binary(candidate, os_name):
+        if _usable_binary(candidate):
             return str(candidate)
     for directory in (pkg, *pkg.parents):
         if directory.name == "node_modules":
@@ -199,9 +186,15 @@ def resolve_native_browser(
         candidate = (
             directory / "node_modules" / target.package_name / "bin" / target.file
         )
-        if _usable_binary(candidate, os_name):
+        if _usable_binary(candidate):
             return str(candidate)
     return tool
+
+
+def native_browser_within(tool: str, store: Path) -> str:
+    """Resolve tool to its native binary only when the resolved binary stays inside store."""
+    candidate = resolve_native_browser(tool)
+    return candidate if Path(candidate).resolve().is_relative_to(store) else tool
 
 
 def agent_browser() -> str | None:
@@ -363,7 +356,11 @@ def in_use(path: Path, commands: Iterable[str]) -> bool:
 
 
 def remove_old_copies(
-    folder: Path, keep: str, commands: list[str], gone: list[Path]
+    folder: Path,
+    keep: str,
+    commands: list[str],
+    gone: list[Path],
+    older: Callable[[str], bool] | None = None,
 ) -> None:
     """Remove each copy in the folder other than the kept name that no running process runs from; a link left pointing at nothing goes too."""
     if not folder.is_dir():
@@ -371,6 +368,8 @@ def remove_old_copies(
     copies = sorted(folder.iterdir())
     for copy in copies:
         if copy.name == keep or copy.is_symlink() or not copy.is_dir():
+            continue
+        if older is not None and not older(copy.name):
             continue
         if not in_use(copy, commands):
             shutil.rmtree(copy, ignore_errors=True)
@@ -380,18 +379,36 @@ def remove_old_copies(
             link.unlink()
 
 
-def _tool_version_folder(tool: str) -> Path | None:
+def _version_key(name: str) -> tuple[int, ...] | None:
+    parts = name.split(".")
+    if not parts or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def _managed_tool_stores(markers: Path) -> tuple[Path, ...]:
+    stores = [markers.resolve()]
+    for key in ("MISE_DATA_DIR", "HARD_ENG_NATIVE_DATA_DIR"):
+        if value := os.environ.get(key, "").strip():
+            stores.append(Path(value).resolve())
+    return tuple(stores)
+
+
+def _tool_version_folder(tool: str, markers: Path) -> Path | None:
     if not tool:
         return None
     from tool_setup import TOOL_VERSIONS
 
     expected = TOOL_VERSIONS["agent-browser"]
     path = Path(tool)
+    stores = _managed_tool_stores(markers)
     for parent in path.parents:
         if (
             parent.name == expected
             and parent.parent.name == "npm-agent-browser"
+            and parent.parent.parent.name == "installs"
             and path.relative_to(parent).parts[0] in {"bin", "node_modules"}
+            and any(parent.resolve().is_relative_to(store) for store in stores)
         ):
             return parent
     return None
@@ -400,7 +417,7 @@ def _tool_version_folder(tool: str) -> Path | None:
 def remove_old_browsers(
     tool: str, markers: Path, commands: list[str] | None = None
 ) -> list[Path]:
-    """Every browser copy but the pinned shell, and every agent-browser version but the pinned one, unless a running process uses it. Older Hard Eng revisions skip their Chrome install while their marker stands, so the markers go too."""
+    """Every browser copy but the pinned shell, and every older agent-browser version in the managed store, unless a running process uses it. Older Hard Eng revisions skip their Chrome install while their marker stands, so the markers go too."""
     from tool_setup import SHELL_VERSION
 
     found = running_commands() if commands is None else commands
@@ -408,8 +425,15 @@ def remove_old_browsers(
     if found is None:
         return gone
     remove_old_copies(browsers_folder(), f"{SHELL}-{SHELL_VERSION}", found, gone)
-    if version := _tool_version_folder(tool):
-        remove_old_copies(version.parent, version.name, found, gone)
+    if (version := _tool_version_folder(tool, markers)) and (
+        current := _version_key(version.name)
+    ):
+
+        def is_older(name: str) -> bool:
+            key = _version_key(name)
+            return key is not None and key < current
+
+        remove_old_copies(version.parent, version.name, found, gone, older=is_older)
     for marker in markers.glob("browser-chrome-*"):
         marker.unlink(missing_ok=True)
     return gone
@@ -424,17 +448,14 @@ def checkout_namespaces(checkouts: Iterable[Path]) -> set[str]:
     return {checkout_namespace(path / ".hard-eng/browser") for path in checkouts}
 
 
-def namespace_roots(
-    home: Path | None = None, env: Mapping[str, str] | None = None
-) -> list[Path]:
+def namespace_roots() -> list[Path]:
     """Every agent-browser namespaces directory on this host; AGENT_BROWSER_SOCKET_DIR seals callers to that root."""
-    environ = os.environ if env is None else env
-    if sock := environ.get("AGENT_BROWSER_SOCKET_DIR", "").strip():
+    if sock := os.environ.get("AGENT_BROWSER_SOCKET_DIR", "").strip():
         return [Path(sock) / "namespaces"]
     roots: list[Path] = []
-    if xdg := environ.get("XDG_RUNTIME_DIR", "").strip():
+    if xdg := os.environ.get("XDG_RUNTIME_DIR", "").strip():
         roots.append(Path(xdg) / "agent-browser/namespaces")
-    roots.append((Path.home() if home is None else home) / ".agent-browser/namespaces")
+    roots.append(Path.home() / ".agent-browser/namespaces")
     return roots
 
 
@@ -473,10 +494,8 @@ def _socket_live(path: Path) -> bool:
 
 
 def _lock_held(path: Path) -> bool:
-    try:
-        import fcntl
-    except ImportError:
-        return False
+    import fcntl
+
     try:
         with path.open("r") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -522,26 +541,6 @@ def _namespace_live(
     return _run_dir_live(space / "run")
 
 
-def _namespace_stale(space: Path, cutoff: float) -> bool:
-    try:
-        if space.stat().st_mtime > cutoff:
-            return False
-        with os.scandir(space) as children:
-            for child in children:
-                if child.stat(follow_symlinks=False).st_mtime > cutoff:
-                    return False
-                if child.name == "run" and child.is_dir(follow_symlinks=False):
-                    with os.scandir(child.path) as nested:
-                        if any(
-                            item.stat(follow_symlinks=False).st_mtime > cutoff
-                            for item in nested
-                        ):
-                            return False
-    except OSError:
-        return False
-    return True
-
-
 def _should_remove_namespace(
     space: Path,
     match: re.Match[str],
@@ -554,7 +553,9 @@ def _should_remove_namespace(
         return False
     if space.name in dead_ns or match[1]:
         return True
-    return _namespace_stale(space, cutoff)
+    from tidy_guards import entry_stale
+
+    return entry_stale(space, cutoff)
 
 
 def _namespace_candidates(roots: Iterable[Path]) -> list[tuple[Path, re.Match[str]]]:
@@ -577,32 +578,35 @@ def _namespace_candidates(roots: Iterable[Path]) -> list[tuple[Path, re.Match[st
 
 
 def remove_stale_namespaces(
+    keep_checkouts: Iterable[Path],
     *,
-    roots: Iterable[Path] | None = None,
-    home: Path | None = None,
-    keep_checkouts: Iterable[Path] = (),
     dead_checkouts: Iterable[Path] = (),
     commands: list[str] | None = None,
 ) -> list[Path]:
     """Remove Hard Eng `he-*` namespaces of removed checkouts, dead test workers or stale (>24h) idle leftovers; never remove live sessions, staying checkouts of this repository, recent namespaces, symlinks or non-Hard-Eng folders."""
-    scan_roots = namespace_roots(home=home) if roots is None else roots
-    candidates = _namespace_candidates(scan_roots)
+    candidates = _namespace_candidates(namespace_roots())
     if not candidates:
-        return []
-    found_commands = running_commands() if commands is None else commands
-    if found_commands is None:
         return []
     keep_ns = checkout_namespaces(keep_checkouts)
     dead_ns = checkout_namespaces(dead_checkouts)
     cutoff = time.time() - NAMESPACE_IDLE_SECONDS
-    gone: list[Path] = []
-    for space, match in candidates:
-        if _namespace_live(space, match, found_commands):
-            continue
+    due = [
+        (space, match)
+        for space, match in candidates
         if _should_remove_namespace(
             space, match, keep_ns=keep_ns, dead_ns=dead_ns, cutoff=cutoff
-        ):
-            shutil.rmtree(space, ignore_errors=True)
-            if not space.exists():
-                gone.append(space)
+        )
+    ]
+    if not due:
+        return []
+    found_commands = running_commands() if commands is None else commands
+    if found_commands is None:
+        return []
+    gone: list[Path] = []
+    for space, match in due:
+        if _namespace_live(space, match, found_commands):
+            continue
+        shutil.rmtree(space, ignore_errors=True)
+        if not space.exists():
+            gone.append(space)
     return gone

@@ -713,7 +713,7 @@ def _holds_submodules(path: Path, git_dir: Path, run: Runner) -> bool:
     )
 
 
-def _plan_tidy(
+def plan_tidy(
     coordinator: Path,
     base: str,
     run: Runner = run_command,
@@ -721,17 +721,18 @@ def _plan_tidy(
     used: frozenset[str] = frozenset(),
     pull_merged: PullMerged | None = None,
     images: bool = True,
-) -> tuple[Plan, list[Path]]:
+    records: list[dict[str, str]] | None = None,
+) -> Plan:
+    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, `pull_merged` tells whether the forge merged a pull request with that head, and the sweep that runs with no ship step plans no images."""
     from ship_actions import worktrees
 
-    records = worktrees(coordinator)
-    recorded = [Path(record["worktree"]) for record in records]
-    main = Path(records[0]["worktree"])
+    listed = worktrees(coordinator) if records is None else records
+    main = Path(listed[0]["worktree"])
     here = Path.cwd().resolve()
-    others = records[1:]
+    others = listed[1:]
     actions: list[Action] = []
     kept: list[str] = []
-    stays = list(recorded)
+    stays = [Path(record["worktree"]) for record in listed]
     pinned = set(used)
     busy: list[Path] | None = busy_folders(run) if others else []
     plain = not others or run(
@@ -767,7 +768,7 @@ def _plan_tidy(
             why = f"it could not be checked: {error}"
         stack: list[list[str]] = []
         if not why:
-            rest = [Path(other["worktree"]) for other in records if other is not record]
+            rest = [Path(other["worktree"]) for other in listed if other is not record]
             try:
                 stack = stack_commands(path, rest, run)
             except ValueError as error:
@@ -788,26 +789,13 @@ def _plan_tidy(
         )
     scratch.close()
     if not images:
-        return Plan(actions, kept), recorded
+        return Plan(actions, kept)
     try:
         image_actions, limits = image_plan(main, stays, pinned, base, run)
     except ValueError as error:
         image_actions: list[Action] = []
         limits = [f"images: not checked, because {error}"]
-    return Plan(actions + image_actions, kept + limits), recorded
-
-
-def plan_tidy(
-    coordinator: Path,
-    base: str,
-    run: Runner = run_command,
-    now: float | None = None,
-    used: frozenset[str] = frozenset(),
-    pull_merged: PullMerged | None = None,
-    images: bool = True,
-) -> Plan:
-    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, `pull_merged` tells whether the forge merged a pull request with that head, and the sweep that runs with no ship step plans no images."""
-    return _plan_tidy(coordinator, base, run, now, used, pull_merged, images)[0]
+    return Plan(actions + image_actions, kept + limits)
 
 
 def pins(root: Path) -> set[str]:
@@ -937,7 +925,7 @@ def _removed_worktrees(lines: list[str]) -> list[Path]:
 
 def _staying_worktrees(recorded: Iterable[Path], removed: Iterable[Path]) -> list[Path]:
     dead = {path.resolve() for path in removed}
-    return [path for path in recorded if path.exists() and path.resolve() not in dead]
+    return [path for path in recorded if path.resolve() not in dead]
 
 
 def stale_namespace_lines(
@@ -948,11 +936,7 @@ def stale_namespace_lines(
     """Remove stale Hard Eng browser namespaces while keeping every staying checkout and live session."""
     from browser_engine import remove_stale_namespaces
 
-    gone = remove_stale_namespaces(
-        keep_checkouts=keep,
-        dead_checkouts=removed,
-        commands=commands,
-    )
+    gone = remove_stale_namespaces(keep, dead_checkouts=removed, commands=commands)
     return [f"Cleanup removed stale browser namespace {path}" for path in gone]
 
 
@@ -960,12 +944,18 @@ def tidy_worktrees(
     coordinator: Path, base: str, pull_merged: PullMerged | None = None
 ) -> int:
     """Remove the merged worktrees and print each removal and each kept item; returns how many went."""
-    plan, recorded = _plan_tidy(
-        coordinator, base, pull_merged=pull_merged, images=False
+    from ship_actions import worktrees
+
+    records = worktrees(coordinator)
+    plan = plan_tidy(
+        coordinator, base, pull_merged=pull_merged, images=False, records=records
     )
     lines = apply_plan(plan, coordinator)
     gone = _removed_worktrees(lines)
-    ns_lines = stale_namespace_lines(_staying_worktrees(recorded, gone), gone)
+    recorded = [Path(record["worktree"]) for record in records]
+    ns_lines = (
+        stale_namespace_lines(_staying_worktrees(recorded, gone), gone) if gone else []
+    )
     for line in [*lines, *ns_lines]:
         print(line, file=sys.stderr, flush=True)
     return len(gone)
@@ -978,10 +968,16 @@ def tidy(
     run: Runner | None = None,
     removed: Iterable[Path] = (),
 ) -> None:
+    from ship_actions import worktrees
+
     run = run or run_command
-    plan, recorded = _plan_tidy(coordinator, base, run, used=frozenset(used or ()))
+    records = worktrees(coordinator)
+    plan = plan_tidy(
+        coordinator, base, run, used=frozenset(used or ()), records=records
+    )
     lines = apply_plan(plan, coordinator, run)
     gone = [*_removed_worktrees(lines), *removed]
+    recorded = [Path(record["worktree"]) for record in records]
     browser_lines = old_browser_lines(_staying_worktrees(recorded, gone), gone)
     for line in [*lines, *browser_lines]:
         print(line, flush=True)

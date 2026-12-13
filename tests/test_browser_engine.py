@@ -373,6 +373,23 @@ def _fake_agent_browser_install(
     return bin_entry, pkg_root
 
 
+def _set_host(
+    monkeypatch: pytest.MonkeyPatch,
+    os_name: str,
+    machine: str,
+    libc: str | None = None,
+) -> None:
+    monkeypatch.setattr(sys, "platform", os_name)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    if libc is not None:
+        chosen = libc
+
+        def fake_libc(_arch: str) -> str:
+            return chosen
+
+        monkeypatch.setattr(browser_engine, "host_libc", fake_libc)
+
+
 @pytest.mark.parametrize(
     ("os_name", "machine", "libc", "expected"),
     [
@@ -458,18 +475,6 @@ def _fake_agent_browser_install(
         ),
     ],
 )
-def _set_host(
-    monkeypatch: pytest.MonkeyPatch,
-    os_name: str,
-    machine: str,
-    libc: str | None = None,
-) -> None:
-    monkeypatch.setattr(sys, "platform", os_name)
-    monkeypatch.setattr(platform, "machine", lambda: machine)
-    if libc is not None:
-        monkeypatch.setattr(browser_engine, "host_libc", lambda _arch: libc)
-
-
 def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -531,14 +536,19 @@ def test_resolve_native_browser_matches_launcher_lookup_and_falls_back(
     fake.parent.mkdir()
     fake.write_text("#!/bin/sh\nexit 0\n")
     fake.chmod(0o755)
-    monkeypatch.setenv("PATH", str(fake.parent))
-    assert browser_engine.agent_browser() == str(fake)
+    if os_name == "win32":
+        assert browser_engine.resolve_native_browser(str(fake)) == str(fake)
+    else:
+        monkeypatch.setenv("PATH", str(fake.parent))
+        assert browser_engine.agent_browser() == str(fake)
 
 
 def test_browser_engine_imports_without_fcntl_and_resolves_windows_shim(
     tmp_path: Path,
 ) -> None:
-    root = tmp_path / "npm-win"
+    version = TOOL_VERSIONS["agent-browser"]
+    data_dir = tmp_path / "mise-win"
+    root = data_dir / "installs/npm-agent-browser" / version
     cmd_shim, _ = _fake_agent_browser_install(
         root,
         os_name="win32",
@@ -561,27 +571,42 @@ def test_browser_engine_imports_without_fcntl_and_resolves_windows_shim(
     )
     hooks_dir = str(Path(browser_engine.__file__).parent)
     code = (
-        "import json, platform, sys\n"
+        "import json, platform, shutil, subprocess, sys\n"
+        "from pathlib import Path\n"
         "sys.modules['fcntl'] = None\n"
-        "sys.platform = 'win32'\n"
-        "platform.machine = lambda: 'AMD64'\n"
         f"sys.path.insert(0, {hooks_dir!r})\n"
         "import browser_engine, tool_setup\n"
-        "from pathlib import Path\n"
-        "out = [browser_engine.resolve_native_browser(p) for p in sys.argv[1:]]\n"
-        "missing = tool_setup.broken_tools(['npm:agent-browser@0.45.0'], Path(sys.argv[1]).parent, 5, all_tools=True)\n"
-        "print(json.dumps({'out': out, 'missing': sorted(missing)}))\n"
+        "sys.platform = 'win32'\n"
+        "platform.machine = lambda: 'AMD64'\n"
+        "out = [browser_engine.resolve_native_browser(p) for p in sys.argv[1:4]]\n"
+        "probed = []\n"
+        "class FakeProbe:\n"
+        "    returncode = 0\n"
+        "    def __init__(self, cmd, **_kw): probed.append(cmd)\n"
+        "    def communicate(self, timeout=None): return ('', '')\n"
+        "shutil.which = lambda _name: sys.argv[1]\n"
+        "subprocess.Popen = FakeProbe\n"
+        f"broken = tool_setup.broken_tools(['npm:agent-browser@{version}'], Path(sys.argv[4]), 5, all_tools=True)\n"
+        "print(json.dumps({'out': out, 'probed': probed, 'broken': broken}))\n"
     )
     done = subprocess.run(
-        [sys.executable, "-c", code, str(cmd_shim), str(ps1_shim), str(local_shim)],
-        env={"PATH": ""},
+        [
+            sys.executable,
+            "-c",
+            code,
+            str(cmd_shim),
+            str(ps1_shim),
+            str(local_shim),
+            str(data_dir),
+        ],
         capture_output=True,
         text=True,
         check=True,
     )
     assert json.loads(done.stdout) == {
         "out": [expected, expected, expected],
-        "missing": ["npm:agent-browser@0.45.0"],
+        "probed": [[expected, "--version"]],
+        "broken": {},
     }
 
 
