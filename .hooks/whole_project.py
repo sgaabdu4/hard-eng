@@ -507,7 +507,9 @@ def _has_e2e_files(texts: dict[str, str]) -> bool:
             return True
         base = parts[-1] if parts else ""
         if base.startswith(("playwright", "cypress")) or (
-            "e2e" in base and not base.startswith("test_") and not base.endswith("_test.py")
+            "e2e" in base
+            and not base.startswith("test_")
+            and not base.endswith("_test.py")
         ):
             return True
         if "@playwright/test" in text:
@@ -515,9 +517,7 @@ def _has_e2e_files(texts: dict[str, str]) -> bool:
     return False
 
 
-def e2e_project_kinds(
-    root: Path, texts: dict[str, str]
-) -> list[tuple[str, list[str]]]:
+def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str]]]:
     if not _has_e2e_files(texts):
         return []
     from e2e_cleanup import (
