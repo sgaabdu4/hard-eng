@@ -75,6 +75,17 @@ MARKER_HEADER = (
     "HE-COMMENT-LINES: A TODO, FIXME, HACK or XXX marker excuses unfinished work: "
     "fix the cause now and delete the comment; never suppress it."
 )
+CONSTRAINT_PHRASES = (
+    "do not remove",
+    "do not change",
+    "keep in sync",
+    "must match",
+    "must stay",
+)
+CONSTRAINT_HEADER = (
+    "HE-COMMENT-LINES: this comment states a constraint; "
+    "prove it with a type, test or lint, then delete it."
+)
 MARKDOWN_HEADER = (
     "HE-NAMED-MARKDOWN: A markdown file that no other tracked file names has no reader: "
     "fix it at the cause, so name it where a reader opens it or delete it; never suppress it."
@@ -327,6 +338,60 @@ def excuse_markers(root: Path, texts: dict[str, str], names: list[str]) -> list[
         for number, comment in comment_map(root / name, texts[name], True).items()
         if (hit := MARKER.search(comment))
     ]
+
+
+def _word_boundary_phrase(text: str, phrase: str) -> bool:
+    lowered = text.lower()
+    start = lowered.find(phrase)
+    while start != -1:
+        end = start + len(phrase)
+        left = start == 0 or not (
+            lowered[start - 1].isalnum() or lowered[start - 1] == "_"
+        )
+        right = end == len(lowered) or not (
+            lowered[end].isalnum() or lowered[end] == "_"
+        )
+        if left and right:
+            return True
+        start = lowered.find(phrase, start + 1)
+    return False
+
+
+def _matching_constraint(comment: str) -> str | None:
+    for phrase in CONSTRAINT_PHRASES:
+        if _word_boundary_phrase(comment, phrase):
+            return phrase
+    return None
+
+
+def constraint_comments(
+    root: Path,
+    texts: dict[str, str],
+    sources: list[str],
+    added: dict[str, list[tuple[int, str]]] | None,
+) -> list[str]:
+    """Added one-line comments holding a prose constraint phrase; `comment_map` runs only after a substring hit."""
+    if not added:
+        return []
+    hits: list[str] = []
+    for name in sources:
+        lines = added.get(name)
+        if not lines:
+            continue
+        touched = {
+            number
+            for number, text in lines
+            if any(phrase in text.lower() for phrase in CONSTRAINT_PHRASES)
+        }
+        if not touched:
+            continue
+        comments = comment_map(root / name, texts[name], True)
+        for number in sorted(touched):
+            if (comment := comments.get(number)) and (
+                phrase := _matching_constraint(comment)
+            ):
+                hits.append(f"{name}:{number} holds `{phrase}`")
+    return hits
 
 
 def may_hold_block(name: str, text: str) -> bool:
@@ -634,7 +699,9 @@ def _mcp_drift_needed(
 
 
 def whole_kinds(
-    root: Path, changed: set[str] | None = None
+    root: Path,
+    changed: set[str] | None = None,
+    added: dict[str, list[tuple[int, str]]] | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
     from doc_checks import DOC_HEADER, SKILL_HEADER, doc_hits, skill_hits
@@ -662,6 +729,7 @@ def whole_kinds(
         ),
         (FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
         (MARKER_HEADER, excuse_markers(root, texts, sources)),
+        (CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
         (
             COMMENT_HEADER,
             [
@@ -741,7 +809,7 @@ def whole_blocks(
     base: str | None = None,
 ) -> list[str]:
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
-    kinds = whole_kinds(root, changed)
+    kinds = whole_kinds(root, changed, added)
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 
