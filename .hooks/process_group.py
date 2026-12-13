@@ -99,6 +99,7 @@ def run_in_group(
     stderr: int | IO[str] | None = None,
     watch: Callable[[str, str], bool] | None = None,
     every: float = 1.0,
+    errors: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Like subprocess.run, but a timeout or interrupt kills the whole group first. `input` is written to the command on a pipe, in place of `stdin`. `watch` gets the output so far every `every` seconds and kills the group when it answers True."""
     process: subprocess.Popen[str] | None = None
@@ -119,6 +120,7 @@ def run_in_group(
                     stdout=stdout,
                     stderr=stderr,
                     text=True,
+                    errors=errors,
                     start_new_session=True,
                 )
                 RUNNING.add(process.pid)

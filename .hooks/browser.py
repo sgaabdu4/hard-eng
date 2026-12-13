@@ -9,7 +9,6 @@ import subprocess
 import sys
 import time
 import uuid
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -29,7 +28,10 @@ USAGE = (
     "browser --session S <agent-browser step>: run one step from .hard-eng/browser. "
     "browser capture <url> --session S [--state FILE] [--ring SELECTOR] [--name NAME]: "
     "whole-page images at the standard widths with red boxes and hidden emails and phones, "
-    "and a measured record for each image. "
+    "and a measured record for each image; one line for each page, and exit 1 when a page has findings. "
+    "browser capture --states FILE or --again RECORD, with the same flags: each page of a JSON "
+    'states file ([{name, url, steps}], steps only ["click", SELECTOR] or ["wait", SELECTOR or ms]), '
+    "or the page that a capture record's replay names. "
     "browser measure --session S --name NAME [--ring SELECTOR]: the same for the open "
     "session's page at its current width. "
     "browser drag --session S --name NAME --item SELECTOR --to SELECTOR [--handle SELECTOR]: "
@@ -415,16 +417,17 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
 def run_tool(
     tool: str, folder: Path, session: str, *arguments: str, text: str | None = None
 ) -> subprocess.CompletedProcess[str]:
+    from process_group import run_in_group
+
     space = checkout_space(folder, session)
-    done = subprocess.run(
+    done = run_in_group(
         [tool, "--session", session, *arguments],
         cwd=folder,
         env=space,
         input=text,
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         errors="replace",
-        check=False,
         timeout=STEP_TIMEOUT,
     )
     if arguments[:1] == ("close",):
@@ -639,15 +642,6 @@ def shoot_page(
     except BaseException:
         forget([image])
         raise
-    if findings:
-        print(
-            f"browser: {len(findings)} findings at {width} px in {image.name}: "
-            + ", ".join(
-                f"{rule} x{count}"
-                for rule, count in Counter(f["rule"] for f in findings).items()
-            ),
-            file=sys.stderr,
-        )
     return image
 
 
@@ -680,6 +674,10 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
         )
     if args.state:
         refuse_sign_in_page(root, args, str(landed), width)
+    if args.steps:
+        from browser_states import take_steps
+
+        take_steps(tool, folder, args.session, args.steps)
     if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
@@ -785,26 +783,40 @@ def capture_widths(
 
 
 def capture(root: Path, argv: list[str]) -> int:
+    from browser_states import keep_replay, page_line, pages_of
+
     parser = argparse.ArgumentParser(prog="hard-eng.py browser capture")
-    parser.add_argument("url")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("url", nargs="?")
+    source.add_argument("--states")
+    source.add_argument("--again")
     parser.add_argument("--session", required=True)
     parser.add_argument("--state")
     parser.add_argument("--ring", action="append", default=[])
     parser.add_argument("--name", default="capture")
     args = parser.parse_args(argv)
+    pages = pages_of(args)
     if args.state:
         args.state = str(Path(args.state).resolve())
     tool, folder = ensure_tool(), output_folder(root)
     limit_sessions(tool, folder, args.session)
+    found = False
     try:
-        images = capture_widths(tool, root, folder, args)
-    except ValueError:
-        refuse_dead_local_server(args.url)
-        raise
+        for page in pages:
+            args.name, args.url, args.steps = page
+            try:
+                images = capture_widths(tool, root, folder, args)
+            except ValueError:
+                refuse_dead_local_server(args.url)
+                raise
+            keep_replay(images, page)
+            print("\n".join(str(image) for image in images), flush=True)
+            line, page_found = page_line(page.name, images)
+            print(line, file=sys.stderr, flush=True)
+            found = found or page_found
     finally:
         run_tool(tool, folder, args.session, "close")
-    print("\n".join(str(image) for image in images))
-    return 0
+    return 1 if found else 0
 
 
 def measure(root: Path, argv: list[str]) -> int:
@@ -816,10 +828,16 @@ def measure(root: Path, argv: list[str]) -> int:
     args = parser.parse_args(argv)
     tool, folder = ensure_tool(), output_folder(root)
     limit_sessions(tool, folder, args.session)
+    from browser_states import page_line
+
     width = int(
         json.loads(require(run_tool(tool, folder, args.session, "eval", "innerWidth")))
     )
-    print(shoot_page(tool, root, args.session, args.ring, args.name, width))
+    image = shoot_page(tool, root, args.session, args.ring, args.name, width)
+    print(image)
+    line, found = page_line(args.name, [image])
+    if found:
+        print(line, file=sys.stderr)
     return 0
 
 
