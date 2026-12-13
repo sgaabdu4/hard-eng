@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import tomllib
@@ -11,12 +10,8 @@ from types import ModuleType
 
 import pytest
 from conftest import SOURCE, commit, init
+from test_agy_plugins import write_json
 from whole_project import validate_whole_project, whole_kinds
-
-
-def write_json(path: Path, data: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def test_r2_ignored_alias_and_plugin_disagree_or_fallback(
