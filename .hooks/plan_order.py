@@ -302,15 +302,7 @@ def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | 
 
         def load(rel: str) -> str | None:
             if rel not in cache:
-                done = subprocess.run(
-                    ["git", "show", f"{sha}:{rel}"],
-                    cwd=root,
-                    capture_output=True,
-                    text=True,
-                    errors="replace",
-                    check=False,
-                )
-                cache[rel] = done.stdout if done.returncode == 0 else None
+                cache[rel] = _held(root, sha, rel)
             return cache[rel]
 
         return load
