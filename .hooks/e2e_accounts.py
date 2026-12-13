@@ -25,7 +25,7 @@ HOSTED_CONFIG_ENV = re.compile(
     r"\b(?:STAGING|PREVIEW|PROD|DEPLOYED|HOSTED)_\w*URL\b", re.IGNORECASE
 )
 CONFIG_TARGET_URL = re.compile(
-    r"""(?:['"]?(?:baseURL|baseUrl|url)['"]?\s*[:=]|\b(?:E2E|PLAYWRIGHT|CYPRESS|BASE|APP|SITE|TARGET)_\w*URL\b\s*[:=])\s*[^\n;]*?(https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['"`]|$))[^\s'"`]+)""",
+    r"""(?:['"]?(?:baseURL|baseUrl)['"]?\s*[:=]|\b(?:E2E|PLAYWRIGHT|CYPRESS|BASE|APP|SITE|TARGET)_\w*URL\b\s*[:=])\s*[^\n;]*?(https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['"`]|$))[^\s'"`]+)""",
     re.IGNORECASE,
 )
 SPEC_TARGET_URL = re.compile(
@@ -62,7 +62,8 @@ UI_ACTION = re.compile(
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
         r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\b"
-        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,200}\bpassword\s*[:=]"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\bpassword\s*[:=]"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\bpassword\s*[:=]"
         r"|\b(?:post|put|patch)\s*\(\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\.update\s*\(\s*\{[^}]{0,200}\bpassword(?:_hash)?\s*:"
@@ -71,7 +72,8 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     ),
     "role": re.compile(
         r"\b(?:update|change|set|assign|revoke|grant|promote|demote)(?:_?(?:user|staff|member))?_?(?:roles?|permissions?|labels|membership)\b"
-        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,200}\broles?\s*[:=]"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\broles?\s*[:=]"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\broles?\s*[:=]"
         r"|\b(?:post|put|patch|delete)\s*\(\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]\s*,\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\.update\s*\(\s*\{[^}]{0,200}\broles?\s*:"
@@ -648,9 +650,12 @@ def _py_fn_pairs(
             node.name, call_span, fn_span, class_methods
         )
     ]
-    active_fixtures = set(used_fixtures(text, node)) | {
-        fname for fname, fx in fixtures.items() if fx.autouse
-    }
+    autouse = (
+        set()
+        if node.name in fixtures
+        else {fname for fname, fx in fixtures.items() if fx.autouse}
+    )
+    active_fixtures = (set(used_fixtures(text, node)) | autouse) - {node.name}
     fx_pairs = [
         AlwaysPair(fn_span, td_spans, td_text)
         for fname in active_fixtures
@@ -740,9 +745,12 @@ def _statement_around(code: str, start: int, end: int) -> str:
     nl = code.find("\n", end)
     right = min([p for p in (semi, nl) if p >= 0] or [len(code)])
     if right < len(code) and code[right] == "\n":
-        nxt = code[right + 1 : right + 120].lstrip(" \t")
-        if nxt.startswith("."):
-            right = min(len(code), right + 120)
+        rest = code[right + 1 : right + 160]
+        if rest.lstrip(" \t").startswith("."):
+            next_semi = rest.find(";")
+            next_nl = rest.find("\n")
+            step = min([p for p in (next_semi, next_nl) if p >= 0] or [len(rest)])
+            right = right + 1 + step
     return code[left:right]
 
 
@@ -757,10 +765,15 @@ def _kind_mutation_positions(code: str, kind: str) -> list[int]:
 
 
 def _restores_kind(block: str, kind: str) -> bool:
+    if kind == "session":
+        if _kind_mutation_positions(block, "session"):
+            return False
+        return bool(
+            GENERIC_ACCOUNT_RESTORE.search(block)
+            or ACCOUNT_RESTORES["session"].search(block)
+        )
     if GENERIC_ACCOUNT_RESTORE.search(block) or ACCOUNT_RESTORES[kind].search(block):
         return True
-    if kind == "session":
-        return False
     return bool(_kind_mutation_positions(block, kind))
 
 
@@ -773,7 +786,7 @@ def _pair_covers_mutation(
 ) -> bool:
     if _in_spans(pos, pair.restore_spans):
         if kind == "session":
-            return _restores_kind(pair.restore_text, "session")
+            return False
         return any(
             pair.scope[0] <= other < pair.scope[1]
             and not _in_spans(other, pair.restore_spans)

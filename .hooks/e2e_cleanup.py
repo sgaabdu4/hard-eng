@@ -29,6 +29,13 @@ __all__ = [
 E2E_CLEANUP_HEADER = "E2E-CLEANUP: Hosted E2E runs must tag created rows, restore mutated accounts in always-run blocks, and verify no leftovers remain:"
 DEFAULT_PREFIX = "he-e2e"
 E2E_JOB_RE = re.compile(r"\b(?:playwright|cypress|e2e)\b", re.IGNORECASE)
+E2E_INSTALL_RE = re.compile(
+    r"\b(?:playwright|cypress)\s+(?:install|install-deps|verify)\b", re.IGNORECASE
+)
+TEST_RUN_RE = re.compile(
+    r"\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|pytest\b|vitest\b|jest\b)",
+    re.IGNORECASE,
+)
 LOCAL_URL_RE = re.compile(
     r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['\"`]|$)",
     re.IGNORECASE,
@@ -219,14 +226,39 @@ def _segment_cleanup_args(tokens: list[str]) -> list[str] | None:
     return None
 
 
+def _step_quote_char(ch: str, quote: str, escaped: bool) -> tuple[str, str, bool]:
+    if escaped:
+        return ch, quote, False
+    if ch == "\\" and quote != "'":
+        return ch, quote, True
+    if not quote and ch in ("'", '"'):
+        return ch, ch, False
+    if quote and ch == quote:
+        return ch, "", False
+    return (" " if quote and ch == "\n" else ch), quote, False
+
+
+def _flatten_shell_quotes(run: str) -> str:
+    if "\n" not in run or ("'" not in run and '"' not in run):
+        return run
+    quote = ""
+    escaped = False
+    out: list[str] = []
+    for ch in run:
+        emitted, quote, escaped = _step_quote_char(ch, quote, escaped)
+        out.append(emitted)
+    return "".join(out)
+
+
 def _script_cleanup_calls(run: str) -> list[tuple[list[str], list[str]]]:
     if "e2e-cleanup" not in run:
         return []
     from workflow_shell import logical_shell_lines, split_shell_segments
 
+    flat = _flatten_shell_quotes(run)
     return [
         (seg.tokens, extra)
-        for _, logical, _ in logical_shell_lines(run)
+        for _, logical, _ in logical_shell_lines(flat)
         for seg in split_shell_segments(logical)
         if (extra := _segment_cleanup_args(seg.tokens)) is not None
     ]
@@ -278,18 +310,24 @@ def _job_steps(job: dict[object, object]) -> list[dict[object, object]]:
 
 
 def _last_test_step_index(steps: list[dict[object, object]]) -> int:
-    e2e_idxs = [
+    test_idxs = [
         idx
         for idx, step in enumerate(steps)
         if not _step_runs_cleanup(step)
-        and E2E_JOB_RE.search(f"{step.get('run', '')} {step.get('uses', '')}")
+        and isinstance(run := step.get("run"), str)
+        and (
+            (E2E_JOB_RE.search(run) and not E2E_INSTALL_RE.search(run))
+            or TEST_RUN_RE.search(run)
+        )
     ]
-    if e2e_idxs:
-        return max(e2e_idxs)
+    if test_idxs:
+        return max(test_idxs)
     run_idxs = [
         idx
         for idx, step in enumerate(steps)
-        if not _step_runs_cleanup(step) and isinstance(step.get("run"), str)
+        if not _step_runs_cleanup(step)
+        and isinstance(run := step.get("run"), str)
+        and not E2E_INSTALL_RE.search(run)
     ]
     return max(run_idxs, default=-1)
 
@@ -387,7 +425,19 @@ def _job_is_hosted_e2e(
     )
 
 
-def _run_cli_dirs(run: str, texts: dict[str, str]) -> set[str]:
+def _defaults_working_dir(mapping: dict[object, object]) -> str:
+    defaults = mapping.get("defaults")
+    run = defaults.get("run") if isinstance(defaults, dict) else None
+    wd = run.get("working-directory") if isinstance(run, dict) else None
+    return wd.strip() if isinstance(wd, str) else ""
+
+
+def _join_wd(wd: str, raw: str) -> str:
+    joined = posixpath.join(wd, raw) if wd else raw
+    return posixpath.normpath(joined).strip("/")
+
+
+def _run_cli_dirs(run: str, wd: str, texts: dict[str, str]) -> set[str]:
     from workflow_shell import logical_shell_lines, split_shell_segments
 
     tokens = [
@@ -397,7 +447,7 @@ def _run_cli_dirs(run: str, texts: dict[str, str]) -> set[str]:
         for tok in seg.tokens
         if "/" in tok and not tok.startswith("-")
     ]
-    normed = [posixpath.normpath(tok).strip("/") for tok in tokens]
+    normed = [_join_wd(wd, tok) for tok in tokens]
     return {
         cand
         for cand in normed
@@ -405,24 +455,30 @@ def _run_cli_dirs(run: str, texts: dict[str, str]) -> set[str]:
     }
 
 
+def _step_working_dir(step: dict[object, object], default_wd: str) -> str:
+    wd = step.get("working-directory")
+    return wd.strip() if isinstance(wd, str) and wd.strip() else default_wd
+
+
 def _job_hosted_scope(
-    job: dict[object, object], texts: dict[str, str]
+    job: dict[object, object], workflow_wd: str, texts: dict[str, str]
 ) -> tuple[bool, set[str]]:
+    job_wd = _defaults_working_dir(job) or workflow_wd
     runs = [
-        run
+        (run, _step_working_dir(step, job_wd))
         for step in _job_steps(job)
         if not _step_runs_cleanup(step)
         and isinstance(run := step.get("run"), str)
-        and E2E_JOB_RE.search(run)
+        and (E2E_JOB_RE.search(run) and not E2E_INSTALL_RE.search(run))
     ]
     cfg_dirs = {
         d
-        for run in runs
+        for run, wd in runs
         for raw in CONFIG_FLAG.findall(run)
-        if (cfg := texts.get(posixpath.normpath(raw))) is not None
-        for d in config_test_dirs(posixpath.normpath(raw), cfg)
+        if (cfg := texts.get(resolved := _join_wd(wd, raw))) is not None
+        for d in config_test_dirs(resolved, cfg)
     }
-    cli_dirs = {d for run in runs for d in _run_cli_dirs(run, texts)}
+    cli_dirs = {d for run, wd in runs for d in _run_cli_dirs(run, wd, texts)}
     dirs = cfg_dirs | cli_dirs
     return (not dirs), dirs
 
@@ -431,6 +487,7 @@ def _workflow_job_hits(
     name: str,
     jobs: dict[object, object],
     workflow_env: object,
+    workflow_wd: str,
     texts: dict[str, str],
 ) -> tuple[list[str], bool, bool, set[str]]:
     hosted = [
@@ -451,7 +508,7 @@ def _workflow_job_hits(
             )
         )
     ]
-    scopes = [_job_hosted_scope(job, texts) for _, job in hosted]
+    scopes = [_job_hosted_scope(job, workflow_wd, texts) for _, job in hosted]
     hosted_all = any(flag for flag, _ in scopes)
     hosted_dirs = {d for _, dirs in scopes for d in dirs}
     return found, True, hosted_all, hosted_dirs
@@ -469,7 +526,7 @@ def _parse_workflow(text: str) -> dict[object, object] | None:
 
 def _workflow_jobs_entry(
     name: str, text: str
-) -> tuple[str, dict[object, object], object] | None:
+) -> tuple[str, dict[object, object], object, str] | None:
     if not (
         name.startswith(".github/workflows/")
         and name.endswith((".yml", ".yaml"))
@@ -480,17 +537,21 @@ def _workflow_jobs_entry(
     if wf is None:
         return None
     jobs = wf.get("jobs")
-    return (name, jobs, wf.get("env")) if isinstance(jobs, dict) else None
+    return (
+        (name, jobs, wf.get("env"), _defaults_working_dir(wf))
+        if isinstance(jobs, dict)
+        else None
+    )
 
 
 def _workflow_cleanup_hits(
     texts: dict[str, str],
 ) -> tuple[list[str], bool, bool, set[str]]:
     results = [
-        _workflow_job_hits(name, jobs, env, texts)
+        _workflow_job_hits(name, jobs, env, wd, texts)
         for name, text in sorted(texts.items())
         if (entry := _workflow_jobs_entry(name, text)) is not None
-        for _, jobs, env in (entry,)
+        for _, jobs, env, wd in (entry,)
     ]
     found = [hit for hits, _, _, _ in results for hit in hits]
     has_hosted = any(h for _, h, _, _ in results)
