@@ -29,6 +29,7 @@ const readFrames = (rules) => {
 for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) if (!sheet.disabled && applies(sheet.media)) readSheet(sheet);
 const listOf = (v) => v.match(/[a-z-]+(?:\([^)]*\))?/g) || [];
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
+const layoutMove = (el, property, ms) => { if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest("[role=progressbar],progress")) report({ rule: "motion-limits", at: gist(el), why: property, ms }); };
 let moves = false;
 for (const el of els) {
   if (frameBox(el)) continue;
@@ -41,9 +42,7 @@ for (const el of els) {
       const ms = durations[i % durations.length];
       if (name.trim() === "none" || !(ms > 0)) return;
       moves = true;
-      for (const property of frameProps.get(name.trim()) || []) {
-        if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest("[role=progressbar]")) report({ rule: "motion-limits", at: gist(el), why: property, ms });
-      }
+      for (const property of frameProps.get(name.trim()) || []) layoutMove(el, property, ms);
       if (busy) return;
       if (counts[i % counts.length] === "infinite") report({ rule: "motion-limits", at: gist(el), why: "endless" });
       else if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
@@ -59,7 +58,7 @@ for (const el of els) {
     const timing = timings[i % timings.length];
     moves = true;
     if (property === "all") report({ rule: "motion-limits", at: gist(el), why: "all", ms });
-    if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest("[role=progressbar]")) report({ rule: "motion-limits", at: gist(el), why: property, ms });
+    layoutMove(el, property, ms);
     if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
     if (timing === "ease-in" && (el.matches(ENTERS) || s.position === "fixed")) report({ rule: "motion-limits", at: gist(el), why: "ease-in", ms });
   });
@@ -68,7 +67,13 @@ const guarded = (rules) => [...rules].some((r) => (r.media && /prefers-reduced-m
 const guard = [...document.styleSheets].some((sheet) => { try { return guarded(sheet.cssRules); } catch (e) { return false; } });
 if (moves && !guard) report({ rule: "motion-guard" });
 const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
-const wrapped = (n, root) => { for (let up = n.parentElement; up && up !== root; up = up.parentElement) if (cutOut(getComputedStyle(up))) return true; return false; };
+const wrapped = (n, root) => {
+  for (let up = n.parentElement; up && up !== root; up = up.parentElement) {
+    const b = up.getBoundingClientRect();
+    if (cutOut(getComputedStyle(up)) || (!holds(up) && (b.width <= 1 || b.height <= 1))) return true;
+  }
+  return false;
+};
 const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => {
   if (!drawn(n) || wrapped(n, root)) return false;
   const s = getComputedStyle(n);
@@ -78,10 +83,12 @@ const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => {
   if (s.transitionProperty.split(",").some((p, i) => ENTRY.test(p.trim()) && waits[i % waits.length] > 0)) return true;
   return n.style.opacity !== "";
 });
+const overlay = (el) => el.matches(":modal,:popover-open") || ["fixed", "absolute"].includes(getComputedStyle(el).position);
 if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   for (const el of els) {
-    if (frameBox(el) || !el.matches(ENTERS) || el.matches("[role=alert]") || (el.parentElement && el.parentElement.closest(ENTERS))) continue;
-    if (!el.matches(":modal,:popover-open") && !["fixed", "absolute"].includes(info.get(el).s.position)) continue;
+    if (frameBox(el) || !el.matches(ENTERS) || el.matches("[role=alert]") || !overlay(el)) continue;
+    const host = el.parentElement && el.parentElement.closest(ENTERS);
+    if (host && overlay(host)) continue;
     if (!entering(el)) report({ rule: "enter-motion", at: gist(el) });
   }
 }
@@ -91,6 +98,7 @@ for (const el of document.body.querySelectorAll("*")) {
   if (s.contentVisibility === "auto" && !/\d/.test(s.containIntrinsicSize)) report({ rule: "hidden-size", at: gist(el) });
 }
 const pressed = document.activeElement;
+const pinned = (node) => { for (let up = pressed; up && up !== node; up = up.parentElement) if (getComputedStyle(up).position === "fixed") return true; return false; };
 if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryTypes || []).includes("layout-shift")) {
   const after = [];
   await new Promise((resolve) => {
@@ -105,7 +113,7 @@ if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryT
     for (const source of entry.sources || []) {
       const node = source.node && (source.node.nodeType === 1 ? source.node : source.node.parentElement);
       const px = source.currentRect.top - source.previousRect.top;
-      if (node && node.contains(pressed) && Math.abs(px) > MO.press_px) report({ rule: "pressed-shift", at: gist(pressed), px: Math.round(px * 10) / 10 });
+      if (node && node.contains(pressed) && !pinned(node) && Math.abs(px) > MO.press_px) report({ rule: "pressed-shift", at: gist(pressed), px: Math.round(px * 10) / 10 });
     }
   }
 }
