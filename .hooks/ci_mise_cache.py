@@ -44,9 +44,12 @@ NATIVE_DATA_DIR_ENV = (
 PLAIN_BUN_IF = "        if: steps.impact.outputs.proven != 'true'\n"
 SEED_BUN_IF = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n)"
-    r"        if: steps\.impact\.outputs\.proven != 'true' \|\| "
-    r"\(steps\.impact\.outputs\.mise_store != 'kept' && [^\n]*"
-    r"steps\.mise-cache\.outputs\.cache-hit != 'true'[^\n]*\n"
+    + re.escape(
+        "        if: steps.impact.outputs.proven != 'true' || "
+        "(steps.impact.outputs.mise_store != 'kept' && "
+        "((steps.impact.outputs.tools != '' && steps.mise-cache.outputs.cache-hit != 'true') || "
+        "(steps.impact.outputs.native_tools != '' && steps.native-cache.outputs.cache-hit != 'true')))\n"
+    )
 )
 OLD_BUN_IF = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n)        if: steps\.impact\.outputs\.proven != 'true'\n"
