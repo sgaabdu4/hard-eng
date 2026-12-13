@@ -725,14 +725,20 @@ def check(
                 or gate is not None
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
-            reach = generator_reach(config["packages"]) if languages.only else None
-            every = load_groups(
+            reach, load = (
+                (
+                    r := generator_reach(config["packages"]),
+                    partial(load_groups, reach=r),
+                )
+                if languages.only
+                else (None, load_groups)
+            )
+            every = load(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
                 workflow_checked=merging_in_workflow(shard),
                 all_groups=gate is not None,
-                reach=reach,
             )
             lg = language_groups(every, languages, reach)
             groups = process_group.select_gate(
@@ -861,8 +867,7 @@ def adopt(
 
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
-        groups = load_groups(ROOT)
-        update = update or judged is not None
+        groups, update = load_groups(ROOT), update or judged is not None
         reach = generator_reach(groups) if (judged and chosen.only) else None
         r = reach or None
         run = update_run(ROOT, groups, judged, chosen, r) if update else groups
