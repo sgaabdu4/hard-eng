@@ -123,13 +123,14 @@ def counts(
         return found
     from comments import diff_lines
     from debt import base_record
-    from debt_change import merged_record
+    from debt_change import join_target, merged_record
 
-    if (merged := merged_record(root, base)) is None:
+    target = join_target(root, base) or base
+    if (merged := merged_record(root, target)) is None:
         return found
     theirs = places_of(diff_lines(root, merged[0])[0])
     held = {name: lines & theirs.get(name, set()) for name, lines in places.items()}
-    mine = base_record(root, base)
+    mine = base_record(root, target)
     for (header, hits), row in zip(kinds, found, strict=True):
         key = rule_key(header)
         spare = merged[1].rules.get(key, Counter()) - (
@@ -197,20 +198,17 @@ def recorded_rules(
     if record.pending or not check_fixed:
         return left
     gone = fixed_lines(root, available, changed)
-    if gone and not _allows_fixed(root, base):
-        left.append(
-            (
-                f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
-                gone[:20],
+    if gone:
+        from debt_change import keeps_fixed_rules
+
+        if not keeps_fixed_rules(root, base):
+            left.append(
+                (
+                    f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
+                    gone[:20],
+                )
             )
-        )
     return left
-
-
-def _allows_fixed(root: Path, base: str | None) -> bool:
-    from debt_change import keeps_fixed_rules
-
-    return keeps_fixed_rules(root, base)
 
 
 def place(form: str) -> str:

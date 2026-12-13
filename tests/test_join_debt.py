@@ -7,7 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 import debt
+import debt_change
 import debt_update
+import forge
 import pytest
 import ship_record
 from conftest import commit, default_policy, git
@@ -24,12 +26,23 @@ GROUPS: list[Group] = [GROUP]
 ONE_LINT = "a.py:1:1: F1 bad\n"
 TWO_LINT = ONE_LINT + "b.py:1:1: F2 bad\n"
 NEW_LINT = "c.py:1:1: F3 new\n"
+TIMER_LINT = "a.py:1:1: next-frame-call-javascript bad\n"
 
 
 def update_origin(root: Path, branch: str, ref: str = "HEAD") -> str:
     sha = git(root, "rev-parse", ref)
     git(root, "update-ref", f"refs/remotes/origin/{branch}", sha)
     return sha
+
+
+def write_gates(root: Path, base_branch: str) -> None:
+    gates: dict[str, object] = {
+        "version": 1,
+        "shared": [LINT],
+        "packages": [],
+        "shipping": {**default_policy(), "base": base_branch},
+    }
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
 
 
 def setup_join_repo(
@@ -40,22 +53,18 @@ def setup_join_repo(
     develop_same_rev: bool = False,
     main_extra_file: bool = False,
     main_waiting_mark: bool = False,
+    fork_base: str = "develop",
 ) -> tuple[str, str]:
     """Build main + develop with origin refs; main holds a Hard Eng update and debt record, develop forked earlier."""
     todos(root, 10)
     (root / ".hooks").mkdir(exist_ok=True)
     pins(root, "1.0", "1.0")
-    shipping = {**default_policy(), "base": "develop"}
-    gates: dict[str, object] = {
-        "version": 1,
-        "shared": [LINT],
-        "packages": [],
-        "shipping": shipping,
-    }
-    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    write_gates(root, fork_base)
     commit(root, "base gates and markers")
 
     git(root, "switch", "-qc", "develop")
+    if fork_base != "develop":
+        write_gates(root, "develop")
     (root / "develop.txt").write_text("develop work\n")
     if develop_todos:
         todos(root, develop_todos)
@@ -71,8 +80,7 @@ def setup_join_repo(
 
     git(root, "switch", "-q", "main")
     if main_extra_file:
-        main_gates = {**gates, "shipping": {**default_policy(), "base": "main"}}
-        (root / "hard-eng.gates.json").write_text(json.dumps(main_gates))
+        write_gates(root, "main")
         (root / "src/extra.py").write_text("extra0 = 0  # TODO fix\n")
         update_origin(root, "main", commit(root, "extra file on main"))
     if main_waiting_mark:
@@ -92,10 +100,19 @@ def setup_join_repo(
     return develop, main
 
 
-def ci_env(tmp_path: Path, forge: str) -> dict[str, str]:
-    if forge == "gitlab":
+def ci_env(tmp_path: Path, ci_forge: str, *, push: bool = False) -> dict[str, str]:
+    if ci_forge == "gitlab":
+        if push:
+            return {
+                "CI": "true",
+                "GITLAB_CI": "true",
+                "CI_COMMIT_BRANCH": "develop",
+                "CI_DEFAULT_BRANCH": "main",
+            }
         return {
             "CI": "true",
+            "GITLAB_CI": "true",
+            "CI_MERGE_REQUEST_IID": "7",
             "CI_MERGE_REQUEST_EVENT_TYPE": "merged_result",
             "CI_DEFAULT_BRANCH": "main",
         }
@@ -104,7 +121,7 @@ def ci_env(tmp_path: Path, forge: str) -> dict[str, str]:
     return {
         "CI": "true",
         "GITHUB_ACTIONS": "true",
-        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_EVENT_NAME": "push" if push else "pull_request",
         "GITHUB_EVENT_PATH": str(event),
     }
 
@@ -164,11 +181,71 @@ def test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_l
         == 0
     )
     assert ship_record.is_join(project, JoinPull(head), "main")
-    assert ship_record.joins_cleanly(project, head, develop)
+    assert ship_record.joins_cleanly(project, head, develop) is (fixed == "none")
+
+
+def step_branch_prs(
+    root: Path,
+    branch: str,
+    steps: list[tuple[int, str, str]],
+    *,
+    bump_prs: bool = False,
+) -> str:
+    """Land counted PRs on `branch` so each parent record passes its own full check."""
+    git(root, "switch", "-q", branch)
+    for prs, (count, page, lint_out) in enumerate(steps, 1):
+        todos(root, count)
+        (root / "app/blog/[slug]/page2.py").write_text(page)
+        commit(root, f"{branch} fix to {count}")
+        assert debt.record(root, GROUPS, {"./lint"}, {"./lint": lint_out}) == 0
+        if bump_prs:
+            rec = json.loads((root / debt.DEBT_FILE).read_text())
+            rec["schedules"] = [{"total": 14, "prs": prs}]
+            (root / debt.DEBT_FILE).write_text(json.dumps(rec))
+        commit(root, f"{branch} count")
+        debt.require_shrink(root, f"origin/{branch}", full=True)
+        update_origin(root, branch)
+    return git(root, "rev-parse", "HEAD")
+
+
+def setup_independent_updates(root: Path, same_total: bool) -> str:
+    """Neither branch has debt at the fork; both independently adopt an update with unique findings."""
+    todos(root, 10)
+    (root / ".hooks").mkdir(exist_ok=True)
+    pins(root, "1.0", "1.0")
+    write_gates(root, "main")
+    commit(root, "shared fork without debt")
+    git(root, "switch", "-qc", "develop")
+    write_gates(root, "develop")
+    (root / "src/dev_only.py").write_text("dev0 = 0  # TODO dev\n")
+    update_origin(root, "develop", commit(root, "develop file before update"))
+    install(root, NEW)
+    pins(root, "2.0", "1.0")
+    commit(root, "develop adopts update")
+    assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}, update=True) == 0
+    develop = amend_debt(root)
+    update_origin(root, "develop", develop)
+    git(root, "switch", "-q", "main")
+    extra = "main0 = 0  # TODO m0\n"
+    if not same_total:
+        extra += "main1 = 1  # TODO m1\n"
+    (root / "src/main_only.py").write_text(extra)
+    update_origin(root, "main", commit(root, "main file before update"))
+    install(root, NEW)
+    pins(root, "2.0", "1.0")
+    commit(root, "main adopts update")
+    assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}, update=True) == 0
+    update_origin(root, "main", amend_debt(root))
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    return develop
 
 
 def setup_shared_debt_repo(root: Path, scenario: str) -> str:
-    """Both develop and main start from a synced debt record, then diverge per scenario."""
+    """Build divergent develop + main parent records that each pass their own checks."""
+    if scenario in ("independent-diff", "independent-same"):
+        return setup_independent_updates(
+            root, same_total=scenario == "independent-same"
+        )
     if scenario == "main-no-debt":
         setup_join_repo(root, develop_todos=10)
         git(root, "switch", "-q", "develop")
@@ -189,30 +266,25 @@ def setup_shared_debt_repo(root: Path, scenario: str) -> str:
     git(root, "switch", "-q", "develop")
     git(root, "merge", "-q", "--ff-only", "sync-init")
     update_origin(root, "develop")
+    page_two = "value0 = 0  # TODO fix\nvalue1 = 1  # TODO fix\n"
     if scenario == "both-moved":
-        todos(root, 8)
-        commit(root, "fix two markers on develop")
-        assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
-        rec = json.loads((root / debt.DEBT_FILE).read_text())
-        rec["schedules"] = [{"total": 14, "prs": 2}]
-        (root / debt.DEBT_FILE).write_text(json.dumps(rec))
-        develop = commit(root, "develop debt prs 2")
-        update_origin(root, "develop", develop)
-        git(root, "switch", "-q", "main")
-        (root / "app/blog/[slug]/page2.py").write_text("value0 = 0  # TODO fix\n")
-        commit(root, "fix page marker on main")
-        assert debt.record(root, GROUPS, {"./lint"}, {"./lint": ONE_LINT}) == 0
-        rec_m = json.loads((root / debt.DEBT_FILE).read_text())
-        rec_m["schedules"] = [{"total": 14, "prs": 3}]
-        (root / debt.DEBT_FILE).write_text(json.dumps(rec_m))
-        update_origin(root, "main", commit(root, "main debt prs 3"))
+        develop = step_branch_prs(
+            root, "develop", [(8, page_two, TWO_LINT), (7, page_two, TWO_LINT)]
+        )
+        page_one = "value0 = 0  # TODO fix\n"
+        step_branch_prs(
+            root,
+            "main",
+            [
+                (9, page_one, TWO_LINT),
+                (8, page_one, ONE_LINT),
+                (7, page_one, ONE_LINT),
+            ],
+            bump_prs=True,
+        )
         return develop
 
-    todos(root, 8)
-    commit(root, "develop pr1")
-    assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
-    develop = commit(root, "develop counts pr1")
-    update_origin(root, "develop", develop)
+    develop = step_branch_prs(root, "develop", [(8, page_two, TWO_LINT)])
     git(root, "switch", "-q", "main")
     install(root, "c" * 40)
     pins(root, "3.0", "1.0")
@@ -227,8 +299,24 @@ def setup_shared_debt_repo(root: Path, scenario: str) -> str:
     return develop
 
 
+def finish_join_merge(root: Path, conflicted_merge: bool) -> str:
+    git(root, "add", "-A", "--", debt.DEBT_FILE)
+    if conflicted_merge:
+        git(root, "commit", "-q", "--no-edit")
+    else:
+        git(root, "commit", "-q", "--amend", "--no-edit")
+    return git(root, "rev-parse", "HEAD")
+
+
 @pytest.mark.parametrize(
-    "scenario", ["both-moved", "main-later-update", "main-no-debt"]
+    "scenario",
+    [
+        "both-moved",
+        "main-later-update",
+        "main-no-debt",
+        "independent-diff",
+        "independent-same",
+    ],
 )
 def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a_pr(
     project: Path, scenario: str
@@ -249,32 +337,47 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         assert schedules(project) == [(12, 2)]
         return
 
-    lint_out = ONE_LINT if scenario == "both-moved" else TWO_LINT + NEW_LINT
+    lint_out = {
+        "both-moved": ONE_LINT,
+        "main-later-update": TWO_LINT + NEW_LINT,
+        "independent-diff": TWO_LINT,
+        "independent-same": TWO_LINT,
+    }[scenario]
     assert debt.record(project, GROUPS, {"./lint"}, {"./lint": lint_out}) == 0
-    expected = [(14, 3)] if scenario == "both-moved" else [(14, 1), (1, 0)]
+    expected = {
+        "both-moved": [(14, 3)],
+        "main-later-update": [(14, 1), (1, 0)],
+        "independent-diff": [(16, 0), (15, 0)],
+        "independent-same": [(15, 0), (15, 0)],
+    }[scenario]
     assert schedules(project) == expected
-    git(project, "add", "-A", "--", debt.DEBT_FILE)
-    if merged.returncode != 0:
-        git(project, "commit", "-q", "--no-edit")
-    else:
-        git(project, "commit", "-q", "--amend", "--no-edit")
-    head = git(project, "rev-parse", "HEAD")
+    if scenario.startswith("independent-"):
+        text = (project / debt.DEBT_FILE).read_text()
+        assert "src/dev_only.py" in text and "src/main_only.py" in text
+    head = finish_join_merge(project, merged.returncode != 0)
     for full in (False, True):
         debt.require_shrink(project, "origin/develop", full=full)
     assert debt.judge(project, GROUP, LINT, True, lint_out) is False
     assert rule_blocks(project, "origin/develop") == []
     assert ship_record.is_join(project, JoinPull(head), "main")
-    assert ship_record.joins_cleanly(project, head, develop)
+    assert not ship_record.joins_cleanly(project, head, develop)
+
+    if scenario == "both-moved":
+        rolled = json.loads((project / debt.DEBT_FILE).read_text())
+        rolled["schedules"] = [{"total": 14, "prs": 2}]
+        (project / debt.DEBT_FILE).write_text(json.dumps(rolled))
+        with pytest.raises(ValueError, match="keeps the joined schedules"):
+            debt.require_shrink(project, "origin/develop", full=True)
 
 
-@pytest.mark.parametrize("forge", ["github", "gitlab"])
+@pytest.mark.parametrize("ci_forge", ["github", "gitlab"])
 @pytest.mark.parametrize(
     ("same_rev", "extra_file"),
     [(False, False), (False, True), (True, True)],
     ids=["sole-update", "update-with-file", "same-revision"],
 )
 def test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop(
-    project: Path, tmp_path: Path, forge: str, same_rev: bool, extra_file: bool
+    project: Path, tmp_path: Path, ci_forge: str, same_rev: bool, extra_file: bool
 ) -> None:
     develop, main = setup_join_repo(
         project,
@@ -282,23 +385,32 @@ def test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop(
         develop_same_rev=same_rev,
         main_extra_file=extra_file,
     )
+    fork = git(project, "merge-base", develop, main)
     git(project, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+    with mock.patch.dict(os.environ, {"CI_DEFAULT_BRANCH": "main"}, clear=False):
+        assert forge.release_branch(project) == ""
     synthetic_ci_merge(project, develop, main)
-    with mock.patch.dict(os.environ, ci_env(tmp_path, forge), clear=False):
-        debt.require_shrink(project, develop, full=True)
-        assert debt.judge(project, GROUP, LINT, True, ONE_LINT) is False
-        assert rule_blocks(project, develop) == []
-        if not same_rev and not extra_file:
-            assert debt.judged_update(project, develop)
-            assert (
-                debt_update.judge_update(
-                    project,
-                    develop,
-                    (GROUPS, GROUPS),
-                    ({"./lint"}, {"./lint": ONE_LINT}),
+    pr_base = fork if ci_forge == "gitlab" else develop
+    for push in (False, True):
+        base = develop if push else pr_base
+        with mock.patch.dict(
+            os.environ, ci_env(tmp_path, ci_forge, push=push), clear=False
+        ):
+            debt.require_shrink(project, base, full=True)
+            assert debt.judge(project, GROUP, LINT, True, ONE_LINT) is False
+            assert rule_blocks(project, base) == []
+            if not same_rev and not extra_file:
+                if push or ci_forge == "github":
+                    assert debt.judged_update(project, base)
+                assert (
+                    debt_update.judge_update(
+                        project,
+                        base,
+                        (GROUPS, GROUPS),
+                        ({"./lint"}, {"./lint": ONE_LINT}),
+                    )
+                    == 0
                 )
-                == 0
-            )
 
 
 def test_join_still_refuses_new_findings_and_debt_growth_and_code_edits(
@@ -332,6 +444,19 @@ def test_join_still_refuses_new_findings_and_debt_growth_and_code_edits(
     with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
         debt.require_shrink(project, "origin/develop", full=True)
 
+    faked = json.loads(kept)
+    faked["pending"] = "develop"
+    (project / debt.DEBT_FILE).write_text(json.dumps(faked))
+    with pytest.raises(ValueError, match="only a Hard Eng update marks"):
+        debt.require_shrink(project, "origin/develop", full=True)
+    with pytest.raises(ValueError, match="only a Hard Eng update marks"):
+        debt_update.judge_update(
+            project,
+            "origin/develop",
+            (GROUPS, GROUPS),
+            ({"./lint"}, {"./lint": ONE_LINT}),
+        )
+
     (project / debt.DEBT_FILE).write_text(kept)
     (project / "develop.txt").write_text("hand edited merge\n")
     git(project, "add", "develop.txt", debt.DEBT_FILE)
@@ -350,6 +475,13 @@ def test_join_still_refuses_new_findings_and_debt_growth_and_code_edits(
                 (GROUPS, GROUPS),
                 ({"./lint"}, {"./lint": ONE_LINT + NEW_LINT}),
             )
+        with pytest.raises(ValueError, match="can never record"):
+            debt_update.judge_update(
+                project,
+                develop,
+                (GROUPS, GROUPS),
+                ({"./lint"}, {"./lint": ONE_LINT + TIMER_LINT}),
+            )
 
 
 def assert_feature_counts(root: Path) -> None:
@@ -362,7 +494,15 @@ def assert_feature_counts(root: Path) -> None:
 def test_ordinary_feature_pr_merging_main_still_counts_and_shrinks_debt(
     project: Path,
 ) -> None:
-    setup_join_repo(project, develop_todos=10)
+    setup_join_repo(project, develop_todos=10, develop_same_rev=True)
+    git(project, "switch", "-qc", "hotfix/local", "origin/main")
+    todos(project, 9)
+    assert debt.judge(project, GROUP, LINT, True, ONE_LINT) is True
+    assert "recorded rule lines are fixed" in "\n".join(
+        rule_blocks(project, "origin/develop")
+    )
+    git(project, "checkout", "--", "src/many.py")
+
     git(project, "switch", "-qc", "feature/own-work", "origin/develop")
     (project / "feature.py").write_text("value = 1\n")
     commit(project, "own feature commit")
@@ -382,15 +522,56 @@ def test_ordinary_feature_pr_merging_main_still_counts_and_shrinks_debt(
 
 
 def test_join_preserves_foreign_waiting_mark_on_direct_pr(
-    project: Path, tmp_path: Path
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    develop, main = setup_join_repo(project, develop_todos=8, main_waiting_mark=True)
-    synthetic_ci_merge(project, develop, main)
-    with mock.patch.dict(os.environ, ci_env(tmp_path, "github"), clear=False):
-        debt.require_shrink(project, develop, full=True)
-        assert debt_update.judge_update(project, develop, ([], []), (set(), {})) == 0
-        tampered = json.loads((project / debt.DEBT_FILE).read_text())
-        tampered["schedules"].append({"total": 5, "prs": 0})
-        (project / debt.DEBT_FILE).write_text(json.dumps(tampered))
-        with pytest.raises(ValueError, match="waits for a PR into main"):
-            debt.require_shrink(project, develop, full=True)
+    develop, _ = setup_join_repo(
+        project, develop_todos=8, main_waiting_mark=True, fork_base="main"
+    )
+    fork = git(project, "merge-base", develop, "main")
+    git(project, "switch", "-qc", "hotfix/earlier", fork)
+    install(project, "9" * 40)
+    (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [(2, 0)]).text())
+    commit(project, "earlier hotfix with debt")
+    git(project, "switch", "-q", "main")
+    git(project, "merge", "-q", "--no-ff", "-X", "ours", "--no-edit", "hotfix/earlier")
+    updated(project, "c" * 40)
+    main = update_origin(project, "main", commit(project, "later waiting mark on main"))
+
+    for ci_forge in ("github", "gitlab"):
+        synthetic_ci_merge(project, develop, main)
+        base = fork if ci_forge == "gitlab" else develop
+        with mock.patch.dict(os.environ, ci_env(tmp_path, ci_forge), clear=False):
+            debt.require_shrink(project, base, full=True)
+            assert debt_update.judge_update(project, base, ([], []), (set(), {})) == 0
+            tampered = json.loads((project / debt.DEBT_FILE).read_text())
+            tampered["schedules"].append({"total": 5, "prs": 0})
+            (project / debt.DEBT_FILE).write_text(json.dumps(tampered))
+            with pytest.raises(ValueError, match="waits for a PR into main"):
+                debt.require_shrink(project, base, full=True)
+            git(project, "checkout", "--", debt.DEBT_FILE)
+
+    merge_commit(project, "chore/delete-mark")
+    (project / debt.DEBT_FILE).unlink()
+    amend_debt(project)
+    with pytest.raises(ValueError, match="waits for a PR into main"):
+        debt.require_shrink(project, "origin/develop", full=True)
+    with pytest.raises(ValueError, match="waits for a PR into main"):
+        debt_update.judge_update(project, "origin/develop", ([], []), (set(), {}))
+    assert not ship_record.joins_cleanly(
+        project, git(project, "rev-parse", "HEAD"), develop
+    )
+
+    git(project, "switch", "-qc", "develop-marked", develop)
+    (project / debt.DEBT_FILE).write_text(
+        git(project, "show", f"{main}:{debt.DEBT_FILE}")
+    )
+    base_marked = commit(project, "develop holds foreign mark")
+    current = debt.load_record(project)
+    assert current is not None
+    monkeypatch.setattr(
+        debt_change, "received_record", mock.Mock(side_effect=AssertionError)
+    )
+    monkeypatch.setattr(
+        debt_change, "join_source", mock.Mock(side_effect=AssertionError)
+    )
+    assert debt_change.kept_mark(project, base_marked, current) == []

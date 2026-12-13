@@ -946,17 +946,16 @@ def update_problems(
 def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
     from debt_change import (
-        dependency_bump,
-        join_or_new,
-        join_or_refuse,
         kept_mark,
+        missing_foreign_mark,
         received_base,
+        record_problems,
         refuse_new_debt,
     )
 
     current = load_record(root)
     if current is None:
-        return []
+        return missing_foreign_mark(root, base, full)
     try:
         base = refuse_new_debt(root, base)
     except ValueError as error:
@@ -968,16 +967,7 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         found = waiting_problems(root, base, current, before)
         if found is not None:
             return found
-    if before is None or base is None:
-        return join_or_new(root, base, current)
-    grown = growth(current, before)
-    if not grown and (
-        not (full and schedule_problems(current, before, base=base))
-        or no_change(root, base)
-        or (current.schedules == before.schedules and dependency_bump(root, base))
-    ):
-        return []
-    return join_or_refuse(root, base, current, before, updating, full, grown)
+    return record_problems(root, base, current, before, updating, full)
 
 
 def bounded(text: str, *, tail: bool = False) -> str:

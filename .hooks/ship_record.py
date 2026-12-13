@@ -110,7 +110,7 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
     tip = _remote_tip(root, default) if default else None
     if tip is None or _contains(root, tip, base):
         return None
-    if _adds_only(root, head, tip, base):
+    if _contains(root, tip, head) and not _carries_own_work(root, head, tip, base):
         return tip
     if (
         merging
@@ -123,7 +123,7 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
 
 
 def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
-    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents (except any `hard-eng.debt.json` update)."""
+    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents."""
     if point is None or (tip := join_tip(root, head, point)) is None:
         return False
     span = point + ".." + head
@@ -149,34 +149,14 @@ def join_refusal(root: Path, head: str, point: str | None) -> "Callable[[str], N
     return refuse
 
 
-def _debt_only_diff(root: Path, left: str, right: str) -> bool:
-    from gate_config import DEBT_FILE
-
-    done = subprocess.run(
-        ["git", "diff-tree", "-r", "--name-only", "-z", left, right],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    names = {name for name in done.stdout.split("\0") if name}
-    return done.returncode == 0 and names <= {DEBT_FILE}
-
-
 def _unedited(root: Path, merge: str, *parents: str) -> bool:
-    if len(parents) != 2:
-        return False
     joined = subprocess.run(
-        ["git", "merge-tree", "--write-tree", "--name-only", "-z", *parents],
+        ["git", "merge-tree", "--write-tree", *parents],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    parts = joined.stdout.split("\0")
-    auto_tree = parts[0]
-    if joined.returncode not in (0, 1) or not auto_tree:
-        return False
     ref = merge + "^{tree}"
     tree = subprocess.run(
         ["git", "rev-parse", ref],
@@ -185,15 +165,11 @@ def _unedited(root: Path, merge: str, *parents: str) -> bool:
         text=True,
         check=False,
     ).stdout.strip()
-    if joined.returncode == 0 and auto_tree == tree:
-        return True
-    if joined.returncode == 1:
-        from gate_config import DEBT_FILE
-
-        end = parts.index("", 1) if "" in parts[1:] else len(parts)
-        if set(parts[1:end]) != {DEBT_FILE}:
-            return False
-    return bool(tree) and _debt_only_diff(root, auto_tree, tree)
+    return (
+        len(parents) == 2
+        and joined.returncode == 0
+        and joined.stdout.split()[:1] == [tree]
+    )
 
 
 def route(root: Path, pull: Pull, base: str, before: str | None = None) -> str | None:
