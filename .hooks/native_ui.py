@@ -8,11 +8,9 @@ import subprocess
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import partial
 from pathlib import Path, PurePosixPath
 
 from gate_config import listed_names, nonproduction_source
-from project_files import keep, kept_text
 from source_scan import (
     blank_spans,
     code_without_comments,
@@ -176,37 +174,35 @@ def _gate_ui_context(
     root: Path,
     commit: str | None = None,
 ) -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
-    def read() -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
-        try:
-            text = (
-                kept_text(path)
-                if commit is None and (path := root / "hard-eng.gates.json").is_file()
-                else _read_at(root, "hard-eng.gates.json", commit)
-            )
-            raw = json.loads(text) if text is not None else None
-        except (OSError, UnicodeError, ValueError):
-            return [], []
-        if not isinstance(raw, dict):
-            return [], []
-        pkgs = raw.get("packages")
-        packages = [
+    text = _read_at(root, "hard-eng.gates.json", commit)
+    if text is None:
+        return [], []
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return [], []
+    if not isinstance(raw, dict):
+        return [], []
+    raw_packages = raw.get("packages")
+    packages = (
+        [
             (PurePosixPath(item["path"]), item["language"])
-            for item in (pkgs if isinstance(pkgs, list) else ())
+            for item in raw_packages
             if isinstance(item, dict)
             and isinstance(item.get("path"), str)
             and isinstance(item.get("language"), str)
         ]
-        shipping = raw.get("shipping")
-        raw_ui = shipping.get("ui_paths") if isinstance(shipping, dict) else None
-        ui_paths = (
-            [x for x in raw_ui if isinstance(x, str)]
-            if isinstance(raw_ui, list)
-            else []
-        )
-        return packages, ui_paths
-
-    key = ("gate_ui_context", str(root))
-    return read() if commit is not None else keep("records", key, read)
+        if isinstance(raw_packages, list)
+        else []
+    )
+    shipping = raw.get("shipping")
+    raw_ui = shipping.get("ui_paths") if isinstance(shipping, dict) else None
+    ui_paths = (
+        [item for item in raw_ui if isinstance(item, str)]
+        if isinstance(raw_ui, list)
+        else []
+    )
+    return packages, ui_paths
 
 
 def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
@@ -553,34 +549,33 @@ def _asset_is_native(
 
 
 def _repo_paths(root: Path, commit: str | None = None) -> list[PurePosixPath]:
-    def scan() -> list[PurePosixPath]:
-        if commit is not None:
-            result = subprocess.run(
-                ["git", "ls-tree", "-r", "--name-only", "-z", commit],
-                cwd=root,
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode == 0:
-                raw = result.stdout.decode("utf-8", errors="ignore")
-                return [PurePosixPath(name) for name in raw.split("\0") if name]
-        if (root / ".git").exists():
-            try:
-                return [PurePosixPath(name) for name in listed_names(root)]
-            except (subprocess.CalledProcessError, OSError):
-                pass
-        found: list[PurePosixPath] = []
-        for current, dirs, files in os.walk(root):
-            dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
-            rel_dir = Path(current).relative_to(root)
-            for filename in files:
-                rel = PurePosixPath(*(rel_dir / filename).parts)
-                if rel.parts and rel.parts[0] not in SKIP_DIRS:
-                    found.append(rel)
-        return found
-
-    key = ("repo_paths", str(root))
-    return scan() if commit is not None else keep("records", key, scan)
+    if commit is not None:
+        result = subprocess.run(
+            ["git", "ls-tree", "-r", "--name-only", "-z", commit],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return [
+                PurePosixPath(name)
+                for name in result.stdout.decode("utf-8", errors="ignore").split("\0")
+                if name
+            ]
+    if (root / ".git").exists():
+        try:
+            return [PurePosixPath(name) for name in listed_names(root)]
+        except (subprocess.CalledProcessError, OSError):
+            pass
+    found: list[PurePosixPath] = []
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+        rel_dir = Path(current).relative_to(root)
+        for filename in files:
+            rel = PurePosixPath(*(rel_dir / filename).parts)
+            if rel.parts and rel.parts[0] not in SKIP_DIRS:
+                found.append(rel)
+    return found
 
 
 def _is_native_marker(
@@ -690,16 +685,19 @@ def _swift_pkg_has_web_marker(
     *,
     exempt_resources: bool = True,
 ) -> bool:
-    def check(pkg: PurePosixPath) -> bool:
-        if any(
-            language in WEB_LANGUAGES
-            and (pkg == ROOT_PKG or web_pkg.is_relative_to(pkg))
-            for web_pkg, language in packages
+    if any(
+        language in WEB_LANGUAGES
+        and any(pkg == ROOT_PKG or web_pkg.is_relative_to(pkg) for pkg in swift_pkgs)
+        for web_pkg, language in packages
+    ):
+        return True
+    for path in _repo_paths(root, commit):
+        if (path.parts and path.parts[0] in SKIP_DIRS) or nonproduction_source(
+            Path(path.as_posix())
         ):
-            return True
-        return any(
-            (pkg == ROOT_PKG or path.is_relative_to(pkg))
-            and _is_web_marker(
+            continue
+        for pkg in swift_pkgs:
+            if (pkg == ROOT_PKG or path.is_relative_to(pkg)) and _is_web_marker(
                 root,
                 path,
                 ui_paths,
@@ -707,23 +705,9 @@ def _swift_pkg_has_web_marker(
                 swift_resources_exempt=exempt_resources,
                 strict_html=not exempt_resources,
                 pkg=pkg,
-            )
-            for path in _repo_paths(root, commit)
-            if not (
-                (path.parts and path.parts[0] in SKIP_DIRS)
-                or nonproduction_source(Path(path.as_posix()))
-            )
-        )
-
-    tag, flag = str(root), str(exempt_resources)
-    return any(
-        check(pkg)
-        if commit is not None
-        else keep(
-            "records", ("swift_web_pkg", tag, pkg.as_posix(), flag), partial(check, pkg)
-        )
-        for pkg in swift_pkgs
-    )
+            ):
+                return True
+    return False
 
 
 def _repo_is_native_only(
@@ -914,18 +898,6 @@ def is_native(
         ASSETS | NATIVE_ASSET_EXTRAS,
         head,
         verify_native=verify_native,
-    )
-
-
-def is_native_metadata(name: str, root: Path) -> bool:
-    """True for non-code, non-web project metadata (such as `.pbxproj`) inside a native package."""
-    path = PurePosixPath(name)
-    return (
-        not name.endswith(NATIVE)
-        and path.name.lower() not in WEB_MANIFESTS
-        and path.suffix.lower()
-        not in WEB_BLOCKED_SUFFIXES | ASSETS | NATIVE_ASSET_EXTRAS
-        and _asset_is_native(name, _gate_ui_context(root)[0]) is True
     )
 
 
