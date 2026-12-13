@@ -759,3 +759,122 @@ def test_plan_order_resolves_package_at_commit_and_keeps_hunks(tmp_path: Path) -
             "M", patch=["@@ -10,0 +11,1 @@ def test_foo():", "+def test_foo():"]
         )
     )
+
+
+def test_multiline_cond_triple_quote_and_narrow_manifest_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rel_path = "lib/features/settings/settings_screen.dart"
+    old_cond = (
+        "import 'dart:io'\n"
+        "    if (dart.library.io)\n"
+        "        'package:app/src/io/app_switch.dart';\n\n" + WIDGET_BODY
+    )
+    new_cond = old_cond.replace("/src/io/", "/core/io/")
+    assert not is_visible(Change(rel_path, _patch(old_cond, new_cond), new_cond))
+
+    monkeypatch.delitem(sys.modules, "dart_imports", raising=False)
+    old_triple = (
+        "import 'package:flutter/widgets.dart';\n"
+        "class Demo extends StatelessWidget {\n"
+        "  @override\n"
+        "  Widget build(BuildContext context) => const Text('''\n"
+        "import 'package:app/src/a.dart';\n"
+        "''');\n"
+        "}\n"
+    )
+    new_triple = old_triple.replace("/src/a.dart", "/core/a.dart")
+    assert is_visible(Change(rel_path, _patch(old_triple, new_triple), new_triple))
+    assert "dart_imports" not in sys.modules
+
+    reads = 0
+
+    def spy_read(rel: str) -> str | None:
+        nonlocal reads
+        reads += 1
+        return "name: app\n" if rel == "pubspec.yaml" else None
+
+    old_pkg_cond = (
+        "import 'package:app/stub.dart' if (dart.library.html) 'web/a.dart';\n"
+        + WIDGET_BODY
+    )
+    new_pkg_cond = old_pkg_cond.replace("'web/a.dart'", "'core/a.dart'")
+    assert not is_visible(
+        Change(
+            rel_path, _patch(old_pkg_cond, new_pkg_cond), new_pkg_cond, read=spy_read
+        )
+    )
+    assert reads == 0
+
+    old_esc = "import '../../../other/lib/a.dart';\n" + WIDGET_BODY
+    new_in = "import '../shared/a.dart';\n" + WIDGET_BODY
+    assert is_visible(Change(rel_path, _patch(old_esc, new_in), new_in, read=spy_read))
+    assert reads == 0
+
+
+def test_conditional_prefix_swap_quoted_yaml_and_two_commit_move(
+    tmp_path: Path,
+) -> None:
+    import plan_order
+
+    rel_path = "lib/features/settings/settings_screen.dart"
+    old_swap = (
+        "import 'modern/app_switch.dart' "
+        "if (dart.library.html) 'web/app_switch.dart' as modern;\n"
+        "import 'legacy/app_switch.dart' as legacy;\n" + WIDGET_BODY
+    )
+    new_swap = (
+        "import 'package:app/features/settings/legacy/app_switch.dart' "
+        "if (dart.library.html) 'package:app/features/settings/web/app_switch.dart' as modern;\n"
+        "import 'package:app/features/settings/modern/app_switch.dart' as legacy;\n"
+        + WIDGET_BODY
+    )
+    visible_swap, problem_swap = _evaluate_flutter_change(
+        tmp_path / "cond_swap", rel_path, _patch(old_swap, new_swap), new_swap
+    )
+    assert visible_swap == [rel_path]
+    assert problem_swap is not None and "meetsGuideline" in problem_swap
+
+    quoted_root = tmp_path / "quoted_yaml"
+    (quoted_root / "lib/features/settings").mkdir(parents=True)
+    (quoted_root / "pubspec.yaml").write_text(
+        '"name": app\ndependencies:\n  flutter:\n    sdk: flutter\n'
+    )
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    (quoted_root / rel_path).write_text(new_pkg)
+    _, quoted_vis = ui_proof.visible_changes(
+        quoted_root,
+        [{"filename": rel_path, "patch": _patch(old_rel, new_pkg)}],
+        ["lib/**"],
+    )
+    assert quoted_vis == []
+
+    repo = tmp_path / "two_moves"
+    (repo / "lib/features/settings").mkdir(parents=True)
+    (repo / "pubspec.yaml").write_text("name: app\n")
+    screen = repo / rel_path
+    screen.write_text("import 'v1/app_switch.dart';\n" + WIDGET_BODY)
+
+    def run_git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+        )
+
+    run_git("init", "-b", "main")
+    run_git("config", "user.name", "Test")
+    run_git("config", "user.email", "test@example.com")
+    run_git("add", ".")
+    run_git("commit", "-m", "base")
+    base = run_git("rev-parse", "HEAD").stdout.strip()
+    screen.write_text("import 'v2/app_switch.dart';\n" + WIDGET_BODY)
+    run_git("add", rel_path)
+    run_git("commit", "-m", "move 1")
+    screen.write_text("import 'v3/app_switch.dart';\n" + WIDGET_BODY)
+    run_git("add", rel_path)
+    run_git("commit", "-m", "move 2")
+    commits = plan_order.read_history(repo, base, {rel_path})
+    assert len(commits) == 2
+    shown = plan_order._screen_change(repo, ["lib/**"])
+    assert shown(commits[0]) is None
+    assert shown(commits[1]) is None
