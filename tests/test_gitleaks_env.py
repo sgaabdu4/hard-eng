@@ -196,6 +196,13 @@ def test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails(
             r"ZONE-RERUN \./tests passed at TZ=Etc/GMT\+12 .*; elapsed \d+\.\d{3}s",
             timed,
         )
+    from zone_rerun import rerun_behind_utc
+
+    (tmp_path / "tests/perf").mkdir()
+    (tmp_path / "tests/perf/test_speed.py").write_text(READS_UTC_DATE)
+    split = [*check["command"], "--ignore=tests/perf"]
+    rerun_behind_utc(tmp_path, group, check, split, (120, "HEAD"))
+    assert "for 1 changed test file(s)" in capsys.readouterr().out
 
 
 def test_no_second_zone_run_in_quick_checks_pre_push_or_without_changed_tests(
@@ -426,18 +433,23 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
         "./tests/a.test.ts",
     ]
     assert narrowed("lcov-tests", folders, ["scripts/b.test.ts"], tmp_path) == []
+    changed = ["examples/test_x.py", "tests/perf/test_speed.py", "tests/test_a.py"]
+    for name in changed:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("def test_a() -> None:\n    pass\n")
     report = [sys.executable, "-m", "pytest", "--junitxml", "coverage/j.xml"]
     found = narrowed("python-tests", report, ["tests/test_a.py"], tmp_path)
     assert found is not None
     assert "coverage/j.xml" not in found
-    split = [sys.executable, "-m", "pytest", "--ignore=tests/perf"]
-    changed = ["tests/perf/test_speed.py", "tests/test_a.py"]
-    found = narrowed("python-tests", split, changed, tmp_path)
-    assert found is not None
-    assert found[-1] == "tests/test_a.py"
-    assert "tests/perf/test_speed.py" not in found
-    spaced = [sys.executable, "-m", "pytest", "--ignore", "tests/perf"]
-    assert narrowed("python-tests", spaced, changed[:1], tmp_path) == []
+    pytest = [sys.executable, "-m", "pytest"]
+    for selection in (["--ignore=tests/perf", "tests"], ["--ignore=tests/perf"]):
+        if selection == ["--ignore=tests/perf"]:
+            (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = tests\n")
+        found = narrowed("python-tests", [*pytest, *selection], changed, tmp_path)
+        assert found is not None
+        assert found[-1] == "tests/test_a.py"
+        assert "examples/test_x.py" not in found
+        assert "tests/perf/test_speed.py" not in found
 
 
 def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
