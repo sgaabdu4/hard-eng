@@ -285,6 +285,9 @@ OVERLAYS = (
     "<div class=fade-wrap><div role=dialog class=menu style=top:40px>Fading wrapped dialog</div></div>"
     "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
     "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
+    "<div style='width:200px;height:120px;clip-path:polygon(0 0,100% 0,100% 90%,90% 100%,0 100%)'><div role=tooltip style='position:fixed;top:20px;left:20px'>Cut-corner tooltip</div></div>"
+    "<aside style='height:40px;overflow:auto;content-visibility:auto;contain-intrinsic-size:auto 40px'><div role=menu class=menu style=top:0>Sidebar menu<div style='position:fixed;top:200px'><div class=sub>Clipped flyout</div></div></div></aside>"
+    "<main style='position:relative;animation:fadein .2s ease-out'><div role=menu class=menu style='top:10px;left:640px'>Main actions</div></main>"
     "<script>p1.showPopover();p2.showPopover();p3.showPopover();p4.showPopover();</script>"
 )
 OVERLAY_CSS = (
@@ -305,15 +308,18 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
         "Banner popover",
         "Clipped menu",
+        "Cut-corner tooltip",
         "Fixed clip menu",
         "Flyout menu",
         "Folded menu",
+        "Main actions",
         "Placed menu",
         "Plain menu",
         "Plain popover",
         "Renamed tip",
         "Scaled flyout",
         "Scrolled menu",
+        "Sidebar menu",
         "Snapping menu",
         "Veiled menu",
         "Wrapped menu",
