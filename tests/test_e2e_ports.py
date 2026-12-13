@@ -453,6 +453,90 @@ from whole_project import validate_whole_project
             },
             True,
         ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port: number = 4173;\n"
+                    "export default {\n"
+                    "  webServer: { command: `PORT=${port} next start`, port },\n"
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {"scripts/e2e_server.py": ('app.run(host="127.0.0.1", port=5000)\n')},
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  use: { baseURL: process.env.APP_URL ? "http://localhost:3000" : "https://qa.example.test" },\n'
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e-teardown.sh": (
+                    '#!/usr/bin/env bash\nfuser -kn tcp "$PORT"\n'
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e-teardown.ts": (
+                    'console.warn("Avoid pkill in teardown");\nchild.kill();\n'
+                )
+            },
+            True,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { cwd: "apps/staff", command: "npm run dev" },\n'
+                    "};\n"
+                ),
+                "package.json": '{"scripts": {"dev": "next dev -p 4173"}}\n',
+                "apps/staff/package.json": '{"scripts": {"dev": "next dev -p ${E2E_PORT:-3000}"}}\n',
+            },
+            True,
+        ),
+        (
+            {
+                "package.json": '{"scripts": {"browser:run": "vite --port 4173 & playwright test"}}\n',
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { command: "bash scripts/start-preview.sh" },\n'
+                    "  use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` },\n"
+                    "};\n"
+                ),
+                "scripts/start-preview.sh": "#!/usr/bin/env bash\nvite preview --port 4173\n",
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  testDir: ".",\n'
+                    '  testMatch: "**/*.e2e.ts",\n'
+                    "  use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` },\n"
+                    "};\n"
+                ),
+                "scripts/deploy.sh": "#!/usr/bin/env bash\npkill -f old-worker\n",
+            },
+            True,
+        ),
     ],
     ids=[
         "fail-unrelated-api-url-hides-fixed-const",
@@ -497,6 +581,15 @@ from whole_project import validate_whole_project
         "fail-multiline-subshell-lsof-kill",
         "fail-configured-testdir-pkill-in-afterall",
         "ok-diagnostic-echo-mentioning-pkill",
+        "fail-ts-typed-const-port",
+        "fail-python-flask-app-run-port",
+        "fail-ternary-env-condition-with-fixed-local-branch",
+        "fail-fuser-combined-kn-flag",
+        "ok-js-console-warn-mentioning-pkill",
+        "ok-webserver-cwd-does-not-scan-unrelated-root-dev",
+        "fail-non-e2e-named-pkg-script-running-playwright",
+        "fail-webserver-bash-script-fixed-port",
+        "ok-root-testdir-dot-does-not-scan-deploy-script",
     ],
 )
 def test_e2e_ports_round1_review_cases(
