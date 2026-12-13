@@ -1,365 +1,17 @@
-"""Regression tests for hosted E2E workflow and account-restoration precision from review round 1."""
+"""Regression tests for hosted E2E workflow and account-restoration precision."""
 
 from pathlib import Path
 
 import pytest
-from e2e_cleanup_cases import HOSTED_CLEAN_WORKFLOW, hosted_workflow, repo_with_files
+from e2e_account_cases import WORKFLOW_SCOPE_CASES, WORKFLOW_SCOPE_IDS
+from e2e_cleanup_cases import HOSTED_CLEAN_WORKFLOW, repo_with_files
 from whole_project import validate_whole_project
 
 
 @pytest.mark.parametrize(
     ("files", "should_pass", "match"),
-    [
-        (
-            {
-                "tests/test_unit_fixture.py": (
-                    'SPEC = \'import { test } from "@playwright/test";\\n'
-                    'test("x", async () => { await auth.updatePassword("a", "b"); });\\n\'\n'
-                    'URL = "https://staging.example.test"\n'
-                )
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                "playwright.staging.config.ts": (
-                    'export default { testDir: "e2e/staging", use: { baseURL: "https://staging.example.test" } };\n'
-                ),
-                "e2e/local/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                "playwright.staging.config.ts": (
-                    'export default { testDir: "browser-tests/staging", use: { baseURL: "https://staging.example.test" } };\n'
-                ),
-                "browser-tests/staging/password.spec.ts": (
-                    'import { test } from "./fixtures";\n'
-                    'test("staging", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            False,
-            "password",
-        ),
-        (
-            {
-                "playwright.config.ts": (
-                    'const DOCS = "https://docs.example.test";\n'
-                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
-                    "export default { metadata: { docs: DOCS }, use: { baseURL: `http://[::1]:${port}` } };\n"
-                ),
-                "e2e/checkout.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("mocks stripe", async ({ page }) => {\n'
-                    '  await page.route("https://api.stripe.com/**", (r) => r.fulfill({ status: 200 }));\n'
-                    '  await auth.updatePassword("a", "b");\n'
-                    "});\n"
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staging E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "env:\n"
-                    "  E2E_BASE_URL: https://staging.example.test\n"
-                    "jobs:\n"
-                    "  staging-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test\n"
-                )
-            },
-            False,
-            "e2e-cleanup",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": hosted_workflow(
-                    "      - if: ${{ always() && success() }}\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                )
-            },
-            False,
-            "always",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": hosted_workflow(
-                    "      - if: always()\n"
-                    "        run: |\n"
-                    "          # python3 .hooks/hard-eng.py e2e-cleanup\n"
-                    '          echo "python3 .hooks/hard-eng.py e2e-cleanup"\n'
-                )
-            },
-            False,
-            "e2e-cleanup",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staging E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staging-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "    steps:\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                    "      - run: npx playwright test\n"
-                )
-            },
-            False,
-            "e2e-cleanup",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staging E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staging-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    strategy:\n"
-                    "      matrix:\n"
-                    "        shard: [1, 2]\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "      HARD_ENG_E2E_RUN_ID: ${{ github.run_id }}-${{ matrix.shard }}\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test\n"
-                    "  cleanup:\n"
-                    "    needs: staging-e2e\n"
-                    "    if: always()\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    steps:\n"
-                    "      - run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                )
-            },
-            False,
-            "e2e-cleanup",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staging E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staging-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    strategy:\n"
-                    "      matrix:\n"
-                    "        shard: [1, 2]\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "      HARD_ENG_E2E_RUN_ID: ${{ github.run_id }}-${{ matrix.shard }}\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test\n"
-                    "  cleanup:\n"
-                    "    needs: staging-e2e\n"
-                    "    if: always()\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    steps:\n"
-                    '      - run: for shard in 1 2; do python3 .hooks/hard-eng.py e2e-cleanup --run-id "${{ github.run_id }}-${shard}"; done\n'
-                )
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Mixed E2E\n"
-                    "on: [pull_request]\n"
-                    "env:\n"
-                    "  E2E_BASE_URL: https://staging.example.test\n"
-                    "jobs:\n"
-                    "  local-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    steps:\n"
-                    "      - uses: actions/checkout@v4\n"
-                    "      - run: npx playwright test\n"
-                    "        env:\n"
-                    "          E2E_BASE_URL: http://localhost:3000\n"
-                )
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staging E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staging-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test e2e/staging\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                ),
-                "e2e/staging/smoke.spec.ts": 'import { test } from "@playwright/test";\ntest("ok", async () => {});\n',
-                "e2e/local/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staff E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staff-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    defaults:\n"
-                    "      run:\n"
-                    "        working-directory: apps/staff\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test --config playwright.config.ts\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                ),
-                "apps/staff/playwright.config.ts": 'export default { testDir: "e2e" };\n',
-                "apps/local/e2e/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staff E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staff-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    defaults:\n"
-                    "      run:\n"
-                    "        working-directory: apps/staff\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test --config playwright.config.ts\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                ),
-                "apps/staff/playwright.config.ts": "export default {};\n",
-                "apps/local/e2e/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                "playwright.config.ts": (
-                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
-                    "export default { use: { baseURL: `http://127.0.0.1:${port}` }, metadata: { url: 'https://reports.example.test' } };\n"
-                ),
-                "e2e/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                "playwright.config.ts": (
-                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
-                    "export default {\n"
-                    "  metadata: { url: 'https://reports.example.test' },\n"
-                    "  use: { baseURL: `http://127.0.0.1:${port}` },\n"
-                    "};\n"
-                ),
-                "e2e/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": hosted_workflow(
-                    "      - if: always()\n"
-                    "        run: |\n"
-                    '          echo "\n'
-                    "          python3 .hooks/hard-eng.py e2e-cleanup\n"
-                    '          "\n'
-                )
-            },
-            False,
-            "e2e-cleanup",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Staging E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staging-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "    steps:\n"
-                    "      - run: npx playwright install --with-deps chromium\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                    "      - run: npm test\n"
-                )
-            },
-            False,
-            "e2e-cleanup",
-        ),
-    ],
-    ids=[
-        "ok-python-unit-test-with-fixture-strings",
-        "ok-local-spec-outside-staging-testdir",
-        "fail-custom-fixture-spec-inside-staging-testdir",
-        "ok-ipv6-loopback-and-mocked-external-route",
-        "fail-workflow-level-env-staging-without-cleanup",
-        "fail-always-and-success-condition",
-        "fail-commented-or-echoed-cleanup",
-        "fail-cleanup-before-tests",
-        "fail-downstream-cleanup-misses-shard-run-id",
-        "ok-downstream-cleanup-carries-shard-run-id",
-        "ok-step-env-overrides-workflow-staging-url",
-        "ok-workflow-cli-dir-scopes-hosted-specs",
-        "ok-monorepo-working-directory-scopes-hosted-config",
-        "ok-monorepo-default-testdir-scopes-to-config-dir",
-        "ok-same-line-loopback-baseurl-and-metadata-url",
-        "ok-local-config-metadata-url-stays-local",
-        "fail-multiline-echo-cleanup-command",
-        "fail-cleanup-after-playwright-install-before-npm-test",
-    ],
+    WORKFLOW_SCOPE_CASES,
+    ids=WORKFLOW_SCOPE_IDS,
 )
 def test_hosted_e2e_workflow_and_scope_round1_cases(
     tmp_path: Path, files: dict[str, str], should_pass: bool, match: str
@@ -710,6 +362,79 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
             False,
             "password",
         ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/multiline-role-click.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("multiline role click", async ({ page }) => {\n'
+                    '  await page.getByRole("button", {\n'
+                    '    name: "Revoke all sessions",\n'
+                    "  }).click();\n"
+                    "});\n"
+                ),
+            },
+            False,
+            "session",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/locator-var-click.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("locator variable click", async ({ page }) => {\n'
+                    '  const revokeButton = page.getByRole("button", { name: "Revoke all sessions" });\n'
+                    "  await revokeButton.click();\n"
+                    "});\n"
+                ),
+            },
+            False,
+            "session",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/repeat-admin-in-finally.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("repeats same role write", async () => {\n'
+                    "  try { await checkPage(); }\n"
+                    '  catch { await updateRole(id, "admin"); }\n'
+                    '  finally { await updateRole(id, "admin"); }\n'
+                    "});\n"
+                ),
+            },
+            False,
+            "role",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_conditional_finalizer.py": (
+                    "def restore_password() -> None:\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "def test_cond(request, original_password) -> None:\n"
+                    "    if original_password is not None:\n"
+                    "        request.addfinalizer(restore_password)\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_attr_helper_collision.py": (
+                    "def close() -> None:\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "def test_collision(request, page) -> None:\n"
+                    "    request.addfinalizer(page.close)\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                ),
+            },
+            False,
+            "password",
+        ),
     ],
     ids=[
         "fail-multiline-update-user-password",
@@ -734,6 +459,11 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
         "ok-multiline-visible-before-unrelated-click",
         "fail-delete-sessions-then-signin-in-finally",
         "fail-autouse-fixture-late-finalizer",
+        "fail-multiline-getbyrole-click",
+        "fail-locator-variable-click",
+        "fail-catch-and-finally-repeat-same-role-write",
+        "fail-conditional-addfinalizer-does-not-cover",
+        "fail-page-close-does-not-borrow-module-close",
     ],
 )
 def test_hosted_e2e_account_precision_round1_cases(
