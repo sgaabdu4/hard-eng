@@ -472,7 +472,9 @@ def test_a_rule_that_every_screen_change_shows_refuses_na(
     ):
         text = rules_plan(visual_plan, **{rule: "N/A — waits for a decision"})
         (path := tmp_path / "PLAN.md").write_text(text)
-        with pytest.raises(ValueError, match="Status: Draft` with a Blocker") as found:
+        with pytest.raises(
+            ValueError, match="Draft` with `Handoff: Clarification"
+        ) as found:
             validate_plan(path)
         assert f"UX Rules: {rule.replace('_', ' ')} " in str(found.value)
         old = finished_before_the_update(tmp_path / rule, text)

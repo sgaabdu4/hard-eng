@@ -145,10 +145,48 @@ def test_an_edited_complete_plan_with_no_delivery_target_fails_the_plan_check(
     assert plan_stage(old, old / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
 
 
+def test_pre_update_complete_plan_checks_age_once_across_rules_and_shipping(
+    runner: ModuleType,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pre-update Complete plan predating both Retro and Delivery target runs touched_since_update only once."""
+    import plans
+    from conftest import commit, init
+
+    old = runner.ROOT / "pre-update-once"
+    init(old)
+    text = (
+        "\n".join(
+            line
+            for line in (runner.ROOT / "PLAN.md").read_text().splitlines()
+            if not line.startswith("Retro:")
+        )
+        + "\n"
+    )
+    (old / "PLAN.md").write_text(text)
+    (old / "hard-eng.gates.json").write_text(json.dumps({"shipping": shipping_policy}))
+    commit(old, "finish older plan before update")
+    (old / ".hooks").mkdir()
+    (old / ".hooks/hard-eng-source.json").write_text('{"revision": "1"}\n')
+    commit(old, "Update Hard Eng")
+    age_calls = 0
+    real_touched = plans.touched_since_update
+
+    def count_touched(path: Path) -> bool:
+        nonlocal age_calls
+        age_calls += 1
+        return real_touched(path)
+
+    monkeypatch.setattr(plans, "touched_since_update", count_touched)
+    assert plans.plan_stage(old, old / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
+    assert age_calls == 1
+
+
 def test_non_shipping_complete_plan_reuses_kept_gates_config_without_reopening(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """In a non-shipping repo, check parses hard-eng.gates.json once and plan_stage does not reopen it."""
+    """In check and CI-owned pre-push, plan_stage reuses kept hard-eng.gates.json text without reopening it."""
     import gate_config
     import project_files
     from plans import plan_stage
@@ -170,16 +208,20 @@ def test_non_shipping_complete_plan_reuses_kept_gates_config_without_reopening(
         self: Path,
         encoding: str | None = None,
         errors: str | None = None,
-        newline: str | None = None,
     ) -> str:
         nonlocal reads
         if self == gates:
             reads += 1
-        return real_read_text(self, encoding=encoding, errors=errors, newline=newline)
+        return real_read_text(self, encoding=encoding, errors=errors)
 
     monkeypatch.setattr(Path, "read_text", count_gates_read)
     with project_files.keeping("references", "listings", "records"):
         gate_config.load_groups(root)
+        reads = 0
+        assert plan_stage(root, root / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
+    assert reads == 0
+    with project_files.keeping("references", "listings", "records"):
+        assert shipping.load_policy(root, required=False) is None
         reads = 0
         assert plan_stage(root, root / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
     assert reads == 0
