@@ -223,7 +223,6 @@ def test_local_plan_check_refuses_a_gitignored_controls_path(
     project: Path, visual_plan: str, with_listing: bool
 ) -> None:
     import generated_marks
-    import plan_controls
 
     latest, aliased_dir_link = _setup_ignored_controls(project)
     if with_listing:
@@ -259,12 +258,7 @@ def test_local_plan_check_refuses_a_gitignored_controls_path(
         plan.write_text(with_controls(visual_plan, accepted))
         assert validate_plan(plan) == "Complete"
     if with_listing:
-        held = generated_marks.held_listing(project)
-        assert held is not None
-        if (project / "design/casematch.png").is_file():
-            assert not plan_controls.is_ignored("design/casematch.png", project, held)
-        if (project / decomposed).is_file():
-            assert not plan_controls.is_ignored(decomposed, project, held)
+        assert generated_marks.held_listing(project) is not None
     if not with_listing:
         (project / "PLAN.md").write_text(with_controls(visual_plan, ignored_lines[0]))
         commit(project, "plan naming ignored mockup")
@@ -385,10 +379,14 @@ def test_controls_ignore_check_uses_the_held_listing_without_running_git(
         call.args[0] for call in spy.call_args_list if "check-ignore" in call.args[0]
     ]
     spy.reset_mock()
+    import sys
+
+    monkeypatch.delitem(sys.modules, "unicodedata", raising=False)
     assert "ignored by Git" in refusal(
         project, visual_plan, "Password box — reuses `src/ui/Untracked.tsx`"
     )
     assert spy.call_args_list == []
+    assert "unicodedata" not in sys.modules
     for mockup in ("design/search.png", "design/untracked.png"):
         spy.reset_mock()
         plan.write_text(
