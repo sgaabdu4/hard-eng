@@ -68,7 +68,7 @@ RULE_PROOFS = {
         "tests/test_rule_proofs.py::new_debt_file",
     ),
     "HE-COMMENT-LINES": (
-        ".hooks/comments.py::block_hits",
+        ".hooks/comments.py::validate_comments",
         "tests/test_rule_proofs.py::comment_block",
     ),
     "HE-NO-SWITCH-OFF": (
@@ -76,11 +76,11 @@ RULE_PROOFS = {
         "tests/test_rule_proofs.py::rust_lint_allowed",
     ),
     "HE-NAMED-MARKDOWN": (
-        ".hooks/whole_project.py::unnamed_markdown",
+        ".hooks/whole_project.py::validate_whole_project",
         "tests/test_rule_proofs.py::unnamed_markdown",
     ),
     "HE-LIVING-DOCS": (
-        ".hooks/doc_checks.py::script_hits",
+        ".hooks/whole_project.py::validate_whole_project",
         "tests/test_rule_proofs.py::missing_script",
     ),
     "HE-UI-SOURCE": (
@@ -132,7 +132,7 @@ RULE_PROOFS = {
         "tests/test_rule_proofs.py::undeclared_environment",
     ),
     "HE-LEAN-RULE-FILES": (
-        ".hooks/rule_files.py::dead_links",
+        ".hooks/whole_project.py::validate_whole_project",
         "tests/test_rule_proofs.py::dead_rule_link",
     ),
 }
@@ -369,11 +369,17 @@ def unproven_requirements(
         if installed and requirement.startswith("HE-"):
             continue
         if proof == "check" and requirement not in tests:
-            errors.append(f"{requirement} has no test naming it")
+            errors.append(
+                f"{requirement} has no test naming it; add a test whose name or docstring cites it"
+            )
         if proof == "check" and requirement not in enforced:
-            errors.append(f"{requirement} has no enforcing source that names it")
+            errors.append(
+                f"{requirement} has no enforcing source that names it; cite it in its check"
+            )
         if proof == "guidance" and requirement not in linked:
-            errors.append(f"{requirement} has no skill or AGENTS.md link")
+            errors.append(
+                f"{requirement} has no skill or AGENTS.md link; link it from a skill or AGENTS.md"
+            )
     return errors + ([] if installed else proof_rows(entries))
 
 
