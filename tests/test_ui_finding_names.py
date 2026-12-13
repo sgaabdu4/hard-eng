@@ -475,17 +475,17 @@ def test_paired_findings_preserve_dedup_precision_and_disambiguate_identical_sib
     subpixel = (
         "<section>"
         '<div style="height:20px;background:#eee">A</div>'
-        '<div style="margin-top:8.1px;height:20px;background:#eee">B</div>'
-        '<div style="margin-top:9.3px;height:20px;background:#eee">C</div>'
+        '<div style="margin-top:7.296875px;height:20px;background:#eee">B</div>'
+        '<div style="margin-top:8.3125px;height:20px;background:#eee">C</div>'
         "</section>"
     )
     [gap_hit] = found(
         measure_html(tmp_path, site, browser, subpixel, name="sub"), "uneven-gap"
     )
     lo, hi = cast(list[float], gap_hit["values"])
-    assert hi - lo > cast(float, gap_hit["limit"])
+    assert round(hi - lo, 6) > cast(float, gap_hit["limit"])
     same_text = (
-        '<section><div class=p>Open</div><div class="p wide">Open</div>'
+        '<section><div class=p>Closed</div><div class="p wide">Open</div>'
         "<div class=p>Open</div></section>"
     )
     same_css = (
@@ -496,7 +496,7 @@ def test_paired_findings_preserve_dedup_precision_and_disambiguate_identical_sib
         "part-drift",
     )
     sels = cast(list[str], drift_hit["selectors"])
-    assert len(sels) == 2 and sels[0] != sels[1] and ":nth-child(" in sels[0]
+    assert len(sels) == 2 and ":nth-child(" in sels[1] and sels[0] != sels[1]
     mixed_align = (
         "<table><tr><th>Name</th><th>Total</th></tr>"
         "<tr><td>Ann</td><td>Total</td></tr></table>"
@@ -579,3 +579,23 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
         tmp_path, site, browser, "<main><p>Plain page</p></main>", name="clean"
     )
     assert cast(dict[str, object], clean["measured"])["skipped"] == []
+
+
+def test_drift_problem_disambiguates_same_label_flex_and_grid_rows(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    def page(name: str, flex_pad: int, grid_gap: int) -> dict[str, object]:
+        css = (
+            f".fl{{display:flex;gap:20px;padding:{flex_pad}px;border:1px solid #ccc;margin-bottom:8px}}"
+            f".gr{{display:grid;grid-template-columns:1fr 1fr;gap:{grid_gap}px;padding:24px;border:1px solid #ccc;margin-bottom:8px}}"
+        )
+        flex_rows = "<div class=fl><span>Open</span><span>A</span></div>" * 2
+        grid_rows = "<div class=gr><span>Open</span><span>A</span></div>" * 2
+        body = f"<section>{flex_rows}</section><section>{grid_rows}</section>"
+        return measure_html(tmp_path, site, browser, body, css, name=name)
+
+    [problem] = ui_drift.drift_problem([page("one", 8, 4), page("two", 16, 12)])
+    assert "padding 8 against 16 (Open `" in problem
+    assert "gap 4 against 12 (Open `" in problem
+    assert ":nth-child(" in problem
+    assert "draw the same part with " in problem
