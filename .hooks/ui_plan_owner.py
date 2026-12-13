@@ -24,13 +24,15 @@ def _names(line: str, name: str) -> bool:
 def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
     """Each visible file that the plan names on a scope line (`Owners:`, `Surface:`, `Controls:` or an acceptance row), by path, by folder or by glob, with that line; prose such as a non-goal names no file."""
     lines: list[str] = []
-    fenced = False
+    fence = ""
     for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced and (
-            line.startswith(SCOPE_FIELDS) or CHECKBOX_LABEL.match(line)
-        ):
+        mark = line.strip()
+        if fence:
+            if mark.startswith(fence) and not mark.strip(fence[0]):
+                fence = ""
+        elif mark.startswith(("```", "~~~")):
+            fence = mark[: len(mark) - len(mark.lstrip(mark[0]))]
+        elif line.startswith(SCOPE_FIELDS) or CHECKBOX_LABEL.match(line):
             lines.append(line)
     return {
         name: line
