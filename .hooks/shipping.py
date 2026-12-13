@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from agent_hooks import reject_attribution
 from gate_config import JsonValue
-from project_files import kept_text, parse_project_text
+from project_files import KEPT, kept_text, parse_project_text
 
 REPOSITORY_NAME_PART = re.compile(r"[A-Za-z0-9_.-]+")
 Delivery = TypedDict("Delivery", {"name": str, "command": list[str]})
@@ -372,7 +372,12 @@ def _pre_push_checks(value: JsonValue) -> str:
 
 def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
     """Load and strictly validate the existing project's shipping policy."""
-
+    records = KEPT.get("records")
+    key = ("policy", str(root))
+    if records is not None and key in records:
+        cached = cast(ShippingPolicy | None, records[key])
+        if cached is not None or not required:
+            return cached
     path = root / "hard-eng.gates.json"
     if not path.is_file():
         if required:
@@ -382,7 +387,10 @@ def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
         payload = parse_project_text(kept_text(path), "hard-eng.gates.json")
     except (OSError, ValueError) as error:
         raise ShippingError(str(error)) from error
-    return _policy_block(payload, required)
+    policy = _policy_block(payload, required)
+    if records is not None:
+        records[key] = policy
+    return policy
 
 
 def _policy_block(payload: object, required: bool) -> ShippingPolicy | None:

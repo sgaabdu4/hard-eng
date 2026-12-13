@@ -20,6 +20,7 @@ from dependency_graph import (
 from generated_marks import LISTED, generated_sources, line_counts, listed_with_blobs
 from project_files import (
     GIT_LISTING,
+    KEPT,
     SOURCE_FILE,
     biome_formatters,
     group_locks,
@@ -938,6 +939,8 @@ def load_groups(
         from ci_jobs import load_checked_policy
 
         load_checked_policy(root, config, workflow_checked)
+    elif (records := KEPT.get("records")) is not None:
+        records[("policy", str(root))] = None
     raw = project_names(root, listed_names(root))
     listed, names = regular_files(root, raw)
     LISTED[root] = frozenset(raw), generated_sources(root, names)

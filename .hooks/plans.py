@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, keep, kept_text
+from project_files import GIT_LISTING, KEPT, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -586,31 +586,36 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
     )
 
 
+def _missing_delivery_target(root: Path, age: Callable[[], bool]) -> None:
+    key = ("policy", str(root))
+    if (records := KEPT.get("records")) is not None and key in records:
+        if records[key] is None or not age():
+            return
+        from ship_scope import ONE_TARGET
+
+        raise ValueError(ONE_TARGET)
+    if not (root / "hard-eng.gates.json").is_file() or not age():
+        return
+    from ship_scope import missing_target_problem
+
+    if problem := missing_target_problem(root):
+        raise ValueError(problem)
+
+
 def _validate_shipping(
     root: Path,
     path: Path,
     status: str,
     *,
     edited: bool = True,
-    age: Callable[[], bool] | None = None,
+    age: Callable[[], bool],
 ) -> None:
     if status not in {"Ready", "Complete"}:
         return
     content = path.read_text()
     if not DELIVERY_TARGET_FIELD.search(content):
-        config = root / "hard-eng.gates.json"
-        if (
-            status != "Complete"
-            or not edited
-            or not config.is_file()
-            or '"shipping"' not in kept_text(config)
-            or not (age() if age is not None else touched_since_update(path))
-        ):
-            return
-        from ship_scope import missing_target_problem
-
-        if problem := missing_target_problem(root):
-            raise ValueError(problem)
+        if status == "Complete" and edited:
+            _missing_delivery_target(root, age)
         return
     from ship_scope import plan_target_problem
 
