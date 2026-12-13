@@ -171,3 +171,157 @@ def test_plan_order_reuses_history_without_cat_file_and_keeps_swift_behavior(
         )
         == "Sources/Model.swift"
     )
+
+
+def test_closing_cond_line_disjoint_cond_slots_and_single_comment_recon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import native_ui
+    import plan_order
+
+    old_closing = (
+        "import 'dart:io'\n"
+        "    if (\n"
+        "      // platform comment\n"
+        "      dart.library.io\n"
+        "    ) 'src/native/app_switch.dart';\n\n" + WIDGET_BODY
+    )
+    new_closing = old_closing.replace("'src/native/", "'core/native/")
+    assert not is_visible(Change(REL, _patch(old_closing, new_closing), new_closing))
+
+    reads = 0
+
+    def spy_read(rel: str) -> str | None:
+        nonlocal reads
+        reads += 1
+        return "app" if rel == "pubspec.yaml" else None
+
+    old_same_base = (
+        "import 'local/old/app_switch.dart' "
+        "if (dart.library.html) 'package:app/web/old/app_switch.dart';\n" + WIDGET_BODY
+    )
+    new_same_base = (
+        "import 'local/new/app_switch.dart' "
+        "if (dart.library.html) 'package:app/web/new/app_switch.dart';\n" + WIDGET_BODY
+    )
+    assert not is_visible(
+        Change(REL, _patch(old_same_base, new_same_base), new_same_base, read=spy_read)
+    )
+    assert reads == 0
+
+    recon_calls = 0
+    real_recon = native_ui._reconstruct_old_lines
+
+    def count_recon(patch: str, new_lines: list[str]) -> list[str] | None:
+        nonlocal recon_calls
+        recon_calls += 1
+        return real_recon(patch, new_lines)
+
+    monkeypatch.setattr(native_ui, "_reconstruct_old_lines", count_recon)
+    repo = tmp_path / "single_comment"
+    screen, base = _init_dart_repo(repo, REL, "// old\n" + WIDGET_BODY)
+    screen.write_text("// new\n" + WIDGET_BODY)
+    _git(repo, "add", REL)
+    _git(repo, "commit", "-m", "comment only")
+    commits = plan_order.read_history(repo, base, {REL})
+    assert plan_order._screen_change(repo, ["lib/**"], commits)(commits[0]) is None
+    assert recon_calls == 1
+
+
+def test_deleted_screen_history_and_single_manifest_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dart_pubspec
+    import plan_order
+    import pr_text
+    from test_ui_quality import NO_UX
+
+    repo = tmp_path / "later_deleted"
+    screen, base = _init_dart_repo(
+        repo, REL, "import 'v1/app_switch.dart';\n" + WIDGET_BODY
+    )
+    screen.write_text("import 'v2/app_switch.dart';\n" + WIDGET_BODY)
+    _git(repo, "add", REL)
+    _git(repo, "commit", "-m", "import move before delete")
+    _git(repo, "rm", REL)
+    _git(repo, "commit", "-m", "delete screen")
+    commits = plan_order.read_history(repo, base, {REL})
+    assert len(commits) == 2
+    shown = plan_order._screen_change(repo, ["lib/**"], commits)
+    assert shown(commits[0]) is None
+    assert shown(commits[1]) == REL
+
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    same_patch = _patch(old_rel, new_pkg)
+    parse_calls = 0
+    real_parse = dart_pubspec.parse_pubspec_name
+
+    def count_parse(root: Path, text: str) -> str | None:
+        nonlocal parse_calls
+        parse_calls += 1
+        return real_parse(root, text)
+
+    monkeypatch.setattr(dart_pubspec, "parse_pubspec_name", count_parse)
+    rel_b = "lib/features/settings/profile_screen.dart"
+    contents = {
+        "pubspec.yaml": "name: app\n",
+        REL: new_pkg,
+        rel_b: new_pkg,
+        "features/x/PLAN.md": f"## ux_reference\n{NO_UX}\n",
+    }
+    assert (
+        pr_text._ui_form_problems(
+            [
+                {"filename": REL, "status": "modified", "patch": same_patch},
+                {"filename": rel_b, "status": "modified", "patch": same_patch},
+                {"filename": "features/x/PLAN.md", "status": "modified"},
+            ],
+            "UI appearance: unchanged — moved widget.",
+            ["lib/**"],
+            contents.__getitem__,
+            root=tmp_path,
+        )
+        == []
+    )
+    assert parse_calls == 1
+
+
+def test_gitlab_mr_text_passes_repo_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    import gitlab_ship
+    import pr_text
+
+    seen_gitlab_roots: list[Path | None] = []
+
+    def spy_form(*_args: object, **kwargs: object) -> list[str]:
+        root_arg = kwargs.get("root")
+        seen_gitlab_roots.append(root_arg if isinstance(root_arg, Path) else None)
+        return []
+
+    def fake_policy(_root: Path, required: bool = False) -> dict[str, object]:
+        del required
+        return {"base": "main", "ui_paths": ["lib/**"]}
+
+    def fake_body(_body: str) -> list[str]:
+        return []
+
+    monkeypatch.setattr(pr_text, "_ui_form_problems", spy_form)
+    monkeypatch.setattr(gitlab_ship, "load_policy", fake_policy)
+    monkeypatch.setattr(pr_text, "body_problems", fake_body)
+    pull = SimpleNamespace(
+        head_ref="feat/x",
+        head_repository="g/r",
+        base_repository="g/r",
+        base_ref="main",
+        body="UI appearance: unchanged — move.",
+        head_sha="a" * 40,
+        base_sha="b" * 40,
+    )
+    gitlab_ship.gitlab_mr_text_problem(
+        pull, tmp_path, "gitlab.example", "g/r", 1, files=[]
+    )
+    assert seen_gitlab_roots == [tmp_path]
