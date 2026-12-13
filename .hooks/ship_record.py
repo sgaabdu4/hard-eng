@@ -332,3 +332,27 @@ def forget_ship(root: Path, number: int) -> None:
         check=True,
     ).stdout.strip()
     (root / path / f"{number}.json").unlink(missing_ok=True)
+
+
+def require_stage_options(
+    stage: str, worktree: str | None, merge_method: str | None
+) -> None:
+    if stage not in {"ready", "merge", "delivered", "cleanup"}:
+        raise ValueError("Unknown shipping stage")
+    if stage == "merge" and merge_method != "rebase":
+        raise ValueError(
+            "Hard Eng merges by rebase only; squash and merge commits are refused"
+        )
+    if stage == "cleanup" and not worktree:
+        raise ValueError(
+            "Cleanup needs --worktree <path of the task's worktree>; "
+            "run it from the repository's main checkout."
+        )
+
+
+def common_directory(root: Path) -> Path:
+    from shipping import git
+
+    return Path(
+        git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    ).resolve()

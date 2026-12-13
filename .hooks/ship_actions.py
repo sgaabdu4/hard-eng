@@ -38,17 +38,21 @@ from project_files import keeping
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
-    copyable_local_source,
     enforce_push_challenge,
-    main_roots,
     package_in_submodule,
     push_check,
     runner_text,
     spared,
-    strip_snapshot_links,
+    stopped_line,
     warn_push_budget,
+    with_look_problem,
 )
-from ship_record import forget_ship, record_ship
+from ship_record import (
+    common_directory,
+    forget_ship,
+    record_ship,
+    require_stage_options,
+)
 from shipping import (
     FETCH_TIMEOUT,
     Shipment,
@@ -68,7 +72,6 @@ from tool_setup import DART_CACHE, TOOL_OWNER
 from update import freshness_notice
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-GITHUB_SSH_PREFIX = re.compile(r"(?:ssh://)?git@github\.com[:/]")
 
 DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
 
@@ -123,26 +126,8 @@ def _cached_remote_base(
 
 def stop_number(code: int) -> int | None:
     """The signal that ended a check, from its exit code or its wait status."""
-    return next(
-        (
-            int(number)
-            for number in (signal.SIGTERM, signal.SIGHUP)
-            if code in {128 + number, -number}
-        ),
-        None,
-    )
-
-
-STOP_MARK = "the pre-push check was stopped by"
-
-
-def stopped_line(number: int) -> str:
-    return (
-        f"Hard Eng: {STOP_MARK} {signal.Signals(number).name} "
-        "before it finished. The stop is not a fault in the project, and neither is "
-        "a gate that the stop ended. Fix any other failure printed above, then run "
-        "the push again."
-    )
+    sigs = (signal.SIGTERM, signal.SIGHUP)
+    return next((int(n) for n in sigs if code in {128 + n, -n}), None)
 
 
 def run_hard_eng(
@@ -188,8 +173,7 @@ def within_root(source: Path, root_resolved: Path) -> bool:
         return False
 
 
-def local_files(root: Path) -> Iterator[tuple[str, bool]]:
-    """Ignored paths of the main checkout that a new worktree gets: (name, copied)."""
+def _local_files(root: Path) -> tuple[list[tuple[str, bool]], bool]:
     ignored = git(
         root,
         "ls-files",
@@ -199,10 +183,14 @@ def local_files(root: Path) -> Iterator[tuple[str, bool]]:
         "--exclude-standard",
         "--directory",
     )
-    raw_hooks = git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    hooks_dir = git(
+        root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"
+    ).strip()
+    has_hook = os.access(f"{hooks_dir}/post-checkout", os.X_OK)
     if not ignored:
-        return
-    hooks, root_str = os.path.realpath(raw_hooks.strip()), str(root)
+        return [], has_hook
+    hooks, root_str = os.path.realpath(hooks_dir), str(root)
+    found: list[tuple[str, bool]] = []
     for name in filter(None, ignored.split("\0")):
         source, base = f"{root_str}/{name}", name.rsplit("/", 1)[-1]
         if name in LOCAL_FILES or (
@@ -210,13 +198,19 @@ def local_files(root: Path) -> Iterator[tuple[str, bool]]:
             and not name.endswith(".dart")
             and os.path.isfile(source)
         ):
-            yield name, False
+            found.append((name, False))
         elif (
             (name.endswith(".dart") or base in NATIVE_CONFIG_FILES)
             and os.path.isfile(source)
         ) or os.path.realpath(source) == hooks:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
-            yield name, True
+            found.append((name, True))
+    return found, has_hook
+
+
+def local_files(root: Path) -> Iterator[tuple[str, bool]]:
+    """Ignored paths of the main checkout that a new worktree gets: (name, copied)."""
+    return iter(_local_files(root)[0])
 
 
 DIRECTIVE = re.compile(r"^[ \t]*(?:import|export|part)\s+([^;]*);", re.MULTILINE)
@@ -336,40 +330,83 @@ def _safe_parents(checkout: Path, target: Path, submodules: set[Path]) -> bool:
     )
 
 
+def _main_roots(root: Path, cache: list[set[Path]]) -> set[Path]:
+    if not cache:
+        roots: set[Path] = set()
+        with suppress(OSError, ValueError, ShippingError):
+            listed = worktrees(root)
+            top = (
+                None if not listed or "bare" in listed[0] else listed[0].get("worktree")
+            )
+            if top:
+                roots = {Path(top), Path(top).resolve()}
+        cache.append(roots)
+    return cache[0]
+
+
 def _strip_legacy_dart_links(
     root: Path,
     checkout: Path,
     wanted: list[tuple[str, bool]],
-    cache: list[set[Path]] | None = None,
-) -> None:
-    linked = os.path.isfile(f"{root}/.git")
-    if not linked and not [
+    cache: list[set[Path]],
+    has_hook: bool,
+) -> dict[str, Path]:
+    linked = has_hook and os.path.isfile(f"{root}/.git")
+    dart = {n for n, c in wanted if c and n.endswith(".dart")}
+    links = {n for n in dart if (checkout / n).is_symlink()}
+    if linked:
+        args = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--")
+        snap = git(checkout, *args, "*.dart")
+        links |= {n for n in snap.split("\0") if n and (checkout / n).is_symlink()}
+    pre = [
         n
-        for n, c in wanted
-        if c and n.endswith(".dart") and (checkout / n).is_symlink()
-    ]:
-        return
-    held = [] if cache is None else cache
-    strip_snapshot_links(
-        root,
-        checkout,
-        wanted,
-        linked,
-        (
-            git,
-            within_root,
-            lambda c, n: written_by_generator(c, n, {}),
-            partial(main_roots, root, held, worktrees),
-        ),
-    )
+        for n in dart
+        if linked and (checkout / n).is_file() and not (checkout / n).is_symlink()
+    ]
+    if not links and not pre:
+        return {}
+    main = _main_roots(root, cache)
+    roots = {root, root.resolve()} | main
+    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
+    if not (candidates := [*legacy, *pre]):
+        return {}
+    untracked = set(
+        git(checkout, "ls-files", "-z", "--others", "--", *candidates).split("\0")
+    ) - {""}
+    extra: dict[str, Path] = {}
+    for name in legacy:
+        if name in untracked:
+            target = (checkout / name).readlink()
+            (checkout / name).unlink()
+            if (
+                name not in dart
+                and target.is_file()
+                and any(within_root(target, r) for r in main)
+            ):
+                extra[name] = target
+    resolved = root.resolve() if pre else None
+    for name in pre:
+        if name in untracked and resolved and within_root(root / name, resolved):
+            raw = (checkout / name).read_bytes()
+            if raw != (root / name).read_bytes() and any(
+                (m / name).is_file()
+                and within_root(m / name, m)
+                and (m / name).read_bytes() == raw
+                for m in main
+            ):
+                (checkout / name).unlink()
+    return extra
 
 
 def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
-    wanted = list(local_files(root))
+    wanted, has_hook = _local_files(root)
     main_cache: list[set[Path]] = []
-    if replace_legacy:
-        _strip_legacy_dart_links(root, checkout, wanted, main_cache)
+    extra: dict[str, Path] = {}
+    if replace_legacy and (
+        extra := _strip_legacy_dart_links(root, checkout, wanted, main_cache, has_hook)
+    ):
+        wanted.extend((name, True) for name in sorted(extra))
     if not wanted:
         return
     dart = {
@@ -388,19 +425,24 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
     imported = imported_files(checkout, missing) if missing else set()
     resolved: Path | None = None
     submodules = _submodule_paths(checkout)
-    load_main = partial(main_roots, root, main_cache, worktrees)
     for name, copied in wanted:
         if name in dart and name not in imported:
             continue
-        source, target = root / name, checkout / name
+        source, target = extra.get(name, root / name), checkout / name
         if target.exists() or target.is_symlink():
             continue
         if copied and not source.is_dir():
             resolved = resolved or root.resolve()
-            can_copy = within_root(source, resolved) or (
-                name.endswith(".dart")
-                and source.is_symlink()
-                and copyable_local_source(source, name, within_root, load_main)
+            can_copy = (
+                name in extra
+                or within_root(source, resolved)
+                or (
+                    name.endswith(".dart")
+                    and source.is_symlink()
+                    and (main := _main_roots(root, main_cache))
+                    and source.readlink() in {r / name for r in main}
+                    and any(within_root(source, r) for r in main)
+                )
             )
             if can_copy and _safe_parents(checkout, target, submodules):
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -572,7 +614,9 @@ def warn_ssh(root: Path) -> None:
 
     with suppress(ShippingError):
         remote = git(root, "remote", "get-url", "--push", "origin")
-        if GITHUB_SSH_PREFIX.match(remote):
+        if remote.removeprefix("ssh://").startswith(
+            ("git@github.com:", "git@github.com/")
+        ):
             forge, url = "GitHub", "https://github.com/<owner>/<repo>.git"
         elif GITLAB_SSH_PREFIX.match(remote):
             forge, url = "GitLab", "https://<host>/<group>/<repo>.git"
@@ -580,8 +624,7 @@ def warn_ssh(root: Path) -> None:
             return
         print(
             f"Hard Eng: origin pushes to {forge} over SSH, which can drop the idle "
-            "connection while these checks run (push exit 141 after they pass). "
-            f"Switch to HTTPS: git remote set-url origin {url}",
+            f"connection while these checks run (push exit 141 after they pass). Switch to HTTPS: git remote set-url origin {url}",
             flush=True,
         )
 
@@ -640,24 +683,6 @@ def pre_push(root: Path) -> int:
         if STOP_SIGNAL and stop.code == 128 + STOP_SIGNAL[0]:
             print(stopped_line(STOP_SIGNAL[0]), flush=True)
         raise
-
-
-def with_look_problem(
-    root: Path, revision: str, base: str | None, error: ValueError
-) -> str:
-    """The missing review, plus the missing look records when this checkout is the pushed revision and clean."""
-    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
-        return str(error)
-    from local_ui_proof import local_ui_proof_problem
-
-    with suppress(ShippingError, ValueError, OSError), keeping("records"):
-        if (
-            git(root, "rev-parse", "HEAD").strip() == revision
-            and not git(root, "status", "--porcelain").strip()
-            and (problem := local_ui_proof_problem(root, base))
-        ):
-            return f"{error}\nUI evidence: {problem}"
-    return str(error)
 
 
 def check_pushes(root: Path) -> int:
@@ -734,12 +759,6 @@ def worktrees(root: Path) -> list[dict[str, str]]:
         for record in records.split("\0\0")
         if record
     ]
-
-
-def common_directory(root: Path) -> Path:
-    return Path(
-        git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-    ).resolve()
 
 
 def unchanged_checkout(shipment: Shipment) -> None:
@@ -908,22 +927,6 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
             raise ShippingError(problem) from failure
         raise
     return prove_merged(target, plan, found, verify, how)
-
-
-def require_stage_options(
-    stage: str, worktree: str | None, merge_method: str | None
-) -> None:
-    if stage not in {"ready", "merge", "delivered", "cleanup"}:
-        raise ValueError("Unknown shipping stage")
-    if stage == "merge" and merge_method != "rebase":
-        raise ValueError(
-            "Hard Eng merges by rebase only; squash and merge commits are refused"
-        )
-    if stage == "cleanup" and not worktree:
-        raise ValueError(
-            "Cleanup needs --worktree <path of the task's worktree>; "
-            "run it from the repository's main checkout."
-        )
 
 
 def pass_review(shipment: Shipment) -> None:
