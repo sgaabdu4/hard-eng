@@ -33,6 +33,7 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  await page.hover("li:nth-child(2)");\n'
         '  cy.contains("li:nth-child(2)", "Paid");\n'
         '  cy.contains("td:nth-child(2)", 42);\n'
+        '  cy.contains("td:nth-child(2)", -42);\n'
         '  cy.contains("td:nth-child(2)", label, options);\n'
         '  cy.get("table").contains("tr:nth-child(2)", "Paid");\n'
         '  cy.contains("li:nth-child(2)");\n'
@@ -76,14 +77,15 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "tests/e2e/orders.spec.ts:11",
         "tests/e2e/orders.spec.ts:12",
         "tests/e2e/orders.spec.ts:13",
-        "tests/e2e/orders.spec.ts:17",
+        "tests/e2e/orders.spec.ts:14",
         "tests/e2e/orders.spec.ts:18",
-        "tests/e2e/orders.spec.ts:25",
-        "tests/e2e/orders.spec.ts:27",
+        "tests/e2e/orders.spec.ts:19",
+        "tests/e2e/orders.spec.ts:26",
         "tests/e2e/orders.spec.ts:28",
         "tests/e2e/orders.spec.ts:29",
         "tests/e2e/orders.spec.ts:30",
         "tests/e2e/orders.spec.ts:31",
+        "tests/e2e/orders.spec.ts:32",
     ]
     assert "nth-child" in found[0]
     assert "use a role and accessible name, a label or a data attribute" in found[0]
@@ -168,8 +170,25 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     )
     assert _hits("tests/xml.test.ts", cheerio_unit) == []
 
+    wdio_cheerio = (
+        'import { load } from "cheerio";\n'
+        'const $ = load("<div/>");\n'
+        'describe("orders", () => {\n'
+        '  it("opens", async () => {\n'
+        "    await $$('tr:nth-child(2)');\n"
+        "  });\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0] for hit in _hits("test/specs/mixed.spec.ts", wdio_cheerio)
+    ] == ["test/specs/mixed.spec.ts:5"]
+
     jquery_unit = (
-        'import $ from "jquery";\ntest("dom", () => {\n  $("li:nth-child(2)");\n});\n'
+        'import { JSDOM } from "jsdom";\n'
+        'import $ from "jquery";\n'
+        'test("dom", () => {\n'
+        '  void JSDOM; $("li:nth-child(2)");\n'
+        "});\n"
     )
     assert _hits("tests/dom.test.ts", jquery_unit) == []
 
@@ -238,6 +257,14 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
     dom_eval = "document.evaluate(\n  `\n//tr[2]`,\n  document, null, 0, null\n);\n"
     assert [hit.split(" ")[0] for hit in _hits("tests/e2e/eval.spec.ts", dom_eval)] == [
         "tests/e2e/eval.spec.ts:3"
+    ]
+
+    rel_literal = (
+        "def test_rel(table) -> None:\n"
+        '    table.find_element("xpath", "./tbody/tr[2]")\n'
+    )
+    assert [hit.split(" ")[0] for hit in _hits("tests/test_rel.py", rel_literal)] == [
+        "tests/test_rel.py:2"
     ]
 
     lxml_unit = (
