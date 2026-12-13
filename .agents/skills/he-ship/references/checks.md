@@ -57,7 +57,7 @@ Before: ![Before](https://github.com/user-attachments/assets/actual-before-id)
 After: ![After](https://github.com/user-attachments/assets/actual-after-id)
 ```
 
-`look` judges every `After:` image; put an extra picture under `Evidence:`, which no pair counts.
+`look` judges every `After:` image. Put an extra picture under `Evidence:`; the verifier does not count it in pairs or for `look`.
 
 When `gh pr create` or `gh pr edit` supports `--attach`, upload images or
 videos directly; no browser upload is needed. Put each

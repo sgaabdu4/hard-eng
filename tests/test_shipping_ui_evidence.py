@@ -237,6 +237,6 @@ def test_he_ship_checks_name_the_evidence_label() -> None:
 
     text = (SOURCE / ".agents/skills/he-ship/references/checks.md").read_text()
     assert (
-        "`look` judges every `After:` image; put an extra picture under `Evidence:`, which no pair counts."
+        "`look` judges every `After:` image. Put an extra picture under `Evidence:`; the verifier does not count it in pairs or for `look`."
         in text
     )
