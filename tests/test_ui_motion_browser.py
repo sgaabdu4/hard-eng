@@ -250,6 +250,7 @@ OVERLAYS = (
     "<div role=menu class=menu style=top:380px>Snapping menu<div class=sub style=display:none></div></div>"
     "<div role=tooltip class=menu style='top:420px;animation:gone .2s'>Renamed tip</div>"
     "<div role=menu class=menu style=top:460px>Veiled menu<div class=sub style=opacity:0>Closed submenu</div></div>"
+    "<div role=menu class=menu style=top:500px>Clipped menu<div class=sub style=clip-path:inset(100%)>Clipped submenu</div></div>"
     "<script>p1.showPopover();p2.showPopover();</script>"
 )
 OVERLAY_CSS = (
@@ -266,6 +267,7 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
 ) -> None:
     record = measure_html(tmp_path, site, browser, OVERLAYS, OVERLAY_CSS)
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
+        "Clipped menu",
         "Placed menu",
         "Plain menu",
         "Plain popover",
