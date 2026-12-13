@@ -34,16 +34,16 @@ const CB_CONTAIN = /layout|paint|strict|content/;
 const CB_WILL = /\b(transform|translate|scale|rotate|filter|perspective|backdrop-filter)\b/;
 const FULL_CLIP = /inset\(\s*(50|100)%|circle\(\s*0|polygon\(\s*(?:0(?:px|%|em|rem)?\s+0(?:px|%|em|rem)?(?:\s*,\s*)?)+\)/;
 const INSET_CLIP = /^inset\(\s*([^)]+?)(?:\s+round\b[^)]*)?\)$/;
+const WS = /\s+/;
 const NEG_NUM = /-\d/;
-const clipBox = (ub, cp) => {
+const clipBox = (up, ub, cp) => {
   const m = INSET_CLIP.exec(cp);
   if (!m) return NEG_NUM.test(cp) ? null : ub;
-  const raw = m[1].trim().split(/\s+/);
-  if (raw.length > 4) return null;
-  const [rt, rr = rt, rb = rt, rl = rr] = raw;
-  const val = (p, span) => (p.endsWith("%") ? parseFloat(p) * span / 100 : (p === "0" || p.endsWith("px") ? parseFloat(p) : NaN));
-  const [t, r, b, l] = [val(rt, ub.height), val(rr, ub.width), val(rb, ub.height), val(rl, ub.width)];
-  if ([t, r, b, l].some(Number.isNaN)) return NEG_NUM.test(cp) ? null : ub;
+  const [rt, rr = rt, rb = rt, rl = rr] = m[1].trim().split(WS);
+  const sx = up.offsetWidth > 0 ? ub.width / up.offsetWidth : 1;
+  const sy = up.offsetHeight > 0 ? ub.height / up.offsetHeight : 1;
+  const val = (p, span, scale) => (p.endsWith("%") ? parseFloat(p) * span / 100 : parseFloat(p) * scale);
+  const [t, r, b, l] = [val(rt, ub.height, sy), val(rr, ub.width, sx), val(rb, ub.height, sy), val(rl, ub.width, sx)];
   return { left: ub.left + l, right: ub.right - r, top: ub.top + t, bottom: ub.bottom - b, width: ub.width - l - r, height: ub.height - t - b };
 };
 const kebab = (k) => k.replace(UPPER, (m) => "-" + m.toLowerCase());
@@ -109,7 +109,7 @@ const clipped = (n) => {
     const us = getComputedStyle(up);
     if (FULL_CLIP.test(us.clipPath || "") || (us.clip && us.clip !== "auto" && (us.position === "absolute" || us.position === "fixed"))) return true;
     if (us.clipPath && us.clipPath !== "none") {
-      const cb = clipBox(up.getBoundingClientRect(), us.clipPath);
+      const cb = clipBox(up, up.getBoundingClientRect(), us.clipPath);
       if (cb && outOfBox(nb, cb)) return true;
     }
     if (!active && (pos === "fixed" ? fixedCB(us) : absCB(us))) active = true;
