@@ -36,6 +36,11 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
             "do not remove",
         ),
         (
+            "run.sh",
+            '#!/bin/sh\npayload="$(generate_payload # must match the schema\n)"\n',
+            "must match",
+        ),
+        (
             "src/app.ts",
             "// keep in sync with the API\nexport const x = 1;\n",
             "keep in sync",
