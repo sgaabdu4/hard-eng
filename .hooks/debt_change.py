@@ -176,7 +176,7 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
         return None
     from forge import release_branch
     from plans import _git_output
-    from ship_record import _remote_tip, _unedited
+    from ship_record import _joins_other_base, _remote_tip, _unedited
 
     parents = _head_parents(root)
     if len(parents) != 2:
@@ -190,7 +190,7 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
         return None
     default = release_branch(root)
     tip = _remote_tip(root, default) if default else None
-    if tip is None:
+    if tip is None or not _joins_other_base(root, "HEAD", base, default, tip):
         return None
     try:
         line = set(

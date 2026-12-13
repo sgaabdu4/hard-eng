@@ -1,6 +1,7 @@
 """The passed ship record that the merge hook reads, and the merge method that the record names."""
 
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -102,6 +103,54 @@ def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
     )
 
 
+def _ci_targets_default(default: str) -> bool:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        event = os.environ.get("GITHUB_EVENT_NAME", "")
+        if event == "pull_request":
+            return os.environ.get("GITHUB_BASE_REF") == default
+        if event == "push":
+            ref = os.environ.get("GITHUB_REF_NAME") or os.environ.get(
+                "GITHUB_REF", ""
+            ).removeprefix("refs/heads/")
+            return ref == default
+    if os.environ.get("CI_MERGE_REQUEST_IID"):
+        return os.environ.get("CI_MERGE_REQUEST_TARGET_BRANCH_NAME") == default
+    if os.environ.get("GITLAB_CI") == "true":
+        return os.environ.get("CI_COMMIT_BRANCH") == default
+    return False
+
+
+def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) -> bool:
+    """Whether `(base, head)` targets a shipping base other than `default`, never `default` itself."""
+    from debt_change import committed_base
+    from project_files import keep
+
+    if _ci_targets_default(default):
+        return False
+    named = keep(
+        "references",
+        ("base branch", str(root), base),
+        lambda: committed_base(root, base),
+    )
+    if named == default:
+        return False
+    if head == "HEAD":
+        branch = subprocess.run(
+            ["git", "branch", "--show-current"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if branch == default:
+            return False
+    if named and _contains(root, base, tip):
+        target_tip = _remote_tip(root, named)
+        if target_tip is not None and not _contains(root, base, target_tip):
+            return False
+    return True
+
+
 def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
     """The remote default-branch tip when `head` (or an in-progress merge of `merging`) joins it into `base` with no own non-merge commits; else None."""
     from forge import release_branch
@@ -110,16 +159,17 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
     tip = _remote_tip(root, default) if default else None
     if tip is None or _contains(root, tip, base):
         return None
-    if _contains(root, tip, head) and not _carries_own_work(root, head, tip, base):
-        return tip
-    if (
-        merging
+    matched = (
+        _contains(root, tip, head) and not _carries_own_work(root, head, tip, base)
+    ) or (
+        bool(merging)
         and _contains(root, tip, merging)
         and not _carries_own_work(root, head, tip, base)
         and not _carries_own_work(root, merging, tip, base)
-    ):
-        return tip
-    return None
+    )
+    if not matched or not _joins_other_base(root, head, base, default, tip):
+        return None
+    return tip
 
 
 def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
