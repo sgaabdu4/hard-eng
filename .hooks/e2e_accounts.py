@@ -478,6 +478,23 @@ def _py_helpers(
     return {**top, **methods}
 
 
+def _local_fn_helpers(
+    body: list[ast.stmt],
+    code: str,
+    offsets: object,
+    helpers: dict[HelperKey, tuple[Span, str]],
+) -> dict[HelperKey, tuple[Span, str]]:
+    from clock_scope import FUNCTIONS, Offsets
+
+    assert isinstance(offsets, Offsets)
+    nested = {
+        (None, stmt.name): (span := offsets.span(stmt), code[span[0] : span[1]])
+        for stmt in body
+        if isinstance(stmt, FUNCTIONS)
+    }
+    return {**helpers, **nested} if nested else helpers
+
+
 def _fixture_from_node(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     text: str,
@@ -493,7 +510,8 @@ def _fixture_from_node(
     if not FIXTURE.search(marks):
         return None
     td_spans = _fixture_teardown_spans(node, offsets)
-    calls = _cleanup_calls_in(node.body, code, offsets, None, helpers)
+    scoped = _local_fn_helpers(node.body, code, offsets, helpers)
+    calls = _cleanup_calls_in(node.body, code, offsets, None, scoped)
     all_spans = tuple(td_spans + [s for _, spans, _ in calls for s in spans])
     td_text = "\n".join(
         [*(code[s:e] for s, e in td_spans), *(chunk for _, _, chunk in calls)]
@@ -621,7 +639,8 @@ def _py_fn_pairs(
         td_text = code[fn_span[0] : fn_span[1]]
         targets = _teardown_target_spans(node.name, class_methods, (0, len(text)))
         return [AlwaysPair(target, (fn_span,), td_text) for target in targets]
-    calls = _cleanup_calls_in(node.body, code, offsets, class_name, helpers)
+    scoped = _local_fn_helpers(node.body, code, offsets, helpers)
+    calls = _cleanup_calls_in(node.body, code, offsets, class_name, scoped)
     call_pairs = [
         AlwaysPair(target, rspans, chunk)
         for call_span, rspans, chunk in calls

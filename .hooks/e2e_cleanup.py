@@ -2,6 +2,7 @@
 
 import json
 import os
+import posixpath
 import re
 import secrets
 import subprocess
@@ -345,7 +346,13 @@ def _job_targets(job: dict[object, object], workflow_env: object) -> list[str]:
     """The settings that name where an E2E job's tests go: merged workflow/job/step env values, base URL flags and the deploy environment."""
     steps = _job_steps(job)
     base_env = {**_str_env(workflow_env), **_str_env(job.get("env"))}
-    step_envs = [{**base_env, **_str_env(step.get("env"))} for step in steps]
+    run_steps = [
+        s for s in steps if not _step_runs_cleanup(s) and isinstance(s.get("run"), str)
+    ]
+    target_steps = [
+        s for s in run_steps if E2E_JOB_RE.search(str(s.get("run", "")))
+    ] or run_steps
+    step_envs = [{**base_env, **_str_env(step.get("env"))} for step in target_steps]
     effective = step_envs or [base_env]
     found = [
         value
@@ -380,6 +387,24 @@ def _job_is_hosted_e2e(
     )
 
 
+def _run_cli_dirs(run: str, texts: dict[str, str]) -> set[str]:
+    from workflow_shell import logical_shell_lines, split_shell_segments
+
+    tokens = [
+        tok.strip("'\"")
+        for _, logical, _ in logical_shell_lines(run)
+        for seg in split_shell_segments(logical)
+        for tok in seg.tokens
+        if "/" in tok and not tok.startswith("-")
+    ]
+    normed = [posixpath.normpath(tok).strip("/") for tok in tokens]
+    return {
+        cand
+        for cand in normed
+        if cand in texts or any(name.startswith(f"{cand}/") for name in texts)
+    }
+
+
 def _job_hosted_scope(
     job: dict[object, object], texts: dict[str, str]
 ) -> tuple[bool, set[str]]:
@@ -390,13 +415,15 @@ def _job_hosted_scope(
         and isinstance(run := step.get("run"), str)
         and E2E_JOB_RE.search(run)
     ]
-    dirs = {
+    cfg_dirs = {
         d
         for run in runs
         for raw in CONFIG_FLAG.findall(run)
-        if (cfg := texts.get(raw.lstrip("./"))) is not None
-        for d in config_test_dirs(raw.lstrip("./"), cfg)
+        if (cfg := texts.get(posixpath.normpath(raw))) is not None
+        for d in config_test_dirs(posixpath.normpath(raw), cfg)
     }
+    cli_dirs = {d for run in runs for d in _run_cli_dirs(run, texts)}
+    dirs = cfg_dirs | cli_dirs
     return (not dirs), dirs
 
 
