@@ -246,9 +246,9 @@ def _timeout_budget_issues(wf: str, job_to: object, steps: list[object]) -> list
         return [f"{wf}: nightly-e2e job must set positive integer timeout-minutes"]
     total = 0
     for s in steps:
-        if not isinstance(s, dict) or not isinstance(s.get("run"), str):
+        if not isinstance(s, dict) or not isinstance(run := s.get("run"), str):
             continue
-        if str(s.get("run")).strip() == "exit 1":
+        if run.strip() == "exit 1":
             continue
         st = s.get("timeout-minutes")
         if not _is_pos_int(st):

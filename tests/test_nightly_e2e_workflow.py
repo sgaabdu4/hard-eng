@@ -406,6 +406,14 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(
     )
 
 
+def _stub_issues(bin_dir: Path, nums: tuple[int, ...]) -> None:
+    _write_stub_forge(
+        bin_dir,
+        "gh",
+        [{"number": n, "body": f"Fingerprint: nightly-e2e:{n:012x}\n"} for n in nums],
+    )
+
+
 def _assert_config_cache_reuse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import agent_hooks
     import gate_config
@@ -472,14 +480,7 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
     )
     base_sha = git(root, "rev-parse", "HEAD").strip()
     bin_dir = tmp_path / "rf-bin"
-    _write_stub_forge(
-        bin_dir,
-        "gh",
-        [
-            {"number": 42, "body": "Fingerprint: nightly-e2e:111111111111\n"},
-            {"number": 99, "body": "Fingerprint: nightly-e2e:222222222222\n"},
-        ],
-    )
+    _stub_issues(bin_dir, (42, 99))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
 
     (root / "README.md").write_text("# Fixture docs typo fixed\n")
@@ -496,11 +497,7 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
     with pytest.raises(ValueError, match="#99"):
         plans.validate_plans(root, base_sha, "Ready")
 
-    _write_stub_forge(
-        bin_dir,
-        "gh",
-        [{"number": 42, "body": "Fingerprint: nightly-e2e:111111111111\n"}],
-    )
+    _stub_issues(bin_dir, (42,))
     plan_path.write_text(ready_plan(plan_document()) + "\n```md\nCloses #42\n```\n")
     (root / "README.md").write_text("# Change does not fix #42\n")
     commit(root, "Document behavior (does not fix #42)")
@@ -604,14 +601,7 @@ def test_round3_closing_edge_cases(
 
     base_sha = git(root, "rev-parse", "HEAD").strip()
     bin_dir = tmp_path / "r3-bin"
-    _write_stub_forge(
-        bin_dir,
-        "gh",
-        [
-            {"number": 42, "body": "Fingerprint: nightly-e2e:111111111111\n"},
-            {"number": 99, "body": "Fingerprint: nightly-e2e:222222222222\n"},
-        ],
-    )
+    _stub_issues(bin_dir, (42, 99))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     plan_path = root / "PLAN.md"
     plan_path.write_text(
@@ -621,11 +611,7 @@ def test_round3_closing_edge_cases(
     commit(root, "Start work (This does not yet fix #42)")
     with pytest.raises(ValueError, match="#99"):
         plans.validate_plans(root, base_sha, "Ready")
-    _write_stub_forge(
-        bin_dir,
-        "gh",
-        [{"number": 42, "body": "Fingerprint: nightly-e2e:111111111111\n"}],
-    )
+    _stub_issues(bin_dir, (42,))
     plan_path.write_text(ready_plan(plan_document()))
     with pytest.raises(ValueError, match="#42"):
         plans.validate_plans(root, base_sha, "Ready")
