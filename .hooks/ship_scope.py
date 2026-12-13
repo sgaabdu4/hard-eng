@@ -490,11 +490,10 @@ def _merged(root: Path, ours: str, theirs: str) -> list[str]:
 def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
     """#1221: the base branch's own plan check, isolated from the checkout's modules, with no stored pass and the default branch as the release point, judges the hotfix's checkout from its branch point; a file of the hotfix that conflicts in the join is only named, since the join ports it."""
     from ship_actions import snapshot, snapshot_environment
-    from shipping import FETCH_TIMEOUT, git
+    from shipping import _fetch_remote_base, git, remote_ref
 
-    develop, main = (f"refs/remotes/origin/{name}" for name in (base, default))
-    specs = (f"refs/heads/{base}:{develop}", f"refs/heads/{default}:{main}")
-    git(root, "fetch", "--no-tags", remote, *specs, timeout=FETCH_TIMEOUT)
+    develop = _fetch_remote_base(root, base, remote, default)
+    main = remote_ref(default)
     point = git(root, "merge-base", "HEAD", main).strip()
     own = set(git(root, "diff", "--name-only", point, "HEAD").splitlines())
     joined = dict.fromkeys(_merged(root, develop, "HEAD")[1:])
