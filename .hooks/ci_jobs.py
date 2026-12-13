@@ -146,6 +146,12 @@ def add_scope_options(checks: ArgumentParser) -> None:
         help="Run every gate here, also the tests, security and performance gates that CI runs when the remote base leaves the full check to CI",
     )
     checks.add_argument(
+        "--gate",
+        action="append",
+        default=[],
+        help="Run only the named gate (`<name>` or `<path>/<name>`) and its prerequisite installs",
+    )
+    checks.add_argument(
         "--commit-secrets",
         action="store_true",
         help="Run only the secret scan of the commits since --base, the plan checks and the changed-line text rules; pre-push uses it when CI runs the full check",
