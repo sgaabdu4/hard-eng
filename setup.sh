@@ -41,7 +41,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from update_runner import locked_update
 try:
-    print(locked_update(Path.cwd(), repair=True, **({"take_update": True} if sys.argv[2:] else {})))
+    print(locked_update(Path.cwd(), repair=True, take_update=bool(sys.argv[2:])))
 except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
     sys.exit(str(error))' "$source/.hooks" "$@"
 else

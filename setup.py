@@ -746,34 +746,23 @@ def plan_install(
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], Path, str, list[str]]:
-    if root == SOURCE:
-        raise ValueError(
-            "Run setup against the target project, not the scaffold source"
-        )
-    git_root = subprocess.check_output(
-        ["git", "rev-parse", "--show-toplevel"], cwd=root, text=True
-    ).strip()
-    if Path(git_root).resolve() != root:
-        raise ValueError("Run setup from the target Git repository root")
     from agent_hooks import configure_instructions, integrated_services
     from gate_config import json_file, parse_config, repository_files
+    from local_edits import install_record, validate_destinations, verify_target_repo
     from mcp_setup import retire_appwrite_cli
 
+    verify_target_repo(root, SOURCE)
     retired = retire_appwrite_cli(root, SOURCE, previous)
     services = integrated_services(root, files := repository_files(root))
     unused = {skill for skill, name in STACK_SKILLS.items() if name not in services}
     changes = scaffold_changes(root, previous, unused, replace, take_update, replaced)
-    retired += configure_instructions(
-        root, SOURCE, previous, changes
-    ) + configure_hooks(root, changes)
+    retired += configure_instructions(root, SOURCE, previous, changes)
+    retired += configure_hooks(root, changes)
     from update import local_settings, old_generation
 
     local_settings(root)
-    from local_edits import install_record, validate_destinations
-
-    retired += old_generation(root, changes) + configure_mcp(
-        root, changes, services, files
-    )
+    retired += old_generation(root, changes)
+    retired += configure_mcp(root, changes, services, files)
     configure_ignores(root, changes)
     install_record(SOURCE, root, unused, changes)
     generated = (
