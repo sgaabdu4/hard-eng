@@ -157,7 +157,11 @@ for (const [parent, own] of kids) {
     for (let start = 0, i = 1; i <= run.length; i++) {
       if (i < run.length && partShape(run[i]) === partShape(run[start])) continue;
       const kind = run.slice(start, i), gaps = kind.length > 2 && unevenGaps(kind);
-      if (gaps && !kind.some((el) => SIDE_NAMES.some((side) => autoSide(el, side)))) report({ rule: "uneven-gap", at: gist(kind[0]), axis, gaps: gaps.map((g) => Math.round(g)) });
+      if (gaps && !kind.some((el) => SIDE_NAMES.some((side) => autoSide(el, side)))) {
+        let lo = 0, hi = 0;
+        for (let k = 1; k < gaps.length; k++) { if (gaps[k] < gaps[lo]) lo = k; if (gaps[k] > gaps[hi]) hi = k; }
+        report({ rule: "uneven-gap", at: gist(kind[hi + 1]), selector: selectorOf(kind[hi + 1]), with: gist(kind[lo + 1]), with_selector: selectorOf(kind[lo + 1]), axis, gaps: gaps.map((g) => Math.round(g)), values: [Math.round(gaps[lo]), Math.round(gaps[hi])], limit: LIMITS.scale_px });
+      }
       start = i;
     }
   };
@@ -259,16 +263,24 @@ const byRowEdge = (parts, spec) => {
   const edge = parts.filter((part) => spec.of(part) <= LIMITS.scale_px && atRowEdge(part, parts, spec.side));
   return [edge, parts.filter((part) => !edge.includes(part))];
 };
+const minMax = (items) => {
+  let lo = items[0], hi = items[0];
+  for (const item of items) { if (item.v < lo.v) lo = item; if (item.v > hi.v) hi = item; }
+  return [lo, hi];
+};
 const driftOf = (parts, exact) => {
   const best = new Map();
   for (const spec of PART_VALUES) {
     const read = exact && spec.exact ? spec.exact : spec.of;
-    const all = parts.map(read).filter((v) => v !== null);
-    if (all.length < 2 || Math.max(...all) - Math.min(...all) <= LIMITS.scale_px) continue;
-    for (const values of spec.edge ? byRowEdge(parts, spec).map((set) => set.map(read).filter((v) => v !== null)) : [all]) {
-      if (values.length < 2) continue;
-      const spread = Math.max(...values) - Math.min(...values);
-      if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: values.map((v) => Math.round(v)) });
+    const paired = (set) => set.map((el) => ({ el, v: read(el) })).filter((x) => x.v !== null);
+    const all = paired(parts);
+    if (all.length < 2) continue;
+    const [allLo, allHi] = minMax(all);
+    if (allHi.v - allLo.v <= LIMITS.scale_px) continue;
+    for (const items of spec.edge ? byRowEdge(parts, spec).map(paired) : [all]) {
+      if (items.length < 2) continue;
+      const [lo, hi] = minMax(items), spread = hi.v - lo.v;
+      if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: items.map((x) => Math.round(x.v)), lo, hi });
     }
   }
   return best;
@@ -283,7 +295,7 @@ for (const group of repeated) {
     for (const part of built) byShape.set(kindOf(part), [...(byShape.get(kindOf(part)) || []), part]);
     for (const parts of byShape.values()) {
       if (parts.length < 2) continue;
-      for (const [what, hit] of driftOf(parts, true)) report({ rule: "part-drift", at: gist(parts[0]), what, ...(hit.side ? { side: hit.side } : {}), values: hit.values });
+      for (const [what, hit] of driftOf(parts, true)) report({ rule: "part-drift", at: gist(hit.hi.el), selector: selectorOf(hit.hi.el), with: gist(hit.lo.el), with_selector: selectorOf(hit.lo.el), what, ...(hit.side ? { side: hit.side } : {}), values: hit.values, pair: [Math.round(hit.lo.v), Math.round(hit.hi.v)], limit: LIMITS.scale_px });
     }
   }
 }
