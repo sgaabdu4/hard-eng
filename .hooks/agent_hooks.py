@@ -19,6 +19,7 @@ from project_files import (
     NIGHTLY_CONFIGS,
     PROBLEMS_HEADER,
     keeping,
+    nightly_config_for,
     problem_note,
 )
 
@@ -460,6 +461,23 @@ def dirty_files(
     return digests
 
 
+def _nightly_status(root: Path) -> str:
+    try:
+        cfg = (
+            NIGHTLY_CONFIGS[root]
+            if root in NIGHTLY_CONFIGS
+            else nightly_config_for(root)
+        )
+    except (OSError, ValueError, TypeError) as error:
+        return f"\nNightly E2E: invalid config ({error})."
+    if cfg is None:
+        return ""
+    from nightly_e2e import session_nightly_notice
+
+    note = session_nightly_notice(root, cfg)
+    return f"\n{note}" if note else ""
+
+
 def gate_status(root: Path) -> str:
     """Say whether `check` can start, so an install never looks active while broken."""
     from gate_config import SOURCE_FILE, load_groups
@@ -467,15 +485,13 @@ def gate_status(root: Path) -> str:
     try:
         load_groups(root, starting=True)
         status = "Gates: ok."
-        if NIGHTLY_CONFIGS and root in NIGHTLY_CONFIGS:
-            from nightly_e2e import session_nightly_notice
-
-            if nightly_note := session_nightly_notice(root, NIGHTLY_CONFIGS[root]):
-                status += "\n" + nightly_note
+        if root in NIGHTLY_CONFIGS and NIGHTLY_CONFIGS[root] is not None:
+            status += _nightly_status(root)
     except ModuleNotFoundError as error:
         if error.name != "yaml":
             raise
         status = "Gates: not checked at session start — this python3 has no PyYAML; `check` installs it and runs them."
+        status += _nightly_status(root)
     except (
         OSError,
         ValueError,
