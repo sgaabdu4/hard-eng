@@ -447,26 +447,20 @@ def validate_destinations(root: Path, changes: dict[str, str], hook: Path) -> No
                 raise ValueError(f"Conflicting destination {path.relative_to(root)}")
 
 
-def configure_ignores(root: Path, changes: dict[str, str]) -> None:
-    ignores = (
-        (root / ".gitignore").read_text() if (root / ".gitignore").exists() else ""
-    )
-    ignores = "".join(
-        line
-        for line in ignores.splitlines(keepends=True)
-        if line.strip().strip("/") not in {".codebase-memory", ".context-mode"}
-    )
-    for pattern in (
-        ".git/",
-        "__pycache__/",
-        ".hard-eng/",
-        ".claude/worktrees/",
-        "coverage/",
-        ".coverage",
-        ".coverage.*",
+def install_record(
+    source: Path, root: Path, unused: set[str], changes: dict[str, str]
+) -> None:
+    from debt import updated_debt
+    from gate_config import SOURCE_FILE, json_file
+
+    revision = None
+    if not subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=source, text=True
     ):
-        if pattern not in ignores.splitlines():
-            ignores += (
-                ("" if not ignores or ignores.endswith("\n") else "\n") + pattern + "\n"
-            )
-    changes[".gitignore"] = ignores
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=source, text=True
+        ).strip()
+    skills = (source / ".agents/skills").iterdir()
+    names = sorted(s.name for s in skills if s.is_dir() and s.name not in unused)
+    changes[SOURCE_FILE] = json_file(root, {"revision": revision, "skills": names})
+    updated_debt(root, changes)
