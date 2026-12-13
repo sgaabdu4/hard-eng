@@ -265,3 +265,135 @@ def test_full_pytest_identity_for_param_and_class_and_push_skips_blob_reads(
     finally:
         if saved is not None:
             sys.modules["test_boundaries"] = saved
+
+
+def test_push_skips_inline_test_boundaries_and_blob_reads(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(repository, "src/lib.rs", "pub fn tax(v: i32) -> i32 { v }\n")
+    base = commit(repository, "rust base")
+    row = "- [ ] Regression: tax; `src/lib.rs` → `src/lib.rs::test_tax`"
+    write(repository, PLAN, fix_plan(row))
+    commit(repository, "plan inline reg")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn tax(v: i32) -> i32 { v }\n#[test]\nfn test_tax() { assert_eq!(tax(1), 2); }\n",
+    )
+    commit(repository, "inline rust reg test")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn tax(v: i32) -> i32 { v + 1 }\n#[test]\nfn test_tax() { assert_eq!(tax(1), 2); }\n",
+    )
+    commit(repository, "fix inline rust bug")
+
+    def forbid_held(root: Path, point: str, name: str) -> str | None:
+        raise AssertionError(f"push must not read blobs: {root} {point}:{name}")
+
+    saved = sys.modules.pop("test_boundaries", None)
+    try:
+        monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/inline")
+        monkeypatch.setattr(plan_order, "_held", forbid_held)
+        plan_order.order_problem(repository, base)
+        assert "test_boundaries" not in sys.modules
+    finally:
+        if saved is not None:
+            sys.modules["test_boundaries"] = saved
+
+
+def test_implicit_param_regex_brace_dart_template_and_rust_attr_stack(
+    repository: Path,
+) -> None:
+    write(repository, FIX, "TOTAL = 0\n")
+    write(
+        repository,
+        TEST,
+        "import pytest\n\n"
+        '@pytest.mark.parametrize("a,b", [(1, 1)])\n'
+        "def test_total(a: int, b: int) -> None:\n    assert a == b\n",
+    )
+    write(
+        repository,
+        "tests/regex.test.ts",
+        'describe("a", () => {\n  test("re", () => { /\\}/.test("}"); });\n});\n',
+    )
+    write(repository, "src/re.ts", "export const x = 0;\n")
+    write(repository, "lib/view.dart", "const v = 0;\n")
+    write(repository, "src/lib.rs", "pub fn val() -> i32 { 1 }\n")
+    base = commit(repository, "round4 base")
+
+    row = f"- [ ] Regression: implicit pair; `{FIX}` → `{TEST}::test_total[0-0]`"
+    write(repository, PLAN, fix_plan(row))
+    commit(repository, "plan implicit param")
+    write(
+        repository,
+        TEST,
+        "import pytest\n\n"
+        '@pytest.mark.parametrize("a,b", [(1, 1), (0, 0)])\n'
+        "def test_total(a: int, b: int) -> None:\n    assert a == b\n",
+    )
+    commit(repository, "add (0, 0) case")
+    write(repository, FIX, "TOTAL = 1\n")
+    fix_sha = commit(repository, "fix implicit case")
+    candidates = regression_red.regression_candidates(repository, base)
+    assert [(c.path, c.node, c.fix_sha) for c in candidates] == [
+        (TEST, "test_total[0-0]", fix_sha)
+    ]
+
+    git(repository, "switch", "-q", "-c", "js-regex-brace", base)
+    js_pin = "- [ ] Pin: second; `src/re.ts` → `tests/regex.test.ts::a > second`"
+    write(repository, PLAN, pin_plan(js_pin))
+    commit(repository, "plan regex brace")
+    write(repository, "src/re.ts", "export const x = 1;\n")
+    commit(repository, "refactor before regex second test")
+    write(
+        repository,
+        "tests/regex.test.ts",
+        'describe("a", () => {\n'
+        '  test("re", () => { /\\}/.test("}"); });\n'
+        '  test("second", () => {});\n'
+        "});\n",
+    )
+    commit(repository, "late second test after regex brace")
+    with pytest.raises(
+        ValueError, match="pin first — `tests/regex.test.ts::a > second`"
+    ):
+        plan_order.order_problem(repository, base)
+
+    git(repository, "switch", "-q", "-c", "dart-template-pin", base)
+    dart_pin = (
+        "- [ ] Pin: loading; `lib/view.dart` → `test/view_test.dart::shows loading`"
+    )
+    write(repository, PLAN, pin_plan(dart_pin))
+    commit(repository, "plan dart template")
+    write(repository, "lib/view.dart", "const v = 1;\n")
+    commit(repository, "refactor before dart template test")
+    write(
+        repository,
+        "test/view_test.dart",
+        "void main() {\n  for (final s in ['loading']) {\n    test('shows ${s}', () {});\n  }\n}\n",
+    )
+    commit(repository, "late dart interpolated test")
+    with pytest.raises(
+        ValueError, match="pin first — `test/view_test.dart::shows loading`"
+    ):
+        plan_order.order_problem(repository, base)
+
+    git(repository, "switch", "-q", "-c", "rust-attr-stack", base)
+    rs_pin = "- [ ] Pin: unix; `src/lib.rs` → `src/lib.rs::test_unix_pin`"
+    write(repository, PLAN, pin_plan(rs_pin))
+    commit(repository, "plan rust attr stack")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn val() -> i32 { 1 }\n#[cfg(unix)]\n#[test]\nfn test_unix_pin() { assert_eq!(val(), 1); }\n",
+    )
+    commit(repository, "pin with preceding cfg(unix) attribute")
+    write(
+        repository,
+        "src/lib.rs",
+        "pub fn val() -> i32 { 2 - 1 }\n#[cfg(unix)]\n#[test]\nfn test_unix_pin() { assert_eq!(val(), 1); }\n",
+    )
+    commit(repository, "refactor rust body after pin")
+    plan_order.order_problem(repository, base)
