@@ -784,11 +784,14 @@ def _remote_sha(root: Path, base: str, remote_url: str) -> str:
     return _sha(rows[0][0], "current remote base")
 
 
-def _fetch_remote_base(root: Path, base: str, remote_url: str) -> str:
-    ref = f"refs/remotes/origin/{base}"
-    spec = f"refs/heads/{base}:{ref}"
-    git(root, "fetch", "--no-tags", remote_url, spec, timeout=FETCH_TIMEOUT)
-    return ref
+def remote_ref(name: str) -> str:
+    return f"refs/remotes/origin/{name}"
+
+
+def _fetch_remote_base(root: Path, base: str, remote_url: str, *others: str) -> str:
+    specs = [f"refs/heads/{name}:{remote_ref(name)}" for name in (base, *others)]
+    git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
+    return remote_ref(base)
 
 
 def _remote_base(root: Path, base: str, remote_url: str) -> str:
