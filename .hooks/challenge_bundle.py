@@ -13,6 +13,12 @@ from plans import SECTION_HEADING, _is_test, is_plan_path
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
+RULES_BYTES = 1_000
+RULES_HEAD = "Rules the changed plans cite, each with the file that holds its text:\n"
+NOT_EXTRA = (
+    " The bundle names the rules that the changed plans cite. A part that one of these "
+    "rules requires is not extra work: judge it against the rule's text."
+)
 OPEN_DIFF_BYTES = 32_000
 CLOSING_DIFF_BYTES = 20_000
 CLOSING_EXCERPT_BYTES = 12_000
@@ -118,6 +124,29 @@ def _plan_summary(name: str, text: str) -> str:
     return f"### {name}\n{body}"
 
 
+def cited_rules(plan_texts: list[tuple[str, str]]) -> list[str]:
+    """Each rule ID that the changed plan texts cite, once, in the order they first cite it."""
+    from requirement_registry import REQUIREMENT_ID
+
+    found = (rule for _, text in plan_texts for rule in REQUIREMENT_ID.findall(text))
+    return list(dict.fromkeys(found))
+
+
+def not_extra(plan_texts: list[tuple[str, str]]) -> str:
+    """The brief's line that a part a cited rule requires is not extra work, when the changed plans cite a rule."""
+    return NOT_EXTRA if cited_rules(plan_texts) else ""
+
+
+def _rules_part(plan_texts: list[tuple[str, str]]) -> str:
+    from requirement_registry import REQUIREMENT_FILES
+
+    if not (cited := cited_rules(plan_texts)):
+        return ""
+    places = (f"{rule}: {REQUIREMENT_FILES[rule.startswith('REQ-')]}" for rule in cited)
+    text = RULES_HEAD + "\n".join(places)
+    return _clip_lines(text, RULES_BYTES, "\n[more cited rules cut]")
+
+
 def _split_diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
     """Split `git diff --stat -p` output into its leading stat text and `(path, chunk)` pairs."""
     lines = raw.splitlines(keepends=True)
@@ -193,6 +222,8 @@ def open_bundle(
         )
         sections.append(part)
         used += len(part.encode()) + 2
+    if rules := _rules_part(plan_texts):
+        sections.append(rules)
 
     diff_room = min(OPEN_DIFF_BYTES, max(0, budget - used))
     if diff_room > 200:
