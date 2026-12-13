@@ -42,7 +42,7 @@ def state_key(root: Path, point: str, plans: list[Path]) -> tuple[Path, str] | N
     for path in plans:
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
-    suffix = "-snapshot" if "HARD_ENG_ONE_COMMIT" in os.environ else ""
+    suffix = "-push" if os.getenv("HARD_ENG_PUSH_REF") else ""
     name = f"{lines[0]}-{lines[1]}-{digest.hexdigest()[:32]}{suffix}"
     return Path(lines[2]) / "hard-eng" / "branch-checks" / name, name
 

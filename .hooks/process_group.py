@@ -526,7 +526,7 @@ def finish_check(
     save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
-        if RED[0] and shard in {None, "rest", "1"} and not (quick or static or gate):
+        if RED[0] and shard != "merge" and not (quick or static or gate):
             from regression_red import check_regressions
 
             failed |= check_regressions(root, base, groups, failed_gates, shard)
@@ -775,7 +775,7 @@ def clean_start(
     lock: IO[str], root: Path, base: str | None, plan_stage: str | None, partial: bool
 ) -> tuple[str, str, float] | None:
     """Remove the old pass record; give the start of a full check that may write a new one; a partial check or one in CI does no record work."""
-    RED[0] = not (partial and not os.getenv("CI") or os.getenv("HARD_ENG_ONE_COMMIT"))
+    RED[0] = not (partial and not os.getenv("CI") or os.getenv("HARD_ENG_PUSH_REF"))
     if RED[0]:
         SETTLED.clear()
     if partial or os.environ.get("CI") or plan_stage not in (None, "Complete"):

@@ -12,10 +12,10 @@ FLUTTER_FAILURE = "Test failed. See exception logs above"
 PRINT_LIMIT = 600
 
 
-def dart_events(path: Path) -> list[JsonObject]:
-    """Return reporter events, skipping raw test output that shares the stream."""
+def dart_event_lines(text: str) -> list[JsonObject]:
+    """Return reporter events from `text`, skipping raw test output that shares the stream."""
     events: list[JsonObject] = []
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         try:
             value = json.loads(line)
         except ValueError:
@@ -24,6 +24,11 @@ def dart_events(path: Path) -> list[JsonObject]:
         if all(isinstance(item, dict) for item in items):
             events.extend(cast(JsonObject, item) for item in items)
     return events
+
+
+def dart_events(path: Path) -> list[JsonObject]:
+    """Return reporter events, skipping raw test output that shares the stream."""
+    return dart_event_lines(path.read_text())
 
 
 def test_place(test: JsonObject) -> str:
