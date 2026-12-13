@@ -1,7 +1,6 @@
 """Configure repository MCP servers without guessing service targets."""
 
 import json
-import math
 import os
 import re
 import subprocess
@@ -499,9 +498,9 @@ def retired_settings(settings: Path) -> str | None:
 
 
 def codex_table(server: str, settings: JsonObject) -> str:
-    return f'\n[mcp_servers."{server}"]\n' + "".join(
-        f"{key} = {json.dumps(value)}\n" for key, value in settings.items()
-    )
+    from agy_plugins import codex_table_entry
+
+    return codex_table_entry(server, settings)
 
 
 def retire_codex_servers(config: str, removed: set[str]) -> str:
@@ -673,9 +672,30 @@ def configure_mcp(
     agy_retired = configure_agy_mcp(
         root, changes, detected, existing, codex_config, pending
     )
-    retired += (
-        codex_retired + agy_retired + retire_copilot_mcp(root, existing, codex_config)
+    from agy_plugins import mirror_peer_mcp_configs
+
+    parsed_codex = (
+        tomllib.loads(codex_config).get("mcp_servers", {}) if codex_config else {}
     )
+    _, codex_config = mirror_peer_mcp_configs(
+        root,
+        changes,
+        detected.keys() | pending,
+        dict(existing),
+        parsed_codex if isinstance(parsed_codex, dict) else {},
+        current,
+        codex_config,
+    )
+    retired = [
+        name
+        for name in (
+            *retired,
+            *codex_retired,
+            *agy_retired,
+            *retire_copilot_mcp(root, existing, codex_config),
+        )
+        if name not in changes
+    ]
     if any(not contained(root, root / name) for name in retired):
         raise ValueError(
             "Retired files are reached through a linked directory; preserve the shared targets before setup"
@@ -683,98 +703,64 @@ def configure_mcp(
     return retired
 
 
-def _nonempty_str(value: JsonValue) -> str | None:
-    return value if isinstance(value, str) and value.strip() else None
-
-
-def _string_list(value: JsonValue) -> list[JsonValue] | None:
-    if (
-        isinstance(value, list)
-        and value
-        and all(isinstance(item, str) for item in value)
-    ):
-        return list(value)
-    return None
-
-
-def _string_dict(value: JsonValue) -> JsonObject | None:
-    if (
-        isinstance(value, dict)
-        and value
-        and all(isinstance(item, str) for item in value.values())
-    ):
-        return dict(value)
-    return None
-
-
-def _timeout_seconds(value: JsonValue) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    if not math.isfinite(value) or value <= 0:
-        return None
-    return value if isinstance(value, int) else math.ceil(value)
-
-
-def _copy_stdio_fields(source: JsonObject, target: JsonObject) -> None:
-    if (args := _string_list(source.get("args"))) is not None:
-        target["args"] = args
-    if (env := _string_dict(source.get("env"))) is not None:
-        target["env"] = env
-    if (cwd := _nonempty_str(source.get("cwd"))) is not None:
-        target["cwd"] = cwd
-
-
 def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
+    from agy_plugins import string_list, timeout_seconds
+
     if isinstance(disabled := source.get("disabled"), bool):
         target["disabled"] = disabled
     for key in ("disabledTools", "enabledTools"):
-        if (items := _string_list(source.get(key))) is not None:
+        if (items := string_list(source.get(key))) is not None:
             target[key] = items
-    if (timeout := _timeout_seconds(source.get("timeoutSeconds"))) is not None:
+    if (timeout := timeout_seconds(source.get("timeoutSeconds"))) is not None:
         target["timeoutSeconds"] = timeout
     if isinstance(tools := source.get("tools"), dict) and tools:
         target["tools"] = dict(tools)
 
 
 def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
+    from agy_plugins import copy_stdio_fields
+
     mirrored: JsonObject = {"command": command}
-    _copy_stdio_fields(settings, mirrored)
+    copy_stdio_fields(settings, mirrored)
     _copy_agy_common_fields(settings, mirrored)
     return mirrored
 
 
 def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
+    from agy_plugins import AGY_AUTH_PROVIDER, string_dict, valid_agy_oauth
+
     if settings.get("headersHelper"):
         return None
     mirrored: JsonObject = {"url": url}
-    if (headers := _string_dict(settings.get("headers"))) is not None:
+    if (headers := string_dict(settings.get("headers"))) is not None:
         mirrored["headers"] = headers
     _copy_agy_common_fields(settings, mirrored)
-    if (auth := _nonempty_str(settings.get("authProviderType"))) is not None:
-        mirrored["authProviderType"] = auth
-    if isinstance(oauth := settings.get("oauth"), dict) and oauth:
-        mirrored["oauth"] = dict(oauth)
+    if settings.get("authProviderType") == AGY_AUTH_PROVIDER:
+        mirrored["authProviderType"] = AGY_AUTH_PROVIDER
+    if (oauth := valid_agy_oauth(settings.get("oauth"))) is not None:
+        mirrored["oauth"] = oauth
     return mirrored
 
 
 def _agy_server_from_claude(settings: JsonValue) -> JsonObject | None:
+    from agy_plugins import peer_transport_target
+
     if not isinstance(settings, dict) or settings.get("enabledTools") == []:
         return None
-    transport = settings.get("type")
-    if transport not in (None, "stdio", "http"):
+    resolved = peer_transport_target(settings)
+    if resolved is None:
         return None
-    command = _nonempty_str(settings.get("command"))
-    url = _nonempty_str(settings.get("url")) or _nonempty_str(settings.get("serverUrl"))
-    if transport is None and command and url:
-        return None
-    if command and transport in (None, "stdio"):
-        return _agy_stdio_from_claude(settings, command)
-    if url and transport in (None, "http"):
-        return _agy_http_from_claude(settings, url)
-    return None
+    kind, target = resolved
+    return (
+        _agy_stdio_from_claude(settings, target)
+        if kind == "stdio"
+        else _agy_http_from_claude(settings, target)
+    )
 
 
 def _merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
+    from agy_plugins import string_list
+
     if not isinstance(codex, dict):
         return
     if "enabledTools" not in target and codex.get("enabled_tools") == []:
@@ -785,7 +771,7 @@ def _merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
     ):
         if (
             agy_key not in target
-            and (items := _string_list(codex.get(codex_key))) is not None
+            and (items := string_list(codex.get(codex_key))) is not None
         ):
             target[agy_key] = items
 
@@ -795,8 +781,10 @@ CODEX_DEFAULT_TOOL_TIMEOUT = 60
 
 
 def _codex_timeout(settings: JsonObject) -> int | None:
-    tool = _timeout_seconds(settings.get("tool_timeout_sec"))
-    startup = _timeout_seconds(settings.get("startup_timeout_sec"))
+    from agy_plugins import timeout_seconds
+
+    tool = timeout_seconds(settings.get("tool_timeout_sec"))
+    startup = timeout_seconds(settings.get("startup_timeout_sec"))
     if tool is None and startup is None:
         return None
     return max(
@@ -806,6 +794,8 @@ def _codex_timeout(settings: JsonObject) -> int | None:
 
 
 def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
+    from agy_plugins import string_dict
+
     if (
         settings.get("bearer_token_env_var")
         or settings.get("env_http_headers")
@@ -813,25 +803,27 @@ def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
     ):
         return None
     mirrored: JsonObject = {"url": url}
-    if (headers := _string_dict(settings.get("http_headers"))) is not None:
+    if (headers := string_dict(settings.get("http_headers"))) is not None:
         mirrored["headers"] = headers
     return mirrored
 
 
 def _agy_server_from_codex(settings: JsonValue) -> JsonObject | None:
+    from agy_plugins import copy_stdio_fields, nonempty_str
+
     if (
         not isinstance(settings, dict)
         or settings.get("enabled_tools") == []
         or settings.get("environment_id") not in (None, "", "local")
     ):
         return None
-    command = _nonempty_str(settings.get("command"))
-    url = _nonempty_str(settings.get("url"))
+    command = nonempty_str(settings.get("command"))
+    url = nonempty_str(settings.get("url"))
     if command and url:
         return None
     if command:
         stdio: JsonObject = {"command": command}
-        _copy_stdio_fields(settings, stdio)
+        copy_stdio_fields(settings, stdio)
         mirrored: JsonObject | None = stdio
     elif url:
         mirrored = _agy_http_from_codex(settings, url)
@@ -914,7 +906,7 @@ def configure_agy_mcp(
         else codex_servers
     )
     plugin_retired, plugin_covered = sync_agy_plugins(
-        root, changes, detected, mirrored_claude, mirrored_codex
+        root, changes, detected, mirrored_claude, mirrored_codex, pending
     )
     for plugin in sorted(detected.keys() - existing.keys() - plugin_covered):
         existing[plugin] = detected[plugin]

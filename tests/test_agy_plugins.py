@@ -397,9 +397,9 @@ def test_mcp_drift_detects_version_url_and_missing_entry_drift_without_false_pos
         single / ".mcp.json",
         {
             "mcpServers": {
-                "marionette": {
-                    "command": "dart",
-                    "args": ["run", "marionette_mcp@0.7.0"],
+                "demo-cli": {
+                    "command": "npx",
+                    "args": ["-y", "demo_mcp@0.7.0"],
                 }
             }
         },
@@ -421,9 +421,9 @@ def test_mcp_drift_detects_version_url_and_missing_entry_drift_without_false_pos
                     "type": "http",
                     "url": "https://mcp.supabase.com/mcp?project_ref=abcdefghijklmnopqrst&read_only=true",
                 },
-                "marionette": {
-                    "command": "dart",
-                    "args": ["run", "marionette_mcp@0.7.0"],
+                "demo-cli": {
+                    "command": "npx",
+                    "args": ["-y", "demo_mcp@0.7.0"],
                 },
                 "sse-only": {"type": "sse", "url": "https://sse.example.test/sse"},
             }
@@ -435,9 +435,9 @@ def test_mcp_drift_detects_version_url_and_missing_entry_drift_without_false_pos
         'url = "https://mcp.appwrite.io/"\n'
         "[mcp_servers.supabase]\n"
         'url = "https://mcp.supabase.com/mcp?read_only=true&project_ref=abcdefghijklmnopqrst"\n'
-        "[mcp_servers.marionette]\n"
-        'command = "dart"\n'
-        'args = ["run", "marionette_mcp@0.7.0"]\n'
+        "[mcp_servers.demo-cli]\n"
+        'command = "npx"\n'
+        'args = ["-y", "demo_mcp@0.7.0"]\n'
         "[mcp_servers.codex-bearer]\n"
         'url = "https://bearer.example.test/mcp"\n'
         'bearer_token_env_var = "TOKEN_VAR"\n'
@@ -453,9 +453,9 @@ def test_mcp_drift_detects_version_url_and_missing_entry_drift_without_false_pos
                 "supabase": {
                     "url": "https://mcp.supabase.com/mcp?project_ref=abcdefghijklmnopqrst&read_only=true"
                 },
-                "marionette": {
-                    "command": "dart",
-                    "args": ["run", "marionette_mcp@0.7.0"],
+                "demo-cli": {
+                    "command": "npx",
+                    "args": ["-y", "demo_mcp@0.7.0"],
                 },
                 "google-only": {
                     "url": "https://g.example.test/mcp",
@@ -477,14 +477,14 @@ def test_mcp_drift_detects_version_url_and_missing_entry_drift_without_false_pos
     (root / ".codex/config.toml").write_text(
         (root / ".codex/config.toml")
         .read_text(encoding="utf-8")
-        .replace("marionette_mcp@0.7.0", "marionette_mcp@0.6.0")
+        .replace("demo_mcp@0.7.0", "demo_mcp@0.6.0")
         + '[mcp_servers.sentry]\nurl = "https://mcp.sentry.dev/mcp/org/app"\n',
         encoding="utf-8",
     )
     agy_data = json.loads(
         (root / ".agents/mcp_config.json").read_text(encoding="utf-8")
     )
-    agy_data["mcpServers"]["marionette"]["args"] = ["run", "marionette_mcp@0.6.0"]
+    agy_data["mcpServers"]["demo-cli"]["args"] = ["-y", "demo_mcp@0.6.0"]
     write_json(root / ".agents/mcp_config.json", agy_data)
     claude_data = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
     claude_data["mcpServers"]["sentry"] = {
@@ -501,9 +501,9 @@ def test_mcp_drift_detects_version_url_and_missing_entry_drift_without_false_pos
         validate_whole_project(root)
     message = str(error.value)
     assert (
-        "marionette" in message
-        and "marionette_mcp@0.7.0" in message
-        and "marionette_mcp@0.6.0" in message
+        "demo-cli" in message
+        and "demo_mcp@0.7.0" in message
+        and "demo_mcp@0.6.0" in message
     )
     assert (
         "appwrite" in message and ".agents/plugins/appwrite/mcp_config.json" in message
@@ -526,16 +526,16 @@ def test_mcp_drift_whole_project_skips_unchanged_local_and_runs_when_mcp_changes
         root / ".mcp.json",
         {
             "mcpServers": {
-                "marionette": {
-                    "command": "dart",
-                    "args": ["run", "marionette_mcp@0.7.0"],
+                "demo-cli": {
+                    "command": "npx",
+                    "args": ["-y", "demo_mcp@0.7.0"],
                 }
             }
         },
     )
     (root / ".codex").mkdir()
     (root / ".codex/config.toml").write_text(
-        '[mcp_servers.marionette]\ncommand = "dart"\nargs = ["run", "marionette_mcp@0.6.0"]\n',
+        '[mcp_servers.demo-cli]\ncommand = "npx"\nargs = ["-y", "demo_mcp@0.6.0"]\n',
         encoding="utf-8",
     )
     base = commit(root, "drifted base").strip()
@@ -554,19 +554,24 @@ def test_mcp_drift_whole_project_skips_unchanged_local_and_runs_when_mcp_changes
         if "MCP" in header
         for hit in hits
     ]
-    assert any("marionette" in hit for hit in local_mcp)
+    assert any("demo-cli" in hit for hit in local_mcp)
 
     old_debt = debt_rules.rule_lines(root, base)
-    assert any("marionette" in line for found in old_debt.values() for line in found)
+    assert any("demo-cli" in line for found in old_debt.values() for line in found)
 
     (root / ".mcp.json").write_text(
         json.dumps(
             {
                 "mcpServers": {
-                    "marionette": {
-                        "command": "dart",
-                        "args": ["run", "marionette_mcp@0.8.0"],
-                    }
+                    "other": {
+                        "command": "npx",
+                        "args": ["-y", "other@1.0.0"],
+                        "env": {"demo-cli": "ignored-env-key"},
+                    },
+                    "demo-cli": {
+                        "command": "npx",
+                        "args": ["-y", "demo_mcp@0.8.0"],
+                    },
                 }
             },
             indent=2,
@@ -576,7 +581,38 @@ def test_mcp_drift_whole_project_skips_unchanged_local_and_runs_when_mcp_changes
     )
     new_debt = debt_rules.rule_lines(root, base)
     assert not any(
-        "marionette" in line and count >= 2
+        "demo-cli" in line and count >= 2
         for found in new_debt.values()
         for line, count in found.items()
     )
+
+
+def test_configure_mcp_keeps_mirrored_file_out_of_retired_and_skips_gitignored_agy(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    root = tmp_path / "retired-and-ignored"
+    repository(root)
+    (root / ".gitignore").write_text(".agents/mcp_config.json\n", encoding="utf-8")
+    write_json(
+        root / ".mcp.json",
+        {"mcpServers": {"context-mode": {"command": "npx", "args": ["context-mode"]}}},
+    )
+    (root / ".codex").mkdir(parents=True, exist_ok=True)
+    (root / ".codex/config.toml").write_text(
+        '[mcp_servers.myapi]\nurl = "https://myapi.example.test/mcp"\n',
+        encoding="utf-8",
+    )
+    write_json(
+        root / ".agents/mcp_config.json",
+        {"mcpServers": {"private-local": {"command": "python3", "args": ["local.py"]}}},
+    )
+    changes: dict[str, str] = {}
+    retired = installer.configure_mcp(root, changes)
+    assert ".mcp.json" not in retired
+    assert ".mcp.json" in changes
+    claude = json.loads(changes[".mcp.json"])["mcpServers"]
+    assert claude == {
+        "myapi": {"type": "http", "url": "https://myapi.example.test/mcp"}
+    }
+    assert "private-local" not in claude
+    assert "private-local" not in changes.get(".codex/config.toml", "")
