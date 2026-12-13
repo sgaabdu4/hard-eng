@@ -22,17 +22,17 @@ def _names(line: str, name: str) -> bool:
 
 
 def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
-    """Each visible file that the plan names on a scope line (`Owners:`, `Surface:`, `Controls:` or an acceptance row), by path, by folder or by glob, with that line; prose such as a non-goal names no file."""
+    """Each visible file that the plan names on a scope line (`Owners:`, `Surface:`, `Controls:` or a checkbox row in `## Acceptance + steps`), by path, by folder or by glob, with that line; prose such as a non-goal names no file."""
+    from rule_files import prose_lines
+
     lines: list[str] = []
-    fence = ""
-    for line in text.splitlines():
-        mark = line.strip()
-        if fence:
-            if mark.startswith(fence) and not mark.strip(fence[0]):
-                fence = ""
-        elif mark.startswith(("```", "~~~")):
-            fence = mark[: len(mark) - len(mark.lstrip(mark[0]))]
-        elif line.startswith(SCOPE_FIELDS) or CHECKBOX_LABEL.match(line):
+    in_acceptance = False
+    for _, line in prose_lines(text):
+        if line.startswith("## "):
+            in_acceptance = line[3:].strip() == "Acceptance + steps"
+        elif line.startswith(SCOPE_FIELDS) or (
+            in_acceptance and CHECKBOX_LABEL.match(line)
+        ):
             lines.append(line)
     return {
         name: line
@@ -56,12 +56,13 @@ def plans_reference_problem(
 ) -> str | None:
     """The reference problem of the changed plans (path to text) on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough. The problem names the plan that it judged and says why that plan answers for the files."""
     for plan, text in plans.items():
-        lines = owner_lines(text, visible)
-        owned = list(lines)
-        named = " and ".join(f"`{line}`" for line in dict.fromkeys(lines.values()))
-        why = f" in {plan}, " + (
-            ONE_PLAN if len(plans) == 1 else OWNER_PLAN.format(lines=named)
-        )
+        if len(plans) == 1:
+            owned, why = visible, f" in {plan}, {ONE_PLAN}"
+        else:
+            lines = owner_lines(text, visible)
+            owned = list(lines)
+            named = " and ".join(f"`{line}`" for line in dict.fromkeys(lines.values()))
+            why = f" in {plan}, {OWNER_PLAN.format(lines=named)}"
         if (len(plans) == 1 or owned) and (
             problem := reference_problem(
                 text, owned or visible, body, unchanged_note, why
