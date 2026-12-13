@@ -209,36 +209,6 @@ _ROOT_HOSTED_PLAYWRIGHT = (
         ),
         (
             {
-                "package.json": (
-                    '{"name":"app","scripts":{'
-                    '"browser:staging":"playwright test --config playwright.config.ts e2e/staging"'
-                    "}}\n"
-                ),
-                "playwright.config.ts": 'export default { testDir: "e2e" };\n',
-                "e2e/staging/smoke.spec.ts": 'import { test } from "@playwright/test";\ntest("ok", async () => {});\n',
-                "e2e/local/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-                ".github/workflows/e2e.yml": (
-                    "name: Staging E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  staging-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "    steps:\n"
-                    "      - run: npm run browser:staging\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
                 "playwright.config.ts": 'export default { testDir: "apps/staff/e2e" };\n',
                 "e2e/readme.txt": "placeholder\n",
                 "apps/staff/e2e/password.spec.ts": (
@@ -292,33 +262,6 @@ _ROOT_HOSTED_PLAYWRIGHT = (
             },
             False,
             "e2e-cleanup",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: Mixed E2E\n"
-                    "on: [workflow_dispatch]\n"
-                    "jobs:\n"
-                    "  mixed-e2e:\n"
-                    "    runs-on: ubuntu-latest\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test e2e/local\n"
-                    "        env:\n"
-                    "          E2E_BASE_URL: http://127.0.0.1:3000\n"
-                    "      - run: npx playwright test e2e/staging\n"
-                    "        env:\n"
-                    "          E2E_BASE_URL: https://staging.example.test\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                ),
-                "e2e/staging/smoke.spec.ts": 'import { test } from "@playwright/test";\ntest("ok", async () => {});\n',
-                "e2e/local/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
         ),
         (
             {
@@ -609,27 +552,6 @@ _ROOT_HOSTED_PLAYWRIGHT = (
                     "    env:\n"
                     "      E2E_BASE_URL: https://staging.example.test\n"
                     "    steps:\n"
-                    "      - run: npm run browser:run -- e2e/staging\n"
-                    "      - if: always()\n"
-                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
-                ),
-                "package.json": '{"scripts": {"browser:run": "npm run browser:inner", "browser:inner": "playwright test"}}\n',
-                "e2e/staging/smoke.spec.ts": 'import { test } from "@playwright/test";\ntest("ok", async () => {});\n',
-                "e2e/local/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
-                    "    env:\n"
-                    "      E2E_BASE_URL: https://staging.example.test\n"
-                    "    steps:\n"
                     "      - run: npx playwright test --config playwright.config.ts admin\n"
                     "      - if: always()\n"
                     "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
@@ -670,30 +592,6 @@ _ROOT_HOSTED_PLAYWRIGHT = (
             True,
             "",
         ),
-        (
-            {
-                ".github/workflows/e2e.yml": (
-                    "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
-                    "    steps:\n"
-                    "      - run: npx playwright test --config playwright.config.ts --project local\n"
-                ),
-                "playwright.config.ts": (
-                    "export default {\n"
-                    '  use: { baseURL: "https://staging.example.test" },\n'
-                    "  projects: [\n"
-                    '    { name: "local", testDir: "e2e/local", use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` } },\n'
-                    '    { name: "staging", testDir: "e2e/staging" },\n'
-                    "  ],\n"
-                    "};\n"
-                ),
-                "e2e/local/password.spec.ts": (
-                    'import { test } from "@playwright/test";\n'
-                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
-                ),
-            },
-            True,
-            "",
-        ),
     ],
     ids=[
         "fail-shell-if-guarded-cleanup",
@@ -707,11 +605,9 @@ _ROOT_HOSTED_PLAYWRIGHT = (
         "fail-same-job-cleanup-mismatched-run-id",
         "fail-cleanup-before-npm-prefix-browser-run",
         "ok-package-script-install-and-test-before-archive-script",
-        "ok-package-script-selector-narrows-hosted-scope",
         "fail-root-dir-does-not-hijack-testdir-selector",
         "fail-workflow-using-hosted-playwright-config-needs-cleanup",
         "fail-inline-hosted-env-override-needs-cleanup",
-        "ok-mixed-job-keeps-local-step-specs-local",
         "fail-custom-shell-script-cleanup-no-always",
         "fail-cleanup-in-uncalled-shell-function",
         "fail-cleanup-piped-to-tee-without-pipefail",
@@ -729,10 +625,8 @@ _ROOT_HOSTED_PLAYWRIGHT = (
         "fail-npm-prefix-hosted-default-config",
         "ok-local-default-config-beside-staging-variant",
         "ok-default-config-testdir-scopes-hosted-specs",
-        "ok-npm-script-forwarded-filter-and-alias-scope",
         "fail-playwright-filter-matches-two-projects",
         "ok-post-cleanup-report-script-cypress-cache-vitest",
-        "ok-workflow-project-flag-selects-local-project",
     ],
 )
 def test_hosted_e2e_workflow_round5_cases(

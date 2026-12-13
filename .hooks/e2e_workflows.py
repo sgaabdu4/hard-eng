@@ -5,6 +5,7 @@ import re
 from e2e_workflow_scope import (
     E2E_JOB_RE,
     PkgInfo,
+    defaults_shell,
     defaults_working_dir,
     job_hosted_scope,
     job_is_hosted_e2e,
@@ -15,6 +16,7 @@ from e2e_workflow_scope import (
     segment_cleanup_args,
     shell_lines,
     step_runs_tests,
+    step_shell,
     step_working_dir,
     str_env,
 )
@@ -26,11 +28,10 @@ FUNC_DEF_START = re.compile(
     r"^\s*(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?|[A-Za-z_]\w*\s*\(\s*\))\s*\{?"
 )
 SHELL_VAR_BRACE = re.compile(r"\$\{[^}]*\}")
-PIPEFAIL_RE = re.compile(r"\bset\s+(?:-[a-zA-Z]*o\s+pipefail|-o\s+pipefail)\b")
+RUN_ID_VAR_REF = re.compile(r"""^['"]?\$\{?HARD_ENG_E2E_RUN_ID\}?['"]?$""")
 SAFE_PREREQ_USES = (
     "actions/checkout@",
     "actions/setup-",
-    "actions/cache@",
     "jdx/mise-action@",
     "astral-sh/setup-uv@",
     "pnpm/action-setup@",
@@ -41,6 +42,13 @@ SAFE_PREREQ_USES = (
 def _has_always(mapping: dict[object, object]) -> bool:
     cond = mapping.get("if")
     return isinstance(cond, str) and bool(ALWAYS_EXPR.match(cond))
+
+
+def _is_continue_on_error(mapping: dict[object, object]) -> bool:
+    val = mapping.get("continue-on-error")
+    if val is None or val is False:
+        return False
+    return not (isinstance(val, str) and val.strip().lower() == "false")
 
 
 def _update_if_depth(tokens: list[str], if_depth: int) -> int:
@@ -65,6 +73,20 @@ def _cd_target(tokens: list[str]) -> str | None:
             break
         pos += 1
     return args[pos] if pos < len(args) else None
+
+
+def _segment_sets_pipefail(tokens: list[str]) -> bool:
+    if not tokens or tokens[0] != "set":
+        return False
+    for idx, tok in enumerate(tokens[1:], 1):
+        if (
+            tok.startswith("-")
+            and tok.endswith("o")
+            and idx + 1 < len(tokens)
+            and tokens[idx + 1] == "pipefail"
+        ):
+            return True
+    return False
 
 
 def _run_id_value_in_tokens(tokens: list[str]) -> str | None:
@@ -113,10 +135,9 @@ def _brace_delta(line: str) -> int:
     return cleaned.count("{") - cleaned.count("}")
 
 
-def _top_level_shell_lines(run: str) -> list[tuple[str, bool]]:
-    out: list[tuple[str, bool]] = []
+def _top_level_shell_lines(run: str) -> list[str]:
+    out: list[str] = []
     fn_depth = 0
-    pipefail = False
     for logical in shell_lines(run):
         if fn_depth > 0:
             fn_depth = max(0, fn_depth + _brace_delta(logical))
@@ -124,58 +145,90 @@ def _top_level_shell_lines(run: str) -> list[tuple[str, bool]]:
         if FUNC_DEF_START.match(logical):
             fn_depth = max(0, _brace_delta(logical))
             continue
-        if PIPEFAIL_RE.search(logical):
-            pipefail = True
-        out.append((logical, pipefail))
+        out.append(logical)
     return out
 
 
 def _script_cleanup_calls(
-    run: str, wd: str = ""
+    run: str, wd: str = "", *, default_pipefail: bool = False
 ) -> list[tuple[list[str], list[str], str | None]]:
     if "e2e-cleanup" not in run:
         return []
-    from workflow_shell import split_shell_segments
+    from workflow_shell import PIPE_OPS, split_shell_segments
 
     calls: list[tuple[list[str], list[str], str | None]] = []
     if_depth = 0
+    pipefail = default_pipefail
     cur_wd = wd
     assigned: str | None = None
     exported: str | None = None
-    for logical, pipefail in _top_level_shell_lines(run):
+    for logical in _top_level_shell_lines(run):
         segs = split_shell_segments(logical)
         for idx, seg in enumerate(segs):
             if_depth = _update_if_depth(seg.tokens, if_depth)
-            if if_depth > 0 or seg.op in {"&&", "||"}:
+            if if_depth > 0:
                 continue
-            assigned, exported = _update_run_id_state(seg.tokens, assigned, exported)
-            if (target := _cd_target(seg.tokens)) is not None:
+            if (target := _cd_target(seg.tokens)) is not None and seg.op != "||":
                 cur_wd = join_wd(cur_wd, target)
                 continue
+            if seg.op in {"&&", "||"}:
+                continue
+            if _segment_sets_pipefail(seg.tokens):
+                pipefail = True
+            assigned, exported = _update_run_id_state(seg.tokens, assigned, exported)
             nxt_op = segs[idx + 1].op if idx + 1 < len(segs) else ""
-            if nxt_op == "||" or (nxt_op == "|" and not pipefail):
+            if nxt_op == "||" or (nxt_op in PIPE_OPS and not pipefail):
                 continue
             if (extra := segment_cleanup_args(seg.tokens, cur_wd)) is not None:
                 calls.append((seg.tokens, extra, exported))
     return calls
 
 
-def _step_runs_cleanup(step: dict[object, object], job_wd: str, pkgs: PkgInfo) -> bool:
+def _step_runs_cleanup(
+    step: dict[object, object], job_wd: str, job_shell: str, pkgs: PkgInfo
+) -> bool:
     run = step.get("run")
     if not isinstance(run, str):
         return False
     wd = step_working_dir(step, job_wd)
-    return bool(_script_cleanup_calls(run, wd)) and not run_has_tests(run, wd, pkgs)
+    shell = step_shell(step, job_shell)
+    return bool(
+        _script_cleanup_calls(run, wd, default_pipefail=(shell == "bash"))
+    ) and not run_has_tests(run, wd, pkgs)
+
+
+def _is_downstream_cleanup_only(
+    job: dict[object, object],
+    steps: list[dict[object, object]],
+    job_wd: str,
+    job_shell: str,
+    pkgs: PkgInfo,
+) -> bool:
+    if not (bool(job.get("needs")) and _has_always(job)):
+        return False
+    first_cleanup = -1
+    for idx, step in enumerate(steps):
+        if step_runs_tests(step, job_wd, pkgs):
+            return False
+        if first_cleanup < 0 and _step_runs_cleanup(step, job_wd, job_shell, pkgs):
+            first_cleanup = idx
+    if first_cleanup < 0:
+        return False
+    return not any(isinstance(s.get("run"), str) for s in steps[:first_cleanup])
 
 
 def _step_cleanup_run_ids(
-    step: dict[object, object], job_wd: str, inherited_env: dict[str, str]
+    step: dict[object, object],
+    job_wd: str,
+    job_shell: str,
+    inherited_env: dict[str, str],
 ) -> list[str | None]:
     run = step.get("run")
     if not isinstance(run, str):
         return []
     wd = step_working_dir(step, job_wd)
-    calls = _script_cleanup_calls(run, wd)
+    shell = step_shell(step, job_shell)
+    calls = _script_cleanup_calls(run, wd, default_pipefail=(shell == "bash"))
     if not calls:
         return []
     step_env = str_env(step.get("env"))
@@ -187,7 +240,7 @@ def _step_cleanup_run_ids(
     resolved: list[str | None] = []
     for tokens, extra, exported_before in calls:
         explicit = _run_id_flag_value(extra) or _run_id_value_in_tokens(tokens)
-        if explicit is not None:
+        if explicit is not None and not RUN_ID_VAR_REF.match(explicit):
             resolved.append(explicit)
         else:
             resolved.append(exported_before or env_fallback)
@@ -195,9 +248,7 @@ def _step_cleanup_run_ids(
 
 
 def _step_assigned_run_ids(step: dict[object, object]) -> list[str]:
-    found: list[str] = []
-    if val := str_env(step.get("env")).get("HARD_ENG_E2E_RUN_ID", "").strip():
-        found.append(val)
+    inline: list[str] = []
     run = step.get("run")
     if isinstance(run, str) and "HARD_ENG_E2E_RUN_ID=" in run:
         from workflow_shell import split_shell_segments
@@ -205,20 +256,26 @@ def _step_assigned_run_ids(step: dict[object, object]) -> list[str]:
         for logical in shell_lines(run):
             for seg in split_shell_segments(logical):
                 if val := _run_id_value_in_tokens(seg.tokens):
-                    found.append(val)
-    return found
+                    inline.append(val)
+    if inline:
+        return inline
+    if val := str_env(step.get("env")).get("HARD_ENG_E2E_RUN_ID", "").strip():
+        return [val]
+    return []
 
 
 def _job_run_id_requirement(
     job: dict[object, object],
     workflow_env: object,
     workflow_wd: str,
+    workflow_shell: str,
     pkgs: PkgInfo,
 ) -> tuple[bool, str | None]:
     strategy = job.get("strategy")
     if isinstance(strategy, dict) and "matrix" in strategy:
         return True, None
     job_wd = defaults_working_dir(job) or workflow_wd
+    job_shell = defaults_shell(job) or workflow_shell
     inherited = (
         str_env(job.get("env")).get("HARD_ENG_E2E_RUN_ID", "").strip()
         or str_env(workflow_env).get("HARD_ENG_E2E_RUN_ID", "").strip()
@@ -226,7 +283,7 @@ def _job_run_id_requirement(
     steps = job_steps(job)
     test_steps = [s for s in steps if step_runs_tests(s, job_wd, pkgs)]
     target_steps = test_steps or [
-        s for s in steps if not _step_runs_cleanup(s, job_wd, pkgs)
+        s for s in steps if not _step_runs_cleanup(s, job_wd, job_shell, pkgs)
     ]
     values: list[str] = []
     for step in target_steps:
@@ -254,11 +311,18 @@ def _cleanup_matches_run_id(
 
 
 def _last_test_step_index(
-    steps: list[dict[object, object]], job_wd: str, pkgs: PkgInfo
+    steps: list[dict[object, object]], job_wd: str, job_shell: str, pkgs: PkgInfo
 ) -> int:
     last = -1
     for idx, step in enumerate(steps):
         if step_runs_tests(step, job_wd, pkgs):
+            last = idx
+    if last >= 0:
+        return last
+    for idx, step in enumerate(steps):
+        if isinstance(step.get("run"), str) and not _step_runs_cleanup(
+            step, job_wd, job_shell, pkgs
+        ):
             last = idx
     return last
 
@@ -276,25 +340,29 @@ def _job_has_cleanup(
     job: dict[object, object],
     workflow_env: object,
     workflow_wd: str,
+    workflow_shell: str,
     pkgs: PkgInfo,
     *,
     require_step_always: bool = True,
     require_run_id: bool = False,
     expected_run_id: str | None = None,
 ) -> bool:
-    if job.get("continue-on-error") is True:
+    if _is_continue_on_error(job):
         return False
     job_wd = defaults_working_dir(job) or workflow_wd
+    job_shell = defaults_shell(job) or workflow_shell
     steps = job_steps(job)
     last_test = (
-        _last_test_step_index(steps, job_wd, pkgs) if require_step_always else -1
+        _last_test_step_index(steps, job_wd, job_shell, pkgs)
+        if require_step_always
+        else -1
     )
     inherited_env = {**str_env(workflow_env), **str_env(job.get("env"))}
     for idx, step in enumerate(steps):
         if (
             idx <= last_test
-            or step.get("continue-on-error") is True
-            or not _step_runs_cleanup(step, job_wd, pkgs)
+            or _is_continue_on_error(step)
+            or not _step_runs_cleanup(step, job_wd, job_shell, pkgs)
         ):
             continue
         needs_always = require_step_always or any(
@@ -307,7 +375,7 @@ def _job_has_cleanup(
         )
         if not cond_ok:
             continue
-        ids = _step_cleanup_run_ids(step, job_wd, inherited_env)
+        ids = _step_cleanup_run_ids(step, job_wd, job_shell, inherited_env)
         if _cleanup_matches_run_id(
             ids, require_run_id=require_run_id, expected_run_id=expected_run_id
         ):
@@ -320,6 +388,7 @@ def _downstream_cleanup(
     job_name: object,
     workflow_env: object,
     workflow_wd: str,
+    workflow_shell: str,
     pkgs: PkgInfo,
     *,
     require_run_id: bool,
@@ -337,6 +406,7 @@ def _downstream_cleanup(
                 other,
                 workflow_env,
                 workflow_wd,
+                workflow_shell,
                 pkgs,
                 require_step_always=False,
                 require_run_id=require_run_id,
@@ -352,6 +422,7 @@ def _workflow_job_hits(
     jobs: dict[object, object],
     workflow_env: object,
     workflow_wd: str,
+    workflow_shell: str,
     texts: dict[str, str],
     pkgs: PkgInfo,
 ) -> tuple[list[str], bool, bool, set[str]]:
@@ -362,9 +433,11 @@ def _workflow_job_hits(
             job,
             workflow_env,
             workflow_wd,
+            workflow_shell,
             texts,
             pkgs,
             _step_runs_cleanup,
+            _is_downstream_cleanup_only,
         ):
             hosted.append((job_name, job))
     if not hosted:
@@ -374,12 +447,13 @@ def _workflow_job_hits(
     hosted_dirs: set[str] = set()
     for job_name, job in hosted:
         need_id, expected_id = _job_run_id_requirement(
-            job, workflow_env, workflow_wd, pkgs
+            job, workflow_env, workflow_wd, workflow_shell, pkgs
         )
         ok = _job_has_cleanup(
             job,
             workflow_env,
             workflow_wd,
+            workflow_shell,
             pkgs,
             require_step_always=True,
             expected_run_id=expected_id,
@@ -388,6 +462,7 @@ def _workflow_job_hits(
             job_name,
             workflow_env,
             workflow_wd,
+            workflow_shell,
             pkgs,
             require_run_id=need_id,
             expected_run_id=expected_id,
@@ -406,7 +481,7 @@ def _workflow_job_hits(
 
 def _workflow_jobs_entry(
     name: str, text: str, all_pkg_keys: set[str]
-) -> tuple[str, dict[object, object], object, str] | None:
+) -> tuple[str, dict[object, object], object, str, str] | None:
     if not (
         name.startswith(".github/workflows/")
         and name.endswith((".yml", ".yaml"))
@@ -422,7 +497,7 @@ def _workflow_jobs_entry(
     jobs = wf.get("jobs") if isinstance(wf, dict) else None
     if not isinstance(jobs, dict):
         return None
-    return name, jobs, wf.get("env"), defaults_working_dir(wf)
+    return name, jobs, wf.get("env"), defaults_working_dir(wf), defaults_shell(wf)
 
 
 def workflow_cleanup_hits(
@@ -440,7 +515,7 @@ def workflow_cleanup_hits(
         if (entry := _workflow_jobs_entry(name, text, all_pkg_keys)) is None:
             continue
         hits, has_h, all_h, dirs = _workflow_job_hits(
-            entry[0], entry[1], entry[2], entry[3], texts, pkgs
+            entry[0], entry[1], entry[2], entry[3], entry[4], texts, pkgs
         )
         found.extend(hits)
         has_hosted, hosted_all = has_hosted or has_h, hosted_all or all_h

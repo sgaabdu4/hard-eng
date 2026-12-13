@@ -69,10 +69,10 @@ FREE_PORT_HELPER = re.compile(
     re.IGNORECASE,
 )
 CONST_NUM_PORT = re.compile(
-    r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
+    r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)(?:\s*:\s*[^=\n]+)?\s*=\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
 )
 CONST_COND_PORT = re.compile(
-    r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=[^;]{0,160}?\?\s*['"]?([1-9]\d{1,4})['"]?\s*:\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
+    r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)(?:\s*:\s*[^=\n]+)?\s*=[^;]{0,160}?\?\s*['"]?([1-9]\d{1,4})['"]?\s*:\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
 )
 CONST_PORT_USE = re.compile(
     r"(?:PORT=|--port(?:=|\s+))\$\{\s*([A-Za-z_$]\w*)\s*\}|\.listen\s*\(\s*([A-Za-z_$]\w*)\s*[,)]"
@@ -80,6 +80,7 @@ CONST_PORT_USE = re.compile(
 FIXED_BIND_LISTEN = re.compile(
     r"""\.listen\s*\(\s*['"]?([1-9]\d{1,4})['"]?\s*[,)]"""
     r"""|\.bind\s*\(\s*\(?\s*['"](?:localhost|127\.0\.0\.1|0\.0\.0\.0|::1|)['"]\s*,\s*([1-9]\d{1,4})\s*\)"""
+    r"""|\.run\s*\([^)\n]*\bport\s*=\s*([1-9]\d{1,4})\b"""
 )
 FIXED_PORT_ASSIGN = re.compile(
     r"(?<![\w$])(?:export\s+)?(?:E2E_|APP_|SERVER_|WEB_|DEV_)?PORT=['\"]?([1-9]\d{1,4})['\"]?(?=\s|$|[;&|])"
@@ -103,7 +104,7 @@ KILL_BY_NAME = re.compile(
     re.IGNORECASE,
 )
 KILL_BY_PORT = re.compile(
-    r"\bfuser\b[^\n;|&]*(?:-k\b|--kill\b)"
+    r"\bfuser\b[^\n;|&]*(?:-[a-zA-Z]*k[a-zA-Z]*\b|--kill\b)"
     r"|\blsof\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b"
     r"|\bkill\b[^\n;|&]*(?:\$\([^)]{0,160}|`[^`\n]{0,160})\b(?:lsof|ss|netstat|fuser)\b"
     r"|\bkill-port\b"
@@ -144,14 +145,18 @@ DELEGATED_WITH_ARGS = re.compile(
     r"""|(?:pnpm|yarn|bun)\s+(?:run\s+)?([A-Za-z0-9:_-]+)\s+(?:--\s+)?)([^;&|\n"'`]+)"""
 )
 CONFIG_CWD_RE = re.compile(r"""\bcwd\s*:\s*(['"])(?:\./)?([^'"\\]+)\1""")
+CONFIG_COMMAND_RE = re.compile(r"""\bcommand\s*:\s*(['"])([^'"\n]+)\1""")
 CONFIG_DIR_RE = re.compile(
     r"""\b(?:testDir\s*:\s*(['"])(?:\./)?([^'"\\]+)\1|specPattern\s*:\s*(['"])(?:\./)?([A-Za-z0-9_./-]+?)/\*)"""
 )
+PKG_E2E_CMD = re.compile(r"\b(?:playwright|cypress)\b", re.IGNORECASE)
+TERNARY_Q = re.compile(r"(?<!\?)\?(?!\?)")
 SHELL_VAR_BRACE = re.compile(r"\$\{[^}]*\}")
 SHELL_ECHO_LINE = re.compile(
     r"""^([ \t]*(?:echo|printf)\b)((?:"[^"\n`$]*"|'[^'\n]*'|[^\n;|&`$])*)""",
     re.MULTILINE,
 )
+JS_CONSOLE_CALL = re.compile(r"\bconsole\.(?:log|warn|info|error|debug)\s*\([^;\n]*\)")
 CONTINUATION_END = frozenset({"|", "?", ":", "=", ",", "(", "+", "\\"})
 SCRIPT_RUNNERS = frozenset(
     {"sh", "bash", "zsh", "node", "tsx", "ts-node", "bun", "deno"}
@@ -273,7 +278,9 @@ def _statement_prefix(text: str, pos: int) -> str:
 
 def _has_env_guard(text: str, pos: int) -> bool:
     prefix = _statement_prefix(text, pos)
-    if ENV_PORT_VAR.search(prefix) or FREE_PORT_HELPER.search(prefix):
+    ternary_hits = list(TERNARY_Q.finditer(prefix))
+    env_part = prefix[ternary_hits[-1].end() :] if ternary_hits else prefix
+    if ENV_PORT_VAR.search(env_part) or FREE_PORT_HELPER.search(prefix):
         return True
     line_start = text.rfind("\n", 0, pos) + 1
     line_end = text.find("\n", pos)
@@ -391,7 +398,7 @@ def _fixed_command_port(line: str) -> str | None:
     if short := SHORT_PORT_CMD.search(line):
         return short[1] or short[2]
     if bind := FIXED_BIND_LISTEN.search(line):
-        return bind[1] or bind[2]
+        return bind[1] or bind[2] or bind[3]
     return None
 
 
@@ -432,7 +439,7 @@ def _command_port_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
 def _bind_listen_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
     hits: list[str] = []
     for match in FIXED_BIND_LISTEN.finditer(code):
-        if port := match[1] or match[2]:
+        if port := match[1] or match[2] or match[3]:
             line = line_of(code, match.start())
             _add_line_hit(
                 hits,
@@ -560,11 +567,13 @@ def _update_tainted_vars(
 
 def _direct_kill_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
     hits: list[str] = []
-    scan_code = (
-        SHELL_ECHO_LINE.sub(lambda m: f"{m[1]}{' ' * len(m[2])}", code)
-        if PurePosixPath(name).suffix.lower() in SHELL_SUFFIXES
-        else code
-    )
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix in SHELL_SUFFIXES:
+        scan_code = SHELL_ECHO_LINE.sub(lambda m: f"{m[1]}{' ' * len(m[2])}", code)
+    elif suffix in JS_SUFFIXES:
+        scan_code = JS_CONSOLE_CALL.sub(lambda m: " " * len(m[0]), code)
+    else:
+        scan_code = code
     for match in KILL_BY_PORT.finditer(scan_code):
         line = line_of(scan_code, match.start())
         _add_line_hit(
@@ -671,8 +680,8 @@ def _package_e2e_scripts(
         return []
     seeds = set(extra_seeds or ())
     selected: set[str] = set()
-    for key in str_scripts:
-        if key in seeds or E2E_SCRIPT_KEY.search(key):
+    for key, cmd in str_scripts.items():
+        if key in seeds or E2E_SCRIPT_KEY.search(key) or PKG_E2E_CMD.search(cmd):
             selected |= _collect_script_keys(str_scripts, key)
     entries: list[tuple[str, str]] = []
     for key, cmd in str_scripts.items():
@@ -753,12 +762,15 @@ def _collect_one_config_meta(
     code = strip_comments(name, text)
     for match in CONFIG_DIR_RE.finditer(code):
         if raw_dir := match[2] or match[4]:
-            test_dirs.add(_norm_config_dir(base, raw_dir))
-    dirs = [base]
+            normed = _norm_config_dir(base, raw_dir)
+            if normed != ".":
+                test_dirs.add(normed)
+    cwd_dirs: list[str] = []
     for cwd_match in CONFIG_CWD_RE.finditer(code):
         resolved = _norm_config_dir(base, cwd_match[2])
-        if resolved not in dirs:
-            dirs.append(resolved)
+        if resolved not in cwd_dirs:
+            cwd_dirs.append(resolved)
+    dirs = cwd_dirs or [base]
     found = DELEGATED_SCRIPT.findall(code)
     forwarded: list[tuple[str, str]] = []
     for m in DELEGATED_WITH_ARGS.finditer(code):
@@ -806,12 +818,25 @@ def _package_targets(
 
 def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> set[str]:
     from coverage_sources import PLAYWRIGHT_GLOBAL
+    from workflow_shell import split_shell_segments
 
     code = strip_comments(name, text)
     found: set[str] = set()
     for match in PLAYWRIGHT_GLOBAL.finditer(code):
         if resolved := _resolve_repo_target(base, match[2], texts):
             found.add(resolved)
+    cmd_base = base
+    if cwd_match := CONFIG_CWD_RE.search(code):
+        cmd_base = _norm_config_dir(base, cwd_match[2])
+    for cmd_match in CONFIG_COMMAND_RE.finditer(code):
+        for seg in split_shell_segments(cmd_match[2]):
+            operand = _segment_script_operand(seg.tokens)
+            if (
+                operand
+                and (resolved := _resolve_repo_target(cmd_base, operand, texts))
+                and _is_script_target(resolved)
+            ):
+                found.add(resolved)
     return found
 
 

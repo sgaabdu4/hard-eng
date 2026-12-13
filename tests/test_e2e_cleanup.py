@@ -688,14 +688,6 @@ def test_hosted_python_e2e_accepts_pytest_yield_finalizer_addcleanup_and_conftes
         (
             (
                 "const FALLBACK_PORT = 3000;\n"
-                "server.listen({ port: 0 });\n"
-                "export default { webServer: { command: `PORT=${port} npm run dev`, port } };\n"
-            ),
-            True,
-        ),
-        (
-            (
-                "const FALLBACK_PORT = 3000;\n"
                 "const options = { host: '127.0.0.1', port: 0 };\n"
                 "export default { webServer: { command: `PORT=${port} npm run dev`, port: 0 } };\n"
             ),
@@ -718,7 +710,6 @@ def test_hosted_python_e2e_accepts_pytest_yield_finalizer_addcleanup_and_conftes
         ),
     ],
     ids=[
-        "ok-listen-port-zero",
         "ok-port-zero-with-fallback-const",
         "ok-listen-port-zero-guard-url",
         "miss-port-zero-beside-fixed-webserver-port",

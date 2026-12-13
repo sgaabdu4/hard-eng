@@ -500,7 +500,9 @@ def _has_e2e_files(texts: dict[str, str]) -> bool:
             and any(word in text.lower() for word in ("playwright", "cypress", "e2e"))
         ):
             return True
-        if low.endswith("package.json") and "e2e" in text.lower():
+        if low.endswith("package.json") and any(
+            word in text.lower() for word in ("playwright", "cypress", "e2e")
+        ):
             return True
         parts = PurePosixPath(low).parts
         if any(part in {"e2e", "playwright", "cypress"} for part in parts[:-1]):
