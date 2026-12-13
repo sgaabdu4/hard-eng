@@ -616,3 +616,380 @@ def test_configure_mcp_keeps_mirrored_file_out_of_retired_and_skips_gitignored_a
     }
     assert "private-local" not in claude
     assert "private-local" not in changes.get(".codex/config.toml", "")
+
+
+def test_review_fixes_plugin_validation_filtering_and_ignore_guards(
+    installer: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup_repo = tmp_path / "setup-msg"
+    repository(setup_repo)
+    installer.install(setup_repo)
+    out = capsys.readouterr().out
+    assert "placeholder" in out.lower()
+
+    secret_plugin = tmp_path / "secret-plugin"
+    init(secret_plugin)
+    write_json(
+        secret_plugin / ".mcp.json",
+        {
+            "mcpServers": {
+                "myapi": {
+                    "type": "http",
+                    "url": "https://myapi.example.test/mcp",
+                    "headers": {"Authorization": "Bearer secret-token"},
+                }
+            }
+        },
+    )
+    write_json(
+        secret_plugin / ".agents/plugins/myapi/plugin.json",
+        {"name": "myapi", "version": "1.0.0"},
+    )
+    with pytest.raises(ValueError, match="Authorization"):
+        installer.configure_mcp(secret_plugin, {})
+
+    launcher_plugin = tmp_path / "launcher-plugin"
+    init(launcher_plugin)
+    script = launcher_plugin / "scripts/run.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    script.chmod(0o755)
+    write_json(
+        launcher_plugin / ".mcp.json",
+        {
+            "mcpServers": {
+                "mytool": {
+                    "command": "./scripts/run.sh",
+                    "args": ["--project", "demo"],
+                    "cwd": "packages/app",
+                },
+                "disabled-by-codex": {
+                    "type": "http",
+                    "url": "https://disabled.example.test/mcp",
+                },
+                "already-agy": {
+                    "type": "http",
+                    "url": "https://already.example.test/mcp",
+                },
+            }
+        },
+    )
+    (launcher_plugin / ".codex").mkdir()
+    (launcher_plugin / ".codex/config.toml").write_text(
+        '[mcp_servers.disabled-by-codex]\nurl = "https://disabled.example.test/mcp"\nenabled_tools = []\n',
+        encoding="utf-8",
+    )
+    write_json(
+        launcher_plugin / ".agents/mcp_config.json",
+        {
+            "mcpServers": {
+                "already-agy": {"url": "https://already.example.test/mcp"},
+            }
+        },
+    )
+    for name in ("mytool", "disabled-by-codex", "already-agy"):
+        write_json(
+            launcher_plugin / f".agents/plugins/{name}/plugin.json",
+            {"name": name, "version": "1.0.0"},
+        )
+    changes: dict[str, str] = {}
+    installer.configure_mcp(launcher_plugin, changes)
+    assert json.loads(changes[".agents/plugins/mytool/mcp_config.json"]) == {
+        "mcpServers": {
+            "mytool": {
+                "command": "./scripts/run.sh",
+                "args": ["--project", "demo"],
+                "cwd": "packages/app",
+            }
+        }
+    }
+    assert json.loads(changes[".agents/plugins/disabled-by-codex/mcp_config.json"]) == {
+        "mcpServers": {
+            "disabled-by-codex": {
+                "url": "https://disabled.example.test/mcp",
+                "disabled": True,
+            }
+        }
+    }
+    assert ".agents/plugins/already-agy/mcp_config.json" not in changes
+
+    ignored = tmp_path / "ignored-targets"
+    repository(ignored)
+    (ignored / ".gitignore").write_text(
+        ".codex/config.toml\n.agents/mcp_config.json\n.agents/plugins/secret/\n",
+        encoding="utf-8",
+    )
+    write_json(
+        ignored / ".mcp.json",
+        {
+            "mcpServers": {
+                "api": {"type": "http", "url": "https://api.example.test/mcp"}
+            }
+        },
+    )
+    write_json(
+        ignored / ".agents/mcp_config.json",
+        {"mcpServers": {"local": {"command": "node"}}},
+    )
+    write_json(
+        ignored / ".agents/plugins/secret/plugin.json",
+        {"name": "secret", "version": "1.0.0"},
+    )
+    write_json(
+        ignored / ".agents/plugins/secret/mcp_config.json",
+        {"mcpServers": {"api": {"url": "https://api.example.test/mcp"}}},
+    )
+    ign_changes: dict[str, str] = {}
+    installer.configure_mcp(ignored, ign_changes)
+    assert ".codex/config.toml" not in ign_changes
+    assert ".agents/mcp_config.json" not in ign_changes
+    assert ".agents/plugins/secret/mcp_config.json" not in ign_changes
+
+
+def test_review_fixes_mirror_safety_toml_approval_symlinks_and_disagreement(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    root = tmp_path / "mirror-safety"
+    repository(root)
+    write_json(
+        root / ".claude/settings.json",
+        {"disabledMcpjsonServers": ["denied-srv"]},
+    )
+    write_json(
+        root / ".mcp.json",
+        {
+            "mcpServers": {
+                "emoji-tool": {
+                    "command": "node",
+                    "args": ["run.js", "🚀"],
+                },
+                "disagree": {
+                    "command": "npx",
+                    "args": ["-y", "pkg@1.0"],
+                },
+            }
+        },
+    )
+    (root / ".codex").mkdir(parents=True, exist_ok=True)
+    (root / ".codex/config.toml").write_text(
+        'mcp_servers = { "existing" = { url = "https://ex.example.test/mcp" }, '
+        '"restricted" = { command = "node", enabled_tools = ["list_items"] }, '
+        '"denied-srv" = { url = "https://denied.example.test/mcp" } }\n',
+        encoding="utf-8",
+    )
+    write_json(
+        root / ".agents/mcp_config.json",
+        {
+            "mcpServers": {
+                "disagree": {"command": "npx", "args": ["-y", "pkg@2.0"]},
+                "agy-tools-map": {
+                    "command": "node",
+                    "tools": {"delete_item": {"disabled": True}},
+                },
+                "agy-oauth-only": {
+                    "url": "https://oauth.example.test/mcp",
+                    "oauth": {"clientId": "cid-1", "scopes": ["read"]},
+                },
+                "agy-oauth-claude": {
+                    "url": "https://oauth2.example.test/mcp",
+                    "oauth": {"clientId": "cid-2", "callbackPort": 8080},
+                },
+                "shadowed": {"command": "node", "disabled": True},
+            }
+        },
+    )
+    write_json(
+        root / ".agents/plugins/plug/plugin.json",
+        {"name": "plug", "version": "1.0.0"},
+    )
+    write_json(
+        root / ".agents/plugins/plug/mcp_config.json",
+        {
+            "mcpServers": {
+                "plugin-var": {
+                    "command": "node",
+                    "args": ["${PLUGIN_ROOT}/server.js"],
+                },
+                "shadowed": {"url": "https://shadow.example.test/mcp"},
+            }
+        },
+    )
+    changes: dict[str, str] = {}
+    installer.configure_mcp(root, changes)
+
+    codex = tomllib.loads(changes[".codex/config.toml"])["mcp_servers"]
+    assert codex["emoji-tool"] == {"command": "node", "args": ["run.js", "🚀"]}
+    assert codex["shadowed"] == {"url": "https://shadow.example.test/mcp"}
+    assert "disagree" not in codex
+    assert "agy-tools-map" not in codex
+    assert "plugin-var" not in codex
+    assert "agy-oauth-only" not in codex
+    assert "agy-oauth-claude" not in codex
+
+    claude = json.loads(changes[".mcp.json"])["mcpServers"]
+    assert claude["existing"] == {
+        "type": "http",
+        "url": "https://ex.example.test/mcp",
+    }
+    assert claude["shadowed"] == {
+        "type": "http",
+        "url": "https://shadow.example.test/mcp",
+    }
+    assert claude["agy-oauth-claude"] == {
+        "type": "http",
+        "url": "https://oauth2.example.test/mcp",
+        "oauth": {"clientId": "cid-2", "callbackPort": 8080},
+    }
+    assert "restricted" not in claude
+    assert "agy-tools-map" not in claude
+    assert "plugin-var" not in claude
+    assert "agy-oauth-only" not in claude
+
+    settings = json.loads(changes[".claude/settings.json"])
+    approved = settings["enabledMcpjsonServers"]
+    assert "existing" in approved
+    assert "shadowed" in approved
+    assert "denied-srv" not in approved
+
+    alias_repo = tmp_path / "tracked-alias"
+    repository(alias_repo)
+    write_json(
+        alias_repo / "shared.mcp.json",
+        {"mcpServers": {"one": {"command": "node", "args": ["a.js"]}}},
+    )
+    (alias_repo / ".mcp.json").symlink_to("shared.mcp.json")
+    (alias_repo / ".codex").mkdir(parents=True, exist_ok=True)
+    (alias_repo / ".codex/config.toml").write_text(
+        '[mcp_servers.one]\ncommand = "node"\nargs = ["b.js"]\n'
+        '[mcp_servers.two]\nurl = "https://two.example.test/mcp"\n',
+        encoding="utf-8",
+    )
+    commit(alias_repo, "tracked alias")
+    with pytest.raises(ValueError, match="one"):
+        validate_whole_project(alias_repo)
+    alias_changes: dict[str, str] = {}
+    installer.configure_mcp(alias_repo, alias_changes)
+    assert ".mcp.json" not in alias_changes
+    assert "shared.mcp.json" in alias_changes
+    assert "two" in json.loads(alias_changes["shared.mcp.json"])["mcpServers"]
+
+
+def test_review_fixes_drift_rules_normalization_debt_and_redaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import debt_rules
+
+    for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
+    clean = tmp_path / "drift-clean"
+    init(clean)
+    write_json(
+        clean / ".mcp.json",
+        {
+            "mcpServers": {
+                "default-port": {
+                    "type": "http",
+                    "url": "https://api.example.test:443/mcp",
+                },
+                "sse-fallback": {"type": "sse", "url": "https://fb.example.test/sse"},
+                "off-old": {
+                    "command": "npx",
+                    "args": ["-y", "old@1.0"],
+                    "disabled": True,
+                },
+            }
+        },
+    )
+    (clean / ".codex").mkdir()
+    (clean / ".codex/config.toml").write_text(
+        '[mcp_servers.default-port]\nurl = "https://api.example.test/mcp"\n'
+        '[mcp_servers.sse-fallback]\nurl = "https://fb.example.test/mcp"\n'
+        '[mcp_servers.off-old]\ncommand = "npx"\nargs = ["-y", "new@2.0"]\n',
+        encoding="utf-8",
+    )
+    write_json(
+        clean / ".agents/plugins/demo/templates/mcp_config.json",
+        {"mcpServers": {"default-port": {"url": "https://template.example.test/mcp"}}},
+    )
+    (clean / ".agents/plugins/demo/README.md").write_text("docs\n", encoding="utf-8")
+    validate_whole_project(clean)
+
+    drift = tmp_path / "drift-cases"
+    init(drift)
+    write_json(
+        drift / ".mcp.json",
+        {
+            "mcpServers": {
+                "slash": {"type": "http", "url": "https://api.example.test/mcp"},
+                "cwd-diff": {"command": "node", "args": ["s.js"], "cwd": "a"},
+                "secret-url": {
+                    "type": "http",
+                    "url": "https://user:pass@api.example.test/mcp?api_key=supersecretvalue123",
+                },
+                "cmd-debt": {"command": "npx", "args": ["-y", "pkg@1.0"]},
+            }
+        },
+    )
+    (drift / ".codex").mkdir()
+    (drift / ".codex/config.toml").write_text(
+        '[mcp_servers.slash]\nurl = "https://api.example.test/mcp/"\n'
+        '[mcp_servers.cwd-diff]\ncommand = "node"\nargs = ["s.js"]\ncwd = "b"\n'
+        '[mcp_servers.secret-url]\nurl = "https://other.example.test/mcp"\n'
+        '[mcp_servers.cmd-debt]\ncommand = "npx"\nargs = ["-y", "pkg@2.0"]\n',
+        encoding="utf-8",
+    )
+    write_json(drift / ".agents/mcp_config.json", {"mcpServers": {}})
+    base = commit(drift, "drift base").strip()
+    assert [
+        h
+        for hdr, hs in whole_kinds(drift, {".agents/plugins/demo/README.md"})
+        if "MCP" in hdr
+        for h in hs
+    ] == []
+    with pytest.raises(ValueError) as err:
+        validate_whole_project(drift)
+    msg = str(err.value)
+    assert "slash" in msg
+    assert "cwd-diff" in msg
+    assert "secret-url" in msg
+    assert "supersecretvalue123" not in msg
+    assert "user:pass" not in msg
+    assert "cmd-debt" in msg and ".agents/mcp_config.json" in msg
+
+    (drift / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "cmd-debt": {"command": "pnpx", "args": ["-y", "pkg@1.0"]},
+                }
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (drift / ".codex/config.toml").write_text(
+        '[mcp_servers.cmd-debt]\ncommand = "npx"\nargs = ["-y", "pkg@2.0"]\n',
+        encoding="utf-8",
+    )
+    new_debt = debt_rules.rule_lines(drift, base)
+    assert not any(
+        "cmd-debt" in line and "differs" in line and count >= 2
+        for found in new_debt.values()
+        for line, count in found.items()
+    )
+
+    empty_codex = tmp_path / "empty-codex"
+    init(empty_codex)
+    write_json(
+        empty_codex / ".mcp.json",
+        {
+            "mcpServers": {
+                "myapi": {"type": "http", "url": "https://a.example.test/mcp"}
+            }
+        },
+    )
+    (empty_codex / ".codex").mkdir()
+    (empty_codex / ".codex/config.toml").write_text("[mcp_servers]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="myapi.*\\.codex/config\\.toml"):
+        validate_whole_project(empty_codex)
