@@ -406,6 +406,33 @@ def test_renamed_caller_outside_lib_theme_and_motion_exemption(tmp_path: Path) -
     )
     assert swift_motion is not None and "drag, swipe or animation" in swift_motion
 
+    from types import SimpleNamespace
+
+    subprocess.run(
+        ["git", "init", "-b", "main"], cwd=swiper_root, check=True, capture_output=True
+    )
+    (swiper_root / "features/x").mkdir(parents=True)
+    plan_file = swiper_root / "features/x/PLAN.md"
+    plan_file.write_text(f"## ux_reference\n{NO_UX}\n")
+    swiper_calls = 0
+    dart_imports._reconstruct_strict_old_lines = count_swiper
+    try:
+        ui_proof.ui_evidence(
+            swiper_root,
+            SimpleNamespace(
+                body="UI appearance: unchanged — moved swiper widget.",
+                head_sha="a" * 40,
+                base_ref="main",
+            ),
+            [{"filename": "lib/home.dart", "patch": swiper_patch}],
+            ["lib/**"],
+            plan_file,
+            lambda _root, _url: "",
+        )
+    finally:
+        dart_imports._reconstruct_strict_old_lines = orig_strict
+    assert swiper_calls == 1
+
 
 def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
     monkeypatch: pytest.MonkeyPatch,
@@ -527,6 +554,56 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
     )
     assert calls == 1
 
+    monkeypatch.delitem(sys.modules, "dart_imports", raising=False)
+    old_wrapped = (
+        "import 'package:flutter/widgets.dart';\n"
+        "class Demo extends StatelessWidget {\n"
+        "  @override\n"
+        "  Widget build(BuildContext context) => const Text(\n"
+        "    'Open settings.dart'\n"
+        "    ' now',\n"
+        "  );\n"
+        "}\n"
+    )
+    new_wrapped = old_wrapped.replace("'Open settings.dart'", "'Open preferences.dart'")
+    theme_calls = 0
+    real_theme = ui_proof.is_theme_path
+
+    def count_theme(path: str) -> bool:
+        nonlocal theme_calls
+        theme_calls += 1
+        return real_theme(path)
+
+    monkeypatch.setattr(ui_proof, "is_theme_path", count_theme)
+    assert is_visible(
+        Change(
+            "lib/features/settings/settings_screen.dart",
+            _patch(old_wrapped, new_wrapped),
+            new_wrapped,
+        )
+    )
+    assert "dart_imports" not in sys.modules
+    assert theme_calls == 1
+
+    pubspec_reads = 0
+
+    def count_read(rel: str) -> str | None:
+        nonlocal pubspec_reads
+        pubspec_reads += 1
+        return "name: app\n" if rel == "pubspec.yaml" else None
+
+    old_rel_move = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_rel_move = "import 'shared/app_switch.dart';\n" + WIDGET_BODY
+    assert not is_visible(
+        Change(
+            "lib/features/settings/settings_screen.dart",
+            _patch(old_rel_move, new_rel_move),
+            new_rel_move,
+            read=count_read,
+        )
+    )
+    assert pubspec_reads == 0
+
 
 def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) -> None:
     import plan_order
@@ -565,21 +642,59 @@ def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) ->
     assert visible_esc == [rel_path]
     assert problem_esc is not None and "meetsGuideline" in problem_esc
 
+    old_swap = (
+        "import 'modern/app_switch.dart' as modern;\n"
+        "import 'legacy/app_switch.dart' as legacy;\n" + WIDGET_BODY
+    )
+    new_swap = (
+        "import 'package:app/features/settings/legacy/app_switch.dart' as modern;\n"
+        "import 'package:app/features/settings/modern/app_switch.dart' as legacy;\n"
+        + WIDGET_BODY
+    )
+    visible_swap, problem_swap = _evaluate_flutter_change(
+        tmp_path / "pkg_prefix_swap", rel_path, _patch(old_swap, new_swap), new_swap
+    )
+    assert visible_swap == [rel_path]
+    assert problem_swap is not None and "meetsGuideline" in problem_swap
+
+    bom_root = tmp_path / "bom_pkg"
+    (bom_root / "lib/features/settings").mkdir(parents=True)
+    (bom_root / "pubspec.yaml").write_text(
+        "\ufeffname: app\ndependencies:\n  flutter:\n    sdk: flutter\n"
+    )
+    (bom_root / rel_path).write_text(new_pkg)
+    _, bom_visible = ui_proof.visible_changes(
+        bom_root, [{"filename": rel_path, "patch": same_pkg_patch}], ["lib/**"]
+    )
+    assert bom_visible == []
+
+    rel_path_b = "lib/features/settings/profile_screen.dart"
     contents = {
         "pubspec.yaml": "name: app\n",
         rel_path: new_pkg,
+        rel_path_b: new_pkg,
         "features/x/PLAN.md": f"## ux_reference\n{NO_UX}\n",
     }
+    manifest_fetches = 0
+
+    def counting_read(key: str) -> str:
+        nonlocal manifest_fetches
+        if key == "pubspec.yaml":
+            manifest_fetches += 1
+        return contents[key]
+
     pr_problems = pr_text._ui_form_problems(
         [
             {"filename": rel_path, "status": "modified", "patch": same_pkg_patch},
+            {"filename": rel_path_b, "status": "modified", "patch": same_pkg_patch},
             {"filename": "features/x/PLAN.md", "status": "modified"},
         ],
         "UI appearance: unchanged — moved widget in same package.",
         ["lib/**"],
-        contents.__getitem__,
+        counting_read,
     )
     assert pr_problems == []
+    assert manifest_fetches == 1
 
     repo = tmp_path / "repo"
     (repo / "lib/features/settings").mkdir(parents=True)
@@ -587,7 +702,7 @@ def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) ->
         "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"
     )
     screen = repo / rel_path
-    screen.write_text(old_rel)
+    screen.write_text(new_pkg)
 
     def run_git(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -600,9 +715,14 @@ def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) ->
     run_git("add", ".")
     run_git("commit", "-m", "base")
     base = run_git("rev-parse", "HEAD").stdout.strip()
-    screen.write_text(new_pkg)
+    screen.write_text(old_rel)
     run_git("add", rel_path)
-    run_git("commit", "-m", "move widget import")
+    run_git("commit", "-m", "convert package import to relative")
+    (repo / "pubspec.yaml").write_text(
+        "name: renamed_app\ndependencies:\n  flutter:\n    sdk: flutter\n"
+    )
+    run_git("add", "pubspec.yaml")
+    run_git("commit", "-m", "rename package")
     commits = plan_order.read_history(repo, base, {rel_path})
     assert len(commits) == 1
     assert plan_order._screen_change(repo, ["lib/**"])(commits[0]) is None
