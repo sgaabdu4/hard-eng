@@ -18,6 +18,7 @@ from native_ui import (
     ASSETS,
     backing_record_is_web,
     change_is_visible,
+    dart_import_visible,
     is_comment_only_patch,
     is_dart_visible,
     is_native,
@@ -33,7 +34,6 @@ NewFindings = Callable[[Mapping[str, object]], str | None]
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
 )
-STATIC_VISIBLE = MARKUP | ASSETS | frozenset((".arb", ".storyboard", ".xib"))
 CATALOG_FOLDERS = frozenset(("l10n", "locales", "i18n", "messages"))
 PAGE_WRITE = re.compile(
     r"innerHTML|textContent|createElement|\.style\b|className|classList"
@@ -70,6 +70,7 @@ class Change:
     patch: str | None
     text: str | None = None
     renamed: bool = False
+    read: Path | Callable[[str], str | None] | None = None
 
 
 def sha256(data: bytes) -> str:
@@ -84,63 +85,63 @@ def changed_lines(patch: str) -> list[str]:
     ]
 
 
-_DART_STARTS = ("import ", "import'", 'import"', "export ", "export'", 'export"')
-
-
-def _nonvisual_patch(change: Change, path: PurePosixPath | None = None) -> bool | None:
-    patch, text = change.patch, change.text
-    if patch is None:
-        return None
-    target = path or PurePosixPath(change.path)
-    suffix = target.suffix.lower()
-    if suffix != ".dart" or text is None or change.renamed or "lib" not in target.parts:
-        return is_comment_only_patch(suffix, patch, text)
-    sides: set[str] = set()
-    for raw in patch.splitlines():
-        if raw[:1] not in "+-" or raw.startswith(("+++", "---")):
-            continue
-        body = raw[1:].lstrip()
-        if ".dart'" in body or '.dart"' in body or body.startswith(_DART_STARTS):
-            sides.add(raw[0])
-            if len(sides) == 2:
-                from dart_imports import dart_patch_nonvisual
-
-                return dart_patch_nonvisual(patch, text)
-    return is_comment_only_patch(suffix, patch, text)
-
-
-def is_visible(change: Change) -> bool:
-    """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
+def _classify_visible(change: Change) -> tuple[bool, bool]:
     path = PurePosixPath(change.path)
     if is_test_path(path):
-        return False
+        return False, False
     if change.patch is None:
-        return True
+        return True, False
     suffix = path.suffix.lower()
-    comment_only = _nonvisual_patch(change, path)
+    if (
+        suffix == ".dart"
+        and change.text is not None
+        and not change.renamed
+        and "lib" in path.parts
+    ):
+        dart = dart_import_visible(
+            change.patch,
+            change.text,
+            change.path,
+            change.read,
+            is_theme_path(change.path),
+        )
+        if dart is not None:
+            return dart
+    return _fallback_visible(change, path, suffix, change.patch), False
+
+
+def _fallback_visible(
+    change: Change, path: PurePosixPath, suffix: str, patch: str
+) -> bool:
+    comment_only = is_comment_only_patch(suffix, patch, change.text)
     if comment_only is True:
         return False
-    lines = changed_lines(change.patch)
+    lines = changed_lines(patch)
     if comment_only is None and not any(
         line.strip() and not COMMENT_LINE.match(line) for line in lines
     ):
         return False
-    if suffix in STATIC_VISIBLE or is_theme_path(change.path):
+    if suffix in MARKUP or suffix in ASSETS or is_theme_path(change.path):
         return True
-    if suffix == ".json" and CATALOG_FOLDERS & {p.lower() for p in path.parts}:
+    if suffix in {".arb", ".storyboard", ".xib"} or (
+        suffix == ".json" and CATALOG_FOLDERS & {part.lower() for part in path.parts}
+    ):
         return True
+    text = change.text if change.text is not None else "\n".join(lines)
     if change.text is None and suffix in {".dart", ".swift"}:
         return suffix == ".swift" or "lib" in path.parts
-    text = change.text if change.text is not None else "\n".join(lines)
     if suffix == ".dart":
-        return "lib" in path.parts and change_is_visible(
-            change.patch, text, is_dart_visible
-        )
+        return "lib" in path.parts and change_is_visible(patch, text, is_dart_visible)
     if suffix == ".swift":
-        return change_is_visible(change.patch, text, is_swift_visible)
+        return change_is_visible(patch, text, is_swift_visible)
     return suffix in {".js", ".ts"} and any(
         PAGE_WRITE.search(line) or TEMPLATE_MARKUP.search(line) for line in lines
     )
+
+
+def is_visible(change: Change) -> bool:
+    """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
+    return _classify_visible(change)[0]
 
 
 def matches(name: str, patterns: list[str]) -> bool:
@@ -724,10 +725,9 @@ def evidence_problem(
     return None
 
 
-def visible_changes(
+def _build_changes(
     root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
-) -> tuple[list[Change], list[str]]:
-    """The PR's changed UI files, and the names of those that can change what a screen shows, generated sources left out."""
+) -> tuple[list[Change], list[str], list[Change]]:
     from gate_config import generated_sources
 
     changes = [
@@ -740,14 +740,24 @@ def visible_changes(
             if (root / name).is_file()
             else None,
             bool(item.get("previous_filename") or item.get("status") == "renamed"),
+            root,
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
     ]
-    visible = visible_files(changes)
-    return changes, [
-        name for name in visible if name not in generated_sources(root, visible)
-    ]
+    flags = [_classify_visible(change) for change in changes]
+    visible = [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
+    motion = [c for c, (_, uri) in zip(changes, flags, strict=True) if not uri]
+    generated = generated_sources(root, visible)
+    return changes, [name for name in visible if name not in generated], motion
+
+
+def visible_changes(
+    root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
+) -> tuple[list[Change], list[str]]:
+    """The PR's changed UI files, and the names of those that can change what a screen shows, generated sources left out."""
+    changes, visible, _ = _build_changes(root, files, patterns)
+    return changes, visible
 
 
 def ship_problem(
@@ -769,11 +779,7 @@ def ship_problem(
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `count_reads` also needs a clean look read of every After image on this branch, after it left the base."""
     from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
-    changes, visible = visible_changes(root, files, patterns)
-    shown = set(visible)
-    motion_changes = [
-        c for c in changes if c.path in shown or _nonvisual_patch(c) is not True
-    ]
+    changes, visible, motion_changes = _build_changes(root, files, patterns)
     if problem := motion_problem(root, motion_changes, videos):
         return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))

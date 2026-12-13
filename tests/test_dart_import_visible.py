@@ -607,5 +607,7 @@ def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) ->
     assert len(commits) == 1
     assert plan_order._screen_change(repo, ["lib/**"])(commits[0]) is None
     assert plan_order._test_line("test_foo")(
-        plan_order.Touch("M", ["@@ -10,0 +11,1 @@ def test_foo():", "+def test_foo():"])
+        plan_order.Touch(
+            "M", patch=["@@ -10,0 +11,1 @@ def test_foo():", "+def test_foo():"]
+        )
     )

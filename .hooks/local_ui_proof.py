@@ -129,7 +129,7 @@ def _local_changes(root: Path, point: str, names: list[str]) -> list[Change]:
                 if text is not None
                 else None
             )
-        changes.append(Change(name, patch, text))
+        changes.append(Change(name, patch, text, read=root))
     return changes
 
 
