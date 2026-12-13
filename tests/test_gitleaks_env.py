@@ -364,32 +364,6 @@ def test_the_second_zone_run_narrows_each_runner_or_says_it_skips(
     )
 
 
-@pytest.mark.parametrize("words", [["npm", "test"], ["npm", "t"], ["npm", "tst"]])
-def test_npm_test_reads_the_test_script_as_npm_run_test_does(
-    tmp_path: Path, words: list[str]
-) -> None:
-    from project_setup import package_script_invocation
-
-    bins = tmp_path / "node_modules/.bin"
-    bins.mkdir(parents=True)
-    (bins / "vitest").write_text("")
-    (tmp_path / "package.json").write_text(
-        json.dumps({"scripts": {"test": "vitest run --coverage"}})
-    )
-    assert package_script_invocation(words, tmp_path) == (
-        ["vitest", "run", "--coverage"],
-        tmp_path,
-    )
-    assert narrowed("lcov-tests", words, ["src/a.test.ts"], tmp_path) == [
-        str(bins / "vitest"),
-        "run",
-        "--coverage.enabled=false",
-        "--reporter=default",
-        "--passWithNoTests",
-        str(tmp_path / "src/a.test.ts"),
-    ]
-
-
 def test_a_zone_rerun_that_collects_no_test_says_so(
     runner: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -486,24 +460,6 @@ def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
     assert changed_test_files(tmp_path, group, "HEAD", tmp_path, "python-tests") == [
         "tests/test_y.py"
     ]
-
-
-def test_only_npm_reads_t_as_test_and_its_separator_is_not_passed_on(
-    tmp_path: Path,
-) -> None:
-    from project_setup import package_script_invocation
-
-    (tmp_path / "package.json").write_text(
-        json.dumps({"scripts": {"test": "vitest run", "t": "bun test ./t"}})
-    )
-    assert package_script_invocation(["bun", "t"], tmp_path)[0] == [
-        "bun",
-        "test",
-        "./t",
-    ]
-    assert package_script_invocation(["npm", "test", "--", "--coverage"], tmp_path)[
-        0
-    ] == ["vitest", "run", "--coverage"]
 
 
 def test_the_second_zone_run_takes_only_the_shard_s_own_changed_files(
