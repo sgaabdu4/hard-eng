@@ -1,4 +1,4 @@
-"""Cross-provider MCP translation, TOML serialization, mirroring, and drift detection."""
+"""Cross-provider MCP translation, TOML serialization, target normalization, and mirroring."""
 
 import json
 import math
@@ -10,11 +10,6 @@ from gate_config import JsonObject, JsonValue, json_file
 from project_files import read_project_file
 
 AGY_AUTH_PROVIDER = "google_credentials"
-MCP_DRIFT_HEADER = (
-    "Cross-provider MCP drift: Keep `.mcp.json`, `.codex/config.toml`, "
-    "`.agents/mcp_config.json`, and `.agents/plugins/<name>/mcp_config.json` "
-    "aligned on the same command, args, cwd, or URL for each compatible server."
-)
 PROVIDER_FILES = {
     "claude": ".mcp.json",
     "codex": ".codex/config.toml",
@@ -32,6 +27,18 @@ CLAUDE_TOOL_FILTER_KEYS = (
 SECRET_FLAG_WORDS = frozenset(
     {"token", "key", "apikey", "secret", "password", "passwd", "pwd", "auth"}
 )
+HEADER_FLAGS = frozenset({"-h", "--header", "--headers"})
+SECRET_HEADER_NAMES = frozenset(
+    {
+        "authorization",
+        "x-api-key",
+        "apikey",
+        "x-auth-token",
+        "cookie",
+        "proxy-authorization",
+    }
+)
+SECRET_VALUE_PREFIXES = ("bearer ", "basic ", "token ")
 
 
 def is_plugin_mcp_path(name: str) -> bool:
@@ -120,7 +127,7 @@ def toml_value(value: JsonValue) -> str:
             f"{toml_string(key)} = {toml_value(item)}" for key, item in value.items()
         )
         return f"{{ {inner} }}"
-    return json.dumps(value, ensure_ascii=False)
+    raise TypeError(f"Unsupported TOML value: {type(value).__name__}")
 
 
 def codex_table_entry(server: str, settings: JsonObject) -> str:
@@ -131,7 +138,7 @@ def codex_table_entry(server: str, settings: JsonObject) -> str:
     )
 
 
-def _inline_mcp_servers_end(text: str) -> int | None:
+def inline_mcp_servers_span(text: str) -> tuple[int, int] | None:
     idx = 0
     length = len(text)
     while idx < length:
@@ -140,17 +147,27 @@ def _inline_mcp_servers_end(text: str) -> int | None:
         if line_end < 0:
             line_end = length
         stripped = text[line_start:line_end].lstrip()
-        if stripped.startswith("mcp_servers"):
-            rest = stripped[len("mcp_servers") :].lstrip()
-            if rest.startswith("="):
-                brace = text.find("{", line_start + len("mcp_servers"))
-                if brace >= 0:
-                    return _matching_brace(text, brace)
+        if stripped.startswith("["):
+            return None
+        for key in ("mcp_servers", '"mcp_servers"', "'mcp_servers'"):
+            if stripped.startswith(key):
+                rest = stripped[len(key) :].lstrip()
+                if rest.startswith("=") and rest[1:].lstrip().startswith("{"):
+                    eq = text.find("=", line_start, line_end)
+                    brace = text.find("{", eq + 1, line_end)
+                    if brace >= 0 and (end := _matching_brace(text, brace)) is not None:
+                        return line_start, end
+                break
         idx = line_end + 1
     return None
 
 
-def _skip_toml_string(text: str, pos: int) -> int:
+def _inline_mcp_servers_end(text: str) -> int | None:
+    span = inline_mcp_servers_span(text)
+    return span[1] if span is not None else None
+
+
+def skip_toml_string(text: str, pos: int) -> int:
     quote = text[pos]
     pos += 1
     while pos < len(text):
@@ -169,7 +186,7 @@ def _matching_brace(text: str, start: int) -> int | None:
     while pos < len(text):
         ch = text[pos]
         if ch in {'"', "'"}:
-            pos = _skip_toml_string(text, pos)
+            pos = skip_toml_string(text, pos)
             continue
         if ch == "{":
             depth += 1
@@ -356,8 +373,8 @@ def entries_disagree(first: JsonValue, second: JsonValue) -> bool:
         or is_disabled_entry(second)
     ):
         return False
-    t1 = _canonical_target(first)
-    t2 = _canonical_target(second)
+    t1 = canonical_target(first)
+    t2 = canonical_target(second)
     return t1 is not None and t2 is not None and t1[0] != t2[0]
 
 
@@ -378,7 +395,7 @@ def _agreed_candidate(
         mirrored = convert(entry)
         if not isinstance(mirrored, dict):
             continue
-        if (target := _canonical_target(entry)) is not None:
+        if (target := canonical_target(entry)) is not None:
             seen_keys.add(target[0])
         if first_mirrored is None:
             first_mirrored = mirrored
@@ -405,7 +422,6 @@ def _mirror_into_codex(
             mirrored := _agreed_candidate(server, sources, codex_server_from_peer)
         ) is not None:
             added = append_codex_table(added, server, mirrored)
-            seen.add(server)
     if added != codex_config:
         changes[resolved_config_path(root, ".codex/config.toml")] = added
     return added
@@ -416,23 +432,20 @@ def _mirror_into_claude(
     changes: dict[str, str],
     skip: set[str],
     claude_current: JsonObject,
+    claude_existing: JsonObject,
     sources: list[JsonObject],
 ) -> set[str]:
     from agy_plugins import resolved_config_path
 
-    existing = claude_current.setdefault("mcpServers", {})
-    if not isinstance(existing, dict):
-        return set()
     before = json.dumps(claude_current)
-    seen = set(existing) | skip
+    seen = set(claude_existing) | skip
     added: set[str] = set()
     candidates = sorted({key for source in sources for key in source} - seen)
     for server in candidates:
         if (
             mirrored := _agreed_candidate(server, sources, claude_server_from_peer)
         ) is not None:
-            existing[server] = mirrored
-            seen.add(server)
+            claude_existing[server] = mirrored
             added.add(server)
     if json.dumps(claude_current) != before:
         changes[resolved_config_path(root, ".mcp.json")] = json_file(
@@ -448,13 +461,19 @@ def mirror_peer_mcp_configs(
     claude_snapshot: JsonObject,
     codex_snapshot: JsonObject,
     claude_current: JsonObject,
+    claude_existing: JsonObject,
     codex_config: str,
 ) -> tuple[str, set[str]]:
-    from agy_plugins import is_git_ignored
+    from agy_plugins import (
+        is_git_ignored,
+        resolved_config_path,
+        shared_config_destinations,
+    )
     from supabase_setup import reject_unsafe_supabase_mcp
 
     claude_ignored = is_git_ignored(root, ".mcp.json")
     codex_ignored = is_git_ignored(root, ".codex/config.toml")
+    shared_dests = shared_config_destinations(root)
     tracked_claude = {} if claude_ignored else claude_snapshot
     tracked_codex = {} if codex_ignored else codex_snapshot
     agy_maps = _read_agy_server_maps(root)
@@ -462,7 +481,10 @@ def mirror_peer_mcp_configs(
         reject_unsafe_supabase_mcp(
             agy_map, ".agents/mcp_config.json", require_migration="supabase" in skip
         )
-    if not codex_ignored:
+    if (
+        not codex_ignored
+        and resolved_config_path(root, ".codex/config.toml") not in shared_dests
+    ):
         codex_config = _mirror_into_codex(
             root,
             changes,
@@ -472,134 +494,19 @@ def mirror_peer_mcp_configs(
             [tracked_claude, *agy_maps],
         )
     mirrored_claude: set[str] = set()
-    if not claude_ignored:
+    if (
+        not claude_ignored
+        and resolved_config_path(root, ".mcp.json") not in shared_dests
+    ):
         mirrored_claude = _mirror_into_claude(
             root,
             changes,
             skip,
             claude_current,
+            claude_existing,
             [tracked_codex, *agy_maps],
         )
     return codex_config, mirrored_claude
-
-
-def _toml_server_block(
-    lines: list[str], server: str
-) -> tuple[int, list[tuple[int, str]]]:
-    prefixes = (
-        f"[mcp_servers.{server}]",
-        f"[mcp_servers.{toml_string(server)}]",
-        f"[mcp_servers.'{server}']",
-    )
-    start = next(
-        (
-            idx
-            for idx, raw in enumerate(lines)
-            if any(raw.strip().startswith(prefix) for prefix in prefixes)
-        ),
-        -1,
-    )
-    if start < 0:
-        return 1, []
-    block: list[tuple[int, str]] = [(start + 1, lines[start])]
-    for idx in range(start + 1, len(lines)):
-        if lines[idx].lstrip().startswith("["):
-            break
-        block.append((idx + 1, lines[idx]))
-    return start + 1, block
-
-
-def _json_server_block(
-    lines: list[str], server: str
-) -> tuple[int, list[tuple[int, str]]]:
-    needle = f'"{server}"'
-    start = -1
-    for idx, raw in enumerate(lines):
-        if (at := raw.find(needle)) < 0:
-            continue
-        rest = raw[at + len(needle) :].lstrip()
-        if not rest.startswith(":"):
-            continue
-        after = rest[1:].lstrip()
-        if after.startswith("{") or (
-            not after
-            and idx + 1 < len(lines)
-            and lines[idx + 1].lstrip().startswith("{")
-        ):
-            start = idx
-            break
-    if start < 0:
-        return 1, []
-    block: list[tuple[int, str]] = []
-    depth, seen_open = 0, False
-    for idx in range(start, len(lines)):
-        raw = lines[idx]
-        block.append((idx + 1, raw))
-        depth += raw.count("{") - raw.count("}")
-        seen_open = seen_open or "{" in raw
-        if seen_open and depth <= 0:
-            break
-    return start + 1, block
-
-
-def _field_line(
-    block: list[tuple[int, str]], is_toml: bool, keys: tuple[str, ...]
-) -> int | None:
-    for key in keys:
-        for line_no, raw in block:
-            stripped = raw.lstrip()
-            if is_toml and stripped.startswith(key):
-                if stripped[len(key) :].lstrip().startswith("="):
-                    return line_no
-            elif not is_toml and f'"{key}"' in stripped:
-                at = stripped.find(f'"{key}"')
-                if stripped[at + len(key) + 2 :].lstrip().startswith(":"):
-                    return line_no
-    return None
-
-
-def _server_line(
-    name: str,
-    text: str,
-    server: str,
-    entry: JsonObject,
-    focus: str = "",
-) -> int:
-    lines = text.splitlines()
-    is_toml = name.endswith(".toml")
-    header, block = (
-        _toml_server_block(lines, server)
-        if is_toml
-        else _json_server_block(lines, server)
-    )
-    if focus == "command":
-        return _field_line(block, is_toml, ("command",)) or header
-    if focus == "cwd":
-        return _field_line(block, is_toml, ("cwd",)) or header
-    if focus == "url":
-        return _field_line(block, is_toml, ("url", "serverUrl")) or header
-    raw_args = entry.get("args")
-    args = (
-        [item for item in reversed(raw_args) if isinstance(item, str) and item]
-        if isinstance(raw_args, list)
-        else []
-    )
-    tokens = [
-        *filter(
-            None,
-            (
-                nonempty_str(entry.get("url") or entry.get("serverUrl")),
-                *args,
-                nonempty_str(entry.get("command")),
-            ),
-        )
-    ]
-    for token in tokens:
-        quoted = json.dumps(token, ensure_ascii=False)
-        for line_no, raw in block:
-            if quoted in raw or token in raw:
-                return line_no
-    return header
 
 
 def _normalized_cwd(raw_cwd: JsonValue) -> str:
@@ -645,17 +552,46 @@ def _is_secret_flag(arg: str) -> bool:
     return bool(set(key_words(cleaned)) & SECRET_FLAG_WORDS)
 
 
-def _scrub_arg(arg: str, prev_secret_flag: bool) -> str:
+def _scrub_header_value(arg: str) -> str | None:
+    from secret_text import is_secret_value
+
+    if ":" not in arg:
+        return None
+    hdr, _, val = arg.partition(":")
+    if val.startswith("//"):
+        return None
+    hdr_clean = hdr.strip().lower()
+    val_clean = val.strip()
+    if (
+        hdr_clean in SECRET_HEADER_NAMES
+        or val_clean.lower().startswith(SECRET_VALUE_PREFIXES)
+        or is_secret_value(val_clean, (hdr_clean,))
+    ):
+        return f"{hdr}: <redacted>"
+    return None
+
+
+def _scrub_arg(arg: str, prev_secret_flag: bool, prev_header_flag: bool) -> str:
     from secret_text import is_secret_value, key_words
 
     if prev_secret_flag:
         return "<redacted>"
+    if prev_header_flag:
+        if (scrubbed := _scrub_header_value(arg)) is not None:
+            return scrubbed
+        return "<redacted>" if is_secret_value(arg) else arg
     if "=" in arg:
         key, _, val = arg.partition("=")
+        if key.lower() in HEADER_FLAGS:
+            if (scrubbed := _scrub_header_value(val)) is not None:
+                return f"{key}={scrubbed}"
+            return f"{key}=<redacted>" if is_secret_value(val) else arg
         if (set(key_words(key.lstrip("-"))) & SECRET_FLAG_WORDS) or is_secret_value(
             val, (key,)
         ):
             return f"{key}=<redacted>"
+    if (scrubbed := _scrub_header_value(arg)) is not None:
+        return scrubbed
     if is_secret_value(arg):
         return "<redacted>"
     return arg
@@ -664,14 +600,17 @@ def _scrub_arg(arg: str, prev_secret_flag: bool) -> str:
 def _scrub_stdio_display(command: str, args: tuple[str, ...], cwd: str) -> str:
     shown: list[str] = [command]
     expect_secret = False
+    expect_header = False
     for arg in args:
-        shown.append(_scrub_arg(arg, expect_secret))
-        expect_secret = "=" not in arg and arg.startswith("-") and _is_secret_flag(arg)
+        shown.append(_scrub_arg(arg, expect_secret, expect_header))
+        is_flag = "=" not in arg and arg.startswith("-")
+        expect_secret = is_flag and _is_secret_flag(arg)
+        expect_header = is_flag and arg.lower() in HEADER_FLAGS
     text = " ".join(shown)
     return f"{text} [cwd={cwd}]" if cwd != "." else text
 
 
-def _canonical_target(entry: JsonObject) -> tuple[tuple[object, ...], str] | None:
+def canonical_target(entry: JsonObject) -> tuple[tuple[object, ...], str] | None:
     command = nonempty_str(entry.get("command"))
     url = nonempty_str(entry.get("url")) or nonempty_str(entry.get("serverUrl"))
     if bool(command) == bool(url):
@@ -704,191 +643,3 @@ def _canonical_target(entry: JsonObject) -> tuple[tuple[object, ...], str] | Non
     query = tuple(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
     key = (transport, scheme, netloc, path, query)
     return key, _scrub_url(url)
-
-
-def _resolve_alias_text(
-    root: Path, texts: dict[str, str], names: set[str], name: str
-) -> tuple[str, str] | None:
-    if name in texts:
-        return name, texts[name]
-    if name not in names:
-        return None
-    path = root / name
-    if not path.is_symlink():
-        return None
-    try:
-        target = path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
-    if target in texts:
-        return target, texts[target]
-    return None
-
-
-def _parsed_mcp_sources(
-    root: Path, texts: dict[str, str], names: list[str]
-) -> tuple[dict[str, tuple[str, str, JsonObject]], set[str]]:
-    name_set = set(names)
-    parsed_files: dict[str, tuple[str, str, JsonObject]] = {}
-    present_providers: set[str] = set()
-    candidates = [(file, provider) for provider, file in PROVIDER_FILES.items()] + [
-        (file, "agy") for file in sorted(name_set) if is_plugin_mcp_path(file)
-    ]
-    for logical, provider in candidates:
-        resolved = _resolve_alias_text(root, texts, name_set, logical)
-        if resolved is None:
-            continue
-        actual, content = resolved
-        is_toml = logical.endswith(".toml")
-        try:
-            loaded = tomllib.loads(content) if is_toml else json.loads(content)
-        except ValueError:
-            continue
-        servers = (
-            loaded.get("mcp_servers" if is_toml else "mcpServers")
-            if isinstance(loaded, dict)
-            else None
-        )
-        if not isinstance(servers, dict):
-            continue
-        parsed_files[actual] = (provider, content, servers)
-        present_providers.add(provider)
-    return parsed_files, present_providers
-
-
-def _compatible_for_provider(
-    src_provider: str, target_provider: str, entry: JsonObject
-) -> bool:
-    from agy_plugins import agy_server_from_claude, agy_server_from_codex
-
-    if is_disabled_entry(entry):
-        return False
-    if target_provider == "claude":
-        return claude_server_from_peer(entry) is not None
-    if target_provider == "codex":
-        return codex_server_from_peer(entry) is not None
-    if src_provider == "claude":
-        return agy_server_from_claude(entry) is not None
-    if src_provider == "codex":
-        return agy_server_from_codex(entry) is not None
-    return True
-
-
-McpOccurrence = tuple[str, str, str, JsonObject]
-
-
-def _collect_mcp_occurrences(
-    parsed_files: dict[str, tuple[str, str, JsonObject]],
-) -> dict[str, list[McpOccurrence]]:
-    from mcp_setup import retired_server
-
-    occurrences: dict[str, list[McpOccurrence]] = {}
-    for fname, (provider, content, servers) in parsed_files.items():
-        for server, entry in servers.items():
-            if not isinstance(entry, dict) or retired_server(server, entry):
-                continue
-            occurrences.setdefault(server, []).append((fname, provider, content, entry))
-    return occurrences
-
-
-def _mutually_comparable(p1: str, e1: JsonObject, p2: str, e2: JsonObject) -> bool:
-    if p1 == p2:
-        return True
-    return _compatible_for_provider(p1, p2, e1) and _compatible_for_provider(p2, p1, e2)
-
-
-def _mismatch_focus(keys: list[tuple[object, ...]]) -> str:
-    kinds = {key[0] for key in keys}
-    if len(kinds) > 1:
-        return ""
-    if "stdio" in kinds:
-        if len({key[1] for key in keys}) > 1:
-            return "command"
-        if len({key[3] for key in keys}) > 1:
-            return "cwd"
-        return "args"
-    return "url"
-
-
-def _target_mismatch_hits(occurrences: dict[str, list[McpOccurrence]]) -> list[str]:
-    hits: list[str] = []
-    for server in sorted(occurrences):
-        active = [
-            (fname, provider, content, entry, target[0], target[1])
-            for fname, provider, content, entry in occurrences[server]
-            if not is_disabled_entry(entry)
-            and (target := _canonical_target(entry)) is not None
-        ]
-        involved: list[tuple[str, str, JsonObject, tuple[object, ...], str]] = []
-        for idx, (f1, p1, c1, e1, k1, d1) in enumerate(active):
-            if any(
-                k1 != k2 and _mutually_comparable(p1, e1, p2, e2)
-                for j, (_, p2, _, e2, k2, _) in enumerate(active)
-                if j != idx
-            ):
-                involved.append((f1, c1, e1, k1, d1))
-        if len(involved) < 2:
-            continue
-        focus = _mismatch_focus([item[3] for item in involved])
-        members = ", ".join(
-            f"{fname}:{_server_line(fname, content, server, entry, focus)} "
-            f"`{disp.replace('(', '[').replace(')', ']')}`"
-            for fname, content, entry, _, disp in involved
-        )
-        hits.append(f"server `{server}` differs across providers ({members})")
-    return hits
-
-
-def _missing_provider_hits(
-    occurrences: dict[str, list[McpOccurrence]],
-    present_providers: set[str],
-) -> list[str]:
-    hits: list[str] = []
-    for server in sorted(occurrences):
-        items = occurrences[server]
-        providers_with = {provider for _, provider, _, _ in items}
-        for target_provider in ("claude", "codex", "agy"):
-            if (
-                target_provider not in present_providers
-                or target_provider in providers_with
-            ):
-                continue
-            eligible = [
-                (fname, content, entry)
-                for fname, provider, content, entry in items
-                if _compatible_for_provider(provider, target_provider, entry)
-            ]
-            if not eligible:
-                continue
-            target_file = PROVIDER_FILES[target_provider]
-            if len(eligible) == 1:
-                fname, content, entry = eligible[0]
-                lno = _server_line(fname, content, server, entry)
-                hits.append(
-                    f"{fname}:{lno} server `{server}` is missing from {target_file}"
-                )
-            else:
-                sources = ", ".join(
-                    f"{fname}:{_server_line(fname, content, server, entry)}"
-                    for fname, content, entry in eligible
-                )
-                hits.append(
-                    f"server `{server}` is missing from {target_file} ({sources})"
-                )
-    return hits
-
-
-def mcp_drift_hits(
-    root: Path, texts: dict[str, str], names: list[str] | None = None
-) -> list[str]:
-    """Detect target/version mismatches and missing compatible MCP entries across present providers."""
-    parsed_files, present_providers = _parsed_mcp_sources(
-        root, texts, list(texts) if names is None else names
-    )
-    if len(parsed_files) < 2:
-        return []
-    occurrences = _collect_mcp_occurrences(parsed_files)
-    hits = _target_mismatch_hits(occurrences)
-    if len(present_providers) >= 2:
-        hits.extend(_missing_provider_hits(occurrences, present_providers))
-    return hits

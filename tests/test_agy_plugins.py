@@ -25,6 +25,20 @@ def write_json(path: Path, data: object) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def write_plugin(
+    root: Path, name: str, servers: dict[str, object] | None = None
+) -> None:
+    write_json(
+        root / f".agents/plugins/{name}/plugin.json",
+        {"name": name, "version": "1.0.0"},
+    )
+    if servers is not None:
+        write_json(
+            root / f".agents/plugins/{name}/mcp_config.json",
+            {"mcpServers": servers},
+        )
+
+
 def test_agy_plugin_bundle_validation_and_sync_match_real_agy_contract(
     installer: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -33,10 +47,7 @@ def test_agy_plugin_bundle_validation_and_sync_match_real_agy_contract(
     init(root)
     (root / "appwrite.json").write_text('{"projectId": "demo"}\n', encoding="utf-8")
     executable_launcher(root, "scripts/appwrite-mcp")
-    write_json(
-        root / ".agents/plugins/appwrite/plugin.json",
-        {"name": "appwrite", "version": "1.0.0"},
-    )
+    write_plugin(root, "appwrite")
 
     changes: dict[str, str] = {}
     installer.configure_mcp(root, changes)
@@ -69,18 +80,18 @@ def test_agy_plugin_bundle_rejects_missing_manifest_type_plugin_root_secrets_and
     init(root)
     executable_launcher(root, "scripts/appwrite-mcp")
     executable_launcher(root, "scripts/other-mcp")
-    write_json(
-        root / ".mcp.json",
-        {"mcpServers": {"appwrite": {"command": "./scripts/appwrite-mcp"}}},
-    )
-    write_json(
-        root / ".agents/plugins/no-manifest/mcp_config.json",
-        {"mcpServers": {"demo": {"command": "./scripts/appwrite-mcp"}}},
-    )
-    write_json(
-        root / ".agents/plugins/bad-fields/plugin.json",
-        {"version": "1.0.0"},
-    )
+    for rel, body in (
+        (
+            ".mcp.json",
+            {"mcpServers": {"appwrite": {"command": "./scripts/appwrite-mcp"}}},
+        ),
+        (
+            ".agents/plugins/no-manifest/mcp_config.json",
+            {"mcpServers": {"demo": {"command": "./scripts/appwrite-mcp"}}},
+        ),
+        (".agents/plugins/bad-fields/plugin.json", {"version": "1.0.0"}),
+    ):
+        write_json(root / rel, body)
     write_json(
         root / ".agents/plugins/bad-fields/mcp_config.json",
         {
@@ -123,17 +134,10 @@ def test_agy_plugin_bundle_retires_old_servers_and_blocks_unsafe_supabase(
     monkeypatch.delenv("SUPABASE_MCP_URL", raising=False)
     root = tmp_path / "retire-plugin"
     init(root)
-    write_json(
-        root / ".agents/plugins/legacy/plugin.json",
-        {"name": "legacy", "version": "1.0.0"},
-    )
-    write_json(
-        root / ".agents/plugins/legacy/mcp_config.json",
-        {
-            "mcpServers": {
-                "context-mode": {"command": "npx", "args": ["-y", "context-mode"]}
-            }
-        },
+    write_plugin(
+        root,
+        "legacy",
+        {"context-mode": {"command": "npx", "args": ["-y", "context-mode"]}},
     )
     with pytest.raises(ValueError, match="retired"):
         validate_whole_project(root)
@@ -147,18 +151,13 @@ def test_agy_plugin_bundle_retires_old_servers_and_blocks_unsafe_supabase(
     (sb_root / "supabase/config.toml").write_text(
         'project_id = "demo"\n', encoding="utf-8"
     )
-    write_json(
-        sb_root / ".agents/plugins/supabase/plugin.json",
-        {"name": "supabase", "version": "1.0.0"},
-    )
-    write_json(
-        sb_root / ".agents/plugins/supabase/mcp_config.json",
+    write_plugin(
+        sb_root,
+        "supabase",
         {
-            "mcpServers": {
-                "supabase": {
-                    "command": "npx",
-                    "args": ["-y", "@supabase/mcp-server-supabase"],
-                }
+            "supabase": {
+                "command": "npx",
+                "args": ["-y", "@supabase/mcp-server-supabase"],
             }
         },
     )
@@ -232,23 +231,12 @@ def test_agy_plugin_bundle_rejects_invalid_auth_provider_and_syncs_custom_http(
 ) -> None:
     bad = tmp_path / "bad-auth-plugin"
     init(bad)
-    write_json(
-        bad / ".agents/plugins/bad-auth/plugin.json",
-        {"name": "bad-auth", "version": "1.0.0"},
-    )
-    write_json(
-        bad / ".agents/plugins/bad-auth/mcp_config.json",
+    write_plugin(
+        bad,
+        "bad-auth",
         {
-            "mcpServers": {
-                "one": {
-                    "url": "https://one.example.test/mcp",
-                    "authProviderType": "oauth",
-                },
-                "two": {
-                    "url": "https://two.example.test/mcp",
-                    "oauth": {"clientId": 42},
-                },
-            }
+            "one": {"url": "https://one.example.test/mcp", "authProviderType": "oauth"},
+            "two": {"url": "https://two.example.test/mcp", "oauth": {"clientId": 42}},
         },
     )
     with pytest.raises(ValueError) as error:
@@ -267,10 +255,7 @@ def test_agy_plugin_bundle_rejects_invalid_auth_provider_and_syncs_custom_http(
             }
         },
     )
-    write_json(
-        custom / ".agents/plugins/myapi/plugin.json",
-        {"name": "myapi", "version": "1.0.0"},
-    )
+    write_plugin(custom, "myapi")
     changes: dict[str, str] = {}
     installer.configure_mcp(custom, changes)
     assert json.loads(changes[".agents/plugins/myapi/mcp_config.json"]) == {
@@ -557,33 +542,35 @@ def test_mcp_drift_whole_project_skips_unchanged_local_and_runs_when_mcp_changes
     assert any("demo-cli" in hit for hit in local_mcp)
 
     old_debt = debt_rules.rule_lines(root, base)
-    assert any("demo-cli" in line for found in old_debt.values() for line in found)
-
-    (root / ".mcp.json").write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "other": {
-                        "command": "npx",
-                        "args": ["-y", "other@1.0.0"],
-                        "env": {"demo-cli": "ignored-env-key"},
-                    },
-                    "demo-cli": {
-                        "command": "npx",
-                        "args": ["-y", "demo_mcp@0.8.0"],
-                    },
-                }
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    old_count = sum(
+        count
+        for found in old_debt.values()
+        for line, count in found.items()
+        if "demo-cli" in line
+    )
+    assert old_count >= 2
+    write_json(
+        root / ".mcp.json",
+        {
+            "mcpServers": {
+                "other": {
+                    "command": "npx",
+                    "args": ["-y", "other@1.0.0"],
+                    "env": {"demo-cli": "ignored-env-key"},
+                },
+                "demo-cli": {"command": "npx", "args": ["-y", "demo_mcp@0.8.0"]},
+            }
+        },
     )
     new_debt = debt_rules.rule_lines(root, base)
-    assert not any(
-        "demo-cli" in line and count >= 2
-        for found in new_debt.values()
-        for line, count in found.items()
+    assert (
+        sum(
+            count
+            for found in new_debt.values()
+            for line, count in found.items()
+            if "demo-cli" in line
+        )
+        < old_count
     )
 
 
@@ -644,6 +631,20 @@ def test_review_fixes_plugin_validation_filtering_and_ignore_guards(
     write_json(
         secret_plugin / ".agents/plugins/myapi/plugin.json",
         {"name": "myapi", "version": "1.0.0"},
+    )
+    sec_changes: dict[str, str] = {}
+    installer.configure_mcp(secret_plugin, sec_changes)
+    assert ".agents/plugins/myapi/mcp_config.json" not in sec_changes
+    write_json(
+        secret_plugin / ".agents/plugins/myapi/mcp_config.json",
+        {
+            "mcpServers": {
+                "myapi": {
+                    "url": "https://myapi.example.test/mcp",
+                    "headers": {"Authorization": "Bearer secret-token"},
+                }
+            }
+        },
     )
     with pytest.raises(ValueError, match="Authorization"):
         installer.configure_mcp(secret_plugin, {})
@@ -719,26 +720,23 @@ def test_review_fixes_plugin_validation_filtering_and_ignore_guards(
         ".codex/config.toml\n.agents/mcp_config.json\n.agents/plugins/secret/\n",
         encoding="utf-8",
     )
-    write_json(
-        ignored / ".mcp.json",
-        {
-            "mcpServers": {
-                "api": {"type": "http", "url": "https://api.example.test/mcp"}
-            }
-        },
-    )
-    write_json(
-        ignored / ".agents/mcp_config.json",
-        {"mcpServers": {"local": {"command": "node"}}},
-    )
-    write_json(
-        ignored / ".agents/plugins/secret/plugin.json",
-        {"name": "secret", "version": "1.0.0"},
-    )
-    write_json(
-        ignored / ".agents/plugins/secret/mcp_config.json",
-        {"mcpServers": {"api": {"url": "https://api.example.test/mcp"}}},
-    )
+    for rel, body in (
+        (
+            ".mcp.json",
+            {
+                "mcpServers": {
+                    "api": {"type": "http", "url": "https://api.example.test/mcp"}
+                }
+            },
+        ),
+        (".agents/mcp_config.json", {"mcpServers": {"local": {"command": "node"}}}),
+        (".agents/plugins/secret/plugin.json", {"name": "secret", "version": "1.0.0"}),
+        (
+            ".agents/plugins/secret/mcp_config.json",
+            {"mcpServers": {"api": {"url": "https://api.example.test/mcp"}}},
+        ),
+    ):
+        write_json(ignored / rel, body)
     ign_changes: dict[str, str] = {}
     installer.configure_mcp(ignored, ign_changes)
     assert ".codex/config.toml" not in ign_changes
@@ -956,27 +954,29 @@ def test_review_fixes_drift_rules_normalization_debt_and_redaction(
     assert "user:pass" not in msg
     assert "cmd-debt" in msg and ".agents/mcp_config.json" in msg
 
-    (drift / ".mcp.json").write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "cmd-debt": {"command": "pnpx", "args": ["-y", "pkg@1.0"]},
-                }
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    old_cmd_count = sum(
+        count
+        for found in debt_rules.rule_lines(drift, base).values()
+        for line, count in found.items()
+        if "cmd-debt" in line and "differs" in line
+    )
+    assert old_cmd_count >= 2
+    write_json(
+        drift / ".mcp.json",
+        {"mcpServers": {"cmd-debt": {"command": "pnpx", "args": ["-y", "pkg@1.0"]}}},
     )
     (drift / ".codex/config.toml").write_text(
         '[mcp_servers.cmd-debt]\ncommand = "npx"\nargs = ["-y", "pkg@2.0"]\n',
         encoding="utf-8",
     )
-    new_debt = debt_rules.rule_lines(drift, base)
-    assert not any(
-        "cmd-debt" in line and "differs" in line and count >= 2
-        for found in new_debt.values()
-        for line, count in found.items()
+    assert (
+        sum(
+            count
+            for found in debt_rules.rule_lines(drift, base).values()
+            for line, count in found.items()
+            if "cmd-debt" in line and "differs" in line
+        )
+        < old_cmd_count
     )
 
     empty_codex = tmp_path / "empty-codex"
