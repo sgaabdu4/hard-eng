@@ -272,16 +272,38 @@ def _judge_join_or_merged(
 ) -> int | None:
     """Judge a merged sync or pure default-branch join without re-demanding `adopt --update`; None for an ordinary update PR."""
     from debt import derived, require_shrink
-    from debt_change import direct_join, foreign, join_source, merged_change
+    from debt_change import (
+        direct_join,
+        foreign,
+        join_base,
+        join_target,
+        merged_change,
+        missing_foreign_mark,
+        own_record,
+    )
 
-    if not foreign(root, base, current) and join_source(root, base) is not None:
+    if (
+        not current.lines()
+        and not current.pending
+        and (missing_mark := missing_foreign_mark(root, base, True))
+    ):
+        raise ValueError("\n".join(missing_mark))
+    target = join_target(root, base) or base
+    if (
+        not foreign(root, target, current)
+        and join_base(root, target, own_record(root, target)) is not None
+    ):
         require_shrink(root, base)
-        if current.pending:
-            return 0
-        fresh, refused, _ = derived(root, base, run, found, None, None, not only)
+        fresh, refused, left_out = derived(
+            root, target, run, found, None, None, not only
+        )
         problems = [
             f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
             for key in refused
+        ] + [
+            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix them on this branch"
+            for key, count in sorted(left_out.items())
+            if count
         ]
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
@@ -295,7 +317,7 @@ def _judge_join_or_merged(
         if problems:
             raise ValueError("\n".join(problems))
         return 0
-    if merged_change(root, base, current):
+    if merged_change(root, target, current):
         require_shrink(root, base)
         return 0
     return None

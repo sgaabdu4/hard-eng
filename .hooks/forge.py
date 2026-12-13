@@ -532,5 +532,5 @@ def release_branch(root: Path) -> str:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         name = event["repository"]["default_branch"]
     except (KeyError, OSError, TypeError, ValueError):
-        return os.environ.get("CI_DEFAULT_BRANCH", "")
+        return os.environ.get("CI_DEFAULT_BRANCH", "") if is_gitlab_ci() else ""
     return name if isinstance(name, str) else ""

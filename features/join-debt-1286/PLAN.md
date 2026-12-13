@@ -23,7 +23,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/ship_record.py` (`is_join`, `joins_cleanly`, `_unedited`, `join_tip`), `.hooks/forge.py` (`release_branch`), `.hooks/debt_change.py` (`pr_head`, `received_record`, `received_base`, `recording_base`, `kept_mark`, `refuse_new_debt`, join helpers), `.hooks/debt.py` (`judge`, `recorded_schedules`, `shrink_problems`), `.hooks/debt_update.py` (`judge_update`), `.hooks/debt_rules.py` (`counts`, `recorded_rules`).
-Same cause: Earlier fixes (`ada9f613a`, `01c896f40`, `a164ee343`) handled non-join branch syncs (counting `sync` as an ordinary PR) and added join route detection in `ship_record.py`, but debt checks (`debt.py`, `debt_change.py`, `debt_update.py`, `debt_rules.py`) never consulted the join definition, and `joins_cleanly` treated a `hard-eng.debt.json`-only `adopt` edit or conflict resolution as a hand-edited merge; all six hook owners are fixed together here.
+Same cause: Earlier fixes (`ada9f613a`, `01c896f40`, `a164ee343`) handled non-join branch syncs (counting `sync` as an ordinary PR) and added join route detection in `ship_record.py`, but debt checks (`debt.py`, `debt_change.py`, `debt_update.py`, `debt_rules.py`) never consulted the join definition; `joins_cleanly` stays strict so edited merges still require independent review while `is_join` stays valid. All six hook owners are fixed together here.
 Single source: `ship_record.join_tip` is the single join-graph detector shared by `ship_record.joins_cleanly` and `debt_change.join_source`; `forge.release_branch` is the single default-branch name reader (with GitHub and GitLab CI fallbacks); searched `.hooks/` for `received_record`, `is_join`, `joins_cleanly`, `release_branch`, and `pr_head` with no second copy left unmerged.
 
 ## Decisions + authorization
@@ -51,7 +51,7 @@ Execution: Single builder; commit order is (1) this Ready plan, (2) red regressi
 
 ## Risks + recovery
 
-- A loose join detector could waive `HE-DEBT-SHRINK-ONLY` on feature PRs. Recovery: `join_tip` requires zero non-merge commits outside `origin/<default>`, `join_problems` enforces zero debt growth and exact joined schedules, and `joins_cleanly` still requires independent review whenever any non-debt file conflicts or differs from `git merge-tree`; revert the fix commit if needed.
+- A loose join detector could waive `HE-DEBT-SHRINK-ONLY` on feature PRs. Recovery: `join_tip` requires zero non-merge commits outside `origin/<default>`, `join_problems` enforces zero debt growth, exact joined schedules, and no fabricated waiting mark before the ordinary PR fast path, `direct_join` applies only to verified CI direct-PR or landed push merges, and `joins_cleanly` still requires independent review for any edited merge; revert the fix commit if needed.
 - Adding hook work on non-join paths would regress Stop or pre-push speed. Recovery: join checks run only on the non-fast-path failure or fixed-line branches; verify with `hook_work.py` (`counts head <= base: yes`).
 
 ## ux_reference
