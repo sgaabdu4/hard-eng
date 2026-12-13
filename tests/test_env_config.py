@@ -139,7 +139,7 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     )
     _write(tmp_path, "tests/fixtures/vercel.json", '{"cleanUrls": true}\n')
     _write(tmp_path, ".agents/templates/wrangler.toml", 'name = "tpl"\n')
-    block = "on: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Test notarytool wrapper\n        run: |\n          # xcrun notarytool submit app.zip\n          command -v notarytool\n          wrangler deploy\n      - run: |\n          echo ok\n        name: Test notarytool wrapper\n      - run: command -v notarytool\n    environment:\n      name: release\nenv:\n  C: |\n    environment: staging\n      name: staging\n"
+    block = "on: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Test notarytool wrapper\n        run: |\n          # xcrun notarytool submit app.zip\n          command -v notarytool\n          xcrun --find notarytool\n          wrangler deploy\n      - run: |\n          echo ok\n        name: Test notarytool wrapper\n      - run: command -v notarytool\n      - run: xcrun -f notarytool\n    environment:\n      name: release\nenv:\n  C: |\n    environment: staging\n      name: staging\n"
     _write(tmp_path, ".github/workflows/deploy.yml", block)
     _deploy_workflow(tmp_path, "production", ".github/workflows/old.yml.off")
     _deploy_workflow(tmp_path, "production", "web/.github/workflows/deploy.yml")
