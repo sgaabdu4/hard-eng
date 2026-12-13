@@ -723,22 +723,27 @@ def migrate_project_workflows(
     root: Path, workflows: list[Path], changes: dict[str, str]
 ) -> None:
     """Project-owned workflows carry copies of the generated tool-directory lines and call hard-eng.yml."""
-    from ci_mise_cache import migrate_caller_permissions, required_caller_permissions
+    from ci_mise_cache import (
+        CALLER_WORKFLOW,
+        migrate_caller_permissions,
+        required_caller_permissions,
+    )
 
     hard_eng = ".github/workflows/hard-eng.yml"
-    called = changes.get(hard_eng) or (
-        (root / hard_eng).read_text() if (root / hard_eng).is_file() else ""
-    )
-    required = required_caller_permissions(called) if called else ()
+    required: tuple[tuple[str, str], ...] | None = None
     for path in workflows:
-        relative = path.relative_to(root).as_posix()
-        if relative != hard_eng:
-            original = path.read_text()
-            moved = migrate_tool_environment(original)
-            if required:
-                moved = migrate_caller_permissions(moved, required)
-            if moved != original:
-                changes[relative] = moved
+        if (relative := path.relative_to(root).as_posix()) == hard_eng:
+            continue
+        moved = migrate_tool_environment(original := path.read_text())
+        if CALLER_WORKFLOW in moved:
+            if required is None:
+                called = changes.get(hard_eng) or (
+                    (root / hard_eng).read_text() if (root / hard_eng).is_file() else ""
+                )
+                required = required_caller_permissions(called) if called else ()
+            moved = migrate_caller_permissions(moved, required)
+        if moved != original:
+            changes[relative] = moved
 
 
 def configure_ci(

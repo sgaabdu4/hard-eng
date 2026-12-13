@@ -622,7 +622,11 @@ def repair_checkout(root: Path, previous: str) -> str:
         for name, content in sorted(changes.items())
         if content is not None
         and not update.maybe_installed(name)
-        and (name == GATES_FILE or not (root / name).exists())
+        and (
+            name == GATES_FILE
+            or update.is_sibling_workflow(name)
+            or not (root / name).exists()
+        )
     }
     for name, content in written.items():
         update.replace_file(root / name, content.encode())

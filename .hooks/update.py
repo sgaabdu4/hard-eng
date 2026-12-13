@@ -636,6 +636,7 @@ def repair_installation(root: Path, previous: str) -> str:
             not (root / name).exists()
             or retired_parent(root, name)
             or name in REPAIR_FILES
+            or is_sibling_workflow(name)
             or name == SOURCE_FILE
             and '"skills"' in (root / name).read_text(errors="replace")
             or any(old in (root / name).read_text(errors="replace") for old in retired)
@@ -939,12 +940,21 @@ def installed_update_paths(root: Path, base: str) -> set[str]:
     return proven_installed(root, base, found[2], *found[:2])
 
 
+def is_sibling_workflow(name: str) -> bool:
+    """A project-owned GitHub workflow file that setup may migrate alongside hard-eng.yml."""
+    return (
+        name.startswith(".github/workflows/")
+        and name.endswith((".yml", ".yaml"))
+        and not maybe_installed(name)
+    )
+
+
 def proven_installed(
     root: Path, base: str, names: set[str], revision: str, previous: str
 ) -> set[str]:
-    """The installed paths among these names, when the verified release installs them exactly."""
-    installed = {name for name in names if maybe_installed(name)}
-    return update_wrote(root, base, installed, (revision, previous))
+    """The installed paths and exact migrated sibling workflows among these names."""
+    chosen = {n for n in names if maybe_installed(n) or is_sibling_workflow(n)}
+    return update_wrote(root, base, chosen, (revision, previous))
 
 
 def update_wrote(
@@ -962,7 +972,10 @@ def update_wrote(
 
     installed = {name for name in names if maybe_installed(name)}
     rest = names - installed
-    if not installed or (whole and not all(map(setup_may_write, rest))):
+    repair_only = bool(rest) and found[0] == found[1]
+    if (not installed and not repair_only) or (
+        whole and not all(map(setup_may_write, rest))
+    ):
         return set()
 
     def setup_wrote() -> set[str]:
