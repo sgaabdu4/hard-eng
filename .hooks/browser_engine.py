@@ -192,9 +192,11 @@ def resolve_native_browser(tool: str) -> str:
 
 
 def native_browser_within(tool: str, store: Path) -> str:
-    """Resolve tool to its native binary only when the resolved binary stays inside store."""
+    """Resolve tool to its native binary inside store; fail when lookup escapes store."""
     candidate = resolve_native_browser(tool)
-    return candidate if Path(candidate).resolve().is_relative_to(store) else tool
+    if not Path(candidate).resolve().is_relative_to(store):
+        raise FileNotFoundError(f"native binary outside tool store: {candidate}")
+    return candidate
 
 
 def agent_browser() -> str | None:
@@ -400,7 +402,7 @@ def _tool_version_folder(tool: str, markers: Path) -> Path | None:
     from tool_setup import TOOL_VERSIONS
 
     expected = TOOL_VERSIONS["agent-browser"]
-    path = Path(tool)
+    path = Path(tool).resolve()
     stores = _managed_tool_stores(markers)
     for parent in path.parents:
         if (
@@ -408,7 +410,7 @@ def _tool_version_folder(tool: str, markers: Path) -> Path | None:
             and parent.parent.name == "npm-agent-browser"
             and parent.parent.parent.name == "installs"
             and path.relative_to(parent).parts[0] in {"bin", "node_modules"}
-            and any(parent.resolve().is_relative_to(store) for store in stores)
+            and any(parent.is_relative_to(store) for store in stores)
         ):
             return parent
     return None

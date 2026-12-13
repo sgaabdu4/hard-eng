@@ -722,11 +722,11 @@ def broken_tools(
         if executable and Path(executable).resolve().is_relative_to(resolved_data):
             # The executable sits in <installs>/<tool>/<version link>/bin.
             version = Path(executable).parents[1].resolve().name
-            if name == "agent-browser":
-                from browser_engine import native_browser_within
-
-                executable = native_browser_within(executable, resolved_data)
             try:
+                if name == "agent-browser":
+                    from browser_engine import native_browser_within
+
+                    executable = native_browser_within(executable, resolved_data)
                 probes[tool] = (
                     name,
                     version,
