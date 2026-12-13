@@ -1,6 +1,7 @@
 """HE-UI-SOURCE early shell: the HTML entry of a client-rendered web app shows its frame before the code runs (#1201 Rule 3)."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -224,6 +225,22 @@ def react_project(tmp_path: Path) -> Path:
     }
     (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
     return root
+
+
+def test_a_project_with_no_html_file_loads_no_shell_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ui_whole import ui_findings_whole
+
+    root = tmp_path / "app"
+    init(root)
+    texts = {"lib/main.dart": "void main() {}\n"}
+    (root / "lib").mkdir()
+    (root / "lib/main.dart").write_text(texts["lib/main.dart"])
+    monkeypatch.setitem(sys.modules, "ui_shell", None)
+    assert not any(
+        BLANK_ENTRY in item for item in ui_findings_whole(root, texts, ["lib/**"], [])
+    )
 
 
 def test_old_shell_findings_are_recorded_and_an_added_one_still_fails(
