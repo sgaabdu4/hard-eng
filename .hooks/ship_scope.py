@@ -12,7 +12,7 @@ from typing import cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
-from ship_record import SETTING_NAMES, Pull
+from ship_record import SETTING_NAMES
 from shipping import (
     _THREADS_QUERY,
     Delivery,
@@ -204,8 +204,8 @@ def plan_target_problem(root: Path, verification: str) -> str | None:
     return None if policy is None else target_problem(targets[0], policy["delivery"])
 
 
-def ship_size(root: Path, target: str | None = None) -> tuple[bool, str]:
-    """The size verdict `ship` reads: a big change that only moves dependency versions or pins is small, by the rule `check` applies, so it ships with no plan and no review. A hotfix's waiver compares with its target branch."""
+def ship_size(root: Path, hotfix: str | None = None) -> tuple[bool, str]:
+    """The size verdict `ship` reads: a big change that only moves dependency versions or pins is small, by the rule `check` applies, so it ships with no plan and no review. A hotfix's waiver compares with the commit of its target that `hotfix_point` names."""
     from change_size import merge_point, size_verdict
 
     verdict = size_verdict(root)
@@ -215,8 +215,8 @@ def ship_size(root: Path, target: str | None = None) -> tuple[bool, str]:
     from plans import default_branch_point
 
     point = (
-        _target_point(root, target)
-        if target
+        _merge_base(root, hotfix)
+        if hotfix
         else merge_point(root) or default_branch_point(root)
     )
     if point is not None and dependency_bump(root, point):
@@ -224,21 +224,36 @@ def ship_size(root: Path, target: str | None = None) -> tuple[bool, str]:
     return verdict
 
 
-def _target_point(root: Path, target: str) -> str | None:
-    from shipping import git, remote_ref
+def _merge_base(root: Path, commit: str) -> str | None:
+    from shipping import git
 
     try:
-        return git(root, "merge-base", "HEAD", remote_ref(target)).strip()
+        return git(root, "merge-base", "HEAD", commit).strip()
     except ShippingError:
         return None
 
 
+def hotfix_point(root: Path, pull: _PullRequest, base: str) -> str | None:
+    """For a hotfix, the target commit its waiver compares with: the target's tip before the merge once merged, else its tracking ref."""
+    from ship_record import base_before_merge, route
+    from shipping import remote_ref
+
+    if not pull.head_ref.startswith("hotfix/") or route(root, pull, base) != "hotfix":
+        return None
+    before = base_before_merge(root, pull.head_sha, pull.merge_commit_sha)
+    return before or remote_ref(pull.base_ref)
+
+
 def delivery_scope(
-    root: Path, plan: Path | None, delivery: list[Delivery], infer: bool
+    root: Path,
+    plan: Path | None,
+    delivery: list[Delivery],
+    infer: bool,
+    hotfix: str | None = None,
 ) -> tuple[Path | None, str]:
     if plan is not None:
         return plan_target(root, plan)
-    small, reason = ship_size(root)
+    small, reason = ship_size(root, hotfix)
     if not small:
         found = branch_plans(root) if infer else []
         if len(found) == 1:
@@ -267,30 +282,22 @@ def plan_scope(
     root: Path,
     plan: Path | None,
     policy: ShippingPolicy,
-    pull: Callable[[], Pull],
+    pull: _PullRequest,
+    hotfix: str | None,
     infer: bool,
 ) -> tuple[Path | None, str]:
-    """The plan and delivery target; with infer, the branch's one plan when none is passed; a release or join needs no plan even when the branch is big, nor a hotfix that only moves dependency versions against its target. The pull request is fetched only for a big change."""
+    """The plan and delivery target; with infer, the branch's one plan when none is passed; a release or join needs no plan even when the branch is big. A hotfix's waiver compares with `hotfix`, from `hotfix_point`, before any judgment."""
     from ship_record import route
 
     try:
-        return delivery_scope(root, plan, policy["delivery"], infer)
+        return delivery_scope(root, plan, policy["delivery"], infer, hotfix)
     except ShippingError:
-        found = pull()
-        kind = route(root, found, policy["base"])
-        bump = kind == "hotfix" and ship_size(root, found.base_ref)[0]
-        if plan is not None or not (bump or kind in ("release", "join")):
+        if plan is not None or route(root, pull, policy["base"]) not in (
+            "release",
+            "join",
+        ):
             raise
         return None, "Deploy" if policy["delivery"] else "Merge"
-
-
-def hotfix_target(root: Path, pull: Pull, base: str, method: str) -> str | None:
-    """The branch a hotfix merges into, which its waiver compares with; a hotfix merges with a merge commit."""
-    from ship_record import route
-
-    if method != "merge" or route(root, pull, base) != "hotfix":
-        return None
-    return pull.base_ref
 
 
 def plan_in(
