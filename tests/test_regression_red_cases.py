@@ -12,7 +12,7 @@ import regression_red
 from conftest import commit, git
 from gate_config import Gate, Group
 from test_plan_order import PLAN, write
-from test_regression_red import RAN_ROOT, _fix_plan, _python_group
+from test_regression_red import RAN_ROOT, _fix_plan, _python_group, _stub_finish_check
 
 
 def test_inline_module_splice_and_worktree_remove_error(
@@ -60,20 +60,7 @@ def test_inline_module_splice_and_worktree_remove_error(
 def test_narrowed_scope_and_pre_push_skip_before_import(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import change_size
-    import plans
-
-    def noop(*_args: object, **_kwargs: object) -> None:
-        return None
-
-    def nope(*_args: object, **_kwargs: object) -> bool:
-        return False
-
-    monkeypatch.setattr(process_group, "save_installed", noop)
-    monkeypatch.setattr(process_group, "ci_duties", nope)
-    monkeypatch.setattr(process_group, "record_pass", noop)
-    monkeypatch.setattr(change_size, "plan_skips", nope)
-    monkeypatch.setattr(plans, "report_stage", noop)
+    _stub_finish_check(monkeypatch)
 
     lock_file = (repository / ".git/hard-eng-scope-lock").open("w+")
     groups = [_python_group()]
@@ -117,7 +104,7 @@ def test_narrowed_scope_and_pre_push_skip_before_import(
 
 
 def test_ci_rest_resolves_ownership_from_full_gates_config(repository: Path) -> None:
-    gates_cfg = {
+    gates_cfg: dict[str, object] = {
         "packages": [
             {
                 "name": "root",
@@ -158,7 +145,7 @@ def test_ci_rest_resolves_ownership_from_full_gates_config(repository: Path) -> 
     write(
         repository,
         "sub/tests/test_m.py",
-        "from sub.src.m import V\ndef test_v() -> None:\n    assert V == 0\n",
+        "from src.m import V\ndef test_v() -> None:\n    assert V == 0\n",
     )
     sub_pre = commit(repository, "child weak test")
     write(repository, "sub/src/m.py", "V = 1\n")

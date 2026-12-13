@@ -1,6 +1,7 @@
 """A passing run of the branch history checks, kept per state, so a repeat full check at the same state reads no history."""
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 
@@ -41,7 +42,8 @@ def state_key(root: Path, point: str, plans: list[Path]) -> tuple[Path, str] | N
     for path in plans:
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
-    name = f"{lines[0]}-{lines[1]}-{digest.hexdigest()[:32]}"
+    suffix = "-snapshot" if "HARD_ENG_ONE_COMMIT" in os.environ else ""
+    name = f"{lines[0]}-{lines[1]}-{digest.hexdigest()[:32]}{suffix}"
     return Path(lines[2]) / "hard-eng" / "branch-checks" / name, name
 
 

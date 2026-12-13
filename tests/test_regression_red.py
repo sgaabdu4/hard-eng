@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 from typing import IO, cast
 
-import gate_times
 import plan_order
 import process_group
 import project_files
@@ -424,9 +423,10 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
         "adds tax",
     )
     assert vm_built is not None
-    assert vm_built[0][-5:] == [
+    assert vm_built[0][-6:] == [
         "test",
         "--no-pub",
+        "--reporter=json",
         "test/cart_test.dart",
         "--name",
         r"^cart\ adds\ tax$",
@@ -441,9 +441,10 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
         "web tax",
     )
     assert browser_built is not None
-    assert browser_built[0][-5:] == [
+    assert browser_built[0][-6:] == [
         "test",
         "--platform=chrome",
+        "--reporter=json",
         "test/web_test.dart",
         "--name",
         r"^web\ tax$",
@@ -639,12 +640,34 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
     assert len(_worktrees(repository)) == 1
 
 
-def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
-    repository: Path, monkeypatch: pytest.MonkeyPatch
+def _stub_finish_check(
+    monkeypatch: pytest.MonkeyPatch, repro_refused: list[object] | None = None
 ) -> None:
     import change_size
     import plans
 
+    def noop(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    def nope(*_args: object, **_kwargs: object) -> bool:
+        return False
+
+    monkeypatch.setattr(process_group, "save_installed", noop)
+    monkeypatch.setattr(process_group, "ci_duties", nope)
+    monkeypatch.setattr(process_group, "record_pass", noop)
+    monkeypatch.setattr(change_size, "plan_skips", nope)
+    monkeypatch.setattr(plans, "report_stage", noop)
+    if repro_refused is not None:
+
+        def spy_repro(*args: object) -> None:
+            repro_refused.append(args[-1])
+
+        monkeypatch.setattr(process_group, "ci_repro_note", spy_repro)
+
+
+def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     calls: list[tuple[Path, str | None, str | None]] = []
 
     def fake_red(
@@ -662,24 +685,9 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             "`tests/test_a.py::test_x` passes on the code before the fix at `abc123456789`; it does not reproduce the bug."
         ]
 
-    def noop(*_args: object, **_kwargs: object) -> None:
-        return None
-
-    def nope(*_args: object, **_kwargs: object) -> bool:
-        return False
-
     repro_refused: list[object] = []
-
-    def spy_repro(*args: object) -> None:
-        repro_refused.append(args[-1])
-
     monkeypatch.setattr(regression_red, "regression_red_problems", fake_red)
-    monkeypatch.setattr(process_group, "save_installed", noop)
-    monkeypatch.setattr(process_group, "ci_duties", nope)
-    monkeypatch.setattr(process_group, "ci_repro_note", spy_repro)
-    monkeypatch.setattr(process_group, "record_pass", noop)
-    monkeypatch.setattr(change_size, "plan_skips", nope)
-    monkeypatch.setattr(plans, "report_stage", noop)
+    _stub_finish_check(monkeypatch, repro_refused)
 
     lock_file = (repository / ".git/hard-eng-test-lock").open("w+")
     groups = [_python_group()]
@@ -688,14 +696,64 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
     empty_settled: dict[str, bool] = {}
 
     try:
-        for quick, static, shard, gate, verify_plan, late, env_val, settled in (
-            (True, False, None, None, True, none_late, None, {"./tests": False}),
-            (False, True, None, None, True, none_late, None, {"./tests": False}),
-            (False, False, "2", None, True, none_late, None, {"./tests@shard": False}),
-            (False, False, "merge", None, True, none_late, None, empty_settled),
-            (False, False, None, "tests", True, none_late, None, {"./tests": False}),
-            (False, False, None, None, False, none_late, None, {"./tests": False}),
-            (False, False, None, None, True, ["late err"], None, {"./tests": False}),
+        for (
+            quick,
+            static,
+            shard,
+            gate,
+            verify_plan,
+            late,
+            env_val,
+            partial,
+            settled,
+        ) in (
+            (True, False, None, None, True, none_late, None, False, {"./tests": False}),
+            (False, True, None, None, True, none_late, None, False, {"./tests": False}),
+            (
+                False,
+                False,
+                "2",
+                None,
+                True,
+                none_late,
+                None,
+                True,
+                {"./tests@shard": False},
+            ),
+            (False, False, "merge", None, True, none_late, None, True, empty_settled),
+            (
+                False,
+                False,
+                None,
+                "tests",
+                True,
+                none_late,
+                None,
+                True,
+                {"./tests": False},
+            ),
+            (
+                False,
+                False,
+                None,
+                None,
+                False,
+                none_late,
+                None,
+                False,
+                {"./tests": False},
+            ),
+            (
+                False,
+                False,
+                None,
+                None,
+                True,
+                ["late err"],
+                None,
+                False,
+                {"./tests": False},
+            ),
             (
                 False,
                 False,
@@ -704,6 +762,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 True,
                 none_late,
                 str(repository),
+                False,
                 {"./tests": False},
             ),
             (
@@ -714,6 +773,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 True,
                 none_late,
                 None,
+                True,
                 {"./tests@related": False},
             ),
         ):
@@ -721,8 +781,10 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 monkeypatch.delenv("HARD_ENG_ONE_COMMIT", raising=False)
             else:
                 monkeypatch.setenv("HARD_ENG_ONE_COMMIT", env_val)
-            gate_times.SETTLED.clear()
-            gate_times.SETTLED.update(settled)
+            monkeypatch.delenv("CI", raising=False)
+            process_group.clean_start(lock_file, repository, base, "Complete", partial)
+            process_group.SETTLED.clear()
+            process_group.SETTLED.update(settled)
             calls.clear()
             failed = process_group.finish_check(
                 lock_file,
@@ -737,8 +799,14 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
 
         monkeypatch.delenv("HARD_ENG_ONE_COMMIT", raising=False)
         for shard in (None, "rest", "1"):
-            gate_times.SETTLED.clear()
-            gate_times.SETTLED["./tests"] = False
+            if shard is None:
+                monkeypatch.delenv("CI", raising=False)
+            else:
+                monkeypatch.setenv("CI", "true")
+            process_group.clean_start(
+                lock_file, repository, base, "Complete", shard is not None
+            )
+            process_group.SETTLED["./tests"] = False
             calls.clear()
             repro_refused.clear()
             failed = process_group.finish_check(
@@ -753,7 +821,8 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             assert failed
             assert repro_refused == [[]]
     finally:
-        gate_times.SETTLED.clear()
+        process_group.SETTLED.clear()
+        process_group.RED[0] = False
         lock_file.close()
 
 
