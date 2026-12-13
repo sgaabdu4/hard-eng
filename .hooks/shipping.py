@@ -667,6 +667,7 @@ def _checks(
     }
     waiting: PendingCheck | None = None
     failed: FailedCheck | None = None
+    running: PendingCheck | None = None
     for name, candidates in by_name.items():
         run: dict[str, JsonValue] = (
             newest_run(_from_push(candidates, suites)) if candidates else {}
@@ -685,21 +686,26 @@ def _checks(
             raise ShippingError(f"required check truncated: {name}")
         _check_revision(run, revision)
         if run.get("status") != "completed":
-            waiting = waiting or _pending(
+            running = running or _pending(
                 root, repository, run, policy["ci_seconds"], explain
             )
+            waiting = waiting or running
             continue
         try:
             _finished_check(run, name, policy["ci_seconds"])
         except FailedCheck as error:
             failed = failed or error
-    raise_first(failed, waiting)
+    raise_first(failed, waiting, running)
 
 
-def raise_first(failed: FailedCheck | None, waiting: PendingCheck | None) -> None:
+def raise_first(
+    failed: FailedCheck | None,
+    waiting: PendingCheck | None,
+    running: PendingCheck | None,
+) -> None:
     """A failure comes first and carries a check still running beside it, which can still end skipped; then a missing, cancelled or running check."""
     if failed is not None:
-        failed.running = waiting if type(waiting) is PendingCheck else None
+        failed.running = running
         raise failed
     if waiting is not None:
         raise waiting
