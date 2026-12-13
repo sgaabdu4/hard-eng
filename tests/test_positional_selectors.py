@@ -32,20 +32,26 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  await page.click("li:nth-child(2)");\n'
         '  await page.hover("li:nth-child(2)");\n'
         '  cy.contains("li:nth-child(2)", "Paid");\n'
+        '  cy.contains("td:nth-child(2)", 42);\n'
+        '  cy.contains("td:nth-child(2)", label, options);\n'
         '  cy.get("table").contains("tr:nth-child(2)", "Paid");\n'
         '  cy.contains("li:nth-child(2)");\n'
         '  cy.contains("li:nth-child(2)", options);\n'
         '  cy.contains("li:nth-child(2)", /* opt */ { matchCase: false });\n'
         '  driver.findElement(By.css("li:nth-child(2)"));\n'
+        '  driver.findElement(By.className("Button_root__a1b2c"));\n'
         "  await page.locator('[data-selector=\"li:nth-child(2)\"]').click();\n"
         "  await page.locator('[data-selector=\"table >> tr:nth-child(2)\"]').click();\n"
         "  await page.locator('[data-selector=\\'Bob\\\\\\'s li:nth-child(2)\\']').click();\n"
+        "  await page.locator(String.raw`[data-selector='Bob\\'s li:nth-child(2)']`).click();\n"
         '  await page.locator("text=shop.price.x_discount__mutmut_1").click();\n'
         '  await page.locator("text=//cdn.example.test/reports/Q4[1].pdf").click();\n'
         '  await page.locator("text=Orders >> tr:nth-child(2)").click();\n'
         "  await page.click(\n"
         "    `li:nth-child(\n"
-        "      2\n"
+        "      ${\n"
+        "        rowIndex + 1\n"
+        "      }\n"
         "    )`\n"
         "  );\n"
         '  await page.locator("tr", { hasText: "li:nth-child(2)" }).click();\n'
@@ -68,11 +74,16 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "tests/e2e/orders.spec.ts:9",
         "tests/e2e/orders.spec.ts:10",
         "tests/e2e/orders.spec.ts:11",
-        "tests/e2e/orders.spec.ts:15",
-        "tests/e2e/orders.spec.ts:21",
-        "tests/e2e/orders.spec.ts:23",
-        "tests/e2e/orders.spec.ts:24",
+        "tests/e2e/orders.spec.ts:12",
+        "tests/e2e/orders.spec.ts:13",
+        "tests/e2e/orders.spec.ts:17",
+        "tests/e2e/orders.spec.ts:18",
         "tests/e2e/orders.spec.ts:25",
+        "tests/e2e/orders.spec.ts:27",
+        "tests/e2e/orders.spec.ts:28",
+        "tests/e2e/orders.spec.ts:29",
+        "tests/e2e/orders.spec.ts:30",
+        "tests/e2e/orders.spec.ts:31",
     ]
     assert "nth-child" in found[0]
     assert "use a role and accessible name, a label or a data attribute" in found[0]
@@ -122,12 +133,20 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  it("opens", async () => {\n'
         "    await $('li:nth-child(2)').click();\n"
         "    await browser.$('tr:nth-child(3)').click();\n"
+        "    await $('table').$('tr:nth-child(4)').click();\n"
+        "    await browser.execute(() => { const $ = window.jQuery; return $; });\n"
+        "    await $$('tr:nth-child(5)');\n"
         "  });\n"
         "});\n"
     )
     assert [
         hit.split(" ")[0] for hit in _hits("test/specs/orders.spec.ts", wdio_spec)
-    ] == ["test/specs/orders.spec.ts:3", "test/specs/orders.spec.ts:4"]
+    ] == [
+        "test/specs/orders.spec.ts:3",
+        "test/specs/orders.spec.ts:4",
+        "test/specs/orders.spec.ts:5",
+        "test/specs/orders.spec.ts:7",
+    ]
 
     cypress_global = (
         'describe("orders", () => {\n'
@@ -142,10 +161,20 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
 
     cheerio_unit = (
         'import { load } from "cheerio";\n'
+        'const policy = load("<xml/>", { xml: true });\n'
+        'policy.find("rule:nth-of-type(2)");\n'
         'const $ = load("<xml/>", { xml: true });\n'
         '$("invoice:nth-of-type(2)");\n'
     )
     assert _hits("tests/xml.test.ts", cheerio_unit) == []
+
+    jquery_unit = (
+        'import $ from "jquery";\n'
+        'test("dom", () => {\n'
+        '  $("li:nth-child(2)");\n'
+        "});\n"
+    )
+    assert _hits("tests/dom.test.ts", jquery_unit) == []
 
     unit_ts = 'const selector = "li:nth-child(2)";\n'
     assert _hits("tests/parser.test.ts", unit_ts) == []
@@ -159,7 +188,7 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "const items = [1, 2];\n"
         'test("ok", async ({ page }) => {\n'
         "  await page.locator(\"[data-testid='save']\").click();\n"
-        "  void items;\n"
+        "  await page.evaluate(() => items[0]);\n"
         "});\n"
     )
     assert _hits("tests/e2e/clean.spec.ts", clean_pw) == []
@@ -185,6 +214,7 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         "    page.locator(\"xpath=//section[@data-testid='orders']\").click()\n"
         '    driver.find_element(By.XPATH, "//tr[2]")\n'
         '    table.find_element(By.XPATH, ".//tr[2]")\n'
+        '    table.find_element(By.XPATH, "./tbody/tr[2]")\n'
         "    page.locator(\n"
         '        "xpath=//tr["\n'
         '        "2]"\n'
@@ -202,8 +232,9 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         "tests/e2e/test_orders.py:10",
         "tests/e2e/test_orders.py:16",
         "tests/e2e/test_orders.py:17",
-        "tests/e2e/test_orders.py:19",
+        "tests/e2e/test_orders.py:18",
         "tests/e2e/test_orders.py:20",
+        "tests/e2e/test_orders.py:21",
     ]
     assert all("indexed XPath" in hit for hit in found)
 
@@ -263,7 +294,9 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
         "  await page.mouse\n"
         "    .click(220, 45);\n"
         "  await page.mouse.click(\n"
-        "    /* x */ 120,\n"
+        "    canvasLeft +\n"
+        "    /* comment on its own line */\n"
+        "    120,\n"
         "    // y\n"
         "    45,\n"
         "  );\n"
@@ -282,6 +315,7 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
         "tests/e2e/login.spec.ts:7",
         "tests/e2e/login.spec.ts:9",
         "tests/e2e/login.spec.ts:11",
+        "tests/e2e/login.spec.ts:13",
     ]
     assert all("mouse.click" in hit for hit in ts_found)
 
