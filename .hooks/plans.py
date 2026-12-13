@@ -134,21 +134,24 @@ def report_stage(
     gates: list[str],
     quick: bool = False,
     static: bool = False,
+    ran: int = 1,
 ) -> None:
     if failed:
         where = f" in {', '.join(sorted(gates))}" if gates else ""
         print(f"Hard Eng: verification failed{where}; the next stage is blocked.")
+    elif ran == 0:
+        print("Hard Eng: 0 gates ran; no gate verified this change.")
     elif stage == "Ready":
         print(
             "Hard Eng: planning checks passed — ready for build within the authorized scope."
         )
-    elif stage == "Complete" and static:
-        print(STATIC_PASS)
-    elif stage == "Complete" and quick:
-        print(QUICK_PASS)
     elif stage == "Complete":
         print(
-            "Hard Eng: build checks passed — ready for ship; remote delivery is not verified by this check."
+            STATIC_PASS
+            if static
+            else QUICK_PASS
+            if quick
+            else "Hard Eng: build checks passed — ready for ship; remote delivery is not verified by this check."
         )
 
 
@@ -982,15 +985,14 @@ def validate_documents(root: Path) -> None:
             )
 
 
-def plan_base(root: Path, base: str | None, plan_stage: str | None) -> str | None:
+def plan_base(
+    root: Path, base: str | None, plan_stage: str | None, full: bool = False
+) -> str | None:
     from shipping import passed_branch_point
 
-    if base is not None or plan_stage is None:
+    if full or base is not None or plan_stage is None:
         return base
     if point := passed_branch_point(root):
-        print(
-            f"Base-branch commit {point} passed the required CI checks; "
-            "checking only changes since it.",
-            flush=True,
-        )
+        msg = f"Base-branch commit {point} passed the required CI checks; checking only changes since it."
+        print(msg, flush=True)
     return point

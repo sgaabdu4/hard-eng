@@ -4,19 +4,20 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 
-from project_files import clean_tree
+from project_files import KEPT, clean_tree, is_ci_env
 
 if TYPE_CHECKING:
-    from gate_config import Group
+    from gate_config import Gate, Group
     from shipping import ShippingPolicy
 
 BROKER = re.compile(
@@ -176,19 +177,205 @@ def stop_groups() -> None:
 
 
 def stopped_note(code: int) -> str:
-    """The text for a gate that the stop killed; a gate that exited by itself keeps its own result."""
-    if code >= 0 or not STOPPED.is_set():
+    """The text for a gate ended by a stop or signal; a normal exit returns empty."""
+    if code < 0 and STOPPED.is_set():
+        cause = f" by {signal.Signals(STOP_SIGNAL[0]).name}" if STOP_SIGNAL else ""
+        return f"\nThe check was stopped{cause}, so this gate was ended before it finished."
+    if code < 0:
+        sig = -code
+    elif 128 < code < 128 + signal.NSIG:
+        sig = code - 128
+    else:
         return ""
-    cause = f" by {signal.Signals(STOP_SIGNAL[0]).name}" if STOP_SIGNAL else ""
-    return f"\nThe check was stopped{cause}, so this gate was ended before it finished."
+    try:
+        label = f"{signal.Signals(sig).name} (signal {sig})"
+    except ValueError:
+        label = f"signal {sig}"
+    return f"\nThis gate was ended by {label} (exit {code})."
 
 
 def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
     """A gate that the stop killed left no complete log to judge."""
     from reports import validate_scanner_log
 
-    if not stopped_note(code):
+    if not (code < 0 and STOPPED.is_set()):
         validate_scanner_log(scanner, log)
+
+
+def _active_base() -> str:
+    ref = KEPT.get("references", {}).get(("freshness base",))
+    return (
+        ref[1]
+        if isinstance(ref, tuple) and len(ref) == 2 and isinstance(ref[1], str)
+        else ""
+    )
+
+
+def rerun_note(group: "Group", gate: "Gate", base: str = "") -> str:
+    """The exact single-gate rerun command for a failed gate."""
+    target = f"{group['path']}/{gate['name']}"
+    resolved = base or _active_base()
+    suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
+    return f"\nRerun: python3 .hooks/hard-eng.py check --gate {target}{suffix}"
+
+
+def gate_status_line(
+    owner: "tuple[Group, Gate]",
+    outcome: tuple[int, bool],
+    timing: tuple[float, float],
+    run_info: tuple[bool, list[str], Path | None],
+) -> str:
+    """Format the PASS/FAIL summary line of one completed gate, including signal, parallel, and rerun notes."""
+    group, gate = owner
+    code, unfixed = outcome
+    elapsed, timeout = timing
+    tests, command, report_path = run_info
+    failed = code != 0 and not unfixed
+    stop = stopped_note(code)
+    hint = stop or parallel_hint(code, tests, command, report_path)
+    rerun = rerun_note(group, gate) if failed else ""
+    return (
+        f"{'FAIL' if failed else 'PASS'} {gate['name']} "
+        f"(exit {code}; elapsed {elapsed:.3f}s; limit {timeout:g}s per command)"
+        f" @ {group['path']}{hint}{rerun}"
+    )
+
+
+def remembered_output(
+    group: "Group",
+    gate: "Gate",
+    command: list[str],
+    result: subprocess.CompletedProcess[bytes] | None,
+    log: IO[str],
+    remember: Callable[["Group", "Gate", str], str],
+) -> str:
+    """The text of a gate log, ended on a line boundary so the next status starts its own line, with the step to take first when a Dart analysis lacks generated files."""
+    log.seek(0)
+    text = log.read()
+    note = generated_files_note(command, result.returncode, text) if result else ""
+    text = note + remember(group, gate, text)
+    return text if text.endswith("\n") or not text else f"{text}\n"
+
+
+def gate_error_line(
+    group: "Group",
+    gate: "Gate",
+    text: str,
+    elapsed: float,
+    timeout: float,
+    note: str | None,
+) -> str:
+    """Format the FAIL summary line of a gate that raised an error or timed out, with its rerun command."""
+    extra = f"\n{note}" if note else ""
+    return (
+        f"FAIL {gate['name']}: {text}; "
+        f"elapsed {elapsed:.3f}s; limit {timeout:g}s per command @ {group['path']}"
+        f"{extra}{rerun_note(group, gate)}"
+    )
+
+
+def select_gates(
+    groups: "list[Group]", names: Sequence[str] | str | None
+) -> "list[Group]":
+    """Filter groups to the named gate(s) (`<name>` or `<path>/<name>`) plus prerequisite installs."""
+    requested = (names,) if isinstance(names, str) else tuple(names or ())
+    if not requested:
+        return groups
+    matched_targets: set[str] = set()
+    picked: list[tuple[Group, list[Gate]]] = []
+    for group in groups:
+        hits: list[Gate] = []
+        for gate in group["checks"]:
+            full_name = f"{group['path']}/{gate['name']}"
+            if gate["name"] in requested or full_name in requested:
+                hits.append(gate)
+                matched_targets.update({gate["name"], full_name})
+        picked.append((group, hits))
+    if missing := [name for name in requested if name not in matched_targets]:
+        available = ", ".join(
+            f"{g['path']}/{c['name']}" for g in groups for c in g["checks"]
+        )
+        raise ValueError(
+            f"Unknown gate: {', '.join(missing)}. Available gates: {available or 'none'}"
+        )
+    homes = [PurePosixPath(group["path"]) for group, hits in picked if hits]
+    result: list[Group] = []
+    for group, hits in picked:
+        if hits:
+            kept = [
+                gate
+                for gate in group["checks"]
+                if gate in hits or gate.get("role") in INSTALL_ROLES
+            ]
+            result.append({**group, "checks": kept})
+            continue
+        above = any(PurePosixPath(group["path"]) in (h, *h.parents) for h in homes)
+        installs = [g for g in group["checks"] if g.get("role") == "lockfiles"]
+        if above and installs:
+            result.append({**group, "checks": installs})
+    return result
+
+
+RULE_KEY = re.compile(r"\bHE-[A-Z0-9-]+\b")
+
+
+def ci_repro_note(
+    root: Path,
+    base: str | None,
+    failed: bool,
+    quick: bool,
+    static: bool,
+    failed_gates: Sequence[str],
+    refused: Sequence[str],
+) -> None:
+    """In CI, print one line with the resolved base SHA, rule set, and exact local repro command on failure."""
+    if not failed or not is_ci_env():
+        return
+    ref = base
+    if not ref:
+        from plans import default_branch_point
+
+        ref = default_branch_point(root)
+    resolved = ref or "none"
+    if ref:
+        done = subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode == 0 and done.stdout.strip():
+            resolved = done.stdout.strip()
+    mode = "static" if static else ("quick" if quick else "full")
+    flag = " --static" if static else (" --quick" if quick else " --full")
+    base_arg = f" --base {resolved}" if resolved != "none" else ""
+    keys = sorted(set(RULE_KEY.findall("\n".join(refused)))) + sorted(set(failed_gates))
+    rules = f"{mode} ({', '.join(keys)})" if keys else mode
+    print(
+        f"Hard Eng CI repro: base={resolved}; rules={rules}; "
+        f"local: python3 .hooks/hard-eng.py check{base_arg}{flag}",
+        flush=True,
+    )
+
+
+def finish_check(
+    lock: IO[str],
+    root: Path,
+    base: str | None,
+    start: tuple[str, str, float] | None,
+    outcome: tuple[bool, str | None, list[str], Sequence[str]],
+    scope: tuple[bool, bool, "list[Group]"],
+) -> None:
+    """Emit CI repro details, stage status, and pass record at the end of `check`."""
+    import plans
+
+    failed, plan_stage, failed_gates, refused = outcome
+    quick, static, groups = scope
+    ci_repro_note(root, base, failed, quick, static, failed_gates, refused)
+    ran = sum(len(group["checks"]) for group in groups)
+    plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran)
+    record_pass(lock, root, start, failed, groups)
 
 
 def complete_log(log: TextIO) -> bool:
@@ -363,7 +550,12 @@ def record_pass(
     groups: "list[Group]",
 ) -> None:
     """A full check that passed on a clean tree and left it clean is a pass of its commit, base and gates."""
-    if start is None or failed or clean_tree(root) != (start[0], True):
+    if (
+        start is None
+        or failed
+        or not any(group["checks"] for group in groups)
+        or clean_tree(root) != (start[0], True)
+    ):
         return
     record = Path(lock.name).with_name(PASSED_FILE)
     with suppress(OSError):
@@ -527,12 +719,16 @@ def ci_owns_checks(root: Path, base: str | None) -> bool:
 
 
 def leaves_full_check_to_ci(
-    root: Path, quick: bool, full: bool, shard: str | None
+    root: Path,
+    quick: bool,
+    full: bool,
+    shard: str | None,
+    gates: Sequence[str] = (),
 ) -> bool:
     """True for a local whole check when the remote base tip says CI runs the full check; the lookup runs last."""
     from project_files import is_ci_env
 
-    if quick or full or shard or is_ci_env() or os.environ.get("CI"):
+    if quick or full or shard or gates or is_ci_env() or os.environ.get("CI"):
         return False
     from ship_actions import base_leaves_checks_to_ci
     from shipping import ShippingError, load_policy

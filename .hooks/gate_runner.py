@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
@@ -399,23 +399,6 @@ def shard_reports(group: Group, gate: Gate) -> None:
         keep_reports(ROOT, group, gate)
 
 
-def remembered_output(
-    group: Group,
-    gate: Gate,
-    command: list[str],
-    result: subprocess.CompletedProcess[bytes] | None,
-    log: IO[str],
-) -> str:
-    """The text of a gate log, ended on a line boundary so the next status starts its own line, with the step to take first when a Dart analysis lacks generated files."""
-    from process_group import generated_files_note
-
-    log.seek(0)
-    text = log.read()
-    note = generated_files_note(command, result.returncode, text) if result else ""
-    text = note + remember(group, gate, text)
-    return text if text.endswith("\n") or not text else f"{text}\n"
-
-
 def prepared_command(
     group: Group, gate: Gate, timeout: float, groups: list[Group] | None
 ) -> list[str]:
@@ -497,7 +480,11 @@ def run_limited_gate(
                 f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s"
             )
             return False
-        from process_group import judge_scanner_log, parallel_hint, stopped_note
+        from process_group import (
+            gate_status_line,
+            judge_scanner_log,
+            remembered_output,
+        )
         from reports import (
             SCANNERS,
             dart_test_failure,
@@ -569,7 +556,7 @@ def run_limited_gate(
                 with output_lock:
                     sys.stdout.write(
                         f"OUTPUT {group['path']}/{gate['name']}\n"
-                        + remembered_output(group, gate, command, result, log)
+                        + remembered_output(group, gate, command, result, log, remember)
                         + (f"{summary}\n" if summary else "")
                     )
                     sys.stdout.flush()
@@ -592,15 +579,13 @@ def run_limited_gate(
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
-        stop = stopped_note(result.returncode)
-        print(
-            f"{'PASS' if result.returncode == 0 or unfixed else 'FAIL'} {gate['name']} "
-            f"(exit {result.returncode}; elapsed {time.monotonic() - started:.3f}s"
-            f"; limit {timeout:g}s per command)"
-            f" @ {group['path']}"
-            + (stop or parallel_hint(result.returncode, tests, command, report_path)),
-            flush=True,
+        line = gate_status_line(
+            (group, gate),
+            (result.returncode, unfixed),
+            (time.monotonic() - started, timeout),
+            (tests, command, report_path),
         )
+        print(line, flush=True)
         return result.returncode != 0 and not unfixed
     except (
         ImportError,
@@ -611,6 +596,8 @@ def run_limited_gate(
         subprocess.TimeoutExpired,
         subprocess.CalledProcessError,
     ) as error:
+        from process_group import gate_error_line
+
         shown, note = gate_times.stopped_at_limit(
             ROOT, group, gate, related_base, error
         )
@@ -620,9 +607,9 @@ def run_limited_gate(
             else remember(group, gate, str(shown))
         )
         print(
-            f"FAIL {gate['name']}: {text}; "
-            f"elapsed {time.monotonic() - started:.3f}s; limit {timeout:g}s per command @ {group['path']}"
-            + (f"\n{note}" if note else "")
+            gate_error_line(
+                group, gate, text, time.monotonic() - started, timeout, note
+            )
         )
         return True
 
@@ -710,21 +697,15 @@ def check(
     shard: str | None = None,
     static: bool = False,
     full: bool = False,
+    gates: Sequence[str] | str = (),
 ) -> int:
     import change_size
     import plans
+    import process_group
     from ci_setup import push_base, require_ci_base
     from debt import checked_rules, judged_late, judging_job, refused_at_end
     from gate_config import load_groups, parse_config
     from gate_times import gate_budget
-    from process_group import (
-        ci_duties,
-        clean_start,
-        leaves_full_check_to_ci,
-        read_installed,
-        record_pass,
-        save_installed,
-    )
     from reports import quick_groups
 
     require_ci_base(base, ROOT)
@@ -736,29 +717,39 @@ def check(
 
         if proven_shard(ROOT):
             return 0
-    elif proven_elsewhere(base, quick, languages if judging_job(shard) else None):
+    elif (
+        not full
+        and not gates
+        and proven_elsewhere(base, quick, languages if judging_job(shard) else None)
+    ):
         _mark_shard(shard, True)
         return 0
     with check_lock(ROOT) as lock:
-        installed = read_installed(lock, ROOT)
+        installed = process_group.read_installed(lock, ROOT)
         narrowed = (
-            (ci_owned := leaves_full_check_to_ci(ROOT, quick, full, shard))
+            (
+                ci_owned := process_group.leaves_full_check_to_ci(
+                    ROOT, quick, full, shard, gates
+                )
+            )
             or quick
             or languages != NO_LANGUAGES
             or not dependents
             or related_tests
             or shard is not None
+            or bool(gates)
         )
-        start = clean_start(lock, ROOT, base, plan_stage, narrowed)
+        start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
         every = load_groups(
             ROOT,
-            plans.plan_base(ROOT, base, plan_stage),
+            plans.plan_base(ROOT, base, plan_stage, full),
             dependents=dependents,
             workflow_checked=merging_in_workflow(shard),
         )
         groups = quick_groups(
             ROOT, language_groups(every, languages), quick, installed, static, ci_owned
         )
+        groups = process_group.select_gates(groups, gates)
         if shard:
             from shards import shard_groups
 
@@ -784,12 +775,18 @@ def check(
         failed |= refused_at_end([*late, *rules[1]]) | judged_late(
             partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
         )
-        save_installed(lock, installed, ROOT)
+        process_group.save_installed(lock, installed, ROOT)
         if verify_plan and not late:
             failed |= change_size.plan_skips(ROOT, base, groups, int(started))
-        failed |= not quick and ci_duties(ROOT, base)
-        plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
-        record_pass(lock, ROOT, start, failed, groups)
+        failed |= not quick and process_group.ci_duties(ROOT, base)
+        process_group.finish_check(
+            lock,
+            ROOT,
+            base,
+            start,
+            (failed, plan_stage, FAILED_GATES, [*late, *rules[1]]),
+            (quick, static, groups),
+        )
         _mark_shard(shard, False)
         return int(failed)
 
@@ -911,6 +908,7 @@ def check_command(args: "Namespace") -> int:
         shard=args.shard,
         static=args.static,
         full=args.full,
+        gates=tuple(getattr(args, "gate", ())),
     )
 
 

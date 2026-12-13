@@ -533,7 +533,7 @@ def test_native_cli_plan_stage_and_missing_plan(
         (hooks / path.name).write_bytes(path.read_bytes())
     install_ux_reference(tmp_path)
     (tmp_path / "hard-eng.gates.json").write_text(
-        '{"packages": [], "shared": [{"name": "fixture", '
+        '{"packages": [], "shared": [{"name": "fixture", "role": "lint", '
         '"command": ["' + sys.executable + '", "-c", "print(123)"]}]}'
     )
     command = [sys.executable, str(hooks / "hard-eng.py"), "check"]
