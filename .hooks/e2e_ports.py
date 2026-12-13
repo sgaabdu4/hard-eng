@@ -41,7 +41,7 @@ ENV_DESTRUCTURE = re.compile(
 )
 FREE_PORT_HELPER = re.compile(
     r"\b(?:get|find|allocate|pick|next|choose)?_?(?:free_?)?port(?:s|Promise|Sync|Numbers)?\s*\("
-    r"|\bportfinder\b|\.listen\s*\(\s*0\b|\.bind\s*\([^)]*,\s*0\s*\)",
+    r"|\bportfinder\b|\.listen\s*\(\s*0\b|\.bind\s*\([^)]*,\s*0\s*\)|(?<![\w$])port\s*:\s*0\b",
     re.IGNORECASE,
 )
 FIXED_PORT_CONST = re.compile(
@@ -122,12 +122,19 @@ def line_of(text: str, pos: int) -> int:
 
 
 def _statement_prefix(text: str, pos: int) -> str:
-    start = max(text.rfind(ch, 0, pos) for ch in (";", "}")) + 1
-    brace = text.rfind("{", start, pos)
-    while brace > 0 and text[brace - 1] == "$":
-        brace = text.rfind("{", start, brace)
-    if brace >= 0:
-        start = brace + 1
+    paren = 0
+    start = 0
+    for index in range(pos - 1, -1, -1):
+        ch = text[index]
+        if ch == ")":
+            paren += 1
+        elif ch == "(" and paren > 0:
+            paren -= 1
+        elif paren == 0 and (
+            ch in (";", "}") or (ch == "{" and text[index - 1 : index] != "$")
+        ):
+            start = index + 1
+            break
     segment = text[start:pos]
     comma = segment.rfind(",")
     if comma >= 0 and "os.environ.get(" not in segment and "os.getenv(" not in segment:
