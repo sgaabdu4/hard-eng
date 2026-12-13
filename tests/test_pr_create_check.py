@@ -481,6 +481,7 @@ def test_a_pr_into_a_base_that_inflates_its_files_is_refused(
     [
         "gh pr create --base develop --title T --body-file body.md",
         "gh pr create --base main --head develop --title T --body-file body.md",
+        "gh pr create --base main --head owner:feature --title T --body-file body.md",
     ],
 )
 def test_a_pr_into_its_own_base_or_from_another_head_passes(
@@ -507,3 +508,22 @@ def test_a_release_or_hotfix_into_the_default_branch_passes(
     (root / "login.txt").write_text("fixed\n")
     commit(root, "the hotfix")
     assert pr_create_check.pr_write_problem(command, str(root), root) is None
+
+
+def test_a_pr_from_a_named_head_is_measured_from_that_branch(
+    branch_on_develop: Path,
+) -> None:
+    import pr_create_check
+
+    root = branch_on_develop
+    git(root, "checkout", "-qb", "other", "refs/remotes/origin/main")
+    command = "gh pr create --base main --head feature --title T --body-file body.md"
+    problem = pr_create_check.pr_write_problem(command, str(root), root)
+    assert problem is not None and "301 files" in problem
+    tool = pr_create_check.pr_tool_problem(
+        "mcp__t3-code__pull_request_create",
+        {"title": "T", "body": PASSING, "base": "main", "head": "feature"},
+        root,
+        str(root),
+    )
+    assert tool is not None and "301 files" in tool
