@@ -24,6 +24,7 @@ COMMON_FOLDER_LOCK = threading.Lock()
 STOPPED_AT_LIMIT: set[str] = set()
 MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
+SETTLED: dict[str, bool] = {}
 
 
 def gate_store(root: Path) -> Path:
@@ -257,7 +258,9 @@ def settle_gate_time(root: Path, key: str, failed: bool, seconds: float) -> bool
     PART_RUNS.discard(key)
     if key in STOPPED_AT_LIMIT:
         record_gate_timeout(root, key)
+        SETTLED[key] = True
         return True
+    SETTLED[key] = failed
     if not failed and not part_run:
         record_gate_time(root, key, seconds, peak)
     return failed
