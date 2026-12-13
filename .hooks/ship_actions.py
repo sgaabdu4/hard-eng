@@ -309,9 +309,20 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
     return found
 
 
-def _safe_parents(checkout: Path, target: Path) -> bool:
+def _submodule_paths(checkout: Path) -> set[Path]:
+    if not (checkout / ".gitmodules").is_file():
+        return set()
+    return {
+        Path(entry.split("\t", 1)[1])
+        for entry in git(checkout, "ls-files", "--stage", "-z").split("\0")
+        if entry.startswith("160000 ")
+    }
+
+
+def _safe_parents(checkout: Path, target: Path, submodules: set[Path]) -> bool:
     return not any(
-        (a := checkout / p).is_symlink()
+        p in submodules
+        or (a := checkout / p).is_symlink()
         or (a.exists() and not a.is_dir())
         or (a / ".git").exists()
         for p in target.relative_to(checkout).parents
@@ -364,6 +375,7 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
     }
     imported = imported_files(checkout, missing) if missing else set()
     resolved: Path | None = None
+    submodules: set[Path] | None = None
     for name, copied in wanted:
         if name in dart and name not in imported:
             continue
@@ -372,10 +384,18 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
             continue
         if copied and not source.is_dir():
             resolved = resolved or root.resolve()
-            if within_root(source, resolved) and _safe_parents(checkout, target):
+            if submodules is None:
+                submodules = _submodule_paths(checkout)
+            if within_root(source, resolved) and _safe_parents(
+                checkout, target, submodules
+            ):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
         elif target.parent.is_dir():
+            if submodules is None:
+                submodules = _submodule_paths(checkout)
+            if any(p in submodules for p in target.relative_to(checkout).parents):
+                continue
             if copied:
                 shutil.copytree(source, target, symlinks=True)
             else:
