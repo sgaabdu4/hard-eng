@@ -342,29 +342,36 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             "`tests/test_a.py::test_x` passes on the code before the fix at `abc123456789`; it does not reproduce the bug."
         ]
 
+    def noop(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    def nope(*_args: object, **_kwargs: object) -> bool:
+        return False
+
     monkeypatch.setattr(regression_red, "regression_red_problems", fake_red)
-    monkeypatch.setattr(process_group, "save_installed", lambda *a, **k: None)
-    monkeypatch.setattr(process_group, "ci_duties", lambda *a, **k: False)
-    monkeypatch.setattr(process_group, "ci_repro_note", lambda *a, **k: None)
-    monkeypatch.setattr(process_group, "record_pass", lambda *a, **k: None)
-    monkeypatch.setattr(change_size, "plan_skips", lambda *a, **k: False)
-    monkeypatch.setattr(plans, "report_stage", lambda *a, **k: None)
+    monkeypatch.setattr(process_group, "save_installed", noop)
+    monkeypatch.setattr(process_group, "ci_duties", nope)
+    monkeypatch.setattr(process_group, "ci_repro_note", noop)
+    monkeypatch.setattr(process_group, "record_pass", noop)
+    monkeypatch.setattr(change_size, "plan_skips", nope)
+    monkeypatch.setattr(plans, "report_stage", noop)
 
     lock_file = (repository / ".git/hard-eng-test-lock").open("w+")
     groups = _python_group(repository)
     base = git(repository, "rev-parse", "HEAD")
+    none_late: list[str] = []
 
     try:
         for quick, static, shard, gate, verify_plan, late, env_val in (
-            (True, False, None, None, True, [], None),
-            (False, True, None, None, True, [], None),
-            (False, False, "rest", None, True, [], None),
-            (False, False, "2", None, True, [], None),
-            (False, False, "merge", None, True, [], None),
-            (False, False, None, "tests", True, [], None),
-            (False, False, None, None, False, [], None),
+            (True, False, None, None, True, none_late, None),
+            (False, True, None, None, True, none_late, None),
+            (False, False, "rest", None, True, none_late, None),
+            (False, False, "2", None, True, none_late, None),
+            (False, False, "merge", None, True, none_late, None),
+            (False, False, None, "tests", True, none_late, None),
+            (False, False, None, None, False, none_late, None),
             (False, False, None, None, True, ["late err"], None),
-            (False, False, None, None, True, [], str(repository)),
+            (False, False, None, None, True, none_late, str(repository)),
         ):
             if env_val is None:
                 monkeypatch.delenv("HARD_ENG_ONE_COMMIT", raising=False)

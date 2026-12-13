@@ -524,9 +524,16 @@ def finish_check(
     save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
+    red: list[str] = []
+    full = verify_plan and not (quick or static or gate or late)
+    if full and shard in {None, "1"} and "HARD_ENG_ONE_COMMIT" not in os.environ:
+        from regression_red import regression_red_problems
+
+        red = regression_red_problems(root, base, groups, failed_gates)
+        failed |= bool(red)
     failed |= not quick and ci_duties(root, base)
     if failed:
-        ci_repro_note(root, base, shard, failed_gates, [*late, *rules])
+        ci_repro_note(root, base, shard, failed_gates, [*late, *rules, *red])
     ran = sum(len(group["checks"]) for group in groups)
     plans.report_stage(failed, plan_stage, failed_gates, quick, static, ran)
     record_pass(lock, root, start, failed, groups)
