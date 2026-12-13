@@ -1,10 +1,14 @@
 """The `Controls:` line of a visible-change plan: each control names the shared part it reuses, or a new part with a mockup that `look` has opened."""
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 MOCKUP_OPEN = " — mockup !["
+_SKIP = object()
+_CHECK_GIT = object()
+SKIP_IGNORE: list[bool] = []
 
 
 def plain_word(text: str) -> bool:
@@ -72,53 +76,101 @@ def looked_hashes(root: Path) -> set[str]:
     return found
 
 
+@contextmanager
+def without_ignore_check() -> Generator[None]:
+    """Let ship's tracked_problem run after native validation without hiding its refusal."""
+    SKIP_IGNORE.append(True)
+    try:
+        yield
+    finally:
+        SKIP_IGNORE.pop()
+
+
+def symlink_prefix(relative: Path, top: Path) -> str:
+    """Stop at the first symlink component under `top`, so Git never sees a path beyond a symlink."""
+    current = top
+    parts: list[str] = []
+    for part in relative.parts:
+        current = current / part
+        parts.append(part)
+        if current.is_symlink():
+            break
+    return "/".join(parts)
+
+
 def relative_paths(path: str, root: Path) -> set[str]:
-    """The normalized repository path and its resolved target when both sit under root."""
+    """The lexical path (stopped at any symlink) and resolved target inside `root`, for Git ignore checks."""
     top = root.resolve()
+    found: set[str] = set()
     resolved = (root / path).resolve()
-    if not resolved.is_relative_to(top):
-        return set()
-    found = {resolved.relative_to(top).as_posix()}
-    if not Path(path).is_absolute():
-        normalized = Path(os.path.normpath(top / path))
-        if normalized.is_relative_to(top):
-            found.add(normalized.relative_to(top).as_posix())
+    if resolved.is_relative_to(top):
+        found.add(resolved.relative_to(top).as_posix())
+    raw = Path(os.path.normpath(root / path))
+    lexical: Path | None = None
+    for base in (top, Path(os.path.normpath(root))):
+        if raw.is_relative_to(base):
+            lexical = raw.relative_to(base)
+            break
+    if lexical is None:
+        parent_resolved = raw.parent.resolve() / raw.name
+        if parent_resolved.is_relative_to(top):
+            lexical = parent_resolved.relative_to(top)
+    if lexical is not None and lexical.parts:
+        found.add(symlink_prefix(lexical, top))
     return found
 
 
-def non_ignored_listing(root: Path) -> set[str] | None:
-    """The non-ignored paths from the check's cached listing, or None when none is held."""
-    from generated_marks import (
-        held_listing,
-        listed_paths,
-        pre_push_snapshot,
-        repository_top,
+def in_listing(held: str, name: str, *, mode: str = "") -> bool:
+    """Whether `name` is in a `listed_with_blobs` string without parsing every other path."""
+    if not mode and (held.startswith(f"? {name}\0") or f"\0? {name}\0" in held):
+        return True
+    needle = f"\t{name}\0"
+    at = held.find(needle)
+    while at >= 0:
+        start = held.rfind("\0", 0, at) + 1
+        meta = held[start:at]
+        if "\t" not in meta and (not mode or f" {mode} " in meta):
+            return True
+        at = held.find(needle, at + 1)
+    return False
+
+
+def under_gitlink(held: str, name: str) -> bool:
+    parts = name.split("/")
+    return any(
+        in_listing(held, "/".join(parts[:index]), mode="160000")
+        for index in range(1, len(parts))
     )
 
+
+def ignore_state(root: Path | None) -> str | object:
+    """Resolve once per Controls line: skip, raw held listing string, or fallback to Git."""
+    if root is None or SKIP_IGNORE:
+        return _SKIP
+    from generated_marks import held_listing, pre_push_snapshot, repository_top
+
     if pre_push_snapshot(repository_top(root)):
-        return None
+        return _SKIP
     held = held_listing(root)
-    return None if held is None else listed_paths(held)
+    return _CHECK_GIT if held is None else held
 
 
-def is_ignored(path: str, root: Path, listed: set[str] | None = None) -> bool:
+def is_ignored(path: str, root: Path, state: str | object) -> bool:
     """Whether Git ignores `path` or its resolved target inside `root`, reusing any held listing."""
-    from generated_marks import pre_push_snapshot, repository_top
-
-    if pre_push_snapshot(repository_top(root)):
+    if state is _SKIP:
         return False
     names = relative_paths(path, root)
     if not names:
         return False
-    if listed is None:
-        listed = non_ignored_listing(root)
-    unchecked = [name for name in sorted(names) if listed is None or name not in listed]
-    if not unchecked:
-        return False
+    if isinstance(state, str):
+        return any(
+            not in_listing(state, name) and not under_gitlink(state, name)
+            for name in names
+        )
     import subprocess
 
     ignored = subprocess.run(
-        ["git", "check-ignore", "--", *unchecked],
+        ["git", "check-ignore", "--", *sorted(names)],
         cwd=root,
         capture_output=True,
         check=False,
@@ -127,7 +179,7 @@ def is_ignored(path: str, root: Path, listed: set[str] | None = None) -> bool:
 
 
 def mockup_problem(
-    entry: str, mockup: str, root: Path, listed: set[str] | None = None
+    entry: str, mockup: str, root: Path, state: str | object = _SKIP
 ) -> str | None:
     image = root / mockup
     if (
@@ -138,7 +190,7 @@ def mockup_problem(
         return f"Controls: the mockup in `{entry}` must be an image file in the repository, written as a path from the repository root, and `{mockup}` is not"
     import hashlib
 
-    if is_ignored(mockup, root, listed):
+    if is_ignored(mockup, root, state):
         return f"Controls: the mockup `{mockup}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
         return None
@@ -163,15 +215,12 @@ def part_problem(
     part: str,
     root: Path,
     tracked: bool = False,
-    listed: set[str] | None = None,
+    state: str | object = _SKIP,
 ) -> str | None:
     """The shared part must be a file under the project's `ui_paths` when it has any, and not a test file; the full gate also needs it tracked."""
     from plans import _is_test
 
-    candidate = root / part
-    if not candidate.is_file() or not candidate.resolve().is_relative_to(
-        root.resolve()
-    ):
+    if not (root / part).is_file():
         return f"Controls: the shared part `{part}` must be one file of the repository"
     if _is_test(PurePosixPath(part)):
         return (
@@ -179,7 +228,7 @@ def part_problem(
         )
     if tracked and not is_tracked(part, root):
         return f"Controls: the shared part `{part}` is not a tracked file"
-    if not tracked and is_ignored(part, root, listed):
+    if not tracked and is_ignored(part, root, state):
         return f"Controls: the shared part `{part}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     import fnmatch
     import json
@@ -198,16 +247,16 @@ def entry_problem(
     entry: str,
     root: Path | None,
     tracked: bool = False,
-    listed: set[str] | None = None,
+    state: str | object = _SKIP,
 ) -> str | None:
     if reused := reused_part(entry):
-        return None if root is None else part_problem(reused, root, tracked, listed)
+        return None if root is None else part_problem(reused, root, tracked, state)
     is_new, mockup = new_part(entry)
     if not is_new:
         return f"Controls: `{entry}` needs `— reuses `<repo path>`` or `— new `<repo path>` — mockup ![..](..)``"
     if mockup is None:
         return f"Controls: the new shared part in `{entry}` needs a mockup image"
-    return None if root is None else mockup_problem(entry, mockup, root, listed)
+    return None if root is None else mockup_problem(entry, mockup, root, state)
 
 
 def controls_problem(
@@ -219,9 +268,9 @@ def controls_problem(
     line = found[0].strip()
     if line.startswith("None — ") and line[7:8].strip():
         return None
-    listed = None if root is None else non_ignored_listing(root)
+    state = ignore_state(root)
     problems = (
-        entry_problem(entry, root, tracked, listed) for entry in line.split("; ")
+        entry_problem(entry, root, tracked, state) for entry in line.split("; ")
     )
     return next((problem for problem in problems if problem), None)
 

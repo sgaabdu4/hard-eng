@@ -245,7 +245,11 @@ def test_configured_lists_with_brackets_match_in_probe_check_and_move(
         make_card(3, "#3 Card", "l-todo"),
         make_card(4, "#4 QA", "l-doing-qa", dateLastActivity=ago(50)),
         make_card(
-            5, "#5 Prod", "l-testing-prod", idLabels=["lb-sam"], dateLastActivity=ago(10)
+            5,
+            "#5 Prod",
+            "l-testing-prod",
+            idLabels=["lb-sam"],
+            dateLastActivity=ago(10),
         ),
     ]
     ours(project, ("a2", 2, "@sam please check it", 30))
