@@ -301,7 +301,7 @@ def test_the_second_zone_run_narrows_each_runner_or_says_it_skips(
         "--coverage.enabled=false",
         "--reporter=default",
         "--passWithNoTests",
-        "src/a.test.ts",
+        str(tmp_path / "src/a.test.ts"),
     ]
     jest = narrowed("lcov-tests", ["jest", "--coverage", "--json"], web, tmp_path)
     assert jest == [
@@ -386,7 +386,104 @@ def test_npm_test_reads_the_test_script_as_npm_run_test_does(
         "--coverage.enabled=false",
         "--reporter=default",
         "--passWithNoTests",
+        str(tmp_path / "src/a.test.ts"),
+    ]
+
+
+def test_a_zone_rerun_that_collects_no_test_says_so(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    group, check = zone_project(runner, monkeypatch, "value = 1\n")
+    assert runner.run_gate(group, check, 120, threading.Lock(), [group]) is False
+    out = capsys.readouterr().out
+    assert "ZONE-RERUN ./tests collected no test in 1 changed file" in out
+    assert "passed at TZ" not in out
+
+
+def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
+    tmp_path: Path,
+) -> None:
+    from project_setup import DART_TESTS
+
+    for name in (
+        "test/unit/a_test.dart",
+        "test/perf/c_test.dart",
         "src/a.test.ts",
+        "scripts/b.test.ts",
+        "tests/a.test.ts",
+    ):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    unit = ["test/unit/a_test.dart"]
+    assert narrowed("dart-tests", DART_TESTS, unit, tmp_path) == [
+        "dart",
+        "test",
+        "--reporter=expanded",
+        *unit,
+    ]
+    split = [
+        "flutter",
+        "test",
+        "--no-pub",
+        "--coverage",
+        *unit,
+        "test/unit/b_test.dart",
+    ]
+    assert narrowed(
+        "dart-tests", split, [*unit, "test/perf/c_test.dart"], tmp_path
+    ) == [
+        "flutter",
+        "test",
+        "--no-pub",
+        "--reporter=expanded",
+        *unit,
+    ]
+    folders = ["bun", "test", "./src", "--coverage"]
+    assert narrowed(
+        "lcov-tests", folders, ["src/a.test.ts", "scripts/b.test.ts"], tmp_path
+    ) == ["bun", "test", "./src/a.test.ts"]
+    glob = ["bun", "test", "./tests/*.test.ts"]
+    assert narrowed("lcov-tests", glob, ["tests/a.test.ts"], tmp_path) == [
+        "bun",
+        "test",
+        "./tests/a.test.ts",
+    ]
+    assert narrowed("lcov-tests", folders, ["scripts/b.test.ts"], tmp_path) == []
+    report = [sys.executable, "-m", "pytest", "--junitxml", "coverage/j.xml"]
+    found = narrowed("python-tests", report, ["tests/test_a.py"], tmp_path)
+    assert found is not None
+    assert "coverage/j.xml" not in found
+
+
+def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
+    tmp_path: Path,
+) -> None:
+    from zone_rerun import changed_test_files
+
+    names = [
+        "src/__tests__/clock.ts",
+        "lib/clock_test.ts",
+        "src/clock.ts",
+        "pkg/tests/test_x.py",
+        "tests/test_y.py",
+    ]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    (tmp_path / "pkg/pyproject.toml").write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    commit_baseline(tmp_path)
+    for name in names:
+        (tmp_path / name).write_text("changed\n")
+    group: Group = {"path": ".", "checks": []}
+    assert changed_test_files(tmp_path, group, "HEAD", tmp_path, "lcov-tests") == [
+        "lib/clock_test.ts",
+        "src/__tests__/clock.ts",
+    ]
+    assert changed_test_files(tmp_path, group, "HEAD", tmp_path, "python-tests") == [
+        "tests/test_y.py"
     ]
 
 
