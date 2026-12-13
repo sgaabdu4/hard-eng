@@ -408,8 +408,6 @@ def test_look_prepare_refuses_mixed_plan_naming_swift_view_and_web_ts_candidate(
 def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pathlib import PurePosixPath
-
     import native_ui
     import ui_needs
 
@@ -435,10 +433,10 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
     assert context is not None
     package_file = root / "ios/Package.swift"
     package_reads = 0
-    parses = 0
+    gates_loads = 0
     ls_files_calls = 0
     real_read_text = Path.read_text
-    real_parse = native_ui._parse_gate_ui_context
+    real_kept_text = native_ui.kept_text
     real_listed = native_ui.listed_names
 
     def count_package_read(
@@ -449,12 +447,10 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
             package_reads += 1
         return real_read_text(self, encoding=encoding, errors=errors)
 
-    def count_parse(
-        text: str | None,
-    ) -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
-        nonlocal parses
-        parses += 1
-        return real_parse(text)
+    def count_gates_load(path: Path) -> str:
+        nonlocal gates_loads
+        gates_loads += 1
+        return real_kept_text(path)
 
     def count_listed(repo_root: Path) -> list[str]:
         nonlocal ls_files_calls
@@ -462,12 +458,12 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
         return real_listed(repo_root)
 
     monkeypatch.setattr(Path, "read_text", count_package_read)
-    monkeypatch.setattr(native_ui, "_parse_gate_ui_context", count_parse)
+    monkeypatch.setattr(native_ui, "kept_text", count_gates_load)
     monkeypatch.setattr(native_ui, "listed_names", count_listed)
     result = ui_needs.ui_evidence(root, "origin/main", context)
     assert isinstance(result, ui_needs.UiEvidence)
     assert [group.routes for group in result.groups] == [("/settings",)]
-    assert parses == 1 and package_reads == 1 and ls_files_calls == 1
+    assert gates_loads == 1 and package_reads == 1 and ls_files_calls == 1
 
 
 def test_routed_multi_plan_web_branch_skips_per_file_native_checks(
