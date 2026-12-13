@@ -31,30 +31,12 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 MOUNTINFO_ESCAPE = re.compile(r"\\([0-7]{3})")
 
 SCAN_ROLES = frozenset(
-    {
-        "secrets-files",
-        "secrets-history",
-        "security",
-        "vulnerabilities",
-        "freshness",
-        "workflows",
-        "ci-security",
-        "shell",
-    }
-)
-QUICK_ROLES = frozenset(
-    {
-        "format",
-        "lint",
-        "format-lint",
-        "shipped-format",
-        "types",
-        "annotations",
-        "typing-style",
-        "imports",
-        "focused-tests",
-        "secrets-files",
-    }
+    {"secrets-files", "secrets-history", "security", "vulnerabilities"}
+) | frozenset({"freshness", "workflows", "ci-security", "shell"})
+QUICK_ROLES = (
+    frozenset({"format", "lint", "format-lint", "shipped-format", "types"})
+    | frozenset({"annotations", "typing-style", "imports", "focused-tests"})
+    | frozenset({"secrets-files"})
 )
 CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
 CI_LEAVES = threading.Event()
@@ -75,47 +57,18 @@ class NoCoverage(threading.Event):
 
 STATIC_RUN = NoCoverage()
 STATIC_ROLES = frozenset(
-    {
-        "complexity",
-        "dead-code",
-        "duplicates",
-        "dead-code-duplicates",
-        "dependencies",
-        "types-lint",
-        "react",
-        "security",
-    }
-)
+    {"complexity", "dead-code", "duplicates", "dead-code-duplicates"}
+) | frozenset({"dependencies", "types-lint", "react", "security"})
 READ_ONLY_ROLES = (
     QUICK_ROLES
     | SCAN_ROLES
-    | {
-        "tests",
-        "performance",
-        "complexity",
-        "dead-code",
-        "duplicates",
-        "dead-code-duplicates",
-        "dependencies",
-        "types-lint",
-        "react",
-        "deployment",
-        "container-vulnerabilities",
-        "boundaries",
-        "project-typecheck",
-        "project-types",
-        "project-annotations",
-        "project-typing-style",
-    }
+    | STATIC_ROLES
+    | frozenset({"tests", "performance", "deployment", "boundaries"})
+    | frozenset({"container-vulnerabilities", "project-typecheck", "project-types"})
+    | frozenset({"project-annotations", "project-typing-style"})
 )
 METADATA_SCAN_ROLES = frozenset(
-    {
-        "secrets-history",
-        "vulnerabilities",
-        "freshness",
-        "workflows",
-        "ci-security",
-    }
+    {"secrets-history", "vulnerabilities", "freshness", "workflows", "ci-security"}
 )
 
 
@@ -164,12 +117,58 @@ def _disturbs_scan(writer: Check, scan: Check, reach: dict[str, set[str]]) -> bo
     )
 
 
+def _ancestor_dep(
+    ordered: list[Check], gp: str, links: dict[str, set[str]]
+) -> int | None:
+    parent = PurePosixPath(gp)
+    return next(
+        (
+            i
+            for i, (g, _) in enumerate(ordered)
+            if parent in PurePosixPath(g["path"]).parents
+            and gp in links.get(g["path"], ())
+        ),
+        None,
+    )
+
+
+def _promote_ancestor_generators(
+    checks: list[Check], links: dict[str, set[str]]
+) -> list[Check]:
+    gen_paths = {g["path"] for g, c in checks if c.get("role") == "generated"}
+    if not (gen_paths and links):
+        return checks
+    ordered = list(checks)
+    for gp in sorted(
+        gen_paths, key=lambda p: len(PurePosixPath(p).parts), reverse=True
+    ):
+        if (dep := _ancestor_dep(ordered, gp, links)) is None:
+            continue
+        last_gen = max(
+            i
+            for i, (g, c) in enumerate(ordered)
+            if g["path"] == gp and c.get("role") == "generated"
+        )
+        if last_gen < dep:
+            continue
+        moved = [
+            x for i, x in enumerate(ordered) if x[0]["path"] == gp and i <= last_gen
+        ]
+        moved_ids = {id(x) for x in moved}
+        rest = [x for x in ordered if id(x) not in moved_ids]
+        pos = _ancestor_dep(rest, gp, links)
+        assert pos is not None
+        ordered = [*rest[:pos], *moved, *rest[pos:]]
+    return ordered
+
+
 def gate_order(
     checks: list[Check], reach: dict[str, set[str]] | None = None
 ) -> list[Check]:
     """Setup first; writers as early as what they read allows; scans once disturbing
     writers and overlapping report cleaners finish; other readers; performance last."""
     links = reach or {}
+    checks = _promote_ancestor_generators(checks, links)
     setup = [c for c in checks if c[1].get("role") == "lockfiles"]
     perf = [c for c in checks if timed(c[1]) and c[1].get("role") != "lockfiles"]
     scans = [c for c in checks if early_scan(c[1])]
@@ -178,20 +177,7 @@ def gate_order(
         if item[1].get("role") == "lockfiles" or timed(item[1]) or early_scan(item[1]):
             continue
         if writes(item[1]):
-            gp = item[0]["path"]
-            stop = (
-                next(
-                    (
-                        i
-                        for i, (o, _) in enumerate(order)
-                        if o["path"] != gp and gp in links.get(o["path"], ())
-                    ),
-                    len(order),
-                )
-                if item[1].get("role") == "generated"
-                else len(order)
-            )
-            after = [i + 1 for i, o in enumerate(order[:stop]) if stays_after(item, o)]
+            after = [i + 1 for i, o in enumerate(order) if stays_after(item, o)]
             order.insert(max(after, default=0), item)
         else:
             order.append(item)
@@ -283,10 +269,13 @@ def leave_out(
     groups: list[Group], leaves: Callable[[Group, Gate], bool]
 ) -> tuple[list[Group], list[tuple[Group, Gate]]]:
     """The groups without the gates that `leaves` matches, and those gates."""
-    left = [(g, c) for g in groups for c in g["checks"] if leaves(g, c)]
-    kept: list[Group] = [
-        {**g, "checks": [c for c in g["checks"] if not leaves(g, c)]} for g in groups
-    ]
+    left: list[tuple[Group, Gate]] = []
+    kept: list[Group] = []
+    for group in groups:
+        stays = []
+        for gate in group["checks"]:
+            (left.append((group, gate)) if leaves(group, gate) else stays.append(gate))
+        kept.append({**group, "checks": stays})
     return kept, left
 
 
@@ -307,8 +296,10 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     if {a.get("role"), b.get("role")} & {"lockfiles", "performance"}:
         return True
     fp = first["path"]
-    if a.get("role") == "generated" and (
-        fp == second["path"] or fp in reach.get(second["path"], ())
+    if (
+        a.get("role") == "generated"
+        and PurePosixPath(fp) in PurePosixPath(second["path"]).parents
+        and fp in reach.get(second["path"], ())
     ):
         return True
     parallel = parallel_gate(a), parallel_gate(b)
@@ -332,14 +323,10 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
 def feeds(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     """The later gate reads what the earlier one writes: coverage from the tests gate of its own path or of a reached package."""
     (first, a), (second, b) = earlier, later
-    return (
-        reads_coverage(b)
-        and a.get("role") == "tests"
-        and (
-            first["path"] == second["path"]
-            or first["path"] in reach.get(second["path"], ())
-        )
+    same_or_dep = first["path"] == second["path"] or first["path"] in reach.get(
+        second["path"], ()
     )
+    return reads_coverage(b) and a.get("role") == "tests" and same_or_dep
 
 
 def blocked_by(ordered: list[Check], index: int, failed: set[int]) -> str | None:

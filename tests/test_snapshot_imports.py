@@ -778,6 +778,7 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
                 "lib/.env.g.dart\n"
                 "lib/.env_routes.gr.dart\n"
                 ".dart_tool/\n"
+                ".custom-hooks/\n"
                 "GoogleService-Info.plist\n"
             ),
             "pubspec.yaml": "name: app\n",
@@ -858,6 +859,8 @@ def _assert_clean_linked_snapshot_work(
     (linked / "lib/firebase_options.dart").unlink()
     (linked / ".dart_tool").mkdir()
     (linked / ".dart_tool/package_config.json").write_text("{}\n")
+    git(linked, "config", "extensions.worktreeConfig", "true")
+    git(linked, "config", "--worktree", "user.name", "Alice")
     env = ship_actions.snapshot_environment(linked)
     git_spy = Mock(wraps=ship_actions.git)
     monkeypatch.setattr(ship_actions, "git", git_spy)
@@ -867,6 +870,14 @@ def _assert_clean_linked_snapshot_work(
     with ship_actions.snapshot(linked, rev, env) as snap:
         assert (snap / "test/fixtures/.env.dart").read_text() == "const fixture = 1;\n"
     assert git_spy.call_count == 2
+    (linked / ".custom-hooks").mkdir()
+    (linked / ".custom-hooks/shim").write_text("#!/bin/sh\n")
+    git(linked, "config", "--worktree", "core.hooksPath", ".custom-hooks")
+    git_spy.reset_mock()
+    with ship_actions.snapshot(linked, rev, env) as snap:
+        assert (snap / ".custom-hooks/shim").is_file()
+    assert git_spy.call_count == 2
+    git(linked, "config", "--worktree", "--unset", "core.hooksPath")
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
     with (

@@ -287,7 +287,7 @@ def update_run(
         from shards import shard_groups
 
         kept = shard_groups(kept, "rest")
-    return language_groups(kept, languages, groups)
+    return language_groups(kept, languages, reach)
 
 
 def unrun(run: list[Group]) -> list[Group]:

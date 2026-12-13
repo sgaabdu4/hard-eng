@@ -52,6 +52,7 @@ from ship_record import (
     forget_ship,
     record_ship,
     require_stage_options,
+    root_hooks_dir,
 )
 from shipping import (
     FETCH_TIMEOUT,
@@ -79,25 +80,21 @@ DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
 def remote_base(root: Path, branch: str | None) -> str | None:
     """The remote base revision, or None when the remote has no branches yet."""
     push_url = git(root, "remote", "get-url", "--push", "origin").strip()
-    reference = f"refs/heads/{branch}" if branch else "HEAD"
-    same_remote = bool(branch) and (
-        git(root, "remote", "get-url", "origin").strip() == push_url
-    )
-    advertised: list[str] = (
-        git(root, "ls-remote", "--heads", "origin", reference).split()
-        if same_remote
-        else []
+    ref = f"refs/heads/{branch}" if branch else "HEAD"
+    same = bool(branch) and git(root, "remote", "get-url", "origin").strip() == push_url
+    advertised = (
+        git(root, "ls-remote", "--heads", "origin", ref).split() if same else []
     )
     if not advertised:
         if not git(root, "ls-remote", "--heads", push_url).strip():
             return None
-        if same_remote:
-            raise ShippingError(f"git query failed: {reference} not found")
-        advertised = git(root, "ls-remote", "--exit-code", "origin", reference).split()
+        if same:
+            raise ShippingError(f"git query failed: {ref} not found")
+        advertised = git(root, "ls-remote", "--exit-code", "origin", ref).split()
     if (
         len(advertised) != 2
-        or advertised[1] != reference
-        or OBJECT_ID.fullmatch(advertised[0]) is None
+        or advertised[1] != ref
+        or not OBJECT_ID.fullmatch(advertised[0])
     ):
         raise ValueError("Cannot resolve the current remote base")
     revision = advertised[0]
@@ -348,27 +345,12 @@ def _main_match(main: set[Path], name: str, raw: bytes) -> Path | None:
     return None
 
 
-def _root_hooks_dir(root: Path, checkout: Path, ch_hooks: str) -> str | None:
-    try:
-        line = (root / ".git").read_text().strip()
-    except OSError:
-        return None
-    if not line.startswith("gitdir: "):
-        return None
-    gitdir = Path(line.removeprefix("gitdir: "))
-    gitdir = gitdir if gitdir.is_absolute() else (root / gitdir).resolve()
-    if (gitdir / "config.worktree").is_file():
-        return None
-    hp, cr = Path(ch_hooks).resolve(), checkout.resolve()
-    return str(root / hp.relative_to(cr)) if hp.is_relative_to(cr) else ch_hooks
-
-
 def _run_checkout_hook(
     root: Path, checkout: Path, rev: str, env: dict[str, str]
 ) -> HookDiff:
     cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
     hooks = git(checkout, *cmd).strip()
-    root_hooks = _root_hooks_dir(root, checkout, hooks)
+    root_hooks = root_hooks_dir(root, checkout, hooks)
     hook = Path(hooks) / "post-checkout"
     if not (hook.is_file() and os.access(hook, os.X_OK)):
         return False, set(), set(), root_hooks
@@ -454,7 +436,7 @@ def link_local_files(
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
     wanted = _local_files(root, hook[3] if hook else None)
     main_cache: list[set[Path]] = []
-    extra = (
+    extra: dict[str, Path] = (
         _strip_legacy_dart_links(root, checkout, wanted, main_cache, hook)
         if replace_legacy
         else {}
@@ -544,13 +526,11 @@ def snapshot(
                 if linked
                 else None
             )
-            res = str(checkout.resolve())
-            cache = str(Path(temporary) / "dart-cache")
+            res, cache = str(checkout.resolve()), str(Path(temporary) / "dart-cache")
             environment[TOOL_OWNER] = f"{res}{os.pathsep}{root.resolve()}"
             environment[PUSH_REF], environment[ONE_COMMIT] = ref, res
-            environment[DART_CACHE] = environment[
-                "ANALYZER_STATE_LOCATION_OVERRIDE"
-            ] = cache
+            environment[DART_CACHE] = cache
+            environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = cache
             if prepare:
                 prepare_checkout(root, checkout, environment, True, hook)
             yield checkout
@@ -672,10 +652,8 @@ def base_leaves_checks_to_ci(
     except (ShippingError, ValueError):
         return False
     held = None if tip is None else policy_at(root, tip)
-    return (
-        held is not None
-        and held["pre_push_checks"] == "ci"
-        and held["base"] == policy["base"]
+    return bool(
+        held and held["pre_push_checks"] == "ci" and held["base"] == policy["base"]
     )
 
 
@@ -754,15 +732,12 @@ def check_pushes(root: Path) -> int:
             root, revision, environment, not scan_only, fields[0]
         ) as checkout:
             target_tip = remote_tips.get(policy["base"]) if ci else None
-            if returncode := push_checks(
-                checkout, environment, base, ci, passed, target_tip
-            ):
-                if (number := stop_number(returncode)) is not None:
+            if rc := push_checks(checkout, environment, base, ci, passed, target_tip):
+                if (number := stop_number(rc)) is not None:
                     print(stopped_line(number), flush=True)
-                return returncode
+                return rc
             if mutates and base is not None:
-                limit = policy["pre_push_mutation_seconds"]
-                began = time.monotonic()
+                limit, began = policy["pre_push_mutation_seconds"], time.monotonic()
                 cmd = [
                     "mutation",
                     "--base",
@@ -914,13 +889,12 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
         if (
             method != "join"
             and _pull(target, *_pr_url(shipment.pr_url)).rebaseable is False
-            and (
-                problem := rebase_problem(
-                    target, shipment.repository, shipment.base, shipment.head_sha
-                )
-            )
         ):
-            raise ShippingError(problem) from failure
+            problem = rebase_problem(
+                target, shipment.repository, shipment.base, shipment.head_sha
+            )
+            if problem:
+                raise ShippingError(problem) from failure
         raise
     return prove_merged(target, plan, found, verify, how)
 
@@ -929,18 +903,13 @@ def pass_review(shipment: Shipment) -> None:
     """Print the review line, then leave the record that `ship ready` passed for the merge hook."""
     from ship_scope import review_point, ship_size
 
-    number = int(shipment.pr_url.rsplit("/", 1)[1])
-    forget_ship(shipment.root, number)
-    verdict = ship_size(shipment.root, review_point(shipment))
-    if note := shipping_note(shipment.root, shipment.head_sha, verdict=verdict):
+    s, number = shipment, int(shipment.pr_url.rsplit("/", 1)[1])
+    forget_ship(s.root, number)
+    if note := shipping_note(
+        s.root, s.head_sha, verdict=ship_size(s.root, review_point(s))
+    ):
         print(note)
-    record_ship(
-        shipment.root,
-        number,
-        shipment.head_sha,
-        shipment.method,
-        shipment.delivery_target,
-    )
+    record_ship(s.root, number, s.head_sha, s.method, s.delivery_target)
 
 
 @keeping("records")
@@ -980,13 +949,12 @@ def run(
             start_tidy(target)
     if stage == "cleanup":
         cleanup(coordinator, shipment)
-    revision = shipment.merged_sha or shipment.head_sha
     if bypassed:
         print(
             "Review bypass: only the author can give the required review, so the "
             "merge uses admin rights once every other requirement passes."
         )
-    print(f"PASS ship {stage}: {pr_url} at {revision}")
+    print(f"PASS ship {stage}: {pr_url} at {shipment.merged_sha or shipment.head_sha}")
     return 0
 
 

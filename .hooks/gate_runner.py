@@ -36,7 +36,7 @@ from dart_boundaries import (
     validate_dart_typing,
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
-from dependency_graph import SOURCE_SUFFIXES, biome_children
+from dependency_graph import SOURCE_SUFFIXES, biome_children, generator_reach
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
@@ -725,25 +725,24 @@ def check(
                 or gate is not None
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
+            reach = generator_reach(config["packages"]) if languages.only else None
             every = load_groups(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
                 workflow_checked=merging_in_workflow(shard),
                 all_groups=gate is not None,
+                reach=reach,
             )
-            groups = process_group.select_gate(
-                quick_groups(
-                    ROOT,
-                    language_groups(every, languages, config["packages"]),
-                    quick,
-                    installed,
-                    static,
-                    ci_owned,
-                ),
-                gate,
-                shard,
+            picked = quick_groups(
+                ROOT,
+                language_groups(every, languages, reach),
+                quick,
+                installed,
+                static,
+                ci_owned,
             )
+            groups = process_group.select_gate(picked, gate, shard)
             timeout = timeout or gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
@@ -760,8 +759,7 @@ def check(
                 provision_tools(ROOT, groups, timeout)
                 if not quick and not part:
                     judge_settings(groups, timeout, config)
-            related = base if related_tests else None
-            started = time.time()
+            related, started = (base if related_tests else None), time.time()
             failed = (
                 (run_gates(groups, timeout, related) is not False)
                 | refused_at_end([*late, *rules[1]])

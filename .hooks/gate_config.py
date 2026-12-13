@@ -11,9 +11,9 @@ from dependency_graph import (
     cycle_members,
     dependency_review_guidance,
     expand_dependents,
+    generator_reach,
     impact_inputs,
     is_workflow,
-    reachable,
     readers_above,
     shared_for,
 )
@@ -546,6 +546,7 @@ def affected_groups(
     *,
     prove_update: bool = False,
     dependents: bool = True,
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     packages = groups[:-1]
     if guidance := dependency_review_guidance(packages):
@@ -572,16 +573,18 @@ def affected_groups(
     else:
         selected = expand_dependents(packages, by_path, selected)
     print("Affected packages and dependents: " + ", ".join(sorted(selected)))
-    return selected_services(root, packages, selected) + [groups[-1]]
+    return selected_services(root, packages, selected, reach) + [groups[-1]]
 
 
 def selected_services(
-    root: Path, packages: list[Group], selected: set[str]
+    root: Path,
+    packages: list[Group],
+    selected: set[str],
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     """Keep ancestor dependency and generator checks and the lockfiles a Dart analyzer reads."""
-    affected = []
-    has_gen = any(c.get("role") == "generated" for g in packages for c in g["checks"])
-    reach = reachable([g for g in packages if "depends_on" in g]) if has_gen else {}
+    affected: list[Group] = []
+    links = generator_reach(packages) if reach is None else reach
     dart = {
         (root / g["path"]).resolve() for g in packages if g.get("language") == "dart"
     }
@@ -590,11 +593,10 @@ def selected_services(
         here = (root / group["path"]).resolve()
         holds = any(path.is_relative_to(here) for path in chosen)
         nested = here in dart and any(here.is_relative_to(p) for p in chosen & dart)
-        gen = holds and any(group["path"] in reach.get(p, ()) for p in selected)
         roles = (
             {"lockfiles", "vulnerabilities", "freshness"} if holds else {"lockfiles"}
         )
-        if gen:
+        if holds and any(group["path"] in links.get(p, ()) for p in selected):
             roles.add("generated")
         services = [gate for gate in group["checks"] if gate.get("role") in roles]
         if group["path"] in selected:
@@ -920,6 +922,7 @@ def load_groups(
     starting: bool = False,
     workflow_checked: bool = False,
     all_groups: bool = False,
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     from plans import validate_documents
 
@@ -944,7 +947,7 @@ def load_groups(
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
         return checked_groups(
-            root, config, listed, base, dependents, starting, names, all_groups
+            root, config, listed, base, dependents, starting, names, all_groups, reach
         )
     finally:
         del LISTED[root]
@@ -963,6 +966,7 @@ def checked_groups(
     starting: bool,
     names: list[str],
     all_groups: bool = False,
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     validate_file_sizes(root, config.get("file_size_exceptions", {}), (listed, names))
     groups = config_groups(config)
@@ -983,7 +987,7 @@ def checked_groups(
         groups
         if all_groups
         else affected_groups(
-            root, groups, base, prove_update=True, dependents=dependents
+            root, groups, base, prove_update=True, dependents=dependents, reach=reach
         )
     )
     if all_groups or base is None:
