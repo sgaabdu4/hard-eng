@@ -123,13 +123,25 @@ def test_a_new_record_beside_other_commits_is_refused(
 def test_a_release_pr_that_brings_the_first_record_to_main_passes(
     project: Path,
 ) -> None:
-    main = git(project, "rev-parse", "HEAD")
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "shared": [],
+                "packages": [],
+                "shipping": {**default_policy(), "base": "integration"},
+            }
+        )
+    )
+    main = commit(project, "shipping policy targeting integration")
     git(project, "switch", "-qc", "integration")
     install(project, NEW)
     worked(project, 10, [(10, 0)], "update")
     worked(project, 9, [(10, 1)], "pr1")
+    git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     debt.require_shrink(project, main)
     worked(project, 10, [(10, 1)], "too-many")
+    git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     with pytest.raises(ValueError, match="at most 9 lines; it holds 10"):
         debt.require_shrink(project, main)
 
@@ -542,6 +554,11 @@ def _assert_non_env_companion_refused(
     (project / "lib/smuggle.dart").write_text("void main() {}\n")
     commit(project, "smuggle code + forged 2-commit history")
     with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    with (
+        mock.patch.object(debt_change, "committed_base", return_value=""),
+        pytest.raises(ValueError, match=ALONE),
+    ):
         debt.require_shrink(project, main)
     git(project, "reset", "--hard", "-q", f"{env_tip}~1")
     plan = project / "features/plan-only/PLAN.md"

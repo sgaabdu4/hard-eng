@@ -735,9 +735,9 @@ def _committed_records(root: Path, commits: list[str]) -> list[Record]:
 
 
 def _integration_tip(root: Path, base: str, current: Record) -> str | None:
-    ship_base = committed_base(root, base) or committed_base(root, "HEAD")
+    ship_base = committed_base(root, base)
     if not ship_base:
-        return "HEAD"
+        return None
     ref = f"origin/{ship_base}"
     raw = git_file(root, ref, DEBT_FILE)
     if not raw or ancestor(root, ref, base):
@@ -752,7 +752,7 @@ def _integration_tip(root: Path, base: str, current: Record) -> str | None:
 
 
 def _counted_history(root: Path, base: str, current: Record) -> bool:
-    """True when checked integration history (or, without a shipping policy, `base..HEAD`) holds an earlier uncounted first record matching `current`'s counted schedule(s)."""
+    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record matching `current`'s counted schedule(s)."""
     from plans import _git_output
 
     if not current.schedules or any(not total for total, _ in current.schedules):
