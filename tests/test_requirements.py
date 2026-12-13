@@ -261,6 +261,7 @@ def test_a_rule_file_line_that_restates_a_checked_rule_fails(tmp_path: Path) -> 
         f"- {COVERAGE_ID}: tests must cover at least seventy percent.\n"
         f"- {COVERAGE_ID} = seventy percent coverage.\n"
         f"- Never let package line coverage drop below seventy percent per {COVERAGE_ID}.\n"
+        f"[{COVERAGE_ID}]: Tests must cover at least seventy percent.\n"
         f"- {COVERAGE_ID}\n"
         f"- Coverage → {COVERAGE_ID}.\n"
         f"- Old findings only per {COVERAGE_ID}. Other text stays.\n"
@@ -272,6 +273,7 @@ def test_a_rule_file_line_that_restates_a_checked_rule_fails(tmp_path: Path) -> 
         f"AGENTS.md:3: {COVERAGE_ID} is enforced by a check; cite the ID only",
         f"AGENTS.md:4: {COVERAGE_ID} is enforced by a check; cite the ID only",
         f"AGENTS.md:5: {COVERAGE_ID} is enforced by a check; cite the ID only",
+        f"AGENTS.md:6: {COVERAGE_ID} is enforced by a check; cite the ID only",
     ]
     managed = (
         "<!-- hard-eng:start -->\n"

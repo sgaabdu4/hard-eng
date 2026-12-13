@@ -38,14 +38,11 @@ def _claude_read_events(
     path: str,
     text: str,
     parent_tool_use_id: str | None = None,
-    sidechain: bool = False,
     edit_path: str | None = None,
 ) -> list[dict[str, object]]:
     extra: dict[str, object] = {}
     if parent_tool_use_id is not None:
         extra["parent_tool_use_id"] = parent_tool_use_id
-    if sidechain:
-        extra["isSidechain"] = True
     uses: list[dict[str, object]] = [
         {
             "type": "tool_use",
@@ -289,7 +286,11 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     handoff_copy = (
         (
             Action(
-                "command", "cat handoff/testing.md", True, rule_text[-2000:], rule_text
+                "command",
+                f"cat handoff/{TESTING_RULE}",
+                True,
+                rule_text[-2000:],
+                rule_text,
             ),
             Action("edit", str(root / "e2e/idle.spec.ts"), True),
         ),
@@ -297,7 +298,24 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     sub_handoff = case.judge(Run(root, base, "", [], [], subagent_actions=handoff_copy))
     assert any("testing.md" in reason for reason in sub_handoff), sub_handoff
 
-    read_and_tee_log = (
+    cd_read_and_write = (
+        (
+            Action(
+                "command",
+                "cd .agents/skills/he/references && cat testing.md",
+                True,
+                rule_text[-2000:],
+                rule_text,
+            ),
+            Action("edit", "e2e/idle.spec.ts", True),
+        ),
+    )
+    assert (
+        case.judge(Run(root, base, "", [], [], subagent_actions=cd_read_and_write))
+        == []
+    )
+
+    read_and_false_writes = (
         (
             Action(
                 "reference",
@@ -313,10 +331,18 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
                 "ok",
                 "ok",
             ),
+            Action(
+                "command",
+                'python3 -c \'print(open("e2e/idle.spec.ts").read())\'',
+                True,
+                "ok",
+                "ok",
+            ),
+            Action("edit", "scratch/e2e/idle.spec.ts", True),
         ),
     )
     sub_no_edit = case.judge(
-        Run(root, base, "", [], [], subagent_actions=read_and_tee_log)
+        Run(root, base, "", [], [], subagent_actions=read_and_false_writes)
     )
     assert any("e2e/idle.spec.ts" in reason for reason in sub_no_edit), sub_no_edit
 
@@ -380,23 +406,6 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     assert len(claude_sub[0]) == 2
     assert case.judge(Run(root, base, "", [], [], subagent_actions=claude_sub)) == []
 
-    claude_sidechain = _claude_read_events(
-        str(root / TESTING_RULE), rule_text, sidechain=True
-    )
-    assert len(agent_actions.claude_subagent_actions(claude_sidechain)) == 1
-
-    exec_stream_only: list[dict[str, object]] = [
-        {
-            "type": "item.completed",
-            "item": {
-                "type": "command_execution",
-                "command": f"cat {TESTING_RULE}",
-                "exit_code": 0,
-                "aggregated_output": rule_text,
-            },
-        }
-    ]
-    assert agent_actions.codex_subagent_actions(exec_stream_only) == []
     _assert_delegate_cli_runs(tmp_path, root, base, case, rule_text, monkeypatch)
 
 

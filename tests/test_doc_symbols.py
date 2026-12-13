@@ -145,18 +145,24 @@ def test_a_removed_flag_exported_name_or_config_key_still_named_in_a_core_doc_fa
 def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
     tmp_path: Path,
 ) -> None:
-    """HE-LIVING-DOCS: re-export aliases, Python bindings, dotted TOML keys, .rst docs and moves into tests/ are caught."""
+    """HE-LIVING-DOCS: multiline re-exports, Python re-export aliases, bindings, short-prefix dotted TOML keys, .rst docs and moves into tests/ are caught; TOML table rewrites pass."""
     files = {
         "README.md": (
             "# Tool\n"
-            "Import `legacyClient` or `default_timeout`.\n"
-            "Set `server.legacy_timeout` in `settings.toml`.\n"
+            "Import `legacyClient`, `LegacyClient` or `default_timeout`.\n"
+            "Set `db.legacy_timeout` and `server.kept_timeout` in `settings.toml`.\n"
             "Pass `--rst-masked` and call `dropped_api`.\n"
         ),
         "docs/cli.rst": "CLI\n===\nPass ``--rst-masked``.\n",
-        "src/index.ts": 'export { current as legacyClient } from "./client";\nexport const keep = 1;\n',
+        "src/index.ts": (
+            "export {\n"
+            "  current as legacyClient,\n"
+            "  keptExport,\n"
+            '} from "./client";\n'
+        ),
+        "pkg/__init__.py": "from .client import Client as LegacyClient\nfrom .client import Keep\n",
         "config.py": "default_timeout = 30\nkeep_timeout = 60\nFLAGS = ['--rst-masked']\n",
-        "settings.toml": "server.legacy_timeout = 30\nserver.keep_timeout = 60\n",
+        "settings.toml": "db.legacy_timeout = 30\nserver.kept_timeout = 60\n",
         "api.py": (
             "def dropped_api() -> int:\n    return 1\n\n"
             "def kept_api_one() -> int:\n    return 2\n\n"
@@ -166,9 +172,10 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
     }
     root = project(tmp_path, files)
     base = git(root, "rev-parse", "HEAD")
-    (root / "src/index.ts").write_text("export const keep = 1;\n")
+    (root / "src/index.ts").write_text('export {\n  keptExport,\n} from "./client";\n')
+    (root / "pkg/__init__.py").write_text("from .client import Keep\n")
     (root / "config.py").write_text("keep_timeout = 60\nFLAGS = []\n")
-    (root / "settings.toml").write_text("server.keep_timeout = 60\n")
+    (root / "settings.toml").write_text("[server]\nkept_timeout = 60\n")
     (root / "tests").mkdir()
     git(root, "mv", "api.py", "tests/api_fixture.py")
     (root / "tests/api_fixture.py").write_text(
@@ -180,12 +187,14 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
     message = branch_refusal(root, base)
     for expected in (
         "`legacyClient` was removed by this branch but a core doc still names it at README.md:2",
+        "`LegacyClient` was removed by this branch but a core doc still names it at README.md:2",
         "`default_timeout` was removed by this branch but a core doc still names it at README.md:2",
-        "`server.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
+        "`legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
         "`--rst-masked` was removed by this branch but a core doc still names it at README.md:4",
         "`dropped_api` was removed by this branch but a core doc still names it at README.md:4",
     ):
         assert expected in message, message
+    assert "kept_timeout" not in message, message
 
 
 def test_a_name_still_present_elsewhere_in_the_project_passes(tmp_path: Path) -> None:
