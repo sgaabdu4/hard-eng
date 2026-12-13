@@ -184,9 +184,7 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
     ]
     assert all("indexed XPath" in hit for hit in found)
 
-    dom_eval = (
-        'document.evaluate(\n  `\n//tr[2]`,\n  document, null, 0, null\n);\n'
-    )
+    dom_eval = "document.evaluate(\n  `\n//tr[2]`,\n  document, null, 0, null\n);\n"
     assert [hit.split(" ")[0] for hit in _hits("tests/e2e/eval.spec.ts", dom_eval)] == [
         "tests/e2e/eval.spec.ts:3"
     ]
@@ -272,7 +270,9 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
         "        y=45,\n"
         "    )\n"
     )
-    assert [hit.split(" ")[0] for hit in _hits("tests/test_canvas.py", kw_mouse_py)] == [
+    assert [
+        hit.split(" ")[0] for hit in _hits("tests/test_canvas.py", kw_mouse_py)
+    ] == [
         "tests/test_canvas.py:4",
         "tests/test_canvas.py:5",
     ]
