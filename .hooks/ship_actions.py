@@ -330,6 +330,27 @@ def _safe_parents(checkout: Path, target: Path, submodules: set[Path]) -> bool:
     )
 
 
+def _main_roots(root: Path) -> set[Path]:
+    with suppress(ShippingError, OSError):
+        listed = worktrees(root)
+        if listed and "bare" not in listed[0] and (top := listed[0].get("worktree")):
+            return {Path(top), Path(top).resolve()}
+    return set()
+
+
+def _copyable(
+    root: Path, source: Path, name: str, resolved: Path, cache: list[set[Path]]
+) -> bool:
+    if within_root(source, resolved):
+        return True
+    if not source.is_symlink():
+        return False
+    cache[:] = cache or [_main_roots(root)]
+    return source.readlink() in {r / name for r in cache[0]} and any(
+        within_root(source, r) for r in cache[0]
+    )
+
+
 def _strip_legacy_dart_links(
     root: Path, checkout: Path, wanted: list[tuple[str, bool]]
 ) -> None:
@@ -340,16 +361,13 @@ def _strip_legacy_dart_links(
     ]
     if not links:
         return
-    roots = {root, root.resolve()}
+    roots = {root, root.resolve()} | _main_roots(root)
     legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
     if not legacy:
         return
     untracked = set(
-        filter(
-            None,
-            git(checkout, "ls-files", "-z", "--others", "--", *legacy).split("\0"),
-        )
-    )
+        git(checkout, "ls-files", "-z", "--others", "--", *legacy).split("\0")
+    ) - {""}
     for name in legacy:
         if name in untracked:
             (checkout / name).unlink()
@@ -375,6 +393,7 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
     }
     imported = imported_files(checkout, missing) if missing else set()
     resolved: Path | None = None
+    main_cache: list[set[Path]] = []
     submodules = _submodule_paths(checkout) if wanted else set()
     for name, copied in wanted:
         if name in dart and name not in imported:
@@ -384,7 +403,7 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
             continue
         if copied and not source.is_dir():
             resolved = resolved or root.resolve()
-            if within_root(source, resolved) and _safe_parents(
+            if _copyable(root, source, name, resolved, main_cache) and _safe_parents(
                 checkout, target, submodules
             ):
                 target.parent.mkdir(parents=True, exist_ok=True)

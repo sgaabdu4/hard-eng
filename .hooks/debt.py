@@ -800,8 +800,12 @@ def sole_update(root: Path, base: str) -> bool:
 
 
 def judged_update(root: Path, base: str) -> bool:
-    """The change holds only a Hard Eng update, so CI derives its debt record again."""
-    return update_change(root, base) and sole_update(root, base)
+    """The change holds only a Hard Eng update, or a first-record update with clean `environments/*.json` fixes, so CI derives its debt record again."""
+    if not update_change(root, base):
+        return False
+    from debt_change import first_record_update
+
+    return first_record_update(root, base)
 
 
 def counted_schedules(
@@ -886,27 +890,6 @@ def refused_at_end(refused: list[str]) -> bool:
 def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
     if problems := shrink_problems(root, base, full):
         raise ValueError("\n".join(problems))
-
-
-def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
-    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone, or in the first install, which may bring project files such as its performance suite; a release PR that carries the update and counted PRs only keeps its share."""
-    if base is None:
-        return []
-    if current.pending or current.schedules == [(current.lines(), 0)]:
-        from debt_change import UPDATE_ALONE
-
-        if git_file(root, base, SOURCE_FILE) is None or sole_update(root, base):
-            return []
-        return [UPDATE_ALONE]
-    if not sole_update(root, base):
-        if (count := current.lines()) <= (allowed := current.allowed()):
-            return []
-        return [
-            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
-        ]
-    return [
-        f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
-    ]
 
 
 def waiting_problems(

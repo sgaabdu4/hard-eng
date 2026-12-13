@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import cast
 
 from debt import (
@@ -12,6 +12,7 @@ from debt import (
     Record,
     base_record,
     git_file,
+    load_record,
     parse,
     sole_update,
     update_change,
@@ -559,7 +560,6 @@ def record_problems(
     """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
     from debt import (
         growth,
-        new_file_problems,
         no_change,
         schedule_problems,
         update_problems,
@@ -656,6 +656,48 @@ def refuse_mark(
         raise ValueError(UPDATE_ALONE)
 
 
+def _env_json(path: str) -> bool:
+    from env_config_names import ENV_DIR
+
+    return PurePosixPath(path).parent == PurePosixPath(ENV_DIR) and path.endswith(
+        ".json"
+    )
+
+
+def first_record_env_fix(root: Path, base: str, record: Record | None = None) -> bool:
+    """True when a verified first-record update carries only companion `environments/*.json` fixes and `HE-ENV-CONFIG` is clean."""
+    from env_config import env_config_findings
+    from plans import _git_output
+
+    if record is not None and "HE-ENV-CONFIG" in record.rules:
+        return False
+    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
+    names = set(diff.splitlines()) - {DEBT_FILE}
+    env_files = {name for name in names if _env_json(name)}
+    rest = names - env_files
+    return (
+        bool(env_files)
+        and bool(rest)
+        and git_file(root, base, SOURCE_FILE) is not None
+        and update_alone(root, base, rest)
+        and not env_config_findings(root)
+    )
+
+
+def first_record_update(root: Path, base: str, record: Record | None = None) -> bool:
+    """True for a sole Hard Eng update, or a verified first-record update carrying only clean `environments/*.json` fixes."""
+    if sole_update(root, base):
+        return True
+    if not update_change(root, base) or own_record(root, base) is not None:
+        return False
+    if record is None:
+        try:
+            record = load_record(root)
+        except ValueError:
+            return False
+    return first_record_env_fix(root, base, record)
+
+
 def beside_other_work(
     root: Path, base: str | None, before: Record | None, updating: bool, new: Record
 ) -> bool:
@@ -667,7 +709,28 @@ def beside_other_work(
         and new.lines()
         and git_file(root, base, SOURCE_FILE)
         and not sole_update(root, base)
+        and not first_record_env_fix(root, base, new)
     )
+
+
+def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
+    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or with clean `environments/*.json` fixes), or in the first install, which may bring project files such as its performance suite; a release PR that carries the update and counted PRs only keeps its share."""
+    if base is None:
+        return []
+    sole = first_record_update(root, base, current)
+    if current.pending or current.schedules == [(current.lines(), 0)]:
+        if git_file(root, base, SOURCE_FILE) is None or sole:
+            return []
+        return [UPDATE_ALONE]
+    if not sole:
+        if (count := current.lines()) <= (allowed := current.allowed()):
+            return []
+        return [
+            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
+        ]
+    return [
+        f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
+    ]
 
 
 def dependency_bump(root: Path, base: str) -> bool:
