@@ -1,0 +1,313 @@
+"""A join of landed hotfixes from the default branch skips only their unchanged history."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from conftest import commit, git
+from plan_order import order_problem
+from test_plan_order import (
+    FIX,
+    GRANTED,
+    PLAN,
+    PROPOSED,
+    REGRESSION,
+    ROW,
+    TEST,
+    autonomous_branch,
+    fix_plan,
+    on_this_machine,
+    plan,
+    write,
+)
+
+HOTFIX_LINES = 'Hotfix: "tax is wrong, fix only that" — chat, 6 Dec\nFollow-up: None'
+
+
+def late_hotfix(root: Path, test: str) -> str:
+    row = REGRESSION.replace("test_tax", test)
+    hotfix = fix_plan(row).replace("Status: Ready", f"Status: Ready\n{HOTFIX_LINES}")
+    write(root, PLAN, hotfix)
+    commit(root, "plan first")
+    write(root, FIX, f"TOTAL = '{test}'\n")
+    commit(root, "fix")
+    write(root, TEST, f"def {test}():\n    assert True\n")
+    return commit(root, "test after the fix")
+
+
+def default_tip(root: Path, tip: str) -> None:
+    git(root, "update-ref", "refs/remotes/origin/main", tip)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+
+def develop_beside(root: Path) -> tuple[str, str]:
+    default = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    git(root, "switch", "-qc", "develop")
+    write(root, "src/develop.py", "z = 0\n")
+    develop = commit(root, "develop work")
+    git(root, "switch", "-q", default)
+    return default, develop
+
+
+def join(root: Path, default: str, develop: str) -> None:
+    git(root, "switch", "-qc", "join", develop)
+    git(root, "merge", "-q", "--no-ff", default, "-m", "Join the default branch")
+
+
+@pytest.mark.parametrize("landed", [True, False])
+def test_a_join_does_not_judge_the_history_of_a_hotfix_the_default_branch_holds(
+    repository: Path, landed: bool
+) -> None:
+    start = git(repository, "rev-parse", "HEAD")
+    default, develop = develop_beside(repository)
+    tip = late_hotfix(repository, "test_tax")
+    default_tip(repository, tip if landed else start)
+    join(repository, default, develop)
+    if landed:
+        order_problem(repository, develop)
+    else:
+        with pytest.raises(ValueError, match="regression first"):
+            order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("merges_main", [False, True])
+def test_a_backport_that_copies_a_landed_hotfix_plan_is_still_judged(
+    repository: Path, merges_main: bool
+) -> None:
+    default, develop = develop_beside(repository)
+    tip = late_hotfix(repository, "test_tax")
+    default_tip(repository, tip)
+    hotfix_text = (repository / PLAN).read_text()
+    git(repository, "switch", "-qc", "backport", develop)
+    write(repository, FIX, "TOTAL = 'test_tax'\n")
+    commit(repository, "backport fix")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    commit(repository, "backport test after fix")
+    write(repository, PLAN, hotfix_text)
+    commit(repository, "copy landed hotfix plan")
+    if merges_main:
+        git(repository, "merge", "-q", "--no-ff", default, "-m", "Merge main")
+    with pytest.raises(ValueError, match="regression first"):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("new_mock", [False, True])
+def test_a_join_needs_no_records_here_for_a_landed_autonomous_hotfix_mock(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, new_mock: bool
+) -> None:
+    on_this_machine(monkeypatch)
+    default, develop = develop_beside(repository)
+    autonomous_branch(repository)
+    hotfix = plan(PROPOSED, GRANTED).replace(
+        "Status: Ready", f"Status: Ready\n{HOTFIX_LINES}"
+    )
+    write(repository, PLAN, hotfix)
+    default_tip(repository, commit(repository, "the hotfix plan"))
+    join(repository, default, develop)
+    if not new_mock:
+        order_problem(repository, develop)
+        return
+    write(repository, "previews/later.png", "later png bytes")
+    write(repository, PLAN, hotfix.replace("previews/after.png", "previews/later.png"))
+    commit(repository, "a new mock under the landed plan")
+    with pytest.raises(ValueError, match="previews/later.png.*`look`"):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("late_followup", [False, True])
+def test_a_followup_editing_a_shared_test_file_keeps_a_landed_mock_exemption(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, late_followup: bool
+) -> None:
+    on_this_machine(monkeypatch)
+    default, develop = develop_beside(repository)
+    autonomous_branch(repository)
+    hotfix = plan(PROPOSED, GRANTED).replace(
+        "Status: Ready", f"Status: Ready\n{HOTFIX_LINES}"
+    )
+    write(repository, PLAN, hotfix)
+    commit(repository, "the hotfix plan")
+    write(repository, TEST, "def test_works():\n    assert True\n")
+    default_tip(repository, commit(repository, "the hotfix test"))
+    join(repository, default, develop)
+    followup = "features/followup/PLAN.md"
+    followup_plan = plan().replace(
+        ROW, f"{ROW}\n- [ ] Follow-up → `{TEST}::test_followup`"
+    )
+    shared = (repository / TEST).read_text() + "def test_followup():\n    assert True\n"
+    if late_followup:
+        write(repository, TEST, shared)
+        commit(repository, "followup test before plan")
+        write(repository, followup, followup_plan)
+        commit(repository, "followup plan after test")
+        with pytest.raises(ValueError, match="plan first.*test_followup"):
+            order_problem(repository, develop)
+    else:
+        write(repository, followup, followup_plan)
+        commit(repository, "followup plan first")
+        write(repository, TEST, shared)
+        commit(repository, "followup test in shared file")
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("late_fix", [False, True])
+def test_a_followup_fixing_the_same_file_after_a_join_is_judged_on_its_own_commits(
+    repository: Path, late_fix: bool
+) -> None:
+    default, develop = develop_beside(repository)
+    default_tip(repository, late_hotfix(repository, "test_tax"))
+    join(repository, default, develop)
+    git(repository, "switch", "-q", default)
+    write(repository, "src/later.py", "LATER = 1\n")
+    default_tip(repository, commit(repository, "newer unrelated hotfix on main"))
+    git(repository, "switch", "-q", "join")
+    followup = "features/followup/PLAN.md"
+    write(
+        repository,
+        followup,
+        fix_plan(REGRESSION.replace("test_tax", "test_rounding")),
+    )
+    commit(repository, "followup plan first")
+    shared = (repository / TEST).read_text() + "def test_rounding():\n    assert True\n"
+    if late_fix:
+        write(repository, FIX, "TOTAL = 'rounding'\n")
+        commit(repository, "followup fix before test")
+        write(repository, TEST, shared)
+        commit(repository, "followup test after fix")
+        with pytest.raises(ValueError, match="regression first.*test_rounding"):
+            order_problem(repository, develop)
+    else:
+        write(repository, TEST, shared)
+        commit(repository, "followup failing test")
+        write(repository, FIX, "TOTAL = 'rounding'\n")
+        commit(repository, "followup fix")
+        order_problem(repository, develop)
+
+
+def test_an_ordinary_late_test_branch_skips_hotfix_git_lookups(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import change_size
+    import forge
+    import plan_hotfix
+
+    calls: list[object] = []
+
+    def fail_if_called(*args: object) -> None:
+        calls.append(args)
+        raise AssertionError("hotfix git lookup should not run without a hotfix plan")
+
+    monkeypatch.setattr(change_size, "held_text", fail_if_called)
+    monkeypatch.setattr(forge, "release_branch", fail_if_called)
+    monkeypatch.setattr(plan_hotfix, "unlanded_commits", fail_if_called)
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "fix before test")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    write(repository, PLAN, fix_plan())
+    commit(repository, "plan and test after fix")
+    with pytest.raises(ValueError, match="regression first"):
+        order_problem(repository, base)
+    assert calls == []
+
+
+@pytest.mark.parametrize("picked_up", ["at the branch point", "by a merge"])
+@pytest.mark.parametrize("late", [True, False])
+def test_a_later_fix_under_a_landed_hotfix_plan_is_still_judged(
+    repository: Path, picked_up: str, late: bool
+) -> None:
+    default, develop = develop_beside(repository)
+    tip = late_hotfix(repository, "test_tax")
+    default_tip(repository, tip)
+    point = tip
+    if picked_up == "by a merge":
+        join(repository, default, develop)
+        point = develop
+    if late:
+        late_hotfix(repository, "test_rounding")
+        with pytest.raises(
+            ValueError, match=f"regression first — `{TEST}::test_rounding`"
+        ):
+            order_problem(repository, point)
+        return
+    row = REGRESSION.replace("test_tax", "test_rounding")
+    write(
+        repository,
+        PLAN,
+        (repository / PLAN).read_text().replace(REGRESSION, f"{REGRESSION}\n{row}"),
+    )
+    commit(repository, "followup row in landed hotfix plan")
+    write(
+        repository,
+        TEST,
+        (repository / TEST).read_text() + "def test_rounding():\n    assert True\n",
+    )
+    commit(repository, "followup failing test")
+    write(repository, FIX, "TOTAL = 'test_rounding'\n")
+    commit(repository, "followup fix")
+    order_problem(repository, point)
+
+
+def test_a_mock_retry_still_catches_a_late_same_named_followup_regression_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_this_machine(monkeypatch)
+    default, develop = develop_beside(repository)
+    autonomous_branch(repository)
+    hotfix = (
+        plan(PROPOSED, GRANTED)
+        .replace("Status: Ready", f"Status: Ready\n{HOTFIX_LINES}")
+        .replace("test_works", "test_tax")
+    )
+    write(repository, PLAN, hotfix)
+    commit(repository, "the hotfix plan")
+    write(repository, TEST, "def test_tax():\n    assert True\n")
+    default_tip(repository, commit(repository, "the hotfix test"))
+    join(repository, default, develop)
+    followup = "features/followup/PLAN.md"
+    write(repository, followup, fix_plan())
+    commit(repository, "followup plan first")
+    write(repository, FIX, "TOTAL = 2\n")
+    commit(repository, "followup fix before test")
+    write(
+        repository,
+        TEST,
+        (repository / TEST).read_text()
+        + "class TestFollowup:\n    def test_tax(self):\n        assert True\n",
+    )
+    commit(repository, "followup same-named test after fix")
+    with pytest.raises(ValueError, match="regression first.*test_tax"):
+        order_problem(repository, develop)
+
+
+def test_an_unmerged_hotfix_branch_skips_rev_list_when_merge_base_matches_point(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_hotfix
+
+    point = git(repository, "rev-parse", "HEAD")
+    git(repository, "switch", "-qc", "other")
+    write(repository, "src/later.py", "LATER = 1\n")
+    default_tip(repository, commit(repository, "newer main commit"))
+    git(repository, "switch", "-q", "-")
+    late_hotfix(repository, "test_tax")
+    seen: list[list[str]] = []
+
+    class SpySubprocess:
+        def run(
+            self,
+            cmd: list[str],
+            *,
+            cwd: Path,
+            capture_output: bool,
+            text: bool,
+            check: bool,
+        ) -> subprocess.CompletedProcess[str]:
+            seen.append(cmd)
+            return subprocess.run(
+                cmd, cwd=cwd, capture_output=capture_output, text=text, check=check
+            )
+
+    monkeypatch.setattr(plan_hotfix, "subprocess", SpySubprocess())
+    with pytest.raises(ValueError, match="regression first"):
+        order_problem(repository, point)
+    assert not any("rev-list" in cmd for cmd in seen)

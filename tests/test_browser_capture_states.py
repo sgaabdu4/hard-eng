@@ -110,7 +110,7 @@ def test_a_url_with_a_password_or_a_secret_keeps_its_steps_but_no_url(
     tmp_path: Path, url: str
 ) -> None:
     from browser_states import Page, keep_replay, replay_page
-    from ui_measure import recorded_route
+    from route_privacy import recorded_route
 
     if "x-vercel-protection-bypass" in url:
         assert recorded_route(url) == "https://preview.example.com/"

@@ -775,19 +775,33 @@ let headRow = pageHead?.parentElement;
 while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS)) headRow = headRow.parentElement;
 if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
 const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
-const grouped = (el) => {
-  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, el.getBoundingClientRect())) return true;
+const underTitle = (el, b) => {
+  if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("li,tr,[role=listitem],[role=row],form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
+  let block = pageHead;
+  while (block.parentElement && !block.parentElement.contains(el)) block = block.parentElement;
+  if (!block.parentElement || block.parentElement.matches("body,main,form,dialog,[role=main]")) return false;
+  let next = block.nextElementSibling;
+  while (next && !next.getClientRects().length && getComputedStyle(next).display !== "contents") next = next.nextElementSibling;
+  if (!next?.contains(el)) return false;
+  for (let n = el.parentElement; n !== block.parentElement; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (opaque(s.backgroundColor) || s.boxShadow !== "none" || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")) return false;
+  }
+  return !lines.some((run) => next.contains(run.n) && run.rects.some((r) => r.bottom <= b.top + 1));
+};
+const grouped = (el, b) => {
+  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;
   for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
   return false;
 };
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;
-  if (grouped(el)) {
+  const b = el.getBoundingClientRect();
+  if (grouped(el, b)) {
     reach.push({ at, grouped: true });
     continue;
   }
-  const b = el.getBoundingClientRect();
   const chain = new Map();
   let depth = 0;
   for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
@@ -914,52 +928,6 @@ def checkout_state(root: Path) -> dict[str, object]:
     return {"commit": commit, "dirty": screen_dirty(root, commit)}
 
 
-def _secret_pair(pair: str) -> bool:
-    from urllib.parse import unquote
-
-    from secret_text import (
-        URL_CREDENTIAL_PARAM_KEYS,
-        is_secret_key,
-        is_secret_value,
-    )
-
-    key, _, value = (unquote(part) for part in pair.partition("="))
-    return (
-        key.lower() in URL_CREDENTIAL_PARAM_KEYS
-        or is_secret_key((key,))
-        or is_secret_value(value)
-    )
-
-
-def _public_pairs(text: str) -> str:
-    return "&".join(pair for pair in text.split("&") if not _secret_pair(pair))
-
-
-def _without_secret_pairs(route: str) -> str:
-    before, _, fragment = route.partition("#")
-    path, _, query = before.partition("?")
-    query = _public_pairs(query) if query else ""
-    if "?" in fragment:
-        view, _, pairs = fragment.partition("?")
-        pairs = _public_pairs(pairs)
-        fragment = f"{view}?{pairs}" if pairs else view
-    elif "=" in fragment and not fragment.startswith("/"):
-        fragment = _public_pairs(fragment)
-    return path + (f"?{query}" if query else "") + (f"#{fragment}" if fragment else "")
-
-
-def recorded_route(route: str) -> str:
-    import re
-    from urllib.parse import unquote
-
-    from browser import EMAIL
-
-    if "?" in route or "#" in route:
-        route = _without_secret_pairs(route)
-    plain = unquote(route)
-    return re.sub(EMAIL, "[hidden]", plain) if re.search(EMAIL, plain) else route
-
-
 def write_record(
     root: Path,
     image: Path,
@@ -974,6 +942,7 @@ def write_record(
     settle_limit: bool = False,
 ) -> Path:
     from capture_fresh import engine_pins
+    from route_privacy import recorded_route
 
     payload: dict[str, object] = {
         "image": image.name,

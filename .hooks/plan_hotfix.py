@@ -141,12 +141,16 @@ def held_problem(root: Path, plan: str, text: str, changed: set[str]) -> str | N
     )
 
 
+def is_hotfix_text(text: str) -> bool:
+    return "\nHotfix:" in f"\n{header(text)}"
+
+
 def _holds(root: Path, commit: str, plan: str) -> bool:
     """Whether `commit` holds the plan with its `Hotfix:` line: at the branch point it has landed, so a later edit is the follow-up's work."""
     from change_size import held_text
 
     text = held_text(root, commit, plan)
-    return text is not None and "\nHotfix:" in f"\n{header(text)}"
+    return text is not None and is_hotfix_text(text)
 
 
 def _carried(root: Path, plan: str) -> bool:
@@ -154,6 +158,39 @@ def _carried(root: Path, plan: str) -> bool:
     from forge import release_branch
 
     return _holds(root, f"refs/remotes/origin/{release_branch(root)}", plan)
+
+
+def unlanded_commits(root: Path, point: str) -> tuple[str, set[str]] | None:
+    """The default-branch commit HEAD contains and the commits in `point..HEAD` that the default branch lacks."""
+    from forge import release_branch
+
+    ref = f"refs/remotes/origin/{release_branch(root)}"
+    base = subprocess.run(
+        ["git", "merge-base", "HEAD", ref],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    merged = base.stdout.strip() if base.returncode == 0 else ""
+    if not merged or merged == point:
+        return None
+    span = f"{point}..HEAD"
+    done = subprocess.run(
+        ["git", "rev-list", span, "--not", ref],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return (merged, set(done.stdout.splitlines())) if done.returncode == 0 else None
+
+
+def carried(root: Path, point: str, merged: str, plan: str, text: str) -> bool:
+    """The branch brings, unchanged, a hotfix plan that the merged default-branch commit holds and its branch point lacks."""
+    from change_size import held_text
+
+    return not _holds(root, point, plan) and held_text(root, merged, plan) == text
 
 
 def _is_hotfix(path: Path) -> bool:

@@ -597,9 +597,18 @@ def test_name(test: list[tuple[int, str]]) -> str | None:
 
 
 def unwrapped(name: str) -> str:
-    if name[1:] and name[0] == name[-1] and name[0] in "`'\"":
+    if name[4:] and name[:2] == name[-2:] == "``":
+        return name[2:-2].strip()
+    if name[1:] and name[0] == name[-1] == "`":
         return name[1:-1]
     return name
+
+
+def listed(lead: str) -> bool:
+    if lead in ("", "- ", "* "):
+        return True
+    bullet = lead.strip()
+    return not bullet or (bullet in ("-", "*") and lead[-1] != bullet)
 
 
 def part_ends(text: str, start: int) -> Iterator[int]:
@@ -611,12 +620,8 @@ def part_ends(text: str, start: int) -> Iterator[int]:
 
 def recorded_parts(text: str) -> tuple[str, str] | None:
     lead, found, rest = text.partition("Removed test:")
-    if not found:
+    if not found or not listed(lead):
         return None
-    if lead not in ("", "- ", "* "):
-        bullet = lead.strip()
-        if bullet and (bullet not in ("-", "*") or lead[-1] == bullet):
-            return None
     if "\n" not in rest and ":::" not in rest:
         match rest.split("::"):
             case [path, name, reason] if (
@@ -638,37 +643,57 @@ def backtracked_parts(rest: str) -> tuple[str, str] | None:
 
 
 def recorded_removals(added: dict[str, list[tuple[int, str]]]) -> set[tuple[str, str]]:
-    return {
-        (parts[0].strip("`"), unwrapped(parts[1]))
-        for name, lines in added.items()
-        if PurePosixPath(name).name == "PLAN.md"
-        for _, text in lines
-        if "Removed test:" in text and (parts := recorded_parts(text))
-    }
+    found: set[tuple[str, str]] = set()
+    for name, lines in added.items():
+        if PurePosixPath(name).name != "PLAN.md":
+            continue
+        for _, text in lines:
+            if "Removed test:" in text and (parts := recorded_parts(text)):
+                path = parts[0].strip("`")
+                found |= {(path, parts[1]), (path, unwrapped(parts[1]))}
+    return found
+
+
+def removed_files(root: Path, added: dict[str, list[tuple[int, str]]]) -> set[str]:
+    found: set[str] = set()
+    for name, lines in added.items():
+        if PurePosixPath(name).name != "PLAN.md":
+            continue
+        for _, text in lines:
+            if "Removed test file:" not in text:
+                continue
+            lead, _, rest = text.partition("Removed test file:")
+            path, cut, reason = rest.partition("::")
+            path = path.strip().strip("`")
+            if listed(lead) and cut and reason.strip() and path:
+                found |= set() if os.path.lexists(root / path) else {path}
+    return found
 
 
 def judged_tests(
     blocks: list[tuple[str, list[tuple[int, str]]]], recorded: set[tuple[str, str]]
-) -> list[tuple[str, list[str], list[str]]]:
-    judged: list[tuple[str, list[str], list[str]]] = []
+) -> list[tuple[str, list[str], list[str], str | None]]:
+    judged: list[tuple[str, list[str], list[str], str | None]] = []
     for name, block in blocks:
         for test in split_tests(name, block):
-            if recorded and (name, test_name(test)) in recorded:
-                continue
             if lines := assertion_lines(name, test):
+                called = test_name(test)
+                if (name, called) in recorded:
+                    continue
                 words = WORD.findall("\n".join([t for _, t in test]))
-                judged.append((name, words, [f"{name}:{n}" for n, _ in lines]))
+                label = called and f"{name} :: {called}"
+                judged.append((name, words, [f"{name}:{n}" for n, _ in lines], label))
     return judged
 
 
 def lost_assertions(
     blocks: list[tuple[str, list[tuple[int, str]]]],
-    judged: list[tuple[str, list[str], list[str]]],
+    judged: list[tuple[str, list[str], list[str], str | None]],
     retired: tuple[set[str], set[str]],
-) -> list[str]:
+) -> dict[str, str | None]:
     names, modules = retired
     if not names and not modules:
-        return [line for _, _, lines in judged for line in lines]
+        return {line: label for _, _, lines, label in judged for line in lines}
     imported: dict[str, set[str]] = {}
     if modules:
         for name, block in blocks:
@@ -679,12 +704,12 @@ def lost_assertions(
                 for word in WORD.findall(text)
             )
     gone = {name: names | words - SYNTAX for name, words in imported.items()}
-    return [
-        line
-        for name, words, lines in judged
+    return {
+        line: label
+        for name, words, lines, label in judged
         if gone.get(name, names).isdisjoint(words)
         for line in lines
-    ]
+    }
 
 
 def package_removals(

@@ -432,7 +432,11 @@ def skip_problem(
 
 
 def plan_problems(
-    root: Path, base: str, names: list[str], person: Callable[[], str | None]
+    root: Path,
+    base: str,
+    names: list[str],
+    person: Callable[[], str | None],
+    cited: Callable[[str], str | None],
 ) -> list[str]:
     """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words."""
     from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
@@ -464,14 +468,27 @@ def plan_problems(
         ]
     if not added or (words := person()) is None:
         return []
-    return [
-        f"{name}: the line `{line[:80]}` says that the person decided a skip, "
-        "but no words in double quotes in it come from the person's messages in "
-        "this session. This check reads only this session."
-        + skip_cases(skip_kind(line))
-        for name, line in added
-        if not any(
-            " ".join((a or b).split()).lower() in words
-            for a, b in PERSON_QUOTE.findall(line)
+    problems: list[str] = []
+    for name, line in added:
+        quotes = [
+            " ".join((a or b).split()).lower() for a, b in PERSON_QUOTE.findall(line)
+        ]
+        if any(quote in words for quote in quotes):
+            continue
+        session = line.partition("(session ")[2].partition(")")[0].strip()
+        other = cited(session) if session else None
+        if other is not None and any(quote in other for quote in quotes):
+            continue
+        problems.append(
+            f"{name}: the line `{line[:80]}` "
+            + (
+                f"cites session {session}, but no transcript of that session was "
+                "found on this machine."
+                if session and other is None
+                else "says that the person decided a skip, but no words in double "
+                "quotes in it come from the person's messages in this session or in "
+                "a session that it cites."
+            )
+            + skip_cases(skip_kind(line))
         )
-    ]
+    return problems

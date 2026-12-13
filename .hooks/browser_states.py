@@ -133,8 +133,8 @@ def _unescape_css(text: str) -> str:
 
 
 def _secret_fragment(text: str) -> bool:
+    from route_privacy import _secret_pair, recorded_route
     from secret_text import is_secret_value, parse_url_safe
-    from ui_measure import _secret_pair, recorded_route
 
     text = _unescape_css(text)
     if not text:
@@ -149,8 +149,8 @@ def _secret_fragment(text: str) -> bool:
 
 
 def _step_has_secret(target: str) -> bool:
+    from route_privacy import recorded_route
     from secret_text import is_secret_key, is_secret_value
-    from ui_measure import recorded_route
 
     for match in ATTR_STEP.finditer(target):
         attr, q1, q2, bare = match.groups()
@@ -171,7 +171,7 @@ def _step_has_secret(target: str) -> bool:
 def keep_replay(images: list[Path], page: Page) -> None:
     from urllib.parse import urlsplit
 
-    from ui_measure import recorded_route
+    from route_privacy import recorded_route
 
     parts = urlsplit(page.url)
     hidden_url = bool(

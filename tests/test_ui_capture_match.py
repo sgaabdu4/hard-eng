@@ -300,9 +300,9 @@ JWT = (
 def test_the_recorded_route_drops_secret_pairs_and_keeps_the_rest(
     page: str, route: str
 ) -> None:
-    import ui_measure
+    from route_privacy import recorded_route
 
-    assert ui_measure.recorded_route(page) == route
+    assert recorded_route(page) == route
 
 
 @pytest.mark.parametrize(
