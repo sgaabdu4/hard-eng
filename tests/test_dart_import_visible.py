@@ -815,6 +815,12 @@ def test_multiline_cond_triple_quote_and_narrow_manifest_reads(
     assert is_visible(Change(rel_path, _patch(old_esc, new_in), new_in, read=spy_read))
     assert reads == 0
 
+    new_pkg_esc = "import 'package:app/shared/a.dart';\n" + WIDGET_BODY
+    assert is_visible(
+        Change(rel_path, _patch(old_esc, new_pkg_esc), new_pkg_esc, read=spy_read)
+    )
+    assert reads == 0
+
 
 def test_conditional_prefix_swap_quoted_yaml_and_two_commit_move(
     tmp_path: Path,
