@@ -108,16 +108,15 @@ SHELL_BREAKS = frozenset({"&&", "||", ";", "|", "\n"})
 BLOCK_OPEN = frozenset({"if", "case", "while", "until", "for"})
 BLOCK_CLOSE = frozenset({"fi", "esac", "done"})
 READ_COMMANDS = frozenset(
-    {"cat", "head", "tail", "sed", "awk", "nl", "less", "more", "grep", "rg"}
+    {"cat", "head", "tail", "sed", "nl", "less", "more", "grep", "rg"}
 )
-PATTERN_READERS = frozenset({"sed", "awk", "grep", "rg"})
-EXPR_FLAGS = frozenset({"-e", "-f", "--regexp", "--expression", "--file"})
+PATTERN_READERS = frozenset({"grep", "rg"})
+EXPR_FLAGS = frozenset({"-e", "--regexp"})
+SED_SAFE_CHARS = frozenset("0123456789,$;p ")
 VALUE_FLAGS: dict[str, frozenset[str]] = {
     "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
     "tail": frozenset({"-n", "-c", "--lines", "--bytes"}),
     "nl": frozenset({"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"}),
-    "sed": frozenset({"-e", "-f", "--expression", "--file"}),
-    "awk": frozenset({"-f", "-F", "-v", "--file"}),
     "grep": frozenset(
         {
             "-e",
@@ -255,37 +254,52 @@ def _shell_segments(
     return segments
 
 
-def _safe_sed_filter(segment: list[str]) -> bool:
-    scripts: list[str] = []
+def _sed_flag(tok: str) -> tuple[bool, bool, str | None]:
+    if tok in {"-n", "--quiet", "--silent"}:
+        return (True, False, None)
+    if tok in {"-e", "--expression"}:
+        return (True, True, None)
+    if tok.startswith("--expression="):
+        return (True, False, tok.partition("=")[2])
+    if tok.startswith("--") or tok == "-":
+        return (False, False, None)
+    rest = tok[1:].lstrip("n")
+    if rest == "e":
+        return (True, True, None)
+    if rest.startswith("e"):
+        return (True, False, rest[1:])
+    return (False, False, None)
+
+
+def _sed_file_args(segment: list[str], piped: bool) -> list[str] | None:
+    exprs: list[str] = []
+    pos: list[str] = []
     take_expr = False
     for tok in segment[1:]:
         if take_expr:
-            scripts.append(tok)
+            exprs.append(tok)
             take_expr = False
-        elif tok in {"-f", "--file"} or tok.startswith(("--file=", "-f")):
-            return False
-        elif tok in {"-e", "--expression"}:
-            take_expr = True
-        elif tok.startswith("--expression="):
-            scripts.append(tok.partition("=")[2])
-        elif tok.startswith("-e") and len(tok) > 2:
-            scripts.append(tok[2:])
-        elif not tok.startswith("-") and not scripts:
-            scripts.append(tok)
-    return bool(scripts) and all(
-        all(ch in "0123456789,$;p " for ch in script) for script in scripts
-    )
+        elif tok.startswith("-"):
+            ok, take_expr, expr = _sed_flag(tok)
+            if not ok:
+                return None
+            if expr is not None:
+                exprs.append(expr)
+        else:
+            pos.append(tok)
+    scripts, files = (exprs, pos) if exprs else (pos[:1], pos[1:])
+    if take_expr or not scripts or (piped and files):
+        return None
+    return files if all(set(s) <= SED_SAFE_CHARS for s in scripts) else None
 
 
-def _safe_pipe_stage(segment: list[str]) -> bool:
-    head = Path(segment[0]).name
-    if head == "sed":
-        return _safe_sed_filter(segment)
-    if head == "awk":
-        return False
-    return not any(
-        tok in {"-f", "--file"} or tok.startswith(("--file=", "-f"))
-        for tok in segment[1:]
+def _has_file_flag(tok: str) -> bool:
+    if tok in {"-f", "--file"} or tok.startswith("--file="):
+        return True
+    return (
+        tok.startswith("-")
+        and not tok.startswith("--")
+        and "f" in tok[1:].partition("e")[0]
     )
 
 
@@ -302,12 +316,17 @@ def _read_file_args(segment: list[str]) -> list[str]:
         if tok == "--":
             continue
         if tok.startswith("-"):
-            skip_next = tok in value_flags
+            _, has_e, after_e = (
+                tok[1:].partition("e") if not tok.startswith("--") else ("", "", "")
+            )
+            skip_next = tok in value_flags or (
+                head in PATTERN_READERS and bool(has_e) and not after_e
+            )
             has_expr = (
                 has_expr
                 or tok in EXPR_FLAGS
-                or tok.startswith(("--regexp=", "--expression=", "--file="))
-                or (tok.startswith(("-e", "-f")) and len(tok) > 2)
+                or tok.startswith("--regexp=")
+                or bool(has_e)
             )
             continue
         args.append(tok)
@@ -316,18 +335,27 @@ def _read_file_args(segment: list[str]) -> list[str]:
     return args
 
 
+def _segment_file_args(segment: list[str], piped: bool) -> list[str] | None:
+    head = Path(segment[0]).name
+    if head not in READ_COMMANDS:
+        return None
+    if head == "sed":
+        return _sed_file_args(segment, piped)
+    if any(_has_file_flag(tok) for tok in segment[1:]):
+        return None
+    return _read_file_args(segment)
+
+
 def _command_reads_only_installed(command: str, base: Path, targets: set[Path]) -> bool:
     segments = _shell_segments(command, base)
     if not segments:
         return False
     saw_target = False
     for proven, piped, cwd, segment in segments:
-        if not proven or Path(segment[0]).name not in READ_COMMANDS:
+        if not proven:
             return False
-        if piped and not _safe_pipe_stage(segment):
-            return False
-        file_args = _read_file_args(segment)
-        if not piped and not file_args:
+        file_args = _segment_file_args(segment, piped)
+        if file_args is None or (not piped and not file_args):
             return False
         for arg in file_args:
             resolved = _resolve_target(cwd, arg)
