@@ -446,12 +446,12 @@ def link_host_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> None:
     host_packs = tmp_root / "hard-eng-packs"
     if host_packs.is_dir() and not (side_tmp / "hard-eng-packs").exists():
         (side_tmp / "hard-eng-packs").symlink_to(host_packs, target_is_directory=True)
-    if runner_temp := os.environ.get("RUNNER_TEMP"):
-        tools_base = Path(runner_temp)
-    else:
-        hidden = any(part.startswith(".") for part in tmp_root.resolve().parts)
-        tools_base = Path("/tmp") if hidden else tmp_root
-    host_tools = tools_base / "hard-eng-tools"
+    base = (
+        Path("/tmp")
+        if any(p.startswith(".") for p in tmp_root.resolve().parts)
+        else tmp_root
+    )
+    host_tools = Path(os.environ.get("RUNNER_TEMP") or base) / "hard-eng-tools"
     if not host_tools.is_dir():
         return
     side_tools = side_tmp / "hard-eng-tools"
@@ -461,6 +461,10 @@ def link_host_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> None:
     if legacy.is_dir():
         copy_store = side_tools / "checkouts" / short_hash(str(copy_dir.resolve()))
         link_children(legacy, copy_store, SKIP_LEGACY_ITEMS)
+        pinned = host_tools / "shared/pinned-mise-launcher"
+        pinned = pinned if pinned.is_dir() else host_tools / "pinned-mise-launcher"
+        if not (copy_store / "mise-launcher").exists() and pinned.is_dir():
+            (copy_store / "mise-launcher").symlink_to(pinned, target_is_directory=True)
         (copy_store / "checkout").write_text(str(copy_dir.resolve()))
 
 
@@ -469,9 +473,7 @@ def sealed_env(
 ) -> dict[str, str]:
     env = {k: v for k, v in clean_git_env().items() if k not in STRIPPED_ENV}
     env.pop("HE_COMPARE_FORGE", None)
-    py_path = os.pathsep.join(
-        [str(scratch / "site"), *filter(None, [env.get("PYTHONPATH")])]
-    )
+    site = [str(scratch / "site"), *filter(None, [env.get("PYTHONPATH")])]
     env.update(
         {
             "PATH": f"{scratch / 'stubs'}{os.pathsep}{env.get('PATH', '')}",
@@ -479,7 +481,7 @@ def sealed_env(
             "AGENT_BROWSER_SOCKET_DIR": str(scratch / "ab"),
             "GIT_CONFIG_GLOBAL": str(scratch / "gitconfig"),
             "PYTHONUNBUFFERED": "1",
-            "PYTHONPATH": py_path,
+            "PYTHONPATH": os.pathsep.join(site),
             "HE_COMPARE_MIRROR": str(source.resolve()),
         }
     )
