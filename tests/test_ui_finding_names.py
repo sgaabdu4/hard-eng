@@ -401,3 +401,64 @@ def test_drift_problem_names_both_elements_selectors_values_and_limit(
         "(Alpha `li` and Beta `li`) with padding 8 against 16 (limit 1 px)"
         in legacy_problem
     )
+
+
+def test_skipped_elements_are_reported_once_per_capture_with_reason(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        '<div name="zero-box" style="height:0">Collapsed banner</div>'
+        '<div name="zero-box" style="height:0">Collapsed banner</div>'
+        '<div style="width:0;height:0">Zero box</div>'
+        '<div style="width:200px;height:1px">Thin bar</div>'
+        '<div style="display:contents">Group wrapper</div>'
+        '<div style="position:absolute;left:-9999px;width:100px;height:20px">Off screen</div>'
+        '<span style="display:inline-block;width:20px;height:20px;clip-path:inset(50%)">'
+        "Clipped label</span>"
+        "<table><tr><td><button>Edit</button></td><td>Plain</td></tr></table>"
+        "<section>"
+        '<div style="width:200px;height:20px;background:#eee">First</div>'
+        '<div style="width:200px;margin:8px auto 0;height:20px;background:#eee">Centred</div>'
+        '<div style="width:200px;margin-top:24px;height:20px;background:#eee">Third</div>'
+        "</section>"
+        '<div style="display:none"><p>Hidden child</p></div>'
+        '<div style="visibility:hidden">Invisible</div>'
+        '<div style="opacity:0">Transparent</div>'
+        "<div inert><p>Inert block</p></div>"
+        "<hr>"
+    )
+    record = measure_html(tmp_path, site, browser, body)
+    measured = cast(dict[str, object], record["measured"])
+    skipped = cast(list[dict[str, str]], measured["skipped"])
+    expected = [
+        {
+            "at": "Collapsed banner",
+            "selector": 'div[name="zero-box"]',
+            "why": "zero-height box",
+        },
+        {"at": "Zero box", "selector": "div", "why": "zero-size box"},
+        {"at": "Thin bar", "selector": "div", "why": "box <= 1 px"},
+        {
+            "at": "Group wrapper",
+            "selector": "div",
+            "why": "display: contents has no box",
+        },
+        {"at": "Off screen", "selector": "div", "why": "off-screen"},
+        {"at": "Clipped label", "selector": "span", "why": "clipped out"},
+        {
+            "at": "Edit",
+            "selector": "td",
+            "why": "cell-baseline: cell starts with a control",
+        },
+        {"at": "Centred", "selector": "div", "why": "uneven-gap: auto margin"},
+    ]
+    for item in expected:
+        assert skipped.count(item) == 1
+    ats = {item["at"] for item in skipped}
+    assert ats.isdisjoint(
+        {"Hidden child", "Invisible", "Transparent", "Inert block", "hr"}
+    )
+    clean = measure_html(
+        tmp_path, site, browser, "<main><p>Plain page</p></main>", name="clean"
+    )
+    assert cast(dict[str, object], clean["measured"])["skipped"] == []
