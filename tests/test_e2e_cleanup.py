@@ -1088,3 +1088,56 @@ def test_hosted_python_e2e_accepts_pytest_yield_finalizer_addcleanup_and_conftes
     else:
         with pytest.raises(ValueError, match=match):
             validate_whole_project(root)
+
+
+@pytest.mark.parametrize(
+    ("content", "should_pass"),
+    [
+        (
+            (
+                "const FALLBACK_PORT = 3000;\n"
+                "server.listen({ port: 0 });\n"
+                "export default { webServer: { command: `PORT=${port} npm run dev`, port } };\n"
+            ),
+            True,
+        ),
+        (
+            (
+                "const FALLBACK_PORT = 3000;\n"
+                "const options = { host: '127.0.0.1', port: 0 };\n"
+                "export default { webServer: { command: `PORT=${port} npm run dev`, port: 0 } };\n"
+            ),
+            True,
+        ),
+        (
+            (
+                "const baseURL = server.listen({ port: 0 }) ? dynamicUrl : 'http://localhost:3000';\n"
+                "export default { use: { baseURL } };\n"
+            ),
+            True,
+        ),
+        (
+            (
+                "const FALLBACK_PORT = 3000;\n"
+                "server.listen({ port: 0 });\n"
+                'export default { webServer: { command: "npm run dev", port: 3000 } };\n'
+            ),
+            False,
+        ),
+    ],
+    ids=[
+        "ok-listen-port-zero",
+        "ok-port-zero-with-fallback-const",
+        "ok-listen-port-zero-guard-url",
+        "miss-port-zero-beside-fixed-webserver-port",
+    ],
+)
+def test_port_zero_and_listen_port_zero_count_as_free_port_helpers(
+    tmp_path: Path, content: str, should_pass: bool
+) -> None:
+    root = _repo_with_files(tmp_path / "port0", {"playwright.config.ts": content})
+    if should_pass:
+        validate_whole_project(root)
+    else:
+        with pytest.raises(ValueError, match="E2E-PORTS"):
+            validate_whole_project(root)
