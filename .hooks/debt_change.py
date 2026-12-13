@@ -369,7 +369,7 @@ def _foreign_mark_cleared(
 ) -> bool:
     """Only a merge from the branch that owns the mark, after that branch cleared it, may clear the base's foreign mark."""
     from forge import release_branch
-    from ship_record import _contains, _remote_tip
+    from ship_record import _remote_tip
 
     if (tip := join_source(root, target)) is not None and mark_branch == release_branch(
         root
@@ -380,7 +380,7 @@ def _foreign_mark_cleared(
         return False
     owner = _remote_tip(root, mark_branch)
     if owner is not None:
-        if not _contains(root, found[0], owner):
+        if not ancestor(root, found[0], owner):
             return False
     elif _has_origin(root):
         return False
