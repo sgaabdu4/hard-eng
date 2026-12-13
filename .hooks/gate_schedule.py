@@ -143,17 +143,9 @@ def inside(group: Group, folder: Group) -> bool:
     return path == parent or parent in path.parents
 
 
-def stays_after(
-    item: Check, earlier: Check, reach: dict[str, set[str]] | None = None
-) -> bool:
-    """A writer may read the results of readers inside its folder; a `generated` gate runs ahead of packages depending on it."""
-    (group, gate), (other, before) = item, earlier
-    if (
-        gate.get("role") == "generated"
-        and group["path"] != other["path"]
-        and group["path"] in (reach or {}).get(other["path"], ())
-    ):
-        return False
+def stays_after(item: Check, earlier: Check) -> bool:
+    """A writer may read the results of readers inside its folder."""
+    (group, _gate), (other, before) = item, earlier
     return writes(before) or inside(other, group)
 
 
@@ -186,7 +178,20 @@ def gate_order(
         if item[1].get("role") == "lockfiles" or timed(item[1]) or early_scan(item[1]):
             continue
         if writes(item[1]):
-            after = [i + 1 for i, o in enumerate(order) if stays_after(item, o, links)]
+            gp = item[0]["path"]
+            stop = (
+                next(
+                    (
+                        i
+                        for i, (o, _) in enumerate(order)
+                        if o["path"] != gp and gp in links.get(o["path"], ())
+                    ),
+                    len(order),
+                )
+                if item[1].get("role") == "generated"
+                else len(order)
+            )
+            after = [i + 1 for i, o in enumerate(order[:stop]) if stays_after(item, o)]
             order.insert(max(after, default=0), item)
         else:
             order.append(item)
@@ -203,11 +208,12 @@ def gate_order(
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
+    a, b = first["path"], second["path"]
     return (
         inside(first, second)
         or inside(second, first)
-        or second["path"] in reach.get(first["path"], ())
-        or first["path"] in reach.get(second["path"], ())
+        or b in reach.get(a, ())
+        or a in reach.get(b, ())
     )
 
 
@@ -229,31 +235,21 @@ def _report_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
 
 def _clear_dirs(group: Group, gate: Gate) -> set[PurePosixPath]:
     js_dir = PurePosixPath(group["path"])
-    dirs = {js_dir / "coverage"}
-    for report in _report_paths(group, gate):
-        if report.parent != js_dir:
-            dirs.add(report.parent)
-    return dirs
+    extra = (r.parent for r in _report_paths(group, gate) if r.parent != js_dir)
+    return {js_dir / "coverage", *extra}
 
 
 def _command_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
     paths: list[PurePosixPath] = []
     for token in gate.get("command", ()):
-        candidate = token.partition("=")[2] if token.startswith("-") else token
-        if not candidate or "://" in candidate:
+        cand = token.partition("=")[2] if token.startswith("-") else token
+        if not cand or "://" in cand:
             continue
-        parts = (
-            (candidate, candidate.partition(":")[2])
-            if ":" in candidate
-            else (candidate,)
-        )
+        parts = (cand, cand.partition(":")[2]) if ":" in cand else (cand,)
         for part in parts:
             if part and not part.startswith(("-", "/")):
-                paths.append(
-                    PurePosixPath(
-                        posixpath.normpath(posixpath.join(group["path"], part))
-                    )
-                )
+                joined = posixpath.normpath(posixpath.join(group["path"], part))
+                paths.append(PurePosixPath(joined))
     return paths
 
 
@@ -287,16 +283,10 @@ def leave_out(
     groups: list[Group], leaves: Callable[[Group, Gate], bool]
 ) -> tuple[list[Group], list[tuple[Group, Gate]]]:
     """The groups without the gates that `leaves` matches, and those gates."""
-    left: list[tuple[Group, Gate]] = []
-    kept: list[Group] = []
-    for group in groups:
-        stays = []
-        for gate in group["checks"]:
-            if leaves(group, gate):
-                left.append((group, gate))
-            else:
-                stays.append(gate)
-        kept.append({**group, "checks": stays})
+    left = [(g, c) for g in groups for c in g["checks"] if leaves(g, c)]
+    kept: list[Group] = [
+        {**g, "checks": [c for c in g["checks"] if not leaves(g, c)]} for g in groups
+    ]
     return kept, left
 
 
@@ -316,6 +306,11 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     (first, a), (second, b) = earlier, later
     if {a.get("role"), b.get("role")} & {"lockfiles", "performance"}:
         return True
+    fp = first["path"]
+    if a.get("role") == "generated" and (
+        fp == second["path"] or fp in reach.get(second["path"], ())
+    ):
+        return True
     parallel = parallel_gate(a), parallel_gate(b)
     if first is second and not any(parallel):
         return True
@@ -327,9 +322,11 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
         and not _metadata_vs_build(a, b)
     ):
         return True
-    if _cleared_by(later, earlier) or _cleared_by(earlier, later):
-        return True
-    return feeds(earlier, later, reach)
+    return (
+        _cleared_by(later, earlier)
+        or _cleared_by(earlier, later)
+        or feeds(earlier, later, reach)
+    )
 
 
 def feeds(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:

@@ -166,31 +166,16 @@ def within_root(source: Path, root_resolved: Path) -> bool:
         return False
 
 
-def _local_files(
-    root: Path, need_hook: bool = True
-) -> tuple[list[tuple[str, bool]], bool]:
-    args = (
-        "ls-files",
-        "-z",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-        "--directory",
-    )
-    ignored = git(root, *args)
-    if not ignored and not need_hook:
-        return [], False
-    hooks_dir = git(
-        root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"
-    ).strip()
-    has_hook = os.access(f"{hooks_dir}/post-checkout", os.X_OK)
+def _local_files(root: Path, hooks_dir: str | None = None) -> list[tuple[str, bool]]:
+    flags = ("--others", "--ignored", "--exclude-standard", "--directory")
+    ignored = git(root, "ls-files", "-z", *flags)
     if not ignored:
-        return [], has_hook
-    hooks, root_str, found = (
-        os.path.realpath(hooks_dir),
-        str(root),
-        list[tuple[str, bool]](),
-    )
+        return []
+    if hooks_dir is None:
+        cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+        hooks_dir = git(root, *cmd).strip()
+    hooks, root_str = os.path.realpath(hooks_dir), str(root)
+    found: list[tuple[str, bool]] = []
     for name in filter(None, ignored.split("\0")):
         source, base = f"{root_str}/{name}", name.rsplit("/", 1)[-1]
         is_dart = name.endswith(".dart")
@@ -203,12 +188,12 @@ def _local_files(
         ) or os.path.realpath(source) == hooks:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
             found.append((name, True))
-    return found, has_hook
+    return found
 
 
 def local_files(root: Path) -> Iterator[tuple[str, bool]]:
     """Ignored paths of the main checkout that a new worktree gets: (name, copied)."""
-    return iter(_local_files(root)[0])
+    return iter(_local_files(root))
 
 
 DIRECTIVE = re.compile(r"^[ \t]*(?:import|export|part)\s+([^;]*);", re.MULTILINE)
@@ -217,7 +202,7 @@ PACKAGE_NAME = re.compile(r"""^name:\s*["']?([^\s"']+)""", re.MULTILINE)
 
 
 type LocalizationOutput = tuple[PurePosixPath | None, str] | None
-type HookDiff = tuple[bool, set[str], set[str]]
+type HookDiff = tuple[bool, set[str], set[str], str | None]
 
 
 def written_by_generator(
@@ -363,15 +348,34 @@ def _main_match(main: set[Path], name: str, raw: bytes) -> Path | None:
     return None
 
 
-def _run_checkout_hook(checkout: Path, rev: str, env: dict[str, str]) -> HookDiff:
-    hooks = git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
-    hook = Path(hooks.strip()) / "post-checkout"
+def _root_hooks_dir(root: Path, checkout: Path, ch_hooks: str) -> str | None:
+    try:
+        line = (root / ".git").read_text().strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir: "):
+        return None
+    gitdir = Path(line.removeprefix("gitdir: "))
+    gitdir = gitdir if gitdir.is_absolute() else (root / gitdir).resolve()
+    if (gitdir / "config.worktree").is_file():
+        return None
+    hp, cr = Path(ch_hooks).resolve(), checkout.resolve()
+    return str(root / hp.relative_to(cr)) if hp.is_relative_to(cr) else ch_hooks
+
+
+def _run_checkout_hook(
+    root: Path, checkout: Path, rev: str, env: dict[str, str]
+) -> HookDiff:
+    cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    hooks = git(checkout, *cmd).strip()
+    root_hooks = _root_hooks_dir(root, checkout, hooks)
+    hook = Path(hooks) / "post-checkout"
     if not (hook.is_file() and os.access(hook, os.X_OK)):
-        return False, set(), set()
+        return False, set(), set(), root_hooks
     b_links, b_envs = _snapshot_dart(checkout)
-    subprocess.run([str(hook), "0" * 40, rev, "1"], cwd=checkout, env=env, check=False)
+    subprocess.run([str(hook), "0" * 40, rev, "1"], cwd=checkout, env=env, check=True)
     a_links, a_envs = _snapshot_dart(checkout)
-    return True, a_links - b_links, a_envs - b_envs
+    return True, a_links - b_links, a_envs - b_envs, root_hooks
 
 
 def _can_copy(
@@ -396,14 +400,9 @@ def _strip_legacy_dart_links(
     checkout: Path,
     wanted: list[tuple[str, bool]],
     cache: list[set[Path]],
-    has_hook: bool,
     hook: HookDiff | None = None,
 ) -> dict[str, Path]:
-    if hook is None:
-        linked = has_hook and os.path.isfile(f"{root}/.git")
-        snap_links, snap_envs = _snapshot_dart(checkout) if linked else (set(), set())
-    else:
-        linked, snap_links, snap_envs = hook
+    linked, snap_links, snap_envs = hook[:3] if hook else (False, set(), set())
     dart = {n for n, c in wanted if c and n.endswith(".dart")}
     links = {n for n in dart if (checkout / n).is_symlink()} | snap_links
     pre = [
@@ -453,10 +452,10 @@ def link_local_files(
     hook: HookDiff | None = None,
 ) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
-    wanted, has_hook = _local_files(root, need_hook=hook is None)
+    wanted = _local_files(root, hook[3] if hook else None)
     main_cache: list[set[Path]] = []
     extra = (
-        _strip_legacy_dart_links(root, checkout, wanted, main_cache, has_hook, hook)
+        _strip_legacy_dart_links(root, checkout, wanted, main_cache, hook)
         if replace_legacy
         else {}
     )
@@ -541,7 +540,9 @@ def snapshot(
         subprocess.run(add, cwd=root, env=environment, check=True)
         try:
             hook = (
-                _run_checkout_hook(checkout, revision, environment) if linked else None
+                _run_checkout_hook(root, checkout, revision, environment)
+                if linked
+                else None
             )
             res = str(checkout.resolve())
             cache = str(Path(temporary) / "dart-cache")
@@ -615,11 +616,10 @@ def push_base(
     remote_tips: dict[str, str | None] | None = None,
 ) -> str | None:
     """Diff base for one pushed ref; None checks everything on a remote's first push."""
+    direct = "Push a task branch and use a PR; direct base updates are blocked"
     if set(remote) != {"0"}:
         if target == f"refs/heads/{branch}":
-            raise ValueError(
-                "Push a task branch and use a PR; direct base updates are blocked"
-            )
+            raise ValueError(direct)
         if set(revision) == {"0"}:
             return remote
         if base := landed_base(root, remote, branch, revision):
@@ -631,9 +631,7 @@ def push_base(
     if base is None:
         print("The remote has no branches yet; checking everything for its first push.")
     elif target == f"refs/heads/{branch}":
-        raise ValueError(
-            "Push a task branch and use a PR; direct base updates are blocked"
-        )
+        raise ValueError(direct)
     else:
         # A new branch owns only what it added since leaving the base, not later base edits.
         with suppress(ShippingError):

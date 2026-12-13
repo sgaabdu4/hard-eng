@@ -651,17 +651,13 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         "tests",
         "dead-code",
     ]
+    shared_lint: Gate = {"name": "lint", "role": "lint", "command": ["dart", "analyze"]}
     ws_groups: list[Group] = [
         {
             "path": "mobile/app",
             "language": "dart",
-            "depends_on": ["mobile"],
+            "depends_on": ["mobile/shared"],
             "checks": [tests, reader],
-        },
-        {
-            "path": "mobile",
-            "depends_on": [],
-            "checks": [install, generated],
         },
         {
             "path": "mobile/other",
@@ -669,6 +665,13 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
             "depends_on": [],
             "checks": [generated, tests],
         },
+        {
+            "path": "mobile/shared",
+            "language": "dart",
+            "depends_on": ["mobile"],
+            "checks": [shared_lint],
+        },
+        {"path": "mobile", "depends_on": [], "checks": [install, generated]},
     ]
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"version": 1, "shared": [], "packages": ws_groups})
@@ -686,47 +689,38 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
     from gate_config import affected_groups
     from gate_schedule import gate_order
 
-    dart_only = LanguageFilter(("dart",), ())
+    dart_only, ws_reach = LanguageFilter(("dart",), ()), reachable(ws_groups)
     ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only)
-    ordered = gate_order(
-        [(group, gate) for group in ws_run for gate in group["checks"]],
-        reachable([group for group in ws_run if "depends_on" in group]),
-    )
     expected_ws = [
         "mobile/lockfile",
         "mobile/generate-code",
         "mobile/app/tests",
         "mobile/app/dead-code",
     ]
-    assert [f"{group['path']}/{gate['name']}" for group, gate in ordered] == expected_ws
+
+    def names_of(run: list[Group]) -> list[str]:
+        return [
+            f"{g['path']}/{c['name']}"
+            for g, c in gate_order([(g, c) for g in run for c in g["checks"]], ws_reach)
+        ]
+
+    assert names_of(ws_run) == expected_ws
     (repository / DEBT_FILE).write_text(
         Record({"mobile/app/dead-code": Counter({"x": 1})}, {}, [(1, 0)]).text()
     )
+    full_ws: list[Group] = [*ws_groups, {"path": ".", "checks": []}]
     first_pass = language_groups(
-        affected_groups(repository, [*ws_groups, {"path": ".", "checks": []}], ws_tip),
-        dart_only,
+        affected_groups(repository, full_ws, ws_tip), dart_only, ws_groups
     )
-    first_ordered = gate_order(
-        [(group, gate) for group in first_pass for gate in group["checks"]],
-        reachable([group for group in first_pass if "depends_on" in group]),
-    )
-    assert [
-        f"{group['path']}/{gate['name']}" for group, gate in first_ordered
-    ] == expected_ws
+    assert names_of(first_pass) == expected_ws
     (repository / DEBT_FILE).unlink()
     (repository / "environments").mkdir(exist_ok=True)
     (repository / "environments/production.json").write_text("{}\n")
-    all_pass = language_groups(
-        affected_groups(repository, [*ws_groups, {"path": ".", "checks": []}], ws_tip),
-        dart_only,
-    )
-    all_ordered = [
-        f"{g['path']}/{c['name']}"
-        for g, c in gate_order(
-            [(group, gate) for group in all_pass for gate in group["checks"]],
-            reachable([group for group in all_pass if "depends_on" in group]),
+    all_ordered = names_of(
+        language_groups(
+            affected_groups(repository, full_ws, ws_tip), dart_only, ws_groups
         )
-    ]
+    )
     assert all_ordered.index("mobile/generate-code") < all_ordered.index(
         "mobile/app/tests"
     )
@@ -982,6 +976,14 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
     assert debt_update.changed_gate_keys(repository, base3) == set()
     from unittest import mock
 
+    from workflow_shell import logical_shell_lines
+
+    assert [
+        t for _, t, _ in logical_shell_lines("echo ready;# we're ready\nmise install")
+    ] == [
+        "echo ready;# we're ready",
+        "mise install",
+    ]
     with mock.patch.object(
         debt_update, "_dart_analyze", side_effect=AssertionError("parsed shell gate")
     ):
