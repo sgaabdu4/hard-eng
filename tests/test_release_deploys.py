@@ -334,7 +334,7 @@ MOVE = (
     "on the forge, on its web page or with its API, as a local push runs this check; "
     "2. on a branch `hotfix/release-flow` from `main`, "
     "set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `main`, "
-    "add `develop` to the push branches of the Hard Eng check workflow, "
+    "add `develop` to the push branches of each workflow that runs a check named in `shipping.checks`, "
     "add the PR check on `main` (.agents/skills/he/references/integrations.md, Release flow), "
     "and merge it into `main`; 3. join `main` into `develop` with a PR, then merge work into `develop` "
     "and release with a PR from `develop` into `main`, merged with `ship --stage merge`"
@@ -491,6 +491,21 @@ def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
         (
             "  push:\n    branches: [main]\n  pull_request:\n",
             "${{ github.event_name == 'push' && !(github.event.deleted) }}",
+            [],
+        ),
+        (
+            "  push:\n    branches: [main]\n  pull_request:\n",
+            "${{ github.event_name == 'push' && !(github.event_name == 'push' && github.event.deleted) }}",
+            [],
+        ),
+        (
+            "  push:\n    branches: [main]\n  pull_request_target:\n",
+            "${{ github.event_name != 'pull_request' && !(github.event.deleted) }}",
+            ["a pull request"],
+        ),
+        (
+            "  push:\n    branches: [main]\n  pull_request:\n  pull_request_target:\n",
+            "github.event_name != 'pull_request' && github.event_name != 'pull_request_target'",
             [],
         ),
     ],
