@@ -775,9 +775,9 @@ def _pr_head(
     return head
 
 
-def _merge_failed(fixture: Fixture, fake: ByCommit) -> None:
+def _merge_failed(fixture: Fixture, fake: ByCommit, ended: str = "failure") -> None:
     fake.runs[fixture.head] = [_base_run(7, 11, conclusion="failure")]
-    fake.checks[fixture.head] = [_build(fixture.head, 11, conclusion="failure")]
+    fake.checks[fixture.head] = [_build(fixture.head, 11, conclusion=ended)]
 
 
 def test_delivered_judges_the_later_commit_when_the_merge_commit_check_failed_on_the_head_tree(
@@ -795,13 +795,14 @@ def test_delivered_judges_the_later_commit_when_the_merge_commit_check_failed_on
 
 
 @pytest.mark.parametrize(
-    ("check", "tree"),
+    ("check", "tree", "ended"),
     [
-        ("failure", "{}^{{tree}}"),
-        ("success", "{}^^{{tree}}"),
-        (None, "{}^{{tree}}"),
+        ("failure", "{}^{{tree}}", "failure"),
+        ("success", "{}^^{{tree}}", "failure"),
+        (None, "{}^{{tree}}", "failure"),
+        ("success", "{}^{{tree}}", "neutral"),
     ],
-    ids=["head failed", "trees differ", "head never ran"],
+    ids=["head failed", "trees differ", "head never ran", "neutral on the merge"],
 )
 def test_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ(
     tmp_path: Path,
@@ -809,9 +810,10 @@ def test_delivered_fails_at_once_when_the_head_failed_or_the_trees_differ(
     clock: Clock,
     check: str | None,
     tree: str,
+    ended: str,
 ) -> None:
     fixture, fake, _ = _world(tmp_path, monkeypatch, {})
-    _merge_failed(fixture, fake)
+    _merge_failed(fixture, fake, ended)
     _pr_head(fixture, fake, check, tree)
     with pytest.raises(shipping.ShippingError) as refused:
         _verify(fixture)
