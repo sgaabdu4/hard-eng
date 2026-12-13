@@ -271,52 +271,137 @@ def _mixed_web_swift_repo(
     return root, base_plan
 
 
+def _write_surface_plan(root: Path, rel: str, base_plan: str, surface: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        base_plan.replace(
+            "Surface: Existing — /account, rendered by app/account/page.tsx",
+            f"Surface: Existing — {surface}",
+        )
+    )
+
+
 @pytest.mark.parametrize(
-    ("swift_path", "swift_body", "surface"),
+    ("swift_path", "swift_body", "extra_files", "surface"),
     [
         (
             "ios/Toolbar.swift",
             'struct Toolbar: View { var body: some View { Text("New") } }\n',
+            {},
             "Settings toolbar in ios/Toolbar.swift",
         ),
         (
             "ios/SettingsModel.swift",
             'struct SettingsModel { let label = "New" }\n',
+            {},
             "Settings model in ios/SettingsModel.swift",
         ),
+        (
+            "ios/Toolbar.swift",
+            'struct Toolbar: View { var body: some View { Text("New") } }\n',
+            {"ios/App.xcodeproj/project.pbxproj": "// !$*UTF8*$!\n{}\n"},
+            "Settings toolbar in ios/Toolbar.swift and ios/App.xcodeproj/project.pbxproj",
+        ),
     ],
-    ids=["visible-swift", "candidate-only-swift"],
+    ids=["visible-swift", "candidate-only-swift", "visible-swift-plus-pbxproj"],
 )
 def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     swift_path: str,
     swift_body: str,
+    extra_files: dict[str, str],
     surface: str,
 ) -> None:
     root, base_plan = _mixed_web_swift_repo(
         tmp_path, monkeypatch, swift_path=swift_path, swift_body=swift_body
     )
-    (root / "features/web").mkdir(parents=True)
-    (root / "features/web/PLAN.md").write_text(
-        base_plan.replace(
-            "Surface: Existing — /account, rendered by app/account/page.tsx",
-            "Surface: Existing — /settings, rendered by src/App.tsx",
-        )
+    for rel, text in extra_files.items():
+        (path := root / rel).parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    _write_surface_plan(
+        root, "features/web/PLAN.md", base_plan, "/settings, rendered by src/App.tsx"
     )
-    (root / "features/native").mkdir(parents=True)
-    (root / "features/native/PLAN.md").write_text(
-        base_plan.replace(
-            "Surface: Existing — /account, rendered by app/account/page.tsx",
-            f"Surface: Existing — {surface}",
-        )
-    )
+    _write_surface_plan(root, "features/native/PLAN.md", base_plan, surface)
     commit(root, "mixed web and native plans")
     fake_reviewer(tmp_path, monkeypatch, 3)
     opened = fake_browser(tmp_path, monkeypatch)
     command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
     assert look.look_main(root, command) == 0
     assert opened == ["http://127.0.0.1:9/settings"]
+
+
+def test_malformed_surface_with_candidate_only_swift_file_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, base_plan = _mixed_web_swift_repo(
+        tmp_path,
+        monkeypatch,
+        swift_path="ios/SettingsModel.swift",
+        swift_body='struct SettingsModel { let label = "New" }\n',
+    )
+    _write_surface_plan(
+        root,
+        "features/dashboard/PLAN.md",
+        base_plan,
+        "/dashboard, rendered by src/App.tsx",
+    )
+    _write_surface_plan(
+        root,
+        "features/settings/PLAN.md",
+        base_plan,
+        "`/settings, rendered by ios/SettingsModel.swift",
+    )
+    commit(root, "malformed settings surface with candidate-only swift file")
+    opened = fake_browser(tmp_path, monkeypatch)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert "unclosed backtick" in problem
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    assert "unclosed backtick" in capsys.readouterr().out
+    assert opened == []
+
+
+def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_needs
+
+    root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
+    (root / "ios/Other.swift").write_text(
+        'struct Other: View { var body: some View { Text("Other") } }\n'
+    )
+    _write_surface_plan(
+        root, "features/web/PLAN.md", base_plan, "/settings, rendered by src/App.tsx"
+    )
+    for folder, swift in (
+        ("native-a", "ios/Toolbar.swift"),
+        ("native-b", "ios/Other.swift"),
+    ):
+        _write_surface_plan(
+            root, f"features/{folder}/PLAN.md", base_plan, f"Native screen in {swift}"
+        )
+    commit(root, "mixed branch with two route-free native plans")
+    context = local_ui_proof.local_visible_context(root, "origin/main")
+    assert context is not None
+    gates = root / "hard-eng.gates.json"
+    reads = 0
+    real_read_text = Path.read_text
+
+    def count_gates_read(
+        self: Path, encoding: str | None = None, errors: str | None = None
+    ) -> str:
+        nonlocal reads
+        if self == gates:
+            reads += 1
+        return real_read_text(self, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_text", count_gates_read)
+    ui_needs.ui_evidence(root, "origin/main", context)
+    assert reads <= 1
 
 
 def test_routed_multi_plan_web_branch_skips_per_file_native_checks(
