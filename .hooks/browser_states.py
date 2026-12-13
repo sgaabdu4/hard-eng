@@ -112,12 +112,14 @@ def keep_replay(images: list[Path], page: Page) -> None:
     from ui_measure import recorded_route
 
     parts = urlsplit(page.url)
-    if parts.username or parts.password or recorded_route(page.url) != page.url:
-        return
+    hidden = parts.username or parts.password or recorded_route(page.url) != page.url
+    replay: dict[str, object] = {"steps": page.steps}
+    if not hidden:
+        replay["url"] = page.url
     for image in images:
         record = image.with_suffix(".json")
         payload = json.loads(record.read_text())
-        payload["replay"] = {"url": page.url, "steps": page.steps}
+        payload["replay"] = replay
         record.write_text(json.dumps(payload, indent=2) + "\n")
 
 
