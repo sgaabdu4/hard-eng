@@ -299,6 +299,48 @@ def test_local_complete_check_refuses_a_route_free_web_plan_directly(
     assert "look prepare" not in problem
 
 
+def test_look_prepare_refuses_cross_platform_route_free_plan_beside_backend_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = web_change_repo(tmp_path / "work")
+    clear_ci(monkeypatch)
+    gates = json.loads((root / "hard-eng.gates.json").read_text())
+    gates["packages"].append({"path": "ios", "language": "swift", "checks": []})
+    gates["shipping"]["ui_paths"] = ["src/**", "ios/**"]
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    (root / "ios").mkdir(exist_ok=True)
+    (root / "ios/Toolbar.swift").write_text(
+        'struct Toolbar: View { var body: some View { Text("New") } }\n'
+    )
+    base_plan = (root / "PLAN.md").read_text()
+    (root / "PLAN.md").unlink()
+    (root / "features/settings").mkdir(parents=True)
+    (root / "features/settings/PLAN.md").write_text(
+        base_plan.replace(
+            "Surface: Existing — /account, rendered by app/account/page.tsx",
+            "Surface: Existing — Settings toolbar in ios/Toolbar.swift",
+        )
+    )
+    (root / "features/backend").mkdir(parents=True)
+    (root / "features/backend/PLAN.md").write_text(
+        base_plan.split("## ux_reference\n")[0]
+        + "## ux_reference\n\nN/A — backend only.\n\n## Verification\n"
+        + base_plan.split("## Verification\n")[1]
+    )
+    commit(root, "cross-platform settings plan beside backend plan")
+    opened = fake_browser(tmp_path, monkeypatch)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert "features/settings/PLAN.md: `Surface: Existing — Settings toolbar" in problem
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    out = capsys.readouterr().out
+    assert "features/settings/PLAN.md: `Surface: Existing — Settings toolbar" in out
+    assert "this change is native" not in out
+    assert opened == []
+
+
 def route_plans(tmp_path: Path, surfaces: tuple[str, ...]) -> Path:
     root = web_change_repo(tmp_path)
     base_plan = (root / "PLAN.md").read_text()
