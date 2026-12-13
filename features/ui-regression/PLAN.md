@@ -147,6 +147,9 @@ Review declined: .hooks/look_records.py:825 the old and same-byte pages have emp
 Review: round 7 (`challenge --local` on `4605d3594`, after the rebase onto develop aa59b5505, 3 findings). Fixed: the look-untouched Outcome now names the changed-screen exception that its Acceptance states.
 Review declined: .hooks/ui_regress.py:171 look prepare and look resolve the same merge base more than once :: each lookup is one git call of about 10 ms in a command that opens pages for seconds; one shared point would carry state through three modules
 Review declined: .hooks/look_skipped.py:38 a changed picture checks its Before records twice :: both passes read the same few records in memory, which costs nothing that a capture or a read can measure
+Review: round 8 (`challenge --local` on `77d987cc8`, after the rebase onto develop b7fa64771, 2 findings), both in code that develop brought in with the rebase.
+Review declined: .hooks/ship_scope.py:217 the version-bump waiver also waives a lockfile source or registry change :: the waiver came from develop (#1211), not from this change, which moves only `check_attachment` into this file; handed to the coordinator for its own fix
+Review declined: .hooks/ship_scope.py:216 the waiver compares a hotfix with the shipping branch, not the PR target :: the waiver came from develop (#1211), not from this change; handed to the coordinator for its own fix
 E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
 Real service: N/A — the change calls no outside service.
 
