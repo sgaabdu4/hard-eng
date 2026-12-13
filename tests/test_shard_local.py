@@ -275,3 +275,21 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
         assert log_lines(shard_project) == ["collect"]
     (shard_project / "pyproject.toml").write_text(orig_pyproject)
     (shard_project / "conftest.py").write_text(orig_conftest)
+
+
+def test_hard_eng_tests_gate_uses_locked_pytest_environment() -> None:
+    import json
+    import tomllib
+
+    from conftest import SOURCE
+
+    pyproject = tomllib.loads((SOURCE / "pyproject.toml").read_text())
+    dev = pyproject["dependency-groups"]["dev"]
+    assert any(dep.startswith("pytest-xdist") for dep in dev)
+    gates = json.loads((SOURCE / "hard-eng.gates.json").read_text())
+    tests_gate = next(
+        g for g in gates["packages"][0]["checks"] if g.get("role") == "tests"
+    )
+    assert "--upgrade-package" not in tests_gate["command"]
+    assert "--with" not in tests_gate["command"]
+    assert tests_gate["command"][:4] == ["uv", "run", "--no-sync", "pytest"]
