@@ -669,11 +669,13 @@ def _assert_linked_extra_cases(
     )
     (main / "lib/main_only.dart").write_text("const only = 'main';\n")
     (main / "lib/local_scratch.dart").write_text("const scratch = 'main';\n")
+    (main / "lib/.env.local.dart").write_text("const envLocal = 'main';\n")
     hook.write_text(
         "#!/bin/sh\n"
         f"ln -sf '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
         f"ln -sf '{main.resolve() / 'lib/main_only.dart'}' \"$PWD/lib/main_only.dart\"\n"
         f"ln -sf '{main.resolve() / 'lib/local_scratch.dart'}' \"$PWD/lib/local_scratch.dart\"\n"
+        f"ln -sf '{main.resolve() / 'lib/.env.local.dart'}' \"$PWD/lib/.env.local.dart\"\n"
     )
     hook.chmod(0o755)
     spy = Mock(wraps=ship_actions.worktrees)
@@ -688,6 +690,8 @@ def _assert_linked_extra_cases(
             assert only.resolve() in gate_runner.production_files(snap.resolve(), group)
             scratch = snap / "lib/local_scratch.dart"
             assert not scratch.exists() and not scratch.is_symlink()
+            env_dart = snap / "lib/.env.local.dart"
+            assert not env_dart.exists() and not env_dart.is_symlink()
             assert not (snap / "ios/Runner/GoogleService-Info.plist").exists()
             assert not (snap / "ios/Runner/GoogleService-Info.plist").is_symlink()
     assert spy.call_count == 1
@@ -744,6 +748,7 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
                 "lib/chained.dart\n"
                 "lib/main_only.dart\n"
                 "lib/local_scratch.dart\n"
+                "lib/.env.local.dart\n"
                 "GoogleService-Info.plist\n"
             ),
             "pubspec.yaml": "name: app\n",
@@ -803,7 +808,8 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
                 linked, rev, ship_actions.snapshot_environment(linked)
             ) as snap:
                 assert (snap / "lib/firebase_options.dart").is_file()
-    hook.unlink()
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
     (linked / "ios/Runner/GoogleService-Info.plist").unlink()
     (linked / "lib/chained.dart").unlink()
     (linked / "lib/firebase_options.dart").unlink()
