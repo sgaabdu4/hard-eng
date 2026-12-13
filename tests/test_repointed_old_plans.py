@@ -222,6 +222,24 @@ def test_a_pr_that_archives_a_plan_and_rewrites_it_in_place_names_the_rewritten_
     assert plan_in(root, base, repointed, files) == NAME
 
 
+def test_plan_in_does_not_fetch_added_plans_when_two_plans_are_added(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root, _, base = repository(tmp_path, completed_plan)
+    remote_calls: list[tuple[str, str]] = []
+
+    def record(ref: str, name: str) -> str | None:
+        remote_calls.append((ref, name))
+        return None
+
+    two = files_of((NAME, "added"), (ACTIVE_NAME, "added"))
+    assert plan_in(root, base, "e" * 40, two, record) == NAME
+    assert remote_calls == []
+    copied = files_of((NAME, "copied"), (ACTIVE_NAME, "copied"))
+    assert plan_in(root, base, "e" * 40, copied, record) == NAME
+    assert remote_calls == []
+
+
 def _historical_ui_plans(completed_plan: str) -> tuple[str, str, str]:
     old_base = completed_plan.replace(
         ROW, f"- [x] Observe src/ screen helper → {OLD_REF}."
