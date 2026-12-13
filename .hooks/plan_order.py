@@ -45,7 +45,13 @@ REGRESSION_FORM = (
     f"that starts `{REGRESSION_ROW}` and names, each in backticks, the test as "
     "`<test path>::<test>` and each file that the fix changes"
 )
+PIN_ROW = "- [ ] Pin:"
+PIN_FORM = (
+    f"that starts `{PIN_ROW}` and names, each in backticks, the test as "
+    "`<test path>::<test>` and each file that the refactor changes"
+)
 Regression = tuple[tuple[str, str], frozenset[str]]
+OrderedRows = tuple[list[Regression], bool]
 
 
 @dataclass
@@ -533,7 +539,22 @@ def _screen_files(commit: Commit, patterns: list[str]) -> bool:
     return any(fnmatchcase(name, item) for name in commit.files for item in patterns)
 
 
-def regressions(sections: dict[str, str]) -> list[Regression] | None:
+def _ordered_rows(sections: dict[str, str], label: str) -> OrderedRows:
+    found: list[Regression] = []
+    bad = False
+    for rest in CHECKBOX_REST.findall(sections.get("Acceptance + steps", "")):
+        if not rest.strip().startswith(label):
+            continue
+        tests = line_references(rest)
+        files = frozenset(word for word in rest.split("`")[1::2] if "::" not in word)
+        if not tests or not files:
+            bad = True
+            continue
+        found += [(test, files) for test in tests]
+    return found, bad
+
+
+def regressions(sections: dict[str, str]) -> OrderedRows | None:
     """Each `Regression:` row's test and fixed files; None when the Same cause line says `N/A`, as the plan fixes no bug."""
     cause = next(
         (
@@ -545,28 +566,29 @@ def regressions(sections: dict[str, str]) -> list[Regression] | None:
     )
     if cause.startswith("N/A"):
         return None
-    found: list[Regression] = []
-    for rest in CHECKBOX_REST.findall(sections.get("Acceptance + steps", "")):
-        if not rest.strip().startswith("Regression:"):
-            continue
-        tests = line_references(rest)
-        files = frozenset(word for word in rest.split("`")[1::2] if "::" not in word)
-        found += [(test, files) for test in tests]
-    return found
+    return _ordered_rows(sections, "Regression:")
+
+
+def pins(sections: dict[str, str]) -> OrderedRows | None:
+    """Each `Pin:` row's test and refactored files; None when the plan has no `Pin:` row."""
+    rows, bad = _ordered_rows(sections, "Pin:")
+    return (rows, bad) if rows or bad else None
 
 
 def _judged(
     root: Path, changed: set[str]
 ) -> tuple[
     dict[str, list[tuple[str, str]]],
-    dict[str, list[Regression]],
+    dict[str, OrderedRows],
+    dict[str, OrderedRows],
     dict[str, str],
 ]:
-    """Each changed plan with a Status, the `path::test` names of its rows, its Regression rows, and any changed Hotfix plan text."""
+    """Each changed plan with a Status, its `path::test` names, its Regression rows, any Pin rows, and any changed Hotfix plan text."""
     from plan_hotfix import is_hotfix_text
 
     found: dict[str, list[tuple[str, str]]] = {}
-    fixes: dict[str, list[Regression]] = {}
+    fixes: dict[str, OrderedRows] = {}
+    pin_rows: dict[str, OrderedRows] = {}
     hotfixes: dict[str, str] = {}
     for path in plan_files(root):
         name = path.relative_to(root).as_posix()
@@ -583,35 +605,60 @@ def _judged(
         found[name] = acceptance_references(sections)
         if (rows := regressions(sections)) is not None:
             fixes[name] = rows
-    return found, fixes, hotfixes
+        if (pinned := pins(sections)) is not None:
+            pin_rows[name] = pinned
+    return found, fixes, pin_rows, hotfixes
 
 
-def _late_regression(
+def first_change(
+    commits: list[Commit],
+    path: str,
+    files: frozenset[str],
+    test_commits: set[int],
+) -> int | None:
+    """Index of the first commit changing any file in `files`, skipping inline-test-only commits to `path`."""
+    # A Rust unit test lives in the file it changes, so a commit that adds a test to that file is not the change.
+    return next(
+        (
+            index
+            for index, commit in enumerate(commits)
+            if not (files - {path}).isdisjoint(commit.files)
+            or (path in files and path in commit.files and index not in test_commits)
+        ),
+        None,
+    )
+
+
+def _late_ordered(
     branch: Branch,
     plan: str,
     test: tuple[str, str],
     files: frozenset[str],
     tests: dict[tuple[str, str], int | None],
+    kind: str,
 ) -> str | None:
     path, name = test
     added = tests[test]
-    here = {index for (where, _), index in tests.items() if where == path}
-    # A Rust unit test lives in the file it fixes, so a commit that adds a test to that file is not the fix.
-    fixed = next(
-        (
-            index
-            for index, commit in enumerate(branch.commits)
-            if not (files - {path}).isdisjoint(commit.files)
-            or (path in files and path in commit.files and index not in here)
-        ),
-        None,
-    )
-    if fixed is None or added is None or added < fixed or branch.before_update(fixed):
+    here = {
+        index
+        for (where, _), index in tests.items()
+        if where == path and index is not None
+    }
+    changed_at = first_change(branch.commits, path, files, here)
+    if (
+        changed_at is None
+        or added is None
+        or added < changed_at
+        or branch.before_update(changed_at)
+    ):
         return None
+    action, wanted = (
+        ("fix", "failing test") if kind == "regression" else ("refactor", "pin test")
+    )
     return (
-        f"{plan}: regression first — `{path}::{name}` was added in "
-        f"{branch.short(added)}, with or after the fix in {branch.short(fixed)}; "
-        f"commit the failing test first: {REWRITE}"
+        f"{plan}: {kind} first — `{path}::{name}` was added in "
+        f"{branch.short(added)}, with or after the {action} in "
+        f"{branch.short(changed_at)}; commit the {wanted} first: {REWRITE}"
     )
 
 
@@ -636,11 +683,25 @@ def _older_than_rule(branch: Branch, plan: str) -> bool:
     return rule is not None and datetime.fromisoformat(written or "") < rule
 
 
-def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list[str]:
+def _row_order_problems(
+    branch: Branch, plan: str, rows: list[Regression], kind: str
+) -> list[str]:
+    added = {
+        (path, name): first(branch.commits, path, _test_line(name))
+        for (path, name), _ in rows
+    }
+    return [
+        problem
+        for test, files in rows
+        if (problem := _late_ordered(branch, plan, test, files, added, kind))
+    ]
+
+
+def regression_first(branch: Branch, fixes: dict[str, OrderedRows]) -> list[str]:
     """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged."""
     problems: list[str] = []
-    for plan, rows in fixes.items():
-        if not rows or not all(files for _, files in rows):
+    for plan, (rows, bad) in fixes.items():
+        if bad or not rows:
             if not _older_than_rule(branch, plan):
                 problems.append(
                     f"{plan}: the Same cause line names a fix, so it needs an "
@@ -648,16 +709,29 @@ def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list
                     "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
                 )
             continue
-        added = {
-            (path, name): first(branch.commits, path, _test_line(name))
-            for (path, name), _ in rows
-        }
-        problems += [
-            problem
-            for test, files in rows
-            if (problem := _late_regression(branch, plan, test, files, added))
-        ]
+        problems += _row_order_problems(branch, plan, rows, "regression")
     return problems
+
+
+def pin_first(branch: Branch, pin_rows: dict[str, OrderedRows]) -> list[str]:
+    """A Pin row names a pin test that lands before the first commit changing any file the row names."""
+    problems: list[str] = []
+    for plan, (rows, bad) in pin_rows.items():
+        if bad:
+            problems.append(f"{plan}: a Pin row needs an acceptance row {PIN_FORM}")
+            continue
+        problems += _row_order_problems(branch, plan, rows, "pin")
+    return problems
+
+
+def _ordered_paths(*groups: dict[str, OrderedRows]) -> set[str]:
+    return {
+        name
+        for group in groups
+        for rows, _ in group.values()
+        for (path, _), files in rows
+        for name in (path, *files)
+    }
 
 
 def _parents(root: Path, plans: dict[str, list[tuple[str, str]]]) -> set[str]:
@@ -712,19 +786,20 @@ def _mock_issues(
 
 
 def _judged_fixes(
-    fixes: dict[str, list[Regression]], landed: set[str]
-) -> dict[str, list[Regression]]:
+    fixes: dict[str, OrderedRows], landed: set[str]
+) -> dict[str, OrderedRows]:
     return {
         k: v
         for k, v in fixes.items()
-        if k not in landed or (v and all(f for _, f in v))
+        if k not in landed or (v[0] and not v[1])
     }
 
 
 def _order_problems(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
-    fixes: dict[str, list[Regression]],
+    fixes: dict[str, OrderedRows],
+    pin_rows: dict[str, OrderedRows],
     hotfixes: dict[str, str],
     mocks: list[str],
     patterns: list[str],
@@ -732,12 +807,13 @@ def _order_problems(
 ) -> list[str]:
     plan_issues = plan_first(branch, plans)
     fix_issues = regression_first(branch, fixes)
+    pin_issues = pin_first(branch, pin_rows)
     mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
-    if not (plan_issues or fix_issues or mock_issues):
+    if not (plan_issues or fix_issues or pin_issues or mock_issues):
         return []
     landed, unlanded = _landed(branch, hotfixes)
     if unlanded is None:
-        return plan_issues + fix_issues + mock_issues
+        return plan_issues + fix_issues + pin_issues + mock_issues
     extra = Branch(
         branch.root, branch.point, [c for c in branch.commits if c.sha in unlanded]
     )
@@ -747,9 +823,11 @@ def _order_problems(
             extra, landed_plans
         )
     fix_issues = regression_first(extra, _judged_fixes(fixes, landed))
+    if pin_issues:
+        pin_issues = pin_first(extra, pin_rows)
     if landed and mock_issues:
         mock_issues = _mock_issues(branch, mocks, patterns, screens, landed)
-    return plan_issues + fix_issues + mock_issues
+    return plan_issues + fix_issues + pin_issues + mock_issues
 
 
 def order_problem(root: Path, point: str | None) -> None:
@@ -757,7 +835,7 @@ def order_problem(root: Path, point: str | None) -> None:
     if point is None or point == "HEAD":
         return
     changed = changed_files(root, point) or set()
-    plans, fixes, hotfixes = _judged(root, changed)
+    plans, fixes, pin_rows, hotfixes = _judged(root, changed)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -773,19 +851,13 @@ def order_problem(root: Path, point: str | None) -> None:
 
     features = {name for name in changed if feature(name, root)}
     features |= {name for name in screens if screen_key(name)}
-    if not tests and not screens and not features and not fixes:
+    if not (tests or screens or features or fixes or pin_rows):
         return
     mocks = set(plans) | (_parents(root, plans) if screens or features else set())
-    fixed = {
-        name
-        for rows in fixes.values()
-        for (path, _), files in rows
-        for name in (path, *files)
-    }
-    paths = mocks | tests | screens | features | fixed
+    paths = mocks | tests | screens | features | _ordered_paths(fixes, pin_rows)
     branch = Branch(root, point, read_history(root, point, paths))
     problems = _order_problems(
-        branch, plans, fixes, hotfixes, sorted(mocks), patterns, screens
+        branch, plans, fixes, pin_rows, hotfixes, sorted(mocks), patterns, screens
     )
     if features:
         problems += unplanned_features(branch, sorted(mocks), features, patterns)
