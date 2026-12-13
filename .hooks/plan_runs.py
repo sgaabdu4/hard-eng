@@ -538,6 +538,30 @@ def ready_gaps(path: Path, status: str, stage: str) -> str:
     return f". As Ready it also needs: {'; '.join(errors)}" if errors else ""
 
 
+def refuse_stage(
+    root: Path,
+    path: Path,
+    status: str,
+    statuses: dict[Path, str],
+    stage: str,
+    *,
+    reached: bool,
+    typed: bool,
+    explicit_stage: bool,
+    asks_size: bool,
+) -> None:
+    from plan_parent import may_ride_along
+
+    # A Draft plan claims no implementation, and a Ready parent holds the open steps; both may ride along with finished work.
+    if reached and may_ride_along(root, path, status, statuses, stage):
+        return
+    steps = {"Draft": plans.DRAFT_STEP, "Ready": f". {plans.BUILD_STEP}" * typed}
+    step = steps[status] if stage == "Complete" and not explicit_stage else ""
+    raise ValueError(
+        f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{ready_gaps(path, status, stage) or step}{plans.OTHER_PLAN * asks_size}"
+    )
+
+
 def cited_run_errors(path: Path, verification: str) -> list[str]:
     """A Passed E2E line that cites a CI run needs that run to have passed on this commit."""
     try:

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from gate_config import Group
+    from nightly_e2e import NightlyConfig
 
 INSTALL_LOCKS = {
     "uv": "uv.lock",
@@ -134,6 +135,7 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
+NIGHTLY_CONFIGS: dict[Path, "NightlyConfig"] = {}
 
 
 def installed_paths(root: Path) -> list[str]:

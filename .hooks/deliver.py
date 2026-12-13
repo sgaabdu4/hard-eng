@@ -27,6 +27,7 @@ DELIVER_COMMANDS = frozenset(
         "ui-library",
         "e2e-cleanup",
         "e2e-tag",
+        "nightly-e2e",
     }
 )
 
@@ -150,6 +151,39 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
+    nightly = add_parser(
+        "nightly-e2e",
+        help="Render or validate the opt-in nightly E2E workflow, check CORS on error responses, or file deduplicated issues",
+    )
+    nightly.add_argument(
+        "action",
+        choices=(
+            "render-workflow",
+            "validate-workflow",
+            "cors-check",
+            "file-issues",
+            "status",
+        ),
+    )
+    nightly.add_argument(
+        "--write", action="store_true", help="Write the rendered workflow file"
+    )
+    nightly.add_argument(
+        "--findings", type=Path, help="Findings JSON file to filter and file"
+    )
+    nightly.add_argument(
+        "--responses",
+        type=Path,
+        help="Recorded HTTP responses JSON for offline CORS error checks",
+    )
+    nightly.add_argument("--url", help="Target URL for cors-check")
+    nightly.add_argument("--origin", help="Request Origin header for cors-check")
+    nightly.add_argument("--out", type=Path, help="Write JSON findings report here")
+    nightly.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Plan deduplicated issues without creating them",
+    )
     shipping = add_parser(
         "ship", help="Verify PR delivery or perform guarded shipping actions"
     )
@@ -224,6 +258,10 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from local_stack_setup import local_stack_command
 
         return local_stack_command(root, args.action, args.base, args.supabase_status)
+    if args.command == "nightly-e2e":
+        from nightly_e2e import nightly_e2e_command
+
+        return nightly_e2e_command(root, args)
     return None
 
 
