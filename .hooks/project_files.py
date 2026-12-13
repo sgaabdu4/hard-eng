@@ -135,7 +135,34 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
-NIGHTLY_CONFIGS: dict[Path, "NightlyConfig"] = {}
+NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
+
+
+def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
+    if isinstance(raw, dict) and raw.get("enabled") is False:
+        NIGHTLY_CONFIGS[root] = None
+        return None
+    from nightly_e2e import sync_nightly
+
+    return sync_nightly(root, raw)
+
+
+def nightly_config_for(root: Path) -> "NightlyConfig | None":
+    if root in NIGHTLY_CONFIGS:
+        return NIGHTLY_CONFIGS[root]
+    path = root / "hard-eng.gates.json"
+    if not path.is_file():
+        NIGHTLY_CONFIGS[root] = None
+        return None
+    raw_text = path.read_text(encoding="utf-8")
+    if '"nightly_e2e"' not in raw_text:
+        NIGHTLY_CONFIGS[root] = None
+        return None
+    data = json.loads(raw_text)
+    if not isinstance(data, dict) or "nightly_e2e" not in data:
+        NIGHTLY_CONFIGS[root] = None
+        return None
+    return register_nightly(root, data["nightly_e2e"])
 
 
 def installed_paths(root: Path) -> list[str]:

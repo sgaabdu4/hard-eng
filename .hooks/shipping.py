@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from agent_hooks import reject_attribution
 from gate_config import JsonValue
-from project_files import KEPT, kept_text, parse_project_text
+from project_files import KEPT, NIGHTLY_CONFIGS, kept_text, parse_project_text
 
 if TYPE_CHECKING:
     from delivered_wait import FailedCheck
@@ -381,6 +381,8 @@ def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
         payload = parse_project_text(kept_text(path), "hard-eng.gates.json")
     except (OSError, ValueError) as error:
         raise ShippingError(str(error)) from error
+    if isinstance(payload, dict) and "nightly_e2e" not in payload:
+        NIGHTLY_CONFIGS[root] = None
     policy = _policy_block(payload, required)
     if records is not None:
         records[key] = policy

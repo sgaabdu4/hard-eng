@@ -387,8 +387,9 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     worker = Thread(target=count_commits)
     worker.start()
     with keeping("references", "listings", "records"):
+        budget = gate_budget(root)
         judged = push_text_checks(root, base)
-        scanned = commit_secret_scan(root, base, gate_budget(root))
+        scanned = commit_secret_scan(root, base, budget)
     worker.join()
     count = counted[0]
     refusal = None if count is None else change_size.commits_problem(count)

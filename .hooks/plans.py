@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, KEPT, NIGHTLY_CONFIGS, keep
+from project_files import GIT_LISTING, KEPT, NIGHTLY_CONFIGS, keep, nightly_config_for
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -811,17 +811,12 @@ def validate_plans(
                 continue
             effective_stage = min(effective_stage, status, key=STAGES.index)
         final_stage = stage if explicit_stage or not applicable else effective_stage
-    if NIGHTLY_CONFIGS:
+    if (changed or explicit_stage) and (
+        NIGHTLY_CONFIGS[root] if root in NIGHTLY_CONFIGS else nightly_config_for(root)
+    ) is not None:
         from nightly_e2e import check_nightly_repair
 
-        check_nightly_repair(
-            root,
-            applicable,
-            base or "HEAD",
-            final_stage,
-            active=bool(changed),
-            explicit=explicit_stage,
-        )
+        check_nightly_repair(root, applicable, base or "HEAD", final_stage)
     return final_stage
 
 
