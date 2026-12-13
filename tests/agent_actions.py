@@ -56,8 +56,8 @@ def codex_actions(found: list[dict[str, object]]) -> list[Action]:
 
 
 def codex_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
-    """Commands and edits from a Codex subagent transcript: both exec event streams and session rollout files."""
-    actions = codex_actions(found)
+    """Commands and edits from a Codex subagent session rollout file."""
+    actions: list[Action] = []
     for event in found:
         payload = event.get("payload")
         if event.get("type") != "event_msg" or not isinstance(payload, dict):
@@ -80,14 +80,22 @@ def codex_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
     return actions
 
 
-def claude_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
-    """Actions recorded inside Claude subagent messages (`parent_tool_use_id` or sidechain transcripts)."""
-    child = [
-        event
-        for event in found
-        if event.get("parent_tool_use_id") or event.get("isSidechain") is True
-    ]
-    return claude_actions(child)
+def claude_subagent_actions(
+    found: list[dict[str, object]],
+) -> tuple[tuple[Action, ...], ...]:
+    """Per-child actions recorded inside Claude subagent messages (`parent_tool_use_id` or sidechain transcripts)."""
+    groups: dict[str, list[dict[str, object]]] = {}
+    for event in found:
+        parent = event.get("parent_tool_use_id")
+        if isinstance(parent, str) and parent:
+            groups.setdefault(parent, []).append(event)
+        elif event.get("isSidechain") is True:
+            groups.setdefault("__sidechain__", []).append(event)
+    return tuple(
+        parsed
+        for events in groups.values()
+        if (parsed := tuple(claude_actions(events)))
+    )
 
 
 def claude_actions(found: list[dict[str, object]]) -> list[Action]:

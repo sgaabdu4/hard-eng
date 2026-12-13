@@ -65,6 +65,8 @@ def parse_options(
     options = parser.parse_args()
     if options.repeat < 1:
         parser.error("--repeat must be at least 1")
+    if options.prune is not None and not options.compare:
+        parser.error("--prune requires --compare")
     if options.prune is not None and not (0.0 < options.prune <= 1.0):
         parser.error("--prune must be in (0, 1]")
     if options.compare and options.source:

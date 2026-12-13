@@ -31,7 +31,7 @@ class Agent(NamedTuple):
     settings: dict[str, object]
     problems: list[str]
     actions: list[Action]
-    subagent_actions: tuple[Action, ...] = ()
+    subagent_actions: tuple[tuple[Action, ...], ...] = ()
 
 
 class Ready(NamedTuple):
@@ -135,20 +135,22 @@ def _is_child_rollout(found: list[dict[str, object]], parent_thread: object) -> 
             return False
         sub = source.get("subagent")
         spawn = sub.get("thread_spawn") if isinstance(sub, dict) else None
-        if isinstance(spawn, dict) and isinstance(parent_thread, str):
-            return spawn.get("parent_thread_id") == parent_thread
-        return payload.get("id") != parent_thread
+        return bool(
+            isinstance(spawn, dict)
+            and isinstance(parent_thread, str)
+            and spawn.get("parent_thread_id") == parent_thread
+        )
     return False
 
 
 def codex_subagent_sessions(
     home: Path, thread: object, evidence: Path
-) -> tuple[Action, ...]:
-    """Subagent actions from Codex child rollout transcripts under `home/sessions`, copied as evidence."""
+) -> tuple[tuple[Action, ...], ...]:
+    """Per-child subagent actions from Codex child rollout transcripts under `home/sessions`, copied as evidence."""
     sessions_dir = home / "sessions"
     if not sessions_dir.is_dir():
         return ()
-    actions: list[Action] = []
+    children: list[tuple[Action, ...]] = []
     index = 0
     for path in sorted(sessions_dir.rglob("rollout-*.jsonl")):
         found = events(path)
@@ -156,8 +158,8 @@ def codex_subagent_sessions(
             continue
         index += 1
         shutil.copyfile(path, evidence / f"subagent-{index}.jsonl")
-        actions.extend(codex_subagent_actions(found))
-    return tuple(actions)
+        children.append(tuple(codex_subagent_actions(found)))
+    return tuple(children)
 
 
 def codex_run(
@@ -311,7 +313,7 @@ def claude_run(
         settings,
         problems,
         claude_actions(found),
-        tuple(claude_subagent_actions(found)),
+        claude_subagent_actions(found),
     )
 
 
