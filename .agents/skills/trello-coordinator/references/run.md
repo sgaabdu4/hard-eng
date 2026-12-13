@@ -48,8 +48,8 @@ Load at the start of every run. Commands = [commands](commands.md).
 - Follow-up comments on that card go to the same worker ([hosts](hosts.md) names the tool); a worker that cannot be reached → fresh worker in the same worktree from its handover note. Never two workers on one worktree.
 - A worker reports; you check its result against the plan's acceptance and its images before any card move. Weak work → back to the same worker with exact findings.
 - Briefs never skip or narrow a Hard Eng check; a builder reports only after its plan's Complete check passes.
-- Workers never ask a person for a secret; if a needed key file is missing or empty, the worker stops and reports its path to the coordinator.
-- Before starting a worker, read the `Key file:` lines in `check`'s `notChecked`. Do not start a worker whose needed key file is listed there; for a missing or empty key file, ask the owner in chat (never on the board, and using the host's secret route) to provide it.
+- Brief every worker (replacement workers included): never ask a person for a secret or call `request_secret`; if a needed key file is missing or empty, stop and report its path to the coordinator.
+- Before starting a worker, read the `Key file:` lines in `check`'s `notChecked`. Do not start a worker whose needed key file is listed there; for a missing or empty key file, ask the owner in chat (never on the board) to place the gitignored file at that path in the main checkout without pasting its contents in chat.
 - Before starting a builder, compare the files its plan touches with each open card PR; shared files → start it after that PR merges. After each merge to the base branch, an open card PR that now conflicts is its builder's next job: rebase, rerun its check, push.
 - New or changed save → one real save on a deployed test environment, read back and removed, before the testing move; tests and fakes are not proof.
 - Only a real user event can prove the card → `label <card> add "Waiting for real case"` + its check in `handover.md`.

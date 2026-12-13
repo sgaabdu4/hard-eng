@@ -66,6 +66,7 @@ class Session:
     place: Place
     own: str
     run_id: str = ""
+    gates: Obj | None = None
 
 
 def fetch_account(client: Client) -> str:
@@ -243,6 +244,7 @@ def check(session: Session, args: argparse.Namespace) -> Obj:
             n for _, n, done in checklist_items(session, card) if done != "complete"
         ],
         tracker_token(session.place.main),
+        session.gates,
     )
     state.save_state(
         directory,
@@ -815,6 +817,7 @@ def run_command(
     secrets: Secrets,
     config: Config,
     run_id: str,
+    gates: Obj | None = None,
 ) -> Obj:
     dry_run = bool(vars(args).get("dry_run", False))
     client = Client(secrets, dry_run=dry_run)
@@ -825,7 +828,7 @@ def run_command(
         config = resolve_lists(config, names)
     if args.command != "probe" and own.lower() != config.account.lower():
         raise TrelloError("The token belongs to another account than trello.json names")
-    session = Session(client, config, place, own, run_id)
+    session = Session(client, config, place, own, run_id, gates)
     payload = HANDLERS[args.command](session, args)
     return {"dryRun": client.planned} if dry_run else payload
 
@@ -836,9 +839,10 @@ def refusal_aware(
     secrets: Secrets,
     config: Config,
     run_id: str,
+    gates: Obj | None = None,
 ) -> Obj:
     try:
-        payload = run_command(args, place, secrets, config, run_id)
+        payload = run_command(args, place, secrets, config, run_id, gates)
     except TokenRefused as error:
         return {
             "error": str(error),
@@ -864,7 +868,7 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
             )
             claim.require(place)
         return refusal_aware(args, place, secrets, config, "")
-    health.refuse_stale_checkout(place)
+    gates = health.refuse_stale_checkout(place)
     run_id = state.take_lease(place.state, config.every_minutes)
     if run_id is None:
         return {"skipped": True}
@@ -873,7 +877,7 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         if elsewhere:
             state.end_lease(place.state, run_id)
             return elsewhere
-        payload = refusal_aware(args, place, secrets, config, run_id)
+        payload = refusal_aware(args, place, secrets, config, run_id, gates)
     except TrelloError:
         state.end_lease(place.state, run_id)
         raise
