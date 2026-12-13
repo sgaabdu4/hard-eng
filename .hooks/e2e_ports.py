@@ -36,11 +36,17 @@ LOCAL_VAR_URL = re.compile(
     r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\$\{\s*([A-Za-z_$]\w*)\s*\}",
     re.IGNORECASE,
 )
-PORT_PROP = re.compile(r"""(?<![\w$])(['"]?)port\1\s*:\s*([^,\n};]+)""")
+PORT_PROP = re.compile(
+    r"""(?<![\w$])(['"]?)(?:port|(?:E2E_|APP_|SERVER_|WEB_|DEV_)?PORT)\1\s*:\s*([^,\n};]+)"""
+)
 SHORTHAND_PORT_PROP = re.compile(r"(?<=[{,\s])port(?=\s*[,}])")
 POS_PORT_LITERAL = re.compile(r"^['\"]?([1-9]\d{1,4})['\"]?$")
 COND_PORT_LITERAL = re.compile(
     r"\?\s*['\"]?([1-9]\d{1,4})['\"]?\s*:\s*['\"]?([1-9]\d{1,4})['\"]?"
+)
+COND_LOCAL_URL = re.compile(
+    r"""\?\s*['"`]https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):([1-9]\d{1,4})[^'"`\n]*['"`]\s*:\s*['"`]https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):([1-9]\d{1,4})""",
+    re.IGNORECASE,
 )
 ENV_PORT_VAR = re.compile(
     r"(?:process\.env|Bun\.env|Deno\.env\.get|import\.meta\.env|os\.environ(?:\.get)?|os\.getenv)"
@@ -66,7 +72,7 @@ CONST_NUM_PORT = re.compile(
     r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
 )
 CONST_COND_PORT = re.compile(
-    r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=[^\n;]*\?\s*['"]?([1-9]\d{1,4})['"]?\s*:\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
+    r"""\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=[^;]{0,160}?\?\s*['"]?([1-9]\d{1,4})['"]?\s*:\s*['"]?([1-9]\d{1,4})['"]?\s*(?:[;\n]|$)"""
 )
 CONST_PORT_USE = re.compile(
     r"(?:PORT=|--port(?:=|\s+))\$\{\s*([A-Za-z_$]\w*)\s*\}|\.listen\s*\(\s*([A-Za-z_$]\w*)\s*[,)]"
@@ -80,25 +86,26 @@ FIXED_PORT_ASSIGN = re.compile(
 )
 FIXED_PORT_FLAG = re.compile(
     r"""--port(?:=|\s+)['"]?([1-9]\d{1,4})['"]?(?=\s|$|[;&|'"})])"""
+    r"""|['"]--port['"]\s*,\s*['"]([1-9]\d{1,4})['"]"""
     r"""|\bhttp\.server\s+['"]?([1-9]\d{1,4})['"]?(?=\s|$|[;&|'"])"""
     r"""|\brunserver\s+['"]?(?:(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):)?([1-9]\d{1,4})['"]?(?=\s|$|[;&|'"])"""
 )
 SHORT_PORT_CMD = re.compile(
-    r"""\b(?:vite|next|nuxt|astro|serve|http-server|live-server|uvicorn|gunicorn|flask|rails|webpack|parcel|storybook|wrangler)\b[^\n;|&]*?(?<!\w)-p(?:=|\s+)['"]?([1-9]\d{2,4})['"]?(?=\s|$|[;&|'"])""",
+    r"""\b(?:vite|next|nuxt|astro|serve|http-server|live-server|uvicorn|gunicorn|flask|rails|webpack|parcel|storybook|wrangler)\b[^\n;|&]*?(?:(?<!\w)-p(?:=|\s+)['"]?([1-9]\d{2,4})['"]?(?=\s|$|[;&|'"])|['"]-p['"]\s*,\s*['"]([1-9]\d{2,4})['"])""",
     re.IGNORECASE,
 )
 KILL_BY_NAME = re.compile(
     r"\b(?:pkill|killall)\b"
     r"|\btaskkill\b[^\n;|&]*/im\b"
     r"|\bpgrep\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b"
-    r"|\bkill\b[^\n;|&]*(?:\$\(|`)[^\n;|&]*\b(?:pgrep|pidof)\b"
+    r"|\bkill\b[^\n;|&]*(?:\$\([^)]{0,160}|`[^`\n]{0,160})\b(?:pgrep|pidof)\b"
     r"|\bps\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bgrep\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b",
     re.IGNORECASE,
 )
 KILL_BY_PORT = re.compile(
     r"\bfuser\b[^\n;|&]*(?:-k\b|--kill\b)"
     r"|\blsof\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b"
-    r"|\bkill\b[^\n;|&]*(?:\$\(|`)[^\n;|&]*\b(?:lsof|ss|netstat|fuser)\b"
+    r"|\bkill\b[^\n;|&]*(?:\$\([^)]{0,160}|`[^`\n]{0,160})\b(?:lsof|ss|netstat|fuser)\b"
     r"|\bkill-port\b"
     r"|\bkillPort\s*\("
     r"|\b(?:ss|netstat)\b[^\n;&]*(?<!\|)\|(?!\|)(?:[ \t]*\n)?[^\n;&]*\bkill\b",
@@ -133,8 +140,17 @@ DELEGATED_SCRIPT = re.compile(
     r"\b(?:(?:npm|pnpm|yarn|bun)\s+run|(?:pnpm|yarn|bun))\s+([A-Za-z0-9:_-]+)\b"
 )
 DELEGATED_WITH_ARGS = re.compile(
-    r"\b(?:(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)\s+--\s+"
-    r"|(?:pnpm|yarn|bun)\s+(?:run\s+)?([A-Za-z0-9:_-]+)\s+(?:--\s+)?)([^;&|\n]+)"
+    r"""\b(?:(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)\s+--\s+"""
+    r"""|(?:pnpm|yarn|bun)\s+(?:run\s+)?([A-Za-z0-9:_-]+)\s+(?:--\s+)?)([^;&|\n"'`]+)"""
+)
+CONFIG_CWD_RE = re.compile(r"""\bcwd\s*:\s*(['"])(?:\./)?([^'"\\]+)\1""")
+CONFIG_DIR_RE = re.compile(
+    r"""\b(?:testDir\s*:\s*(['"])(?:\./)?([^'"\\]+)\1|specPattern\s*:\s*(['"])(?:\./)?([A-Za-z0-9_./-]+?)/\*)"""
+)
+SHELL_VAR_BRACE = re.compile(r"\$\{[^}]*\}")
+SHELL_ECHO_LINE = re.compile(
+    r"""^([ \t]*(?:echo|printf)\b)((?:"[^"\n`$]*"|'[^'\n]*'|[^\n;|&`$])*)""",
+    re.MULTILINE,
 )
 CONTINUATION_END = frozenset({"|", "?", ":", "=", ",", "(", "+", "\\"})
 SCRIPT_RUNNERS = frozenset(
@@ -187,12 +203,21 @@ def _is_e2e_script(path: PurePosixPath) -> bool:
     return bool(E2E_SCRIPT_STEM.search(path.stem))
 
 
-def _is_e2e_teardown_file(path: PurePosixPath) -> bool:
+def _is_e2e_teardown_file(
+    path: PurePosixPath, configured_dirs: set[str] | None = None
+) -> bool:
     if is_e2e_config(path) or _is_e2e_script(path):
         return True
-    return path.suffix.lower() in SCRIPT_SUFFIXES and any(
-        part.lower() in E2E_FOLDERS for part in path.parts[:-1]
-    )
+    if path.suffix.lower() not in SCRIPT_SUFFIXES:
+        return False
+    if any(part.lower() in E2E_FOLDERS for part in path.parts[:-1]):
+        return True
+    if configured_dirs:
+        posix = path.as_posix()
+        return any(
+            d == "." or posix == d or posix.startswith(f"{d}/") for d in configured_dirs
+        )
+    return False
 
 
 def line_of(text: str, pos: int) -> int:
@@ -364,7 +389,7 @@ def _fixed_command_port(line: str) -> str | None:
     if flag := FIXED_PORT_FLAG.search(line):
         return next(group for group in flag.groups() if group)
     if short := SHORT_PORT_CMD.search(line):
-        return short[1]
+        return short[1] or short[2]
     if bind := FIXED_BIND_LISTEN.search(line):
         return bind[1] or bind[2]
     return None
@@ -421,6 +446,14 @@ def _bind_listen_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
 def _port_hits_in_text(name: str, code: str, *, is_js: bool) -> list[str]:
     seen_lines: set[int] = set()
     hits: list[str] = []
+    for match in COND_LOCAL_URL.finditer(code):
+        line = line_of(code, match.start())
+        _add_line_hit(
+            hits,
+            seen_lines,
+            line,
+            f"{name}:{line} hard-codes localhost port {match[1]}; read the port or base URL from an env var or a free-port helper",
+        )
     for match in LOCAL_PORT_URL.finditer(code):
         if not _has_env_guard(code, match.start()):
             line = line_of(code, match.start())
@@ -527,16 +560,21 @@ def _update_tainted_vars(
 
 def _direct_kill_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
     hits: list[str] = []
-    for match in KILL_BY_PORT.finditer(code):
-        line = line_of(code, match.start())
+    scan_code = (
+        SHELL_ECHO_LINE.sub(lambda m: f"{m[1]}{' ' * len(m[2])}", code)
+        if PurePosixPath(name).suffix.lower() in SHELL_SUFFIXES
+        else code
+    )
+    for match in KILL_BY_PORT.finditer(scan_code):
+        line = line_of(scan_code, match.start())
         _add_line_hit(
             hits,
             seen_lines,
             line,
             f"{name}:{line} kills servers by port; stop only the PID or process group started by this run",
         )
-    for match in KILL_BY_NAME.finditer(code):
-        line = line_of(code, match.start())
+    for match in KILL_BY_NAME.finditer(scan_code):
+        line = line_of(scan_code, match.start())
         _add_line_hit(
             hits,
             seen_lines,
@@ -566,7 +604,7 @@ def _teardown_kill_hits(name: str, code: str) -> list[str]:
                 line_no,
                 f"{name}:{line_no} kills servers by {kind}; stop only the PID or process group started by this run",
             )
-        if local_tainted and "}" in line:
+        if local_tainted and "}" in SHELL_VAR_BRACE.sub("", line):
             for var in local_tainted:
                 tainted.pop(var, None)
             local_tainted.clear()
@@ -624,7 +662,9 @@ def manifest_scripts(text: str) -> dict[str, str]:
 
 
 def _package_e2e_scripts(
-    text: str, extra_seeds: set[str] | None = None
+    text: str,
+    extra_seeds: set[str] | None = None,
+    extra_calls: list[tuple[str, str]] | None = None,
 ) -> list[tuple[str, str]]:
     str_scripts = manifest_scripts(text)
     if not str_scripts:
@@ -642,6 +682,9 @@ def _package_e2e_scripts(
                 child = match[1] or match[2]
                 if child in str_scripts:
                     entries.append((key, f"{str_scripts[child]} {match[3].strip()}"))
+    for child, fwd in extra_calls or ():
+        if child in str_scripts:
+            entries.append((child, f"{str_scripts[child]} {fwd}"))
     return entries
 
 
@@ -693,28 +736,63 @@ def _segment_script_operand(tokens: list[str]) -> str | None:
     return None
 
 
-def _config_script_seeds(texts: dict[str, str]) -> dict[str, set[str]]:
-    seeds: dict[str, set[str]] = {}
-    for name, text in texts.items():
-        if name.startswith(UNOWNED):
-            continue
-        path = PurePosixPath(name)
-        if not is_e2e_config(path):
-            continue
-        code = strip_comments(name, text)
-        found = DELEGATED_SCRIPT.findall(code)
+def _norm_config_dir(base: str, raw: str) -> str:
+    joined = posixpath.join(base, raw) if base and base != "." else raw
+    normed = posixpath.normpath(joined).strip("/")
+    return "." if not normed else normed
+
+
+def _collect_one_config_meta(
+    name: str,
+    text: str,
+    seeds: dict[str, set[str]],
+    calls: dict[str, list[tuple[str, str]]],
+    test_dirs: set[str],
+) -> None:
+    base = PurePosixPath(name).parent.as_posix()
+    code = strip_comments(name, text)
+    for match in CONFIG_DIR_RE.finditer(code):
+        if raw_dir := match[2] or match[4]:
+            test_dirs.add(_norm_config_dir(base, raw_dir))
+    dirs = [base]
+    for cwd_match in CONFIG_CWD_RE.finditer(code):
+        resolved = _norm_config_dir(base, cwd_match[2])
+        if resolved not in dirs:
+            dirs.append(resolved)
+    found = DELEGATED_SCRIPT.findall(code)
+    forwarded: list[tuple[str, str]] = []
+    for m in DELEGATED_WITH_ARGS.finditer(code):
+        forwarded.append((m[1] or m[2], m[3].strip()))
+    for target_dir in dirs:
         if found:
-            seeds.setdefault(path.parent.as_posix(), set()).update(found)
-    return seeds
+            seeds.setdefault(target_dir, set()).update(found)
+        if forwarded:
+            calls.setdefault(target_dir, []).extend(forwarded)
+
+
+def _config_script_metadata(
+    texts: dict[str, str],
+) -> tuple[dict[str, set[str]], dict[str, list[tuple[str, str]]], set[str]]:
+    seeds: dict[str, set[str]] = {}
+    calls: dict[str, list[tuple[str, str]]] = {}
+    test_dirs: set[str] = set()
+    for name, text in texts.items():
+        if not name.startswith(UNOWNED) and is_e2e_config(PurePosixPath(name)):
+            _collect_one_config_meta(name, text, seeds, calls, test_dirs)
+    return seeds, calls, test_dirs
 
 
 def _package_targets(
-    base: str, text: str, texts: dict[str, str], extra_seeds: set[str]
+    base: str,
+    text: str,
+    texts: dict[str, str],
+    extra_seeds: set[str],
+    extra_calls: list[tuple[str, str]],
 ) -> set[str]:
     from workflow_shell import split_shell_segments
 
     found: set[str] = set()
-    for _, cmd in _package_e2e_scripts(text, extra_seeds):
+    for _, cmd in _package_e2e_scripts(text, extra_seeds, extra_calls):
         for seg in split_shell_segments(cmd):
             operand = _segment_script_operand(seg.tokens)
             if (
@@ -738,30 +816,47 @@ def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> s
 
 
 def _file_targets(
-    name: str, text: str, texts: dict[str, str], config_seeds: dict[str, set[str]]
+    name: str,
+    text: str,
+    texts: dict[str, str],
+    config_seeds: dict[str, set[str]],
+    config_calls: dict[str, list[tuple[str, str]]],
 ) -> set[str]:
     if name.startswith(UNOWNED):
         return set()
     path = PurePosixPath(name)
     base = path.parent.as_posix()
     if path.name == "package.json":
-        return _package_targets(base, text, texts, config_seeds.get(base, set()))
+        return _package_targets(
+            base,
+            text,
+            texts,
+            config_seeds.get(base, set()),
+            config_calls.get(base, []),
+        )
     if is_e2e_config(path):
         return _config_targets(name, base, text, texts)
     return set()
 
 
 def _referenced_e2e_files(
-    texts: dict[str, str], config_seeds: dict[str, set[str]]
+    texts: dict[str, str],
+    config_seeds: dict[str, set[str]],
+    config_calls: dict[str, list[tuple[str, str]]],
 ) -> set[str]:
     found: set[str] = set()
     for name, text in texts.items():
-        found |= _file_targets(name, text, texts, config_seeds)
+        found |= _file_targets(name, text, texts, config_seeds, config_calls)
     return found
 
 
-def _package_e2e_hits(name: str, text: str, extra_seeds: set[str]) -> list[str]:
-    entries = _package_e2e_scripts(text, extra_seeds)
+def _package_e2e_hits(
+    name: str,
+    text: str,
+    extra_seeds: set[str],
+    extra_calls: list[tuple[str, str]],
+) -> list[str]:
+    entries = _package_e2e_scripts(text, extra_seeds, extra_calls)
     if not entries:
         return []
     lines = text.splitlines()
@@ -776,17 +871,20 @@ def _file_port_and_teardown_hits(
     text: str,
     referenced: set[str],
     config_seeds: dict[str, set[str]],
+    config_calls: dict[str, list[tuple[str, str]]],
+    configured_dirs: set[str],
 ) -> list[str]:
     if name.startswith(UNOWNED):
         return []
     path = PurePosixPath(name)
     if path.name == "package.json":
+        base = path.parent.as_posix()
         return _package_e2e_hits(
-            name, text, config_seeds.get(path.parent.as_posix(), set())
+            name, text, config_seeds.get(base, set()), config_calls.get(base, [])
         )
     is_ref = name in referenced
     check_ports = is_ref or is_e2e_config(path) or _is_e2e_script(path)
-    check_teardown = is_ref or _is_e2e_teardown_file(path)
+    check_teardown = is_ref or _is_e2e_teardown_file(path, configured_dirs)
     if not (check_ports or check_teardown):
         return []
     code = strip_comments(name, text)
@@ -800,9 +898,13 @@ def _file_port_and_teardown_hits(
 
 def e2e_port_hits(texts: dict[str, str]) -> list[str]:
     """Fail when an E2E config or script hard-codes a localhost port or kills servers by port or name."""
-    config_seeds = _config_script_seeds(texts)
-    referenced = _referenced_e2e_files(texts, config_seeds)
+    config_seeds, config_calls, configured_dirs = _config_script_metadata(texts)
+    referenced = _referenced_e2e_files(texts, config_seeds, config_calls)
     hits: list[str] = []
     for name, text in sorted(texts.items()):
-        hits.extend(_file_port_and_teardown_hits(name, text, referenced, config_seeds))
+        hits.extend(
+            _file_port_and_teardown_hits(
+                name, text, referenced, config_seeds, config_calls, configured_dirs
+            )
+        )
     return hits
