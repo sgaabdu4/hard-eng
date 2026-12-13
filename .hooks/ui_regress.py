@@ -115,16 +115,22 @@ def worse_lines(
     return lines
 
 
+def _state_key(record: Mapping[str, object]) -> object:
+    replay = record.get("replay")
+    if isinstance(replay, dict):
+        if steps_hash := replay.get("steps_hash"):
+            return ("hash", steps_hash)
+        if steps := replay.get("steps"):
+            return ("steps", steps)
+        return ("plain",)
+    return ("measured",) if record.get("steps") else ("plain",)
+
+
 def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
-    old, new = base.get("replay"), head.get("replay")
     return all(
         base.get(name) == head.get(name)
         for name in ("route", "width", "viewport_height", "steps")
-    ) and not (
-        isinstance(old, dict)
-        and isinstance(new, dict)
-        and old.get("steps") != new.get("steps")
-    )
+    ) and _state_key(base) == _state_key(head)
 
 
 def _mock_set(
